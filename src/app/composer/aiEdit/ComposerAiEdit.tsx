@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type MouseEvent,
   type RefObject,
 } from 'react';
 import { Button, Icon, Icons, Text } from 'folds';
@@ -16,14 +15,14 @@ import classNames from 'classnames';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { shortcutAttributes } from '../../shortcuts/ShortcutKeys';
-import { isComposingKey } from '../../shortcuts/shortcuts';
+import { isComposingKey, matchesHotkey } from '../../shortcuts/shortcuts';
 import { ComposerIconButton } from '../RoomInput.css';
 import { presets, type useComposerAiEdit } from './useComposerAiEdit';
 import { wordDiff } from './wordDiff';
 import * as css from './ComposerAiEdit.css';
 
 type AiEdit = ReturnType<typeof useComposerAiEdit>;
-const keepSelection = (event: MouseEvent) => event.preventDefault();
+const keepSelection = (event: { preventDefault(): void }) => event.preventDefault();
 function Action(props: ComponentProps<typeof Button>) {
   return <Button {...props} type="button" size="300" className={css.Action} />;
 }
@@ -108,15 +107,24 @@ function SelectionPill({
       role="group"
       aria-label={t('composer.aiEdit.selection')}
     >
-      <Action variant="Primary" onMouseDown={keepSelection} onClick={() => ai.submit('fix')}>
+      <Action
+        variant="Primary"
+        onPointerDown={keepSelection}
+        onMouseDown={keepSelection}
+        onClick={() => ai.submit('fix')}
+      >
         <IconSparkles size={16} aria-hidden /> {t('composer.aiEdit.actions.fix')}
       </Action>
       {ai.showVoice && (
-        <Action onMouseDown={keepSelection} onClick={ai.speak}>
+        <Action onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={ai.speak}>
           <Icon size="100" src={Icons.Mic} /> {t('composer.aiEdit.actions.voice')}
         </Action>
       )}
-      <Action onMouseDown={keepSelection} onClick={() => ai.open(true)}>
+      <Action
+        onPointerDown={keepSelection}
+        onMouseDown={keepSelection}
+        onClick={() => ai.open(true)}
+      >
         {t('composer.aiEdit.prompt')}
       </Action>
     </div>
@@ -251,6 +259,18 @@ export function ComposerAiEdit({
           event.preventDefault();
           event.stopPropagation();
           ai.close();
+        } else if (
+          panel.kind === 'review' &&
+          !event.shiftKey &&
+          matchesHotkey('mod+z', event) &&
+          !(
+            event.target instanceof Element &&
+            event.target.closest('input, textarea, [contenteditable="true"]')
+          )
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          ai.undo();
         } else if (
           event.key === 'Enter' &&
           !event.repeat &&

@@ -7,7 +7,9 @@ import {
   invalidateComposerAiStatus,
   markComposerAiMissing,
   probeComposerAiStatus,
+  readComposerAiStatusExpiry,
   readComposerAiMissingUntil,
+  STATUS_TTL,
   TRANSIENT_STATUS_TTL,
   watchComposerAiMissing,
   type ComposerAiStatus,
@@ -60,8 +62,19 @@ export const useComposerAiServer = (roomId: string) => {
     const probe = () => {
       void probeComposerAiStatus(key.sessions, key.roomId, controller.signal).then((status) => {
         if (controller.signal.aborted) return;
-        if (status === undefined) retry();
-        else setResult(status ? { key, status, missingUntil } : undefined);
+        if (status === undefined) {
+          retry();
+          return;
+        }
+        setResult(status ? { key, status, missingUntil } : undefined);
+        if (!status) {
+          delay = TRANSIENT_STATUS_TTL;
+          const expires = readComposerAiStatusExpiry(key.sessions, key.roomId);
+          timer = setTimeout(
+            probe,
+            expires === undefined ? STATUS_TTL : Math.max(0, expires - Date.now())
+          );
+        }
       }, retry);
     };
     const wait = missingUntil - Date.now();

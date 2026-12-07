@@ -47,6 +47,7 @@ export const useComposerAiEdit = ({
   editor,
   roomId,
   ownerKey,
+  recipientId,
   hidden,
   autocomplete,
   onOpen,
@@ -56,6 +57,7 @@ export const useComposerAiEdit = ({
   editor: Editor;
   roomId: string;
   ownerKey: string;
+  recipientId?: string;
   hidden: boolean;
   autocomplete: boolean;
   onOpen?: () => void;
@@ -99,7 +101,7 @@ export const useComposerAiEdit = ({
   useLayoutEffect(() => {
     clear();
     return dispose;
-  }, [blocked, clear, dispose, editor, ownerKey, roomId, serverKey]);
+  }, [blocked, clear, dispose, editor, ownerKey, recipientId, roomId, serverKey]);
   useLayoutEffect(onChange, [onChange, ownerKey, roomId]);
 
   const keepDisabledError = panel?.kind === 'error' && panel.keepOnDisable;
@@ -161,26 +163,22 @@ export const useComposerAiEdit = ({
     return undefined;
   };
   const run = async (session: Session, job: Job) => {
-    if (!server?.status || !current(session)) return;
-    if (job.batch && editor.history.undos.at(-1) !== job.batch) {
+    const stillOwnsBatch = () => {
+      if (!current(session)) return false;
+      if (!job.batch || editor.history.undos.at(-1) === job.batch) return true;
       clear();
-      return;
-    }
+      return false;
+    };
+    if (!server?.status || !stillOwnsBatch()) return;
     session.job = job;
     const signal = start(session);
     ReactEditor.focus(editor);
     show({ kind: 'rewriting' });
     try {
       const result = await rewrite(server.key.sessions, job.request, signal);
-      if (signal.aborted || !current(session)) return;
+      if (signal.aborted || !stillOwnsBatch()) return;
       const text = result.text.replace(/\r\n?/g, '\n');
-      if (job.batch) {
-        if (editor.history.undos.at(-1) !== job.batch) {
-          clear();
-          return;
-        }
-        editor.undo();
-      }
+      if (job.batch) editor.undo();
       // Slate flushes onChange later: undo the old result and save the new tree synchronously.
       job.batch = applyAiText(editor, job.range, text, job.richLine);
       session.expected = editor.children;
@@ -238,15 +236,14 @@ export const useComposerAiEdit = ({
       return;
     }
     const signal = start(session);
-    const voice = voiceInstruction(store, transcriber(), roomId, signal);
+    const voice = voiceInstruction(store, transcriber(), roomId, signal, () =>
+      show({ kind: 'transcribing' })
+    );
     if (!voice) {
       fail('micError', 'voice');
       return;
     }
-    session.applyVoice = () => {
-      voice.apply();
-      show({ kind: 'transcribing' });
-    };
+    session.applyVoice = voice.apply;
     show({ kind: 'listening' });
     void voice.instruction.then(
       (instruction) => {

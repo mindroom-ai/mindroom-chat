@@ -3,6 +3,7 @@ import {
   untilAborted,
   type ClientSessions,
 } from '../../computer/clientSessions';
+import { combineAbortSignals } from './combineAbortSignals';
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
@@ -94,6 +95,16 @@ export const invalidateComposerAiStatus = (
   if (entry && 'controller' in entry) entry.controller.abort();
 };
 
+export const readComposerAiStatusExpiry = (
+  sessions: ClientSessions,
+  roomId: string | undefined
+) => {
+  const entry = statuses.get(sessions)?.get(roomId);
+  return entry && 'expires' in entry ? entry.expires : undefined;
+};
+
+const statusUnavailable = (status: number) => status === 403 || status === 404;
+
 export const probeComposerAiStatus = async (
   sessions: ClientSessions,
   roomId: string | undefined,
@@ -128,9 +139,10 @@ export const probeComposerAiStatus = async (
             status.max_instruction_chars > 0
           )
             value = status;
-        } else if (response.status !== 404 && response.status !== 403) value = undefined;
-      } catch {
-        value = undefined;
+        } else if (!statusUnavailable(response.status)) value = undefined;
+      } catch (error) {
+        if (!(error instanceof MindroomServerError && statusUnavailable(error.status)))
+          value = undefined;
       }
       if (!controller.signal.aborted) {
         cache.set(roomId, {
@@ -144,12 +156,11 @@ export const probeComposerAiStatus = async (
     cache.set(roomId, pending);
   }
   pending.users += 1;
+  const lifetime = combineAbortSignals(signal, pending.controller.signal);
   try {
-    return await untilAborted(
-      pending.promise,
-      AbortSignal.any([signal, pending.controller.signal])
-    );
+    return await untilAborted(pending.promise, lifetime.signal);
   } finally {
+    lifetime.cleanup();
     pending.users -= 1;
     if (pending.users === 0 && cache.get(roomId) === pending) {
       cache.delete(roomId);

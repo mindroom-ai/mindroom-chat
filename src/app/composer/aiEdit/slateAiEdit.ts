@@ -90,7 +90,7 @@ export const applyAiText = (editor: Editor, range: Range, text: string, richLine
   const lines = richLine ? [text] : text.split('\n');
   HistoryEditor.withNewBatch(editor, () => {
     Transforms.select(editor, range);
-    Transforms.delete(editor);
+    Transforms.delete(editor, { hanging: true });
     lines.forEach((line, index) => {
       if (index > 0) editor.insertBreak();
       // Insert a fresh unmarked leaf even if deletion collapsed into a neighboring marked leaf.

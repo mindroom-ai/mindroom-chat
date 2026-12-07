@@ -7,6 +7,7 @@ import {
 } from '../dictation/dictationAudioCapture';
 import { DICTATION_SAMPLE_RATE, encodePcm16Wav } from '../dictation/dictationSegmenter';
 import type { DictationTranscriber } from '../dictation/dictationSession';
+import { combineAbortSignals } from './combineAbortSignals';
 
 // A single short clip fits within one dictation transcription request.
 const MAX_SAMPLES = DICTATION_SAMPLE_RATE * 25;
@@ -15,12 +16,13 @@ export const voiceInstruction = (
   store: ReturnType<typeof createStore>,
   client: DictationTranscriber,
   roomId: string,
-  cancelled: AbortSignal
+  cancelled: AbortSignal,
+  onTranscribing: () => void
 ) => {
   if (cancelled.aborted || store.get(liveCaptureAtom) || store.get(instructionMicAtom))
     return undefined;
   const mic = new AbortController();
-  const signal = AbortSignal.any([cancelled, mic.signal]);
+  const { signal, cleanup } = combineAbortSignals(cancelled, mic.signal);
   let apply = () => {};
   const applied = new Promise<void>((resolve) => {
     apply = resolve;
@@ -42,10 +44,11 @@ export const voiceInstruction = (
         signal,
         onTrackEnded: () => mic.abort(),
         onFrame: (frame) => {
-          if (signal.aborted) return;
-          samples += frame.length;
-          if (samples > MAX_SAMPLES) mic.abort();
-          else frames.push(frame);
+          const count = Math.min(frame.length, MAX_SAMPLES - samples);
+          if (signal.aborted || count === 0) return;
+          frames.push(count === frame.length ? frame : frame.subarray(0, count));
+          samples += count;
+          if (samples === MAX_SAMPLES) apply();
         },
       }).then((handle) => {
         // The permission dialog itself may outlive the composer and cannot be aborted.
@@ -54,10 +57,13 @@ export const voiceInstruction = (
       });
       await untilAborted(opening, signal);
       await untilAborted(applied, signal);
+      signal.throwIfAborted();
+      onTranscribing();
       await untilAborted(capture?.stopAndFlush() ?? Promise.resolve(), signal);
       signal.throwIfAborted();
     } finally {
       signal.removeEventListener('abort', release);
+      cleanup();
       release();
     }
     if (!samples) return '';

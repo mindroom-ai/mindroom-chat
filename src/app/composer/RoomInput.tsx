@@ -638,6 +638,7 @@ export function RoomInput({
     editor,
     roomId,
     ownerKey: dictationOwnerKey,
+    recipientId: askedAgent,
     hidden: conversationHidden,
     autocomplete: autocompleteMenuOpen,
     onOpen: closeAutocomplete,

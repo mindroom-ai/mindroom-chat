@@ -8,6 +8,7 @@ import { Editable, ReactEditor, Slate, withReact } from 'slate-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { toPlainText } from '../../editor/output';
+import { MindroomServerError } from '../../computer/clientSessions';
 import { BlockType } from '../../editor/types';
 import { beginLiveCapture, instructionMicAtom } from '../capture/liveCapture';
 import type {
@@ -15,6 +16,7 @@ import type {
   DictationCaptureHandle,
 } from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
+import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
 import { AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
@@ -100,6 +102,7 @@ async function mount({
   statusProbe,
   initialDraft,
   ownerKey,
+  recipientId,
 }: {
   text?: string;
   status?: Response;
@@ -108,6 +111,7 @@ async function mount({
   statusProbe?: () => Response;
   initialDraft?: Descendant[];
   ownerKey?: string;
+  recipientId?: string;
 } = {}) {
   const roomId = `!room${++nextRoom}:example.org`;
   send.mockImplementation(async (path) => {
@@ -118,12 +122,21 @@ async function mount({
   const editor = withHistory(withReact(createEditor()));
   const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
-  function Harness({ id, autocomplete }: { id: string; autocomplete: boolean }) {
+  function Harness({
+    id,
+    autocomplete,
+    recipient,
+  }: {
+    id: string;
+    autocomplete: boolean;
+    recipient?: string;
+  }) {
     const container = useRef<HTMLDivElement>(null);
     const ai = useComposerAiEdit({
       editor,
       roomId: id,
       ownerKey: ownerKey ?? id,
+      recipientId: recipient,
       hidden: false,
       autocomplete,
       transcriber: voice ? () => voice : undefined,
@@ -149,11 +162,11 @@ async function mount({
       </div>
     );
   }
-  const render = (id = roomId, autocomplete = false) =>
+  const render = (id = roomId, autocomplete = false, recipient = recipientId) =>
     act(async () =>
       root.render(
         <Provider store={store}>
-          <Harness id={id} autocomplete={autocomplete} />
+          <Harness id={id} autocomplete={autocomplete} recipient={recipient} />
         </Provider>
       )
     );
@@ -215,6 +228,28 @@ it('fixes a docked selection, diffs it, retries the original, and undoes lossles
   await click('Undo');
   expect(content()).toBe('A rough sentence.');
   expect(host.textContent).not.toContain('applied to selection');
+});
+
+it('routes Mod+Z from the focused Diff button to Slate instead of the global shortcut', async () => {
+  const { content, select } = await mount();
+  await select(2, 7);
+  send.mockResolvedValueOnce(answer('clean'));
+  await click('Fix');
+  const diff = find('Diff')!;
+  await act(async () => diff.focus());
+  await click('Diff');
+  expect(document.activeElement).toBe(diff);
+  expect(host.querySelector('ins')?.textContent).toBe('clean');
+  const globalUndo = vi.fn();
+  window.addEventListener('keydown', globalUndo);
+  try {
+    await key(diff, 'z', { code: 'KeyZ', [usesCommandKey() ? 'metaKey' : 'ctrlKey']: true });
+    expect(content()).toBe('A rough sentence.');
+    expect(find('Diff')).toBeUndefined();
+    expect(globalUndo).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('keydown', globalUndo);
+  }
 });
 
 it.each([false, true])(
@@ -401,6 +436,29 @@ it('reserves the microphone, retries empty speech, and sends the spoken text as 
   expect(host.textContent).toContain('Voice edit applied to selection');
 });
 
+it('stops at the 25-second cap and automatically sends the captured voice instruction', async () => {
+  const dispose = vi.fn();
+  const stopAndFlush = vi.fn(async () => undefined);
+  capture.mockResolvedValue({ dispose, stopAndFlush });
+  const transcribe = vi
+    .fn<DictationTranscriber['transcribe']>()
+    .mockResolvedValue({ text: 'Make it formal.', seconds: 25 });
+  const { store, select, content } = await mount({ voice: { transcribe } });
+  send.mockResolvedValueOnce(answer('unpolished'));
+  await select(2, 7);
+  await click('Voice edit');
+  const { onFrame } = capture.mock.calls[0]![0];
+  await act(async () => onFrame(new Float32Array(24 * DICTATION_SAMPLE_RATE).fill(0.1)));
+  expect(transcribe).not.toHaveBeenCalled();
+  await act(async () => onFrame(new Float32Array(2 * DICTATION_SAMPLE_RATE).fill(0.1)));
+  expect(stopAndFlush).toHaveBeenCalledOnce();
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(store.get(instructionMicAtom)).toBeUndefined();
+  expect(transcribe.mock.calls[0]?.[0].size).toBe(44 + 25 * DICTATION_SAMPLE_RATE * 2);
+  expect(body()).toMatchObject({ instruction: 'Make it formal.', target_text: 'rough' });
+  expect(content()).toBe('A unpolished sentence.');
+});
+
 it('recovers failed rewrites and aborts late results when the composer switches rooms', async () => {
   const { render, content } = await mount();
   let resolve!: (response: Response) => void;
@@ -455,6 +513,32 @@ it('retries a startup 503 in the same mounted room', async () => {
   expect(find('AI edit')).toBeDefined();
   expect(content()).toBe('A rough sentence.');
 });
+
+it.each(['disabled', 'HTTP 404', 'thrown 403', 'thrown 404'] as const)(
+  'rechecks cached %s at the status TTL while mounted',
+  async (negative) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const statusProbe = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        if (negative === 'disabled') return Response.json({ ...enabled, enabled: false });
+        if (negative === 'HTTP 404') return new Response(null, { status: 404 });
+        throw new MindroomServerError(
+          'Client session refused.',
+          negative === 'thrown 403' ? 403 : 404
+        );
+      })
+      .mockImplementation(() => Response.json(enabled));
+    await mount({ statusProbe });
+    expect(find('AI edit')).toBeUndefined();
+    await act(async () => vi.advanceTimersByTimeAsync(STATUS_TTL - 1));
+    expect(statusProbe).toHaveBeenCalledTimes(1);
+    expect(find('AI edit')).toBeUndefined();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(statusProbe).toHaveBeenCalledTimes(2);
+    expect(find('AI edit')).toBeDefined();
+  }
+);
 
 it.each([true, false])(
   'a rewrite 503 keeps feedback visible after revalidation (enabled: %s)',
@@ -527,6 +611,31 @@ it('aborts a rewrite when the All Threads destination changes with the same draf
   const signal = send.mock.calls.at(-1)?.[1]?.signal;
   expect(signal?.aborted).toBe(false);
   await render('!another-destination:example.org');
+  expect(statusProbe).toHaveBeenCalledTimes(1);
+  expect(signal?.aborted).toBe(true);
+  expect(find('Cancel')).toBeUndefined();
+  await act(async () => resolve(answer('Never apply this')));
+  expect(content()).toBe('A rough sentence.');
+});
+
+it('aborts Home AI edits when the recipient changes without changing the draft or room', async () => {
+  const statusProbe = vi.fn(() => Response.json(enabled));
+  const { render, content } = await mount({
+    ownerKey: 'home-shared-draft',
+    recipientId: '@old:example.org',
+    statusProbe,
+  });
+  let resolve!: (response: Response) => void;
+  send.mockReturnValueOnce(
+    new Promise<Response>((done) => {
+      resolve = done;
+    })
+  );
+  await click('AI edit');
+  await click('Run');
+  const signal = send.mock.calls.at(-1)?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await render(undefined, false, '@new:example.org');
   expect(statusProbe).toHaveBeenCalledTimes(1);
   expect(signal?.aborted).toBe(true);
   expect(find('Cancel')).toBeUndefined();
