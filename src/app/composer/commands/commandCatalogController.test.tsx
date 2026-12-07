@@ -318,6 +318,35 @@ describe('room command discovery', () => {
     expect(h.controller.snapshot(h.room)).toEqual([brew]);
   });
 
+  it.each([
+    { sent: false, reconnectAfter: 9_000 },
+    { sent: true, reconnectAfter: 12_000 },
+  ])(
+    'reprobes on reconnect only if no encrypted attempt was sent (sent: $sent)',
+    async ({ sent, reconnectAfter }) => {
+      const agent = device('alpha');
+      const h = setup([agent]); // Members and signed devices are already cached.
+      h.sync.mockReturnValue(SyncState.Reconnecting);
+      h.send.mockRejectedValue(new Error('offline'));
+      h.controller.subscribe(h.room, vi.fn());
+      await vi.advanceTimersByTimeAsync(2_000);
+      if (sent) h.send.mockResolvedValueOnce({}); // One retry reached the server, but no bot replied.
+      await vi.advanceTimersByTimeAsync(reconnectAfter - 2_000);
+      expect(h.send.mock.calls.length).toBeGreaterThan(1);
+      const requestCount = h.requests.length;
+
+      h.send.mockResolvedValue({});
+      h.sync.mockReturnValue(SyncState.Syncing);
+      h.events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+      await h.flush();
+      expect(h.requests).toHaveLength(requestCount + (sent ? 0 : 1));
+      if (!sent) {
+        await h.reply(agent, [brew]);
+        expect(h.controller.snapshot(h.room)).toEqual([brew]);
+      }
+    }
+  );
+
   it('does not load members or send encrypted requests for a paused preview until navigation commits', async () => {
     const agent = device('alpha');
     const h = setup([agent]);

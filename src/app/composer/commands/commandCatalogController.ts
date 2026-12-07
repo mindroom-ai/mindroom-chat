@@ -191,7 +191,7 @@ class CommandCatalogController {
       if (kept.length !== cached.length) this.save(state, kept);
     }
     if (!query.devices.length) return this.stopQuery(state);
-    await sendEncryptedToDeviceRequest(
+    const delivered = await sendEncryptedToDeviceRequest(
       this.mx,
       COMMAND_CATALOG_REQUEST,
       query.devices,
@@ -200,6 +200,10 @@ class CommandCatalogController {
       (id) => query.responses.has(id),
       query.retryAbort.signal
     );
+    if (!delivered && state.query === query && !query.responses.size) {
+      state.lastRefresh = 0;
+      this.finishQuery(state, query);
+    }
   }
 
   private onResponse = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {
