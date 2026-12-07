@@ -754,7 +754,7 @@ export function RoomInput({
         // of MindRoom's commands (`/schedule`) has no `run` and goes out as typed.
         const unknownCommand = readUnknownCommand(editor.children, commands, mindroomCommands);
         if (unknownCommand !== undefined) {
-          showCommandProblem(unknownCommandProblem(t, unknownCommand));
+          showCommandProblem(unknownCommandProblem(t, unknownCommand, explicitMode));
           return;
         }
         const acting = readActingCommand(editor.children, commands);
@@ -1250,7 +1250,9 @@ export function RoomInput({
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;
-                void handleSend(undefined, false, { sendAnyway: JSON.stringify(editor.children) });
+                void handleSend(commandProblem.explicitMode, false, {
+                  sendAnyway: JSON.stringify(editor.children),
+                });
               }}
             >
               <Text size="B300">{t('featureUi.room.commandAutocomplete.sendAnyway')}</Text>

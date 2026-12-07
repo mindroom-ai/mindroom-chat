@@ -1,4 +1,5 @@
 import React, { createRef, useEffect } from 'react';
+import { Button } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,7 +59,7 @@ vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
-    Button: passthrough,
+    Button: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
     Icon: () => null,
     IconButton: passthrough,
     Icons: {},
@@ -360,6 +361,26 @@ describe('composer', () => {
       });
       expect(sentMode()).toBe('auto');
     });
+
+    it.each(['queue', 'steer', 'auto'])(
+      'keeps the explicit %s choice when confirming an unknown command',
+      async (mode) => {
+        state.mentionHasSuggestions = false;
+        state.plainText = '/bogus';
+        await mountComposer([{ type: 'paragraph', children: [{ text: '/bogus' }] }], {
+          threadId: '$root:example.org',
+        });
+        await act(async () => {
+          await renderer!.root.findByType(ComposerSendButton).props.onSend(mode);
+        });
+        expect(state.startSendSession).not.toHaveBeenCalled();
+        await act(async () => renderer!.root.findByType(Button).props.onClick());
+        expect(state.startSendSession).toHaveBeenCalledWith(
+          expect.objectContaining({ midTurnMode: mode, explicitMidTurnMode: true })
+        );
+        expect(sentMode()).toBe(mode);
+      }
+    );
 
     it('enables the Send button menu for staged files and distinguishes explicit picks from taps', async () => {
       state.mentionHasSuggestions = false;

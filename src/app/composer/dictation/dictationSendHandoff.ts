@@ -61,7 +61,7 @@ export type MountedDictationOwner = {
   restoreText: (fragment: Descendant[]) => void;
   restoreReplyDraft: (replyDraft: IReplyDraft) => void;
   restoreAttachments: (roomId: string, items: TUploadItem[]) => void;
-  onCommandProblem: (unknownCommand: string) => void;
+  onCommandProblem: (unknownCommand: string, explicitMode?: MidTurnMode) => void;
   onNoSpeech: () => void;
 };
 
@@ -606,7 +606,10 @@ export const startDetachedDictationSend = (
       restoreDraftAndCleanup(mergedFallback);
       settleJournal();
       if (blockedCommand.kind === 'unknown') {
-        getMountedOwner(store, ownerKey)?.onCommandProblem(blockedCommand.command);
+        getMountedOwner(store, ownerKey)?.onCommandProblem(
+          blockedCommand.command,
+          input.explicitMidTurnMode ? input.midTurnMode : undefined
+        );
       }
       return;
     }

@@ -66,7 +66,7 @@ const pour = { ...brew, name: 'pour', syntax: '/pour' };
 let client: MatrixClient;
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 
-const clients = new Set<EventEmitter>();
+const clients = new Set<MatrixClient>();
 const testRoom = (roomId: string, members: Set<string>) =>
   ({
     roomId,
@@ -79,9 +79,9 @@ const testRoom = (roomId: string, members: Set<string>) =>
 const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
   const members = new Set([viewer, REMOTE, ...devices.map(({ userId }) => userId)]);
   const room = testRoom(ROOM, members);
-  const otherRoom = testRoom(OTHER_ROOM, new Set([viewer, REMOTE]));
+  const otherMembers = new Set([viewer, REMOTE]);
+  const otherRoom = testRoom(OTHER_ROOM, otherMembers);
   const events = new EventEmitter();
-  clients.add(events);
   const requests: { request_id: string; room_id: string; version: number }[] = [];
   const encrypt = vi.fn(
     async (_type: string, targets: typeof devices, payload: (typeof requests)[number]) => {
@@ -121,6 +121,7 @@ const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
       encryptToDeviceMessages: encrypt,
     }),
   }) as unknown as MatrixClient;
+  clients.add(mx);
   const controller = getCommandCatalogController(mx);
   const flush = () =>
     act(async () => {
@@ -158,6 +159,7 @@ const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
   return {
     room,
     otherRoom,
+    otherMembers,
     mx,
     controller,
     requests,
@@ -177,7 +179,7 @@ describe('room command discovery', () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   });
   afterEach(() => {
-    clients.forEach((events) => events.emit(ClientEvent.Sync, SyncState.Stopped));
+    clients.forEach((mx) => closeClient(mx));
     clients.clear();
     localStorage.clear();
     vi.useRealTimers();
@@ -268,42 +270,52 @@ describe('room command discovery', () => {
     unmount();
   });
 
-  it('probes again after sync resumes and the composer remounts on the same client', async () => {
+  it('probes again after sync resumes without remounting the composer', async () => {
     const agent = device('alpha');
     const h = setup([agent]);
     client = h.mx;
-    const mount = () => renderHook(() => useRoomMindroomCommands(h.room));
-    const first = mount();
+    const { result, unmount } = renderHook(() => useRoomMindroomCommands(h.room));
     await h.flush();
     await h.reply(agent, [brew]);
-    expect(first.result.current).toEqual([brew]);
+    expect(result.current).toEqual([brew]);
 
     act(() => {
       h.sync.mockReturnValue(SyncState.Stopped);
       h.events.emit(ClientEvent.Sync, SyncState.Stopped, SyncState.Syncing);
     });
-    expect(first.result.current).toBe(LEGACY_MINDROOM_COMMANDS);
-    first.unmount();
-    const stopped = mount();
     await h.flush();
     expect(h.requests).toHaveLength(1);
-    expect(h.events.listenerCount(ClientEvent.Event)).toBe(0);
-    stopped.unmount();
+    expect(vi.getTimerCount()).toBe(0);
 
-    h.sync.mockReturnValue(SyncState.Syncing);
-    const resumed = mount();
+    h.sync.mockReturnValue(SyncState.Prepared);
+    h.events.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Stopped);
     await h.flush();
     expect(h.requests).toHaveLength(2);
     await h.reply(agent, []);
-    expect(resumed.result.current).toEqual([]);
-    expect(h.events.listenerCount(ClientEvent.Event)).toBe(1);
+    expect(result.current).toEqual([]);
 
     act(() => closeClient(h.mx));
-    resumed.unmount();
-    mount();
+    expect(result.current).toBe(LEGACY_MINDROOM_COMMANDS);
+    unmount();
     await h.flush();
     expect(h.requests).toHaveLength(2);
     expect(h.events.listenerCount(ClientEvent.Event)).toBe(0);
+  });
+
+  it('discovers commands on reconnect after an offline member load fails', async () => {
+    const agent = device('alpha');
+    const h = setup([agent]);
+    vi.spyOn(h.room, 'membersLoaded').mockReturnValue(false);
+    vi.mocked(h.room.loadMembersIfNeeded).mockRejectedValueOnce(new Error('offline'));
+    h.controller.subscribe(h.room, vi.fn());
+    await h.flush();
+    expect(h.requests).toHaveLength(0);
+
+    h.events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+    await h.flush();
+    expect(h.requests).toHaveLength(1);
+    await h.reply(agent, [brew]);
+    expect(h.controller.snapshot(h.room)).toEqual([brew]);
   });
 
   it('does not load members or send encrypted requests for a paused preview until navigation commits', async () => {
@@ -492,7 +504,8 @@ describe('room command discovery', () => {
     async (invalidation) => {
       const agent = device('alpha');
       const h = setup([agent]);
-      const unsubscribe = h.controller.subscribe(h.room, vi.fn());
+      h.otherMembers.add(agent.userId);
+      const unsubscribe = h.controller.subscribe(h.otherRoom, vi.fn());
       await h.flush();
       await h.reply(agent, [brew]);
       unsubscribe();
@@ -507,13 +520,41 @@ describe('room command discovery', () => {
 
       // A fresh client reads only disk, even when no shutdown handler ran for the old one.
       const restarted = setup([agent]);
+      restarted.otherMembers.add(agent.userId);
       client = restarted.mx;
-      const { result } = renderHook(() => useRoomMindroomCommands(restarted.room));
+      const { result } = renderHook(() => useRoomMindroomCommands(restarted.otherRoom));
       expect(result.current).toEqual([brew]);
       await restarted.flush();
       expect(restarted.requests).toHaveLength(1);
       await restarted.reply(agent, []);
       expect(result.current).toEqual([]);
+    }
+  );
+
+  it.each(['fallback', 'reply'])(
+    'refreshes a watched room sharing the reloaded agent on %s',
+    async (when) => {
+      const agent = device('alpha');
+      const h = setup([agent]);
+      h.otherMembers.add(agent.userId);
+      h.controller.subscribe(h.otherRoom, vi.fn());
+      await h.flush();
+      await h.reply(agent, [brew]);
+
+      h.events.emit(ClientEvent.Event, textEvent(VIEWER, '/reload-plugins'));
+      await h.flush();
+      expect(h.requests.map(({ room_id }) => room_id)).toEqual([OTHER_ROOM]);
+      if (when === 'fallback') await vi.advanceTimersByTimeAsync(5_000);
+      else {
+        h.events.emit(
+          ClientEvent.Event,
+          textEvent(agent.userId, 'Reloaded plugins', '$reply', replyTo('$reload'))
+        );
+        await h.flush();
+      }
+      expect(h.requests.map(({ room_id }) => room_id)).toEqual([OTHER_ROOM, OTHER_ROOM]);
+      await h.reply(agent, [pour]);
+      expect(h.controller.snapshot(h.otherRoom)).toEqual([pour]);
     }
   );
 
@@ -649,7 +690,7 @@ describe('room command discovery', () => {
     expect(vi.getTimerCount()).toBe(0);
     h.controller.subscribe(h.room, vi.fn());
     h.events.emit(ClientEvent.Event, textEvent(VIEWER, '/reload-plugins', '$before-stop'));
-    h.events.emit(ClientEvent.Sync, SyncState.Stopped);
+    closeClient(h.mx);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(h.requests).toHaveLength(3);
     expect(vi.getTimerCount()).toBe(0);

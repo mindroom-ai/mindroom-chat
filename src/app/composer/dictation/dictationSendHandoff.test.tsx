@@ -1000,6 +1000,8 @@ describe('dictationSendHandoff', () => {
         ownerKey: key,
         docSnapshot: makeDoc('/bogus'),
         commandsSnapshot,
+        midTurnMode: 'steer',
+        explicitMidTurnMode: true,
         sessions: { startSendSession, restoreText: vi.fn() },
       })
     );
@@ -1010,6 +1012,7 @@ describe('dictationSendHandoff', () => {
     expect(onCommandProblem).toHaveBeenCalledWith({
       message: 'featureUi.room.commandAutocomplete.unknown:/bogus',
       allowSendAnyway: true,
+      explicitMode: 'steer',
     });
     expect(startSendSession).not.toHaveBeenCalled();
 

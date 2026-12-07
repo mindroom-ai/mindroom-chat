@@ -9,6 +9,7 @@ import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './commands/agen
 import type { CommandRefusal } from './commands/commandRefusal';
 import type { SlashCommand } from './commands/useCommands';
 import { readableReason } from '../lib/errorReason';
+import type { MidTurnMode } from '../preferences/midTurnModes';
 
 type CommandPrefix = typeof AutocompletePrefix.Command;
 
@@ -56,11 +57,20 @@ const argumentText = (nodes: Descendant[]): string =>
     })
     .join('');
 
-export type CommandProblem = { message: string; allowSendAnyway?: true };
+export type CommandProblem = {
+  message: string;
+  allowSendAnyway?: true;
+  explicitMode?: MidTurnMode;
+};
 
-export const unknownCommandProblem = (t: TFunction, name: string): CommandProblem => ({
+export const unknownCommandProblem = (
+  t: TFunction,
+  name: string,
+  explicitMode?: MidTurnMode
+): CommandProblem => ({
   message: t('featureUi.room.commandAutocomplete.unknown', { command: `/${name}` }),
   allowSendAnyway: true,
+  ...(explicitMode !== undefined && { explicitMode }),
 });
 
 export type ActingCommand = {

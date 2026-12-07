@@ -419,9 +419,9 @@ export const useRoomInputDictation = ({
       restoreReplyDraft: (reply) => callbacksRef.current.restoreReplyDraft?.(reply),
       restoreAttachments: (targetRoomId, items) =>
         callbacksRef.current.restoreAttachments?.(targetRoomId, items),
-      onCommandProblem: (unknownCommand) => {
+      onCommandProblem: (unknownCommand, explicitMode) => {
         callbacksRef.current.onCommandProblem?.(
-          unknownCommandProblem(callbacksRef.current.t, unknownCommand)
+          unknownCommandProblem(callbacksRef.current.t, unknownCommand, explicitMode)
         );
       },
       onNoSpeech: () => setLocalNotice(callbacksRef.current.t('composer.dictation.noSpeech')),

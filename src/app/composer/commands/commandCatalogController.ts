@@ -64,7 +64,6 @@ class CommandCatalogController {
   private readonly watched = new Map<string, WatchedRoom>();
   private unhookClose?: () => void;
   private refreshTimer?: ReturnType<typeof setTimeout>;
-  private disposed = false;
 
   constructor(private readonly mx: MatrixClient) {
     this.userId = mx.getUserId();
@@ -72,27 +71,24 @@ class CommandCatalogController {
     this.observeReload = createPluginReloadObserver(mx);
   }
 
-  private available = () =>
-    this.userId === this.mx.getUserId() &&
-    !isClientClosed(this.mx) &&
-    this.mx.getSyncState() !== SyncState.Stopped;
-  private active = () => !this.disposed && this.available();
+  // Keep display seeds and subscriptions while sync is paused, but don't probe.
+  private available = () => this.userId === this.mx.getUserId() && !isClientClosed(this.mx);
+  private active = () => this.available() && this.mx.getSyncState() !== SyncState.Stopped;
 
   private joinedCatalogs(room: Room) {
     const catalogs = this.cache.rooms.get(room.roomId);
-    if (!catalogs?.length || !this.active()) return [];
+    if (!catalogs?.length || !this.available()) return [];
     const candidates = joinedModelCandidates(this.mx, room);
     return catalogs.filter(({ userId }) => candidates.includes(userId));
   }
 
   seed = (room: Room) => mergeRuntimeCommands(this.joinedCatalogs(room));
   snapshot = (room: Room) =>
-    this.active() ? this.watched.get(room.roomId)?.commands : LEGACY_MINDROOM_COMMANDS;
+    this.available() ? this.watched.get(room.roomId)?.commands : LEGACY_MINDROOM_COMMANDS;
 
   subscribe(room: Room, listener: () => void): () => void {
     if (!this.available()) return () => undefined;
     if (!this.unhookClose) {
-      this.disposed = false;
       this.unhookClose = onClientClose(this.mx, this.dispose);
       this.mx.on(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
       this.mx.on(ClientEvent.Sync, this.onSync);
@@ -171,7 +167,9 @@ class CommandCatalogController {
     };
     state.query = query;
     void this.request(state, query).catch(() => {
-      if (state.query === query) this.finishQuery(state, query);
+      if (state.query !== query) return;
+      state.lastRefresh = 0;
+      this.finishQuery(state, query);
     });
   }
 
@@ -269,16 +267,24 @@ class CommandCatalogController {
     const reload = this.active() && this.observeReload(event);
     if (!reload) return;
     const { room, isCommand } = reload;
-    this.cache.markStale((roomId) => roomId === room.roomId);
-    const state = this.watched.get(room.roomId);
-    if (!state) return;
-    clearTimeout(state.reloadTimer);
-    // The backend publishes before replying. A late reply still supersedes the fallback probe.
-    const refresh = () => this.refresh(room, { force: true });
-    if (isCommand) {
-      this.stopQuery(state);
-      state.reloadTimer = setTimeout(refresh, RELOAD_REPLY_FALLBACK);
-    } else refresh();
+    const users = isCommand ? joinedModelCandidates(this.mx, room) : [event.getSender()];
+    this.cache.markStale(
+      (id, catalogs) => id === room.roomId || catalogs.some(({ userId }) => users.includes(userId))
+    );
+    this.watched.forEach((state, id) => {
+      if (
+        id !== room.roomId &&
+        !joinedModelCandidates(this.mx, state.room).some((userId) => users.includes(userId))
+      )
+        return;
+      clearTimeout(state.reloadTimer);
+      // The backend publishes before replying. A late reply still supersedes the fallback probe.
+      const refresh = () => this.refresh(state.room, { force: true });
+      if (isCommand) {
+        this.stopQuery(state);
+        state.reloadTimer = setTimeout(refresh, RELOAD_REPLY_FALLBACK);
+      } else refresh();
+    });
   };
 
   private onDevices = (users: string[]) => {
@@ -310,7 +316,7 @@ class CommandCatalogController {
 
   private scheduleRefresh() {
     clearTimeout(this.refreshTimer);
-    if (this.disposed || !this.watched.size || document.visibilityState !== 'visible') return;
+    if (!this.active() || !this.watched.size || document.visibilityState !== 'visible') return;
     const now = Date.now();
     let next = TTL;
     for (const { lastRefresh } of this.watched.values()) {
@@ -328,14 +334,34 @@ class CommandCatalogController {
     this.scheduleRefresh();
   };
   private onSync = (state: SyncState, previous: SyncState | null) => {
-    if (state === SyncState.Stopped) this.dispose();
-    else if (state === SyncState.Prepared || (state === SyncState.Syncing && previous !== state)) {
+    if (state === SyncState.Stopped) {
+      if (isClientClosed(this.mx)) this.dispose();
+      else this.pause();
+    } else if (
+      state === SyncState.Prepared ||
+      (state === SyncState.Syncing && previous !== state)
+    ) {
       this.refreshWatched();
     }
   };
 
+  private stopTimers() {
+    clearTimeout(this.refreshTimer);
+    this.watched.forEach((state) => {
+      this.stopQuery(state);
+      clearTimeout(state.reloadTimer);
+    });
+  }
+
+  private pause() {
+    this.stopTimers();
+    this.watched.forEach((state) => {
+      state.lastRefresh = 0;
+    });
+    this.cache.markStale(() => true);
+  }
+
   private dispose = () => {
-    this.disposed = true;
     this.unhookClose?.();
     this.unhookClose = undefined;
     this.mx.removeListener(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
@@ -347,15 +373,9 @@ class CommandCatalogController {
     this.mx.removeListener(MatrixEventEvent.Decrypted, this.onMessage);
     this.mx.removeListener(RoomEvent.LocalEchoUpdated, this.onMessage);
     document.removeEventListener('visibilitychange', this.refreshWatched);
-    clearTimeout(this.refreshTimer);
-    this.watched.forEach((view) => {
-      this.stopQuery(view);
-      clearTimeout(view.reloadTimer);
-      this.publish(view);
-    });
+    this.stopTimers();
+    this.watched.forEach((view) => this.publish(view));
     this.watched.clear();
-    // A stopped client can resume and remount after missing invalidations; a closed one cannot.
-    if (!isClientClosed(this.mx)) this.cache.markStale(() => true);
   };
 }
 
