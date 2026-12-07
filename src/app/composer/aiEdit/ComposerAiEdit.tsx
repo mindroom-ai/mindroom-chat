@@ -29,6 +29,7 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 
 function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boolean }) {
   const { t } = useTranslation();
+  const secondaryAction = floating ? css.GhostPill : css.PresetChip;
   return (
     <>
       <button
@@ -41,18 +42,13 @@ function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boo
       </button>
       {floating && <span className={css.Hairline} aria-hidden />}
       {ai.showVoice && (
-        <button
-          type="button"
-          className={floating ? css.GhostPill : css.PresetChip}
-          {...selectionPress}
-          onClick={ai.speak}
-        >
+        <button type="button" className={secondaryAction} {...selectionPress} onClick={ai.speak}>
           <Icon size="100" src={Icons.Mic} aria-hidden /> {t('composer.aiEdit.actions.voice')}
         </button>
       )}
       <button
         type="button"
-        className={css.GhostPill}
+        className={secondaryAction}
         {...selectionPress}
         onClick={() => ai.open(true)}
       >
@@ -162,7 +158,7 @@ export function AiEditSparkle({ ai }: { ai: AiEdit }) {
           onMouseDown={keepSelection}
           onClick={() => ai.open()}
         >
-          <IconSparkles size={18} stroke={1.65} aria-hidden />
+          <IconSparkles className={css.SparkleIcon} stroke={1.65} aria-hidden />
         </IconButton>
       )}
     </IconTooltip>

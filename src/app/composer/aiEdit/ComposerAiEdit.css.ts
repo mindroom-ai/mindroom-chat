@@ -42,6 +42,11 @@ export const Hairline = style({
   blockSize: 14,
   backgroundColor: color.Surface.ContainerLine,
 });
+export const SparkleIcon = style({
+  inlineSize: config.size.X400,
+  blockSize: config.size.X400,
+  flexShrink: 0,
+});
 
 const Button = style({
   display: 'inline-flex',
