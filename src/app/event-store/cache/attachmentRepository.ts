@@ -35,6 +35,7 @@ import {
 import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
 
 export type CachedAttachmentSource = {
+  tier?: EventAttachment['tier'];
   owner?: EventAttachmentOwner;
   mxcUri: string;
   encryptedFile?: IEncryptedFile;
@@ -261,6 +262,9 @@ export const downloadCachedAttachment = async (
       !parseLongTextJsonSidecar(await consumerBlob.text())
     ) {
       throw new Error('Invalid long-text body JSON');
+    }
+    if (source.tier === 'canvas' && !(await consumerBlob.text()).trim()) {
+      throw new Error('Empty canvas document');
     }
     const metadata = raw.cached
       ? await getCachedAttachmentMetadata(sessionId, source.mxcUri)

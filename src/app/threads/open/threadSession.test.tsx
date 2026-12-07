@@ -16,6 +16,8 @@ import {
   loadThreadCachedSnapshot,
   type ThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
+import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
+import { hydrateLongTextSource } from '../../matrix/protocol/longText';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
 
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
@@ -761,6 +763,44 @@ describe('thread session opening', () => {
     expect(view.session.commands.isCurrent(lease)).toBe(true);
     view.unmount();
     expect(view.session.commands.isCurrent(lease)).toBe(false);
+  });
+
+  it('warms reconciled rows delivered after the cached thread has painted and warmed', async () => {
+    const fixture = openFixture();
+    const sidecar = (name: string) => ({
+      url: `mxc://example.org/${name}`,
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+    Object.assign(fixture.reply.getContent(), sidecar('cached-reply'));
+    const repaired = new MatrixEvent({
+      ...fixture.reply.event,
+      event_id: '$repaired',
+      content: { ...fixture.reply.getContent(), ...sidecar('repaired-reply') },
+    });
+    const hydrate = vi
+      .spyOn(attachmentRepository, 'hydrateCachedLongText')
+      .mockImplementation((mx, source) =>
+        hydrateLongTextSource(source, async () => '{"body":"Full reply"}', mx)
+      );
+    vi.mocked(loadThreadCachedSnapshot).mockReset().mockResolvedValue(fixture.cache());
+    const view = renderOpen(fixture.runtime, {
+      roomId: fixture.runtime.room.roomId,
+      threadId: '$a',
+    });
+    try {
+      await vi.waitFor(() => expect(hydrate).toHaveBeenCalledOnce());
+      expect(view.session.snapshot.open.firstPaintHeld).toBe(false);
+      expect(hydrate.mock.calls[0]?.[1].mxcUri).toBe('mxc://example.org/cached-reply');
+      const { onRepaired } = vi.mocked(fixture.runtime.reconcile).mock.calls[0]![0];
+      act(() => onRepaired?.([repaired]));
+      expect(fixture.rendered.get('$repaired')).toBe(repaired);
+      await vi.waitFor(() => expect(hydrate).toHaveBeenCalledTimes(2));
+      expect(hydrate.mock.calls[1]?.[1].mxcUri).toBe('mxc://example.org/repaired-reply');
+      expect(view.session.snapshot.open.firstPaintHeld).toBe(false);
+    } finally {
+      view.unmount();
+      hydrate.mockRestore();
+    }
   });
 
   it('keeps the tail of a complete cache when the SDK finishes before the next render', async () => {

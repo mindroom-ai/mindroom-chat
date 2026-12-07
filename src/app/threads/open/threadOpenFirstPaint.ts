@@ -27,6 +27,8 @@ import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '..
 export const THREAD_FIRST_PAINT_CAP_MS = 600;
 /** The last rows whose long texts load before the first paint, so they mount whole. */
 const FIRST_PAINT_LONG_TEXT_ROWS = 10;
+/** Do not speculatively retain every parsed sidecar in a large thread. */
+const MAX_WARM_LONG_TEXTS = 32;
 
 const isReplyRow = (mEvent: MatrixEvent, threadId: string): boolean =>
   !!mEvent.getId() &&
@@ -74,6 +76,7 @@ export const warmThreadContentCache = async (
 ): Promise<void> => {
   function* coldLoads() {
     const canvasPages = new Set<string>();
+    const longTexts = new Set<string>();
     for (let index = rows.length - 1; index >= 0 && !signal.aborted; index -= 1) {
       const row = rows[index]!;
       const eventId = row.getId();
@@ -83,8 +86,14 @@ export const warmThreadContentCache = async (
       const readOwner = () =>
         getEventAttachmentOwnerForRevision(row, edit?.getId() ?? eventId, edit);
       const source = getLongTextSource(content);
-      if (source && !getCachedLongTextContent(source, mx)) {
-        yield () => hydrateCachedLongText(mx, { ...source, owner: readOwner() }, signal);
+      if (source && longTexts.size < MAX_WARM_LONG_TEXTS) {
+        const key = getLongTextSourceIdentity(source);
+        if (!longTexts.has(key)) {
+          longTexts.add(key);
+          if (!getCachedLongTextContent(source, mx)) {
+            yield () => hydrateCachedLongText(mx, { ...source, owner: readOwner() }, signal);
+          }
+        }
       }
       // Loading more than this (including already warm pages) would evict the tail again.
       if (canvasPages.size >= MAX_CACHED_CANVAS_PAGES) continue;
@@ -94,7 +103,11 @@ export const warmThreadContentCache = async (
       if (canvasPages.has(key)) continue;
       canvasPages.add(key);
       if (getCachedCanvasDocument(mx, document) === undefined) {
-        yield () => hydrateCachedCanvasDocument(mx, readOwner(), document, signal);
+        yield () =>
+          hydrateCachedCanvasDocument(mx, row.getRoomId(), document, {
+            owner: readOwner(),
+            signal,
+          });
       }
     }
   }
@@ -176,6 +189,7 @@ export const createThreadFirstPaintGate = ({
   };
   return {
     held,
+    isOpen: () => open,
     /** The view has every reply: load its tail, then paint. A call while loading reads it again. */
     ready: () => {
       if (open || loading) return;

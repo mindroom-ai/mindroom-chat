@@ -1,4 +1,4 @@
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadCachedAttachment,
@@ -170,7 +170,7 @@ const canvasReply = (index: number) => {
 };
 
 it('warms cold canvas and long-text rows newest first, with four cancellable workers', async () => {
-  const mx = {} as MatrixClient;
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
   const controller = new AbortController();
   await hydrateLongTextSource(source('long-7'), async () => '{"body":"cached"}', mx);
   vi.mocked(downloadCachedAttachment).mockResolvedValueOnce(new Blob(['<p>Cached</p>']));
@@ -253,7 +253,7 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
 });
 
 it('keeps the newest canvas pages when a thread has more uploads than the cache can hold', async () => {
-  const mx = {} as MatrixClient;
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
   const count = MAX_CACHED_CANVAS_PAGES + 1;
   const rows = Array.from({ length: count }, (_, index) => canvasReply(index));
   const html = '<p>Report</p>';
@@ -275,4 +275,16 @@ it('keeps the newest canvas pages when a thread has more uploads than the cache 
   expect(getCachedCanvasDocument(mx, canvasDoc(1))).toBe(html);
   expect(getCachedCanvasDocument(mx, canvasDoc(count - 1))).toBe(html);
   expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
+});
+
+it('limits speculative sidecar hydration to the newest distinct long texts', async () => {
+  const mx = {} as MatrixClient;
+  const rows = Array.from({ length: 40 }, (_, index) => reply(index, true));
+  rows.push(reply(39, true));
+  await hydrateLongTextSource(source('long-39'), async () => '{"body":"cached"}', mx);
+  await warmThreadContentCache(mx, rows, undefined, new AbortController().signal);
+  const loaded = vi.mocked(hydrateCachedLongText).mock.calls.map(([, sidecar]) => sidecar.mxcUri);
+  expect(loaded).toHaveLength(31);
+  expect(loaded[0]).toBe('mxc://example.org/long-38');
+  expect(loaded.at(-1)).toBe('mxc://example.org/long-8');
 });

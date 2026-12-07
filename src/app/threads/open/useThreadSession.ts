@@ -225,15 +225,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         countCacheProbe('threadOpens');
         viewport.resetForOpen();
         const shouldScrollToLatestOnOpen = !eventId;
-        const threadOpenSeedSession = createThreadOpenSeedSession({
-          debugTraceId,
-          seed: runtime.seed,
-          room,
-          roomTimelineSet: room.getUnfilteredTimelineSet(),
-          setSupplementalThreadEvents: render.append,
-          shouldScrollToLatestOnOpen,
-          threadId,
-        });
         let mounted = true;
         const isCurrentThreadOpen = () =>
           mounted &&
@@ -253,10 +244,22 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined,
           () => logTimelineDebug(debugTraceId, 'thread-content-warmup-error')
         );
-        let paintHeld = false;
         const scheduleWarmContent = () => {
-          if (!paintHeld && isCurrentThreadOpen()) warmup.schedule();
+          if (firstPaint.isOpen() && isCurrentThreadOpen()) warmup.schedule();
         };
+        const appendOpenRows: typeof render.append = (id, events) => {
+          render.append(id, events);
+          scheduleWarmContent();
+        };
+        const threadOpenSeedSession = createThreadOpenSeedSession({
+          debugTraceId,
+          seed: runtime.seed,
+          room,
+          roomTimelineSet: room.getUnfilteredTimelineSet(),
+          setSupplementalThreadEvents: appendOpenRows,
+          shouldScrollToLatestOnOpen,
+          threadId,
+        });
         // A first open that knows of replies its first rows leave out shows the loading state
         // until a view without them is in and its last long texts have loaded, not the root and
         // newest reply with the rest arriving between them a moment later. Its long texts are
@@ -267,7 +270,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           readTail: () => getTailLongTextSources(readRows(), readTimelineSet()),
           onRelease: () => {
             if (!isCurrentThreadOpen()) return;
-            paintHeld = false;
             publish((current) => ({
               ...current,
               open: { ...current.open, firstPaintHeld: false },
@@ -275,7 +277,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             scheduleWarmContent();
           },
         });
-        paintHeld = firstPaint.held;
         const resetForOpen = () => {
           reset(shouldScrollToLatestOnOpen, firstPaint.held);
           render.reset(threadId);
@@ -303,7 +304,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               if (!liveProgressed) pinThreadToBottomOnOpen();
             },
             scheduleReconcile: runtime.reconcile,
-            setSupplementalThreadEvents: render.append,
+            setSupplementalThreadEvents: appendOpenRows,
             notifyEventsChanged,
             hydrateThreadFromCache: async (expectedThreadId) => {
               const page = await hydrateThreadFromCache(
@@ -316,7 +317,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               if (!page || !isCurrentThreadOpen()) return undefined;
               cachedHasMoreBack = hasThreadCacheBackwardGap(page.cacheCoverage);
               if (page.hydratedEvents?.length) {
-                render.append(expectedThreadId, page.hydratedEvents);
+                appendOpenRows(expectedThreadId, page.hydratedEvents);
                 cacheChangedRows = true;
               }
               return page;
@@ -346,7 +347,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }).then((result) => {
             cacheResult = result;
             if (cacheComplete) firstPaint.ready();
-            scheduleWarmContent();
           });
 
         // Storage can stall independently of the homeserver. Start server loading now;
@@ -363,7 +363,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               pinThreadToBottomOnOpen,
               onThreadLoadError: runtime.onThreadLoadError,
               persistThreadEventCache,
-              setSupplementalThreadEvents: render.append,
+              setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {
                 if (!isCurrentThreadOpen()) return;
                 if (observation.kind === 'load-error') {
@@ -448,12 +448,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             }));
             if (shouldScrollToLatestOnOpen) {
               if (!hasForwardGap) pinThreadToBottomOnOpen();
-              const refreshed = await refreshLatest(threadId, {
+              await refreshLatest(threadId, {
                 ...runtime,
+                render: { ...render, append: appendOpenRows },
                 beginCacheWrite: () => persistThreadEventCache,
               });
               if (!isCurrentThreadOpen()) return;
-              if (refreshed) scheduleWarmContent();
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
                 hasForwardGap,
