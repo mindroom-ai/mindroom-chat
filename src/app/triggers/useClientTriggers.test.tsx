@@ -12,6 +12,7 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mindroomTransport } from '../computer/mindroomTransport';
 import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { ClientConfigProvider } from '../config/useClientConfig';
@@ -148,7 +149,7 @@ it.each([
   }
 );
 
-it('shares server requests, including for unloaded publishers but not for publishers who left', async () => {
+it('shares room-route requests, including for unloaded publishers but not for publishers who left', async () => {
   const mx = createMatrixClient();
   const a = makeRoom(mx, '!a:example.org');
   const b = makeRoom(mx, '!b:example.org', secondary, null);
@@ -193,7 +194,7 @@ it('shares server requests, including for unloaded publishers but not for publis
       [secondary, '/api/client/triggers'],
     ])
   );
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
   expect(all.result.current.get(a.roomId)?.[0]?.triggerId).toBe('primary');
   expect(all.result.current.get(b.roomId)?.[0]?.triggerId).toBe('secondary');
   expect(all.result.current.get(c.roomId)?.[0]?.triggerId).toBe('deployment');
@@ -226,8 +227,12 @@ it('routes an unloaded agent DM after an m.direct update', async () => {
 
 it('does not request room endpoints after the shared request rejects', async () => {
   const mx = createMatrixClient();
-  makeRoom(mx, '!a:example.org');
+  const a = makeRoom(mx, '!a:example.org');
   makeRoom(mx, '!b:example.org');
+  const transport = mindroomTransport(mx, {
+    directOrigin: primary,
+    matrix: { scope: 'room', roomId: a.roomId },
+  });
   const queryClient = new QueryClient();
   send.mockImplementation(() => {
     throw new TypeError('Failed to fetch');
@@ -236,13 +241,15 @@ it('does not request room endpoints after the shared request rejects', async () 
     wrapper: makeWrapper(queryClient, () => mx),
   });
   await waitFor(() =>
-    expect(
-      queryClient.getQueryState(clientTriggersOptions(mx, { key: primary } as never).queryKey)
-        ?.status
-    ).toBe('error')
+    expect(queryClient.getQueryState(clientTriggersOptions(mx, transport).queryKey)?.status).toBe(
+      'error'
+    )
   );
   expect(result.current.size).toBe(0);
-  expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
+  expect(send.mock.calls).toEqual([
+    [primary, '/api/client/triggers'],
+    [primary, '/api/client/triggers'],
+  ]);
 });
 
 it('keeps cached rows while paused without fetching or sharing them with another client', async () => {

@@ -23,16 +23,11 @@ export { ComputerApiError, MindroomServerError };
 export type { ComputerSessionClient };
 export type { ComputerStatus, ComputerStreamConnection } from '../app/computer/types';
 
-/** A MindRoom server: the room's, which `useMindroomServer` gives, or an agent's own. */
-export type MindroomServerCapabilities = {
-  http: boolean;
-  directHttp: boolean;
-  websockets: boolean;
-  directToken: boolean;
-  mxcSidecar: boolean;
-  activeCarrier: 'direct' | 'matrix' | 'unknown';
-};
+/** Capabilities of the transport behind a MindRoom server. */
+export type MindroomServerCapabilities =
+  import('../app/lib/mindroomHttp').MindroomTransportCapabilities;
 
+/** A MindRoom server: the room's, which `useMindroomServer` gives, or an agent's own. */
 export type MindroomServer = {
   /** Available carriers and features, when provided by the host. */
   capabilities?: MindroomServerCapabilities;

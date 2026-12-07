@@ -4,7 +4,9 @@ import { createSessionId } from '../../matrix/session/sessions';
 import { isJoined } from '../../matrix/state/roomList';
 import { getNativeIOSSpeechAvailability } from '../../native/nativeAudio';
 import type { ClientConfig } from '../../config/useClientConfig';
-import { directMindroomTransport } from '../../computer/mindroomTransport';
+import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { directMindroomTransport, mindroomTransport } from '../../computer/mindroomTransport';
+import { pinnedMatrixTarget } from '../../lib/mindroomHttp';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { trustedServerOrigins } from '../../computer/agentServer';
 import {
@@ -119,6 +121,18 @@ const resolveRecoveryTranscriber = (
   targetKey?: string,
   originRoomId?: string
 ): { client?: DictationTranscriber; roomId?: string; originApiUrl?: string } => {
+  const matrix = pinnedMatrixTarget(targetKey);
+  if (matrix) {
+    const { roomId, agentUserId } = matrix;
+    if (
+      roomId !== originRoomId ||
+      !isMindroomAgentUserIdForViewer(agentUserId, mx.getUserId() ?? undefined)
+    )
+      return {};
+    const room = mx.getRoom(roomId);
+    if (!room || !isJoined(room) || room.getMember(agentUserId)?.membership !== 'join') return {};
+    return { roomId, client: new DictationClient(mindroomTransport(mx, { matrix })) };
+  }
   const trusted = trustedServerOrigins(clientConfig.mindroom?.computers);
   const origin = resolveComputerApiUrl(targetKey);
   if (!origin || (trusted && !trusted.has(origin))) return {};
@@ -183,7 +197,8 @@ const offerRecoveredDictation = async (
     elapsedMs: prepared.effectiveElapsedMs,
     originApiUrl: sessionOriginApiUrl,
     originTargetKey,
-    originRoomId: roomId,
+    originRoomId:
+      roomId ?? (originTargetKey?.startsWith('matrix-peer:') ? meta.originRoomId : undefined),
     records: prepared.records,
     groups: prepared.groups,
     initialSegmentIndex: prepared.initialSegmentIndex,

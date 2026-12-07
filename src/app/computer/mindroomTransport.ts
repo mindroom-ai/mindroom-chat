@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
 import { onClientClose } from '../matrix/client/closeClient';
-import type { MindroomServerCapabilities } from '../../client-sdk/server';
 import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
 import {
@@ -11,36 +11,19 @@ import {
   MindroomServerError,
   type ClientSessions,
 } from './clientSessions';
+import {
+  matrixPeerKey,
+  validateMindroomPath,
+  responseTargetKeys,
+  type MatrixHttpTargetSpec,
+  type MindroomCarrier,
+  type MindroomRequestInit,
+  type MindroomTransportCapabilities,
+} from '../lib/mindroomHttp';
+
 import { disposeMindroomTransports, mindroomTransports } from './mindroomTransportLifecycle';
 
-export type MindroomTransportCapabilities = MindroomServerCapabilities;
-export type MindroomRequestInit = RequestInit & { timeoutMs?: number };
-export type MindroomCarrier = {
-  readonly kind: 'direct' | 'matrix';
-  send(path: string, init?: MindroomRequestInit): Promise<Response>;
-  sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
-  dispose?(): void;
-};
-export type MindroomFetch = Pick<MindroomCarrier, 'send'>;
-export type MatrixHttpTargetSpec =
-  | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string> }
-  | { scope: 'agent'; roomId: string; agentUserId: string; hintedDeviceId?: string };
-
 type TransportTarget = { directOrigin?: string; matrix?: MatrixHttpTargetSpec };
-
-export const matrixPeerKey = (roomId: string, agentUserId?: string) =>
-  `matrix-peer:${encodeURIComponent(roomId)}${agentUserId === undefined ? '' : `:${encodeURIComponent(agentUserId)}`}`;
-
-export const validateMindroomPath = (input: string): { path: string; query: string } => {
-  const base = 'https://mindroom.internal';
-  if (!input.startsWith('/') || input.startsWith('//') || new URL(input, base).origin !== base)
-    throw new TypeError('Expected a path on the MindRoom server.');
-  const index = input.indexOf('?');
-  // Keep the original spelling, including dot segments, for the Matrix wire validator.
-  return index < 0
-    ? { path: input, query: '' }
-    : { path: input.slice(0, index), query: input.slice(index + 1) };
-};
 
 export const isDirectOriginEligible = (origin: string | undefined): boolean =>
   Boolean(
@@ -81,6 +64,10 @@ export class MindroomTransport {
     if (direct && matrix) globalThis.window?.addEventListener('online', this.resetBackoff);
   }
 
+  updateMatrixTarget(target: MatrixHttpTargetSpec) {
+    this.matrix?.update?.(target);
+  }
+
   private resetBackoff = () => {
     this.backoff = 0;
     this.retryAt = 0;
@@ -100,6 +87,7 @@ export class MindroomTransport {
         });
         this.resetBackoff();
         this.capabilities.activeCarrier = 'direct';
+        if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
         return response;
       } catch (error) {
         if (init.signal?.aborted || isMindroomAbort(error)) throw error;
@@ -120,6 +108,7 @@ export class MindroomTransport {
     if (!this.matrix) throw noDirect();
     const response = await this.matrix.send(path, init);
     this.capabilities.activeCarrier = 'matrix';
+    this.capabilities.mxcSidecar = this.matrix.mxcSidecar ?? false;
     return response;
   }
 
@@ -210,8 +199,10 @@ export const mindroomTransport = (mx: MatrixClient, target: TransportTarget): Mi
     new MindroomTransport(
       key,
       directOrigin,
-      directOrigin ? clientSessions(mx, directOrigin) : undefined
+      directOrigin ? clientSessions(mx, directOrigin) : undefined,
+      spec ? lazyMatrixHttpCarrier(mx, spec) : undefined
     );
+  if (spec) transport.updateMatrixTarget(spec);
   transports.set(key, transport);
   return transport;
 };
@@ -220,3 +211,12 @@ export const directMindroomTransport = (mx: MatrixClient, origin?: string) =>
   isDirectOriginEligible(origin) ? mindroomTransport(mx, { directOrigin: origin }) : undefined;
 
 export { disposeMindroomTransports, flushMindroomBeforeRevoke } from './mindroomTransportLifecycle';
+
+export { matrixPeerKey, validateMindroomPath } from '../lib/mindroomHttp';
+export type {
+  MatrixHttpTargetSpec,
+  MindroomCarrier,
+  MindroomFetch,
+  MindroomRequestInit,
+  MindroomTransportCapabilities,
+} from '../lib/mindroomHttp';

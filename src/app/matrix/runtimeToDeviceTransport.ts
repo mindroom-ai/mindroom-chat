@@ -47,7 +47,8 @@ const encryptAndSendDevices = async (
   devices: ModelRuntime[],
   content: Record<string, unknown>,
   signal: AbortSignal,
-  onDelivered: () => void
+  onDelivered: () => void,
+  isEligible?: (userId: string) => boolean
 ): Promise<Set<string>> => {
   const ready: ToDeviceMessage[] = [];
   const sent = new Set<string>();
@@ -57,7 +58,10 @@ const encryptAndSendDevices = async (
     await Promise.resolve();
     let rateLimitAttempt = 0;
     while (ready.length && !signal.aborted) {
-      const chunk = ready.splice(0, MAX_BATCH_SIZE);
+      const chunk = ready
+        .splice(0, MAX_BATCH_SIZE)
+        .filter(({ userId }) => !isEligible || isEligible(userId));
+      if (!chunk.length) continue;
       try {
         await sendEncryptedToDeviceChunk(mx, chunk);
         rateLimitAttempt = 0;
@@ -110,7 +114,8 @@ const sendBatch = async (
   content: Record<string, unknown>,
   signal: AbortSignal,
   onDelivered: () => void,
-  retrySignal = signal
+  retrySignal = signal,
+  isEligible?: (userId: string) => boolean
 ): Promise<void> => {
   const crypto = mx.getCrypto();
   if (crypto === undefined) return;
@@ -123,7 +128,9 @@ const sendBatch = async (
     try {
       const current = await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
       if (roundSignal.aborted) return;
-      remaining = remaining.filter((d) => current.some((known) => known.id === d.id));
+      remaining = remaining.filter(
+        (d) => (!isEligible || isEligible(d.userId)) && current.some((known) => known.id === d.id)
+      );
       if (!remaining.length) return;
       const sent = await encryptAndSendDevices(
         mx,
@@ -132,7 +139,8 @@ const sendBatch = async (
         remaining,
         content,
         roundSignal,
-        onDelivered
+        onDelivered,
+        isEligible
       );
       remaining = remaining.filter((device) => !sent.has(recipientKey(device)));
     } catch {
@@ -155,7 +163,8 @@ export const sendEncryptedToDeviceRequest = async (
   signal: AbortSignal,
   answered: (runtimeId: string) => boolean,
   retrySignal?: AbortSignal,
-  onDelivered?: () => void
+  onDelivered?: () => void,
+  isEligible?: (userId: string) => boolean
 ): Promise<boolean> => {
   if (signal.aborted) return false;
   const retries = retrySignal ?? signal;
@@ -165,14 +174,23 @@ export const sendEncryptedToDeviceRequest = async (
     delivered = true;
     onDelivered?.();
   };
-  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries);
+  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries, isEligible);
   for (const delay of [2000, 3000]) {
     if (retries.aborted || devices.every((device) => answered(device.id))) break;
     await abortableDelay(delay, retries);
     if (retries.aborted) break;
     const unanswered = devices.filter((device) => !answered(device.id));
     if (!unanswered.length) break;
-    await sendBatch(mx, eventType, unanswered, content, retries, markDelivered);
+    await sendBatch(
+      mx,
+      eventType,
+      unanswered,
+      content,
+      retries,
+      markDelivered,
+      retries,
+      isEligible
+    );
   }
   return delivered;
 };

@@ -5,7 +5,8 @@ import { useClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
 import { trustedServerOrigins, trustedServers } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
-import { directMindroomTransport } from './mindroomTransport';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { directMindroomTransport, mindroomTransport } from './mindroomTransport';
 import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 
 /**
@@ -43,14 +44,15 @@ export const useAgentMindroomServer = (
   const preference = useAtomValue(
     useMemo(() => getComputerServicePreferenceAtom(userId), [userId])
   );
-  const publishedServer = useRoomAgentServers(mx.getRoom(roomId)).find(
+  const room = mx.getRoom(roomId);
+  const publishedServer = useRoomAgentServers(room).find(
     (server) => server.agentUserId === agentUserId
   );
   // An unusable deployment value counts as unset, as it does in Settings.
   const configured = resolveComputerApiUrl(computers?.apiUrl);
   const personal = preference ? resolveComputerApiUrl(preference) : undefined;
   let apiUrl = configured ?? personal;
-  if (binding === true && publishedServer) {
+  if (binding === true && publishedServer?.apiUrl) {
     const trusted = trustedServerOrigins(computers);
     const published = publishedServer.apiUrl;
     if (trust === 'room' && trusted === undefined) {
@@ -60,9 +62,26 @@ export const useAgentMindroomServer = (
       apiUrl = chosen.has(published) || published === personal ? published : undefined;
     }
   }
+  const matrix =
+    trust === 'room' &&
+    isMindroomAgentUserIdForViewer(agentUserId, userId) &&
+    room?.getMyMembership?.() === 'join' &&
+    room.getMember(agentUserId)?.membership === 'join';
   return {
     apiUrl: trust === 'chosen' && !apiUrl?.startsWith('https://') ? undefined : apiUrl,
-    transport: trust === 'room' ? directMindroomTransport(mx, apiUrl) : undefined,
+    transport: matrix
+      ? mindroomTransport(mx, {
+          directOrigin: binding === false ? undefined : apiUrl,
+          matrix: {
+            scope: 'agent',
+            roomId,
+            agentUserId,
+            hintedDeviceId: publishedServer?.matrixHttp?.deviceId,
+          },
+        })
+      : trust === 'room'
+        ? directMindroomTransport(mx, apiUrl)
+        : undefined,
     pending: binding === undefined,
   };
 };

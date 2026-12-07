@@ -67,6 +67,7 @@ const serverMock = vi.hoisted(
         temporarilyUnavailable?: boolean;
         mode?: 'server' | 'native-ios';
         nativeLocale?: string;
+        originTargetKey?: string;
         apiUrl?: string;
         sessions?: ClientSessions;
       }
@@ -121,6 +122,7 @@ vi.mock('./useDictationServer', () => ({
         temporarilyUnavailable: override.temporarilyUnavailable ?? false,
         mode: override.mode ?? (override.confirmed ? 'server' : undefined),
         nativeLocale: override.nativeLocale,
+        originTargetKey: override.originTargetKey,
         apiUrl: override.apiUrl,
         roomId,
         sessions: override.sessions,
@@ -1865,6 +1867,35 @@ describe('useRoomInputDictation', () => {
       </Provider>
     );
     expect(recoveredUnset.session.attachClient).not.toHaveBeenCalled();
+    // A Matrix journal names both its room and its authenticated peer, never an HTTP substitute.
+    const target = 'matrix-peer:!roomA%3Aexample.org:%40mindroom_code%3Aexample.org';
+    const recoveredMatrix = createMockSession({
+      initial: { phase: 'paused', recovered: true, elapsedMs: 5_000 },
+      originTargetKey: target,
+      hasClient: false,
+    });
+    act(() => {
+      store.set(liveCaptureAtom, undefined);
+      restoreLiveCapture(store, { kind: 'dictation', session: recoveredMatrix.session });
+    });
+    const reroute = (originTargetKey: string) => {
+      serverMock.byRoom.set('!roomA:example.org', {
+        available: true,
+        confirmed: true,
+        originTargetKey,
+        sessions: serverMock.defaultSessions,
+      });
+      view.rerender(
+        <Provider store={store}>
+          <Composer roomId="!roomA:example.org" />
+        </Provider>
+      );
+    };
+    reroute(target.replace('roomA', 'roomB'));
+    reroute(target.replace('mindroom_code', 'mindroom_other'));
+    expect(recoveredMatrix.session.attachClient).not.toHaveBeenCalled();
+    reroute(target);
+    expect(recoveredMatrix.session.attachClient).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 

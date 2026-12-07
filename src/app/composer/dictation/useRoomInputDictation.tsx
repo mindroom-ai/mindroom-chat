@@ -251,8 +251,16 @@ export const useRoomInputDictation = ({
   const mx = useOptionalMatrixClient();
   const userId = mx?.getUserId() ?? undefined;
   const sessionId = getDictationSessionId(mx);
-  const { available, confirmed, temporarilyUnavailable, mode, nativeLocale, apiUrl, sessions } =
-    useDictationServer(roomId);
+  const {
+    available,
+    confirmed,
+    temporarilyUnavailable,
+    mode,
+    nativeLocale,
+    apiUrl,
+    originTargetKey,
+    sessions,
+  } = useDictationServer(roomId);
   const provider = useMemo(() => {
     if (!confirmed) return undefined;
     if (mode === 'native-ios') {
@@ -263,14 +271,14 @@ export const useRoomInputDictation = ({
         warmSpeech: () => void prepareNativeIOSSpeech(nativeLocale).catch(() => undefined),
       };
     }
-    const originTargetKey = resolveComputerApiUrl(apiUrl);
-    if (!sessions || !originTargetKey) return undefined;
+    const target = originTargetKey ?? resolveComputerApiUrl(apiUrl);
+    if (!sessions || !target) return undefined;
     return {
       createClient: () => new DictationClient(sessions),
       originApiUrl: apiUrl,
-      originTargetKey,
+      originTargetKey: target,
     };
-  }, [apiUrl, confirmed, mode, nativeLocale, sessions]);
+  }, [apiUrl, confirmed, mode, nativeLocale, originTargetKey, sessions]);
   const detachedSends = useAtomValue(detachedDictationSendsAtom);
   const detachedEntry = detachedSends.get(sendKey);
   const liveCapture = useAtomValue(liveCaptureAtom);

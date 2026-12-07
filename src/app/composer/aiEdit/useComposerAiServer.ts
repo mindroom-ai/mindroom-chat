@@ -16,7 +16,7 @@ export const useComposerAiServer = (roomId: string) => {
   const computers = useComputerApiUrls();
   // Instance fallback is for rooms without an agent, never an agent room without a usable route.
   const sessions =
-    room.pending || room.unavailable
+    room.pending || (room.unavailable && !room.transport)
       ? undefined
       : (room.transport ??
         (room.hasAgent ? undefined : directMindroomTransport(mx, computers.urls[0])));

@@ -13,7 +13,7 @@ export const useRoomComputer = (
 ) => {
   const bindsOpenIdTokens = useBindsOpenIdTokens();
   const publishedComputer = bindsOpenIdTokens
-    ? roomServers.find((server) => server.computer)?.apiUrl
+    ? roomServers.find((server) => server.computer && server.apiUrl)?.apiUrl
     : undefined;
   const configuredApiUrl = useComputerApiUrl();
   const apiUrl = useComputerApiUrl(publishedComputer);
@@ -32,10 +32,10 @@ export const useRoomComputer = (
       const name = member.name ?? member.userId;
       if (configuredApiUrl) {
         // A configured server serves every agent but the ones whose MindRoom says it has none.
-        return published && !published.computer ? [] : [{ userId: member.userId, name }];
+        return published?.computer === false ? [] : [{ userId: member.userId, name }];
       }
       // Here `apiUrl` is a published computer's server, offered only while the homeserver binds tokens.
-      if (!published?.computer) return [];
+      if (!published?.computer || !published.apiUrl) return [];
       return [{ userId: member.userId, name, serverUrl: published.apiUrl }];
     });
   }, [apiUrl, configuredApiUrl, members, myUserId, roomServers]);

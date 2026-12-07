@@ -16,7 +16,12 @@ import { dictationAvailabilityStorageKey } from '../../preferences/accountStorag
 import type { IosMicrophonePriority } from '../../preferences/iosMicrophonePriority';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
-import { directMindroomTransport, type MindroomFetch } from '../../computer/mindroomTransport';
+import {
+  directMindroomTransport,
+  mindroomTransport,
+  type MindroomFetch,
+} from '../../computer/mindroomTransport';
+import { pinnedMatrixTarget } from '../../lib/mindroomHttp';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import {
@@ -25,6 +30,7 @@ import {
   readCachedDictationAvailability,
   readCachedDictationReason,
   readCachedDictationRetryAt,
+  readDictationTargetKey,
   type DictationAvailabilityReason,
 } from './api';
 
@@ -34,6 +40,7 @@ export type DictationServerInfo = {
   temporarilyUnavailable: boolean;
   mode: 'server' | 'native-ios' | undefined;
   nativeLocale?: string;
+  originTargetKey?: string;
   apiUrl: string | undefined;
   roomId: string | undefined;
   sessions: MindroomFetch | undefined;
@@ -124,7 +131,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const apiUrl = sessions?.directOrigin;
   const discoveryPending = roomServer.pending || (computerUrls.pending && !sessions);
   const discoveryUnavailable = Boolean(
-    (roomServer.unavailable || computerUrls.unavailable) && !sessions
+    (roomServer.unavailable && !apiUrl) || (computerUrls.unavailable && !sessions)
   );
 
   const [retryTick, setRetryTick] = useState(0);
@@ -310,10 +317,18 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       sessions: undefined,
     };
   }
-  const confirmed = supported && sessions !== undefined && settled === true;
+  const target = sessions && readDictationTargetKey(sessions, roomId);
+  const matrix = pinnedMatrixTarget(target);
+  const route =
+    settled === true && sessions
+      ? matrix
+        ? mindroomTransport(mx, { matrix })
+        : directMindroomTransport(mx, target ?? apiUrl)
+      : undefined;
+  const confirmed = supported && route !== undefined;
   const temporarilyUnavailable =
     supported &&
-    (discoveryUnavailable ||
+    ((discoveryUnavailable && (sessions === undefined || settled === undefined)) ||
       (sessions !== undefined && settled !== true && reason === 'transient')) &&
     isPersistedTrue();
   const available = temporarilyUnavailable || (supported && (settled ?? isPersistedTrue()));
@@ -323,8 +338,9 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     confirmed,
     temporarilyUnavailable,
     mode: confirmed ? 'server' : undefined,
-    apiUrl,
+    apiUrl: matrix ? undefined : apiUrl,
+    originTargetKey: route?.key,
     roomId,
-    sessions,
+    sessions: route ?? sessions,
   };
 };

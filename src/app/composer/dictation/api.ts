@@ -1,5 +1,6 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
 import type { MindroomFetch } from '../../computer/mindroomTransport';
+import { responseTargetKeys } from '../../lib/mindroomHttp';
 import { createDictationRateBudget, type DictationRateBudget } from './dictationRefinement';
 
 const API_PATH = '/api/dictation/v1';
@@ -72,9 +73,14 @@ export class DictationClient {
     this.rateBudget = getDictationRateBudget(sessions);
   }
 
-  private async sendJson<T>(path: string, init: RequestInit): Promise<T> {
+  private async sendJson<T>(
+    path: string,
+    init: RequestInit,
+    onTarget?: (key?: string) => void
+  ): Promise<T> {
     const response = await this.sessions.send(`${API_PATH}${path}`, init);
     if (!response.ok) throw await refusal(response);
+    onTarget?.(responseTargetKeys.get(response));
     try {
       return (await response.json()) as T;
     } catch {
@@ -82,16 +88,22 @@ export class DictationClient {
     }
   }
 
-  status(roomId?: string, signal?: AbortSignal): Promise<DictationStatus> {
+  status(
+    roomId?: string,
+    signal?: AbortSignal,
+    onTarget?: (key?: string) => void
+  ): Promise<DictationStatus> {
     const query = roomId ? `?room_id=${encodeURIComponent(roomId)}` : '';
-    return this.sendJson<DictationStatus>(`/status${query}`, { method: 'GET', signal }).then(
-      (status) => {
-        if (typeof status?.enabled !== 'boolean') {
-          throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
-        }
-        return status;
+    return this.sendJson<DictationStatus>(
+      `/status${query}`,
+      { method: 'GET', signal },
+      onTarget
+    ).then((status) => {
+      if (typeof status?.enabled !== 'boolean') {
+        throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
       }
-    );
+      return status;
+    });
   }
 
   transcribe(
@@ -117,6 +129,7 @@ type StatusCacheEntry = {
   expiresAt: number;
   reason?: DictationAvailabilityReason;
   transientFailures?: number;
+  targetKey?: string;
   pending?: Promise<boolean>;
 };
 
@@ -153,6 +166,9 @@ export const readCachedDictationAvailability = (
     ? entry.reason === 'enabled'
     : undefined;
 };
+
+export const readDictationTargetKey = (sessions: MindroomFetch, roomId?: string) =>
+  statusCache.get(sessions)?.get(roomId ?? '')?.targetKey;
 
 /** Transient failures remain recorded through backoff expiry and in-flight retries. */
 export const readCachedDictationReason = (
@@ -216,37 +232,43 @@ export const probeDictationAvailability = (
   }
 
   const client = new DictationClient(sessions);
-  const pending = client.status(roomId).then(
-    (status) => {
-      const value = status.enabled;
-      map.set(key, {
-        expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
-        reason: value ? 'enabled' : 'unconfigured',
-      });
-      return value;
-    },
-    (error: unknown) => {
-      const status = error instanceof MindroomServerError ? error.status : undefined;
-      if (status === 403 || status === 404) {
+  let targetKey: string | undefined;
+  const pending = client
+    .status(roomId, undefined, (target) => {
+      targetKey = target;
+    })
+    .then(
+      (status) => {
+        const value = status.enabled;
         map.set(key, {
           expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
-          reason: status === 403 ? 'forbidden' : 'unconfigured',
+          reason: value ? 'enabled' : 'unconfigured',
+          targetKey,
+        });
+        return value;
+      },
+      (error: unknown) => {
+        const status = error instanceof MindroomServerError ? error.status : undefined;
+        if (status === 403 || status === 404) {
+          map.set(key, {
+            expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
+            reason: status === 403 ? 'forbidden' : 'unconfigured',
+          });
+          return false;
+        }
+        const transientFailures = (map.get(key)?.transientFailures ?? 0) + 1;
+        const ttl = Math.min(
+          TRANSIENT_CACHE_TTL_MS * 2 ** (transientFailures - 1),
+          DICTATION_STATUS_CACHE_TTL_MS
+        );
+        map.set(key, {
+          expiresAt: now() + ttl,
+          reason: 'transient',
+          transientFailures,
         });
         return false;
       }
-      const transientFailures = (map.get(key)?.transientFailures ?? 0) + 1;
-      const ttl = Math.min(
-        TRANSIENT_CACHE_TTL_MS * 2 ** (transientFailures - 1),
-        DICTATION_STATUS_CACHE_TTL_MS
-      );
-      map.set(key, {
-        expiresAt: now() + ttl,
-        reason: 'transient',
-        transientFailures,
-      });
-      return false;
-    }
-  );
+    );
 
   map.set(key, {
     expiresAt: existing?.expiresAt ?? 0,
