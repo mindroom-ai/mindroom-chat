@@ -1,5 +1,10 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
-import { readMindroomJson, readMindroomResponse, type MindroomFetch } from '../../lib/mindroomHttp';
+import {
+  readMindroomJson,
+  readMindroomResponse,
+  responseTargetKeys,
+  type MindroomFetch,
+} from '../../lib/mindroomHttp';
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
@@ -10,6 +15,8 @@ export type ComposerAiStatus = {
   model: string | null;
   max_text_chars: number;
   max_instruction_chars: number;
+  /** The authenticated backend whose status enabled the edit, not a wire field. */
+  targetKey?: string;
 };
 
 export type Rewrite = {
@@ -19,13 +26,19 @@ export type Rewrite = {
   room_id?: string;
 } & ({ mode: 'fix' } | { mode: 'prompt'; instruction: string });
 
-export const rewrite = async (sessions: MindroomFetch, request: Rewrite, signal: AbortSignal) => {
+export const rewrite = async (
+  sessions: MindroomFetch,
+  request: Rewrite,
+  signal: AbortSignal,
+  targetKey?: string
+) => {
   signal.throwIfAborted();
   return readMindroomResponse(
     sessions,
     `${API}/rewrite`,
     {
       method: 'POST',
+      ...(targetKey ? { targetKey } : {}),
       timeoutMs: 70_000,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
@@ -73,7 +86,7 @@ const fetchStatus = async (
           Number.isInteger(status.max_instruction_chars) &&
           status.max_instruction_chars > 0
         )
-          return status;
+          return { ...status, targetKey: responseTargetKeys.get(response) };
         return null;
       }
     );

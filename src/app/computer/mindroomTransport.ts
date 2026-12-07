@@ -41,8 +41,8 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean =>
 
 export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
 const noDirect = () => new MindroomServerError('No direct MindRoom server is available.', 0);
-// Leave room for a Matrix read when a working peer is known.
-const DIRECT_READ_ATTEMPT_MS = 4_000;
+// Give the backup time to answer without shortening the direct read deadline.
+const BACKUP_READ_DELAY_MS = 4_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 
 const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: string) => {
@@ -67,7 +67,7 @@ const readWithBackup = async <T>(
   const pending = direct(signal, async () => (await startBackup()).value);
   try {
     const earlyMatrix = (async () => {
-      await abortableDelay(DIRECT_READ_ATTEMPT_MS, signal);
+      await abortableDelay(BACKUP_READ_DELAY_MS, signal);
       signal.throwIfAborted();
       const answer = await startBackup();
       return answer.ok && answer.value != null ? answer.value : pending;
@@ -169,13 +169,7 @@ export class MindroomTransport {
     if (this.direct && carrier !== 'matrix' && !backedOff) {
       const direct = this.direct;
       const read = isMindroomRead(init.method);
-      const requestedTimeout = Number.isFinite(timeoutMs) ? timeoutMs! : undefined;
-      const workingPeer = canFallback && this.matrix?.hasPeer;
-      const attemptMs = !buffered
-        ? undefined
-        : read && workingPeer
-          ? Math.min(DIRECT_READ_ATTEMPT_MS, requestedTimeout ?? Infinity)
-          : requestedTimeout;
+      const attemptMs = buffered && Number.isFinite(timeoutMs) ? timeoutMs : undefined;
       const sendDirect = (signal: AbortSignal | null | undefined, fallback?: () => Promise<T>) =>
         this.sendDirect(
           direct,
@@ -189,12 +183,11 @@ export class MindroomTransport {
         buffered &&
         read &&
         canFallback &&
-        !workingPeer &&
-        this.matrix?.advertised &&
+        (this.matrix?.hasPeer || this.matrix?.advertised) &&
         !init.background
       ) {
-        // A hint only permits a speculative safe read. The Matrix carrier still authenticates
-        // hello, and unadvertised/legacy servers never get probed just for a slow direct response.
+        // An advertisement or a cached hello makes Matrix worth trying, but neither says
+        // that this resource is available. Keep direct in flight until an answer wins.
         return readWithBackup(init.signal, sendDirect, matrixRead);
       }
       return sendDirect(

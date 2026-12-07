@@ -29,14 +29,10 @@ const fake = (hybrid = true, hasPeer = true, advertised = false) => {
     request,
   });
   const send = vi.fn(async () => new Response('matrix'));
-  const transport = new MindroomTransport(
-    ORIGIN,
-    ORIGIN,
-    sessions,
-    hybrid ? { kind: 'matrix', hasPeer, advertised, send } : undefined
-  );
+  const matrix = { kind: 'matrix' as const, hasPeer, advertised, send };
+  const transport = new MindroomTransport(ORIGIN, ORIGIN, sessions, hybrid ? matrix : undefined);
   disposals.add(transport);
-  return { signIn, target, request, send, transport };
+  return { signIn, target, request, send, matrix, transport };
 };
 
 const disposals = new Set<MindroomTransport>();
@@ -94,20 +90,34 @@ it.each([false, true])(
   }
 );
 
-it('leaves a slow direct read viable if the advertised backup refuses it', async () => {
+it('keeps slow direct reads viable when Matrix refuses the route, even after hello is cached', async () => {
   vi.useFakeTimers();
-  const { target, transport, send } = fake(true, false, true);
-  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
-  target.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        setTimeout(() => resolve(Response.json({ from: 'direct' })), 5_000);
+  const { target, transport, send, matrix } = fake(true, false, true);
+  send.mockImplementation(async () => {
+    matrix.hasPeer = true; // An authenticated hello does not guarantee access to this resource.
+    return new Response(null, { status: 403 });
+  });
+  target.mockImplementation(
+    (init) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(Response.json({ from: 'direct' })), 5_000);
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(init.signal!.reason);
+          },
+          { once: true }
+        );
       })
   );
-  const pending = transport.request(PATH, { timeoutMs: 8_000 });
-  await vi.advanceTimersByTimeAsync(5_000);
-  await expect(pending).resolves.toEqual({ from: 'direct' });
-  expect(send).toHaveBeenCalledTimes(1);
+  for (let count = 1; count <= 2; count += 1) {
+    const pending = transport.request(PATH, { timeoutMs: 8_000 });
+    void pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toEqual({ from: 'direct' });
+    expect(send).toHaveBeenCalledTimes(count);
+  }
 });
 
 it('uses the same backup read if direct fails while the backup is pending', async () => {
@@ -226,7 +236,7 @@ it('rejects cross-origin paths and Matrix-only token and websocket requests', as
   await expect(transport.openSocket(PATH)).rejects.toMatchObject({ status: 0 });
 });
 
-it('times out a stalled direct read early, then reads from Matrix with the caller still active', async () => {
+it('cancels the stalled direct read when the Matrix backup succeeds, without cancelling the caller', async () => {
   vi.useFakeTimers();
   const { target, request, transport, send } = fake();
   target.mockResolvedValueOnce(new Response(new ReadableStream({})));
@@ -237,9 +247,13 @@ it('times out a stalled direct read early, then reads from Matrix with the calle
   await expect(pending).resolves.toBe('matrix');
   expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
   expect(caller.signal.aborted).toBe(false);
-  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, init);
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, {
+    ...init,
+    signal: expect.any(AbortSignal),
+  });
+  // A speculative success does not affect which backend another resource uses.
   await transport.send(PATH, init);
-  expect(target).toHaveBeenCalledTimes(1);
+  expect(target).toHaveBeenCalledTimes(2);
 });
 
 it('does not replay a mutation whose direct dispatch timed out', async () => {
