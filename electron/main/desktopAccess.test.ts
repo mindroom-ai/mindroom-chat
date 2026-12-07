@@ -701,14 +701,17 @@ describe('desktopAccess', () => {
     expect(fake.client.start).toHaveBeenCalledTimes(2);
 
     vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
-    const failedReconnect = {
-      ok: true,
-      value: { helperRunning: false, helperError: 'Helper unavailable.' },
-    };
-    expect(await access.getStatus('reconnect')).toMatchObject(failedReconnect);
+    expect(await access.getStatus('reconnect')).toEqual({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+      message: 'Helper unavailable.',
+    });
     expect(fake.client.start).toHaveBeenCalledTimes(3);
     for (let poll = 0; poll < 3; poll += 1) {
-      expect(await access.getStatus()).toMatchObject(failedReconnect);
+      expect(await access.getStatus()).toMatchObject({
+        ok: true,
+        value: { helperRunning: false, helperError: 'Helper unavailable.' },
+      });
     }
     expect(fake.client.start).toHaveBeenCalledTimes(3);
 
@@ -745,7 +748,11 @@ describe('desktopAccess', () => {
     };
     expect(await pendingRead).toMatchObject(failedStart);
     expect(fake.client.start).toHaveBeenCalledTimes(1);
-    expect(await access.getStatus('reconnect')).toMatchObject(failedStart);
+    expect(await access.getStatus('reconnect')).toEqual({
+      ok: false,
+      code: error.code,
+      message: error.message,
+    });
     expect(fake.client.start).toHaveBeenCalledTimes(2);
 
     for (let poll = 0; poll < 3; poll += 1) {
@@ -825,6 +832,45 @@ describe('desktopAccess', () => {
       expect(await access.getStatus()).toMatchObject({ ok: true, value: { helperRunning: false } });
     }
     expect(fake.client.start).toHaveBeenCalledTimes(3);
+    await access.stop();
+  });
+
+  it('lets first-time setup retry login after a launch timeout without saved state', async () => {
+    const { access, fake } = makeConsentHarness();
+    const timeout = new DesktopHelperError('startup_timeout', 'Desktop helper did not say hello.');
+    vi.mocked(fake.client.start).mockRejectedValueOnce(timeout);
+    const startSetup = async () => {
+      access.noteGesture();
+      expect(await access.beginSetup(testAccountKey)).toMatchObject({ ok: true });
+      return access.getStatus('reconnect');
+    };
+    const login = () =>
+      access.login(
+        {
+          homeserver: 'https://example.org',
+          userId: '@alice:example.org',
+          method: 'sso',
+          replace: false,
+        },
+        testAccountKey
+      );
+
+    expect(await startSetup()).toMatchObject({ ok: true, value: { accounts: {} } });
+    expect(fake.client.start).not.toHaveBeenCalled();
+    expect(await login()).toEqual({ ok: false, code: timeout.code, message: timeout.message });
+
+    const idle = {
+      ok: true,
+      value: { helperRunning: false, helperError: timeout.message, accounts: {} },
+    };
+    expect(await access.getStatus()).toMatchObject(idle);
+    expect(await startSetup()).toMatchObject(idle);
+    expect(fake.client.start).toHaveBeenCalledTimes(1);
+    expect(await login()).toMatchObject({
+      ok: true,
+      value: { helperRunning: true, helperError: null },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
     await access.stop();
   });
 

@@ -305,7 +305,10 @@ export type InstalledMacApp = {
 };
 
 export type DesktopAccessBridge = {
-  /** Reopening a permission view can explicitly retry a stopped helper. Polls omit the mode. */
+  /**
+   * Reconnect can retry a stopped helper and returns an error if the attempt fails.
+   * Passive reads and skipped reconnects still return a snapshot.
+   */
   status: (mode?: 'reconnect') => Promise<DesktopResult<DesktopAccessSnapshot>>;
   /**
    * Opens the setup authorization from the click that just happened, so `login`, `pair` and

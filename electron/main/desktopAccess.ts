@@ -928,7 +928,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     stopActiveControl,
 
     async getStatus(mode?: 'reconnect'): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      await connectHelper(mode ?? 'automatic')?.catch(() => undefined);
+      try {
+        await connectHelper(mode ?? 'automatic');
+      } catch (error) {
+        if (mode === 'reconnect') return toError(error);
+      }
       devicePermissions.maybeAdvance(bridge, syncUi);
       return { ok: true, value: buildSnapshot() };
     },

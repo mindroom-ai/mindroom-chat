@@ -470,30 +470,61 @@ describe('pairAgentOnThisMac', () => {
     );
   });
 
-  it.each([false, true])(
-    'does not try to sign in after a failed session probe (running: %s)',
-    async (helperRunning) => {
-      const helperError = 'Could not read the Desktop Helper session.';
-      const { desktopAccess } = createMockBridge({
-        ...makeSnapshot(),
-        helperRunning,
-        helperError,
-        accounts: {},
-      });
+  it('does not mint a token or log in when the reconnect fails', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot());
+    const message = 'Could not read the Desktop Helper session.';
+    vi.mocked(desktopAccess.status).mockResolvedValueOnce({
+      ok: false,
+      code: 'invalid_status',
+      message,
+    });
 
-      await expect(
-        pairAgentOnThisMac(
-          mockMx,
-          { agentUserId: '@mindroom_general:example.org', agentName: 'general', mode: 'full' },
-          directRunUia
-        )
-      ).rejects.toThrow(helperError);
-      expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
-      expect(tokenMock.mintDesktopLoginToken).not.toHaveBeenCalled();
-      expect(desktopAccess.login).not.toHaveBeenCalled();
-      expect(desktopAccess.pair).not.toHaveBeenCalled();
-    }
-  );
+    await expect(
+      pairAgentOnThisMac(
+        mockMx,
+        { agentUserId: '@mindroom_general:example.org', agentName: 'general', mode: 'full' },
+        directRunUia
+      )
+    ).rejects.toThrow(message);
+    expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
+    expect(tokenMock.mintDesktopLoginToken).not.toHaveBeenCalled();
+    expect(desktopAccess.login).not.toHaveBeenCalled();
+    expect(desktopAccess.pair).not.toHaveBeenCalled();
+  });
+
+  it('retries first-time pairing after login timed out starting the helper', async () => {
+    const ready = makeSnapshot();
+    const idle = { ...ready, helperRunning: false, helperVersion: null, accounts: {} };
+    const { desktopAccess, setSnapshot } = createMockBridge(idle);
+    const message = 'Desktop helper did not say hello.';
+    vi.mocked(desktopAccess.login)
+      .mockImplementationOnce(async () => {
+        setSnapshot({ ...idle, helperError: message });
+        return { ok: false, code: 'startup_timeout', message };
+      })
+      .mockImplementationOnce(async () => {
+        setSnapshot(ready);
+        return { ok: true, value: ready };
+      });
+    const pair = () =>
+      pairAgentOnThisMac(
+        mockMx,
+        { agentUserId: '@mindroom_general:example.org', agentName: 'general', mode: 'full' },
+        directRunUia
+      );
+
+    await expect(pair()).rejects.toThrow(message);
+    expect(desktopAccess.login).toHaveBeenCalledTimes(1);
+    expect(desktopAccess.pair).not.toHaveBeenCalled();
+
+    await expect(pair()).resolves.toBe(ready);
+    expect(desktopAccess.login).toHaveBeenCalledTimes(2);
+    expect(desktopAccess.login).toHaveBeenLastCalledWith(
+      expect.objectContaining({ replace: false }),
+      ACCOUNT_KEY
+    );
+    expect(desktopAccess.pair).toHaveBeenCalledTimes(1);
+  });
 
   it('mints an MSC3882 login token silently when helper has no session', async () => {
     const mock = createMockBridge(
