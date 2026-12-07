@@ -612,7 +612,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   it('does not compensate a growing row below the fold after an unseen clamp departure', async () => {
     const { scrollElement, scrollTo, writes, getVirtualizer } = await mountThread(REAL_BOTTOM);
     const v = getVirtualizer();
-    const onChange = v.options.onChange!;
+    const onChange = v.options.onChange;
     v.options.onChange = () => undefined; // Leave the old DOM sizer in place for this write.
     v.resizeItem(0, ROW_HEIGHT + 50);
     v.options.onChange = onChange;
