@@ -81,23 +81,29 @@ export const prepareAiTarget = (editor: Editor, selection: Range | null) => {
       400
     ),
   };
-  return { range, text, richLine: !!singleLine && !plainParagraphs } as const;
+  return { range, text } as const;
 };
 
 /** Replace the validated range in one sealed history batch. */
-export const applyAiText = (editor: Editor, range: Range, response: string, richLine = false) => {
+export const applyAiText = (editor: Editor, range: Range, response: string) => {
   const selectionBefore = editor.selection;
   const [start, end] = Range.edges(range);
   // Validated cross-block targets span top-level paragraphs. If the target ends at the
   // next paragraph's start, keep the separator so the rewrite cannot join it to the suffix.
   const hanging = start.path[0] !== end.path[0] && Editor.isStart(editor, end, [end.path[0]!]);
-  const normalized = response.replace(/\r\n?/g, '\n');
+  // Enter splits list items and quote lines into real sibling blocks. A heading should
+  // stay one heading instead of inserting a raw newline or creating more headings.
+  const heading = Editor.above(editor, {
+    at: start,
+    match: (node) => Element.isElement(node) && node.type === BlockType.Heading,
+  });
+  const lines = response.replace(/\r\n?/g, '\n');
+  const normalized = heading ? lines.replace(/\n+/g, ' ') : lines;
   const text = hanging && !normalized.endsWith('\n') ? `${normalized}\n` : normalized;
-  const lines = richLine ? [text] : text.split('\n');
   HistoryEditor.withNewBatch(editor, () => {
     Transforms.select(editor, range);
     Transforms.delete(editor, { hanging: true });
-    lines.forEach((line, index) => {
+    text.split('\n').forEach((line, index) => {
       if (index > 0) editor.insertBreak();
       // Insert a fresh unmarked leaf even if deletion collapsed into a neighboring marked leaf.
       if (line) Transforms.insertNodes(editor, { text: line }, { select: true });

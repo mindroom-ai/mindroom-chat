@@ -12,6 +12,7 @@ import {
   withInlineElements,
 } from '../../editor/utils';
 import { createRoomInputPasteMarkerElement } from '../RoomInputExtensions';
+import { composeTextMessage } from '../composeTextMessage';
 import { applyAiText, prepareAiTarget } from './slateAiEdit';
 
 type Paragraph = ReturnType<typeof createParagraphElement>;
@@ -111,7 +112,7 @@ it.each([
   }
 );
 
-it('preserves rich line types and unselected marked text beside a replacement', () => {
+it('keeps a multiline rewrite in one heading with unselected marks intact', () => {
   const editor = draft({
     type: BlockType.Heading,
     level: 2,
@@ -123,17 +124,52 @@ it('preserves rich line types and unselected marked text beside a replacement', 
   });
   const before = structuredClone(editor.children);
   const target = plan(editor);
-  applyAiText(editor, target.range, 'clean', target.richLine);
+  expect(applyAiText(editor, target.range, 'clean\nrewrite').text).toBe('clean rewrite');
   expect(editor.children).toEqual([
     {
       type: BlockType.Heading,
       level: 2,
-      children: [{ text: 'Title: ', bold: true }, { text: 'clean' }, { text: '!', italic: true }],
+      children: [
+        { text: 'Title: ', bold: true },
+        { text: 'clean rewrite' },
+        { text: '!', italic: true },
+      ],
     },
   ]);
   editor.undo();
   expect(editor.children).toEqual(before);
 });
+
+it.each([false, true])(
+  'serializes real numbered list items after a multiline rewrite (Markdown: %s)',
+  (markdown) => {
+    const editor = draft({
+      type: BlockType.OrderedList,
+      children: [
+        { type: BlockType.ListItem, children: [{ text: 'rough context.' }] },
+        { type: BlockType.ListItem, children: [{ text: 'Next item.' }] },
+      ],
+    });
+    Transforms.select(editor, {
+      anchor: { path: [0, 0, 0], offset: 0 },
+      focus: { path: [0, 0, 0], offset: 5 },
+    });
+    const before = structuredClone(editor.children);
+    const { range } = plan(editor);
+    expect(applyAiText(editor, range, 'Clear\nPrecise').text).toBe('Clear\nPrecise');
+    expect(composeTextMessage(editor, markdown, undefined)).toMatchObject({
+      body: '1. Clear\n2. Precise context.\n3. Next item.',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<ol><li><p>Clear</p></li><li><p>Precise context.</p></li><li><p>Next item.</p></li></ol>',
+    });
+    expect(editor.history.undos).toHaveLength(1);
+    editor.undo();
+    expect(editor.children).toEqual(before);
+    expect(editor.selection).toEqual(range);
+    expect(editor.history.undos).toHaveLength(0);
+  }
+);
 
 it('keeps a replacement unmarked when the selection ends at offset zero of an adjacent spoiler', () => {
   const spoiler = { text: 'secret', spoiler: true };

@@ -571,15 +571,19 @@ it.each(['disabled', 'HTTP 404', 'thrown 403', 'thrown 404'] as const)(
   }
 );
 
-it.each([true, false])(
-  'a rewrite 503 keeps feedback visible after revalidation (enabled: %s)',
-  async (stillEnabled) => {
+it.each([
+  [503, true],
+  [503, false],
+  [403, false],
+] as const)(
+  'a rewrite %i keeps feedback visible after revalidation (enabled: %s)',
+  async (status, stillEnabled) => {
     const statusProbe = vi
       .fn()
       .mockImplementationOnce(() => Response.json(enabled))
       .mockImplementation(() => Response.json({ ...enabled, enabled: stillEnabled }));
     const { content, editor } = await mount({ statusProbe });
-    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    send.mockResolvedValueOnce(new Response(null, { status }));
     await click('AI edit');
     await click('Run');
     expect(statusProbe).toHaveBeenCalledTimes(2);

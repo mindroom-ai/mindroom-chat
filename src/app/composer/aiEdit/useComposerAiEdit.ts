@@ -31,7 +31,6 @@ type Job = {
   request: Rewrite;
   action: Action;
   range: Range;
-  richLine: boolean;
   selection: boolean;
   batch?: ReturnType<typeof applyAiText>['batch'];
 };
@@ -179,7 +178,7 @@ export const useComposerAiEdit = ({
       if (signal.aborted || !stillOwnsBatch()) return;
       if (job.batch) editor.undo();
       // Slate flushes onChange later: undo the old result and save the new tree synchronously.
-      const applied = applyAiText(editor, job.range, result.text, job.richLine);
+      const applied = applyAiText(editor, job.range, result.text);
       job.batch = applied.batch;
       session.expected = editor.children;
       show({
@@ -196,14 +195,15 @@ export const useComposerAiEdit = ({
         server.markMissing();
         return;
       }
-      const unavailable = error instanceof MindroomServerError && error.status === 503;
+      const shouldRevalidate =
+        error instanceof MindroomServerError && (error.status === 403 || error.status === 503);
       show({
         kind: 'error',
         problem: 'rewriteError',
         retry: 'rewrite',
-        keepOnDisable: unavailable,
+        keepOnDisable: shouldRevalidate,
       });
-      if (unavailable) server.revalidate();
+      if (shouldRevalidate) server.revalidate();
     }
   };
   const submit = (session: Session, action: Action, instruction?: string) => {
