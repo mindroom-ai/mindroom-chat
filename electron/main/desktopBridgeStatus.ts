@@ -168,13 +168,9 @@ export const confirmsNoControllerGrants = (
   slot: DesktopAccessHelperStatus | undefined,
   key: string
 ): boolean => {
-  if (!slot) return false;
-  const { state, control, shellEnabled, shell } = wireGrantEvidence.get(slot) ?? {
-    state: slot.bridge.state,
-    control: slot.authority.controllers,
-    shellEnabled: slot.shell.enabled,
-    shell: slot.shell.controllers,
-  };
+  const evidence = slot && wireGrantEvidence.get(slot);
+  if (!evidence) return false;
+  const { state, control, shellEnabled, shell } = evidence;
   if (state === 'stopped') return true;
   if (state !== 'observe_only' && state !== 'control') return false;
   if (!isRecord(control)) return false;
@@ -196,10 +192,9 @@ export const confirmsNoControllerGrants = (
 };
 
 export const hasControllerConfig = (slot: DesktopAccessHelperStatus): boolean =>
-  wireGrantEvidence.get(slot)?.validConfig ??
-  (slot.config.state === 'ready' && Number.isSafeInteger(slot.config.revision));
+  wireGrantEvidence.get(slot)?.validConfig === true;
 
-const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
+export const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
   const pairing = isRecord(raw.pairing) ? raw.pairing : {};
   const bridge = isRecord(raw.bridge) ? raw.bridge : {};

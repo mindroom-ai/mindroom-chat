@@ -450,15 +450,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return clicked || stage === 'login_or_pair' || stage === 'pair_only';
   };
 
-  const authorizeFinishSetup = (controllerKey: string, accountKey: string): boolean => {
-    const clicked = consumeGesture();
-    if (!matchesSetupAccount(accountKey)) return false;
-    const auth = activeSetupAuth();
-    return (
-      clicked || (auth?.stage === 'finish' && auth.controller.controller_key === controllerKey)
-    );
-  };
-
   const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
     hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
@@ -991,7 +982,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     auth: KnownPairing,
     cause?: DesktopHelperError
   ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
-    if (auth.stage === 'finish') auth.expiresAt = now() + SETUP_AUTH_TTL_MS;
     auth.stage = 'abort';
     const { accountKey, controller, newlyAdded } = auth;
     const key = controller.controller_key;
@@ -1183,18 +1173,30 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     // The renderer calls this on the consent click, before it waits for the agent's setup offer,
     // which may take longer than a click counts for.
-    beginSetup(accountKey): Promise<DesktopResult<void>> {
-      if (stopPromise || setupWork || knownPairing())
-        return Promise.resolve({ ok: false, code: 'SETUP_IN_PROGRESS' });
-      if (!consumeGesture()) return Promise.resolve({ ok: false, code: 'NO_USER_GESTURE' });
+    async beginSetup(accountKey): Promise<DesktopResult<void>> {
+      if (stopPromise || setupWork) return { ok: false, code: 'SETUP_IN_PROGRESS' };
+      if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
+      const auth = knownPairing();
+      if (auth) {
+        if (auth.stage === 'finish' && activeSetupAuth())
+          return { ok: false, code: 'SETUP_IN_PROGRESS' };
+        const result = await trackSetupWork(rollbackSetup(auth));
+        return result.ok
+          ? {
+              ok: false,
+              code: 'SETUP_RECOVERED',
+              message: 'Previous setup was cleaned up. Start pairing again.',
+            }
+          : result;
+      }
       try {
         guardAccount(revocationEpoch, accountKey);
       } catch (error) {
-        return Promise.resolve(toError(error));
+        return toError(error);
       }
       setupGeneration += 1;
       setupAuth = { expiresAt: now() + SETUP_AUTH_TTL_MS, stage: 'login_or_pair', accountKey };
-      return Promise.resolve({ ok: true, value: undefined });
+      return { ok: true, value: undefined };
     },
 
     login: (req: DesktopAccessLoginRequest, key) => {
@@ -1409,17 +1411,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (setupWork) return { ok: false, code: 'SETUP_IN_PROGRESS' };
       const epoch = revocationEpoch;
       const stopEpoch = captureStopEpoch();
-      const auth = activeSetupAuth();
-      const staged =
-        auth?.stage === 'finish' &&
-        auth.accountKey === accountKey &&
-        auth.controller.controller_key === req.controllerKey
-          ? auth
-          : undefined;
-      if (
-        !authorizeFinishSetup(req.controllerKey, accountKey) ||
-        (knownPairing()?.controller.controller_key === req.controllerKey && !staged)
-      ) {
+      const clicked = consumeGesture();
+      const auth = knownPairing();
+      const matching =
+        auth?.accountKey === accountKey && auth.controller.controller_key === req.controllerKey;
+      const staged = matching && auth.stage === 'finish' && activeSetupAuth() ? auth : undefined;
+      if (!matchesSetupAccount(accountKey) || (!staged && (matching || !clicked))) {
         return { ok: false, code: 'NO_USER_GESTURE' };
       }
       const work = runAccountBridge(
@@ -1502,6 +1499,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     removeController: (controllerKey, accountKey) =>
       runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
+        const auth = knownPairing();
         clearConsent(controllerKey, accountKey);
         const before = requireAccountStatus(accountKey);
         let revocationError: string | undefined;
@@ -1528,6 +1526,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           if (!revoke) throw error;
           throw incompleteRevoke(`${revoke} Controller removal failed: ${errorMessage(error)}`);
         }
+        if (
+          setupAuth === auth &&
+          auth?.accountKey === accountKey &&
+          auth.controller.controller_key === controllerKey
+        )
+          setupAuth = undefined;
         if (revocationError) throw incompleteRevoke(revocationError);
         if (!hasGuiControllers()) devicePermissions.cancelAutoAdvance();
         return syncUi();

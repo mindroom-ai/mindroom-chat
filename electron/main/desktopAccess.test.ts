@@ -87,7 +87,7 @@ import {
 } from './desktopAccessConsent';
 import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
 import { DesktopHelperError, normalizeHelperStatus } from './desktopBridgeProcess';
-import { confirmsNoControllerGrants } from './desktopBridgeStatus';
+import { confirmsNoControllerGrants, normalizeSlotStatus } from './desktopBridgeStatus';
 import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
 import type { StartNativeHud } from './nativeControlHud';
 import { sendDesktopStatusEvent } from './ipc';
@@ -212,6 +212,16 @@ const fakeDeviceStatus = ({
   permissions,
 }: FakeSlot): DesktopAccessDeviceStatus['device'] => ({ helper, permissions, extensionPeer: null });
 
+// Normalize each wire slot without rejecting the intentionally mismatched accounts in the fixtures.
+const fakeWireSlot = (slot: DesktopAccessHelperStatus): DesktopAccessHelperStatus =>
+  normalizeSlotStatus({
+    ...slot,
+    shell: {
+      ...slot.shell,
+      handles: slot.shell.handles.map((handle) => ({ ...handle, command_preview: handle.command })),
+    },
+  });
+
 const createFakeBridgeClient = (initialStatus: FakeSlot) => {
   let running = false;
   let status = structuredClone(initialStatus);
@@ -226,7 +236,7 @@ const createFakeBridgeClient = (initialStatus: FakeSlot) => {
     const { helper, permissions, ...account } = structuredClone(status);
     return {
       device: { helper, permissions, extensionPeer: null },
-      accounts: { [accountKey]: account },
+      accounts: { [accountKey]: fakeWireSlot(account) },
     };
   };
 
@@ -1546,6 +1556,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
+  it('does not treat a stopped UI snapshot without wire evidence as proof', () => {
+    expect(confirmsNoControllerGrants(makeBaseStatus(), 'ctrl')).toBe(false);
+  });
+
   const timedShell = {
     ctrl: { auto_approve_until_revoked: false, auto_approve_remaining_seconds: 60 },
   };
@@ -1569,37 +1583,53 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expect(confirmsNoControllerGrants(status?.accounts[testAccountKey], 'ctrl')).toBe(safe);
   });
 
-  it('keeps a stop failure sticky until a separate scoped recovery succeeds', async () => {
-    const { access, fake, userDataDir, onStatusChange } = await grantFullAccess();
-    const request = vi.mocked(fake.client.request);
-    const original = request.getMockImplementation()!;
-    let canStop = false;
-    request.mockClear().mockImplementation(async (action, params) => {
-      if (action === 'revoke_shell')
-        throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
-      if (action === 'stop' && !canStop) throw new DesktopHelperError('busy', 'Stop is busy.');
-      return original(action, params);
-    });
-    prunePairing(fake);
-    expect(loadConsent(userDataDir).accounts).toEqual({});
-    const warning = expect.stringMatching(
-      /Shell revoke timed out.*Stop is busy.*old access may still be active/
-    );
-    await vi.waitFor(() => expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(warning));
-    expect(request.mock.calls.filter(([action]) => action === 'stop')).toHaveLength(2);
-    fake.pushStatus({});
-    expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(warning);
-    const pair = () => {
+  it.each(['status push', 're-pair'] as const)(
+    'keeps a stop failure sticky during %s until scoped recovery succeeds',
+    async (flow) => {
+      const { access, fake, userDataDir, onStatusChange } = await grantFullAccess();
+      const request = vi.mocked(fake.client.request);
+      const original = request.getMockImplementation()!;
+      let canStop = false;
+      request.mockClear().mockImplementation(async (action, params) => {
+        if (action === 'revoke_shell')
+          throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
+        if (action === 'stop' && !canStop) throw new DesktopHelperError('busy', 'Stop is busy.');
+        return original(action, params);
+      });
+      const pair = () => {
+        access.noteGesture();
+        return access.pair(pairReq, testAccountKey);
+      };
+      if (flow === 'status push') prunePairing(fake);
+      else expect(await pair()).toMatchObject({ ok: false, code: 'REVOKE_INCOMPLETE' });
+      expect(loadConsent(userDataDir).accounts).toEqual({});
+      const warning = expect.stringMatching(
+        /Shell revoke timed out.*Stop is busy.*old access may still be active/
+      );
+      await vi.waitFor(() =>
+        expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(warning)
+      );
+      expect(request.mock.calls.filter(([action]) => action === 'stop')).toHaveLength(2);
+      fake.pushStatus({});
+      expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(warning);
+      request.mockClear();
+      canStop = true;
+      if (flow === 're-pair') {
+        access.noteGesture();
+        expect(await access.beginSetup(testAccountKey)).toMatchObject({
+          ok: false,
+          code: 'SETUP_RECOVERED',
+        });
+      } else {
+        expect(await pair()).toMatchObject({ ok: false, code: 'REVOKE_RECOVERED' });
+      }
+      expect(request.mock.calls).toEqual([['stop', { account_key: testAccountKey }, undefined]]);
       access.noteGesture();
-      return access.pair(pairReq, testAccountKey);
-    };
-    expect((await pair()).ok).toBe(false);
-    canStop = true;
-    expect((await pair()).ok).toBe(false);
-    expect(request.mock.calls.map(([action]) => action)).not.toContain('upsert_controller');
-    expect(await pair()).toMatchObject({ ok: true });
-    await access.stop();
-  });
+      expect(await access.beginSetup(testAccountKey)).toMatchObject({ ok: true });
+      expect(await pair()).toMatchObject({ ok: true });
+      await access.stop();
+    }
+  );
 
   const pairAgent = async (access: ReturnType<typeof createDesktopAccess>, deviceId = 'AGENT1') => {
     access.noteGesture();
@@ -1610,6 +1640,35 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (!result.ok) throw new Error(result.message ?? result.code);
     return result.value.controllerKey;
   };
+
+  it.each(['fresh setup', 'Disconnect'] as const)(
+    'unblocks an expired pairing abandoned by its renderer via %s',
+    async (recovery) => {
+      const { access, fake, expireSetup } = makeConsentHarness();
+      const controllerKey = await pairAgent(access);
+      expireSetup();
+      expect(
+        await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)
+      ).toMatchObject({ ok: false, code: 'NO_USER_GESTURE' });
+
+      access.noteGesture();
+      if (recovery === 'Disconnect') {
+        expect(await access.removeController(controllerKey, testAccountKey)).toMatchObject({
+          ok: true,
+        });
+      } else {
+        expect(await access.beginSetup(demoAccountKey)).toMatchObject({
+          ok: false,
+          code: 'SETUP_RECOVERED',
+        });
+      }
+      expect(fake.currentStatus().config.controllers).toEqual([]);
+      access.noteGesture();
+      expect(await access.beginSetup(testAccountKey)).toMatchObject({ ok: true });
+      expect(await access.pair(pairReq, testAccountKey)).toMatchObject({ ok: true });
+      await access.stop();
+    }
+  );
 
   it.each(['new', 'existing', 'no revision'] as const)(
     'rolls back a partial finish in main: %s',
@@ -5302,7 +5361,9 @@ describe('multi-account Desktop Access lifecycle', () => {
     for (const key of slots.keys()) writeSavedAccountConfig(storagePath, key);
     const status = (): DesktopAccessDeviceStatus => ({
       device: fakeDeviceStatus(base(alice)),
-      accounts: Object.fromEntries([...slots].map(([key, slot]) => [key, slot.currentStatus()])),
+      accounts: Object.fromEntries(
+        [...slots].map(([key, slot]) => [key, fakeWireSlot(slot.currentStatus())])
+      ),
     });
     let running = false;
     let emit: (next: DesktopAccessDeviceStatus) => void = () => undefined;
