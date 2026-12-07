@@ -31,9 +31,21 @@ export const Row = style({
   gap: config.space.S100,
   minInlineSize: 0,
 });
+export const ReviewActions = style([Row, { maxInlineSize: '100%', marginInlineStart: 'auto' }]);
+export const SparkleIcon = style({
+  inlineSize: config.size.X400,
+  blockSize: config.size.X400,
+  flexShrink: 0,
+});
 export const Action = style({
   selectors: {
-    '&&': { boxSizing: 'border-box', blockSize: 30, minBlockSize: 30, maxBlockSize: 30 },
+    '&&': {
+      boxSizing: 'border-box',
+      blockSize: 28,
+      minBlockSize: 28,
+      maxBlockSize: 28,
+      paddingInline: config.space.S200,
+    },
   },
 });
 export const Field = style({
@@ -81,12 +93,16 @@ export const Diff = style({
   overflowWrap: 'anywhere',
   whiteSpace: 'pre-wrap',
 });
-export const Removed = style({
-  color: color.Critical.OnContainer,
-  background: color.Critical.Container,
+const DiffChange = style({
+  borderRadius: config.radii.R300,
+  paddingInline: '0.16em',
+  marginInline: '0.08em',
 });
-export const Added = style({
-  color: color.Success.OnContainer,
-  background: color.Success.Container,
-  textDecoration: 'none',
-});
+export const Removed = style([
+  DiffChange,
+  { color: color.Critical.OnContainer, background: color.Critical.Container },
+]);
+export const Added = style([
+  DiffChange,
+  { color: color.Success.OnContainer, background: color.Success.Container, textDecoration: 'none' },
+]);

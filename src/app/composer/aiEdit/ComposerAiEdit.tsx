@@ -24,7 +24,16 @@ import * as css from './ComposerAiEdit.css';
 type AiEdit = ReturnType<typeof useComposerAiEdit>;
 const keepSelection = (event: { preventDefault(): void }) => event.preventDefault();
 function Action(props: ComponentProps<typeof Button>) {
-  return <Button {...props} type="button" size="300" className={css.Action} />;
+  return (
+    <Button
+      variant="Secondary"
+      fill="Soft"
+      {...props}
+      type="button"
+      size="300"
+      className={css.Action}
+    />
+  );
 }
 const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
@@ -109,6 +118,7 @@ function SelectionPill({
     >
       <Action
         variant="Primary"
+        fill="Solid"
         onPointerDown={keepSelection}
         onMouseDown={keepSelection}
         onClick={() => ai.submit('fix')}
@@ -143,13 +153,14 @@ export function AiEditSparkle({ ai }: { ai: AiEdit }) {
           type="button"
           size="300"
           radii="300"
+          variant="SurfaceVariant"
           className={ComposerIconButton}
           aria-label={label}
           {...shortcutAttributes('palette')}
           onMouseDown={keepSelection}
           onClick={() => ai.open()}
         >
-          <IconSparkles size={18} aria-hidden />
+          <IconSparkles className={css.SparkleIcon} aria-hidden />
         </IconButton>
       )}
     </IconTooltip>
@@ -179,14 +190,20 @@ function Review({
             { action }
           )}
         </Text>
-        <Action aria-expanded={diff} onClick={() => setDiff(!diff)}>
-          {t('composer.aiEdit.diff')}
-        </Action>
-        <Action onClick={retry}>{t('composer.aiEdit.retry')}</Action>
-        <Action onClick={undo}>{t('composer.aiEdit.undo')}</Action>
-        <Action variant="Primary" onClick={keep}>
-          {t('composer.aiEdit.keep')}
-        </Action>
+        <div className={css.ReviewActions}>
+          <Action
+            variant={diff ? 'Primary' : 'Secondary'}
+            aria-expanded={diff}
+            onClick={() => setDiff(!diff)}
+          >
+            {t('composer.aiEdit.diff')}
+          </Action>
+          <Action onClick={retry}>{t('composer.aiEdit.retry')}</Action>
+          <Action onClick={undo}>{t('composer.aiEdit.undo')}</Action>
+          <Action variant="Primary" fill="Solid" onClick={keep}>
+            {t('composer.aiEdit.keep')}
+          </Action>
+        </div>
       </div>
       {diff && (
         <Text
@@ -288,9 +305,7 @@ export function ComposerAiEdit({
             <Text size="T200" className={css.Status}>
               {t(panel.selection ? 'composer.aiEdit.selection' : 'composer.aiEdit.draft')}
             </Text>
-            <Action variant="Primary" onClick={() => ai.submit('fix')}>
-              {t('composer.aiEdit.actions.fix')}
-            </Action>
+            <Action onClick={() => ai.submit('fix')}>{t('composer.aiEdit.actions.fix')}</Action>
             <div className={css.Field}>
               <input
                 ref={focusPrompt}
@@ -312,7 +327,9 @@ export function ComposerAiEdit({
                 </IconButton>
               )}
             </div>
-            <Action onClick={run}>{t('composer.aiEdit.run')}</Action>
+            <Action variant="Primary" fill="Solid" onClick={run}>
+              {t('composer.aiEdit.run')}
+            </Action>
             <IconButton
               type="button"
               className={css.Action}
@@ -350,7 +367,7 @@ export function ComposerAiEdit({
             {t(panel.kind === 'error' ? 'composer.aiEdit.dismiss' : 'composer.aiEdit.cancel')}
           </Action>
           {panel.kind === 'listening' && (
-            <Action ref={focusInput} variant="Primary" onClick={ai.applyVoice}>
+            <Action ref={focusInput} variant="Primary" fill="Solid" onClick={ai.applyVoice}>
               {t('composer.aiEdit.apply')}
             </Action>
           )}
