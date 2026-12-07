@@ -875,6 +875,7 @@
         "failed": "{{command}} fehlgeschlagen: {{reason}}",
         "usage": "{{command}} konnte nicht ausgeführt werden. {{usage}}",
         "unknown": "{{command}} ist kein Befehl. Um es als Text zu senden, beginne die Nachricht mit /plain.",
+        "sendAnyway": "Trotzdem in den Raum senden",
         "thisApp": "Diese App",
         "mindroomAgents": "MindRoom-Agenten"
       },
@@ -1839,6 +1840,7 @@
     "commands": {
       "descriptions": {
         "compact": "Verdichte den Kontext der Agenten vor ihrer nächsten Antwort in diesem Gespräch.",
+        "goal": "Arbeite weiter an dieser Aufgabe, bis das Ziel erreicht ist.",
         "reply_mode": "Zeige oder wechsle, ob Agenten hier eine Erwähnung brauchen, um ein Gespräch zu beginnen (Setzen/Zurücksetzen nur Raumadministratoren)."
       }
     },

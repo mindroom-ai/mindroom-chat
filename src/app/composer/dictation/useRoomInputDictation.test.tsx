@@ -2280,6 +2280,7 @@ describe('useRoomInputDictation', () => {
         ownUserId: '@alice:example.org',
         parseCommands: false,
         commandsSnapshot: {},
+        mindroomCommands: [],
         attachments: emptyAttachments,
         sessions: { startSendSession, restoreText: vi.fn() },
         restoreReplyDraft: vi.fn(),

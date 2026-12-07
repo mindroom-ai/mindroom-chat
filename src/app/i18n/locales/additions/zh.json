@@ -855,6 +855,7 @@
         "failed": "{{command}} 失败：{{reason}}",
         "usage": "无法运行 {{command}}。{{usage}}",
         "unknown": "{{command}} 不是命令。要作为文本发送，请在消息开头加上 /plain。",
+        "sendAnyway": "仍发送到房间",
         "thisApp": "此应用",
         "mindroomAgents": "MindRoom 智能体"
       },
@@ -1786,6 +1787,7 @@
     "commands": {
       "descriptions": {
         "compact": "在此对话中，于智能体下一次回复前压缩其上下文。",
+        "goal": "继续处理此任务，直到达成目标。",
         "reply_mode": "显示或切换智能体在此开始对话是否需要被提及（设置/重置仅限房间管理员）。"
       }
     },

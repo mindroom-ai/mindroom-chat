@@ -855,6 +855,7 @@
         "failed": "{{command}} 失敗：{{reason}}",
         "usage": "無法執行 {{command}}。{{usage}}",
         "unknown": "{{command}} 不是指令。若要以文字傳送，請在訊息開頭加上 /plain。",
+        "sendAnyway": "仍傳送到聊天室",
         "thisApp": "此應用程式",
         "mindroomAgents": "MindRoom AI 代理"
       },
@@ -1786,6 +1787,7 @@
     "commands": {
       "descriptions": {
         "compact": "在此對話中，於代理程式下一次回覆前壓縮其上下文。",
+        "goal": "繼續執行這項任務，直到達成目標。",
         "reply_mode": "顯示或切換代理程式在此開始對話是否需要被提及（設定/重設僅限房間管理員）。"
       }
     },
