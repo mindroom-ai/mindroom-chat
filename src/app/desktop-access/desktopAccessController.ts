@@ -301,7 +301,7 @@ export const pairHelperWithController = async (
   );
 };
 
-/** Roll back a failed confirmation before applying the user's consent. */
+/** Roll back the pairing if confirmation or applying the user's consent fails. */
 export const completeHelperPairing = async (
   controllerKey: string,
   { agentName, mode, limits }: Pick<PairAgentParams, 'agentName' | 'mode' | 'limits'>,
@@ -312,19 +312,24 @@ export const completeHelperPairing = async (
   try {
     onStep?.('confirming');
     await confirm();
+    onStep?.('finishing');
+    return unwrapDesktopResult(
+      await requireDesktopAccess().finishSetup(
+        { controllerKey, agentName, mode, ...limits },
+        accountKey
+      )
+    );
   } catch (error) {
-    await requireDesktopAccess()
-      .abortSetup(controllerKey, accountKey)
-      .catch(() => undefined);
+    try {
+      unwrapDesktopResult(await requireDesktopAccess().abortSetup(controllerKey, accountKey));
+    } catch (cleanupError) {
+      throw new Error(
+        `${errorMessage(error)} Setup cleanup was incomplete: ${errorMessage(cleanupError)}`,
+        { cause: cleanupError }
+      );
+    }
     throw error;
   }
-  onStep?.('finishing');
-  return unwrapDesktopResult(
-    await requireDesktopAccess().finishSetup(
-      { controllerKey, agentName, mode, ...limits },
-      accountKey
-    )
-  );
 };
 
 /**

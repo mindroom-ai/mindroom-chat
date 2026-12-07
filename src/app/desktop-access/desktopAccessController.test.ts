@@ -798,6 +798,32 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     mode: 'full' as const,
   };
 
+  it.each(['succeeds', 'returns an error', 'throws'])(
+    'rolls back failed finalization when abortSetup %s',
+    async (cleanup) => {
+      const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
+      vi.mocked(desktopAccess.finishSetup).mockResolvedValueOnce({
+        ok: false,
+        code: 'shell_denied',
+        message: 'Could not grant shell.',
+      });
+      const abort = vi.mocked(desktopAccess.abortSetup);
+      if (cleanup === 'returns an error')
+        abort.mockResolvedValueOnce({ ok: false, code: 'REMOVE_FAILED' });
+      if (cleanup === 'throws') abort.mockRejectedValueOnce(new Error('Helper disconnected.'));
+
+      const detail = cleanup === 'throws' ? 'Helper disconnected.' : 'REMOVE_FAILED';
+      const suffix = cleanup === 'succeeds' ? '' : ` Setup cleanup was incomplete: ${detail}`;
+      await expect(pairAgentOnThisMac(mockMx, params, directRunUia)).rejects.toThrow(
+        new Error(`Could not grant shell.${suffix}`)
+      );
+      expect(abort).toHaveBeenCalledExactlyOnceWith(
+        '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
+        ACCOUNT_KEY
+      );
+    }
+  );
+
   it.each(['unowned', 'outage'])(
     'denies %s provisioning before any setup side effects',
     async (result) => {

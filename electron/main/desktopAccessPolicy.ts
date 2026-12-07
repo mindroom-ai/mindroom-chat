@@ -43,6 +43,7 @@ export type DesktopFullGrantClient = {
 
 export type PolicyContext = {
   client: DesktopAccountClient;
+  restoreGrantClient?: DesktopFullGrantClient;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
   hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
@@ -168,7 +169,8 @@ const restoreLiveFullGrants = async (
   explicitlyGrantedKey?: string
 ): Promise<void> => {
   if (!isBridgeRunning(after)) return;
-  await applyConsentedGrants(ctx.client, after, ctx.hasFullConsent, (key) => {
+  const client = ctx.restoreGrantClient ?? ctx.client;
+  await applyConsentedGrants(client, after, ctx.hasFullConsent, (key) => {
     if (key === explicitlyGrantedKey) return { control: true, shell: true };
     if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
       return { control: false, shell: false };
@@ -455,7 +457,11 @@ export const applySetBrowserConfig = async (
     )
       return;
     await ctx.client.request('start');
-    await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
+    try {
+      await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
+    } catch (error) {
+      if (!(error instanceof DesktopHelperError && error.code === 'CONTROL_PAUSED')) throw error;
+    }
   };
 
   if (wasRunning) await ctx.client.request('stop');
