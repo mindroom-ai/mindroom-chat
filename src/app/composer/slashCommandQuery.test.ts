@@ -1,6 +1,6 @@
 import type { Descendant } from 'slate';
 import { describe, expect, it } from 'vitest';
-import { readActingCommand, readUnknownCommand } from './slashCommandQuery';
+import { getCommandSuggestions, readActingCommand, readUnknownCommand } from './slashCommandQuery';
 import type { SlashCommand } from './commands/useCommands';
 import { LEGACY_MINDROOM_COMMANDS } from './commands/agentCommands';
 
@@ -81,7 +81,10 @@ describe('readUnknownCommand', () => {
         aliases: ['make-coffee'],
       },
     ];
-    expect(readUnknownCommand([line({ text: '/Make_Coffee' })], commands, active)).toBeUndefined();
+    expect(readUnknownCommand([line({ text: '/Make-Coffee' })], commands, active)).toBeUndefined();
+    expect(readUnknownCommand([line({ text: '/Make_Coffee' })], commands, active)).toBe(
+      'Make_Coffee'
+    );
     expect(readUnknownCommand([line({ text: '/inspectschedule' })], commands, active)).toBe(
       'inspectschedule'
     );
@@ -118,5 +121,20 @@ describe('readActingCommand', () => {
     ['/me waves', '/list_schedules', '/reload-plugins', '/e2ee now'].forEach((text) =>
       expect(readActingCommand([line({ text })], commands), text).toBeUndefined()
     );
+  });
+});
+
+describe('getCommandSuggestions', () => {
+  it('prefers canonical names and exact aliases over prefixes, then substrings', () => {
+    const substring = { name: 'publish-draft' };
+    const prefix = { name: 'draft-status' };
+    const alias = { name: 'write-draft', aliases: ['draft'] };
+    const exact = { name: 'draft' };
+    expect(getCommandSuggestions([substring, prefix, alias], 'DrAfT')).toEqual([
+      alias,
+      prefix,
+      substring,
+    ]);
+    expect(getCommandSuggestions([substring, prefix, alias, exact], 'DrAfT')).toEqual([exact]);
   });
 });

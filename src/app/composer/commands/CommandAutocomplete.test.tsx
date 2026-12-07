@@ -3,7 +3,6 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEditor, type Descendant, Editor, Transforms } from 'slate';
 import { Line } from 'folds';
-import type { Room } from 'matrix-js-sdk';
 import { toPlainText } from '../../editor/output';
 import { getPrevWorldRange } from '../../editor/utils';
 import {
@@ -17,9 +16,7 @@ import { defined } from '../../../test/utils/defined';
 
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
 
-const room = { roomId: '!room:example.org' } as Room;
 let catalog: readonly AgentCommandItem[];
-vi.mock('./useRoomMindroomCommands', () => ({ useRoomMindroomCommands: () => catalog }));
 
 vi.mock('../../editor/autocomplete/AutocompleteMenu', () => ({
   AutocompleteMenu: ({
@@ -250,7 +247,7 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
   act(() => {
     renderer = create(
       <AgentCommandAutocomplete
-        room={room}
+        catalog={catalog}
         editor={editor}
         query={query}
         requestClose={requestClose}
@@ -259,7 +256,10 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
   });
 
   expect(texts(renderer!.root)).toContain('MindRoom Commands');
-  expect(rows().map(texts)).toEqual([['!schedule <task>', 'Schedule a task for later execution.']]);
+  expect(rows().map(texts)[0]).toEqual([
+    '!schedule <task>',
+    'Schedule a task for later execution.',
+  ]);
   expect(rows()[0]?.props['data-slash-command']).toBeUndefined();
 
   act(() => {
@@ -268,6 +268,28 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
 
   expect(toPlainText(editor.children)).toBe('!schedule ');
   expect(requestClose).toHaveBeenCalled();
+});
+
+it('puts an exact alias above a longer match even across menu sections', () => {
+  const { editor, query, requestClose } = editorWith('/draft');
+  act(() => {
+    renderer = create(
+      <CommandAutocomplete
+        editor={editor}
+        query={query}
+        title="Commands"
+        commands={[
+          { name: 'draft-status', description: 'Check draft', source: 'mindroom' },
+          { name: 'write-draft', aliases: ['draft'], description: 'Write draft', source: 'app' },
+        ]}
+        requestClose={requestClose}
+      />
+    );
+  });
+  expect(rows().map(({ props }) => props['data-slash-command'])).toEqual([
+    'write-draft',
+    'draft-status',
+  ]);
 });
 
 it('offers a discovered plugin in the bang menu, including when searching for an alias', () => {
@@ -284,7 +306,7 @@ it('offers a discovered plugin in the bang menu, including when searching for an
   act(() => {
     renderer = create(
       <AgentCommandAutocomplete
-        room={room}
+        catalog={catalog}
         editor={editor}
         query={query}
         requestClose={requestClose}

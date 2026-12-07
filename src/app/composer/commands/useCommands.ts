@@ -14,8 +14,7 @@ import { openDesktopAccessModal } from '../../navigation/desktopAccessModal';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
-import { agentCommandDescription } from './agentCommands';
-import { useRoomMindroomCommands } from './useRoomMindroomCommands';
+import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 import { usage } from './commandRefusal';
 import type { CommandSource } from './CommandAutocomplete';
 
@@ -66,8 +65,8 @@ export type SlashCommand = {
   aliases?: readonly string[];
   /** For commands that act instead of sending a message; message commands have none. */
   run?: (args: string) => Promise<void>;
-  /** When true, `run` intercepts only a bare invocation with no arguments. */
-  runBareOnly?: true;
+  /** A local override for a bare invocation, before the ordinary action or room send. */
+  runBare?: () => Promise<void>;
   /**
    * A plugin's command, which runs in the composer's thread: like a message, it waits for a root
    * the server has not confirmed yet.
@@ -198,18 +197,17 @@ export const isActingCommand = (name: Command): boolean => ACTIONS[name] !== und
 
 /**
  * In the Mac desktop app, bare `/desktop` opens the native Mac Computer Access sheet for `roomId`
- * while `/desktop <subcommand>` still passes through to the room as a MindRoom command.
+ * while `/desktop <subcommand>` still follows the usual plugin or room dispatch.
  */
 export const buildDesktopCommandOverride = (
   roomId: string,
   store?: ReturnType<typeof useStore>
-): Pick<SlashCommand, 'run' | 'runBareOnly'> | undefined => {
+): Pick<SlashCommand, 'runBare'> | undefined => {
   if (!isDesktopAccessAvailable()) return undefined;
   return {
-    run: async () => {
+    runBare: async () => {
       openDesktopAccessModal({ roomId }, store);
     },
-    runBareOnly: true,
   };
 };
 
@@ -219,14 +217,17 @@ export const buildDesktopCommandOverride = (
  * Chat plugins, which win over MindRoom commands sent as typed to the room's agents. A Chat
  * plugin's command runs in `threadId`, the thread the composer writes to, if any.
  */
-export const useCommands = (room: Room, threadId?: string): Record<string, SlashCommand> => {
+export const useCommands = (
+  room: Room,
+  mindroomCommands: readonly AgentCommandItem[],
+  threadId?: string
+): Record<string, SlashCommand> => {
   const client = useMatrixClient();
   const store = useStore();
   const { navigateRoom } = useRoomNavigate();
   const goTo = useNavigate();
   const { t } = useTranslation();
   const pluginCommands = usePluginSlashCommands(registeredPlugins, usePluginClientConfig());
-  const mindroomCommands = useRoomMindroomCommands(room);
   const { leaveRoom } = useCallActions(client);
   const desktopAccessAvailable = isDesktopAccessAvailable();
 
@@ -264,19 +265,17 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
     mindroomCommands.forEach((command) => {
       const { name, syntax, aliases } = command;
       if (Object.hasOwn(commands, name)) return;
-      const desktopOverride =
-        name === 'desktop' && desktopAccessAvailable
-          ? buildDesktopCommandOverride(room.roomId, store)
-          : undefined;
       commands[name] = {
         name,
         source: 'mindroom',
         syntax,
         aliases: aliases?.filter((alias) => !names.has(alias)),
         description: agentCommandDescription(t, command),
-        ...desktopOverride,
       };
     });
+    if (commands.desktop && desktopAccessAvailable) {
+      Object.assign(commands.desktop, buildDesktopCommandOverride(room.roomId, store));
+    }
     return commands;
   }, [
     client,

@@ -2185,7 +2185,6 @@ describe('dictationSendHandoff', () => {
       threadId: '$unknown',
       journalId: 'j-cmd-unknown',
       expectedError: expect.stringContaining('/typo'),
-      expectedProblem: 'typo',
     },
     {
       label: 'acting',
@@ -2194,11 +2193,10 @@ describe('dictationSendHandoff', () => {
       journalId: 'j-cmd-acting',
       expectedError:
         'Slash commands cannot be sent with a voice message. Discard to edit the draft.',
-      expectedProblem: undefined,
     },
   ])(
     'refuses to upload or send via Send as voice when snapshotted draft starts with an $label slash command',
-    async ({ doc, threadId, journalId, expectedError, expectedProblem }) => {
+    async ({ doc, threadId, journalId, expectedError }) => {
       const store = createStore();
       const room = makeRoom('!cmd-voice:example.org', 'Command Room');
       const key = getRoomInputDraftKey('@alice:example.org', room.roomId, threadId);
@@ -2212,9 +2210,10 @@ describe('dictationSendHandoff', () => {
         },
       };
       const onCommandProblem = vi.fn();
+      const restoreText = vi.fn();
       const unregister = registerMountedDictationOwner(store, key, {
         insertDictatedText: vi.fn(),
-        restoreText: vi.fn(),
+        restoreText,
         restoreReplyDraft: vi.fn(),
         restoreAttachments: vi.fn(),
         onCommandProblem,
@@ -2248,14 +2247,16 @@ describe('dictationSendHandoff', () => {
 
       getDetached(store, key)!.sendAsVoice();
       await expectFailed(store, key, expectedError);
-      if (expectedProblem) expect(onCommandProblem).toHaveBeenCalledWith(expectedProblem);
-      else expect(onCommandProblem).not.toHaveBeenCalled();
+      expect(onCommandProblem).not.toHaveBeenCalled();
+      expect(restoreText).not.toHaveBeenCalled();
       expect(createVoiceUploadItems).not.toHaveBeenCalled();
       expect(uploadItem).not.toHaveBeenCalled();
       expect(startSendSession).not.toHaveBeenCalled();
       expect(mocks.deleteCapture).not.toHaveBeenCalled();
       expect(s.session.completeVoiceFallback).not.toHaveBeenCalled();
       expect(getEnrolled()).toEqual([companionItem]);
+      await getDetached(store, key)!.discard();
+      expect(restoreText).toHaveBeenCalledWith(makeDoc(doc));
       unregister();
     }
   );

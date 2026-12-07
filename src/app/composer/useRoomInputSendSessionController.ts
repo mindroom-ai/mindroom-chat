@@ -54,8 +54,6 @@ import {
   threadForkDraftId,
 } from '../event-store/threads/threadFork';
 
-import { refreshAfterPluginReload } from './commands/commandCatalogController';
-
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
 export const LIFECYCLE_COMPLETE_UNFINISHED_ERROR =
@@ -627,9 +625,6 @@ export const useRoomInputSendSessionController = ({
       }
 
       const sent = sendPromise.then((response) => {
-        if (eventContent.msgtype === 'm.text') {
-          refreshAfterPluginReload(mx, session.room, eventContent.body);
-        }
         notifyRoomMessageSent(response.event_id);
       });
       if (localEvent) {

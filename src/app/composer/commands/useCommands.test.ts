@@ -211,8 +211,7 @@ describe('/desktop command override', () => {
     nativeShell.desktopAccessAvailable = true;
     const store = createStore();
     const override = buildDesktopCommandOverride('!room:home.org', store);
-    expect(override?.run).toBeTypeOf('function');
-    expect(override?.runBareOnly).toBe(true);
+    expect(override?.runBare).toBeTypeOf('function');
 
     const commands: Record<string, SlashCommand> = {
       desktop: {

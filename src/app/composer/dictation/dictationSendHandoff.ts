@@ -722,8 +722,8 @@ export const startDetachedDictationSend = (
     const mergedFallback = structuredClone(scratch.children);
     const blockedCommand = detectBlockedSlashCommand(scratch.children);
     if (blockedCommand) {
+      // This draft is still detached; the live editor may contain unrelated text.
       if (blockedCommand.kind === 'unknown') {
-        getMountedOwner(store, ownerKey)?.onCommandProblem(blockedCommand.command);
         return markFailed(
           `Unknown command "/${blockedCommand.command}". Discard to edit the draft.`
         );

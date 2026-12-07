@@ -10,10 +10,17 @@ export const commandCatalogRequest = (requestId: string, roomId: string) => ({
   room_id: roomId,
 });
 
+const MAX_ALIASES = 16;
+const MAX_SYNTAX_LENGTH = 160;
+const MAX_DESCRIPTION_LENGTH = 300;
+
 const validName = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
 const text = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length <= max;
+// The backend counts Python string length (Unicode code points, not UTF-16 code units).
+const displayText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && [...value].length <= max;
 const onlyKeys = (value: Record<string, unknown>, keys: string[]) =>
   Object.keys(value).every((key) => keys.includes(key));
 
@@ -30,15 +37,15 @@ export const parseCommandCatalog = (entries: unknown, revision: unknown) => {
     const { name, syntax, description, builtin, aliases } = entry;
     if (
       !validName(name) ||
-      !text(syntax, 160) ||
+      !displayText(syntax, MAX_SYNTAX_LENGTH) ||
       !syntax.startsWith('/') ||
-      !text(description, 300) ||
+      !displayText(description, MAX_DESCRIPTION_LENGTH) ||
       typeof builtin !== 'boolean'
     )
       return undefined;
     const names: string[] = [];
     if (aliases !== undefined) {
-      if (!Array.isArray(aliases) || aliases.length > 16) return undefined;
+      if (!Array.isArray(aliases) || aliases.length > MAX_ALIASES) return undefined;
       for (const alias of aliases as unknown[]) {
         if (!validName(alias)) return undefined;
         names.push(alias);

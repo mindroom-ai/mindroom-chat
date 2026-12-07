@@ -7,6 +7,7 @@ import type { PasteMarkerElement } from '../editor/slate';
 import { BlockType } from '../editor/types';
 import type { IReplyDraft, PendingVoiceSendContext } from './roomInputDrafts';
 import { AgentCommandAutocomplete } from './commands/CommandAutocomplete';
+import type { AgentCommandItem } from './commands/agentCommands';
 import { MINDROOM_COMMAND_PREFIX } from './commands/agentCommandQuery';
 import { PendingSendIndicator } from '../ui/PendingSendIndicator';
 import { ThreadIndicator } from '../messages/ThreadIndicator';
@@ -23,7 +24,7 @@ export type RoomInputAutocompletePrefix = typeof MINDROOM_COMMAND_PREFIX;
 export type RoomInputAutocompleteQuery = AutocompleteQuery<RoomInputAutocompletePrefix>;
 
 type RoomInputAutocompleteProps = {
-  room: Room;
+  catalog: readonly AgentCommandItem[];
   editor: Editor;
   query: AutocompleteQuery<string> | undefined;
   requestClose: () => void;
@@ -139,7 +140,7 @@ export const getRoomInputPasteMarkerFileNames = (nodes: Descendant[]): Set<strin
 };
 
 export function RoomInputAutocomplete({
-  room,
+  catalog,
   editor,
   query,
   requestClose,
@@ -148,7 +149,7 @@ export function RoomInputAutocomplete({
 
   return (
     <AgentCommandAutocomplete
-      room={room}
+      catalog={catalog}
       editor={editor}
       query={query}
       requestClose={requestClose}

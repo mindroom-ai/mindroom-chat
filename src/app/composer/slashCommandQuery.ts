@@ -5,7 +5,7 @@ import {
   type AutocompleteQuery,
 } from '../editor/autocomplete/autocompleteQuery';
 import { BlockType } from '../editor/types';
-import type { AgentCommandItem } from './commands/agentCommands';
+import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './commands/agentCommands';
 import type { CommandRefusal } from './commands/commandRefusal';
 import type { SlashCommand } from './commands/useCommands';
 import { readableReason } from '../lib/errorReason';
@@ -25,21 +25,27 @@ export const isSlashCommandQuery = (
   return before.trim() === '';
 };
 
-/**
- * An exact command name wins; otherwise match prefixes of names and aliases in order.
- * Completing a fully typed local command must not select a longer backend command instead.
- */
+/** A complete canonical name stands alone; otherwise rank exact aliases, prefixes, then substrings. */
 export const getCommandSuggestions = <T extends { name: string; aliases?: readonly string[] }>(
   commands: readonly T[],
   typed: string
 ): T[] => {
   const start = typed.toLowerCase();
-  const exact = commands.find(({ name }) => name.toLowerCase() === start);
-  if (exact) return [exact];
-  return commands.filter(
-    ({ name, aliases }) =>
-      name.toLowerCase().startsWith(start) || aliases?.some((alias) => alias.startsWith(start))
-  );
+  const exactAliases: T[] = [];
+  const prefixes: T[] = [];
+  const substrings: T[] = [];
+  for (const command of commands) {
+    const name = command.name.toLowerCase();
+    if (name === start) return [command];
+    const aliases = command.aliases?.map((alias) => alias.toLowerCase()) ?? [];
+    if (aliases.includes(start)) exactAliases.push(command);
+    else if (name.startsWith(start) || aliases.some((alias) => alias.startsWith(start))) {
+      prefixes.push(command);
+    } else if (name.includes(start) || aliases.some((alias) => alias.includes(start))) {
+      substrings.push(command);
+    }
+  }
+  return [...exactAliases, ...prefixes, ...substrings];
 };
 
 /** The composer's text for a command's arguments: a mention pill reads as its Matrix ID. */
@@ -64,6 +70,7 @@ export type ActingCommand = {
   command: SlashCommand;
   run: (args: string) => Promise<void>;
   args: string;
+  inThread?: true;
 };
 
 /**
@@ -78,10 +85,10 @@ export const readActingCommand = (
   // `/reload-plugins` and `/e2ee` are.
   const match = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(argumentText(document).trim());
   const command = match?.[1] === undefined ? undefined : commands[match[1]];
-  if (!match || !command?.run) return undefined;
+  if (!match || !command) return undefined;
   const args = match[2] ?? '';
-  if (command.runBareOnly && args !== '') return undefined;
-  return { command, run: command.run, args };
+  if (args === '' && command.runBare) return { command, run: command.runBare, args };
+  return command.run ? { command, run: command.run, args, inThread: command.inThread } : undefined;
 };
 
 /**
@@ -101,24 +108,21 @@ export const readUnknownCommand = (
   if (!run || !Text.isText(run)) return undefined;
   const name = /^\/([a-z][a-z0-9_-]*)(?:\s|$)/i.exec(run.text)?.[1];
   if (name === undefined || Object.hasOwn(commands, name)) return undefined;
-  const spelling = mindroomSpelling(name);
+  // Only the static pre-discovery list needs its old punctuation leniency. The runtime
+  // catalog lists accepted aliases explicitly; different punctuation may be conversation.
+  const normalize = (word: string) =>
+    mindroomCommands === LEGACY_MINDROOM_COMMANDS
+      ? word.toLowerCase().replace(/[-_]/g, '')
+      : word.toLowerCase();
+  const spelling = normalize(name);
   return mindroomCommands.some(
     (command) =>
-      mindroomSpelling(command.name) === spelling ||
-      command.aliases?.some((alias) => mindroomSpelling(alias) === spelling)
+      normalize(command.name) === spelling ||
+      command.aliases?.some((alias) => normalize(alias) === spelling)
   )
     ? undefined
     : name;
 };
-
-/**
- * A name as MindRoom matches it: in any case, so `/Schedule` from a phone keyboard that
- * capitalizes the first word goes out as typed too, and with or without the `-` or `_` between
- * its words (`/auto-approve`, `/reload_plugins`, `/roommodel`). This also lets through a few
- * spellings MindRoom does not read (`/reloadplugins`, `/auto--approve`), which then go out as a
- * message, as every `/word` did before the composer refused any.
- */
-const mindroomSpelling = (name: string): string => name.toLowerCase().replace(/[-_]/g, '');
 
 /** What the composer says when a command did not run: its usage, or the server's reason. */
 export const describeCommandFailure = (

@@ -135,26 +135,23 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await expect(page.locator('[data-slash-command="schedule"]')).toContainText('/schedule <task>');
   await page.screenshot({ path: testInfo.outputPath('slash-menu-mindroom.png') });
   // The arrow keys cross the line between the sections and wrap at both ends; Enter picks the
-  // active row. MindRoom's section comes first.
-  await expect(commands).toHaveCount(2);
-  const active = page.locator('[data-slash-command][aria-selected="true"]');
-  for (const [key, name] of [
-    ['ArrowDown', 'schedule'],
-    ['ArrowDown', 'startdm'],
-    ['ArrowDown', 'schedule'],
-    ['ArrowUp', 'startdm'],
-    ['ArrowDown', 'schedule'],
-  ] as const) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.keyboard.press(key);
-    // eslint-disable-next-line no-await-in-loop
-    await expect(active).toHaveAttribute('data-slash-command', name);
-    // eslint-disable-next-line no-await-in-loop
-    await expect(active).toBeFocused();
-  }
-  await expect(
-    page.getByRole('group', { name: 'MindRoom agents' }).locator('[data-slash-command]')
-  ).toHaveAttribute('data-slash-command', 'schedule');
+  // active row. Prefix matches come first, even across sections.
+  const schedule = page
+    .getByRole('group', { name: 'MindRoom agents' })
+    .locator('[data-slash-command="schedule"]');
+  const startDm = page
+    .getByRole('group', { name: 'This app' })
+    .locator('[data-slash-command="startdm"]');
+  await page.keyboard.press('ArrowDown');
+  await expect(schedule).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(startDm).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(schedule).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(commands.last()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(schedule).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(commands).toHaveCount(0);
   await expect(composer(page)).toContainText('/schedule');

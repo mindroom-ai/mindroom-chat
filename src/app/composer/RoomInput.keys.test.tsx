@@ -137,7 +137,7 @@ vi.mock('./commands/useRoomMindroomCommands', async () => {
   return { useRoomMindroomCommands: () => LEGACY_MINDROOM_COMMANDS };
 });
 vi.mock('./commands/useCommands', () => ({
-  useCommands: (_room: Room, threadId?: string) => {
+  useCommands: (_room: Room, _catalog: unknown, threadId?: string) => {
     state.commandThread = threadId;
     return state.commands;
   },

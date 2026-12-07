@@ -28,6 +28,24 @@ describe('command catalog protocol', () => {
     expect(parseCommandCatalogResponse(empty)).toEqual(empty);
   });
 
+  it('counts Unicode code points and accepts up to 16 aliases', () => {
+    const max = {
+      ...entry,
+      syntax: `/${'😀'.repeat(159)}`,
+      description: '😀'.repeat(300),
+      aliases: Array.from({ length: 16 }, (_, i) => `coffee${i}`),
+    };
+    const catalog = { ...response, commands: [max] };
+    expect(parseCommandCatalogResponse(catalog)).toEqual(catalog);
+    for (const command of [
+      { ...max, syntax: `${max.syntax}😀` },
+      { ...max, description: `${max.description}😀` },
+      { ...max, aliases: [...max.aliases, 'espresso'] },
+    ]) {
+      expect(parseCommandCatalogResponse({ ...response, commands: [command] })).toBeUndefined();
+    }
+  });
+
   it.each([
     null,
     [],

@@ -1,12 +1,19 @@
 import {
   ClientEvent,
+  EventType,
+  MatrixEventEvent,
+  RelationType,
+  RoomEvent,
   RoomMemberEvent,
   SyncState,
   type MatrixClient,
+  type MatrixEvent,
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
+import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { randomUuid } from '../../lib/randomUuid';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
@@ -28,14 +35,14 @@ import { loadCommandCatalogStorage, type RuntimeCommandCatalog } from './command
 
 const TTL = 60_000;
 const QUERY_TIMEOUT = 12_000;
-const RELOAD_DELAY = 2_000;
+const RELOAD_REPLY_FALLBACK = 5_000;
 
 type Query = {
   id: string;
   abort: AbortController;
   timer: ReturnType<typeof setTimeout>;
   devices?: ModelRuntime[];
-  answered: Set<string>;
+  responses: Map<string, RuntimeCommandCatalog>;
 };
 type WatchedRoom = {
   room: Room;
@@ -43,7 +50,11 @@ type WatchedRoom = {
   listeners: Set<() => void>;
   lastRefresh: number;
   query?: Query;
-  reloadTimer?: ReturnType<typeof setTimeout>;
+  reload?: {
+    command: MatrixEvent;
+    timer: ReturnType<typeof setTimeout>;
+    replied?: true;
+  };
 };
 
 const merge = (catalogs: RuntimeCommandCatalog[]): readonly AgentCommandItem[] => {
@@ -75,6 +86,7 @@ class CommandCatalogController {
   private readonly cache: ReturnType<typeof loadCommandCatalogStorage>;
   private readonly watched = new Map<string, WatchedRoom>();
   private unhookClose?: () => void;
+  private refreshTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
 
   constructor(private readonly mx: MatrixClient) {
@@ -103,8 +115,12 @@ class CommandCatalogController {
       this.mx.on(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
       this.mx.on(ClientEvent.Sync, this.onSync);
       this.mx.on(RoomMemberEvent.Membership, this.onMembership);
+      this.mx.on(CryptoEvent.DevicesUpdated, this.onDevices);
+      this.mx.on(ClientEvent.Event, this.onMessage);
+      this.mx.on(MatrixEventEvent.Decrypted, this.onMessage);
+      this.mx.on(RoomEvent.LocalEchoUpdated, this.onMessage);
       window.addEventListener('focus', this.refreshWatched);
-      document.addEventListener('visibilitychange', this.onVisibility);
+      document.addEventListener('visibilitychange', this.refreshWatched);
     }
     let state = this.watched.get(room.roomId);
     if (!state) {
@@ -118,22 +134,34 @@ class CommandCatalogController {
           : -Infinity,
       };
       this.watched.set(room.roomId, state);
-      // A second subscriber (including the bang menu opening on a keystroke) does not probe.
       this.refresh(room);
+      this.scheduleRefresh();
     }
     state.listeners.add(listener);
     return () => {
       state.listeners.delete(listener);
       if (state.listeners.size || this.watched.get(room.roomId) !== state) return;
       this.stopQuery(state);
-      clearTimeout(state.reloadTimer);
+      clearTimeout(state.reload?.timer);
       this.watched.delete(room.roomId);
+      this.scheduleRefresh();
     };
   }
 
   private publish(state: WatchedRoom) {
     state.commands = this.seed(state.room);
     state.listeners.forEach((listener) => listener());
+  }
+
+  private save(state: WatchedRoom, catalogs: RuntimeCommandCatalog[]) {
+    this.cache.save(state.room.roomId, catalogs);
+    this.publish(state);
+  }
+
+  private finishQuery(state: WatchedRoom, query: Query) {
+    this.stopQuery(state);
+    // An offline probe proves nothing about which verified devices still serve the room.
+    if (query.responses.size) this.save(state, [...query.responses.values()]);
   }
 
   private stopQuery(state: WatchedRoom) {
@@ -152,12 +180,12 @@ class CommandCatalogController {
     const query: Query = {
       id: randomUuid(),
       abort: new AbortController(),
-      answered: new Set(),
-      timer: globalThis.setTimeout(() => this.stopQuery(state), QUERY_TIMEOUT),
+      responses: new Map(),
+      timer: setTimeout(() => this.finishQuery(state, query), QUERY_TIMEOUT),
     };
     state.query = query;
     void this.request(state, query).catch(() => {
-      if (state.query === query) this.stopQuery(state);
+      if (state.query === query) this.finishQuery(state, query);
     });
   }
 
@@ -172,6 +200,12 @@ class CommandCatalogController {
     if (!this.active() || state.query !== query) return;
     const candidates = joinedModelCandidates(this.mx, room);
     query.devices = devices.filter(({ userId }) => candidates.includes(userId));
+    const cached = this.cache.rooms.get(room.roomId);
+    if (cached) {
+      const signedIds = new Set(query.devices.map(({ id }) => id));
+      const kept = cached.filter(({ runtimeId }) => signedIds.has(runtimeId));
+      if (kept.length !== cached.length) this.save(state, kept);
+    }
     if (!query.devices.length) return this.stopQuery(state);
     await sendEncryptedToDeviceRequest(
       this.mx,
@@ -179,7 +213,7 @@ class CommandCatalogController {
       query.devices,
       commandCatalogRequest(query.id, room.roomId),
       query.abort.signal,
-      (id) => query.answered.has(id)
+      (id) => query.responses.has(id)
     );
   }
 
@@ -205,24 +239,20 @@ class CommandCatalogController {
       const room = this.mx.getRoom(response.room_id);
       return !!room && !!runtime && joinedModelCandidates(this.mx, room).includes(runtime.userId);
     };
-    if (!runtime || query.answered.has(runtime.id) || !joined()) return;
+    if (!runtime || query.responses.has(runtime.id) || !joined()) return;
     void isCurrentModelRuntime(this.mx, runtime)
       .then((current) => {
         if (
           !current ||
           !this.active() ||
           state.query !== query ||
-          query.answered.has(runtime.id) ||
+          query.responses.has(runtime.id) ||
           !joined()
         )
           return;
-        query.answered.add(runtime.id);
         const { id: runtimeId, userId, deviceId, curveKey } = runtime;
-        const catalogs = this.joinedCatalogs(state.room).filter(
-          (c) => c.userId !== userId || c.deviceId !== deviceId
-        );
         const { revision, commands } = response;
-        catalogs.push({
+        query.responses.set(runtimeId, {
           runtimeId,
           userId,
           deviceId,
@@ -231,19 +261,68 @@ class CommandCatalogController {
           commands,
           updatedAt: Date.now(),
         });
-        this.cache.save(response.room_id, catalogs);
-        this.publish(state);
-        if (query.devices?.every(({ id }) => query.answered.has(id))) this.stopQuery(state);
+        if (query.responses.size === query.devices?.length) {
+          this.finishQuery(state, query);
+        } else {
+          const cached = this.joinedCatalogs(state.room).filter(
+            ({ runtimeId: id }) => !query.responses.has(id)
+          );
+          this.save(state, [...cached, ...query.responses.values()]);
+        }
       })
       .catch(() => undefined);
   };
 
-  queueReloadRefresh(room: Room): void {
-    const state = this.watched.get(room.roomId);
-    if (!state || !this.active()) return;
-    clearTimeout(state.reloadTimer);
-    state.reloadTimer = setTimeout(() => this.refresh(room, { force: true }), RELOAD_DELAY);
-  }
+  private onMessage = (event: MatrixEvent): void => {
+    const roomId = event.getRoomId();
+    const state = roomId ? this.watched.get(roomId) : undefined;
+    const sender = event.getSender();
+    if (
+      !state ||
+      !sender ||
+      !this.active() ||
+      event.status ||
+      !matchesEnum(event.getType(), EventType.RoomMessage) ||
+      event.isRedacted() ||
+      event.getRelation()?.rel_type === RelationType.Replace ||
+      state.room.getMember(sender)?.membership !== 'join'
+    )
+      return;
+    const { room, reload } = state;
+    const { msgtype, body } = event.getOriginalContent<Record<string, unknown>>();
+    if (
+      msgtype === 'm.text' &&
+      typeof body === 'string' &&
+      /^[!/]reload[-_]plugins$/i.test(body.trim())
+    ) {
+      // Sync, decryption and the confirmed local echo can all report the same command.
+      if (event.getId() === reload?.command.getId() || event.getLocalAge() >= TTL) return;
+      clearTimeout(reload?.timer);
+      state.reload = {
+        command: event,
+        timer: setTimeout(() => this.refresh(room, { force: true }), RELOAD_REPLY_FALLBACK),
+      };
+    } else if (
+      reload &&
+      !reload.replied &&
+      reload.command.getLocalAge() < TTL &&
+      event.getTs() >= reload.command.getTs() &&
+      isMindroomAgentUserIdForViewer(sender, this.userId)
+    ) {
+      // The backend publishes before it replies. Still accept a reply after the fallback probe.
+      reload.replied = true;
+      clearTimeout(reload.timer);
+      this.refresh(room, { force: true });
+    }
+  };
+
+  private onDevices = (users: string[]) => {
+    this.watched.forEach(({ room }) => {
+      if (joinedModelCandidates(this.mx, room).some((id) => users.includes(id))) {
+        this.refresh(room, { force: true });
+      }
+    });
+  };
 
   private onMembership = (_event: unknown, { roomId, userId, membership }: RoomMember) => {
     if (
@@ -263,9 +342,24 @@ class CommandCatalogController {
     }
   };
 
-  private refreshWatched = () => this.watched.forEach(({ room }) => this.refresh(room));
-  private onVisibility = () => {
-    if (document.visibilityState === 'visible') this.refreshWatched();
+  private scheduleRefresh() {
+    clearTimeout(this.refreshTimer);
+    if (this.disposed || !this.watched.size || document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    let next = TTL;
+    for (const { lastRefresh } of this.watched.values()) {
+      const remaining = TTL - (now - lastRefresh);
+      // A room that could not probe (e.g. crypto isn't ready) tries again on the next check.
+      if (remaining > 0) next = Math.min(next, remaining);
+    }
+    this.refreshTimer = setTimeout(this.refreshWatched, next);
+  }
+
+  private refreshWatched = () => {
+    if (document.visibilityState === 'visible') {
+      this.watched.forEach(({ room }) => this.refresh(room));
+    }
+    this.scheduleRefresh();
   };
   private onSync = (state: SyncState, previous: SyncState | null) => {
     if (state === SyncState.Stopped) this.dispose();
@@ -281,10 +375,15 @@ class CommandCatalogController {
     this.mx.removeListener(ClientEvent.Sync, this.onSync);
     this.mx.removeListener(RoomMemberEvent.Membership, this.onMembership);
     window.removeEventListener('focus', this.refreshWatched);
-    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.mx.removeListener(CryptoEvent.DevicesUpdated, this.onDevices);
+    this.mx.removeListener(ClientEvent.Event, this.onMessage);
+    this.mx.removeListener(MatrixEventEvent.Decrypted, this.onMessage);
+    this.mx.removeListener(RoomEvent.LocalEchoUpdated, this.onMessage);
+    document.removeEventListener('visibilitychange', this.refreshWatched);
+    clearTimeout(this.refreshTimer);
     this.watched.forEach((view) => {
       this.stopQuery(view);
-      clearTimeout(view.reloadTimer);
+      clearTimeout(view.reload?.timer);
       this.publish(view);
     });
     this.watched.clear();
@@ -299,12 +398,5 @@ export const getCommandCatalogController = (mx: MatrixClient) => {
   return controller;
 };
 
-export const refreshRoomCommands = (mx: MatrixClient, room: Room, options?: { force?: boolean }) =>
-  controllers.get(mx)?.refresh(room, options);
-
-/** Only react to text that actually went to the room, not a local plugin with the same name. */
-export const refreshAfterPluginReload = (mx: MatrixClient, room: Room, body: unknown): void => {
-  if (typeof body !== 'string' || !/^[!/]reload-plugins(?:\s|$)/i.test(body)) return;
-  refreshRoomCommands(mx, room, { force: true });
-  controllers.get(mx)?.queueReloadRefresh(room);
-};
+export const refreshRoomCommands = (mx: MatrixClient, room: Room) =>
+  controllers.get(mx)?.refresh(room);

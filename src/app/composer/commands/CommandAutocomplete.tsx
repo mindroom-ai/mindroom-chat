@@ -1,4 +1,3 @@
-import type { Room } from 'matrix-js-sdk';
 import { Fragment, useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Editor, Transforms } from 'slate';
@@ -11,8 +10,7 @@ import {
 import { pickOnTab, useAutocompletePick } from '../../editor/autocomplete/useAutocompletePick';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { getCommandSuggestions } from '../slashCommandQuery';
-import { agentCommandDescription } from './agentCommands';
-import { useRoomMindroomCommands } from './useRoomMindroomCommands';
+import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 
 /** Who implements a command: this app, or MindRoom, whose agents answer it in the room. */
 export type CommandSource = 'app' | 'mindroom';
@@ -42,7 +40,7 @@ type CommandAutocompleteProps = {
   query: AutocompleteQuery<string>;
   /** The menu's heading. */
   title: string;
-  /** Every command the menu can offer, in menu order; it lists those starting with what was typed. */
+  /** Every command the menu can offer, in display order for equally ranked matches. */
   commands: readonly CommandMenuItem[];
   requestClose: () => void;
 };
@@ -68,9 +66,8 @@ const separatorStyle = { marginBlock: config.space.S100 } as const;
 
 /**
  * The command menu, open while the message's first word starts with a command prefix (`/` or
- * `!`): each command that starts with the typed letters, with what it does. Picking one (click,
- * Tab or Enter) writes the prefix and the name into the composer, ready for the arguments.
- * Commands with a source are listed in labelled sections, MindRoom's first, with a line between.
+ * `!`). Picking a match (click, Tab or Enter) writes the prefix and name into the composer.
+ * Better matches go first, with MindRoom ahead of app commands of the same rank.
  */
 export function CommandAutocomplete({
   editor,
@@ -82,10 +79,16 @@ export function CommandAutocomplete({
   const { t } = useTranslation();
   const sectionId = useId();
   const sections = useMemo(() => {
-    const matching = getCommandSuggestions(commands, query.text);
-    return SECTIONS.map((source) => matching.filter((command) => command.source === source)).filter(
-      (items) => items.length > 0
+    const bySource = SECTIONS.flatMap((source) =>
+      commands.filter((item) => item.source === source)
     );
+    const groups: CommandMenuItem[][] = [];
+    for (const item of getCommandSuggestions(bySource, query.text)) {
+      const previous = groups.at(-1);
+      if (previous && previous[0]?.source === item.source) previous.push(item);
+      else groups.push([item]);
+    }
+    return groups;
   }, [commands, query.text]);
   // The rows in the order they show, so Tab, Enter and the arrow keys start at the top one.
   const matching = useMemo(() => sections.flat(), [sections]);
@@ -131,9 +134,9 @@ export function CommandAutocomplete({
         const source = items[0]?.source;
         const rows = items.map(renderRow);
         if (!source) return <Fragment key="all">{rows}</Fragment>;
-        const labelId = `${sectionId}-${source}`;
+        const labelId = `${sectionId}-${index}`;
         return (
-          <Fragment key={source}>
+          <Fragment key={items[0]?.name}>
             {index > 0 && <Line variant="Surface" size="300" style={separatorStyle} />}
             <div role="group" aria-labelledby={labelId}>
               <Text id={labelId} size="L400" priority="300" style={sectionLabelStyle}>
@@ -152,13 +155,12 @@ type AgentCommandAutocompleteProps = Pick<
   CommandAutocompleteProps,
   'editor' | 'query' | 'requestClose'
 > & {
-  room: Room;
+  catalog: readonly AgentCommandItem[];
 };
 
 /** The command menu for MindRoom's `!` commands, which the room's agents answer. */
-export function AgentCommandAutocomplete({ room, ...props }: AgentCommandAutocompleteProps) {
+export function AgentCommandAutocomplete({ catalog, ...props }: AgentCommandAutocompleteProps) {
   const { t } = useTranslation();
-  const catalog = useRoomMindroomCommands(room);
   const commands = useMemo(
     () =>
       catalog.map((entry) => ({

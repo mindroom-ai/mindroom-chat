@@ -15,7 +15,6 @@ import { RoomInput } from '../RoomInput';
 import { UploadBoardHeader } from '../upload/UploadBoard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
 import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
-import * as commandCatalog from '../commands/commandCatalogController';
 import { useCommands } from '../commands/useCommands';
 import { resolveVoiceComposer } from '../voiceHoldShortcut';
 import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparation';
@@ -4963,20 +4962,13 @@ describe('RoomInput discovered commands', () => {
     commands.mockImplementation(fallback);
   });
 
-  it.each(['/reload-plugins', '!reload-plugins'])(
-    'refreshes after the server accepts %s',
+  it.each(['/reload-plugins', '!reload-plugins', '/reload_plugins', '!reload_plugins'])(
+    'sends %s as typed for MindRoom to handle',
     async (body) => {
-      const refresh = vi.spyOn(commandCatalog, 'refreshAfterPluginReload');
       const { renderer } = await renderRoomInput();
       stageComposerText(body);
       await submitComposer();
       expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ body });
-      expect(refresh).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ roomId: ROOM_ID }),
-        body
-      );
-      refresh.mockRestore();
       renderer.unmount();
     }
   );

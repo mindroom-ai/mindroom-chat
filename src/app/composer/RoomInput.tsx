@@ -69,6 +69,7 @@ import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
 import { useRoomMindroomCommands } from './commands/useRoomMindroomCommands';
+import { refreshRoomCommands } from './commands/commandCatalogController';
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { getModelController } from '../models/modelController';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -391,7 +392,7 @@ export function RoomInput({
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const mindroomCommands = useRoomMindroomCommands(room);
-  const commands = useCommands(room, threadingEnabled ? threadId : undefined);
+  const commands = useCommands(room, mindroomCommands, threadingEnabled ? threadId : undefined);
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
   const [commandProblem, setCommandProblem] = useState<
@@ -755,7 +756,7 @@ export function RoomInput({
         }
         const acting = readActingCommand(editor.children, commands);
         if (acting) {
-          if (acting.command.inThread && holdForRoot({ kind: 'message' })) return;
+          if (acting.inThread && holdForRoot({ kind: 'message' })) return;
           await runActingCommand(acting);
           return;
         }
@@ -1014,8 +1015,11 @@ export function RoomInput({
       ? (getAgentCommandQuery(editor, range) ??
         getAutocompleteQuery(editor, range, AUTOCOMPLETE_PREFIXES))
       : undefined;
+    if (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query)) {
+      refreshRoomCommands(mx, room);
+    }
     setAutocompleteQuery(query);
-  }, [editor]);
+  }, [editor, mx, room]);
   // Escape closes the suggestions as the key goes down; its release must not reopen them.
   const resyncAfterKey = useCallback(
     (event?: KeyboardEvent<HTMLDivElement>) => {
@@ -1162,7 +1166,7 @@ export function RoomInput({
     autocompleteQuery &&
     (isRoomInputAutocompleteQuery(autocompleteQuery) ? (
       <RoomInputAutocomplete
-        room={room}
+        catalog={mindroomCommands}
         editor={editor}
         query={autocompleteQuery}
         requestClose={closeAutocomplete}

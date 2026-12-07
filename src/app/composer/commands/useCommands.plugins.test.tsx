@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import type { Descendant } from 'slate';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnabledSlashCommand } from '../../plugins/slashCommands';
-import { getCommandSuggestions } from '../slashCommandQuery';
+import {
+  closeDesktopAccessModal,
+  desktopAccessModalAtom,
+} from '../../navigation/desktopAccessModal';
+import { getCommandSuggestions, readActingCommand } from '../slashCommandQuery';
 import { useCommands } from './useCommands';
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
 
@@ -11,7 +17,6 @@ const plugins = vi.hoisted(() => ({ commands: [] as EnabledSlashCommand[] }));
 let catalog: readonly AgentCommandItem[];
 let desktop = false;
 
-vi.mock('./useRoomMindroomCommands', () => ({ useRoomMindroomCommands: () => catalog }));
 vi.mock('../../lib/nativeShell', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/nativeShell')>()),
   isDesktopAccessAvailable: () => desktop,
@@ -49,7 +54,7 @@ describe('useCommands with plugin commands', () => {
   it("offers a plugin's command in the command menu and runs it with the room and its arguments", async () => {
     const greet = pluginCommand('greet');
     plugins.commands = [greet];
-    const { result } = renderHook(() => useCommands(room));
+    const { result } = renderHook(() => useCommands(room, catalog));
 
     expect(getCommandSuggestions(Object.values(result.current), 'gr')).toEqual([
       expect.objectContaining({ name: 'greet', description: 'Plugin greet' }),
@@ -61,7 +66,7 @@ describe('useCommands with plugin commands', () => {
   it("runs a plugin's command in the composer's thread, which the built-in commands ignore", async () => {
     const greet = pluginCommand('greet');
     plugins.commands = [greet];
-    const { result } = renderHook(() => useCommands(room, '$root:example.org'));
+    const { result } = renderHook(() => useCommands(room, catalog, '$root:example.org'));
 
     await result.current.greet?.run?.('hello thread');
     expect(greet.run).toHaveBeenCalledWith({
@@ -77,7 +82,7 @@ describe('useCommands with plugin commands', () => {
     const join = pluginCommand('join');
     const me = pluginCommand('me');
     plugins.commands = [join, me];
-    const { result } = renderHook(() => useCommands(room));
+    const { result } = renderHook(() => useCommands(room, catalog));
 
     expect(result.current.join?.description).not.toBe('Plugin join');
     expect(result.current.me?.description).not.toBe('Plugin me');
@@ -89,7 +94,7 @@ describe('useCommands with plugin commands', () => {
 
   it("offers MindRoom's commands with their / syntax, to send as typed", () => {
     plugins.commands = [];
-    const { result } = renderHook(() => useCommands(room));
+    const { result } = renderHook(() => useCommands(room, catalog));
 
     expect(getCommandSuggestions(Object.values(result.current), 'list_')).toEqual([
       expect.objectContaining({ name: 'list_schedules', syntax: '/list_schedules' }),
@@ -115,7 +120,7 @@ describe('useCommands with plugin commands', () => {
         aliases: ['coffee'],
       },
     ];
-    const { result } = renderHook(() => useCommands(room));
+    const { result } = renderHook(() => useCommands(room, catalog));
     expect(result.current.goal).toBeUndefined();
     expect(result.current.schedule?.description).toBe('Plugin text');
     expect(result.current.help?.description).toBe(
@@ -131,11 +136,36 @@ describe('useCommands with plugin commands', () => {
     catalog = [
       { name: 'desktop', syntax: '/desktop [status]', builtin: true, description: 'Desktop' },
     ];
-    const { result, rerender } = renderHook(() => useCommands(room));
-    expect(result.current.desktop).toMatchObject({ run: expect.any(Function), runBareOnly: true });
+    const { result, rerender } = renderHook(() => useCommands(room, catalog));
+    expect(result.current.desktop).toMatchObject({ runBare: expect.any(Function) });
     catalog = [];
     rerender();
     expect(result.current.desktop).toBeUndefined();
+  });
+
+  it('opens Computer Access before an enabled desktop plugin can handle bare /desktop', async () => {
+    desktop = true;
+    const plugin = pluginCommand('desktop');
+    plugins.commands = [plugin];
+    const { result } = renderHook(() => useCommands(room, catalog));
+    const read = (text: string) =>
+      readActingCommand(
+        [{ type: 'paragraph', children: [{ text }] }] as Descendant[],
+        result.current
+      );
+
+    const bare = read('/desktop');
+    await bare?.run(bare.args);
+    const store = getDefaultStore();
+    expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
+    expect(plugin.run).not.toHaveBeenCalled();
+    closeDesktopAccessModal(store);
+
+    const withArgs = read('/desktop arg');
+    await withArgs?.run(withArgs.args);
+    expect(plugin.run).toHaveBeenCalledExactlyOnceWith({ room, args: 'arg', threadId: undefined });
+    expect(read('!desktop')).toBeUndefined();
+    expect(store.get(desktopAccessModalAtom)).toBeNull();
   });
 
   it("runs Chat's plugin command when MindRoom has a command of the same name", async () => {
@@ -157,7 +187,7 @@ describe('useCommands with plugin commands', () => {
         description: 'Another server command',
       },
     ];
-    const { result } = renderHook(() => useCommands(room));
+    const { result } = renderHook(() => useCommands(room, catalog));
 
     expect(result.current.schedule?.description).toBe('Plugin schedule');
     expect(

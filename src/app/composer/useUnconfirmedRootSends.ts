@@ -75,7 +75,7 @@ export const useUnconfirmedRootSends = ({
       setHeld((current) => {
         const sends = current?.localId === threadId ? current.sends : [];
         if (send.kind === 'message' && sends.some((waiting) => waiting.kind === 'message')) {
-          if (send.sendAnyway === undefined) return current;
+          // A fresh Send replaces the earlier mode and any approval tied to the old draft.
           return {
             root,
             localId: threadId,
