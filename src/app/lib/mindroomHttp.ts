@@ -1,4 +1,10 @@
-import { MindroomServerError } from './mindroomRequestError';
+import { abortDeadline } from './combineAbortSignals';
+import {
+  cancelled,
+  isMindroomAbort,
+  MindroomServerError,
+  untilAborted,
+} from './mindroomRequestError';
 
 export type MindroomTransportCapabilities = {
   http: boolean;
@@ -8,6 +14,8 @@ export type MindroomTransportCapabilities = {
   mxcSidecar: boolean;
   activeCarrier: 'direct' | 'matrix' | 'unknown';
 };
+export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
+
 export type MindroomCarrierKind = 'direct' | 'matrix';
 export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
@@ -19,7 +27,6 @@ export type MindroomRequestInit = RequestInit & {
   background?: boolean;
 };
 export type MindroomCarrier = {
-  readonly kind: MindroomCarrierKind;
   readonly mxcSidecar?: boolean;
   readonly hasPeer?: boolean;
   readonly advertised?: boolean;
@@ -57,16 +64,54 @@ export const readMindroomBody = async (response: Response): Promise<string> => {
 export const readMindroomJson = async (response: Response): Promise<unknown> =>
   JSON.parse(await readMindroomBody(response));
 
-/** Let buffered callers share the attempt deadline, while still accepting direct ClientSessions. */
-export const readMindroomResponse = <T>(
+/** Parses `Retry-After` as delay seconds or an HTTP date into milliseconds from now. */
+export const readRetryAfterMs = (value: string | null): number | undefined => {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const date = Date.parse(trimmed);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+};
+
+export const readMindroomRefusal = async (response: Response, fallbackMessage: string) => {
+  let message = fallbackMessage;
+  let code: string | undefined;
+  try {
+    const body = (await readMindroomJson(response)) as {
+      error?: unknown;
+      detail?: unknown;
+      code?: unknown;
+    };
+    const text = body.error ?? body.detail;
+    if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
+    if (typeof body.code === 'string') code = body.code;
+  } catch (error) {
+    if (isMindroomAbort(error)) throw error;
+    // Not JSON: the status says enough.
+  }
+  return { message, code, retryAfterMs: readRetryAfterMs(response.headers.get('Retry-After')) };
+};
+
+/** A bare route needs its own deadline; buffered transports own their carrier attempts. */
+export const readMindroomResponse = async <T>(
   route: MindroomFetch,
   path: string,
   init: MindroomRequestInit,
   consume: (response: Response) => Promise<T> | T
-): Promise<T> =>
-  route.withResponse
-    ? route.withResponse(path, init, consume)
-    : route.send(path, init).then(consume);
+): Promise<T> => {
+  if (route.withResponse) return route.withResponse(path, init, consume);
+  const { timeoutMs } = init;
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs))
+    return route.send(path, init).then(consume);
+  const { signal, stop } = abortDeadline(timeoutMs, init.signal);
+  try {
+    const response = await route.send(path, { ...init, signal });
+    if (signal.aborted) throw cancelled();
+    return await untilAborted(Promise.resolve(consume(response)), signal);
+  } finally {
+    stop();
+  }
+};
 
 export type MatrixHttpTargetSpec = { advertised?: boolean } & (
   | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string> }

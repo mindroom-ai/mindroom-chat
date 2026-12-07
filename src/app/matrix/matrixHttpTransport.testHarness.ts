@@ -1,4 +1,11 @@
-import { ClientEvent, createClient, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  ClientPrefix,
+  createClient,
+  Method,
+  type ICreateClientOpts,
+  type Room,
+} from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, vi } from 'vitest';
 import { P2_RESPONSE, P4_REQUEST, P4_RESPONSE } from './matrixHttp.testFixtures';
@@ -26,9 +33,15 @@ afterEach(() => {
 export const setup = (
   candidate = agent,
   signedByOwner: boolean | null = true,
-  devices = [deviceId]
+  devices = [deviceId],
+  refresh?: Pick<ICreateClientOpts, 'refreshToken' | 'tokenRefreshFunction'>
 ) => {
-  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: viewer,
+    accessToken: 'matrix-token',
+    ...refresh,
+  });
   const members = new Map(
     [viewer, candidate].map((userId) => [userId, { userId, membership: 'join' }])
   );
@@ -107,17 +120,34 @@ export const setup = (
     expect([...recipients.keys()]).toEqual([candidate]);
     const batch = recipients.get(candidate)!;
     const { type: inner, content } = messages.get(batch.values().next().value!)!;
-    if (inner === HTTP_HELLO_REQUEST_TYPE) {
-      hellos.push(content);
-      helloRecipientCounts.push(batch.size);
-      onHello(content, [...batch.keys()]);
-    } else {
-      expect(inner).toBe(HTTP_REQUEST_TYPE);
-      if (!requests.includes(content)) requests.push(content);
-      onHttp(content, batch.keys().next().value!);
-    }
+    expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
+    hellos.push(content);
+    helloRecipientCounts.push(batch.size);
+    onHello(content, [...batch.keys()]);
     return {};
   });
+  const put = vi
+    .spyOn(mx.http, 'request')
+    .mockImplementation(async (method, path, query, body, options) => {
+      expect(method).toBe(Method.Put);
+      expect(path).toMatch(/^\/sendToDevice\/m\.room\.encrypted\/.+$/);
+      expect(query).toBeUndefined();
+      expect(options).toMatchObject({
+        prefix: ClientPrefix.V3,
+        abortSignal: expect.any(AbortSignal),
+        headers: { Authorization: 'Bearer matrix-token' },
+      });
+      const { messages: byUser } = body as { messages: Record<string, Record<string, object>> };
+      expect(Object.keys(byUser)).toEqual([candidate]);
+      const batch = Object.entries(byUser[candidate]!);
+      expect(batch).toHaveLength(1);
+      const [device, payload] = batch[0]!;
+      const { type, content } = messages.get(payload)!;
+      expect(type).toBe(HTTP_REQUEST_TYPE);
+      if (!requests.includes(content)) requests.push(content);
+      onHttp(content, device);
+      return {};
+    });
   const carrierFor = (room = roomId, agentUserId?: string) => {
     const carrier = new MatrixHttpCarrier(
       mx,
@@ -129,6 +159,7 @@ export const setup = (
   return {
     mx,
     send,
+    put,
     emit,
     reply,
     onHttp,

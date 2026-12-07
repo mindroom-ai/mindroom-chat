@@ -1,6 +1,10 @@
-import { readMindroomJson, responseTargetKeys } from '../lib/mindroomHttp';
-import type { MindroomFetch, MindroomRequestInit } from '../computer/mindroomTransport';
-import { abortDeadline } from '../lib/combineAbortSignals';
+import {
+  readMindroomJson,
+  readMindroomResponse,
+  responseTargetKeys,
+  type MindroomFetch,
+  type MindroomRequestInit,
+} from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 
 const GET_TIMEOUT_MS = 8_000;
@@ -59,25 +63,6 @@ const parseTriggerRows = (rows: unknown[]): RoomTrigger[] =>
 export const parseRoomTriggersResponse = (raw: unknown): RoomTrigger[] | null =>
   isRecord(raw) && Array.isArray(raw.triggers) ? parseTriggerRows(raw.triggers) : null;
 
-const send = async <T>(
-  transport: MindroomFetch,
-  path: string,
-  timeoutMs: number,
-  init: MindroomRequestInit,
-  onResponse: (res: Response) => Promise<T> | T
-): Promise<T> => {
-  const request = { ...init, timeoutMs, redirect: 'error' as const };
-  if (transport.withResponse) return transport.withResponse(path, request, onResponse);
-  // Direct ClientSessions also implements MindroomFetch; it does not interpret timeoutMs.
-  const deadline = abortDeadline(timeoutMs, init.signal);
-  try {
-    const res = await transport.send(path, { ...request, signal: deadline.signal });
-    return await onResponse(res);
-  } finally {
-    deadline.stop();
-  }
-};
-
 export type RoomTriggerResult = { rows: RoomTrigger[]; targetKey?: string };
 
 /** Returns `null` on non-OK HTTP or malformed envelope; throws on network/timeout/abort. */
@@ -87,10 +72,15 @@ export const fetchRoomTriggers = (
   signal?: AbortSignal,
   route?: Pick<MindroomRequestInit, 'carrier' | 'background'>
 ): Promise<RoomTriggerResult | null> =>
-  send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { ...route, signal }, async (res) => {
-    const rows = res.ok ? parseRoomTriggersResponse(await readMindroomJson(res)) : null;
-    return rows && { rows, targetKey: responseTargetKeys.get(res) };
-  });
+  readMindroomResponse(
+    transport,
+    triggersPath(roomId),
+    { ...route, signal, timeoutMs: GET_TIMEOUT_MS, redirect: 'error' },
+    async (res) => {
+      const rows = res.ok ? parseRoomTriggersResponse(await readMindroomJson(res)) : null;
+      return rows && { rows, targetKey: responseTargetKeys.get(res) };
+    }
+  );
 
 export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] | undefined>>;
 
@@ -99,17 +89,22 @@ export const fetchClientTriggers = (
   transport: MindroomFetch,
   signal: AbortSignal
 ): Promise<ClientTriggerRooms | 'unsupported' | null> =>
-  send(transport, '/api/client/triggers', GET_TIMEOUT_MS, { signal }, async (res) => {
-    if (res.status === 404) return 'unsupported';
-    if (!res.ok) return null;
-    const raw: unknown = await readMindroomJson(res);
-    if (!isRecord(raw) || !isRecord(raw.rooms)) return null;
-    return Object.fromEntries(
-      Object.entries(raw.rooms).flatMap(([roomId, rows]) =>
-        Array.isArray(rows) ? [[roomId, parseTriggerRows(rows)]] : []
-      )
-    );
-  });
+  readMindroomResponse(
+    transport,
+    '/api/client/triggers',
+    { signal, timeoutMs: GET_TIMEOUT_MS, redirect: 'error' },
+    async (res) => {
+      if (res.status === 404) return 'unsupported';
+      if (!res.ok) return null;
+      const raw = await readMindroomJson(res);
+      if (!isRecord(raw) || !isRecord(raw.rooms)) return null;
+      return Object.fromEntries(
+        Object.entries(raw.rooms).flatMap(([roomId, rows]) =>
+          Array.isArray(rows) ? [[roomId, parseTriggerRows(rows)]] : []
+        )
+      );
+    }
+  );
 
 const mutateTrigger = (
   transport: MindroomFetch,
@@ -117,9 +112,14 @@ const mutateTrigger = (
   triggerId: string,
   init: MindroomRequestInit
 ): Promise<void> =>
-  send(transport, triggersPath(roomId, triggerId), MUTATION_TIMEOUT_MS, init, (res) => {
-    if (!res.ok) throw new Error(`Request failed (${res.status}).`);
-  });
+  readMindroomResponse(
+    transport,
+    triggersPath(roomId, triggerId),
+    { ...init, timeoutMs: MUTATION_TIMEOUT_MS, redirect: 'error' },
+    (res) => {
+      if (!res.ok) throw new Error(`Request failed (${res.status}).`);
+    }
+  );
 
 export const setRoomTriggerEnabled = (
   transport: MindroomFetch,

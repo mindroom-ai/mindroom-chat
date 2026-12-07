@@ -1,5 +1,6 @@
 /** Combine lifetimes on browsers predating AbortSignal.any (including iOS 16.4). */
-export const combineAbortSignals = (...sources: AbortSignal[]) => {
+export const combineAbortSignals = (...signals: (AbortSignal | null | undefined)[]) => {
+  const sources = signals.filter((signal) => signal != null);
   const controller = new AbortController();
   const cleanup = () => sources.forEach((source) => source.removeEventListener('abort', abort));
   const abort = () => {
@@ -14,10 +15,7 @@ export const combineAbortSignals = (...sources: AbortSignal[]) => {
 export const abortDeadline = (ms: number, ...sources: (AbortSignal | null | undefined)[]) => {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), ms);
-  const { signal, cleanup } = combineAbortSignals(
-    deadline.signal,
-    ...sources.filter((source) => source != null)
-  );
+  const { signal, cleanup } = combineAbortSignals(deadline.signal, ...sources);
   return {
     signal,
     expired: () => deadline.signal.aborted,

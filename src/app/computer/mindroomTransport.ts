@@ -1,21 +1,22 @@
 import { Capacitor } from '@capacitor/core';
-import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
+import {
+  cancelled,
+  isMindroomAbort,
+  MatrixHttpDiscoveryError,
+  MindroomServerError,
+  noAnswer,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
-import { onClientClose } from '../matrix/client/closeClient';
+import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
+import { clientSessions, type ClientSessions } from './clientSessions';
 import {
-  cancelled,
-  clientSessions,
-  isMindroomAbort,
-  MindroomServerError,
-  untilAborted,
-  type ClientSessions,
-} from './clientSessions';
-import {
+  isMindroomRead,
   matrixPeerKey,
   pinnedMatrixTarget,
   MindroomBodyReadError,
@@ -39,8 +40,14 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean =>
     !(Capacitor.isNativePlatform() && isLoopbackOrigin(origin))
   );
 
-export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
-const noDirect = () => new MindroomServerError('No direct MindRoom server is available.', 0);
+const noDirect = () => noAnswer('No direct MindRoom server is available.');
+const directRequestInit = ({
+  carrier: _carrier,
+  targetKey: _target,
+  timeoutMs: _timeoutMs,
+  background: _background,
+  ...init
+}: MindroomRequestInit): RequestInit => init;
 // Give the backup time to answer without shortening the direct read deadline.
 const BACKUP_READ_DELAY_MS = 4_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
@@ -61,7 +68,7 @@ const readWithBackup = async <T>(
   matrix: (signal: AbortSignal) => Promise<MatrixRead<T>>
 ): Promise<T> => {
   const stop = new AbortController();
-  const { signal, cleanup } = combineAbortSignals(stop.signal, ...(caller ? [caller] : []));
+  const { signal, cleanup } = combineAbortSignals(stop.signal, caller);
   let backup: Promise<MatrixRead<T>> | undefined;
   const startBackup = () => (backup ??= matrix(signal));
   const pending = direct(signal, async () => (await startBackup()).value);
@@ -142,13 +149,6 @@ export class MindroomTransport {
   ): Promise<T> {
     if (init.signal?.aborted) throw cancelled();
     if (this.disposed) throw noDirect();
-    const {
-      carrier: _carrier,
-      targetKey: _target,
-      timeoutMs,
-      background: _background,
-      ...directInit
-    } = init;
     const carrier = pinnedCarrier(init, this.directOrigin);
     const canFallback = this.matrix !== undefined && carrier === undefined;
     const backedOff = canFallback && Date.now() < this.retryAt;
@@ -162,14 +162,13 @@ export class MindroomTransport {
       const value = await untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
       this.capabilities.activeCarrier = 'matrix';
       this.capabilities.mxcSidecar = this.matrix?.mxcSidecar ?? false;
-      return { ok: response.ok, value };
+      return value;
     };
-    const matrixRead = async (signal = init.signal) =>
-      consumeMatrix(await sendMatrix(signal), signal);
     if (this.direct && carrier !== 'matrix' && !backedOff) {
       const direct = this.direct;
       const read = isMindroomRead(init.method);
-      const attemptMs = buffered && Number.isFinite(timeoutMs) ? timeoutMs : undefined;
+      const attemptMs = buffered && Number.isFinite(init.timeoutMs) ? init.timeoutMs : undefined;
+      const directInit = directRequestInit(init);
       const sendDirect = (signal: AbortSignal | null | undefined, fallback?: () => Promise<T>) =>
         this.sendDirect(
           direct,
@@ -188,12 +187,15 @@ export class MindroomTransport {
       ) {
         // An advertisement or a cached hello makes Matrix worth trying, but neither says
         // that this resource is available. Keep direct in flight until an answer wins.
-        return readWithBackup(init.signal, sendDirect, matrixRead);
+        return readWithBackup(init.signal, sendDirect, async (signal) => {
+          const response = await sendMatrix(signal);
+          const value = await consumeMatrix(response, signal);
+          return { ok: response.ok, value };
+        });
       }
-      return sendDirect(
-        init.signal,
-        canFallback ? async () => (await matrixRead()).value : undefined
-      );
+      const matrixRead = async (signal = init.signal) =>
+        consumeMatrix(await sendMatrix(signal), signal);
+      return sendDirect(init.signal, canFallback ? matrixRead : undefined);
     }
     let response: Response;
     try {
@@ -206,7 +208,7 @@ export class MindroomTransport {
       }
       throw error;
     }
-    return (await consumeMatrix(response, init.signal)).value;
+    return consumeMatrix(response, init.signal);
   }
 
   private async sendDirect<T>(
@@ -220,40 +222,39 @@ export class MindroomTransport {
     let signInFailed = false;
     let response: Response | undefined;
     const deadline = attemptMs === undefined ? undefined : abortDeadline(attemptMs, init.signal);
+    const attemptSignal = deadline?.signal ?? init.signal ?? undefined;
     const read = isMindroomRead(init.method);
     try {
       response = await direct.send(
         path,
-        deadline ? { ...init, signal: deadline.signal } : init,
+        deadline ? { ...init, signal: attemptSignal } : init,
         () => {
           signInFailed = true;
         }
       );
       if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
-      const result = await untilAborted(
-        Promise.resolve(consume(response)),
-        deadline?.signal ?? init.signal ?? undefined
-      );
+      const result = await untilAborted(Promise.resolve(consume(response)), attemptSignal);
       this.resetBackoff();
       this.capabilities.activeCarrier = 'direct';
       return result;
     } catch (error) {
+      const expired = deadline?.expired() ?? false;
       if (init.signal?.aborted) {
         if (response && !read) throw cancelled(true);
         throw error;
       }
-      if (deadline?.expired() && response && !response.ok) {
+      if (expired && response && !response.ok) {
         throw new MindroomServerError(
           `MindRoom answered ${response.status} to ${path}.`,
           response.status
         );
       }
       if (
-        !deadline?.expired() &&
+        !expired &&
         (isMindroomAbort(error) || (response && !(error instanceof MindroomBodyReadError)))
       )
         throw error;
-      const failure = deadline?.expired()
+      const failure = expired
         ? new MindroomServerError('MindRoom direct HTTP request timed out.', 0)
         : error;
       if (
@@ -300,16 +301,9 @@ export class MindroomTransport {
 
   async sendNow(path: string, init: MindroomRequestInit): Promise<void> {
     if (this.disposed) return;
-    const {
-      carrier: _carrier,
-      targetKey: _target,
-      timeoutMs: _timeoutMs,
-      background: _background,
-      ...directInit
-    } = init;
     const carrier = pinnedCarrier(init, this.directOrigin);
     if (carrier !== 'matrix') {
-      const direct = this.direct?.trySendNow(path, directInit);
+      const direct = this.direct?.trySendNow(path, directRequestInit(init));
       if (direct || carrier === 'direct') return direct;
     }
     validateMindroomPath(path);
@@ -368,6 +362,11 @@ export const mindroomTransport = (mx: MatrixClient, target: TransportTarget): Mi
       ? `hybrid:${directOrigin}|${spec.scope}:${spec.roomId}${agent ? `:${agent}` : ''}`
       : matrixPeerKey(spec.roomId, agent)
     : (origin ?? 'unavailable');
+  if (isClientClosed(mx)) {
+    const transport = new MindroomTransport(key, directOrigin);
+    transport.dispose();
+    return transport;
+  }
   let transports = mindroomTransports.get(mx);
   if (!transports) {
     transports = new Map();
@@ -389,14 +388,3 @@ export const mindroomTransport = (mx: MatrixClient, target: TransportTarget): Mi
 
 export const directMindroomTransport = (mx: MatrixClient, origin?: string) =>
   isDirectOriginEligible(origin) ? mindroomTransport(mx, { directOrigin: origin }) : undefined;
-
-export { disposeMindroomTransports, flushMindroomBeforeRevoke } from './mindroomTransportLifecycle';
-
-export { matrixPeerKey, validateMindroomPath } from '../lib/mindroomHttp';
-export type {
-  MatrixHttpTargetSpec,
-  MindroomCarrier,
-  MindroomFetch,
-  MindroomRequestInit,
-  MindroomTransportCapabilities,
-} from '../lib/mindroomHttp';

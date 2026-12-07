@@ -1,16 +1,15 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
-import type {
-  MindroomCarrier,
-  MindroomRequestInit,
-  MatrixHttpTargetSpec,
-} from '../lib/mindroomHttp';
 import {
+  isMindroomRead,
   matrixPeerKey,
   pinnedMatrixTarget,
   responseTargetKeys,
   validateMindroomPath,
+  type MindroomCarrier,
+  type MindroomRequestInit,
+  type MatrixHttpTargetSpec,
 } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { onClientClose } from './client/closeClient';
@@ -35,7 +34,6 @@ import {
   DEFAULT_TIMEOUT_MS,
   ERROR_CODES,
   isHttpMethod,
-  isReadMethod,
   MIN_TIMEOUT_MS,
   requestError,
   type HttpRequest,
@@ -45,8 +43,6 @@ import { isMatrixHttpRoute, requestHeaders, validHttpPath, validQuery } from './
 const invalidRequest = () => new MindroomServerError('Invalid MindRoom Matrix HTTP request.', 400);
 
 export class MatrixHttpCarrier implements MindroomCarrier {
-  readonly kind = 'matrix';
-
   private readonly stop = new AbortController();
 
   private readonly unregister: () => void;
@@ -155,11 +151,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path) || (path === '/api/plugins' && method !== 'GET'))
       return new Response(null, { status: 404 });
-    if (isReadMethod(method) && init.body != null) throw invalidRequest();
-    const { signal, cleanup } = combineAbortSignals(
-      this.stop.signal,
-      ...(init.signal ? [init.signal] : [])
-    );
+    if (isMindroomRead(method) && init.body != null) throw invalidRequest();
+    const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
       for (let attempt = 0; ; attempt += 1) {
         const peer = await this.hello(signal, init.background);
@@ -168,7 +161,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         } catch (error) {
           if (
             attempt ||
-            !isReadMethod(method) ||
+            !isMindroomRead(method) ||
             !(error instanceof MindroomServerError) ||
             !isRecord(error.body) ||
             error.body.code !== 'epoch_mismatch'
@@ -200,7 +193,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     );
     const deadline = abortDeadline(timeout, caller);
     const { signal } = deadline;
-    const mutation = !isReadMethod(method);
+    const mutation = !isMindroomRead(method);
     let ambiguous = false;
     let replied = false;
     let parsed = false;
@@ -218,9 +211,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           signal
         );
         const headers = requestHeaders(init.headers, contentType);
-        if (headers && init.body instanceof FormData && contentType)
-          headers['content-type'] = contentType;
         if (!headers) throw invalidRequest();
+        if (init.body instanceof FormData && contentType) headers['content-type'] = contentType;
         const now = Date.now() + clockOffset;
         const envelope: HttpRequest = {
           ...correlation(),

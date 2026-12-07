@@ -55,6 +55,30 @@ it('P6: decrypts the independently verified Matrix v2 vector with authenticated 
   expect(download.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
 });
 
+it('adds the homeserver’s Cloudflare Access token without losing Matrix authorization', async () => {
+  const mx = client() as unknown as MatrixClient;
+  const token = `test.${btoa(JSON.stringify({ exp: Date.now() / 1000 + 60 }))}.test`;
+  const getItem = vi.fn((key: string) =>
+    key === 'mindroom_cloudflare_access:https://example.org' ? JSON.stringify({ token }) : null
+  );
+  vi.stubGlobal('localStorage', { getItem });
+  const download = vi.fn<typeof fetch>(async () => new Response(ciphertext()));
+  vi.stubGlobal('fetch', download);
+
+  expect(await downloadEncryptedHttpBody(mx, P6_MXC, cap, signal())).toEqual(plaintext());
+  const [url, init] = download.mock.calls[0]!;
+  expect(url).toBe(authUrl);
+  expect(init).toMatchObject({
+    signal: expect.any(AbortSignal),
+    redirect: 'error',
+    credentials: 'omit',
+    cache: 'no-store',
+  });
+  const headers = new Headers(init?.headers);
+  expect(headers.get('authorization')).toBe('Bearer test-matrix-access');
+  expect(headers.get('cf-access-token')).toBe(token);
+});
+
 it('P6: uploads only the ciphertext and round-trips the generated descriptor', async () => {
   const mx = client();
   const fixture = mx as unknown as MatrixClient;

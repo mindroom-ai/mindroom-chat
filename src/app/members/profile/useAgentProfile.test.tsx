@@ -151,7 +151,7 @@ describe('useAgentProfile', () => {
     }
   });
 
-  it('uses authenticated cold Matrix discovery before the card deadline if direct stalls', async () => {
+  it('uses authenticated cold Matrix discovery after a direct timeout', async () => {
     vi.useFakeTimers();
     const apiUrl = 'https://mindroom.example';
     const fetchProfile = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -187,7 +187,6 @@ describe('useAgentProfile', () => {
         roomId: matrixRoomId,
         agentUserId: matrixAgent,
         hintedDeviceId: deviceId,
-        advertised: true,
       })
     );
     useAgentMindroomServer.mockReturnValue({ apiUrl, pending: false, transport });
@@ -195,7 +194,7 @@ describe('useAgentProfile', () => {
       const { result } = renderHook(() =>
         useAgentProfile({ ...room, roomId: matrixRoomId } as Room, matrixAgent)
       );
-      await act(async () => vi.advanceTimersByTimeAsync(3_999));
+      await act(async () => vi.advanceTimersByTimeAsync(7_999));
       expect(result.current.status).toBe('loading');
       expect(peer.onHello).not.toHaveBeenCalled();
       expect(fetchProfile.mock.lastCall?.[1]?.signal?.aborted).toBe(false);

@@ -75,7 +75,7 @@ export const requestHeaders = (init?: HeadersInit, contentType?: string) => {
   }
   if (!headers.has('content-type') && contentType) headers.set('content-type', contentType);
   if (!headers.has('accept')) headers.set('accept', 'application/json');
-  return filterHeaders(Object.fromEntries(headers), REQUEST_HEADER_ALLOWLIST, true);
+  return parseRequestHeaders(Object.fromEntries(headers));
 };
 
 export const parseRequestHeaders = (value: unknown) =>

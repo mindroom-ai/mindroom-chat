@@ -120,7 +120,6 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
     hasAgent,
     apiUrl,
     transport,
-    capabilities: transport?.capabilities,
     pending: bindingState === 'pending' || !membersSettled,
     unavailable:
       bindingState === 'unavailable' &&

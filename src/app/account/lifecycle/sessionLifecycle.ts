@@ -224,7 +224,7 @@ export const removeCurrentClientSessionAndReload = async (
   nextHref?: string
 ): Promise<void> => {
   const session = getMatrixClientSessionCleanupContext(mx, candidate);
-  await flushMindroomBeforeRevoke(mx, 2000);
+  await flushMindroomBeforeRevoke(mx);
   stopClientRuntime(mx);
   // MindRoom would otherwise accept the page's sessions until they run out.
   await revokeClientSessions(mx);
@@ -353,7 +353,7 @@ export const logoutClient = async (mx: MatrixClient): Promise<void> => {
   const activeSession = getActiveSession();
   // A logout that cannot pass Cloudflare Access leaves this device and its pusher.
   await renewExpiredCloudflareAccess(mx.getHomeserverUrl());
-  await flushMindroomBeforeRevoke(mx, 2000);
+  await flushMindroomBeforeRevoke(mx);
   stopClientRuntime(mx);
   try {
     await mx.logout(true);

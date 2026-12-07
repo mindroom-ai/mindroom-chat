@@ -278,7 +278,6 @@ describe('TranscriptionClient routes', () => {
       return response;
     });
     const transport = new MindroomTransport(API_URL, API_URL, sessions, {
-      kind: 'matrix',
       hasPeer: true,
       send,
       sendNow,
@@ -360,7 +359,7 @@ describe('TranscriptionClient routes', () => {
     ]);
   });
 
-  it('advances the live poll when a direct response stalls after its headers', async () => {
+  it('fails over and backs off direct when the live response stalls after its headers', async () => {
     const server = fakeServer();
     server.route
       .mockImplementationOnce(() => new Response(new ReadableStream({})))
@@ -370,9 +369,12 @@ describe('TranscriptionClient routes', () => {
       getOpenIdToken: async () => TOKEN,
       request: server.request,
     });
-    const transport = new MindroomTransport(API_URL, API_URL, sessions);
+    const send = vi.fn(async () => json({ call: CALL, lines: [], names: {} }));
+    const transport = new MindroomTransport(API_URL, API_URL, sessions, { send });
     const caller = new AbortController();
-    const onLive = vi.fn(() => caller.abort());
+    const onLive = vi.fn(() => {
+      if (send.mock.calls.length === 2) caller.abort();
+    });
     const onFailure = vi.fn();
     const finished = pollLiveCall(
       new TranscriptionClient(transport),
@@ -382,14 +384,21 @@ describe('TranscriptionClient routes', () => {
       onLive,
       onFailure
     );
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ name: 'AbortError' })
-    );
-    await vi.advanceTimersByTimeAsync(2_000);
-    await finished;
-    expect(onLive).toHaveBeenCalledTimes(1);
-    expect(server.calls()).toHaveLength(2);
+    try {
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onLive).toHaveBeenCalledTimes(1);
+      expect(onFailure).not.toHaveBeenCalled();
+      expect(caller.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(onLive).toHaveBeenCalledTimes(2);
+      expect(server.calls()).toHaveLength(1);
+    } finally {
+      caller.abort();
+      await finished;
+      transport.dispose();
+    }
   });
 
   it('pauses and resumes the call, and reads the live call after a line', async () => {

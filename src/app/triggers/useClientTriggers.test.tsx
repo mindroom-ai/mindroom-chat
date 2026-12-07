@@ -351,7 +351,9 @@ it('replaces stale direct rows with Matrix room rows in both trigger views', asy
     await dialog.result.current.refetch();
   });
   await waitFor(() => expect(shown()).toEqual(['matrix', 'matrix']));
-  expect(matrixSend.mock.calls.map(([, , { carrier }]) => carrier)).toEqual(['matrix', 'matrix']);
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+  for (const [, , init] of matrixSend.mock.calls)
+    expect(init.carrier).toBe(init.background ? 'matrix' : undefined);
   expect(
     queryClient.getQueryData(
       clientTriggersOptions(mx, directMindroomTransport(mx, primary)).queryKey
@@ -369,7 +371,9 @@ it('replaces stale direct rows with Matrix room rows in both trigger views', asy
     [room.roomId, mutationPath, expect.objectContaining({ method: 'PATCH', targetKey })],
     [room.roomId, mutationPath, expect.objectContaining({ method: 'DELETE', targetKey })],
   ]);
-  expect(send.mock.calls.every(([, path]) => path === '/api/client/triggers')).toBe(true);
+  expect(
+    send.mock.calls.map(([, path]) => path).filter((path) => path !== '/api/client/triggers')
+  ).toEqual([`/api/rooms/${encodeURIComponent(room.roomId)}/triggers`]);
 
   send.mockImplementation(() => response({ [room.roomId]: row(room, 'restored') }));
   await act(async () => {

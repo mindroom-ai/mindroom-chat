@@ -16,12 +16,8 @@ import { dictationAvailabilityStorageKey } from '../../preferences/accountStorag
 import type { IosMicrophonePriority } from '../../preferences/iosMicrophonePriority';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
-import {
-  directMindroomTransport,
-  mindroomTransport,
-  type MindroomFetch,
-} from '../../computer/mindroomTransport';
-import { pinnedMatrixTarget } from '../../lib/mindroomHttp';
+import { directMindroomTransport, mindroomTransport } from '../../computer/mindroomTransport';
+import { pinnedMatrixTarget, type MindroomFetch } from '../../lib/mindroomHttp';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import {

@@ -84,7 +84,7 @@ vi.mock('../account/lifecycle/sessionLifecycle', () => ({
 }));
 const matrixCall = vi.hoisted(() => ({ send: vi.fn(), sendNow: vi.fn(), dispose: vi.fn() }));
 vi.mock('../matrix/lazyMatrixHttpCarrier', () => ({
-  lazyMatrixHttpCarrier: () => ({ kind: 'matrix', ...matrixCall }),
+  lazyMatrixHttpCarrier: () => ({ ...matrixCall }),
 }));
 
 vi.mock('../matrix/client/clientSyncPolicy', () => ({

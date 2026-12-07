@@ -13,6 +13,7 @@ import {
 } from './roomTriggersApi';
 import {
   clientTriggerServer,
+  clientTriggersFailed,
   clientTriggersOptions,
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
@@ -38,18 +39,12 @@ export function useRoomTriggers(room: Room) {
     ...clientOptions,
     enabled: enabled && direct !== undefined && !unsupported,
   });
-  // The aggregate query may have stale data after failure, or return to pending on a retry
-  // without any data. Keep using the room endpoint until a direct answer arrives.
-  const directFailed =
-    clientQuery.isError || (clientQuery.errorUpdatedAt > 0 && clientQuery.data === undefined);
-  const matrixFallback =
-    transport?.hasMatrix === true && (directFailed || clientQuery.data === null);
   const useFallback =
     direct === undefined ||
     unsupported ||
     clientQuery.data === 'unsupported' ||
-    directFailed ||
-    matrixFallback;
+    clientTriggersFailed(clientQuery) ||
+    (transport?.hasMatrix === true && clientQuery.data === null);
   const roomQueryKey = roomTriggersQueryKey(
     mx,
     useFallback ? (transport?.key ?? '') : '',
@@ -67,15 +62,7 @@ export function useRoomTriggers(room: Room) {
             sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
           )
         : undefined,
-    queryFn: ({ signal }) =>
-      transport
-        ? fetchRoomTriggers(
-            transport,
-            room.roomId,
-            signal,
-            matrixFallback ? { carrier: 'matrix' } : undefined
-          )
-        : null,
+    queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });
   useTriggerInvalidation(mx, enabled);
 

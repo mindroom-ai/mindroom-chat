@@ -262,7 +262,6 @@ it('sends one rewrite to the Matrix agent that answered while direct was stalled
     }
   );
   const transport = new MindroomTransport(WRITER, WRITER, sessions, {
-    kind: 'matrix',
     advertised: true,
     send: matrix,
   });

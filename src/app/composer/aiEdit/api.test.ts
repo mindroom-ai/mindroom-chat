@@ -26,7 +26,7 @@ it('shares room-scoped probes and refreshes the status after the TTL', async () 
   ).resolves.toEqual([available, available]);
   expect(send).toHaveBeenCalledExactlyOnceWith(
     '/api/composer/v1/status?room_id=!room%3Aexample.org',
-    { method: 'GET', timeoutMs: 8_000 }
+    { method: 'GET', timeoutMs: 8_000, signal: expect.any(AbortSignal) }
   );
   clock.mockReturnValue(STATUS_TTL - 1);
   await probeComposerAiStatus(sessions, room, signal());
@@ -124,7 +124,7 @@ it('posts the exact rewrite wire payload and forwards cancellation to ClientSess
     timeoutMs: 70_000,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
-    signal: controller.signal,
+    signal: expect.any(AbortSignal),
   });
   send.mockImplementationOnce(
     async (_path, init) =>
@@ -139,4 +139,5 @@ it('posts the exact rewrite wire payload and forwards cancellation to ClientSess
   const pending = rewrite(sessions, request, controller.signal);
   controller.abort();
   await expect(pending).rejects.toHaveProperty('name', 'AbortError');
+  expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
 });

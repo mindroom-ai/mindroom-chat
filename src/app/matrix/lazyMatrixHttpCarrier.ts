@@ -8,7 +8,6 @@ export const lazyMatrixHttpCarrier = (mx: MatrixClient, initialTarget: MatrixHtt
   let closed = false;
   let carrier: MatrixHttpCarrier | undefined;
   return {
-    kind: 'matrix',
     get advertised() {
       return target.advertised ?? false;
     },

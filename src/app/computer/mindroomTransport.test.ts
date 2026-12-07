@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
+import { createClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import { readMindroomJson } from '../lib/mindroomHttp';
+import { closeClient } from '../matrix/client/closeClient';
 import { ClientSessions } from './clientSessions';
-import { isDirectOriginEligible, MindroomTransport } from './mindroomTransport';
+import { isDirectOriginEligible, MindroomTransport, mindroomTransport } from './mindroomTransport';
+import { mindroomTransports } from './mindroomTransportLifecycle';
 
 const ORIGIN = 'https://mindroom.example';
 const PATH = '/api/plugins';
@@ -29,7 +32,7 @@ const fake = (hybrid = true, hasPeer = true, advertised = false) => {
     request,
   });
   const send = vi.fn(async () => new Response('matrix'));
-  const matrix = { kind: 'matrix' as const, hasPeer, advertised, send };
+  const matrix = { hasPeer, advertised, send };
   const transport = new MindroomTransport(ORIGIN, ORIGIN, sessions, hybrid ? matrix : undefined);
   disposals.add(transport);
   return { signIn, target, request, send, matrix, transport };
@@ -50,6 +53,23 @@ it('does not consider mixed-content or native loopback origins eligible', () => 
   expect(isDirectOriginEligible(ORIGIN)).toBe(true);
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
   expect(isDirectOriginEligible('https://127.0.0.1')).toBe(false);
+});
+
+it('does not cache or install carriers and listeners for a closed Matrix client', async () => {
+  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
+  closeClient(mx);
+  const listen = vi.spyOn(window, 'addEventListener');
+  const target = {
+    directOrigin: ORIGIN,
+    matrix: { scope: 'room' as const, roomId: '!room:matrix.example' },
+  };
+  const transport = mindroomTransport(mx, target);
+  expect(transport.hasMatrix).toBe(false);
+  expect(transport.capabilities.http).toBe(false);
+  await expect(transport.send(PATH)).rejects.toMatchObject({ status: 0 });
+  expect(mindroomTransport(mx, target)).not.toBe(transport);
+  expect(mindroomTransports.has(mx)).toBe(false);
+  expect(listen.mock.calls.filter(([event]) => event === 'online')).toHaveLength(0);
 });
 
 it('uses a legacy direct server without probing it', async () => {
@@ -227,7 +247,6 @@ it('propagates AbortError without Matrix failover or backoff', async () => {
 it('rejects cross-origin paths and Matrix-only token and websocket requests', async () => {
   const send = vi.fn();
   const transport = new MindroomTransport('matrix-peer:room', undefined, undefined, {
-    kind: 'matrix',
     send,
   });
   await expect(transport.send('//evil.example/api/plugins')).rejects.toThrow(TypeError);

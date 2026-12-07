@@ -18,7 +18,7 @@ export const agentProfilePath = (roomId: string, agentUserId: string): string =>
 /**
  * An agent's profile (model and tools) as it was when its card opened, asked once per open of the
  * agent's own MindRoom server under the room-server trust rule; the ask stops when the card closes
- * or after `TIMEOUT_MS`. `none` while either side is not joined, while Chat may ask no server, and
+ * or when the transport times out. `none` while either side is not joined, while Chat may ask no server, and
  * when the server refuses or does not answer: the card then shows what the room says about the
  * agent.
  */
@@ -47,7 +47,6 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
     if (!key || !transport) return undefined;
     let open = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     // An older backend has no such route (404), and an agent the person may not use is refused (403).
     void readMindroomResponse(
       transport,
@@ -57,11 +56,9 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
         response.ok ? parseAgentProfile(await readMindroomJson(response)) : undefined
     )
       .catch(() => undefined)
-      .then((profile) => open && setAnswer({ key, profile }))
-      .finally(() => clearTimeout(timer));
+      .then((profile) => open && setAnswer({ key, profile }));
     return () => {
       open = false;
-      clearTimeout(timer);
       controller.abort();
     };
   }, [transport, path, key]);

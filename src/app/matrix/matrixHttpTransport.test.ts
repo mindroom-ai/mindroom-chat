@@ -1,4 +1,4 @@
-import { ClientEvent, HTTPError, MatrixEvent, Room } from 'matrix-js-sdk';
+import { ClientEvent, HTTPError, MatrixEvent, Method, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { roomTrustedAgents } from './protocol/agentRoomState';
 import {
@@ -280,27 +280,102 @@ it('never blindly retransmits a write when no served response comes back', async
   const sent = t.carrier.send(P5_REQUEST.path, { method: 'POST', timeoutMs: 7000 });
   const rejected = expect(sent).rejects.toMatchObject({ status: 0, outcomeUnknown: true });
   await vi.advanceTimersByTimeAsync(6000);
-  expect(t.send).toHaveBeenCalledTimes(2); // one hello, one ciphertext
+  expect(t.send).toHaveBeenCalledTimes(1); // one hello
+  expect(t.put).toHaveBeenCalledTimes(1);
   expect(
     t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
   ).toHaveLength(1);
-  expect(t.send.mock.calls[1]?.[2]).toEqual(expect.any(String));
+  expect(t.put.mock.calls[0]?.[1]).toMatch(/^\/sendToDevice\/m\.room\.encrypted\/.+$/);
   await vi.advanceTimersByTimeAsync(1100);
   await rejected;
-  expect(t.send).toHaveBeenCalledTimes(2);
+  expect(t.put).toHaveBeenCalledTimes(1);
 });
 
 it('pre-acceptance 429 retries the same ciphertext and transaction ID only', async () => {
   const t = setup();
   await t.carrier.send(getPath);
-  t.send.mockRejectedValueOnce(
+  t.put.mockRejectedValueOnce(
     new HTTPError('rate limited', 429, new Headers({ 'Retry-After': '0.01' }))
   );
   await t.carrier.send(P5_REQUEST.path, { method: 'POST' });
-  expect(t.send.mock.calls[2]).toEqual(t.send.mock.calls[3]);
+  expect(t.put).toHaveBeenCalledTimes(3);
+  expect(t.put.mock.calls[1]).toEqual(t.put.mock.calls[2]);
   expect(
     t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
   ).toHaveLength(2);
+});
+
+it('does not retry the PUT or refresh the token after a homeserver 401', async () => {
+  const tokenRefreshFunction = vi.fn(async () => ({ accessToken: 'refreshed' }));
+  const t = setup(agent, true, [deviceId], { refreshToken: 'refresh', tokenRefreshFunction });
+  await t.carrier.send(getPath);
+  t.put.mockRestore();
+  t.send.mockRestore();
+  const fetch = vi
+    .spyOn(t.mx.http, 'fetch')
+    .mockResolvedValueOnce(Response.json({ errcode: 'M_UNKNOWN_TOKEN' }, { status: 401 }))
+    .mockResolvedValue(Response.json({}));
+  await expect(t.carrier.send(getPath)).rejects.toMatchObject({ httpStatus: 401 });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    expect.any(URL),
+    expect.objectContaining({
+      method: 'PUT',
+      headers: expect.objectContaining({ Authorization: 'Bearer matrix-token' }),
+    })
+  );
+  expect(new URL(fetch.mock.calls[0]![0]).pathname).toMatch(
+    /^\/_matrix\/client\/v3\/sendToDevice\/m\.room\.encrypted\//
+  );
+  expect(tokenRefreshFunction).not.toHaveBeenCalled();
+});
+
+it('aborts the mutation PUT without waiting for a concurrent SDK token refresh', async () => {
+  let finishRefresh!: (tokens: { accessToken: string }) => void;
+  const refreshed = new Promise<{ accessToken: string }>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const tokenRefreshFunction = vi.fn(() => refreshed);
+  const t = setup(agent, true, [deviceId], { refreshToken: 'refresh', tokenRefreshFunction });
+  await t.carrier.send(getPath);
+  t.put.mockRestore();
+  t.send.mockRestore();
+  const rpc = vi.fn<typeof t.mx.http.fetch>(() => new Promise(() => undefined));
+  const refreshRequest = vi
+    .spyOn(t.mx.http, 'fetch')
+    .mockImplementation((url, init) =>
+      init?.method === 'PUT' ? rpc(url, init) : Promise.resolve(Response.json({}))
+    )
+    .mockResolvedValueOnce(Response.json({ errcode: 'M_UNKNOWN_TOKEN' }, { status: 401 }));
+  const other = t.mx.http.authedRequest(Method.Get, '/account/whoami');
+  await vi.waitFor(() => expect(tokenRefreshFunction).toHaveBeenCalledTimes(1));
+
+  const caller = new AbortController();
+  const sent = expect(
+    t.carrier.send(P5_REQUEST.path, { method: 'POST', signal: caller.signal })
+  ).rejects.toMatchObject({ name: 'AbortError', outcomeUnknown: true });
+  try {
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+  } finally {
+    caller.abort();
+    finishRefresh({ accessToken: 'refreshed' });
+    await other;
+  }
+  await sent;
+  expect(rpc.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(refreshRequest).toHaveBeenCalledTimes(3); // unrelated GET, RPC PUT, refreshed GET
+});
+
+it('does not dispatch an RPC without an access token', async () => {
+  const t = setup();
+  await t.carrier.send(getPath);
+  vi.spyOn(t.mx, 'getAccessToken').mockReturnValue(null);
+  await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+    message: 'No Matrix access token is available.',
+    status: 0,
+    outcomeUnknown: undefined,
+  });
+  expect(t.put).toHaveBeenCalledTimes(1);
 });
 
 it.each([

@@ -1,4 +1,5 @@
 import type { ClientSessions } from '../../computer/clientSessions';
+import { abortDeadline } from '../../lib/combineAbortSignals';
 import {
   TranscriptionApiError,
   TranscriptionClient,
@@ -22,8 +23,7 @@ const MAX_RETRY_AFTER_MS = 10_000;
 /** A refusal that does not say when to try again is tried again after this long. */
 const DEFAULT_RETRY_AFTER_MS = 1_000;
 /**
- * Joining, leaving and each Pause request give up after this long, before the next check-in is
- * due; a request given up on got no answer.
+ * Each attempt to join, leave or pause gets this long before the transport times out.
  */
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -49,22 +49,6 @@ export type CallTranscriberOptions = {
 
 /** Each room's last leave; a new join there waits for it. */
 const leaves = new Map<string, Promise<void>>();
-
-/** A timer's signal: aborts after `ms`, unless cleared first. */
-const deadline = (ms: number) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return { signal: controller.signal, clear: () => clearTimeout(timer) };
-};
-
-const withTimeout = async <T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-  const timeout = deadline(ms);
-  try {
-    return await run(timeout.signal);
-  } finally {
-    timeout.clear();
-  }
-};
 
 /**
  * Transcribes this device's own speech in one room call: joins MindRoom's call and checks in every
@@ -103,6 +87,8 @@ export class CallTranscriber {
   private started?: Promise<void>;
 
   private ended?: Promise<void>;
+
+  private leaving?: Promise<void>;
 
   private heartbeatTimer?: ReturnType<typeof setInterval>;
 
@@ -144,8 +130,7 @@ export class CallTranscriber {
     this.options = options;
     this.client = new TranscriptionClient(options.sessions);
     this.startCapture = options.startCapture ?? startSpeechCapture;
-    // Sign-out ends the session only once this device left the call with it, after the uploads
-    // of a call already ending.
+    // Sign-out leaves before revoking the session, without waiting for uploads.
     this.stopLeavingAtSignOut = options.sessions.beforeRevoke(() => this.end(true));
   }
 
@@ -190,9 +175,7 @@ export class CallTranscriber {
     const { callId } = this;
     if (!callId || this.status !== 'transcribing' || this.ending) return;
     try {
-      const call = await withTimeout(REQUEST_TIMEOUT_MS, (signal) =>
-        this.client.pause(callId, paused, signal)
-      );
+      const call = await this.client.pause(callId, paused, undefined, REQUEST_TIMEOUT_MS);
       this.applyAnswer(call);
     } catch (error) {
       this.routeFailed(error);
@@ -204,7 +187,8 @@ export class CallTranscriber {
    * A new join to the same room waits for this.
    */
   end(immediate = false): Promise<void> {
-    if (this.ended) return this.ended;
+    if (this.ended && (!immediate || this.ending === 'immediate' || this.status === 'off'))
+      return this.ended;
     const { roomId } = this.options;
     this.ending = immediate ? 'immediate' : 'normal';
     if (immediate) this.uploadGeneration += 1;
@@ -213,35 +197,25 @@ export class CallTranscriber {
     this.stopReading.abort();
     // Start a keepalive leave now if no check-in can change the ID. Otherwise wait for the
     // accepted join's ID, but don't wait for capture/upload work during bounded teardown.
-    const leave = () =>
-      this.callId && this.status !== 'off'
-        ? this.client.leaveNow(this.callId).catch(() => undefined)
-        : undefined;
-    const immediateLeave = immediate && !this.joining ? leave() : undefined;
-    this.stopListening();
+    const immediateLeave = immediate && !this.joining ? this.leave(true) : undefined;
+    if (!this.ended) this.stopListening();
     const ended = (async () => {
       await this.started;
       // A check-in on its way names the call to leave.
       await this.joining;
-      if (immediate) {
-        await (immediateLeave ?? leave());
-      } else {
+      if (!immediate) {
         await this.captureSteps;
         await this.uploads;
-        const { callId } = this;
-        if (callId && this.status !== 'off') {
-          await withTimeout(REQUEST_TIMEOUT_MS, (signal) =>
-            this.client.leave(callId, signal)
-          ).catch(() => undefined);
-        }
+        if (this.ending === 'immediate') return this.ended;
       }
+      await (immediateLeave ?? this.leave(immediate));
       this.status = 'off';
     })();
     this.ended = ended;
     leaves.set(roomId, ended);
     void ended.finally(() => {
       if (leaves.get(roomId) === ended) leaves.delete(roomId);
-      this.stopLeavingAtSignOut();
+      if (this.ended === ended) this.stopLeavingAtSignOut();
     });
     return ended;
   }
@@ -253,12 +227,23 @@ export class CallTranscriber {
    */
   leaveNow(): Promise<void> {
     if (this.ending === 'immediate' && this.ended) return this.ended;
-    const { callId } = this;
-    const left = callId && this.status !== 'off' ? this.client.leaveNow(callId) : Promise.resolve();
+    const left = this.leave(true);
     this.status = 'off';
     this.uploadGeneration += 1;
     void this.end();
-    return left;
+    return left ?? Promise.resolve();
+  }
+
+  private leave(immediate: boolean) {
+    const { callId } = this;
+    if (callId && this.status !== 'off') {
+      this.leaving ??= (
+        immediate
+          ? this.client.leaveNow(callId)
+          : this.client.leave(callId, undefined, REQUEST_TIMEOUT_MS)
+      ).catch(() => undefined);
+    }
+    return this.leaving;
   }
 
   /**
@@ -299,9 +284,7 @@ export class CallTranscriber {
 
   private async join(): Promise<void> {
     try {
-      const call = await withTimeout(REQUEST_TIMEOUT_MS, (signal) =>
-        this.client.join(this.options.roomId, signal)
-      );
+      const call = await this.client.join(this.options.roomId, undefined, REQUEST_TIMEOUT_MS);
       if (this.status === 'off') return;
       this.answered = true;
       this.callId = call.id;
@@ -400,7 +383,7 @@ export class CallTranscriber {
   }
 
   private async upload(callId: string, stretch: SpeechStretch): Promise<void> {
-    const timeout = deadline(UPLOAD_TIMEOUT_MS);
+    const timeout = abortDeadline(UPLOAD_TIMEOUT_MS);
     try {
       for (let attempt = 0; ; attempt += 1) {
         try {
@@ -428,7 +411,7 @@ export class CallTranscriber {
         }
       }
     } finally {
-      timeout.clear();
+      timeout.stop();
     }
   }
 

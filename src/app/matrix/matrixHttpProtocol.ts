@@ -1,3 +1,4 @@
+import { isMindroomRead } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import {
   parseRequestHeaders,
@@ -14,17 +15,17 @@ import {
   type EncryptedHttpBody,
 } from './matrixHttpEncoding';
 
-export const HTTP_PROTOCOL_VERSION = 1;
+const HTTP_PROTOCOL_VERSION = 1;
 export const HTTP_HELLO_REQUEST_TYPE = 'io.mindroom.http.hello.request';
 export const HTTP_HELLO_RESPONSE_TYPE = 'io.mindroom.http.hello.response';
 export const HTTP_REQUEST_TYPE = 'io.mindroom.http.request';
 export const HTTP_RESPONSE_TYPE = 'io.mindroom.http.response';
-export const MAX_INLINE_BODY_BYTES = 24_576;
-export const MAX_ENVELOPE_JSON_BYTES = 40_960;
-export const MAX_MXC_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_INLINE_BODY_BYTES = 24_576;
+const MAX_ENVELOPE_JSON_BYTES = 40_960;
+const MAX_MXC_BODY_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const MIN_TIMEOUT_MS = 1000;
-export const MAX_TIMEOUT_MS = 75_000;
+const MAX_TIMEOUT_MS = 75_000;
 export const HELLO_TIMEOUT_MS = 6000;
 export const MXC_IO_MAX_TIMEOUT_MS = 30_000;
 
@@ -49,7 +50,7 @@ export const ERROR_CODES = {
 type ErrorCode = keyof typeof ERROR_CODES;
 type HttpError = { code: ErrorCode; message: string; retryable: boolean; retry_after_ms?: number };
 type Correlation = { v: 1; request_id: string };
-export type HttpCapabilities = {
+type HttpCapabilities = {
   http: true;
   mxc: boolean;
   max_inline_bytes: number;
@@ -130,7 +131,6 @@ export const parseHelloResponse = (value: unknown): HelloResponse | undefined =>
   return value as HelloResponse;
 };
 
-export const isReadMethod = (method: string) => method === 'GET' || method === 'HEAD';
 const nullBody = (status: number, method: string) =>
   method === 'HEAD' || [204, 205, 304].includes(status);
 
@@ -176,7 +176,7 @@ export const requestError = (
     !validHttpPath(value.path)
   )
     return 'invalid_request';
-  const read = isReadMethod(value.method);
+  const read = isMindroomRead(value.method);
   if (
     ('query' in value && !validQuery(value.query)) ||
     ('headers' in value && !parseRequestHeaders(value.headers)) ||
@@ -243,9 +243,8 @@ export const parseHttpResponse = (
   const body = parseBody(value, caps, nullBody(status, method));
   if (!headers || !body) return undefined;
   const location = headers.location;
-  if (location && !(status >= 300 && status < 400 && /^\/(?![/\\])/.test(location)))
+  if (location !== undefined && !(status >= 300 && status < 400 && /^\/(?![/\\])/.test(location)))
     delete headers.location;
-  if (location === '') delete headers.location;
   headers['cache-control'] = 'no-store';
   return { ...common, status, headers, ...body };
 };

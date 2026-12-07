@@ -1,6 +1,14 @@
-import { calculateRetryBackoff, HTTPError, MatrixClient, safeGetRetryAfterMs } from 'matrix-js-sdk';
+import {
+  calculateRetryBackoff,
+  ClientPrefix,
+  HTTPError,
+  Method,
+  safeGetRetryAfterMs,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import type { ToDeviceMessage } from 'matrix-js-sdk/lib/models/ToDeviceMessage';
+import { noAnswer } from '../lib/mindroomRequestError';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { ModelRuntime, signedModelDevices } from './runtimeDeviceTrust';
 
@@ -23,6 +31,29 @@ export const sendEncryptedToDeviceChunk = (
     devices.set(deviceId, payload);
   }
   return mx.sendToDevice('m.room.encrypted', messages, txnId);
+};
+
+/** Send an RPC without the SDK's unabortable refresh wait or automatic 401 replay. */
+export const sendEncryptedToDeviceOnce = (
+  mx: MatrixClient,
+  { userId, deviceId, payload }: ToDeviceMessage,
+  txnId: string,
+  signal: AbortSignal
+) => {
+  signal.throwIfAborted();
+  const accessToken = mx.getAccessToken();
+  if (!accessToken) throw noAnswer('No Matrix access token is available.');
+  return mx.http.request(
+    Method.Put,
+    `/sendToDevice/m.room.encrypted/${encodeURIComponent(txnId)}`,
+    undefined,
+    { messages: { [userId]: { [deviceId]: payload } } },
+    {
+      prefix: ClientPrefix.V3,
+      abortSignal: signal,
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
 };
 
 // The SDK gives up after step 4. Keep its last delay if the caller's deadline allows more retries.

@@ -18,7 +18,7 @@ import {
 } from './runtimeDeviceTrust';
 import {
   sendEncryptedToDeviceRequest,
-  sendEncryptedToDeviceChunk,
+  sendEncryptedToDeviceOnce,
   toDeviceRateLimitDelay,
 } from './runtimeToDeviceTransport';
 import {
@@ -273,10 +273,10 @@ export const dispatchHttpRequest = async (
     async () => {
       for (let attempt = 1; ; attempt += 1) {
         await checkPeer();
-        signal.throwIfAborted();
-        markAmbiguous(true);
         try {
-          await sendEncryptedToDeviceChunk(mx, [chunk], txnId);
+          const sending = sendEncryptedToDeviceOnce(mx, chunk, txnId, signal);
+          markAmbiguous(true);
+          await sending;
           return;
         } catch (error) {
           const delay = toDeviceRateLimitDelay(error, attempt);

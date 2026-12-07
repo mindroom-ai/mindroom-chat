@@ -48,7 +48,7 @@ const isSameOriginRequest = (input: Parameters<typeof fetch>[0]): boolean => {
 
 // A server behind Cloudflare Access needs its Access token on every request. Fetch would
 // carry this header across a redirect to another origin, so such requests do not follow one.
-const withCloudflareAccessToken = (
+export const withCloudflareAccessToken = (
   input: Parameters<typeof fetch>[0],
   init?: RequestInit
 ): RequestInit | undefined => {

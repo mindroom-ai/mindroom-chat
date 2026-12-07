@@ -208,6 +208,17 @@ export const useTriggerInvalidation = (mx: MatrixClient, enabled: boolean) => {
   }, [enabled, mx, queryClient]);
 };
 
+// Aggregate data can be stale after failure, or temporarily absent on a pending retry.
+export const clientTriggersFailed = ({
+  isError,
+  errorUpdatedAt,
+  data,
+}: {
+  isError: boolean;
+  errorUpdatedAt: number;
+  data: unknown;
+}) => isError || (errorUpdatedAt > 0 && data === undefined);
+
 const EMPTY_TRIGGERS: ReadonlyMap<string, readonly RoomTrigger[]> = new Map();
 
 /** Watch each room's routed server, never trusting a response's room attribution on its own. */
@@ -227,9 +238,9 @@ export const useAllRoomTriggers = (
   const directResults = useQueries({
     queries: servers.direct.map((server) => ({ ...clientTriggersOptions(mx, server), enabled })),
     combine: (results) =>
-      results.map(({ data, isError, errorUpdatedAt }) => ({
-        data,
-        failed: isError || (errorUpdatedAt > 0 && data === undefined) || data === null,
+      results.map((result) => ({
+        data: result.data,
+        failed: clientTriggersFailed(result) || result.data === null,
       })),
   });
   const byServer = useMemo(

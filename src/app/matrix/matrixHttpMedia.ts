@@ -2,6 +2,7 @@ import { decryptAttachment, encryptAttachment } from 'browser-encrypt-attachment
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
+import { withCloudflareAccessToken } from './client/matrixClientFactory';
 import {
   authenticatedMediaRequestInit,
   mxcUrlToHttp,
@@ -146,13 +147,16 @@ export const downloadEncryptedHttpBody = async (
     const useAuth = await untilAborted(authenticated(mx), deadline.signal);
     const url = mxcUrlToHttp(mx, media.url, useAuth, undefined, undefined, undefined, false, false);
     if (url === null) throw new MindroomServerError('The homeserver has no MXC download URL.', 0);
-    const response = await fetch(url, {
-      ...authenticatedMediaRequestInit(mx, url),
-      signal: deadline.signal,
-      redirect: 'error',
-      credentials: 'omit',
-      cache: 'no-store',
-    });
+    const response = await fetch(
+      url,
+      withCloudflareAccessToken(url, {
+        ...authenticatedMediaRequestInit(mx, url),
+        signal: deadline.signal,
+        redirect: 'error',
+        credentials: 'omit',
+        cache: 'no-store',
+      })
+    );
     if (!response.ok) {
       stop.abort();
       throw new MindroomServerError('MindRoom encrypted body download failed.', 502);

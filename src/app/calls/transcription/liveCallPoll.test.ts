@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MindroomFetch } from '../../lib/mindroomHttp';
 import { pollLiveCall } from './liveCallPoll';
 import {
   TranscriptionApiError,
   type LiveCall,
   type TranscriptCall,
-  type TranscriptionClient,
+  TranscriptionClient,
   type TranscriptLine,
 } from './api';
 
@@ -102,21 +103,14 @@ describe('pollLiveCall', () => {
   });
 
   it('gives a read up after 10 seconds, reports it as a failure, and goes on reading', async () => {
-    const live = vi.fn(
-      (_roomId: string, _after?: string, signal?: AbortSignal): Promise<LiveCall> =>
-        live.mock.calls.length > 1
-          ? Promise.resolve(read('call-1'))
-          : new Promise((_resolve, reject) => {
-              signal?.addEventListener('abort', () =>
-                reject(new TranscriptionApiError('Cancelled', 0))
-              );
-            })
-    );
+    const send = vi
+      .fn<MindroomFetch['send']>(async () => Response.json(read('call-1')))
+      .mockResolvedValueOnce(new Response(new ReadableStream({})));
     const onFailure = vi.fn();
     const reads: LiveCall[] = [];
     const stop = new AbortController();
     const polling = pollLiveCall(
-      { live },
+      new TranscriptionClient({ send, sendNow: vi.fn() }),
       ROOM_ID,
       2_000,
       stop.signal,
@@ -126,10 +120,14 @@ describe('pollLiveCall', () => {
     await vi.advanceTimersByTimeAsync(9_999);
     expect(onFailure).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({ status: 0 }));
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'AbortError', status: 0 })
+    );
+    expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(stop.signal.aborted).toBe(false);
 
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(live).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(2);
     expect(reads).toEqual([read('call-1')]);
     stop.abort();
     await expect(polling).resolves.toBeUndefined();

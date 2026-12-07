@@ -1,13 +1,16 @@
-import { isMindroomAbort, MindroomServerError, untilAborted } from '../../computer/clientSessions';
+import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
 import { MatrixHttpDiscoveryError } from '../../lib/mindroomRequestError';
-import type { MindroomFetch } from '../../computer/mindroomTransport';
 import {
   readMindroomJson,
+  readMindroomRefusal,
   readMindroomResponse,
   responseTargetKeys,
+  type MindroomFetch,
   type MindroomRequestInit,
 } from '../../lib/mindroomHttp';
 import { createDictationRateBudget, type DictationRateBudget } from './dictationRefinement';
+
+export { readRetryAfterMs } from '../../lib/mindroomHttp';
 
 const API_PATH = '/api/dictation/v1';
 export const DICTATION_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -41,36 +44,16 @@ export class DictationApiError extends MindroomServerError {
   }
 }
 
-/** Parses `Retry-After` as delay seconds or an HTTP date into milliseconds from now. */
-export const readRetryAfterMs = (value: string | null): number | undefined => {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  const date = Date.parse(trimmed);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
-};
-
 const refusal = async (response: Response): Promise<DictationApiError> => {
-  let message = `Dictation request failed (${response.status}).`;
-  let code: DictationRefusalCode | undefined;
-  try {
-    const body = (await readMindroomJson(response)) as {
-      error?: unknown;
-      detail?: unknown;
-      code?: unknown;
-    };
-    const text = body.error ?? body.detail;
-    if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
-    if (typeof body.code === 'string') code = body.code as DictationRefusalCode;
-  } catch (error) {
-    if (isMindroomAbort(error)) throw error;
-    // Non-JSON response; HTTP status suffices.
-  }
+  const { message, code, retryAfterMs } = await readMindroomRefusal(
+    response,
+    `Dictation request failed (${response.status}).`
+  );
   return new DictationApiError(
     message,
     response.status,
-    code,
-    readRetryAfterMs(response.headers.get('Retry-After'))
+    code as DictationRefusalCode | undefined,
+    retryAfterMs
   );
 };
 

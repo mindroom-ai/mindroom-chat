@@ -58,8 +58,7 @@ export const useAgentMindroomServer = (
     if (trust === 'room' && trusted === undefined) {
       apiUrl = trustedServers([publishedServer], undefined)[0]?.apiUrl;
     } else {
-      const chosen = trusted ?? new Set<string>();
-      apiUrl = chosen.has(published) || published === personal ? published : undefined;
+      apiUrl = trusted?.has(published) || published === personal ? published : undefined;
     }
   }
   const directOrigin = binding === false ? undefined : apiUrl;

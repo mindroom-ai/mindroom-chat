@@ -6,6 +6,7 @@ import {
   noAnswer,
   untilAborted,
 } from '../lib/mindroomRequestError';
+import { isMindroomRead } from '../lib/mindroomHttp';
 import { getClientConfig } from '../config/useClientConfig';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
@@ -205,11 +206,7 @@ export class ClientSessions {
       try {
         response = await this.fetch(url, { ...init, headers: bearer(init, session) });
       } catch (error) {
-        if (
-          isMindroomAbort(error) &&
-          !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
-        )
-          throw cancelled(true);
+        if (isMindroomAbort(error) && !isMindroomRead(init.method ?? 'GET')) throw cancelled(true);
         throw error;
       }
       if (response.status !== 401 || attempt > 0) return response;
@@ -359,9 +356,4 @@ export const revokeClientSessions = async (mx: MatrixClient): Promise<void> => {
   await Promise.all([...(shared.get(mx)?.values() ?? [])].map((sessions) => sessions.revoke()));
 };
 
-export {
-  cancelled,
-  isMindroomAbort,
-  MindroomServerError,
-  untilAborted,
-} from '../lib/mindroomRequestError';
+export { isMindroomAbort, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
