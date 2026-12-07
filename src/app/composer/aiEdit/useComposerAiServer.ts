@@ -19,7 +19,11 @@ export const useComposerAiServer = (roomId: string) => {
   const mx = useMatrixClient();
   const room = useRoomMindroomServer(mx, roomId);
   const computers = useComputerApiUrls();
-  const url = room.pending ? undefined : (room.apiUrl ?? computers.urls[0]);
+  // Instance fallback is for rooms without an agent, never an agent room without a usable route.
+  const url =
+    room.pending || room.unavailable
+      ? undefined
+      : (room.apiUrl ?? (room.hasAgent ? undefined : computers.urls[0]));
   const scope = room.apiUrl ? roomId : undefined;
   const key = useMemo(
     () => (url ? { sessions: clientSessions(mx, url), roomId: scope } : undefined),
@@ -44,6 +48,7 @@ export const useComposerAiServer = (roomId: string) => {
   const revalidate = useCallback(() => {
     if (!key) return;
     invalidateComposerAiStatus(key.sessions, key.roomId);
+    setResult(undefined);
     recheck((current) => current + 1);
   }, [key]);
   const markMissing = useCallback(() => {
@@ -56,6 +61,7 @@ export const useComposerAiServer = (roomId: string) => {
     let delay = TRANSIENT_STATUS_TTL;
     const retry = () => {
       if (controller.signal.aborted) return;
+      setResult(undefined);
       timer = setTimeout(probe, delay);
       delay = Math.min(delay * 2, 30_000);
     };
@@ -67,14 +73,12 @@ export const useComposerAiServer = (roomId: string) => {
           return;
         }
         setResult(status ? { key, status, missingUntil } : undefined);
-        if (!status) {
-          delay = TRANSIENT_STATUS_TTL;
-          const expires = readComposerAiStatusExpiry(key.sessions, key.roomId);
-          timer = setTimeout(
-            probe,
-            expires === undefined ? STATUS_TTL : Math.max(0, expires - Date.now())
-          );
-        }
+        delay = TRANSIENT_STATUS_TTL;
+        const expires = readComposerAiStatusExpiry(key.sessions, key.roomId);
+        timer = setTimeout(
+          probe,
+          expires === undefined ? STATUS_TTL : Math.max(0, expires - Date.now())
+        );
       }, retry);
     };
     const wait = missingUntil - Date.now();

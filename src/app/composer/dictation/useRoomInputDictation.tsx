@@ -366,6 +366,8 @@ export const useRoomInputDictation = ({
   );
 
   const canStartInstruction = () =>
+    !store.get(liveCaptureAtom) &&
+    !store.get(instructionMicAtom) &&
     !nativeMicrophoneBusy(store) &&
     !store.get(voiceAutoSendPendingAtom) &&
     !restoresPending(store.get(dictationRestoresAtom), store.get(voiceDraftRestoresAtom)) &&

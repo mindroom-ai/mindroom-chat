@@ -2534,7 +2534,8 @@
       "inlineCode": "Codice in linea",
       "callView": "Vai alla chiamata",
       "voiceRecord": "Tieni premuto per registrare un messaggio vocale, tocca per iniziare o inviare",
-      "dictate": "Detta nel compositore"
+      "dictate": "Detta nel compositore",
+      "aiEdit": "Modifica con IA"
     }
   },
   "thread": {

@@ -2450,7 +2450,8 @@
       "inlineCode": "Satır içi kod",
       "callView": "Aramaya git",
       "voiceRecord": "Sesli mesaj kaydetmek için basılı tutun, başlatmak veya göndermek için dokunun",
-      "dictate": "Yazma alanına dikte et"
+      "dictate": "Yazma alanına dikte et",
+      "aiEdit": "Yapay zekâyla düzenle"
     }
   },
   "thread": {

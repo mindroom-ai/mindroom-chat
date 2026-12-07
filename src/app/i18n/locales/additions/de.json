@@ -2450,7 +2450,8 @@
       "inlineCode": "Inline-Code",
       "callView": "Zum Anruf wechseln",
       "voiceRecord": "Halten, um eine Sprachnachricht aufzunehmen, tippen zum Starten oder Senden",
-      "dictate": "In das Eingabefeld diktieren"
+      "dictate": "In das Eingabefeld diktieren",
+      "aiEdit": "KI-Überarbeitung"
     }
   },
   "thread": {

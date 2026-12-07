@@ -4,7 +4,7 @@ import { Editor, Range, type RangeRef } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { MindroomServerError } from '../../computer/clientSessions';
 import { toPlainText } from '../../editor/output';
-import { matchesHotkey } from '../../shortcuts/shortcuts';
+import { matchesShortcut } from '../../shortcuts/shortcuts';
 import { liveCaptureAtom } from '../capture/liveCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { rewrite, type Rewrite } from './api';
@@ -260,12 +260,12 @@ export const useComposerAiEdit = ({
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       !event.repeat &&
-      matchesHotkey('mod+k', event) &&
+      matchesShortcut(event, 'aiEdit') &&
       event.currentTarget.contains(document.activeElement) &&
       open()
     ) {
       event.preventDefault();
-      event.stopPropagation(); // The command palette also listens for this chord on window.
+      event.stopPropagation();
     } else if (visiblePanel && event.key === 'Escape' && !autocomplete) {
       event.preventDefault();
       event.stopPropagation();

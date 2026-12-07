@@ -20,6 +20,7 @@ import { LiveCaptureIndicator } from '../capture/LiveCaptureIndicator';
 import {
   captureDiscardsInFlightAtom,
   endLiveCapturesOfAccount,
+  instructionMicAtom,
   liveCaptureAtom,
   liveCaptureCapsulesShownAtom,
   restoreLiveCapture,
@@ -760,6 +761,15 @@ describe('useRoomInputDictation', () => {
     const { getFeature } = renderHarness(editor, store, session);
     const btn = screen.getByLabelText<HTMLButtonElement>('composer.dictation.label');
     expect(btn.disabled).toBe(false);
+    const canStart = getFeature().canStartInstruction!;
+    expect(canStart()).toBe(true);
+    expect(getFeature().instructionTranscriber).toBeDefined();
+    act(() => store.set(instructionMicAtom, new AbortController()));
+    expect(canStart()).toBe(false);
+    expect(getFeature().instructionTranscriber).toBeUndefined();
+    act(() => store.set(instructionMicAtom, undefined));
+    expect(canStart()).toBe(true);
+    expect(getFeature().instructionTranscriber).toBeDefined();
 
     // Voice message recording running -> dictation button disabled and start blocked.
     act(() => {
@@ -767,6 +777,8 @@ describe('useRoomInputDictation', () => {
     });
     expect(btn.disabled).toBe(true);
     expect(getFeature().start()).toBe(false);
+    expect(canStart()).toBe(false);
+    expect(getFeature().instructionTranscriber).toBeUndefined();
 
     act(() => {
       store.set(liveCaptureAtom, undefined);
@@ -778,6 +790,8 @@ describe('useRoomInputDictation', () => {
       fireEvent.click(btn);
     });
     expect(store.get(liveCaptureAtom)).toEqual({ kind: 'dictation', session });
+    expect(canStart()).toBe(false);
+    expect(getFeature().instructionTranscriber).toBeUndefined();
     expect(getFeature().canSend).toBe(true);
     expect(getFeature().blocksSubmit).toBe(false);
 
@@ -788,6 +802,8 @@ describe('useRoomInputDictation', () => {
     expect(readText(editor)).toBe('Start dictated words');
     expect(serverMock.deleteCapture).toHaveBeenCalledWith('j-mutual');
     expect(store.get(liveCaptureAtom)).toBeUndefined();
+    expect(canStart()).toBe(true);
+    expect(getFeature().instructionTranscriber).toBeDefined();
     expect(getFeature().blocksSubmit).toBe(false);
   });
 

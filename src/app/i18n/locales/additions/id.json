@@ -2366,7 +2366,8 @@
       "inlineCode": "Kode sebaris",
       "callView": "Buka panggilan",
       "voiceRecord": "Tahan untuk merekam pesan suara, ketuk untuk memulai atau mengirim",
-      "dictate": "Dikte ke kolom pesan"
+      "dictate": "Dikte ke kolom pesan",
+      "aiEdit": "Edit dengan AI"
     }
   },
   "thread": {

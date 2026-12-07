@@ -2366,7 +2366,8 @@
       "inlineCode": "行内代码",
       "callView": "转到通话",
       "voiceRecord": "按住录制语音消息，轻点开始或发送",
-      "dictate": "听写到输入框"
+      "dictate": "听写到输入框",
+      "aiEdit": "AI 编辑"
     }
   },
   "thread": {

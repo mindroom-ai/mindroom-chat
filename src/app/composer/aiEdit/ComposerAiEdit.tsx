@@ -146,7 +146,7 @@ export function AiEditSparkle({ ai }: { ai: AiEdit }) {
   if (!ai.showButton) return null;
   const label = t('composer.aiEdit.actions.custom');
   return (
-    <IconTooltip label={label} position="Top" shortcut="palette">
+    <IconTooltip label={label} position="Top" shortcut="aiEdit">
       {(ref) => (
         <IconButton
           ref={ref}
@@ -156,7 +156,7 @@ export function AiEditSparkle({ ai }: { ai: AiEdit }) {
           variant="SurfaceVariant"
           className={ComposerIconButton}
           aria-label={label}
-          {...shortcutAttributes('palette')}
+          {...shortcutAttributes('aiEdit')}
           onMouseDown={keepSelection}
           onClick={() => ai.open()}
         >

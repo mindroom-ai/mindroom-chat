@@ -30,9 +30,12 @@ const { send, capture, mockSessions } = vi.hoisted(() => {
   };
 });
 let fallback = false;
+let noRoomRoute: 'unavailable' | 'untrusted' | undefined;
 vi.mock('../../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({
-    apiUrl: fallback ? undefined : 'https://writer.example.org',
+    apiUrl: fallback || noRoomRoute ? undefined : 'https://writer.example.org',
+    hasAgent: !fallback,
+    unavailable: noRoomRoute === 'unavailable',
     pending: false,
   }),
 }));
@@ -86,6 +89,7 @@ beforeEach(() => {
   mockSessions.clear();
   capture.mockReset();
   fallback = false;
+  noRoomRoute = undefined;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -366,7 +370,7 @@ it('floats above a selection in a 60px editor, falls below near the viewport top
   expect(pill.style.transform).toBe('translate(0px, 29px)'); // Below the selection's 25px bottom.
 });
 
-it('opens the whole-draft prompt with Sparkle or Mod+K, runs a preset, and keeps the edit', async () => {
+it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to the palette', async () => {
   const { editor, content, editable } = await mount();
   await click('AI edit');
   expect(host.textContent).toContain('Whole draft');
@@ -374,18 +378,23 @@ it('opens the whole-draft prompt with Sparkle or Mod+K, runs a preset, and keeps
   expect(document.activeElement).toBe(prompt);
   await key(prompt, 'Escape');
   expect(document.activeElement).toBe(editable);
-  const palette = vi.fn();
-  window.addEventListener('keydown', palette, { once: true });
+  const apple = usesCommandKey();
+  const mod = { [apple ? 'metaKey' : 'ctrlKey']: true };
+  expect(find('AI edit')?.getAttribute('aria-keyshortcuts')).toBe(
+    `${apple ? 'Meta' : 'Control'}+Shift+E`
+  );
+  const windowKey = vi.fn<(event: KeyboardEvent) => void>();
+  window.addEventListener('keydown', windowKey);
   try {
-    await key(editable, 'k', {
-      code: 'KeyK',
-      keyCode: 75,
-      [usesCommandKey() ? 'metaKey' : 'ctrlKey']: true,
-    });
-    expect(palette).not.toHaveBeenCalled();
+    await key(editable, 'k', { code: 'KeyK', keyCode: 75, ...mod });
+    expect(windowKey.mock.calls[0]?.[0]).toMatchObject({ key: 'k', defaultPrevented: false });
+    expect(host.querySelector('input')).toBeNull();
+    windowKey.mockClear();
+    await key(editable, 'E', { code: 'KeyE', keyCode: 69, shiftKey: true, ...mod });
+    expect(windowKey).not.toHaveBeenCalled();
     expect(host.querySelector('input')).not.toBeNull();
   } finally {
-    window.removeEventListener('keydown', palette);
+    window.removeEventListener('keydown', windowKey);
   }
   send.mockResolvedValueOnce(answer('A sentence.'));
   await click('Shorter');
@@ -520,9 +529,10 @@ it.each([
   const { select, editable, editor } = await mount(options);
   await select(0, 2);
   await act(async () => ReactEditor.focus(editor));
-  await key(editable, 'k', {
-    code: 'KeyK',
-    keyCode: 75,
+  await key(editable, 'E', {
+    code: 'KeyE',
+    keyCode: 69,
+    shiftKey: true,
     [usesCommandKey() ? 'metaKey' : 'ctrlKey']: true,
   });
   expect(find('AI edit')).toBeUndefined();
@@ -543,6 +553,54 @@ it('retries a startup 503 in the same mounted room', async () => {
   expect(statusProbe).toHaveBeenCalledTimes(2);
   expect(find('AI edit')).toBeDefined();
   expect(content()).toBe('A rough sentence.');
+});
+
+it.each(['unavailable', 'untrusted'] as const)(
+  'does not fall back when the agent room route is %s',
+  async (route) => {
+    noRoomRoute = route;
+    await mount();
+    expect(send).not.toHaveBeenCalled();
+    expect(mockSessions.has('https://instance.example.org')).toBe(false);
+    expect(find('AI edit')).toBeUndefined();
+  }
+);
+
+it('refreshes an enabled room at TTL without leaving the composer', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const statusProbe = vi
+    .fn()
+    .mockImplementationOnce(() => Response.json(enabled))
+    .mockImplementation(() => Response.json({ ...enabled, enabled: false }));
+  await mount({ statusProbe });
+  expect(find('AI edit')).toBeDefined();
+  await act(async () => vi.advanceTimersByTimeAsync(STATUS_TTL - 1));
+  expect(statusProbe).toHaveBeenCalledTimes(1);
+  expect(find('AI edit')).toBeDefined();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(statusProbe).toHaveBeenCalledTimes(2);
+  expect(find('AI edit')).toBeUndefined();
+});
+
+it('hides stale availability while a failed status revalidation retries, but preserves the error', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const statusProbe = vi
+    .fn()
+    .mockImplementationOnce(() => Response.json(enabled))
+    .mockImplementationOnce(() => new Response(null, { status: 503 }))
+    .mockImplementation(() => Response.json(enabled));
+  await mount({ statusProbe });
+  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await click('AI edit');
+  await click('Run');
+  expect(statusProbe).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(find('AI edit')).toBeUndefined();
+  expect(find('Retry')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(TRANSIENT_STATUS_TTL));
+  expect(statusProbe).toHaveBeenCalledTimes(3);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(find('Retry')).toBeDefined();
 });
 
 it.each(['disabled', 'HTTP 404', 'thrown 403', 'thrown 404'] as const)(
