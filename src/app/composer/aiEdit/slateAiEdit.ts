@@ -85,8 +85,14 @@ export const prepareAiTarget = (editor: Editor, selection: Range | null) => {
 };
 
 /** Replace the validated range in one sealed history batch. */
-export const applyAiText = (editor: Editor, range: Range, text: string, richLine = false) => {
+export const applyAiText = (editor: Editor, range: Range, response: string, richLine = false) => {
   const selectionBefore = editor.selection;
+  const [start, end] = Range.edges(range);
+  // Validated cross-block targets span top-level paragraphs. If the target ends at the
+  // next paragraph's start, keep the separator so the rewrite cannot join it to the suffix.
+  const hanging = start.path[0] !== end.path[0] && Editor.isStart(editor, end, [end.path[0]!]);
+  const normalized = response.replace(/\r\n?/g, '\n');
+  const text = hanging && !normalized.endsWith('\n') ? `${normalized}\n` : normalized;
   const lines = richLine ? [text] : text.split('\n');
   HistoryEditor.withNewBatch(editor, () => {
     Transforms.select(editor, range);
@@ -100,5 +106,5 @@ export const applyAiText = (editor: Editor, range: Range, text: string, richLine
   const batch = editor.history.undos.at(-1)!;
   batch.selectionBefore = selectionBefore;
   sealUndoBatch(editor);
-  return batch;
+  return { batch, text };
 };

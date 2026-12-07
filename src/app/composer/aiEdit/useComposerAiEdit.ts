@@ -33,7 +33,7 @@ type Job = {
   range: Range;
   richLine: boolean;
   selection: boolean;
-  batch?: ReturnType<typeof applyAiText>;
+  batch?: ReturnType<typeof applyAiText>['batch'];
 };
 type Session = {
   selection: RangeRef | null;
@@ -177,17 +177,17 @@ export const useComposerAiEdit = ({
     try {
       const result = await rewrite(server.key.sessions, job.request, signal);
       if (signal.aborted || !stillOwnsBatch()) return;
-      const text = result.text.replace(/\r\n?/g, '\n');
       if (job.batch) editor.undo();
       // Slate flushes onChange later: undo the old result and save the new tree synchronously.
-      job.batch = applyAiText(editor, job.range, text, job.richLine);
+      const applied = applyAiText(editor, job.range, result.text, job.richLine);
+      job.batch = applied.batch;
       session.expected = editor.children;
       show({
         kind: 'review',
         action: job.action,
         selection: job.selection,
         before: job.request.target_text,
-        after: text,
+        after: applied.text,
       });
     } catch (error) {
       if (signal.aborted) return;

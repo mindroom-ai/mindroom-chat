@@ -230,6 +230,37 @@ it('fixes a docked selection, diffs it, retries the original, and undoes lossles
   expect(host.textContent).not.toContain('applied to selection');
 });
 
+it('preserves a hanging paragraph break in Diff, Retry, Undo and Redo', async () => {
+  const { editor, content } = await mount({
+    initialDraft: ['alpha', 'beta'].map((text) => ({
+      type: BlockType.Paragraph,
+      children: [{ text }],
+    })),
+  });
+  await act(async () =>
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 0 },
+    })
+  );
+  send.mockResolvedValueOnce(answer('ALPHA')).mockResolvedValueOnce(answer('Alpha'));
+  await click('Fix');
+  expect(body()).toMatchObject({ target_text: 'alpha\n' });
+  expect(content()).toBe('ALPHA\nbeta');
+  await click('Diff');
+  const deleted = host.querySelector('del');
+  expect(deleted?.textContent).toBe('alpha');
+  expect(deleted?.parentElement?.textContent).toBe('alphaALPHA\n');
+  await click('Retry');
+  expect(body(1)).toEqual(body());
+  expect(content()).toBe('Alpha\nbeta');
+  expect(editor.history.undos).toHaveLength(1);
+  await click('Undo');
+  expect(content()).toBe('alpha\nbeta');
+  await act(async () => editor.redo());
+  expect(content()).toBe('Alpha\nbeta');
+});
+
 it('routes Mod+Z from the focused Diff button to Slate instead of the global shortcut', async () => {
   const { content, select } = await mount();
   await select(2, 7);

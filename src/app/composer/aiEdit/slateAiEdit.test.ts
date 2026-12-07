@@ -151,19 +151,26 @@ it('keeps a replacement unmarked when the selection ends at offset zero of an ad
   expect(editor.children).toEqual([paragraph({ text: 'rough' }, spoiler)]);
 });
 
-it('replaces the exact hanging paragraph selection, including its newline', () => {
-  const editor = draft(paragraph({ text: 'alpha' }), paragraph({ text: 'beta' }));
-  Transforms.select(editor, {
-    anchor: { path: [0, 0], offset: 0 },
-    focus: { path: [1, 0], offset: 0 },
-  });
-  const target = plan(editor);
-  expect(target.text.target_text).toBe('alpha\n');
-  applyAiText(editor, target.range, 'ALPHA\n');
-  expect(editor.children).toEqual([paragraph({ text: 'ALPHA' }), paragraph({ text: 'beta' })]);
-  editor.undo();
-  expect(toPlainText(editor.children)).toBe('alpha\nbeta');
-});
+it.each([
+  [0, 'alpha\n', 'ALPHA', 'ALPHA'],
+  [0, 'alpha\n', 'ALPHA\n', 'ALPHA'],
+  [2, 'pha\n', 'PHA', 'alPHA'],
+] as const)(
+  'preserves the paragraph boundary at offset %i when replacing %j with %j',
+  (offset, original, response, firstLine) => {
+    const editor = draft(paragraph({ text: 'alpha' }), paragraph({ text: 'beta' }));
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset },
+      focus: { path: [1, 0], offset: 0 },
+    });
+    const target = plan(editor);
+    expect(target.text.target_text).toBe(original);
+    expect(applyAiText(editor, target.range, response).text).toBe(`${response.trimEnd()}\n`);
+    expect(editor.children).toEqual([paragraph({ text: firstLine }), paragraph({ text: 'beta' })]);
+    editor.undo();
+    expect(toPlainText(editor.children)).toBe('alpha\nbeta');
+  }
+);
 
 it('separates post-edit typing from AI Undo and Redo', async () => {
   const editor = draft(paragraph({ text: 'rough' }));
