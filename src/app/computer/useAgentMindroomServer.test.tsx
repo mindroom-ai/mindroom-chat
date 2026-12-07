@@ -17,6 +17,7 @@ const PUBLISHED = 'https://published.example.org';
 const OTHER_PUBLISHED = 'https://other-agent.example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const PERSONAL = 'https://personal.example.org';
+const LOOPBACK = 'http://127.0.0.1:8765';
 
 const state = vi.hoisted((): { bindsTokens: boolean | undefined; servers: AgentServer[] } => ({
   bindsTokens: true,
@@ -41,6 +42,13 @@ const publishedServer = (agentUserId: string, apiUrl: string, ts = 1): AgentServ
   apiUrl,
   computer: false,
   ts,
+});
+
+const advertisedServer = (apiUrl?: string): AgentServer => ({
+  agentUserId: AGENT,
+  apiUrl,
+  matrixHttp: { v: 1 },
+  ts: 1,
 });
 
 type ComputersConfig = { apiUrl?: string; trustedApiUrls?: string[] };
@@ -190,35 +198,49 @@ describe('useAgentMindroomServer', () => {
   });
 
   describe("default trust ('chosen')", () => {
-    it('refuses a chosen HTTP loopback origin for secret-bearing requests', () => {
-      const local = 'http://127.0.0.1:8765';
-      state.servers = [publishedServer(AGENT, local)];
-      expect(resolve({ apiUrl: local }, local)).toMatchObject({
+    it.each([PUBLISHED, LOOPBACK, 'http://localhost:8765', 'http://[::1]:8765'])(
+      'uses the published origin %s directly once saved, even when Matrix HTTP is advertised',
+      (origin) => {
+        state.servers = [advertisedServer(origin)];
+        expect(resolve({ apiUrl: '' }, origin)).toMatchObject({
+          apiUrl: origin,
+          transport: undefined,
+          pending: false,
+        });
+      }
+    );
+
+    it.each(['http://published.example.org', 'http://192.168.1.50:8765', 'http://[fd12::1]:8765'])(
+      'rejects non-loopback HTTP even when configured or explicitly trusted: %s',
+      (origin) => {
+        expect(resolve({ apiUrl: origin }, null, 'chosen')).toMatchObject({
+          apiUrl: undefined,
+          transport: undefined,
+        });
+        state.servers = [advertisedServer(origin)];
+        expect(resolve({ trustedApiUrls: [origin] }, origin, 'chosen')).toMatchObject({
+          apiUrl: undefined,
+          transport: undefined,
+        });
+      }
+    );
+
+    it.each([PUBLISHED, LOOPBACK])('rejects the unchosen published origin %s', (origin) => {
+      state.servers = [advertisedServer(origin)];
+      for (const preference of [null, '', PERSONAL]) {
+        expect(resolve({ apiUrl: '' }, preference)).toMatchObject({
+          apiUrl: undefined,
+          transport: undefined,
+          pending: false,
+        });
+      }
+    });
+
+    it('does not offer Matrix HTTP when the agent advertises no direct origin', () => {
+      state.servers = [advertisedServer()];
+      expect(resolve()).toMatchObject({
         apiUrl: undefined,
         transport: undefined,
-      });
-    });
-
-    it('rejects unchecked published servers when neither apiUrl nor trustedApiUrls is set', () => {
-      state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, null)).toMatchObject({
-        apiUrl: undefined,
-        pending: false,
-      });
-      expect(resolve({ apiUrl: '' }, '')).toMatchObject({
-        apiUrl: undefined,
-        pending: false,
-      });
-    });
-
-    it('allows a published server that matches the personal preference', () => {
-      state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, PUBLISHED)).toMatchObject({
-        apiUrl: PUBLISHED,
-        pending: false,
-      });
-      expect(resolve({ apiUrl: '' }, PERSONAL)).toMatchObject({
-        apiUrl: undefined,
         pending: false,
       });
     });

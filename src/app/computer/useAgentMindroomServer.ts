@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
-import { trustedServerOrigins, trustedServers } from './agentServer';
+import { isLoopbackOrigin, trustedServerOrigins, trustedServers } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { directMindroomTransport, mindroomTransport } from './mindroomTransport';
@@ -67,8 +67,11 @@ export const useAgentMindroomServer = (
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
   return {
-    // Secret-bearing requests must use a chosen HTTPS origin, never Olm or cleartext HTTP.
-    apiUrl: trust === 'chosen' && !apiUrl?.startsWith('https://') ? undefined : apiUrl,
+    // Secret-bearing requests use a chosen direct origin: HTTPS or loopback HTTP only.
+    apiUrl:
+      trust === 'chosen' && apiUrl?.startsWith('http:') && !isLoopbackOrigin(apiUrl)
+        ? undefined
+        : apiUrl,
     transport: matrix
       ? mindroomTransport(mx, {
           directOrigin: apiUrl,
