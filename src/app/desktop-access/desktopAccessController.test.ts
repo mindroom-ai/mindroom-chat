@@ -762,7 +762,9 @@ describe('pairAgentOnThisMac', () => {
     expect(mock.desktopAccess.finishSetup).not.toHaveBeenCalled();
 
     // Also rolls back when confirmAgentPairing returns ok: false.
-    vi.mocked(mock.desktopAccess.abortSetup).mockClear();
+    vi.mocked(mock.desktopAccess.abortSetup)
+      .mockClear()
+      .mockResolvedValueOnce({ ok: false, code: 'NO_USER_GESTURE' });
     olmMocks.confirmAgentPairing.mockResolvedValueOnce({
       v: 1,
       nonce: '11111111111111111111111111111111',
@@ -781,7 +783,7 @@ describe('pairAgentOnThisMac', () => {
         },
         directRunUia
       )
-    ).rejects.toThrow('Verification mismatch.');
+    ).rejects.toThrow('Verification mismatch. Setup cleanup was incomplete: NO_USER_GESTURE');
 
     expect(mock.desktopAccess.abortSetup).toHaveBeenCalledWith(
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
@@ -797,6 +799,29 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     agentName: 'general',
     mode: 'full' as const,
   };
+
+  it.each(['SETUP_ROLLED_BACK', 'SETUP_CLEANUP_INCOMPLETE'])(
+    'does not abort again after main returns %s',
+    async (code) => {
+      const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
+      const message = 'Could not grant shell.';
+      vi.mocked(desktopAccess.finishSetup).mockResolvedValueOnce({ ok: false, code, message });
+      await expect(pairAgentOnThisMac(mockMx, params, directRunUia)).rejects.toThrow(message);
+      expect(desktopAccess.abortSetup).not.toHaveBeenCalled();
+    }
+  );
+
+  it('aborts the exact pairing when finish IPC throws without a result', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
+    vi.mocked(desktopAccess.finishSetup).mockRejectedValueOnce(new Error('IPC disconnected.'));
+    await expect(pairAgentOnThisMac(mockMx, params, directRunUia)).rejects.toThrow(
+      'IPC disconnected.'
+    );
+    expect(desktopAccess.abortSetup).toHaveBeenCalledExactlyOnceWith(
+      '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
+      ACCOUNT_KEY
+    );
+  });
 
   it.each(['unowned', 'outage'])(
     'denies %s provisioning before any setup side effects',

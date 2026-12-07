@@ -301,7 +301,7 @@ export const pairHelperWithController = async (
   );
 };
 
-/** Roll back a failed confirmation before applying the user's consent. */
+/** Roll back the pairing if confirmation or applying the user's consent fails. */
 export const completeHelperPairing = async (
   controllerKey: string,
   { agentName, mode, limits }: Pick<PairAgentParams, 'agentName' | 'mode' | 'limits'>,
@@ -309,22 +309,31 @@ export const completeHelperPairing = async (
   confirm: () => Promise<void>,
   onStep?: (step: DesktopPairingStep) => void
 ): Promise<DesktopAccessSnapshot> => {
+  let mainHandledFailure = false;
   try {
     onStep?.('confirming');
     await confirm();
-  } catch (error) {
-    await requireDesktopAccess()
-      .abortSetup(controllerKey, accountKey)
-      .catch(() => undefined);
-    throw error;
-  }
-  onStep?.('finishing');
-  return unwrapDesktopResult(
-    await requireDesktopAccess().finishSetup(
+    onStep?.('finishing');
+    const result = await requireDesktopAccess().finishSetup(
       { controllerKey, agentName, mode, ...limits },
       accountKey
-    )
-  );
+    );
+    mainHandledFailure =
+      !result.ok &&
+      (result.code === 'SETUP_ROLLED_BACK' || result.code === 'SETUP_CLEANUP_INCOMPLETE');
+    return unwrapDesktopResult(result);
+  } catch (error) {
+    if (mainHandledFailure) throw error;
+    try {
+      unwrapDesktopResult(await requireDesktopAccess().abortSetup(controllerKey, accountKey));
+    } catch (cleanupError) {
+      throw new Error(
+        `${errorMessage(error)} Setup cleanup was incomplete: ${errorMessage(cleanupError)}`,
+        { cause: cleanupError }
+      );
+    }
+    throw error;
+  }
 };
 
 /**
