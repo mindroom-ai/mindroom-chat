@@ -2,13 +2,6 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import {
-  Virtualizer,
-  _resetIOSDetectionForTests,
-  elementScroll,
-  observeElementOffset,
-  observeElementRect,
-} from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   readVirtualizerHoldOffset,
@@ -22,6 +15,13 @@ import { useThreadBackPaginationController } from './threadBackPaginationControl
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import {
+  appendMeasuredRow,
+  scrollGeometry,
+  scrollInternals,
+  stubUserAgent,
+  visualTopOf,
+} from './test-utils/virtualizerScrollFixture';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 
 const ROW_HEIGHT = 100;
@@ -36,58 +36,11 @@ const DESKTOP_CHROME_UA =
 
 const STUB_KEYS = ['$root', '$latest'];
 const PAGE_ONE = Array.from({ length: 29 }, (_, i) => `$page-1-${i}`);
-const SAFARI_MAC_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
-
-const scrollGeometry = (getHeight: () => number) => {
-  const viewport = { height: VIEWPORT_HEIGHT };
-  const element = document.createElement('div');
-  Object.defineProperties(element, {
-    clientWidth: { value: 390 },
-    clientHeight: { get: () => viewport.height },
-    offsetWidth: { value: 390 },
-    offsetHeight: { get: () => viewport.height },
-    scrollHeight: { get: () => (viewport.height > 0 ? Math.max(viewport.height, getHeight()) : 0) },
-  });
-  const scrollTo = vi.fn((options?: ScrollToOptions | number) => {
-    if (typeof options === 'object' && options.top !== undefined && options.behavior !== 'smooth') {
-      element.scrollTop = Math.max(
-        0,
-        Math.min(options.top, element.scrollHeight - element.clientHeight)
-      );
-    }
-  });
-  element.scrollTo = scrollTo;
-  document.body.appendChild(element);
-  const writes = () => scrollTo.mock.calls.map(([options]) => (options as ScrollToOptions).top);
-  return { element, viewport, scrollTo, writes };
-};
-
-const scrollInternals = (v: Virtualizer<HTMLDivElement, Element>) =>
-  v as unknown as {
-    _clampedAdjustment: { target: number; maxAtWrite: number } | null;
-    _trailing: number;
-    _readElementOffset: () => number | null;
-    _retryClampedAdjustment: () => void;
-    applyScrollAdjustment: (delta: number) => void;
-    pendingWrite: unknown;
-  };
-
-const visualTopOf = (v: Virtualizer<HTMLDivElement, Element>, el: HTMLElement, index: number) =>
-  v.getVirtualItems().find((item) => item.index === index)!.start - el.scrollTop;
 
 const dragTouchTo = (el: HTMLElement, top: number) => {
   el.dispatchEvent(new Event('touchstart'));
   el.scrollTop = top;
   el.dispatchEvent(new Event('scroll'));
-};
-
-const appendMeasuredRow = (el: HTMLElement, index: number, height: number) => {
-  const node = document.createElement('div');
-  node.dataset.index = String(index);
-  Object.defineProperty(node, 'offsetHeight', { value: height, configurable: true });
-  el.appendChild(node);
-  return node;
 };
 
 const setRect = (element: HTMLElement, top: number, height: number) => {
@@ -122,16 +75,6 @@ const mountShrunkNewestTile = (
   mountTiles(scrollElement, listHeight, [
     { index: newestIndex, top: newestIndex * ROW_HEIGHT, height: shrunkHeight },
   ]);
-
-const stubUserAgent = (userAgent: string, platform: string, maxTouchPoints: number) => {
-  Object.defineProperty(navigator, 'userAgent', { value: userAgent, configurable: true });
-  Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
-  Object.defineProperty(navigator, 'maxTouchPoints', {
-    value: maxTouchPoints,
-    configurable: true,
-  });
-  _resetIOSDetectionForTests();
-};
 
 const noTargets: ThreadTargetCommands = {
   getPending: () => undefined,
@@ -175,7 +118,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       element: scrollElement,
       scrollTo,
       writes,
-    } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX);
+    } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX, VIEWPORT_HEIGHT);
     scrollElement.scrollTop = initialScrollTop ?? 0;
 
     const root = createRoot(scrollElement);
@@ -370,184 +313,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(scrollElement.scrollTop).toBe(takeover ? 0 : bottom);
       expect(v.scrollOffset ?? Infinity).toBeLessThanOrEqual(bottom);
       expect(scrollInternals(v)._clampedAdjustment).toBeNull();
-    }
-  );
-
-  const mountCore = (
-    keys = ['$root', '$latest', ...PAGE_ONE.slice(0, 18)],
-    anchorSkipLeading = 0
-  ) => {
-    let listHeight = 0;
-    const footer = { height: 0 };
-    const geometry = scrollGeometry(() => listHeight + footer.height);
-    const { element, scrollTo } = geometry;
-    const options = (rows: string[]) => ({
-      count: rows.length,
-      getItemKey: (index: number) => rows[index]!,
-      estimateSize: () => ROW_HEIGHT,
-      getScrollElement: () => element,
-      observeElementRect,
-      observeElementOffset,
-      scrollToFn: elementScroll,
-      anchorTo: 'end' as const,
-      scrollEndThreshold: -1,
-      anchorSkipLeading,
-    });
-    const v = new Virtualizer<HTMLDivElement, Element>(options(keys));
-    const commitLayout = () => {
-      listHeight = v.getTotalSize();
-    };
-    dispose = v._didMount();
-    commitLayout();
-    v._willUpdate();
-    scrollTo.mockClear();
-    let currentKeys = keys;
-    const prepend = (rows: string[]) => {
-      currentKeys = [...rows, ...currentKeys];
-      v.setOptions(options(currentKeys));
-    };
-    const internals = scrollInternals(v);
-    const incurClamp = () => {
-      element.scrollTop = element.scrollHeight - element.clientHeight;
-      v.scrollOffset = element.scrollTop;
-      v.resizeItem(0, ROW_HEIGHT + 50); // DOM still uses the old sizer.
-      expect(internals._clampedAdjustment).toEqual({ target: 1450, maxAtWrite: 1400 });
-      scrollTo.mockClear();
-    };
-    return { ...geometry, footer, v, internals, commitLayout, prepend, options, incurClamp };
-  };
-
-  it('preserves sampled footer when hidden and only caps it on visible underfill', () => {
-    const { element, viewport, footer, v, internals, commitLayout, options } = mountCore();
-    footer.height = 160;
-    viewport.height += 20; // The live client height has changed ahead of its ResizeObserver.
-    element.dispatchEvent(new Event('scroll'));
-    expect(internals._trailing).toBe(160);
-
-    viewport.height = 0;
-    element.dispatchEvent(new Event('scroll'));
-    expect(internals._trailing).toBe(160);
-
-    viewport.height = VIEWPORT_HEIGHT;
-    v.setOptions(options(['$root', '$latest', ...PAGE_ONE.slice(0, 3)]));
-    commitLayout();
-    footer.height = 0;
-    element.dispatchEvent(new Event('scroll'));
-    expect(internals._trailing).toBe(100);
-  });
-
-  it('still skips the stable root at the top of a tall list', () => {
-    const keys = ['$root', '$latest', ...PAGE_ONE.slice(0, 18)];
-    const { element, v, options, commitLayout, writes } = mountCore(keys, 1);
-    v.setOptions(options(['$root', '$older', ...keys.slice(1)]));
-    commitLayout();
-    v._willUpdate();
-    expect(writes()).toEqual([100]);
-    expect(visualTopOf(v, element, 2)).toBe(ROW_HEIGHT);
-  });
-
-  it('does not retain an unreachable short-to-tall prepend anchor even without anchorSkipLeading', () => {
-    const { element, v, internals, prepend, commitLayout, writes } = mountCore(STUB_KEYS);
-    prepend(PAGE_ONE);
-    commitLayout();
-    v._willUpdate();
-    expect(writes()).toEqual([2900]); // DOM clips the initial write at the committed end.
-    expect(element.scrollTop).toBe(2500);
-    expect(v.scrollOffset).toBe(2500);
-    expect(internals._clampedAdjustment).toBeNull();
-    prepend(['$another-older']);
-    commitLayout();
-    v._willUpdate();
-    expect(writes()).toEqual([2900, 2600]);
-  });
-
-  it.each(['writable', 'held', 'smooth'] as const)(
-    'does not replay a pre-anchor clamp through a %s pending anchor',
-    (mode) => {
-      stubUserAgent(SAFARI_MAC_UA, 'MacIntel', 0);
-      const { element, v, internals, prepend, commitLayout, incurClamp, scrollTo, writes } =
-        mountCore();
-      incurClamp();
-      if (mode === 'smooth') v.scrollToOffset(400, { behavior: 'smooth' });
-      scrollTo.mockClear();
-      prepend(['$older-a', '$older-b']);
-      expect(internals._clampedAdjustment).toBeNull();
-      // An adjustment between setOptions and _willUpdate creates new debt in the new layout.
-      if (mode !== 'writable') internals.applyScrollAdjustment(30);
-      if (mode === 'held') element.dispatchEvent(new WheelEvent('wheel', { deltaY: -20 }));
-      commitLayout();
-      v._willUpdate();
-      expect(internals._clampedAdjustment).toBeNull();
-      expect(writes()).toEqual(mode === 'writable' ? [1650] : [1680]);
-      expect(readVirtualizerHoldOffset(v)).toBe(mode === 'held' ? 200 : 0);
-    }
-  );
-
-  it('keeps new mount-ref debt on a writable anchor and retries only after commit', () => {
-    const { element, v, internals, footer, prepend, commitLayout, incurClamp, writes } =
-      mountCore();
-    incurClamp();
-    prepend(['$older-a', '$older-b']);
-    commitLayout();
-    v.measureElement(appendMeasuredRow(element, 0, ROW_HEIGHT + 30));
-    expect(internals._clampedAdjustment).toEqual({ target: 1680, maxAtWrite: 1650 });
-    footer.height = 30; // The DOM max can grow before the queued anchor writes.
-    internals._retryClampedAdjustment();
-    expect(writes()).toEqual([1680]);
-    footer.height = 0;
-    v._willUpdate();
-    expect(writes()).toEqual([1680, 1680]);
-    commitLayout();
-    v._willUpdate();
-    expect(writes()).toEqual([1680, 1680, 1680]);
-    expect(element.scrollTop).toBe(1680);
-    expect(internals._clampedAdjustment).toBeNull();
-  });
-
-  it.each([1.4, 1.5])('rebases held prepend debt after a %spx scroll echo', (departure) => {
-    stubUserAgent(SAFARI_MAC_UA, 'MacIntel', 0);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { element, v, internals, prepend, commitLayout, incurClamp, writes } = mountCore();
-    incurClamp();
-    element.dispatchEvent(new WheelEvent('wheel', { deltaY: -20 }));
-    prepend(['$older']);
-    expect(internals._clampedAdjustment).toEqual({ target: 1550, maxAtWrite: 1500 });
-    element.scrollTop -= departure;
-    element.dispatchEvent(new Event('scroll'));
-    const keepsDebt = departure < 1.5;
-    expect(internals._clampedAdjustment !== null).toBe(keepsDebt);
-    commitLayout();
-    v.options.onChange = commitLayout;
-    vi.advanceTimersByTime(200);
-    expect(writes()).toEqual([1500 - departure + (keepsDebt ? 50 : 0)]);
-    expect(internals._clampedAdjustment).toBeNull();
-    expect(readVirtualizerHoldOffset(v)).toBe(0);
-  });
-
-  it.each(['retry', 'resize', 'prepend', 'unreadable'] as const)(
-    'handles live departure before the scroll event (%s)',
-    (next) => {
-      const { element, v, internals, prepend, commitLayout, incurClamp, writes } = mountCore();
-      incurClamp();
-      element.scrollTop -= 1.5;
-      const pendingWrite = internals.pendingWrite;
-      if (next === 'unreadable') vi.spyOn(internals, '_readElementOffset').mockReturnValue(null);
-      if (next === 'resize') {
-        v.resizeItem(1, ROW_HEIGHT + 20);
-        expect(writes()).toEqual([1418.5]);
-      } else {
-        if (next === 'prepend') prepend(['$older']);
-        commitLayout();
-        v._willUpdate();
-        expect(writes()).toEqual(next === 'prepend' ? [1498.5] : next === 'retry' ? [] : [1450]);
-      }
-      if (next === 'retry') {
-        expect(internals.pendingWrite).toBe(pendingWrite);
-        expect(v.scrollOffset).toBe(1450);
-        element.dispatchEvent(new Event('scroll'));
-        expect(v.scrollDirection).toBe('backward');
-      }
-      if (next !== 'resize') expect(internals._clampedAdjustment).toBeNull();
     }
   );
 

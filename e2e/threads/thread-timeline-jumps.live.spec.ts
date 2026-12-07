@@ -458,6 +458,8 @@ test.describe('thread timeline jumps reproducers', () => {
             expect(report.minVisibleCount).toBeGreaterThan(0);
             expect(report.lostPlaceFrames).toBe(0);
             expect(report.maxReversalPx).toBeLessThanOrEqual(2);
+            expect(report.trackedRowFrames).toBe(report.visibleFrames);
+            expect(report.maxTrackedRowReversalPx).toBeLessThanOrEqual(2);
             expect(report.maxUnexplainedPx).toBeLessThanOrEqual(4);
             expect(await anchorY()).toBeCloseTo(before + 2 * notchPx, -1);
           } finally {

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
-index 6bc0dd8d8..9c5de598b 100644
+index 6bc0dd8d8..02c1e4f56 100644
 --- a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 +++ b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 @@ -233,7 +233,8 @@ class Virtualizer {
@@ -224,11 +224,11 @@ index 6bc0dd8d8..9c5de598b 100644
 +    this._reconcileDepartedClamp = () => {
 +      if (this._clampedAdjustment === null || this._holdOffset !== 0 || this._awaitingCommandReadBack()) return null;
 +      const live = this._readElementOffset();
-+      if (live === null) return null;
-+      const offset = this._toLayoutOffset(live);
-+      if (Math.abs(offset - this._clampedAdjustment.maxAtWrite) < 1.5) return null;
++      // With no hold, the clamp landing is in DOM coordinates. A mount-ref
++      // write already included the pending anchor, so don't add it again.
++      if (live === null || Math.abs(live - this._clampedAdjustment.maxAtWrite) < 1.5) return null;
 +      this._clampedAdjustment = null;
-+      return offset;
++      return live;
 +    };
 +    this._unseenLiveOffset = () => {
 +      if (this._holdOffset !== 0 || this._clampedAdjustment !== null || this._awaitingCommandReadBack()) return null;
@@ -403,7 +403,7 @@ index 0fb67334d..40e87c1b4 100644
      useScrollendEvent?: boolean;
      enabled?: boolean;
 diff --git a/node_modules/@tanstack/virtual-core/dist/esm/index.js b/node_modules/@tanstack/virtual-core/dist/esm/index.js
-index e4c578b7f..3d0a74f69 100644
+index e4c578b7f..b0b68ada9 100644
 --- a/node_modules/@tanstack/virtual-core/dist/esm/index.js
 +++ b/node_modules/@tanstack/virtual-core/dist/esm/index.js
 @@ -232,7 +232,8 @@ class Virtualizer {
@@ -628,11 +628,11 @@ index e4c578b7f..3d0a74f69 100644
 +    this._reconcileDepartedClamp = () => {
 +      if (this._clampedAdjustment === null || this._holdOffset !== 0 || this._awaitingCommandReadBack()) return null;
 +      const live = this._readElementOffset();
-+      if (live === null) return null;
-+      const offset = this._toLayoutOffset(live);
-+      if (Math.abs(offset - this._clampedAdjustment.maxAtWrite) < 1.5) return null;
++      // With no hold, the clamp landing is in DOM coordinates. A mount-ref
++      // write already included the pending anchor, so don't add it again.
++      if (live === null || Math.abs(live - this._clampedAdjustment.maxAtWrite) < 1.5) return null;
 +      this._clampedAdjustment = null;
-+      return offset;
++      return live;
 +    };
 +    this._unseenLiveOffset = () => {
 +      if (this._holdOffset !== 0 || this._clampedAdjustment !== null || this._awaitingCommandReadBack()) return null;

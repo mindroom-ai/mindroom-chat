@@ -150,4 +150,6 @@ correction after anchoring the new layout, or after the reader has already wheel
   replay a clamp while waiting on an anchor, holding writes, or following a travelling smooth scroll.
 - A live scroll away from a clamped landing invalidates the retry even before the next observer
   event. Resizes and prepends use that live base, while a cancelled retry leaves direction and
-  notification to the real scroll event.
+  notification to the real scroll event. Before an anchor commits, successive mount-ref writes
+  compare the live position with the recorded landing directly; the first write already included
+  the anchor delta.
