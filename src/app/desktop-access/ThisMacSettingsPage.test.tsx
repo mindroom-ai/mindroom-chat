@@ -674,6 +674,36 @@ describe('ThisMacSettingsPage', () => {
     });
   });
 
+  it('checks Screen Recording on reopen even if Chat regained focus before This Mac opened', async () => {
+    const initial = makeSnapshot();
+    let current = initial;
+    const access = installDesktopAccess(initial);
+    vi.mocked(access.status).mockImplementation(async () => ({ ok: true, value: current }));
+    const page = (
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    const first = render(page);
+    expect(await screen.findByRole('button', { name: 'Allow Screen Recording' })).toBeTruthy();
+    expect(access.status).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // macOS accepts the grant, but the running helper still needs a relaunch to use it.
+    current = { ...initial, relaunchRequired: true };
+    window.dispatchEvent(new Event('focus'));
+    expect(access.status).toHaveBeenCalledTimes(1);
+
+    render(page);
+    expect(
+      await screen.findByRole('button', { name: 'Relaunch to activate screen control' })
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
+    expect(access.status).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps newer shell status when the disconnect notice finishes', async () => {
     const initial = makeSnapshot();
     const access = installDesktopAccess(initial);

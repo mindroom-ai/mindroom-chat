@@ -102,22 +102,30 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
       reading = false;
     }
   };
+  const subscribe = (probePermissions: boolean) => (listener: () => void) => {
+    listeners.add(listener);
+    // Keep the per-window cache current even between mounts. A new preload gets its own store.
+    if (access && !subscribed) {
+      subscribed = true;
+      bridge?.onShellEvent((event) => {
+        if (event.type === 'desktop-access-status') applySnapshot(event.snapshot);
+      });
+    }
+    const snapshot = state.deviceSnapshot;
+    // macOS can grant a permission while the view is closed without a helper status push.
+    const needsPermissionProbe =
+      probePermissions &&
+      snapshot?.availability === 'available' &&
+      !snapshot.permissions.gui_permissions_ready;
+    if (!snapshot || (!snapshot.helperRunning && snapshot.helperError) || needsPermissionProbe)
+      void refresh();
+    return () => {
+      listeners.delete(listener);
+    };
+  };
   return {
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      // Keep the per-window cache current even between mounts. A new preload gets its own store.
-      if (access && !subscribed) {
-        subscribed = true;
-        bridge?.onShellEvent((event) => {
-          if (event.type === 'desktop-access-status') applySnapshot(event.snapshot);
-        });
-      }
-      const snapshot = state.deviceSnapshot;
-      if (!snapshot || (!snapshot.helperRunning && snapshot.helperError)) void refresh();
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: subscribe(false),
+    subscribeWithPermissionProbe: subscribe(true),
     getSnapshot: () => state,
     refresh,
   };
@@ -136,12 +144,7 @@ const getSnapshotStore = (bridge?: DesktopBridge) => {
   return store;
 };
 
-const useDesktopSnapshot = (bridge?: DesktopBridge) => {
-  const { subscribe, getSnapshot, ...actions } = getSnapshotStore(bridge);
-  return { ...useSyncExternalStore(subscribe, getSnapshot), ...actions };
-};
-
-/** Shared live state, with optional polling so Accessibility turns green after an OS grant. */
+/** Shared live state, with optional permission probes for the views that display them. */
 export const useDesktopAccessSnapshot = ({
   accountKey,
   pollAccessibility = false,
@@ -152,8 +155,12 @@ export const useDesktopAccessSnapshot = ({
   enabled?: boolean;
 }) => {
   const bridge = desktopBridge();
-  const { deviceSnapshot, error, loading, refresh } = useDesktopSnapshot(
+  const { subscribe, subscribeWithPermissionProbe, getSnapshot, refresh } = getSnapshotStore(
     enabled && bridge?.desktopAccess ? bridge : undefined
+  );
+  const { deviceSnapshot, error, loading } = useSyncExternalStore(
+    pollAccessibility ? subscribeWithPermissionProbe : subscribe,
+    getSnapshot
   );
 
   const needsAccessibility =

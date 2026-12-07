@@ -315,6 +315,21 @@ describe('useDesktopAccessSnapshot', () => {
     expect(mock.listenerCount()).toBe(1);
   });
 
+  it('shares one permission probe when multiple views mount with a cached missing permission', async () => {
+    const mock = createMockBridge(makeSnapshot({ accessibility: 'missing' }));
+    renderHook(() => useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY }));
+    await act(async () => {});
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(1);
+
+    const usePermissions = () =>
+      useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true });
+    renderHook(usePermissions);
+    renderHook(usePermissions);
+    await act(async () => {});
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(2);
+    expect(mock.listenerCount()).toBe(1);
+  });
+
   it('reprojects pushed status on account changes and never falls back to another homeserver', async () => {
     const mine = makeSnapshot();
     const otherHomeserver = 'https://matrix2.example.org';
