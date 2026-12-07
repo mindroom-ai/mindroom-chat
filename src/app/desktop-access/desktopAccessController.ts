@@ -309,17 +309,21 @@ export const completeHelperPairing = async (
   confirm: () => Promise<void>,
   onStep?: (step: DesktopPairingStep) => void
 ): Promise<DesktopAccessSnapshot> => {
+  let mainHandledFailure = false;
   try {
     onStep?.('confirming');
     await confirm();
     onStep?.('finishing');
-    return unwrapDesktopResult(
-      await requireDesktopAccess().finishSetup(
-        { controllerKey, agentName, mode, ...limits },
-        accountKey
-      )
+    const result = await requireDesktopAccess().finishSetup(
+      { controllerKey, agentName, mode, ...limits },
+      accountKey
     );
+    mainHandledFailure =
+      !result.ok &&
+      (result.code === 'SETUP_ROLLED_BACK' || result.code === 'SETUP_CLEANUP_INCOMPLETE');
+    return unwrapDesktopResult(result);
   } catch (error) {
+    if (mainHandledFailure) throw error;
     try {
       unwrapDesktopResult(await requireDesktopAccess().abortSetup(controllerKey, accountKey));
     } catch (cleanupError) {

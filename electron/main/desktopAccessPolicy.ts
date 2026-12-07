@@ -49,7 +49,6 @@ export type DesktopGrantClient = {
 export type PolicyContext = {
   client: DesktopAccountClient;
   grantClient: DesktopGrantClient;
-  onStartTimeout?: () => void;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
   hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
@@ -175,28 +174,24 @@ const restoreLiveFullGrants = async (
   explicitlyGrantedKey?: string
 ): Promise<void> => {
   if (!isBridgeRunning(after)) return;
-  await applyConsentedGrants(
-    ctx.grantClient,
-    after,
-    (status, key) => key === explicitlyGrantedKey || ctx.hasFullConsent(status, key),
-    (key) => {
-      if (key === explicitlyGrantedKey) return { control: true, shell: true };
-      if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
-        return { control: false, shell: false };
-      }
-      const grant = before.authority.controllers[key];
-      return {
-        control:
-          before.bridge.state === 'control' &&
-          grant?.control_available === true &&
-          grant.control_scope === 'computer' &&
-          grant.lease_remaining_seconds === 0,
-        shell:
-          before.shell.enabled &&
-          before.shell.controllers[key]?.auto_approve_until_revoked === true,
-      };
+  const hasConsent: PolicyContext['hasFullConsent'] = (status, key) =>
+    key === explicitlyGrantedKey || ctx.hasFullConsent(status, key);
+  await applyConsentedGrants(ctx.grantClient, after, hasConsent, (key) => {
+    if (key === explicitlyGrantedKey) return { control: true, shell: true };
+    if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
+      return { control: false, shell: false };
     }
-  );
+    const grant = before.authority.controllers[key];
+    return {
+      control:
+        before.bridge.state === 'control' &&
+        grant?.control_available === true &&
+        grant.control_scope === 'computer' &&
+        grant.lease_remaining_seconds === 0,
+      shell:
+        before.shell.enabled && before.shell.controllers[key]?.auto_approve_until_revoked === true,
+    };
+  });
 };
 
 type BoundedGrantOpts = {
@@ -209,29 +204,29 @@ type BoundedGrantOpts = {
 };
 
 const applyBoundedGrants = async (
-  ctx: PolicyContext,
+  { client, grantClient }: PolicyContext,
   controllerKey: string,
   opts: BoundedGrantOpts
 ): Promise<void> => {
   if (opts.hasGuiApps !== false) {
     if (opts.revokeControl) {
-      await ctx.client.request('revoke_control', { controller_key: controllerKey });
+      await client.request('revoke_control', { controller_key: controllerKey });
     } else if (opts.controlDurationSeconds !== undefined) {
-      await ctx.grantClient.request('grant_control', {
+      await grantClient.request('grant_control', {
         duration_seconds: opts.controlDurationSeconds,
         controller_key: controllerKey,
       });
     }
   }
   if (opts.revokeShell) {
-    await ctx.client.request('revoke_shell', { controller_key: controllerKey });
+    await client.request('revoke_shell', { controller_key: controllerKey });
   } else if (opts.shellAutoApproveUntilRevoked) {
-    await ctx.grantClient.request('grant_shell', {
+    await grantClient.request('grant_shell', {
       until_revoked: true,
       controller_key: controllerKey,
     });
   } else if (opts.shellAutoApproveSeconds !== undefined) {
-    await ctx.grantClient.request('grant_shell', {
+    await grantClient.request('grant_shell', {
       duration_seconds: opts.shellAutoApproveSeconds,
       controller_key: controllerKey,
     });
@@ -293,12 +288,7 @@ const configureAndStart = async (
     if (expectedBinding) {
       assertConsentBindingUnchanged(expectedBinding.binding, status, expectedBinding.controllerKey);
     }
-    try {
-      await ctx.client.request('start', {});
-    } catch (error) {
-      if (error instanceof DesktopHelperError && error.code === 'timeout') ctx.onStartTimeout?.();
-      throw error;
-    }
+    await ctx.client.request('start', {});
     status = ctx.getLatest() ?? (await ctx.getStatus());
   }
   return status;

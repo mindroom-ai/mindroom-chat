@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { completeHelperPairing } from '../../src/app/desktop-access/desktopAccessController';
 import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
@@ -88,6 +87,7 @@ import {
 } from './desktopAccessConsent';
 import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
 import { DesktopHelperError, normalizeHelperStatus } from './desktopBridgeProcess';
+import { confirmsNoControllerGrants } from './desktopBridgeStatus';
 import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
 import type { StartNativeHud } from './nativeControlHud';
 import { sendDesktopStatusEvent } from './ipc';
@@ -533,7 +533,6 @@ const makeFakeBrowserWindow = () => {
 };
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
   electronMocks.ipcHandlers.clear();
@@ -945,15 +944,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     await access.stop();
   });
 
+  const pairReq = {
+    controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
+    allowedRequesterIds: ['@requester:example.test'],
+    allowedAgentNames: ['general'],
+    code: 'PAIR-CODE',
+  };
+
   const grantFullAccess = async () => {
     const h = makeConsentHarness();
     const { access, fake, tray, userDataDir, storagePath, makeAccess } = h;
-    const pairReq = {
-      controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
-      allowedRequesterIds: ['@requester:example.test'],
-      allowedAgentNames: ['general'],
-      code: 'PAIR-CODE',
-    };
     await access.start();
     expect(fake.client.start).not.toHaveBeenCalled();
     access.noteGesture();
@@ -1178,27 +1178,21 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     async ({ pendingAction, configFails }) => {
       const { access, fake } = await grantFullAccess();
       fake.calls.length = 0;
-      let signalEntered: () => void = () => undefined;
-      let release: () => void = () => undefined;
-      const entered = new Promise<void>((resolve) => {
-        signalEntered = resolve;
-      });
-      const delayed = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const entered = deferred();
+      const release = deferred();
       const request = vi.mocked(fake.client.request);
       const original = request.getMockImplementation()!;
       request.mockImplementation(async (action, params) => {
         if (action !== pendingAction) return original(action, params);
-        signalEntered();
-        await delayed;
+        entered.resolve();
+        await release.promise;
         if (configFails) throw new DesktopHelperError('invalid_config', 'Browser config failed.');
         return original(action, params);
       });
 
       access.noteGesture();
       const updating = access.setBrowserConfig({ enabled: true }, testAccountKey);
-      await entered;
+      await entered.promise;
       let paused = false;
       const pause = access.stopActiveControl().then(() => {
         paused = true;
@@ -1206,7 +1200,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       if (pendingAction === 'set_browser_config') await pause;
       else await setImmediate();
       const pausedBeforeRelease = paused;
-      release();
+      release.resolve();
       await pause;
       expect(pausedBeforeRelease).toBe(pendingAction === 'set_browser_config');
       expect(await updating).toMatchObject(
@@ -1220,79 +1214,52 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         shell: { auto_approve_until_revoked: false },
         browser: { configured: !configFails },
       });
-      expect(
-        fake.calls.filter(({ action }) => action.startsWith('grant_')).map((c) => c.action)
-      ).toEqual(pendingAction === 'grant_control' ? ['grant_control'] : []);
       await access.stop();
     }
   );
 
   it('does not restore a snapshot captured during an already-active HUD Stop', async () => {
     const { access, fake } = await grantFullAccess();
-    const revokeEntered = deferred();
-    const releaseRevoke = deferred();
-    const configEntered = deferred();
-    const releaseConfig = deferred();
+    const entered = deferred();
+    const release = deferred();
     const request = vi.mocked(fake.client.request);
     const original = request.getMockImplementation()!;
     request.mockClear().mockImplementation(async (action, params) => {
       if (action === 'revoke_control') {
-        revokeEntered.resolve();
-        await releaseRevoke.promise;
-      } else if (action === 'set_browser_config') {
-        configEntered.resolve();
-        await releaseConfig.promise;
+        entered.resolve();
+        await release.promise;
       }
       return original(action, params);
     });
     const pause = access.stopActiveControl();
-    await revokeEntered.promise;
+    await entered.promise;
     access.noteGesture();
-    const settings = access.setBrowserConfig({ enabled: true }, testAccountKey);
-    await configEntered.promise;
-    releaseRevoke.resolve();
+    expect(await access.setBrowserConfig({ enabled: true }, testAccountKey)).toMatchObject({
+      ok: true,
+    });
+    release.resolve();
     await pause;
-    releaseConfig.resolve();
-    expect(await settings).toMatchObject({ ok: true });
-    expect(request.mock.calls.filter(([action]) => action.startsWith('grant_'))).toEqual([]);
+    expect(request.mock.calls.some(([action]) => action.startsWith('grant_'))).toBe(false);
     await access.stop();
   });
 
-  it.each(['updateLimits', 'finishSetup'] as const)(
-    'does not re-grant Full Access or a retained timed lease after HUD Stop during a %s restart',
-    async (method) => {
-      const { access, fake, pairReq } = await grantFullAccess();
-      access.noteGesture();
-      const paired = await access.pair(
-        { ...pairReq, controller: { ...pairReq.controller, deviceId: 'SECOND' } },
-        testAccountKey
-      );
-      if (!paired.ok) throw new Error(paired.code);
-      const limits = {
-        controllerKey: paired.value.controllerKey,
-        mode: 'restricted',
-        controlDurationSeconds: 120,
-        shellAutoApproveSeconds: 120,
-      } as const;
-      access.noteGesture();
-      expect(await access.updateLimits(limits, testAccountKey)).toMatchObject({ ok: true });
-      expect(
-        fake.currentStatus().authority.controllers[limits.controllerKey]?.lease_remaining_seconds
-      ).toBe(limits.controlDurationSeconds);
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      request.mockClear().mockImplementation(async (action, params) => {
-        if (action === 'set_local_access') await access.stopActiveControl();
-        return original(action, params);
-      });
-      access.noteGesture();
-      expect(
-        await access[method]({ ...limits, fileRoots: ['/demo'] }, testAccountKey)
-      ).toMatchObject({ ok: true });
-      expect(request.mock.calls.filter(([action]) => action.startsWith('grant_'))).toEqual([]);
-      await access.stop();
-    }
-  );
+  it('suppresses a timed grant when HUD Stop wins during a Restricted restart', async () => {
+    const { access, fake, controllerKey } = await grantFullAccess();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'set_local_access') await access.stopActiveControl();
+      return original(action, params);
+    });
+    access.noteGesture();
+    const result = await access.updateLimits(
+      { controllerKey, mode: 'restricted', fileRoots: ['/demo'], controlDurationSeconds: 120 },
+      testAccountKey
+    );
+    expect(result.ok).toBe(true);
+    expect(fake.currentStatus().authority.controllers).toEqual({});
+    await access.stop();
+  });
 
   it.each(['finishSetup', 'updateLimits'] as const)(
     'preserves another controller’s Full Access when saving Restricted via %s',
@@ -1521,142 +1488,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
-  it.each([
-    { flow: 'prune', fresh: 'live' },
-    { flow: 'pair', fresh: 'revoked' },
-    { flow: 'pair', fresh: 'unavailable' },
-  ])('checks timed-out revocations during $flow with $fresh status', async ({ flow, fresh }) => {
-    const h = await grantFullAccess();
-    const { fake, access, controllerKey, userDataDir, onStatusChange } = h;
-    const status = fake.currentStatus();
-    fake.pushStatus({
-      shell: {
-        ...status.shell,
-        controllers: {
-          [controllerKey]: {
-            auto_approve_until_revoked: false,
-            auto_approve_remaining_seconds: 60,
-          },
-        },
-      },
-    });
-    const request = vi.mocked(fake.client.request);
-    const original = request.getMockImplementation()!;
-    const failedRevoke = fresh === 'unavailable' ? 'revoke_control' : 'revoke_shell';
-    const timeout = new DesktopHelperError('timeout', `Helper timed out on ${failedRevoke}.`);
-    request.mockClear().mockImplementation(async (action, params) => {
-      if (action === failedRevoke) {
-        expect(loadConsent(userDataDir).accounts).toEqual({});
-        if (fresh === 'revoked') await original(action, params);
-        throw timeout;
-      }
-      if (action === 'status' && fresh === 'unavailable') throw new Error('Status timed out.');
-      return original(action, params);
-    });
-
-    if (flow === 'prune') {
-      const { config } = fake.currentStatus();
-      fake.pushStatus({
-        config: {
-          ...config,
-          controllers: config.controllers.map((c) => ({ ...c, pairing_id: null })),
-        },
-      });
-    } else {
-      fake.setOnStatus(() => {});
-      access.noteGesture();
-      expect(await access.pair(h.pairReq, testAccountKey)).toMatchObject(
-        fresh === 'revoked' ? { ok: true } : { ok: false, code: 'REVOKE_INCOMPLETE' }
-      );
-    }
-
-    if (fresh !== 'revoked') {
-      await vi.waitFor(() =>
-        expect(onStatusChange).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            helperError: expect.stringContaining(timeout.message),
-          })
-        )
-      );
-      expect(fake.currentStatus().bridge.state).toBe('stopped');
-    }
-    const actions = request.mock.calls.map(([action]) => action);
-    expect(actions.slice(flow === 'pair' ? 1 : 0)).toEqual([
-      'revoke_control',
-      'revoke_shell',
-      'status',
-      fresh === 'revoked' ? 'pair' : 'stop',
-    ]);
-    const { authority, shell } = fake.currentStatus();
-    expect(authority.controllers).toEqual({});
-    expect(shell.controllers).toEqual({});
-    await access.stop();
-  });
-
-  it.each(['identity', 'state', 'control', 'shell'] as const)(
-    'falls back to stop when normalized status lost %s revocation evidence',
-    async (unknown) => {
-      const { access, fake, pairReq } = await grantFullAccess();
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      fake.setOnStatus(() => {});
-      const failed = unknown === 'shell' ? 'revoke_shell' : 'revoke_control';
-      request.mockClear().mockImplementation(async (action, params) => {
-        if (action === failed) throw new DesktopHelperError('timeout', 'Revoke timed out.');
-        if (action === 'status') {
-          const { helper, permissions, ...slot } = fake.currentStatus();
-          return {
-            status: normalizeHelperStatus({
-              device: { helper, permissions },
-              accounts: {
-                [testAccountKey]: {
-                  ...slot,
-                  account_key: unknown === 'identity' ? demoAccountKey : testAccountKey,
-                  bridge: unknown === 'state' ? { state: 'unknown' } : slot.bridge,
-                  authority: unknown === 'control' ? { control_available: true } : slot.authority,
-                  shell: unknown === 'shell' ? { enabled: true } : slot.shell,
-                },
-              },
-            }),
-          };
-        }
-        return original(action, params);
-      });
-      access.noteGesture();
-      expect(await access.pair(pairReq, testAccountKey)).toMatchObject({
-        ok: false,
-        code: 'REVOKE_INCOMPLETE',
-      });
-      expect(request.mock.calls.map(([action]) => action)).toEqual([
-        'upsert_controller',
-        'revoke_control',
-        'revoke_shell',
-        'status',
-        'stop',
-      ]);
-      expect(fake.currentStatus().bridge.state).toBe('stopped');
-      await access.stop();
-    }
-  );
-
-  it('keeps stale-consent revocation pending across status updates and retries a busy stop', async () => {
-    const { access, fake, controllerKey, pairReq, userDataDir, onStatusChange } =
-      await grantFullAccess();
-    const request = vi.mocked(fake.client.request);
-    const original = request.getMockImplementation()!;
-    const busy = new DesktopHelperError('busy', 'Another account stop is in progress.');
-    let stopAttempts = 0;
-    request.mockClear().mockImplementation(async (action, params) => {
-      if (action === 'revoke_shell') {
-        throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
-      }
-      if (action === 'stop') {
-        expect(params?.account_key).toBe(testAccountKey);
-        if (++stopAttempts === 1) throw busy;
-      }
-      return original(action, params);
-    });
-
+  const prunePairing = (fake: ReturnType<typeof createFakeBridgeClient>) => {
     const { config } = fake.currentStatus();
     fake.pushStatus({
       config: {
@@ -1664,412 +1496,230 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         controllers: config.controllers.map((c) => ({ ...c, pairing_id: null })),
       },
     });
+  };
+
+  it.each(['prune', 'safe re-pair', 'no status'] as const)(
+    'checks a timed-out revocation: %s',
+    async (scenario) => {
+      const { access, fake, controllerKey, userDataDir, onStatusChange } = await grantFullAccess();
+      const { shell } = fake.currentStatus();
+      fake.pushStatus({
+        shell: {
+          ...shell,
+          controllers: {
+            [controllerKey]: {
+              auto_approve_until_revoked: false,
+              auto_approve_remaining_seconds: 60,
+            },
+          },
+        },
+      });
+      const request = vi.mocked(fake.client.request);
+      const original = request.getMockImplementation()!;
+      const failed = scenario === 'no status' ? 'revoke_control' : 'revoke_shell';
+      request.mockClear().mockImplementation(async (action, params) => {
+        if (action === failed) {
+          expect(loadConsent(userDataDir).accounts).toEqual({});
+          if (scenario === 'safe re-pair') await original(action, params);
+          throw new DesktopHelperError('timeout', 'Revoke timed out.');
+        }
+        if (action === 'status' && scenario === 'no status') return {};
+        return original(action, params);
+      });
+      if (scenario === 'prune') {
+        prunePairing(fake);
+        await vi.waitFor(() =>
+          expect(onStatusChange.mock.lastCall?.[0].helperError).toContain('Revoke timed out.')
+        );
+      } else {
+        access.noteGesture();
+        expect((await access.pair(pairReq, testAccountKey)).ok).toBe(scenario === 'safe re-pair');
+      }
+      if (scenario === 'safe re-pair') {
+        expect(request.mock.calls.filter(([action]) => action === failed)).toHaveLength(1);
+      } else {
+        expect(request).toHaveBeenCalledWith('stop', { account_key: testAccountKey }, undefined);
+        expect(request.mock.calls.map(([action]) => action)).not.toContain('pair');
+      }
+      expect(fake.currentStatus().shell.controllers).toEqual({});
+      await access.stop();
+    }
+  );
+
+  const timedShell = {
+    ctrl: { auto_approve_until_revoked: false, auto_approve_remaining_seconds: 60 },
+  };
+  it.each([
+    [{ bridge: { state: 'stopped' } }, true],
+    [{}, true],
+    [{ account_key: demoAccountKey }, false],
+    [{ bridge: { state: 'unknown' } }, false],
+    [{ authority: {} }, false],
+    [{ shell: { enabled: true } }, false],
+    [{ shell: { enabled: true, controllers: timedShell } }, false],
+  ] as const)('uses only wire evidence to confirm revocation: %j', (overrides, safe) => {
+    const slot = {
+      account_key: testAccountKey,
+      bridge: { state: 'control' },
+      authority: { controllers: {} },
+      shell: { enabled: true, controllers: {} },
+      ...overrides,
+    };
+    const status = normalizeHelperStatus({ device: {}, accounts: { [testAccountKey]: slot } });
+    expect(confirmsNoControllerGrants(status?.accounts[testAccountKey], 'ctrl')).toBe(safe);
+  });
+
+  it('keeps a stop failure sticky until a separate scoped recovery succeeds', async () => {
+    const { access, fake, userDataDir, onStatusChange } = await grantFullAccess();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    let canStop = false;
+    request.mockClear().mockImplementation(async (action, params) => {
+      if (action === 'revoke_shell')
+        throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
+      if (action === 'stop' && !canStop) throw new DesktopHelperError('busy', 'Stop is busy.');
+      return original(action, params);
+    });
+    prunePairing(fake);
     expect(loadConsent(userDataDir).accounts).toEqual({});
-    const warning = expect.objectContaining({ helperError: expect.stringContaining(busy.message) });
-    await vi.waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith(warning));
-    expect(fake.currentStatus().shell.controllers[controllerKey]?.auto_approve_until_revoked).toBe(
-      true
+    const warning = expect.stringMatching(
+      /Shell revoke timed out.*Stop is busy.*old access may still be active/
     );
-
+    await vi.waitFor(() => expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(warning));
+    expect(request.mock.calls.filter(([action]) => action === 'stop')).toHaveLength(2);
     fake.pushStatus({});
-    expect(onStatusChange).toHaveBeenLastCalledWith(warning);
-    access.noteGesture();
-    expect(await access.pair(pairReq, testAccountKey)).toMatchObject({
-      ok: false,
-      code: 'REVOKE_INCOMPLETE',
-    });
-    expect(request.mock.calls.map(([action]) => action)).toEqual([
-      'revoke_control',
-      'revoke_shell',
-      'status',
-      'stop',
-    ]);
-
-    await vi.waitFor(
-      () =>
-        expect(onStatusChange).toHaveBeenLastCalledWith(
-          expect.objectContaining({ helperError: null })
-        ),
-      { timeout: 3_000 }
-    );
-    expect(stopAttempts).toBe(2);
-    expect(fake.currentStatus()).toMatchObject({
-      bridge: { state: 'stopped' },
-      shell: { controllers: {} },
-    });
-    access.noteGesture();
-    expect(await access.pair(pairReq, testAccountKey)).toMatchObject({ ok: true });
+    expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(warning);
+    const pair = () => {
+      access.noteGesture();
+      return access.pair(pairReq, testAccountKey);
+    };
+    expect((await pair()).ok).toBe(false);
+    canStop = true;
+    expect((await pair()).ok).toBe(false);
+    expect(request.mock.calls.map(([action]) => action)).not.toContain('upsert_controller');
+    expect(await pair()).toMatchObject({ ok: true });
     await access.stop();
   });
 
-  it.each([true, false])(
-    'cleans up partial finishSetup for a newly added controller: %s',
-    async (newlyAdded) => {
-      const { access, fake, pairReq, userDataDir } = await grantFullAccess();
-      access.noteGesture();
-      const paired = await access.pair(
-        {
-          ...pairReq,
-          controller: newlyAdded
-            ? { ...pairReq.controller, deviceId: 'NEW-AGENT' }
-            : pairReq.controller,
-        },
-        testAccountKey
-      );
-      if (!paired.ok) throw new Error(paired.code);
-      const { controllerKey } = paired.value;
+  const pairAgent = async (access: ReturnType<typeof createDesktopAccess>, deviceId = 'AGENT1') => {
+    access.noteGesture();
+    const result = await access.pair(
+      { ...pairReq, controller: { ...pairReq.controller, deviceId } },
+      testAccountKey
+    );
+    if (!result.ok) throw new Error(result.message ?? result.code);
+    return result.value.controllerKey;
+  };
+
+  it.each(['new', 'existing', 'no revision'] as const)(
+    'rolls back a partial finish in main: %s',
+    async (scenario) => {
+      const {
+        access,
+        fake,
+        controllerKey: unrelated,
+        userDataDir,
+        onStatusChange,
+      } = await grantFullAccess();
+      const controllerKey = await pairAgent(access, 'SECOND');
+      const finish = () => access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey);
+      if (scenario === 'existing') {
+        expect((await finish()).ok).toBe(true);
+        await pairAgent(access, 'SECOND');
+      }
       const request = vi.mocked(fake.client.request);
       const original = request.getMockImplementation()!;
-      const revokeTimeout = new DesktopHelperError('timeout', 'Control revoke timed out.');
       request.mockImplementation(async (action, params) => {
-        if (params?.controller_key === controllerKey) {
-          if (action === 'grant_shell')
-            throw new DesktopHelperError('shell_denied', 'Could not grant shell.');
-          if (newlyAdded && action === 'revoke_control') throw revokeTimeout;
+        if (action === 'grant_shell' && params?.controller_key === controllerKey) {
+          expect(fake.currentStatus().authority.controllers[controllerKey]?.control_available).toBe(
+            true
+          );
+          throw new DesktopHelperError('shell_denied', 'Shell grant failed.');
         }
+        if (action === 'status' && scenario === 'no revision')
+          throw new Error('Revision unavailable.');
         return original(action, params);
       });
-      expect(
-        await access.finishSetup(
-          {
-            controllerKey,
-            mode: 'full',
-            ...(newlyAdded ? { fileRoots: ['/demo'] } : {}),
-          },
-          testAccountKey
-        )
-      ).toMatchObject({ ok: false, code: 'shell_denied' });
-      expect(fake.currentStatus().authority.controllers[controllerKey]?.control_available).toBe(
-        true
-      );
-      const hasConsent = () =>
-        Boolean(loadConsent(userDataDir).accounts[testAccountKey]?.controllers[controllerKey]);
-      expect(hasConsent()).toBe(false);
-
-      expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({
-        ok: true,
-        value: { helperError: newlyAdded ? expect.stringContaining(revokeTimeout.message) : null },
-      });
-      const { config, authority, shell, bridge } = fake.currentStatus();
-      expect(bridge.state).toBe(newlyAdded ? 'stopped' : 'observe_only');
+      const result = await finish();
+      const { config, authority, shell } = fake.currentStatus();
       expect(authority.controllers[controllerKey]).toBeUndefined();
       expect(shell.controllers[controllerKey]).toBeUndefined();
-      expect(hasConsent()).toBe(false);
-      expect(config.controllers.some((c) => c.controller_key === controllerKey)).toBe(!newlyAdded);
-      await access.stop();
-    }
-  );
-
-  it.each([true, false])(
-    'fences partial setup grants even when rollback cannot read the removal revision (revoke succeeds: %s)',
-    async (revokeSucceeds) => {
-      const { access, fake, pairReq } = await grantFullAccess();
-      access.noteGesture();
-      const paired = await access.pair(
-        { ...pairReq, controller: { ...pairReq.controller, deviceId: 'ROLLBACK' } },
-        testAccountKey
-      );
-      if (!paired.ok) throw new Error(paired.code);
-      const { controllerKey } = paired.value;
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      request.mockImplementation(async (action, params) => {
-        if (action === 'status') throw new DesktopHelperError('timeout', 'Status timed out.');
-        if (params?.controller_key === controllerKey) {
-          if (action === 'grant_shell')
-            throw new DesktopHelperError('shell_denied', 'Could not grant shell.');
-          if (!revokeSucceeds && action === 'revoke_control') {
-            throw new DesktopHelperError('timeout', 'Control revoke timed out.');
-          }
-        }
-        return original(action, params);
-      });
       expect(
-        await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)
-      ).toMatchObject({
-        ok: false,
-        code: 'shell_denied',
-      });
-      expect(fake.currentStatus().authority.controllers[controllerKey]?.control_available).toBe(
-        true
+        loadConsent(userDataDir).accounts[testAccountKey]?.controllers[controllerKey]
+      ).toBeUndefined();
+      expect(config.controllers.map((c) => c.controller_key)).toEqual(
+        scenario === 'new' ? [unrelated] : [unrelated, controllerKey]
       );
-      request.mockClear();
-
-      expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({
-        ok: false,
-        code: 'timeout',
-        message: 'Status timed out.',
-      });
-      const actions = request.mock.calls.map(([action]) => action);
-      expect(actions).toEqual(
-        revokeSucceeds
-          ? ['revoke_control', 'revoke_shell', 'status']
-          : ['revoke_control', 'revoke_shell', 'status', 'stop', 'status']
-      );
-      expect(fake.currentStatus().authority.controllers[controllerKey]).toBeUndefined();
-      expect(
-        fake.currentStatus().config.controllers.some((c) => c.controller_key === controllerKey)
-      ).toBe(true);
-      request.mockImplementation(original);
-      expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({ ok: true });
-      expect(
-        fake.currentStatus().config.controllers.some((c) => c.controller_key === controllerKey)
-      ).toBe(false);
-      await access.stop();
-    }
-  );
-
-  it.each(['start', 'busy start', 'finish_setup'] as const)(
-    'rolls back a timed-out %s through completeHelperPairing',
-    async (phase) => {
-      const busyStop = phase === 'busy start';
-      const { access, fake } = makeConsentHarness();
-      access.noteGesture();
-      const paired = await access.pair(
-        {
-          controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
-          allowedRequesterIds: ['@requester:example.test'],
-          allowedAgentNames: ['general'],
-          code: 'PAIR-CODE',
-        },
-        testAccountKey
-      );
-      if (!paired.ok) throw new Error(paired.code);
-      const { controllerKey } = paired.value;
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      const timeout = new DesktopHelperError('timeout', `Desktop helper timed out on ${phase}.`);
-      const busy = new DesktopHelperError('busy', 'The helper is handling another account stop.');
-      let startPending = false;
-      let stopBusy = busyStop;
-      request.mockImplementation(async (action, params) => {
-        if (phase === 'finish_setup' && action === phase) {
-          await original(action, params);
-          throw timeout;
-        }
-        if (action === 'start') {
-          expect(fake.currentStatus()).toMatchObject({
-            config: { enabled: true },
-            bridge: { state: 'stopped' },
-          });
-          startPending = true;
-          throw timeout;
-        }
-        if (action === 'stop' && startPending) {
-          expect(params?.account_key).toBe(testAccountKey);
-          if (stopBusy) {
-            stopBusy = false;
-            throw busy;
-          }
-          await original(action, params);
-          startPending = false;
-          const { config } = fake.currentStatus();
-          fake.pushStatus({ config: { ...config, revision: config.revision + 1 } });
-          return {};
-        }
-        if (action === 'remove_controller' && startPending) {
-          throw new DesktopHelperError('busy', 'Wait for the desktop bridge to start, or stop it.');
-        }
-        return original(action, params);
-      });
-      fake.setOnStatus(() => {});
-      const abortSetup = vi.fn(access.abortSetup);
-      vi.stubGlobal('window', {
-        mindroomDesktop: { desktopAccess: { abortSetup, finishSetup: access.finishSetup } },
-      });
-
-      await expect(
-        completeHelperPairing(
-          controllerKey,
-          { agentName: 'general', mode: 'full' },
-          testAccountKey,
-          () => Promise.resolve()
-        )
-      ).rejects.toThrow(new Error(timeout.message));
-      expect(abortSetup).toHaveBeenCalledExactlyOnceWith(controllerKey, testAccountKey);
-      const actions = request.mock.calls.map(([action]) => action);
-      expect(
-        actions.slice(actions.indexOf(phase === 'finish_setup' ? phase : 'start') + 1)
-      ).toEqual([
-        ...(phase === 'finish_setup' ? [] : ['stop']),
-        ...(busyStop ? ['stop'] : []),
-        'status',
-        'remove_controller',
-      ]);
-      expect(startPending).toBe(false);
-      expect(fake.currentStatus().config).toMatchObject({ enabled: false, controllers: [] });
-      await access.stop();
-    }
-  );
-
-  it.each(['new', 'quit', 'existing', 'status timeout'] as const)(
-    'reconciles a committed upsert whose reply timed out (%s)',
-    async (scenario) => {
-      const { access, fake } = makeConsentHarness();
-      const pairReq = {
-        controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
-        allowedRequesterIds: ['@requester:example.test'],
-        allowedAgentNames: ['general'],
-        code: 'PAIR-CODE',
-      };
-      if (scenario === 'existing') {
-        access.noteGesture();
-        const paired = await access.pair(pairReq, testAccountKey);
-        if (!paired.ok) throw new Error(paired.code);
-        expect(
-          await access.finishSetup(
-            { controllerKey: paired.value.controllerKey, mode: 'full' },
-            testAccountKey
-          )
-        ).toMatchObject({ ok: true });
-      } else {
-        await fake.client.start();
-      }
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      const committed = deferred();
-      const timeOutReply = deferred();
-      const upsertTimeout = new DesktopHelperError('timeout', 'Upsert reply timed out.');
-      fake.setOnStatus(() => {});
-      request.mockClear().mockImplementation(async (action, params) => {
-        if (scenario === 'status timeout' && action === 'status') {
-          throw new DesktopHelperError('timeout', 'Reconciliation status timed out.');
-        }
-        const reply = await original(action, params);
-        if (action === 'upsert_controller') {
-          committed.resolve();
-          await timeOutReply.promise;
-          throw upsertTimeout;
-        }
-        return reply;
-      });
-      access.noteGesture();
-      const pairing = access.pair(pairReq, testAccountKey);
-      await committed.promise;
-      expect(fake.currentStatus().config.controllers).toHaveLength(1);
-      const quitting = scenario === 'quit' ? access.stop() : undefined;
-      timeOutReply.resolve();
-      const result = await pairing;
-      expect(result).toMatchObject({ ok: false, code: upsertTimeout.code });
-      await quitting;
-      const actions = request.mock.calls.map(([action]) => action);
-      if (scenario === 'status timeout') {
+      if (scenario === 'no revision') {
         expect(result).toMatchObject({
-          message: expect.stringContaining(
-            'Pairing cleanup incomplete: Reconciliation status timed out.'
-          ),
+          ok: false,
+          code: 'SETUP_CLEANUP_INCOMPLETE',
+          message: expect.stringMatching(/Shell grant failed.*Revision unavailable/),
         });
-        expect(actions).toEqual(['upsert_controller', 'status']);
-      } else if (scenario === 'existing') {
-        expect(actions).toEqual(['upsert_controller']);
+        expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(!result.ok && result.message);
       } else {
-        expect(actions).toEqual(['upsert_controller', 'status', 'status', 'remove_controller']);
+        expect(result).toEqual({
+          ok: false,
+          code: 'SETUP_ROLLED_BACK',
+          message: 'Shell grant failed.',
+        });
       }
-      expect(fake.currentStatus().config.controllers).toHaveLength(
-        scenario === 'existing' || scenario === 'status timeout' ? 1 : 0
-      );
       request.mockImplementation(original);
       await access.stop();
-      expect(fake.currentStatus().config.controllers).toHaveLength(scenario === 'existing' ? 1 : 0);
     }
   );
 
-  it.each(['success', 'failure'] as const)(
-    'drains a pending pair (%s) on quit and removes its newly installed controller',
-    async (outcome) => {
-      const { access, fake } = makeConsentHarness();
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      const pairEntered = deferred();
-      const releasePair = deferred();
-      request.mockImplementation(async (action, params) => {
-        if (action === 'pair') {
-          pairEntered.resolve();
-          await releasePair.promise;
-          if (outcome === 'failure') {
-            throw new DesktopHelperError('invalid_code', 'Pairing code expired.');
-          }
-        }
-        return original(action, params);
-      });
-      access.noteGesture();
-      const pairing = access.pair(
-        {
-          controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
-          allowedRequesterIds: ['@requester:example.test'],
-          allowedAgentNames: ['general'],
-          code: 'PAIR-CODE',
-        },
-        testAccountKey
-      );
-      await pairEntered.promise;
-      expect(fake.currentStatus().config.controllers).toHaveLength(1);
-      const quitting = access.stop();
-      await setImmediate();
-      const aliveWhilePairing = fake.client.isRunning();
-      releasePair.resolve();
-      expect(await pairing).toMatchObject({
-        ok: false,
-        code: outcome === 'failure' ? 'invalid_code' : 'APP_STOPPING',
-      });
-      await quitting;
-      expect(aliveWhilePairing).toBe(true);
-      expect(fake.currentStatus().config.controllers).toEqual([]);
-    }
-  );
-
-  it.each(['start', 'grant_shell'] as const)(
-    'rolls back on quit with %s pending before cold start can restore unfinished Full Access',
-    async (pendingAction) => {
-      const { access, fake, makeAccess, userDataDir, storagePath } = makeConsentHarness();
-      access.noteGesture();
-      const paired = await access.pair(
-        {
-          controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
-          allowedRequesterIds: ['@requester:example.test'],
-          allowedAgentNames: ['general'],
-          code: 'PAIR-CODE',
-        },
-        testAccountKey
-      );
-      if (!paired.ok) throw new Error(paired.code);
-      const { controllerKey } = paired.value;
-      const actionEntered = deferred();
-      const releaseAction = deferred();
-      const request = vi.mocked(fake.client.request);
-      const original = request.getMockImplementation()!;
-      request.mockImplementation(async (action, params) => {
-        if (action === pendingAction) {
-          actionEntered.resolve();
-          await releaseAction.promise;
-        }
-        return original(action, params);
-      });
-      const finishing = access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey);
-      await actionEntered.promise;
-      const persistedWhilePending = loadConsent(userDataDir).accounts;
-      const quitting = access.stop();
-      await setImmediate();
-      const aliveDuringRollback = fake.client.isRunning();
-      releaseAction.resolve();
-      expect(await finishing).toMatchObject({ ok: false, code: 'APP_STOPPING' });
-      await quitting;
-      if (pendingAction === 'start') {
-        expect(request.mock.calls.filter(([action]) => action.startsWith('grant_'))).toEqual([]);
+  it('stops a timed-out start that still looks stopped before removing its pairing', async () => {
+    const { access, fake } = makeConsentHarness();
+    const controllerKey = await pairAgent(access);
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockClear().mockImplementation(async (action, params) => {
+      if (action === 'start') {
+        expect(fake.currentStatus().bridge.state).toBe('stopped');
+        throw new DesktopHelperError('timeout', 'Start timed out.');
       }
-      expect(persistedWhilePending).toEqual({});
-      expect(aliveDuringRollback).toBe(true);
-      expect(loadConsent(userDataDir).accounts).toEqual({});
-      expect(fake.currentStatus().config).toMatchObject({ enabled: false, controllers: [] });
+      return original(action, params);
+    });
+    expect(await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).toMatchObject(
+      { ok: false, code: 'SETUP_ROLLED_BACK' }
+    );
+    expect(request.mock.calls.map(([action]) => action).slice(-3)).toEqual([
+      'stop',
+      'status',
+      'remove_controller',
+    ]);
+    expect(request).toHaveBeenCalledWith('stop', { account_key: testAccountKey }, undefined);
+    expect(fake.currentStatus().config.controllers).toEqual([]);
+    await access.stop();
+  });
 
-      writeSavedAccountConfig(storagePath, testAccountKey);
-      request.mockClear();
-      const relaunched = makeAccess();
-      await relaunched.start();
-      expect(request.mock.calls.map(([action]) => action)).toEqual(['status']);
-      await relaunched.stop();
-    }
-  );
+  it('drains a pending grant and rolls back before closing the helper on quit', async () => {
+    const { access, fake, userDataDir } = makeConsentHarness();
+    const controllerKey = await pairAgent(access);
+    const entered = deferred();
+    const release = deferred();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'grant_shell') {
+        entered.resolve();
+        await release.promise;
+      }
+      if (action === 'remove_controller') expect(fake.client.isRunning()).toBe(true);
+      return original(action, params);
+    });
+    const finish = access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey);
+    await entered.promise;
+    expect(loadConsent(userDataDir).accounts).toEqual({});
+    const quit = access.stop();
+    expect(fake.client.stop).not.toHaveBeenCalled();
+    release.resolve();
+    expect(await finish).toMatchObject({ ok: false, code: 'SETUP_ROLLED_BACK' });
+    await quit;
+    expect(fake.currentStatus().config.controllers).toEqual([]);
+    expect(loadConsent(userDataDir).accounts).toEqual({});
+  });
 
   it('clears consent and restores the login item only after replacement login succeeds', async () => {
     const h = await grantFullAccess();
@@ -2705,6 +2355,30 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expect(electronMocks.app.relaunch).toHaveBeenCalledBefore(electronMocks.app.exit);
     expect(electronMocks.app.exit).toHaveBeenCalledWith(0);
   });
+  it('keeps settings usable when relaunch preflight cannot remove an unfinished pairing', async () => {
+    const { access, fake, onStatusChange } = makeConsentHarness();
+    await pairAgent(access);
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'remove_controller') throw new Error('Removal failed.');
+      return original(action, params);
+    });
+    access.noteGesture();
+    expect(await access.relaunch()).toMatchObject({ ok: false, code: 'SETUP_CLEANUP_INCOMPLETE' });
+    expect(fake.client.stop).not.toHaveBeenCalled();
+    expect(electronMocks.app.relaunch).not.toHaveBeenCalled();
+    expect(electronMocks.app.exit).not.toHaveBeenCalled();
+    expect(onStatusChange.mock.lastCall?.[0].helperError).toContain('Removal failed.');
+    access.noteGesture();
+    expect((await access.setBrowserConfig({ enabled: false }, testAccountKey)).ok).toBe(true);
+    request.mockImplementation(original);
+    access.noteGesture();
+    expect((await access.relaunch()).ok).toBe(true);
+    expect(fake.currentStatus().config.controllers).toEqual([]);
+    expect(fake.client.stop).toHaveBeenCalledBefore(electronMocks.app.relaunch);
+  });
+
   it('authorizes single-click login -> pair -> finishSetup across >10s within 3m, scoped strictly to paired controllerKey', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();

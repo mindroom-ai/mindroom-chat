@@ -160,6 +160,7 @@ const wireGrantEvidence = new WeakMap<
     control: unknown;
     shellEnabled: unknown;
     shell: unknown;
+    validConfig: boolean;
   }
 >();
 
@@ -176,25 +177,27 @@ export const confirmsNoControllerGrants = (
   };
   if (state === 'stopped') return true;
   if (state !== 'observe_only' && state !== 'control') return false;
-  if (state === 'control') {
-    if (!isRecord(control)) return false;
-    const grant = control[key];
-    if (Object.hasOwn(control, key) && (!isRecord(grant) || grant.control_available !== false)) {
-      return false;
-    }
+  if (!isRecord(control)) return false;
+  const controlGrant = control[key];
+  if (
+    Object.hasOwn(control, key) &&
+    (!isRecord(controlGrant) || controlGrant.control_available !== false)
+  ) {
+    return false;
   }
-  if (shellEnabled === false) return true;
-  if (shellEnabled !== true || !isRecord(shell)) return false;
+  if (typeof shellEnabled !== 'boolean' || !isRecord(shell)) return false;
   if (!Object.hasOwn(shell, key)) return true;
   const grant = shell[key];
   return (
     isRecord(grant) &&
     grant.auto_approve_until_revoked === false &&
-    typeof grant.auto_approve_remaining_seconds === 'number' &&
-    Number.isFinite(grant.auto_approve_remaining_seconds) &&
-    grant.auto_approve_remaining_seconds <= 0
+    grant.auto_approve_remaining_seconds === 0
   );
 };
+
+export const hasControllerConfig = (slot: DesktopAccessHelperStatus): boolean =>
+  wireGrantEvidence.get(slot)?.validConfig ??
+  (slot.config.state === 'ready' && Number.isSafeInteger(slot.config.revision));
 
 const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
@@ -329,6 +332,14 @@ const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperS
     control: authority.controllers,
     shellEnabled: shell.enabled,
     shell: shell.controllers,
+    validConfig:
+      cfg.state === 'ready' &&
+      Number.isSafeInteger(cfg.revision) &&
+      Array.isArray(cfg.controllers) &&
+      controllers.length === cfg.controllers.length &&
+      controllers.every((entry) =>
+        Boolean(entry.controller_key && entry.user_id && entry.device_id && entry.ed25519)
+      ),
   });
   return normalized;
 };
