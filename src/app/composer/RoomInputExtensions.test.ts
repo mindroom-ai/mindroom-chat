@@ -62,6 +62,7 @@ describe('RoomInputMindroomExtensions', () => {
   it('does not render MindRoom autocomplete for upstream room-input queries', () => {
     expect(
       RoomInputAutocomplete({
+        room: {} as Room,
         editor: {} as Editor,
         query: query(AutocompletePrefix.Command),
         requestClose: () => undefined,

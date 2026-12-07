@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEditor, type Descendant, Editor, Transforms } from 'slate';
 import { Line } from 'folds';
+import type { Room } from 'matrix-js-sdk';
 import { toPlainText } from '../../editor/output';
 import { getPrevWorldRange } from '../../editor/utils';
 import {
@@ -13,6 +14,12 @@ import {
 import { getAgentCommandQuery } from './agentCommandQuery';
 import { AgentCommandAutocomplete, CommandAutocomplete } from './CommandAutocomplete';
 import { defined } from '../../../test/utils/defined';
+
+import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
+
+const room = { roomId: '!room:example.org' } as Room;
+let catalog: readonly AgentCommandItem[];
+vi.mock('./useRoomMindroomCommands', () => ({ useRoomMindroomCommands: () => catalog }));
 
 vi.mock('../../editor/autocomplete/AutocompleteMenu', () => ({
   AutocompleteMenu: ({
@@ -58,6 +65,7 @@ const windowKeyDown: { listener?: (event: unknown) => void } = {};
 let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
+  catalog = LEGACY_MINDROOM_COMMANDS;
   // The menu listens on the window for Tab and Enter while the caret stays in the composer.
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
@@ -241,7 +249,12 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
   const { editor, query, requestClose } = editorWith('!sched');
   act(() => {
     renderer = create(
-      <AgentCommandAutocomplete editor={editor} query={query} requestClose={requestClose} />
+      <AgentCommandAutocomplete
+        room={room}
+        editor={editor}
+        query={query}
+        requestClose={requestClose}
+      />
     );
   });
 
@@ -255,4 +268,32 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
 
   expect(toPlainText(editor.children)).toBe('!schedule ');
   expect(requestClose).toHaveBeenCalled();
+});
+
+it('offers a discovered plugin in the bang menu, including when searching for an alias', () => {
+  catalog = [
+    {
+      name: 'brew',
+      syntax: '/brew <coffee>',
+      description: 'Make coffee',
+      builtin: false,
+      aliases: ['coffee'],
+    },
+  ];
+  const { editor, query, requestClose } = editorWith('!cof');
+  act(() => {
+    renderer = create(
+      <AgentCommandAutocomplete
+        room={room}
+        editor={editor}
+        query={query}
+        requestClose={requestClose}
+      />
+    );
+  });
+  expect(rows().map(texts)).toEqual([['!brew <coffee>', 'Make coffee']]);
+  act(() => {
+    defined(rows()[0], 'a command row').props.onClick();
+  });
+  expect(toPlainText(editor.children)).toBe('!brew ');
 });

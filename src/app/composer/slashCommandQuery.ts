@@ -26,14 +26,16 @@ export const isSlashCommandQuery = (
 };
 
 /**
- * The commands whose name starts with what was typed after the prefix (`/` or `!`), ignoring
- * case, in their order.
+ * An exact command name wins; otherwise match prefixes of names and aliases in order.
+ * Completing a fully typed local command must not select a longer backend command instead.
  */
 export const getCommandSuggestions = <T extends { name: string; aliases?: readonly string[] }>(
   commands: readonly T[],
   typed: string
 ): T[] => {
   const start = typed.toLowerCase();
+  const exact = commands.find(({ name }) => name.toLowerCase() === start);
+  if (exact) return [exact];
   return commands.filter(
     ({ name, aliases }) =>
       name.toLowerCase().startsWith(start) || aliases?.some((alias) => alias.startsWith(start))

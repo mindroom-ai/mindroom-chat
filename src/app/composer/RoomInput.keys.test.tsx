@@ -132,6 +132,10 @@ vi.mock('../matrix/send/msgContent', () => ({
   getVideoMsgContent: vi.fn(),
 }));
 vi.mock('./commands/CommandAutocomplete', () => ({ CommandAutocomplete: () => null }));
+vi.mock('./commands/useRoomMindroomCommands', async () => {
+  const { LEGACY_MINDROOM_COMMANDS } = await import('./commands/agentCommands');
+  return { useRoomMindroomCommands: () => LEGACY_MINDROOM_COMMANDS };
+});
 vi.mock('./commands/useCommands', () => ({
   useCommands: (_room: Room, threadId?: string) => {
     state.commandThread = threadId;

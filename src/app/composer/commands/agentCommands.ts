@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 export type AgentCommandItem = {
   name: string;
   syntax: string;
@@ -138,3 +140,12 @@ export const LEGACY_MINDROOM_COMMANDS: readonly AgentCommandItem[] = [
     description: 'Keep working on this task until the goal is complete.',
   },
 ];
+
+/** Only built-in descriptions have translation keys; backend plugin text is display-only. */
+export const agentCommandDescription = (
+  t: TFunction,
+  { name, description, builtin }: AgentCommandItem
+): string =>
+  builtin
+    ? String(t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description }))
+    : description;

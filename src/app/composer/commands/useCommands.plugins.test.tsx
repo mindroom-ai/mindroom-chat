@@ -1,12 +1,27 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnabledSlashCommand } from '../../plugins/slashCommands';
 import { getCommandSuggestions } from '../slashCommandQuery';
 import { useCommands } from './useCommands';
+import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
 
 const plugins = vi.hoisted(() => ({ commands: [] as EnabledSlashCommand[] }));
+let catalog: readonly AgentCommandItem[];
+let desktop = false;
+
+vi.mock('./useRoomMindroomCommands', () => ({ useRoomMindroomCommands: () => catalog }));
+vi.mock('../../lib/nativeShell', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/nativeShell')>()),
+  isDesktopAccessAvailable: () => desktop,
+}));
+
+beforeEach(() => {
+  catalog = LEGACY_MINDROOM_COMMANDS;
+  plugins.commands = [];
+  desktop = false;
+});
 
 vi.mock('../../plugins/slashCommands', () => ({
   usePluginSlashCommands: () => plugins.commands,
@@ -88,12 +103,66 @@ describe('useCommands with plugin commands', () => {
     expect(result.current['reload-plugins']?.syntax).toBe('/reload-plugins');
   });
 
+  it('uses the discovered catalog for slash suggestions and does not translate backend plugin text', () => {
+    catalog = [
+      { name: 'schedule', syntax: '/schedule <task>', builtin: false, description: 'Plugin text' },
+      { name: 'help', syntax: '/help [topic]', builtin: true, description: 'Fallback help' },
+      {
+        name: 'brew',
+        syntax: '/brew <coffee>',
+        builtin: false,
+        description: 'Make coffee',
+        aliases: ['coffee'],
+      },
+    ];
+    const { result } = renderHook(() => useCommands(room));
+    expect(result.current.goal).toBeUndefined();
+    expect(result.current.schedule?.description).toBe('Plugin text');
+    expect(result.current.help?.description).toBe(
+      'Get help about available capabilities or a specific topic.'
+    );
+    expect(getCommandSuggestions(Object.values(result.current), 'coff')).toMatchObject([
+      { name: 'brew', syntax: '/brew <coffee>', description: 'Make coffee' },
+    ]);
+  });
+
+  it('preserves the bare Mac desktop override only when desktop is present', () => {
+    desktop = true;
+    catalog = [
+      { name: 'desktop', syntax: '/desktop [status]', builtin: true, description: 'Desktop' },
+    ];
+    const { result, rerender } = renderHook(() => useCommands(room));
+    expect(result.current.desktop).toMatchObject({ run: expect.any(Function), runBareOnly: true });
+    catalog = [];
+    rerender();
+    expect(result.current.desktop).toBeUndefined();
+  });
+
   it("runs Chat's plugin command when MindRoom has a command of the same name", async () => {
     const schedule = pluginCommand('schedule');
     plugins.commands = [schedule];
+    catalog = [
+      { name: 'schedule', syntax: '/schedule', builtin: false, description: 'Server schedule' },
+      {
+        name: 'task',
+        syntax: '/task',
+        builtin: false,
+        aliases: ['schedule'],
+        description: 'Server task',
+      },
+      {
+        name: 'schedule-more',
+        syntax: '/schedule-more',
+        builtin: false,
+        description: 'Another server command',
+      },
+    ];
     const { result } = renderHook(() => useCommands(room));
 
     expect(result.current.schedule?.description).toBe('Plugin schedule');
+    expect(
+      getCommandSuggestions(Object.values(result.current), 'schedule').map(({ name }) => name)
+    ).toEqual(['schedule']);
     await result.current.schedule?.run?.('coffee');
     expect(schedule.run).toHaveBeenCalledWith({ room, args: 'coffee', threadId: undefined });
   });

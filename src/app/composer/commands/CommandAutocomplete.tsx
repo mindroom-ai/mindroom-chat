@@ -1,3 +1,4 @@
+import type { Room } from 'matrix-js-sdk';
 import { Fragment, useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Editor, Transforms } from 'slate';
@@ -10,7 +11,8 @@ import {
 import { pickOnTab, useAutocompletePick } from '../../editor/autocomplete/useAutocompletePick';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { getCommandSuggestions } from '../slashCommandQuery';
-import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
+import { agentCommandDescription } from './agentCommands';
+import { useRoomMindroomCommands } from './useRoomMindroomCommands';
 
 /** Who implements a command: this app, or MindRoom, whose agents answer it in the room. */
 export type CommandSource = 'app' | 'mindroom';
@@ -149,23 +151,23 @@ export function CommandAutocomplete({
 type AgentCommandAutocompleteProps = Pick<
   CommandAutocompleteProps,
   'editor' | 'query' | 'requestClose'
->;
+> & {
+  room: Room;
+};
 
 /** The command menu for MindRoom's `!` commands, which the room's agents answer. */
-export function AgentCommandAutocomplete(props: AgentCommandAutocompleteProps) {
+export function AgentCommandAutocomplete({ room, ...props }: AgentCommandAutocompleteProps) {
   const { t } = useTranslation();
+  const catalog = useRoomMindroomCommands(room);
   const commands = useMemo(
     () =>
-      LEGACY_MINDROOM_COMMANDS.map(({ name, syntax, description, aliases }) => ({
-        name,
-        aliases,
-        syntax: `!${syntax.slice(1)}`,
-        // Keys built at runtime are untyped, so t returns unknown.
-        description: String(
-          t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description })
-        ),
+      catalog.map((entry) => ({
+        name: entry.name,
+        aliases: entry.aliases,
+        syntax: `!${entry.syntax.slice(1)}`,
+        description: agentCommandDescription(t, entry),
       })),
-    [t]
+    [catalog, t]
   );
   return (
     <CommandAutocomplete

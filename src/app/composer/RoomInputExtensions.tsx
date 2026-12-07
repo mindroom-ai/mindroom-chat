@@ -23,6 +23,7 @@ export type RoomInputAutocompletePrefix = typeof MINDROOM_COMMAND_PREFIX;
 export type RoomInputAutocompleteQuery = AutocompleteQuery<RoomInputAutocompletePrefix>;
 
 type RoomInputAutocompleteProps = {
+  room: Room;
   editor: Editor;
   query: AutocompleteQuery<string> | undefined;
   requestClose: () => void;
@@ -137,10 +138,22 @@ export const getRoomInputPasteMarkerFileNames = (nodes: Descendant[]): Set<strin
   return fileNames;
 };
 
-export function RoomInputAutocomplete({ editor, query, requestClose }: RoomInputAutocompleteProps) {
+export function RoomInputAutocomplete({
+  room,
+  editor,
+  query,
+  requestClose,
+}: RoomInputAutocompleteProps) {
   if (!isRoomInputAutocompleteQuery(query)) return null;
 
-  return <AgentCommandAutocomplete editor={editor} query={query} requestClose={requestClose} />;
+  return (
+    <AgentCommandAutocomplete
+      room={room}
+      editor={editor}
+      query={query}
+      requestClose={requestClose}
+    />
+  );
 }
 
 export function RoomInputThreadIndicator({ room, relation }: RoomInputThreadIndicatorProps) {

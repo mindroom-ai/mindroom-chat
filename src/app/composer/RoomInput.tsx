@@ -68,7 +68,7 @@ import { ConversationViewContext, useConversationHidden } from '../navigation/co
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
-import { LEGACY_MINDROOM_COMMANDS } from './commands/agentCommands';
+import { useRoomMindroomCommands } from './commands/useRoomMindroomCommands';
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { getModelController } from '../models/modelController';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -390,6 +390,7 @@ export function RoomInput({
   const saveDraft = useRoomInputDraft(editor, textKey);
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
+  const mindroomCommands = useRoomMindroomCommands(room);
   const commands = useCommands(room, threadingEnabled ? threadId : undefined);
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
@@ -681,7 +682,7 @@ export function RoomInput({
     linkSchemes,
     parseCommands,
     commands,
-    mindroomCommands: LEGACY_MINDROOM_COMMANDS,
+    mindroomCommands,
     ask,
     restoreReplyDraft,
     sessions,
@@ -747,11 +748,7 @@ export function RoomInput({
       if (!ask && sendAnyway === undefined) {
         // A `/word` that is no command, such as a typo of one, stays in the composer unsent; one
         // of MindRoom's commands (`/schedule`) has no `run` and goes out as typed.
-        const unknownCommand = readUnknownCommand(
-          editor.children,
-          commands,
-          LEGACY_MINDROOM_COMMANDS
-        );
+        const unknownCommand = readUnknownCommand(editor.children, commands, mindroomCommands);
         if (unknownCommand !== undefined) {
           showCommandProblem(unknownCommandProblem(t, unknownCommand));
           return;
@@ -937,6 +934,7 @@ export function RoomInput({
       editor,
       holdForRoot,
       midTurnSend,
+      mindroomCommands,
       mx,
       prepareAttachmentsForSend,
       runActingCommand,
@@ -981,7 +979,7 @@ export function RoomInput({
   let autocompleteMenuOpen = false;
   if (autocompleteQuery && isRoomInputAutocompleteQuery(autocompleteQuery)) {
     autocompleteMenuOpen =
-      getCommandSuggestions(LEGACY_MINDROOM_COMMANDS, autocompleteQuery.text).length > 0;
+      getCommandSuggestions(mindroomCommands, autocompleteQuery.text).length > 0;
   } else if (slashQuery) {
     autocompleteMenuOpen = getCommandSuggestions(commandList, slashQuery.text).length > 0;
   } else if (autocompleteQuery) {
@@ -1164,6 +1162,7 @@ export function RoomInput({
     autocompleteQuery &&
     (isRoomInputAutocompleteQuery(autocompleteQuery) ? (
       <RoomInputAutocomplete
+        room={room}
         editor={editor}
         query={autocompleteQuery}
         requestClose={closeAutocomplete}

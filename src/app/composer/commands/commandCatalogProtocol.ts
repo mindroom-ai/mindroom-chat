@@ -1,0 +1,71 @@
+import { isRecord } from '../../lib/isRecord';
+import type { AgentCommandItem } from './agentCommands';
+
+export const COMMAND_CATALOG_REQUEST = 'io.mindroom.commands.request';
+export const COMMAND_CATALOG_RESPONSE = 'io.mindroom.commands.response';
+
+export const commandCatalogRequest = (requestId: string, roomId: string) => ({
+  version: 1 as const,
+  request_id: requestId,
+  room_id: roomId,
+});
+
+const validName = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
+const text = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length <= max;
+const onlyKeys = (value: Record<string, unknown>, keys: string[]) =>
+  Object.keys(value).every((key) => keys.includes(key));
+
+/** Display metadata only. No response can install a client action. */
+export const parseCommandCatalog = (entries: unknown, revision: unknown) => {
+  if (!text(revision, 128) || !Array.isArray(entries) || entries.length > 256) return undefined;
+  const commands: AgentCommandItem[] = [];
+  for (const entry of entries as unknown[]) {
+    if (
+      !isRecord(entry) ||
+      !onlyKeys(entry, ['name', 'syntax', 'description', 'builtin', 'aliases'])
+    )
+      return undefined;
+    const { name, syntax, description, builtin, aliases } = entry;
+    if (
+      !validName(name) ||
+      !text(syntax, 160) ||
+      !syntax.startsWith('/') ||
+      !text(description, 300) ||
+      typeof builtin !== 'boolean'
+    )
+      return undefined;
+    const names: string[] = [];
+    if (aliases !== undefined) {
+      if (!Array.isArray(aliases) || aliases.length > 16) return undefined;
+      for (const alias of aliases as unknown[]) {
+        if (!validName(alias)) return undefined;
+        names.push(alias);
+      }
+    }
+    commands.push({
+      name,
+      syntax,
+      description,
+      builtin,
+      ...(aliases !== undefined && { aliases: names }),
+    });
+  }
+  return { revision, commands };
+};
+
+export const parseCommandCatalogResponse = (value: unknown) => {
+  if (
+    !isRecord(value) ||
+    value.version !== 1 ||
+    !onlyKeys(value, ['version', 'request_id', 'room_id', 'revision', 'commands']) ||
+    !text(value.request_id, 128) ||
+    !value.request_id ||
+    !text(value.room_id, 1024) ||
+    !value.room_id
+  )
+    return undefined;
+  const catalog = parseCommandCatalog(value.commands, value.revision);
+  return catalog && { ...commandCatalogRequest(value.request_id, value.room_id), ...catalog };
+};

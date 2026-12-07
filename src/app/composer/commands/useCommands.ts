@@ -14,7 +14,8 @@ import { openDesktopAccessModal } from '../../navigation/desktopAccessModal';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
-import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
+import { agentCommandDescription } from './agentCommands';
+import { useRoomMindroomCommands } from './useRoomMindroomCommands';
 import { usage } from './commandRefusal';
 import type { CommandSource } from './CommandAutocomplete';
 
@@ -53,7 +54,7 @@ type CommandAction = (context: CommandContext, args: string) => Promise<void>;
 
 export type SlashCommand = {
   /**
-   * A built-in command, one of MindRoom's (`LEGACY_MINDROOM_COMMANDS`, sent as typed for the room's
+   * A built-in command, one of MindRoom's (sent as typed for the room's
    * agents), or one a plugin adds (`src/app/plugins/slashCommands.ts`).
    */
   name: string;
@@ -225,6 +226,7 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
   const goTo = useNavigate();
   const { t } = useTranslation();
   const pluginCommands = usePluginSlashCommands(registeredPlugins, usePluginClientConfig());
+  const mindroomCommands = useRoomMindroomCommands(room);
   const { leaveRoom } = useCallActions(client);
   const desktopAccessAvailable = isDesktopAccessAvailable();
 
@@ -258,7 +260,9 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
         };
       }
     });
-    LEGACY_MINDROOM_COMMANDS.forEach(({ name, syntax, description, aliases }) => {
+    const names = new Set([...Object.keys(commands), ...mindroomCommands.map(({ name }) => name)]);
+    mindroomCommands.forEach((command) => {
+      const { name, syntax, aliases } = command;
       if (Object.hasOwn(commands, name)) return;
       const desktopOverride =
         name === 'desktop' && desktopAccessAvailable
@@ -268,11 +272,8 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
         name,
         source: 'mindroom',
         syntax,
-        aliases,
-        // Keys built at runtime are untyped, so t returns unknown.
-        description: String(
-          t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description })
-        ),
+        aliases: aliases?.filter((alias) => !names.has(alias)),
+        description: agentCommandDescription(t, command),
         ...desktopOverride,
       };
     });
@@ -282,6 +283,7 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
     desktopAccessAvailable,
     goTo,
     leaveRoom,
+    mindroomCommands,
     navigateRoom,
     pluginCommands,
     room,
