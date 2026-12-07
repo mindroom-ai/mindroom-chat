@@ -13,6 +13,9 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { directMindroomTransport } from '../computer/mindroomTransport';
+import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
+import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
+import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
@@ -285,6 +288,37 @@ it('falls back from one failed direct list to independently attributed Matrix ro
   expect(result.current.has(b.roomId)).toBe(false);
 });
 
+it('uses an unadvertised Matrix route only after the configured direct origin fails', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!unpublished:example.org');
+  const wrapper = makeWrapper(new QueryClient(), () => mx);
+  const { result } = renderHook(
+    () => [
+      useRoomMindroomServer(mx, room.roomId),
+      useAgentMindroomServer(mx, room.roomId, agent, { trust: 'room' }),
+    ],
+    { wrapper }
+  );
+  await waitFor(() =>
+    expect(result.current.every((state) => !state.pending && !!state.transport)).toBe(true)
+  );
+  const path = `/api/rooms/${encodeURIComponent(room.roomId)}/agents/${encodeURIComponent(agent)}/profile`;
+  const routes = result.current.map(({ transport }) => transport!);
+  expect(routes.every(({ directOrigin }) => directOrigin === primary)).toBe(true);
+  send.mockImplementation(() => Response.json({ route: 'direct' }));
+  for (const route of routes)
+    await expect(route.request(path)).resolves.toEqual({ route: 'direct' });
+  expect(matrixSend).not.toHaveBeenCalled();
+
+  send.mockImplementation(() => {
+    throw new MindroomServerError('Network offline', 0);
+  });
+  matrixSend.mockImplementation(async () => Response.json({ route: 'matrix' }));
+  for (const route of routes)
+    await expect(route.request(path)).resolves.toEqual({ route: 'matrix' });
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+});
+
 it('replaces stale direct rows with Matrix room rows in both trigger views', async () => {
   const mx = createMatrixClient();
   const room = makeRoom(mx, '!roaming:example.org', primary, 'join', true);
@@ -305,7 +339,14 @@ it('replaces stale direct rows with Matrix room rows in both trigger views', asy
   send.mockImplementation(() => {
     throw new MindroomServerError('Network offline', 0);
   });
-  matrixSend.mockImplementation(async () => Response.json({ triggers: row(room, 'matrix') }));
+  const targetKey = matrixPeerKey(room.roomId, agent);
+  matrixSend.mockImplementation(async (_roomId, _path, init) => {
+    if (init.method === 'PATCH' || init.method === 'DELETE')
+      return new Response(null, { status: 204 });
+    const res = Response.json({ triggers: row(room, 'matrix') });
+    responseTargetKeys.set(res, targetKey);
+    return res;
+  });
   await act(async () => {
     await dialog.result.current.refetch();
   });
@@ -318,6 +359,17 @@ it('replaces stale direct rows with Matrix room rows in both trigger views', asy
   ).toMatchObject({
     [room.roomId]: [expect.objectContaining({ triggerId: 'lan' })],
   });
+
+  await act(async () => {
+    await dialog.result.current.toggleTrigger('matrix', false);
+    await dialog.result.current.deleteTrigger('matrix');
+  });
+  const mutationPath = `/api/rooms/${encodeURIComponent(room.roomId)}/triggers/matrix`;
+  expect(matrixSend.mock.calls.filter(([, , init]) => init.method)).toEqual([
+    [room.roomId, mutationPath, expect.objectContaining({ method: 'PATCH', targetKey })],
+    [room.roomId, mutationPath, expect.objectContaining({ method: 'DELETE', targetKey })],
+  ]);
+  expect(send.mock.calls.every(([, path]) => path === '/api/client/triggers')).toBe(true);
 
   send.mockImplementation(() => response({ [room.roomId]: row(room, 'restored') }));
   await act(async () => {

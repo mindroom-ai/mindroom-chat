@@ -318,7 +318,7 @@ it.each([
   );
   await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
     status,
-    outcomeUnknown: code !== 'body_too_large',
+    outcomeUnknown: true,
   });
   expect(t.requests).toHaveLength(1);
 });

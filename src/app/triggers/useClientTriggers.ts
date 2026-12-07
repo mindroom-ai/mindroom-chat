@@ -259,7 +259,7 @@ export const useAllRoomTriggers = (
       const rooms = directResult?.data;
       const directRows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
       const rows =
-        !direct || directResult?.failed ? (fallback.get(roomId) ?? directRows) : directRows;
+        !direct || directResult?.failed ? (fallback.get(roomId)?.rows ?? directRows) : directRows;
       if (rows?.length) triggers.set(roomId, rows);
     }
     return triggers.size ? triggers : EMPTY_TRIGGERS;

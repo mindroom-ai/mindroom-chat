@@ -266,7 +266,9 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown:
-              mutation && ['timeout', 'mxc_upload_failed', 'internal_error'].includes(code),
+              mutation &&
+              // A remote 413 can describe the response, after the handler already ran.
+              ['timeout', 'body_too_large', 'mxc_upload_failed', 'internal_error'].includes(code),
           });
         }
         const body = response.media

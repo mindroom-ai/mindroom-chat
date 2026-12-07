@@ -1,4 +1,4 @@
-import { readMindroomJson } from '../lib/mindroomHttp';
+import { readMindroomJson, responseTargetKeys } from '../lib/mindroomHttp';
 import type { MindroomFetch, MindroomRequestInit } from '../computer/mindroomTransport';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { isRecord } from '../lib/isRecord';
@@ -78,16 +78,19 @@ const send = async <T>(
   }
 };
 
+export type RoomTriggerResult = { rows: RoomTrigger[]; targetKey?: string };
+
 /** Returns `null` on non-OK HTTP or malformed envelope; throws on network/timeout/abort. */
 export const fetchRoomTriggers = (
   transport: MindroomFetch,
   roomId: string,
   signal?: AbortSignal,
   route?: Pick<MindroomRequestInit, 'carrier' | 'background'>
-): Promise<RoomTrigger[] | null> =>
-  send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { ...route, signal }, async (res) =>
-    res.ok ? parseRoomTriggersResponse(await readMindroomJson(res)) : null
-  );
+): Promise<RoomTriggerResult | null> =>
+  send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { ...route, signal }, async (res) => {
+    const rows = res.ok ? parseRoomTriggersResponse(await readMindroomJson(res)) : null;
+    return rows && { rows, targetKey: responseTargetKeys.get(res) };
+  });
 
 export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] | undefined>>;
 
@@ -112,7 +115,7 @@ const mutateTrigger = (
   transport: MindroomFetch,
   roomId: string,
   triggerId: string,
-  init: RequestInit
+  init: MindroomRequestInit
 ): Promise<void> =>
   send(transport, triggersPath(roomId, triggerId), MUTATION_TIMEOUT_MS, init, (res) => {
     if (!res.ok) throw new Error(`Request failed (${res.status}).`);
@@ -122,10 +125,12 @@ export const setRoomTriggerEnabled = (
   transport: MindroomFetch,
   roomId: string,
   triggerId: string,
-  enabled: boolean
+  enabled: boolean,
+  targetKey?: string
 ): Promise<void> =>
   mutateTrigger(transport, roomId, triggerId, {
     method: 'PATCH',
+    targetKey,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled }),
   });
@@ -133,5 +138,6 @@ export const setRoomTriggerEnabled = (
 export const deleteRoomTrigger = (
   transport: MindroomFetch,
   roomId: string,
-  triggerId: string
-): Promise<void> => mutateTrigger(transport, roomId, triggerId, { method: 'DELETE' });
+  triggerId: string,
+  targetKey?: string
+): Promise<void> => mutateTrigger(transport, roomId, triggerId, { method: 'DELETE', targetKey });

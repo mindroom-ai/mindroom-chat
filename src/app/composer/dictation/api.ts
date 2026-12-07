@@ -84,16 +84,17 @@ export class DictationClient {
     this.rateBudget = getDictationRateBudget(sessions);
   }
 
-  private sendJson<T>(
-    path: string,
-    init: MindroomRequestInit,
-    onTarget?: (key?: string) => void
-  ): Promise<T> {
+  private async sendJson<T>(path: string, init: MindroomRequestInit): Promise<T> {
+    return (await this.sendJsonAnswer<T>(path, init)).body;
+  }
+
+  private sendJsonAnswer<T>(path: string, init: MindroomRequestInit, validate?: (body: T) => void) {
     return readMindroomResponse(this.sessions, `${API_PATH}${path}`, init, async (response) => {
       if (!response.ok) throw await refusal(response);
-      onTarget?.(responseTargetKeys.get(response));
       try {
-        return (await readMindroomJson(response)) as T;
+        const body = (await readMindroomJson(response)) as T;
+        validate?.(body);
+        return { body, targetKey: responseTargetKeys.get(response) };
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         throw new DictationApiError('MindRoom answered with something that is not JSON.', 0);
@@ -107,14 +108,16 @@ export class DictationClient {
     onTarget?: (key?: string) => void
   ): Promise<DictationStatus> {
     const query = roomId ? `?room_id=${encodeURIComponent(roomId)}` : '';
-    return this.sendJson<DictationStatus>(
+    return this.sendJsonAnswer<DictationStatus>(
       `/status${query}`,
       { method: 'GET', signal, timeoutMs: 8_000 },
-      onTarget
-    ).then((status) => {
-      if (typeof status?.enabled !== 'boolean') {
-        throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
+      (status) => {
+        if (typeof status?.enabled !== 'boolean') {
+          throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
+        }
       }
+    ).then(({ body: status, targetKey }) => {
+      onTarget?.(targetKey);
       return status;
     });
   }

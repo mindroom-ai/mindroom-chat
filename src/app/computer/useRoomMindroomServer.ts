@@ -32,7 +32,6 @@ import {
 } from './agentServer';
 import {
   directMindroomTransport,
-  isDirectOriginEligible,
   mindroomTransport,
   type MindroomTransport,
 } from './mindroomTransport';
@@ -66,10 +65,6 @@ const roomTransport = (
   const advertised = published.filter(
     (server) => agents.has(server.agentUserId) && server.matrixHttp
   );
-  // Don't speculate about Olm on a working legacy HTTP deployment. With no eligible direct
-  // origin, hello can still find a peer whose state publication was refused by the room.
-  if (isDirectOriginEligible(directOrigin) && !advertised.length)
-    return directMindroomTransport(mx, directOrigin);
   const hintedDeviceIds = new Map<string, string>();
   for (const server of advertised) {
     if (server.matrixHttp?.deviceId)
@@ -77,7 +72,7 @@ const roomTransport = (
   }
   return mindroomTransport(mx, {
     directOrigin,
-    matrix: { scope: 'room', roomId, hintedDeviceIds },
+    matrix: { scope: 'room', roomId, hintedDeviceIds, advertised: advertised.length > 0 },
   });
 };
 

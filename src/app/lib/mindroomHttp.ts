@@ -22,13 +22,14 @@ export type MindroomCarrier = {
   readonly kind: MindroomCarrierKind;
   readonly mxcSidecar?: boolean;
   readonly hasPeer?: boolean;
+  readonly advertised?: boolean;
   update?(target: MatrixHttpTargetSpec): void;
   send(path: string, init?: MindroomRequestInit): Promise<Response>;
   sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
   dispose?(): void;
 };
 export type MindroomFetch = Pick<MindroomCarrier, 'send'> & {
-  /** Consume a buffered response inside the attempt deadline. Use the MindRoom body readers. */
+  /** Parse a buffered response without side effects; a safe read may try both carriers. */
   withResponse?<T>(
     path: string,
     init: MindroomRequestInit,
@@ -67,9 +68,10 @@ export const readMindroomResponse = <T>(
     ? route.withResponse(path, init, consume)
     : route.send(path, init).then(consume);
 
-export type MatrixHttpTargetSpec =
+export type MatrixHttpTargetSpec = { advertised?: boolean } & (
   | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string> }
-  | { scope: 'agent'; roomId: string; agentUserId: string; hintedDeviceId?: string };
+  | { scope: 'agent'; roomId: string; agentUserId: string; hintedDeviceId?: string }
+);
 
 export const matrixPeerKey = (roomId: string, agentUserId?: string) =>
   `matrix-peer:${encodeURIComponent(roomId)}${agentUserId === undefined ? '' : `:${encodeURIComponent(agentUserId)}`}`;

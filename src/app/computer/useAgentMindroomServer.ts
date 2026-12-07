@@ -6,11 +6,7 @@ import { resolveComputerApiUrl } from './api';
 import { trustedServerOrigins, trustedServers } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import {
-  directMindroomTransport,
-  isDirectOriginEligible,
-  mindroomTransport,
-} from './mindroomTransport';
+import { directMindroomTransport, mindroomTransport } from './mindroomTransport';
 import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 
 /**
@@ -69,7 +65,6 @@ export const useAgentMindroomServer = (
   const directOrigin = binding === false ? undefined : apiUrl;
   const matrix =
     trust === 'room' &&
-    (!isDirectOriginEligible(directOrigin) || publishedServer?.matrixHttp !== undefined) &&
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
@@ -84,6 +79,7 @@ export const useAgentMindroomServer = (
             roomId,
             agentUserId,
             hintedDeviceId: publishedServer?.matrixHttp?.deviceId,
+            advertised: publishedServer?.matrixHttp !== undefined,
           },
         })
       : trust === 'room'

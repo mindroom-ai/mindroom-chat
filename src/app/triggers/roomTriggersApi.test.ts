@@ -104,7 +104,7 @@ describe('roomTriggersApi', () => {
 
   it('distinguishes empty 200, 404 null, and network throw, and sends PATCH/DELETE mutations', async () => {
     sendMock.mockResolvedValueOnce(new Response(JSON.stringify({ triggers: [] }), { status: 200 }));
-    expect(await fetchRoomTriggers(transport, ROOM_ID)).toEqual([]);
+    expect(await fetchRoomTriggers(transport, ROOM_ID)).toEqual({ rows: [] });
     expect(sendMock).toHaveBeenCalledWith(
       '/api/rooms/!ops%3Aexample.org/triggers',
       expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) })

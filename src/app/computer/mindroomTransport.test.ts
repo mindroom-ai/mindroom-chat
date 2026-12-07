@@ -8,7 +8,7 @@ import { isDirectOriginEligible, MindroomTransport } from './mindroomTransport';
 
 const ORIGIN = 'https://mindroom.example';
 const PATH = '/api/plugins';
-const fake = (hybrid = true, hasPeer = true) => {
+const fake = (hybrid = true, hasPeer = true, advertised = false) => {
   const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ plugins: [] })
   );
@@ -33,7 +33,7 @@ const fake = (hybrid = true, hasPeer = true) => {
     ORIGIN,
     ORIGIN,
     sessions,
-    hybrid ? { kind: 'matrix', hasPeer, send } : undefined
+    hybrid ? { kind: 'matrix', hasPeer, advertised, send } : undefined
   );
   disposals.add(transport);
   return { signIn, target, request, send, transport };
@@ -93,6 +93,59 @@ it.each([false, true])(
     expect(target).toHaveBeenCalledTimes(2);
   }
 );
+
+it('leaves a slow direct read viable if the advertised backup refuses it', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake(true, false, true);
+  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  target.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(Response.json({ from: 'direct' })), 5_000);
+      })
+  );
+  const pending = transport.request(PATH, { timeoutMs: 8_000 });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(pending).resolves.toEqual({ from: 'direct' });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('uses the same backup read if direct fails while the backup is pending', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake(true, false, true);
+  target.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new TypeError('direct connection lost')), 5_000);
+      })
+  );
+  send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(Response.json({ from: 'matrix' })), 2_000);
+      })
+  );
+  const pending = transport.request(PATH, { timeoutMs: 8_000 });
+  await vi.advanceTimersByTimeAsync(6_000);
+  await expect(pending).resolves.toEqual({ from: 'matrix' });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('tries cold Matrix discovery for the next independent mutation without replaying the first', async () => {
+  const { signIn, target, transport, send } = fake(true, false);
+  await transport.send(PATH); // Hold a valid direct bearer, without needing to discover Matrix.
+  target.mockRejectedValueOnce(new TypeError('lost the direct reply'));
+  await expect(transport.send(PATH, { method: 'POST', body: 'first' })).rejects.toMatchObject({
+    outcomeUnknown: true,
+  });
+  expect(send).not.toHaveBeenCalled();
+
+  const second = { method: 'PATCH', body: 'second' };
+  expect(await (await transport.send(PATH, second)).text()).toBe('matrix');
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, second);
+  expect(target).toHaveBeenCalledTimes(2);
+  expect(signIn).toHaveBeenCalledTimes(1);
+});
 
 it('tries direct if Matrix discovery fails before dispatch during direct backoff', async () => {
   const { target, send, transport } = fake();

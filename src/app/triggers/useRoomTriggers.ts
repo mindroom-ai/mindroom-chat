@@ -9,6 +9,7 @@ import {
   fetchRoomTriggers,
   setRoomTriggerEnabled,
   type RoomTrigger,
+  type RoomTriggerResult,
 } from './roomTriggersApi';
 import {
   clientTriggerServer,
@@ -62,7 +63,7 @@ export function useRoomTriggers(room: Room) {
     // A hybrid room's interactive request may go to a different (direct) server.
     placeholderData:
       transport && !direct
-        ? queryClient.getQueryData<RoomTrigger[] | null>(
+        ? queryClient.getQueryData<RoomTriggerResult | null>(
             sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
           )
         : undefined,
@@ -86,6 +87,14 @@ export function useRoomTriggers(room: Room) {
   }, [enabled, queryRefetch]);
   const refetch = useCallback(() => refetchRef.current?.() ?? Promise.resolve(), []);
 
+  const roomResult = useFallback ? roomQuery.data : undefined;
+  const clientRooms = clientQuery.data;
+  const clientRows =
+    clientRooms && clientRooms !== 'unsupported' ? clientRooms[room.roomId] : undefined;
+  const rows = roomResult?.rows ?? clientRows ?? (!useFallback && clientRooms ? EMPTY : undefined);
+  // The row and its owner come from the same cached result, even during a failed refetch.
+  const targetKey = roomResult ? roomResult.targetKey : direct?.directOrigin;
+
   const mutate = async (fn: (route: MindroomTransport) => Promise<void>) => {
     if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
     await fn(transport);
@@ -96,18 +105,11 @@ export function useRoomTriggers(room: Room) {
   };
 
   const toggleTrigger = (triggerId: string, nextEnabled: boolean) =>
-    mutate((route) => setRoomTriggerEnabled(route, room.roomId, triggerId, nextEnabled));
+    mutate((route) => setRoomTriggerEnabled(route, room.roomId, triggerId, nextEnabled, targetKey));
 
   const deleteTrigger = (triggerId: string) =>
-    mutate((route) => deleteRoomTrigger(route, room.roomId, triggerId));
+    mutate((route) => deleteRoomTrigger(route, room.roomId, triggerId, targetKey));
 
-  const clientRooms = clientQuery.data;
-  const rows = useFallback
-    ? (roomQuery.data ??
-      (clientRooms && clientRooms !== 'unsupported' ? clientRooms[room.roomId] : undefined))
-    : clientRooms && clientRooms !== 'unsupported'
-      ? (clientRooms[room.roomId] ?? EMPTY)
-      : undefined;
   const loaded = enabled && rows != null;
   const triggersFetching = enabled && query.isFetching;
   const loading = joined && (pending || triggersFetching);
