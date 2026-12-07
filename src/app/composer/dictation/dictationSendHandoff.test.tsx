@@ -475,6 +475,7 @@ const makeStartInput = (
     ownUserId: '@alice:example.org',
     parseCommands: true,
     commandsSnapshot: {},
+    mindroomCommands: [],
     attachments: makeAttachmentAccess().access,
     sessions: { startSendSession: vi.fn(async () => undefined), restoreText: vi.fn() },
     restoreReplyDraft: vi.fn(),
@@ -615,6 +616,7 @@ describe('dictationSendHandoff', () => {
       ownUserId: '@alice:example.org',
       parseCommands: true,
       commands: {},
+      mindroomCommands: [],
       attachments: access,
       sessions: { startSendSession, restoreText: vi.fn() },
       takeRootModelDraft: () => undefined,
@@ -1005,9 +1007,10 @@ describe('dictationSendHandoff', () => {
       sUnknown.resolveFinish({ status: 'completed', text: 'arg' });
       await Promise.resolve();
     });
-    expect(onCommandProblem).toHaveBeenCalledWith(
-      'featureUi.room.commandAutocomplete.unknown:/bogus'
-    );
+    expect(onCommandProblem).toHaveBeenCalledWith({
+      message: 'featureUi.room.commandAutocomplete.unknown:/bogus',
+      allowSendAnyway: true,
+    });
     expect(startSendSession).not.toHaveBeenCalled();
 
     // Home ask wraps mention, keeps staged attachments (including empty-speech attachment sends), dismisses lost notices, and tracks lifecycle.
@@ -1066,6 +1069,7 @@ describe('dictationSendHandoff', () => {
       roomId: encRoom.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: vi.fn(() => undefined),
       createVoiceUploadItems: vi.fn(async () => []),
       uploadItem: uploadAskItem,
@@ -1177,6 +1181,7 @@ describe('dictationSendHandoff', () => {
       roomId: room.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: vi.fn(() => undefined),
       createVoiceUploadItems: vi.fn(async () => []),
       uploadItem: pasteUploadItem,
@@ -1400,6 +1405,7 @@ describe('dictationSendHandoff', () => {
       ownUserId: '@alice:example.org',
       parseCommands: true,
       commands: {},
+      mindroomCommands: [],
       attachments: access,
       sessions: { startSendSession, restoreText: vi.fn() },
       takeRootModelDraft: () => undefined,
@@ -1446,6 +1452,7 @@ describe('dictationSendHandoff', () => {
       ownUserId: '@alice:example.org',
       parseCommands: true,
       commands: {},
+      mindroomCommands: [],
       attachments: access,
       sessions: { startSendSession, restoreText: vi.fn() },
       takeRootModelDraft: () => undefined,
@@ -1840,6 +1847,7 @@ describe('dictationSendHandoff', () => {
       roomId: room.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: () => undefined,
       createVoiceUploadItems: defaultCreateVoiceUploadItems(),
       uploadItem,
@@ -1906,6 +1914,7 @@ describe('dictationSendHandoff', () => {
       roomId: room.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: () => rootModel,
       createVoiceUploadItems,
       uploadItem,

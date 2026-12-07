@@ -10,7 +10,7 @@ import {
 import { pickOnTab, useAutocompletePick } from '../../editor/autocomplete/useAutocompletePick';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { getCommandSuggestions } from '../slashCommandQuery';
-import { MINDROOM_COMMANDS } from './agentCommands';
+import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
 
 /** Who implements a command: this app, or MindRoom, whose agents answer it in the room. */
 export type CommandSource = 'app' | 'mindroom';
@@ -32,6 +32,7 @@ export type CommandMenuItem = {
   description: string;
   /** How to call it, with its arguments; without one the row shows the prefix and the name. */
   syntax?: string;
+  aliases?: readonly string[];
 };
 
 type CommandAutocompleteProps = {
@@ -155,9 +156,10 @@ export function AgentCommandAutocomplete(props: AgentCommandAutocompleteProps) {
   const { t } = useTranslation();
   const commands = useMemo(
     () =>
-      MINDROOM_COMMANDS.map(({ name, syntax, description }) => ({
+      LEGACY_MINDROOM_COMMANDS.map(({ name, syntax, description, aliases }) => ({
         name,
-        syntax,
+        aliases,
+        syntax: `!${syntax.slice(1)}`,
         // Keys built at runtime are untyped, so t returns unknown.
         description: String(
           t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description })

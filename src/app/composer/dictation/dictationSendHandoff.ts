@@ -33,6 +33,7 @@ import {
   type IReplyDraft,
 } from '../roomInputDrafts';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
+import type { AgentCommandItem } from '../commands/agentCommands';
 import {
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   LIFECYCLE_COMPLETE_UNFINISHED_ERROR,
@@ -167,6 +168,7 @@ export type StartDetachedDictationSendInput = {
   linkSchemes?: readonly string[];
   parseCommands: boolean;
   commandsSnapshot: Record<string, SlashCommand>;
+  mindroomCommands: readonly AgentCommandItem[];
   ask?: DetachedDictationAsk;
   attachments: RoomInputAttachmentAccess;
   sessions: {
@@ -428,7 +430,11 @@ export const startDetachedDictationSend = (
     children: Descendant[]
   ): { kind: 'unknown'; command: string } | { kind: 'acting' } | undefined => {
     if (ask) return undefined;
-    const unknownCommand = readUnknownCommand(children, input.commandsSnapshot);
+    const unknownCommand = readUnknownCommand(
+      children,
+      input.commandsSnapshot,
+      input.mindroomCommands
+    );
     if (unknownCommand !== undefined) return { kind: 'unknown', command: unknownCommand };
     if (readActingCommand(children, input.commandsSnapshot)) return { kind: 'acting' };
     return undefined;

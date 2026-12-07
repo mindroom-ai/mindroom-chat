@@ -188,6 +188,22 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await expect(composer(page)).toContainText('/zz');
   for (let i = 0; i < '/zz'.length; i++) await page.keyboard.press('Backspace');
   await expect(composer(page)).not.toContainText('/zz');
+  await expect(page.getByRole('button', { name: 'Send to room anyway' })).toHaveCount(0);
+
+  const typo = `/kik @${guest}:${SERVER_NAME} typed as a message`;
+  await page.keyboard.type(typo);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: '/kik is not a command' })).toBeVisible();
+  expect((await latestMessages(token, roomId))[0]?.content.body).not.toBe(typo);
+  await page.screenshot({ path: testInfo.outputPath('slash-send-anyway.png') });
+  const sendAnyway = page.getByRole('button', { name: 'Send to room anyway' });
+  await sendAnyway.focus();
+  await sendAnyway.press('Enter');
+  await expect
+    .poll(async () => (await latestMessages(token, roomId))[0]?.content.body, { timeout: 30_000 })
+    .toBe(typo);
+  await expect(sendAnyway).toHaveCount(0);
+  await composer(page).click();
 
   // A command that acts sends no message: the invite lands and the composer empties.
   const before = (await latestMessages(token, roomId)).length;

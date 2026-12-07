@@ -58,6 +58,7 @@ vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
+    Button: passthrough,
     Icon: () => null,
     IconButton: passthrough,
     Icons: {},

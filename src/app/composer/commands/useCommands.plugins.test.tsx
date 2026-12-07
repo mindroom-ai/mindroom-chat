@@ -88,13 +88,13 @@ describe('useCommands with plugin commands', () => {
     expect(result.current['reload-plugins']?.syntax).toBe('/reload-plugins');
   });
 
-  it("keeps MindRoom's command when a plugin's command has its name", () => {
+  it("runs Chat's plugin command when MindRoom has a command of the same name", async () => {
     const schedule = pluginCommand('schedule');
     plugins.commands = [schedule];
     const { result } = renderHook(() => useCommands(room));
 
-    expect(result.current.schedule?.description).not.toBe('Plugin schedule');
-    expect(result.current.schedule?.run).toBeUndefined();
-    expect(result.current.schedule?.inThread).toBeUndefined();
+    expect(result.current.schedule?.description).toBe('Plugin schedule');
+    await result.current.schedule?.run?.('coffee');
+    expect(schedule.run).toHaveBeenCalledWith({ room, args: 'coffee', threadId: undefined });
   });
 });

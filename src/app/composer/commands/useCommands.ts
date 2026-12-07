@@ -14,8 +14,7 @@ import { openDesktopAccessModal } from '../../navigation/desktopAccessModal';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
-import { MINDROOM_COMMAND_PREFIX } from './agentCommandQuery';
-import { MINDROOM_COMMANDS } from './agentCommands';
+import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
 import { usage } from './commandRefusal';
 import type { CommandSource } from './CommandAutocomplete';
 
@@ -54,7 +53,7 @@ type CommandAction = (context: CommandContext, args: string) => Promise<void>;
 
 export type SlashCommand = {
   /**
-   * A built-in command, one of MindRoom's (`MINDROOM_COMMANDS`, sent as typed for the room's
+   * A built-in command, one of MindRoom's (`LEGACY_MINDROOM_COMMANDS`, sent as typed for the room's
    * agents), or one a plugin adds (`src/app/plugins/slashCommands.ts`).
    */
   name: string;
@@ -63,6 +62,7 @@ export type SlashCommand = {
   source: CommandSource;
   /** How to call it, with its arguments, for the menu; MindRoom's commands have one. */
   syntax?: string;
+  aliases?: readonly string[];
   /** For commands that act instead of sending a message; message commands have none. */
   run?: (args: string) => Promise<void>;
   /** When true, `run` intercepts only a bare invocation with no arguments. */
@@ -214,10 +214,9 @@ export const buildDesktopCommandOverride = (
 
 /**
  * The slash commands for `room`, by name: each with its description in the person's language,
- * and for commands that act, `run` with the text typed after the name. MindRoom's commands follow
- * the built-in ones, without `run`: the message goes out as typed, for the room's agents. The
- * plugins' commands come last; a name keeps its first command, so a later one of the same name
- * is none. A plugin's command runs in `threadId`, the thread the composer writes to, if any.
+ * and for commands that act, `run` with the text typed after the name. Chat built-ins win over
+ * Chat plugins, which win over MindRoom commands sent as typed to the room's agents. A Chat
+ * plugin's command runs in `threadId`, the thread the composer writes to, if any.
  */
 export const useCommands = (room: Room, threadId?: string): Record<string, SlashCommand> => {
   const client = useMatrixClient();
@@ -248,23 +247,6 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
       }
     );
     const commands: Record<string, SlashCommand> = Object.fromEntries(entries);
-    MINDROOM_COMMANDS.forEach(({ name, syntax, description }) => {
-      if (Object.hasOwn(commands, name)) return;
-      const desktopOverride =
-        name === 'desktop' && desktopAccessAvailable
-          ? buildDesktopCommandOverride(room.roomId, store)
-          : undefined;
-      commands[name] = {
-        name,
-        source: 'mindroom',
-        syntax: `/${syntax.slice(MINDROOM_COMMAND_PREFIX.length)}`,
-        // Keys built at runtime are untyped, so t returns unknown.
-        description: String(
-          t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description })
-        ),
-        ...desktopOverride,
-      };
-    });
     pluginCommands.forEach(({ name, description, run }) => {
       if (!Object.hasOwn(commands, name)) {
         commands[name] = {
@@ -276,6 +258,35 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
         };
       }
     });
+    LEGACY_MINDROOM_COMMANDS.forEach(({ name, syntax, description, aliases }) => {
+      if (Object.hasOwn(commands, name)) return;
+      const desktopOverride =
+        name === 'desktop' && desktopAccessAvailable
+          ? buildDesktopCommandOverride(room.roomId, store)
+          : undefined;
+      commands[name] = {
+        name,
+        source: 'mindroom',
+        syntax,
+        aliases,
+        // Keys built at runtime are untyped, so t returns unknown.
+        description: String(
+          t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description })
+        ),
+        ...desktopOverride,
+      };
+    });
     return commands;
-  }, [client, desktopAccessAvailable, goTo, leaveRoom, navigateRoom, pluginCommands, room, store, t, threadId]);
+  }, [
+    client,
+    desktopAccessAvailable,
+    goTo,
+    leaveRoom,
+    navigateRoom,
+    pluginCommands,
+    room,
+    store,
+    t,
+    threadId,
+  ]);
 };

@@ -8,7 +8,8 @@ import { moveMessageDraft } from './roomInputDrafts';
 
 /** A send the composer holds while its thread's root waits for the server. */
 export type HeldSend =
-  { kind: 'message'; mode?: MidTurnMode } | { kind: 'sticker'; mxc: string; label: string };
+  | { kind: 'message'; mode?: MidTurnMode; sendAnyway?: string }
+  | { kind: 'sticker'; mxc: string; label: string };
 
 type Held = { root: MatrixEvent; localId: string; sends: HeldSend[] };
 
@@ -74,7 +75,12 @@ export const useUnconfirmedRootSends = ({
       setHeld((current) => {
         const sends = current?.localId === threadId ? current.sends : [];
         if (send.kind === 'message' && sends.some((waiting) => waiting.kind === 'message')) {
-          return current;
+          if (send.sendAnyway === undefined) return current;
+          return {
+            root,
+            localId: threadId,
+            sends: sends.map((item) => (item.kind === 'message' ? send : item)),
+          };
         }
         return { root, localId: threadId, sends: [...sends, send] };
       });

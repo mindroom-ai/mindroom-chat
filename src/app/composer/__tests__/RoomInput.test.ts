@@ -262,6 +262,7 @@ vi.mock('folds', () => {
 
   return {
     Box: Wrapper,
+    Button,
     Dialog: Wrapper,
     Icon: () => React.createElement('span'),
     IconButton: Button,

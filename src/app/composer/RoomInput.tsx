@@ -16,7 +16,7 @@ import { useAtomValue, useStore } from 'jotai';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
-import { Box, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
@@ -68,7 +68,7 @@ import { ConversationViewContext, useConversationHidden } from '../navigation/co
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
-import { MINDROOM_COMMANDS } from './commands/agentCommands';
+import { LEGACY_MINDROOM_COMMANDS } from './commands/agentCommands';
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { getModelController } from '../models/modelController';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -82,6 +82,8 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { composeTextMessage, holdsNoText, withMention } from './composeTextMessage';
 import {
   type ActingCommand,
+  type CommandProblem,
+  unknownCommandProblem,
   describeCommandFailure,
   getCommandSuggestions,
   isSlashCommandQuery,
@@ -129,6 +131,8 @@ import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import { listSessions } from '../matrix/session/sessions';
 import { captureAccountGuard } from './capture/liveCapture';
+
+type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
 
 export type RoomInputProps = {
   editor: Editor;
@@ -195,7 +199,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
 });
 // Why the last slash command did not run, in the critical color above the composer.
 const commandProblemStyle = (): React.CSSProperties => ({
-  color: color.Critical.Main,
+  flexWrap: 'wrap',
   paddingInline: config.space.S200,
   paddingBlockEnd: config.space.S200,
 });
@@ -389,7 +393,13 @@ export function RoomInput({
   const commands = useCommands(room, threadingEnabled ? threadId : undefined);
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
-  const [commandProblem, setCommandProblem] = useState<string>();
+  const [commandProblem, setCommandProblem] = useState<
+    CommandProblem & { document: Descendant[] }
+  >();
+  const showCommandProblem = useCallback(
+    (problem: CommandProblem) => setCommandProblem({ ...problem, document: editor.children }),
+    [editor]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -586,7 +596,7 @@ export function RoomInput({
     draftKey: textKey,
     rootRef,
     containerRef: fileDropContainerRef,
-    onCommandProblem: setCommandProblem,
+    onCommandProblem: showCommandProblem,
     prepareVoiceUploadItems: prepareDictationVoiceItems,
     appendAttachments: attachments.access.append,
     restoreAttachments: restoreDictationAttachments,
@@ -646,12 +656,13 @@ export function RoomInput({
       } catch (error) {
         // A composer that went away meanwhile keeps the text in its own draft.
         composer.restoreText(roomId, typed, draftThreadId);
-        if (mountedRef.current) setCommandProblem(describeCommandFailure(t, acting, error));
+        if (mountedRef.current)
+          showCommandProblem({ message: describeCommandFailure(t, acting, error) });
       } finally {
         if (mountedRef.current) setSubmitPending(false);
       }
     },
-    [composer, draftThreadId, roomId, sendTypingStatus, t]
+    [composer, draftThreadId, roomId, sendTypingStatus, showCommandProblem, t]
   );
 
   const dictationHandoffRef = useLatestRef({
@@ -670,23 +681,24 @@ export function RoomInput({
     linkSchemes,
     parseCommands,
     commands,
+    mindroomCommands: LEGACY_MINDROOM_COMMANDS,
     ask,
     restoreReplyDraft,
     sessions,
   });
 
   const submit = useCallback(
-    async (
-      explicitMode: MidTurnMode | undefined,
-      waited: boolean,
-      options?: { voiceOnly?: boolean }
-    ) => {
+    async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
       const voiceOnly = options?.voiceOnly === true;
       if (deferredSendPendingRef.current) return;
       if (voiceActive && voice.blocksSubmit()) return;
       if (attachments.isPreparingNow()) return;
       const mode = explicitMode ?? midTurnSend;
+      const sendAnyway = options?.sendAnyway;
+      // A held confirmation applies only to the draft the person approved, never to new text.
+      if (sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway) return;
       const liveDictation = voiceOnly ? 'idle' : dictation.getLiveStatus();
+      if (sendAnyway !== undefined && liveDictation !== 'idle') return;
       if (liveDictation === 'blocked') return;
       if (!waited && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
@@ -731,14 +743,17 @@ export function RoomInput({
         });
         return;
       }
-      if (!ask) {
+      if (sendAnyway !== undefined) setCommandProblem(undefined);
+      if (!ask && sendAnyway === undefined) {
         // A `/word` that is no command, such as a typo of one, stays in the composer unsent; one
         // of MindRoom's commands (`/schedule`) has no `run` and goes out as typed.
-        const unknownCommand = readUnknownCommand(editor.children, commands);
+        const unknownCommand = readUnknownCommand(
+          editor.children,
+          commands,
+          LEGACY_MINDROOM_COMMANDS
+        );
         if (unknownCommand !== undefined) {
-          setCommandProblem(
-            t('featureUi.room.commandAutocomplete.unknown', { command: `/${unknownCommand}` })
-          );
+          showCommandProblem(unknownCommandProblem(t, unknownCommand));
           return;
         }
         const acting = readActingCommand(editor.children, commands);
@@ -775,7 +790,8 @@ export function RoomInput({
       }
       if (voiceOnly) return;
       if (settled !== true && !(await settled)) return;
-      if (holdForRoot({ kind: 'message', mode: explicitMode })) return;
+      if (sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway) return;
+      if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = takeText();
       // With nothing to send in a deferred composer, there is no send to track.
       if (deferredDraft && !textContent && !attachments.hasSendableFiles) return;
@@ -927,6 +943,7 @@ export function RoomInput({
       sendTypingStatus,
       sessions,
       settlePastes,
+      showCommandProblem,
       store,
       t,
       takeRootModelDraft,
@@ -946,7 +963,7 @@ export function RoomInput({
   // message takes the one the Chats settings name. `waited`: held for its thread's root till now.
   const askBlocked = !!ask && !ask.canSend();
   const handleSend = useCallback(
-    (explicitMode?: MidTurnMode, waited = false, options?: { voiceOnly?: boolean }) => {
+    (explicitMode?: MidTurnMode, waited = false, options?: SubmitOptions) => {
       if (ask && !ask.canSend()) return Promise.resolve();
       const sending = submit(explicitMode, waited, options);
       sending.catch((error: unknown) => {
@@ -964,7 +981,7 @@ export function RoomInput({
   let autocompleteMenuOpen = false;
   if (autocompleteQuery && isRoomInputAutocompleteQuery(autocompleteQuery)) {
     autocompleteMenuOpen =
-      getCommandSuggestions(MINDROOM_COMMANDS, autocompleteQuery.text).length > 0;
+      getCommandSuggestions(LEGACY_MINDROOM_COMMANDS, autocompleteQuery.text).length > 0;
   } else if (slashQuery) {
     autocompleteMenuOpen = getCommandSuggestions(commandList, slashQuery.text).length > 0;
   } else if (autocompleteQuery) {
@@ -977,7 +994,6 @@ export function RoomInput({
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isComposing(event.nativeEvent)) return;
-      setCommandProblem(undefined);
       const keyEvent = event.nativeEvent ?? event;
       if (toggleKeyboardShortcut(editor, event)) return;
       // With a menu open, Enter picks its suggestion; it never sends then.
@@ -1017,6 +1033,9 @@ export function RoomInput({
     const draftAtom = roomIdToMsgDraftAtomFamily(textKey);
     const draftBefore = store.get(draftAtom);
     saveDraft();
+    setCommandProblem((previous) =>
+      previous?.document === editor.children ? previous : undefined
+    );
     attachments.onEditorChange();
     const empty = isEmptyEditor(editor);
     setNoText(holdsNoText(editor, parseCommands));
@@ -1059,7 +1078,7 @@ export function RoomInput({
   rootConfirmedRef.current = (sends) =>
     sends.forEach((send) => {
       if (send.kind === 'sticker') sendSticker(send.mxc, send.label);
-      else void handleSend(send.mode, true);
+      else void handleSend(send.mode, true, { sendAnyway: send.sendAnyway });
     });
   const openBoard = (tab: EmojiBoardTab, anchor: RectCords) => {
     setBoardTab(tab);
@@ -1208,9 +1227,32 @@ export function RoomInput({
         </Box>
       )}
       {commandProblem && (
-        <Text as="p" role="alert" size="T300" style={commandProblemStyle()}>
-          {commandProblem}
-        </Text>
+        <Box alignItems="Center" gap="200" style={commandProblemStyle()}>
+          <Text
+            as="p"
+            role="alert"
+            size="T300"
+            style={{ color: color.Critical.Main, overflowWrap: 'anywhere' }}
+          >
+            {commandProblem.message}
+          </Text>
+          {commandProblem.allowSendAnyway && (
+            <Button
+              type="button"
+              variant="Secondary"
+              fill="Soft"
+              size="300"
+              radii="300"
+              disabled={dictation.active}
+              onClick={() => {
+                if (commandProblem.document !== editor.children) return;
+                void handleSend(undefined, false, { sendAnyway: JSON.stringify(editor.children) });
+              }}
+            >
+              <Text size="B300">{t('featureUi.room.commandAutocomplete.sendAnyway')}</Text>
+            </Button>
+          )}
+        </Box>
       )}
       {lostFileNames.length > 0 && (
         <LostNotice

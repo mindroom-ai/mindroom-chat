@@ -5,7 +5,7 @@ import {
   type AutocompleteQuery,
 } from '../editor/autocomplete/autocompleteQuery';
 import { BlockType } from '../editor/types';
-import { MINDROOM_COMMANDS } from './commands/agentCommands';
+import type { AgentCommandItem } from './commands/agentCommands';
 import type { CommandRefusal } from './commands/commandRefusal';
 import type { SlashCommand } from './commands/useCommands';
 import { readableReason } from '../lib/errorReason';
@@ -29,12 +29,15 @@ export const isSlashCommandQuery = (
  * The commands whose name starts with what was typed after the prefix (`/` or `!`), ignoring
  * case, in their order.
  */
-export const getCommandSuggestions = <T extends { name: string }>(
+export const getCommandSuggestions = <T extends { name: string; aliases?: readonly string[] }>(
   commands: readonly T[],
   typed: string
 ): T[] => {
   const start = typed.toLowerCase();
-  return commands.filter((command) => command.name.toLowerCase().startsWith(start));
+  return commands.filter(
+    ({ name, aliases }) =>
+      name.toLowerCase().startsWith(start) || aliases?.some((alias) => alias.startsWith(start))
+  );
 };
 
 /** The composer's text for a command's arguments: a mention pill reads as its Matrix ID. */
@@ -47,6 +50,13 @@ const argumentText = (nodes: Descendant[]): string =>
       return node.type === BlockType.Paragraph ? `${inner}\n` : inner;
     })
     .join('');
+
+export type CommandProblem = { message: string; allowSendAnyway?: boolean };
+
+export const unknownCommandProblem = (t: TFunction, name: string): CommandProblem => ({
+  message: t('featureUi.room.commandAutocomplete.unknown', { command: `/${name}` }),
+  allowSendAnyway: true,
+});
 
 export type ActingCommand = {
   command: SlashCommand;
@@ -80,7 +90,8 @@ export const readActingCommand = (
  */
 export const readUnknownCommand = (
   document: Descendant[],
-  commands: Record<string, SlashCommand>
+  commands: Record<string, SlashCommand>,
+  mindroomCommands: readonly AgentCommandItem[]
 ): string | undefined => {
   const [first] = document;
   if (!first || !('type' in first) || first.type !== BlockType.Paragraph) return undefined;
@@ -88,7 +99,14 @@ export const readUnknownCommand = (
   if (!run || !Text.isText(run)) return undefined;
   const name = /^\/([a-z][a-z0-9_-]*)(?:\s|$)/i.exec(run.text)?.[1];
   if (name === undefined || Object.hasOwn(commands, name)) return undefined;
-  return MINDROOM_NAMES.has(mindroomSpelling(name)) ? undefined : name;
+  const spelling = mindroomSpelling(name);
+  return mindroomCommands.some(
+    (command) =>
+      mindroomSpelling(command.name) === spelling ||
+      command.aliases?.some((alias) => mindroomSpelling(alias) === spelling)
+  )
+    ? undefined
+    : name;
 };
 
 /**
@@ -99,14 +117,6 @@ export const readUnknownCommand = (
  * message, as every `/word` did before the composer refused any.
  */
 const mindroomSpelling = (name: string): string => name.toLowerCase().replace(/[-_]/g, '');
-
-/** MindRoom's names, and the other spellings of `list_schedules` it reads. */
-const MINDROOM_NAMES = new Set([
-  ...MINDROOM_COMMANDS.map(({ name }) => mindroomSpelling(name)),
-  'listschedule',
-  'inspectschedules',
-  'inspectschedule',
-]);
 
 /** What the composer says when a command did not run: its usage, or the server's reason. */
 export const describeCommandFailure = (
