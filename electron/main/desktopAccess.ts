@@ -682,12 +682,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       return undefined;
 
     // Initial status from a replacement is not proof that it will stay up. Passive reads
-    // leave the helper stopped after its one automatic restart; an explicit retry re-arms it.
+    // leave the helper stopped after its one automatic restart; only a successful reconnect re-arms it.
     if (mode === 'auto') autoRecoveryUsed = true;
-    else if (mode === 'reconnect') autoRecoveryUsed = false;
     statusProbe = requireBridge('probe')
       .then(
-        () => undefined,
+        () => {
+          if (mode === 'reconnect') autoRecoveryUsed = false;
+        },
         (error: unknown) => {
           helperError = error instanceof Error ? error.message : String(error);
         }

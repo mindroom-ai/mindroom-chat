@@ -698,13 +698,25 @@ describe('desktopAccess', () => {
     });
     expect(fake.client.start).toHaveBeenCalledTimes(2);
 
+    vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
+    const failedReconnect = {
+      ok: true,
+      value: { helperRunning: false, helperError: 'Helper unavailable.' },
+    };
+    expect(await access.getStatus('reconnect')).toMatchObject(failedReconnect);
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+    for (let poll = 0; poll < 3; poll += 1) {
+      expect(await access.getStatus()).toMatchObject(failedReconnect);
+    }
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+
     expect(await access.getStatus('reconnect')).toMatchObject({
       ok: true,
       value: { helperRunning: true, helperError: null },
     });
-    expect(fake.client.start).toHaveBeenCalledTimes(3);
-    await crash();
     expect(fake.client.start).toHaveBeenCalledTimes(4);
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(5);
     await access.getStatus();
     await access.stop();
   });
