@@ -129,3 +129,25 @@ changes measurement history, not layout or notifications. Bare `resizeItem` call
 estimates do not create that marker. Fold classification can also read the live logical offset
 while a hold is active, even after the iOS tail sampler has seen that DOM position. Writable
 adjustments and prepend anchoring still use `_unseenLiveOffset` with its nonzero-hold guard.
+
+## PR 7: Keep end anchors and clamp retries in the current scroll layout
+
+An uncached thread can open with just its root and latest reply, shorter than the viewport. When
+history makes it scrollable, skipping the root can anchor the latest reply past the DOM maximum.
+First measurements then bank an unreachable clamp. A later page can accidentally replay that old
+correction after anchoring the new layout, or after the reader has already wheeled away.
+
+- `_readTrailing` uses the live viewport axis. Hidden geometry is not a sample; an underfilled
+  scroller can cap an already measured footer but cannot invent one from empty viewport space.
+- `setOptions` keeps the actual leading anchor when the previous committed list visibly fit at the
+  top without a hold or pending command. `anchorSkipLeading` still applies to scrollable lists.
+  This lets the opening pin land at the true end, or leaves the root in place after reader takeover.
+- `_clampedBy` caps retries at the current layout's reachable maximum, including the footer. If no
+  retry is needed, the writable anchor path also bounds its cached offset at the committed end.
+- Clamp targets and landings stay in layout coordinates: held corrections translate both equally
+  and the hold flush tests the live layout offset, preserving only genuine unpaid shortfall. An
+  accepted writable anchor retires old debt; its commit can carry new mount-ref debt, but never
+  replay a clamp while waiting on an anchor, holding writes, or following a travelling smooth scroll.
+- A live scroll away from a clamped landing invalidates the retry even before the next observer
+  event. Resizes and prepends use that live base, while a cancelled retry leaves direction and
+  notification to the real scroll event.

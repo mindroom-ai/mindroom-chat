@@ -40,6 +40,8 @@ export type ProbeReport = {
   maxRowJumpPx: number;
   maxBottomGapJumpPx: number;
   maxReversalPx: number;
+  maxBackwardScrollToPx: number;
+  maxScrollToOvershootPx: number;
   maxUnexplainedPx: number;
   maxSpreadPx: number;
   maxAnchorDriftPx: number;
@@ -110,6 +112,8 @@ export const installThreadJumpProbe = () => {
     maxRowJumpPx: 0,
     maxBottomGapJumpPx: 0,
     maxReversalPx: 0,
+    maxBackwardScrollToPx: 0,
+    maxScrollToOvershootPx: 0,
     maxUnexplainedPx: 0,
     maxSpreadPx: 0,
     maxAnchorDriftPx: 0,
@@ -228,6 +232,8 @@ export const installThreadJumpProbe = () => {
         maxRowJumpPx: Math.round(this.maxRowJumpPx),
         maxBottomGapJumpPx: Math.round(this.maxBottomGapJumpPx),
         maxReversalPx: Math.round(this.maxReversalPx),
+        maxBackwardScrollToPx: Math.round(this.maxBackwardScrollToPx),
+        maxScrollToOvershootPx: Math.round(this.maxScrollToOvershootPx),
         maxUnexplainedPx: Math.round(this.maxUnexplainedPx),
         maxSpreadPx: Math.round(this.maxSpreadPx),
         maxAnchorDriftPx: Math.round(this.maxAnchorDriftPx),
@@ -247,6 +253,16 @@ export const installThreadJumpProbe = () => {
     const from = probe.scroller.scrollTop;
     if (probe.mode === 'scrollUp' && from <= 1) probe.burstClamped = true;
     const delta = value - from;
+    if (api === 'scrollTo') {
+      // Inspect writes individually: an anchor correction and its reversal can share a frame.
+      if (probe.mode === 'scrollUp') {
+        probe.maxBackwardScrollToPx = Math.max(probe.maxBackwardScrollToPx, -delta);
+      }
+      if (probe.mode === 'open') {
+        const max = probe.scroller.scrollHeight - probe.scroller.clientHeight;
+        probe.maxScrollToOvershootPx = Math.max(probe.maxScrollToOvershootPx, value - max);
+      }
+    }
     probe.writeDelta += delta;
     const msSinceWheel = Math.round(performance.now() - probe.lastWheelAt);
     const caller = (new Error().stack || '')
