@@ -50,7 +50,7 @@ it('extracts a backward multi-paragraph selection with bounded context and prese
     context_before: 'A'.repeat(400),
     context_after: ` ${'Z'.repeat(399)}`,
   });
-  applyAiText(editor, plan(editor).range, 'new\nlines', false);
+  applyAiText(editor, plan(editor).range, 'new\nlines');
   expect(toPlainText(editor.children)).toBe(`Ada${prefix}new\nlines ${'Z'.repeat(450)}`);
   expect(Editor.node(editor, [0, 1])[0]).toBe(mention);
 });
@@ -123,7 +123,7 @@ it('preserves rich line types and unselected marked text beside a replacement', 
   });
   const before = structuredClone(editor.children);
   const target = plan(editor);
-  applyAiText(editor, target.range, 'clean', false, target.richLine);
+  applyAiText(editor, target.range, 'clean', target.richLine);
   expect(editor.children).toEqual([
     {
       type: BlockType.Heading,
@@ -135,7 +135,7 @@ it('preserves rich line types and unselected marked text beside a replacement', 
   expect(editor.children).toEqual(before);
 });
 
-it('keeps a replacement and its retry unmarked when the selection ends at offset zero of an adjacent spoiler', () => {
+it('keeps a replacement unmarked when the selection ends at offset zero of an adjacent spoiler', () => {
   const spoiler = { text: 'secret', spoiler: true };
   const editor = draft(paragraph({ text: 'rough' }, spoiler));
   Transforms.select(editor, {
@@ -145,10 +145,8 @@ it('keeps a replacement and its retry unmarked when the selection ends at offset
   const target = plan(editor);
   expect(target.text.target_text).toBe('rough');
   expect(target.text.context_after).toBe('secret');
-  const inserted = applyAiText(editor, target.range, 'clean', false);
+  applyAiText(editor, target.range, 'clean');
   expect(editor.children).toEqual([paragraph({ text: 'clean' }, spoiler)]);
-  applyAiText(editor, inserted.range, 'crisp', true);
-  expect(editor.children).toEqual([paragraph({ text: 'crisp' }, spoiler)]);
   editor.undo();
   expect(editor.children).toEqual([paragraph({ text: 'rough' }, spoiler)]);
 });
@@ -156,7 +154,7 @@ it('keeps a replacement and its retry unmarked when the selection ends at offset
 it('separates post-edit typing from AI Undo and Redo', async () => {
   const editor = draft(paragraph({ text: 'rough' }));
   const target = plan(editor);
-  applyAiText(editor, target.range, 'clean', false);
+  applyAiText(editor, target.range, 'clean');
   await Promise.resolve();
   editor.insertText('!');
   editor.undo();
@@ -169,19 +167,17 @@ it('separates post-edit typing from AI Undo and Redo', async () => {
   expect(toPlainText(editor.children)).toBe('clean!');
 });
 
-it('undoes and redoes a multiline replacement and retry as one step with the original selection', () => {
+it('undoes and redoes a multiline replacement as one step with the original selection', () => {
   const editor = draft(paragraph({ text: 'Hi ' }, mention, { text: ', rough text today.' }));
   const selection = { anchor: { path: [0, 2], offset: 12 }, focus: { path: [0, 2], offset: 2 } };
   Transforms.select(editor, selection);
   const original = structuredClone(editor.children);
-  const first = applyAiText(editor, plan(editor).range, 'clear\ntext', false);
+  applyAiText(editor, plan(editor).range, 'clear\ntext');
   expect(toPlainText(editor.children)).toBe('Hi Ada, clear\ntext today.');
-  applyAiText(editor, first.range, 'different', true);
-  expect(toPlainText(editor.children)).toBe('Hi Ada, different today.');
   expect(editor.history.undos).toHaveLength(1);
   editor.undo();
   expect(editor.children).toEqual(original);
   expect(editor.selection).toEqual(selection);
   editor.redo();
-  expect(toPlainText(editor.children)).toBe('Hi Ada, different today.');
+  expect(toPlainText(editor.children)).toBe('Hi Ada, clear\ntext today.');
 });

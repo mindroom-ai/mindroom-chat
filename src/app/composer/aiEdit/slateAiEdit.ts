@@ -84,48 +84,21 @@ export const prepareAiTarget = (editor: Editor, selection: Range | null) => {
   return { range, text, richLine: !!singleLine && !plainParagraphs } as const;
 };
 
-/** Only call with a validated plain-text range, or the plain replacement range on Retry. */
-export const applyAiText = (
-  editor: Editor,
-  range: Range,
-  text: string,
-  retry: boolean,
-  richLine = false
-) => {
+/** Replace the validated range in one sealed history batch. */
+export const applyAiText = (editor: Editor, range: Range, text: string, richLine = false) => {
   const selectionBefore = editor.selection;
-  const previous = editor.history.undos.at(-1);
-  const [first = '', ...rest] = richLine ? [text] : text.split('\n');
-  let inserted: Range | undefined;
-  const apply = () => {
+  const lines = richLine ? [text] : text.split('\n');
+  HistoryEditor.withNewBatch(editor, () => {
     Transforms.select(editor, range);
-    if (Range.isExpanded(range)) Transforms.delete(editor);
-    // The delete may collapse at offset 0 of a neighboring marked leaf. Insert a new
-    // unmarked leaf (even there) instead of inheriting that leaf's formatting.
-    const insertLine = (line: string) => {
-      if (!line) return editor.selection!.anchor;
-      Transforms.insertNodes(editor, { text: line }, { select: true });
-      const end = editor.selection!.focus;
-      return { path: end.path, offset: end.offset - line.length };
-    };
-    // Normalize each Slate transform inside the same history batch. In particular, the live
-    // selection follows normalization off the disposable empty leaf created by a trailing break.
-    const start = Editor.pointRef(editor, insertLine(first), { affinity: 'backward' });
-    try {
-      for (const line of rest) {
-        editor.insertBreak();
-        insertLine(line);
-      }
-      inserted = { anchor: start.current!, focus: editor.selection!.focus };
-    } finally {
-      start.unref();
-    }
-  };
-  if (retry) HistoryEditor.withMerging(editor, apply);
-  else HistoryEditor.withNewBatch(editor, apply);
+    Transforms.delete(editor);
+    lines.forEach((line, index) => {
+      if (index > 0) editor.insertBreak();
+      // Insert a fresh unmarked leaf even if deletion collapsed into a neighboring marked leaf.
+      if (line) Transforms.insertNodes(editor, { text: line }, { select: true });
+    });
+  });
   const batch = editor.history.undos.at(-1)!;
-  if (batch !== previous) {
-    batch.selectionBefore = selectionBefore;
-    sealUndoBatch(editor);
-  }
-  return { range: inserted!, batch };
+  batch.selectionBefore = selectionBefore;
+  sealUndoBatch(editor);
+  return batch;
 };

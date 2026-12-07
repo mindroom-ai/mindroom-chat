@@ -237,6 +237,35 @@ it.each([false, true])(
   }
 );
 
+it('retries a leading newline beside bold text from the original selection, with one Undo and Redo', async () => {
+  const heading = { text: 'Title: ', bold: true };
+  const original = [
+    { type: BlockType.Paragraph, children: [heading, { text: 'rough sentence.' }] },
+  ];
+  const { editor, content } = await mount({ initialDraft: original });
+  await act(async () =>
+    Transforms.select(editor, {
+      anchor: { path: [0, 1], offset: 0 },
+      focus: { path: [0, 1], offset: 5 },
+    })
+  );
+  send.mockResolvedValueOnce(answer('\nclean')).mockResolvedValueOnce(answer('polished'));
+  await click('Fix');
+  expect(content()).toBe('Title: \nclean sentence.');
+  await click('Retry');
+  expect(body(1)).toEqual(body(0));
+  const polished = [
+    { type: BlockType.Paragraph, children: [heading, { text: 'polished sentence.' }] },
+  ];
+  expect(editor.children).toEqual(polished);
+  expect(editor.history.undos).toHaveLength(1);
+  await click('Undo');
+  expect(editor.children).toEqual(original);
+  expect(editor.history.undos).toHaveLength(0);
+  await act(async () => editor.redo());
+  expect(editor.children).toEqual(polished);
+});
+
 it('floats above a selection in a 60px editor, falls below near the viewport top, and hides when scrolled out', async () => {
   const { select, editable } = await mount({ phone: false });
   const container = vi

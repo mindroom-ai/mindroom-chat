@@ -32,7 +32,8 @@ type Job = {
   action: Action;
   range: Range;
   richLine: boolean;
-  applied?: ReturnType<typeof applyAiText>;
+  selection: boolean;
+  batch?: ReturnType<typeof applyAiText>;
 };
 type Session = {
   selection: RangeRef | null;
@@ -161,7 +162,7 @@ export const useComposerAiEdit = ({
   };
   const run = async (session: Session, job: Job) => {
     if (!server?.status || !current(session)) return;
-    if (job.applied && editor.history.undos.at(-1) !== job.applied.batch) {
+    if (job.batch && editor.history.undos.at(-1) !== job.batch) {
       clear();
       return;
     }
@@ -173,18 +174,20 @@ export const useComposerAiEdit = ({
       const result = await rewrite(server.key.sessions, job.request, signal);
       if (signal.aborted || !current(session)) return;
       const text = result.text.replace(/\r\n?/g, '\n');
-      job.applied = applyAiText(
-        editor,
-        job.applied?.range ?? job.range,
-        text,
-        !!job.applied,
-        job.richLine
-      );
+      if (job.batch) {
+        if (editor.history.undos.at(-1) !== job.batch) {
+          clear();
+          return;
+        }
+        editor.undo();
+      }
+      // Slate flushes onChange later: undo the old result and save the new tree synchronously.
+      job.batch = applyAiText(editor, job.range, text, job.richLine);
       session.expected = editor.children;
       show({
         kind: 'review',
         action: job.action,
-        selection: !!session.selection,
+        selection: job.selection,
         before: job.request.target_text,
         after: text,
       });
@@ -213,9 +216,14 @@ export const useComposerAiEdit = ({
       validation('instructionLimit');
       return;
     }
+    const selection = !!session.selection;
+    // The job owns the original plain Range; it must not follow the rewrite's mutations.
+    session.selection?.unref();
+    session.selection = null;
     void run(session, {
       ...plan,
       action,
+      selection,
       request: {
         ...plan.text,
         room_id: server.key.roomId,
@@ -294,7 +302,7 @@ export const useComposerAiEdit = ({
     },
     undo: () => {
       const session = active.current;
-      const batch = session?.job?.applied?.batch;
+      const batch = session?.job?.batch;
       if (session && batch && current(session) && editor.history.undos.at(-1) === batch)
         editor.undo();
       close();

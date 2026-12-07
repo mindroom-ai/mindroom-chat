@@ -143,7 +143,7 @@ describe('large pastes in a draft restored after a reload', () => {
     expect(target.text.context_before).toBe('DevAgent  ');
     expect(target.text.context_after).toContain('  ');
     act(() => {
-      applyAiText(editor, target.range, 'Please review this', false);
+      applyAiText(editor, target.range, 'Please review this');
       feature.onEditorChange(); // The real composer removes any paste upload whose chip is gone.
     });
     expect(editor.children[0]).toMatchObject({
