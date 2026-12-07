@@ -59,6 +59,7 @@ import {
   applyFinishSetup,
   applySetBrowserConfig,
   applyUpdateLimits,
+  assertConsentBindingUnchanged,
   hasLocalCapability,
   isBridgeRunning,
   reapplyConsentedGrants,
@@ -204,6 +205,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let shellGestureAt = -Infinity;
   let setupAuth: SetupAuth | undefined;
   let setupGeneration = 0;
+  let setupWork: Promise<DesktopResult<DesktopAccessSnapshot>> | undefined;
   let helperError: string | null = null;
   let latestStatus: DesktopAccessDeviceStatus | null = null;
   let stopped = false;
@@ -212,6 +214,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
   let revocationEpoch = 0;
   let stopControlEpoch = 0;
+  let stopsInProgress = 0;
+  const captureStopEpoch = () => (stopsInProgress === 0 ? stopControlEpoch : undefined);
   const startupGrantFences = new Set<() => Promise<void>>();
   // An undefined key fences the entire device; retain completed epochs for in-flight requests.
   const revocations = new Map<string | undefined, { epoch: number; active: boolean }>();
@@ -337,7 +341,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const syncUi = (forceExtensionSync = false): DesktopAccessSnapshot => {
     const snapshot = buildSnapshot(forceExtensionSync);
-    if (stopped) return snapshot;
+    if (stopped || stopPromise) return snapshot;
     tray.sync(snapshot);
     syncControlHud(snapshot);
     shellWindow.syncPending(selectPendingShellApproval(snapshot));
@@ -505,8 +509,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const runBridge = async <T>(
     authorize: () => boolean,
-    fn: (client: DesktopBridgeClient) => Promise<T>
+    fn: (client: DesktopBridgeClient) => Promise<T>,
+    duringShutdown = false
   ): Promise<DesktopResult<T>> => {
+    if (stopPromise && !duringShutdown) return { ok: false, code: 'APP_STOPPING' };
     if (!authorize()) return { ok: false, code: 'NO_USER_GESTURE' };
     try {
       return { ok: true, value: await fn(await requireBridge()) };
@@ -587,7 +593,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     client: DesktopBridgeClient,
     scoped: DesktopAccountClient,
     key: string,
-    stopEpoch: number
+    stopEpoch: number | undefined
   ): DesktopFullGrantClient => ({
     async request(action, parameters) {
       if (stopEpoch !== stopControlEpoch) {
@@ -620,14 +626,19 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const runAccountBridge = <T>(
     authorize: () => boolean,
     key: string,
-    fn: (scoped: DesktopAccountClient, client: DesktopBridgeClient) => Promise<T>
+    fn: (scoped: DesktopAccountClient, client: DesktopBridgeClient) => Promise<T>,
+    duringShutdown = false
   ): Promise<DesktopResult<T>> => {
     const epoch = revocationEpoch;
-    return runBridge(authorize, async (client) => {
-      guardAccount(epoch, key);
-      requireAccountStatus(key);
-      return fn(accountClient(client, epoch, key), client);
-    });
+    return runBridge(
+      authorize,
+      async (client) => {
+        guardAccount(epoch, key);
+        requireAccountStatus(key);
+        return fn(accountClient(client, epoch, key), client);
+      },
+      duringShutdown
+    );
   };
 
   const restoreLoginItemIfUnused = (wasManaged: boolean): void => {
@@ -746,8 +757,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     if (warning) helperError = warning.message;
   };
 
-  const policyContext = (scoped: DesktopAccountClient, key: string): PolicyContext => ({
+  const policyContext = (
+    scoped: DesktopAccountClient,
+    client: DesktopBridgeClient,
+    key: string,
+    stopEpoch: number | undefined
+  ): PolicyContext => ({
     client: scoped,
+    restoreGrantClient: startupGrantClient(client, scoped, key, stopEpoch),
     getStatus: async () => requireAccountStatus(key),
     getLatest: () => latestSlot(key),
     hasFullConsent: (status, controllerKey) =>
@@ -761,33 +778,38 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
     stopControlEpoch += 1;
-    if (!stopped && bridge?.isRunning()) {
-      const client = bridge;
-      const results = await Promise.allSettled([
-        ...getHelperSlots().flatMap(([key, slot]) => {
-          const hasGuiControl =
-            slot.bridge.state === 'control' || slot.bridge.active_action !== null;
-          return [
-            ...(hasGuiControl ? [requestForAccount(client, key, 'revoke_control')] : []),
-            // A bridge observing the desktop can still independently auto-approve shell requests.
-            ...(slot.shell.enabled && isBridgeRunning(slot)
-              ? [requestForAccount(client, key, 'revoke_shell')]
-              : []),
-          ];
-        }),
-        ...Array.from(startupGrantFences, (fence) => fence()),
-      ]);
-      const failure = results.find((result) => result.status === 'rejected');
-      if (failure) {
-        const error: unknown = failure.reason;
-        if (!stopped && bridge.isRunning()) {
-          helperError = `Could not stop control: ${error instanceof Error ? error.message : String(error)}`;
-          syncUi();
+    stopsInProgress += 1;
+    try {
+      if (!stopped && bridge?.isRunning()) {
+        const client = bridge;
+        const results = await Promise.allSettled([
+          ...getHelperSlots().flatMap(([key, slot]) => {
+            const hasGuiControl =
+              slot.bridge.state === 'control' || slot.bridge.active_action !== null;
+            return [
+              ...(hasGuiControl ? [requestForAccount(client, key, 'revoke_control')] : []),
+              // A bridge observing the desktop can still independently auto-approve shell requests.
+              ...(slot.shell.enabled && isBridgeRunning(slot)
+                ? [requestForAccount(client, key, 'revoke_shell')]
+                : []),
+            ];
+          }),
+          ...Array.from(startupGrantFences, (fence) => fence()),
+        ]);
+        const failure = results.find((result) => result.status === 'rejected');
+        if (failure) {
+          const error: unknown = failure.reason;
+          if (!stopped && bridge.isRunning()) {
+            helperError = `Could not stop control: ${error instanceof Error ? error.message : String(error)}`;
+            syncUi();
+          }
+          throw error;
         }
-        throw error;
       }
+      return syncUi();
+    } finally {
+      stopsInProgress -= 1;
     }
-    return syncUi();
   };
 
   const revocationSlots = (key?: string) =>
@@ -892,6 +914,58 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
   };
 
+  const rollbackSetup = async (auth: Extract<SetupAuth, { controllerKey: string }>) => {
+    const { controllerKey, accountKey } = auth;
+    // Keep only this controller's cleanup authorized until it succeeds.
+    auth.stage = 'abort';
+    auth.expiresAt = now() + SETUP_AUTH_TTL_MS;
+    let consentError: unknown;
+    try {
+      clearConsent(controllerKey, accountKey);
+    } catch (error) {
+      consentError = error;
+    }
+    const result = await runAccountBridge(
+      () => true,
+      accountKey,
+      async (scoped, client) => {
+        const guardSetupAttempt = (): void => {
+          if (activeSetupAuth() !== auth) {
+            throw new DesktopHelperError(
+              'SETUP_SUPERSEDED',
+              'Computer Access setup changed during rollback.'
+            );
+          }
+        };
+        guardSetupAttempt();
+        if (auth.startUnconfirmed) {
+          // The helper reports a pending start as stopped. Stop must drain it before removal.
+          await drainSetupStart(() => {
+            guardSetupAttempt();
+            return scoped.request('stop');
+          });
+        }
+        // A setup write may have committed despite a timed-out reply.
+        if (auth.startUnconfirmed || auth.newlyAdded) await fetchStatus(client);
+        guardSetupAttempt();
+        delete auth.startUnconfirmed;
+        await cleanupController(scoped, client, accountKey, controllerKey, auth.newlyAdded);
+        if (consentError !== undefined) throw consentError;
+        return syncUi();
+      },
+      true
+    );
+    if (result.ok && setupAuth === auth) setupAuth = undefined;
+    return result;
+  };
+
+  const trackSetupWork = (work: Promise<DesktopResult<DesktopAccessSnapshot>>) => {
+    setupWork = work.finally(() => {
+      setupWork = undefined;
+    });
+    return setupWork;
+  };
+
   return {
     isAvailable: () => options.resolution.availability === 'available',
     noteGesture: () => {
@@ -915,7 +989,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           return;
         }
         const epoch = revocationEpoch;
-        const stopEpoch = stopControlEpoch;
+        const stopEpoch = captureStopEpoch();
         const client = await requireBridge('startup');
         const slots = getHelperSlots();
         let failure: PromiseRejectedResult | undefined;
@@ -959,17 +1033,28 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     stop(): Promise<void> {
       stopPromise ??= (async () => {
-        stopped = true;
-        cleanup.reset();
-        latestStatus = null;
-        setupAuth = undefined;
         devicePermissions.cancelAutoAdvance();
         try {
-          tray.destroy();
-          controlHud?.dispose();
-          shellWindow.destroy();
+          // Finish any submitted RPC, then roll back an uncommitted setup while the helper is alive.
+          await setupWork;
+          const auth = setupAuth;
+          if (auth?.stage === 'finish' || auth?.stage === 'abort') {
+            const result = await rollbackSetup(auth);
+            if (!result.ok)
+              throw new DesktopHelperError(result.code, result.message ?? result.code);
+          }
         } finally {
-          await bridge?.stop();
+          stopped = true;
+          cleanup.reset();
+          latestStatus = null;
+          setupAuth = undefined;
+          try {
+            tray.destroy();
+            controlHud?.dispose();
+            shellWindow.destroy();
+          } finally {
+            await bridge?.stop();
+          }
         }
       })();
       return stopPromise;
@@ -992,6 +1077,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     // The renderer calls this on the consent click, before it waits for the agent's setup offer,
     // which may take longer than a click counts for.
     beginSetup(accountKey): Promise<DesktopResult<void>> {
+      if (stopPromise || setupWork)
+        return Promise.resolve({ ok: false, code: 'SETUP_IN_PROGRESS' });
       if (!consumeGesture()) return Promise.resolve({ ok: false, code: 'NO_USER_GESTURE' });
       try {
         guardAccount(revocationEpoch, accountKey);
@@ -1008,7 +1095,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       let generation = setupGeneration;
       return runBridge(
         () => {
-          if (!authorizeLogin(key)) return false;
+          if (setupWork || !authorizeLogin(key)) return false;
           generation = ++setupGeneration;
           return true;
         },
@@ -1063,7 +1150,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       let generation = setupGeneration;
       return runAccountBridge(
         () => {
-          if (!authorizePair(accountKey)) return false;
+          if (setupWork || !authorizePair(accountKey)) return false;
           generation = ++setupGeneration;
           setupAuth = undefined;
           return true;
@@ -1171,47 +1258,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       ) {
         return { ok: false, code: 'NO_USER_GESTURE' };
       }
-      // Keep only this controller's cleanup authorized until it succeeds.
-      auth.stage = 'abort';
-      auth.expiresAt = now() + SETUP_AUTH_TTL_MS;
-      let consentError: unknown;
-      try {
-        clearConsent(controllerKey, accountKey);
-      } catch (error) {
-        consentError = error;
-      }
-      const result = await runAccountBridge(
-        () => true,
-        accountKey,
-        async (scoped, client) => {
-          if (auth.startUnconfirmed) {
-            const guardSetupAttempt = (): void => {
-              if (activeSetupAuth() !== auth) {
-                throw new DesktopHelperError(
-                  'SETUP_SUPERSEDED',
-                  'Computer Access setup changed during rollback.'
-                );
-              }
-            };
-            // The helper reports a pending start as stopped. Stop must drain it before removal.
-            await drainSetupStart(() => {
-              guardSetupAttempt();
-              return scoped.request('stop');
-            });
-            await fetchStatus(client);
-            guardSetupAttempt();
-            delete auth.startUnconfirmed;
-          }
-          await cleanupController(scoped, client, accountKey, controllerKey, auth.newlyAdded);
-          if (consentError !== undefined) throw consentError;
-          return syncUi();
-        }
-      );
-      if (result.ok && setupAuth === auth) setupAuth = undefined;
-      return result;
+      if (stopPromise || setupWork) return { ok: false, code: 'SETUP_IN_PROGRESS' };
+      return trackSetupWork(rollbackSetup(auth));
     },
 
     finishSetup: (req: DesktopAccessFinishSetupRequest, accountKey) => {
+      if (setupWork) return Promise.resolve({ ok: false, code: 'SETUP_IN_PROGRESS' });
+      const epoch = revocationEpoch;
+      const stopEpoch = captureStopEpoch();
       const auth = activeSetupAuth();
       const staged =
         auth?.stage === 'finish' &&
@@ -1219,41 +1273,60 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         auth.controllerKey === req.controllerKey
           ? auth
           : undefined;
-      return runAccountBridge(
-        () => authorizeFinishSetup(req.controllerKey, accountKey),
-        accountKey,
-        async (scoped, client) => {
-          devicePermissions.cancelAutoAdvance();
-          const ctx = policyContext(scoped, accountKey);
-          if (staged) {
-            ctx.onStartTimeout = () => {
-              staged.startUnconfirmed = true;
-            };
-          }
-          try {
-            await applyFinishSetup(ctx, req);
-            await devicePermissions.requestNext(
-              client,
-              Boolean(latestSlot(accountKey)?.config.allowed_app_ids.length)
-            );
-            const snapshot = syncUi();
-            if (setupAuth === auth) setupAuth = undefined;
-            return snapshot;
-          } catch (error) {
-            if (staged && setupAuth === staged) {
-              staged.stage = 'abort';
-              staged.expiresAt = now() + SETUP_AUTH_TTL_MS;
+      return trackSetupWork(
+        runAccountBridge(
+          () => authorizeFinishSetup(req.controllerKey, accountKey),
+          accountKey,
+          async (scoped, client) => {
+            devicePermissions.cancelAutoAdvance();
+            const ctx = policyContext(scoped, client, accountKey, stopEpoch);
+            if (staged) {
+              ctx.onStartTimeout = () => {
+                staged.startUnconfirmed = true;
+              };
             }
-            throw error;
+            try {
+              const consentStatus = await applyFinishSetup(ctx, req);
+              if (!stopPromise)
+                await devicePermissions.requestNext(
+                  client,
+                  Boolean(latestSlot(accountKey)?.config.allowed_app_ids.length)
+                );
+              if (stopPromise)
+                throw new DesktopHelperError(
+                  'APP_STOPPING',
+                  'Computer Access setup was interrupted by shutdown.'
+                );
+              guardAccount(epoch, accountKey);
+              if (consentStatus) {
+                const latest = requireAccountStatus(accountKey);
+                assertConsentBindingUnchanged(
+                  requireConsentBinding(consentStatus, req.controllerKey),
+                  latest,
+                  req.controllerKey
+                );
+                ctx.saveFullConsent(req.controllerKey, latest, req.agentName);
+              }
+              const snapshot = syncUi();
+              if (setupAuth === auth) setupAuth = undefined;
+              return snapshot;
+            } catch (error) {
+              if (staged && setupAuth === staged) {
+                staged.stage = 'abort';
+                staged.expiresAt = now() + SETUP_AUTH_TTL_MS;
+              }
+              throw error;
+            }
           }
-        }
+        )
       );
     },
 
-    updateLimits: (req: DesktopAccessUpdateLimitsRequest, accountKey) =>
-      runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
+    updateLimits: (req: DesktopAccessUpdateLimitsRequest, accountKey) => {
+      const stopEpoch = captureStopEpoch();
+      return runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
         const before = requireAccountStatus(accountKey);
-        const ctx = policyContext(scoped, accountKey);
+        const ctx = policyContext(scoped, client, accountKey, stopEpoch);
         const hadNoGuiAppsBefore = before.config.allowed_app_ids.length === 0;
         const wasControllerFullBefore =
           req.controllerKey !== undefined && ctx.hasFullConsent(before, req.controllerKey);
@@ -1268,7 +1341,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           await devicePermissions.requestNext(client, true);
         }
         return syncUi();
-      }),
+      });
+    },
 
     removeController: (controllerKey, accountKey) =>
       runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
@@ -1351,10 +1425,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       }),
 
     setBrowserConfig: (req: DesktopAccessSetBrowserConfigRequest, accountKey) => {
-      const stopEpoch = stopControlEpoch;
+      const stopEpoch = captureStopEpoch();
       return runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
-        const ctx = policyContext(scoped, accountKey);
-        ctx.restoreGrantClient = startupGrantClient(client, scoped, accountKey, stopEpoch);
+        const ctx = policyContext(scoped, client, accountKey, stopEpoch);
         await applySetBrowserConfig(ctx, req);
         return syncUi();
       });

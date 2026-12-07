@@ -152,6 +152,50 @@ const normalizeDevice = (raw: Record<string, unknown>): DesktopAccessDeviceStatu
   };
 };
 
+// UI defaults are not evidence that authority is gone. Keep the wire fields in main only.
+const wireGrantEvidence = new WeakMap<
+  DesktopAccessHelperStatus,
+  {
+    state: unknown;
+    control: unknown;
+    shellEnabled: unknown;
+    shell: unknown;
+  }
+>();
+
+export const confirmsNoControllerGrants = (
+  slot: DesktopAccessHelperStatus | undefined,
+  key: string
+): boolean => {
+  if (!slot) return false;
+  const { state, control, shellEnabled, shell } = wireGrantEvidence.get(slot) ?? {
+    state: slot.bridge.state,
+    control: slot.authority.controllers,
+    shellEnabled: slot.shell.enabled,
+    shell: slot.shell.controllers,
+  };
+  if (state === 'stopped') return true;
+  if (state !== 'observe_only' && state !== 'control') return false;
+  if (state === 'control') {
+    if (!isRecord(control)) return false;
+    const grant = control[key];
+    if (Object.hasOwn(control, key) && (!isRecord(grant) || grant.control_available !== false)) {
+      return false;
+    }
+  }
+  if (shellEnabled === false) return true;
+  if (shellEnabled !== true || !isRecord(shell)) return false;
+  if (!Object.hasOwn(shell, key)) return true;
+  const grant = shell[key];
+  return (
+    isRecord(grant) &&
+    grant.auto_approve_until_revoked === false &&
+    typeof grant.auto_approve_remaining_seconds === 'number' &&
+    Number.isFinite(grant.auto_approve_remaining_seconds) &&
+    grant.auto_approve_remaining_seconds <= 0
+  );
+};
+
 const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
   const pairing = isRecord(raw.pairing) ? raw.pairing : {};
@@ -240,7 +284,7 @@ const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperS
     bridge.state === 'faulted'
       ? bridge.state
       : 'stopped';
-  return {
+  const normalized: DesktopAccessHelperStatus = {
     config: {
       state: configState,
       revision: asNumber(cfg.revision),
@@ -280,6 +324,13 @@ const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperS
     },
     browser: parseBrowserStatus(browser),
   };
+  wireGrantEvidence.set(normalized, {
+    state: bridge.state,
+    control: authority.controllers,
+    shellEnabled: shell.enabled,
+    shell: shell.controllers,
+  });
+  return normalized;
 };
 
 export const normalizeHelperStatus = (raw: unknown): DesktopAccessDeviceStatus | null => {

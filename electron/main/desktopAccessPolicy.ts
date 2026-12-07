@@ -43,7 +43,7 @@ export type DesktopFullGrantClient = {
 
 export type PolicyContext = {
   client: DesktopAccountClient;
-  restoreGrantClient?: DesktopFullGrantClient;
+  restoreGrantClient: DesktopFullGrantClient;
   onStartTimeout?: () => void;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
@@ -101,7 +101,7 @@ export const requireConsentBinding = (
   return binding;
 };
 
-const assertConsentBindingUnchanged = (
+export const assertConsentBindingUnchanged = (
   expected: DesktopAccessConsentBinding,
   status: DesktopAccessHelperStatus,
   controllerKey: string
@@ -170,23 +170,32 @@ const restoreLiveFullGrants = async (
   explicitlyGrantedKey?: string
 ): Promise<void> => {
   if (!isBridgeRunning(after)) return;
-  const client = ctx.restoreGrantClient ?? ctx.client;
-  await applyConsentedGrants(client, after, ctx.hasFullConsent, (key) => {
-    if (key === explicitlyGrantedKey) return { control: true, shell: true };
-    if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
-      return { control: false, shell: false };
-    }
-    const grant = before.authority.controllers[key];
-    return {
-      control:
-        before.bridge.state === 'control' &&
-        grant?.control_available === true &&
-        grant.control_scope === 'computer' &&
-        grant.lease_remaining_seconds === 0,
-      shell:
-        before.shell.enabled && before.shell.controllers[key]?.auto_approve_until_revoked === true,
-    };
-  });
+  try {
+    await applyConsentedGrants(
+      ctx.restoreGrantClient,
+      after,
+      (status, key) => key === explicitlyGrantedKey || ctx.hasFullConsent(status, key),
+      (key) => {
+        if (key === explicitlyGrantedKey) return { control: true, shell: true };
+        if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
+          return { control: false, shell: false };
+        }
+        const grant = before.authority.controllers[key];
+        return {
+          control:
+            before.bridge.state === 'control' &&
+            grant?.control_available === true &&
+            grant.control_scope === 'computer' &&
+            grant.lease_remaining_seconds === 0,
+          shell:
+            before.shell.enabled &&
+            before.shell.controllers[key]?.auto_approve_until_revoked === true,
+        };
+      }
+    );
+  } catch (error) {
+    if (!(error instanceof DesktopHelperError && error.code === 'CONTROL_PAUSED')) throw error;
+  }
 };
 
 type BoundedGrantOpts = {
@@ -294,7 +303,7 @@ const configureAndStart = async (
 export const applyFinishSetup = async (
   ctx: PolicyContext,
   req: DesktopAccessFinishSetupRequest
-): Promise<void> => {
+): Promise<DesktopAccessHelperStatus | undefined> => {
   const current = ctx.getLatest() ?? (await ctx.getStatus());
   const { apps, shellEnabled } = sharedCapabilities(ctx, current, req);
   const roots = unique(req.fileRoots ?? current.config.file_roots);
@@ -308,8 +317,7 @@ export const applyFinishSetup = async (
       sameSet(roots, current.config.file_roots);
     if (satisfied) {
       await grantFullForController(ctx.client, req.controllerKey);
-      ctx.saveFullConsent(req.controllerKey, current, req.agentName);
-      return;
+      return current;
     }
     const started = await configureAndStart(
       ctx,
@@ -317,9 +325,8 @@ export const applyFinishSetup = async (
       { controllerKey: req.controllerKey, binding: expectedBinding }
     );
     assertConsentBindingUnchanged(expectedBinding, started, req.controllerKey);
-    ctx.saveFullConsent(req.controllerKey, started, req.agentName);
     await restoreLiveFullGrants(ctx, current, started, req.controllerKey);
-    return;
+    return started;
   }
 
   ctx.clearConsent(req.controllerKey);
@@ -356,6 +363,7 @@ export const applyFinishSetup = async (
         : { shellAutoApproveSeconds: undefined, shellAutoApproveUntilRevoked: undefined }),
     });
   }
+  return undefined;
 };
 
 export const applyUpdateLimits = async (
@@ -463,11 +471,7 @@ export const applySetBrowserConfig = async (
     )
       return;
     await ctx.client.request('start');
-    try {
-      await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
-    } catch (error) {
-      if (!(error instanceof DesktopHelperError && error.code === 'CONTROL_PAUSED')) throw error;
-    }
+    await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
   };
 
   if (wasRunning) await ctx.client.request('stop');

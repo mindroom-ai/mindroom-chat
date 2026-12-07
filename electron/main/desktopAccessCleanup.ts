@@ -1,10 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type {
-  DesktopAccessDeviceStatus,
-  DesktopAccessHelperStatus,
-} from '../../src/app/lib/desktopBridge';
+import type { DesktopAccessDeviceStatus } from '../../src/app/lib/desktopBridge';
 import { errorMessage } from '../../src/app/lib/errorMessage';
-import { isBridgeRunning, type DesktopBridgeClient } from './desktopAccessPolicy';
+import type { DesktopBridgeClient } from './desktopAccessPolicy';
+import { confirmsNoControllerGrants } from './desktopBridgeStatus';
 import { DesktopHelperError } from './desktopBridgeProcess';
 
 const STOP_RETRY_MS = 1_000;
@@ -12,17 +10,6 @@ const SETUP_STOP_BUSY_RETRIES = 30;
 
 export const incompleteRevoke = (message: string): DesktopHelperError =>
   new DesktopHelperError('REVOKE_INCOMPLETE', message);
-
-const hasLiveGrant = (slot: DesktopAccessHelperStatus, key: string): boolean => {
-  const shell = slot.shell.controllers[key];
-  return (
-    (slot.bridge.state === 'control' &&
-      slot.authority.controllers[key]?.control_available === true) ||
-    (slot.shell.enabled &&
-      (shell?.auto_approve_until_revoked === true ||
-        (shell?.auto_approve_remaining_seconds ?? 0) > 0))
-  );
-};
 
 const stopAccount = async (requestStop: () => Promise<unknown>, busyRetries = 0): Promise<void> => {
   for (let retries = 0; ; retries += 1) {
@@ -83,9 +70,7 @@ export const createDesktopAccessCleanup = ({
       if (!isCurrent()) return false;
       // A timed-out revoke may still have reached the helper. Only a fresh status can tell.
       const fresh = await fetchStatus(client).catch(() => null);
-      if (!fresh) return false;
-      const slot = fresh.accounts[accountKey];
-      return !slot || !isBridgeRunning(slot) || !hasLiveGrant(slot, controllerKey);
+      return confirmsNoControllerGrants(fresh?.accounts[accountKey], controllerKey);
     };
     const retryStop = async (): Promise<void> => {
       while (isCurrent()) {
