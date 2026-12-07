@@ -71,7 +71,7 @@ export const unwrapDesktopResult = <T>(result: DesktopResult<T>): T => {
 };
 
 const createSnapshotStore = (bridge?: DesktopBridge) => {
-  const access = bridge?.desktopAccess ?? bridge?.shellApproval;
+  const access = bridge?.desktopAccess;
   const listeners = new Set<() => void>();
   let state = {
     deviceSnapshot: null as DesktopAccessSnapshot | null,
@@ -112,15 +112,14 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
           if (event.type === 'desktop-access-status') applySnapshot(event.snapshot);
         });
       }
-      if (!state.deviceSnapshot) void refresh();
+      const snapshot = state.deviceSnapshot;
+      if (!snapshot || (!snapshot.helperRunning && snapshot.helperError)) void refresh();
       return () => {
         listeners.delete(listener);
       };
     },
     getSnapshot: () => state,
-    applySnapshot,
     refresh,
-    setError,
   };
 };
 
@@ -137,8 +136,7 @@ const getSnapshotStore = (bridge?: DesktopBridge) => {
   return store;
 };
 
-/** Reads from the authorized preload for this window (main or shell approval). */
-export const useDesktopSnapshot = (bridge?: DesktopBridge) => {
+const useDesktopSnapshot = (bridge?: DesktopBridge) => {
   const { subscribe, getSnapshot, ...actions } = getSnapshotStore(bridge);
   return { ...useSyncExternalStore(subscribe, getSnapshot), ...actions };
 };
@@ -154,7 +152,7 @@ export const useDesktopAccessSnapshot = ({
   enabled?: boolean;
 }) => {
   const bridge = desktopBridge();
-  const { deviceSnapshot, error, loading, applySnapshot, refresh } = useDesktopSnapshot(
+  const { deviceSnapshot, error, loading, refresh } = useDesktopSnapshot(
     enabled && bridge?.desktopAccess ? bridge : undefined
   );
 
@@ -182,7 +180,7 @@ export const useDesktopAccessSnapshot = ({
       deviceSnapshot && accountKey ? scopeDesktopAccessSnapshot(deviceSnapshot, accountKey) : null,
     [accountKey, deviceSnapshot]
   );
-  return { snapshot, deviceSnapshot, loading, error, applySnapshot };
+  return { snapshot, deviceSnapshot, loading, error };
 };
 
 /** The canonical slot key for the signed-in Matrix session, never for an offer or controller. */

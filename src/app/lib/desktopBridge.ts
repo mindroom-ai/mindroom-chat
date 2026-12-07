@@ -10,6 +10,7 @@ export type DesktopShellEvent =
   | { type: 'scroll-gesture'; phase: 'begin' | 'end' | 'cancel' }
   | { type: 'swipe'; direction: 'left' | 'right' }
   | { type: 'desktop-access-status'; snapshot: DesktopAccessSnapshot }
+  | { type: 'shell-approval-status'; pending: DesktopShellApprovalRequest | null }
   | { type: 'open-desktop-access-settings' };
 export type DesktopResult<T> =
   { ok: true; value: T } | { ok: false; code: string; message?: string };
@@ -105,6 +106,17 @@ export type DesktopAccessShellPending = {
   agent_name?: string;
   controller_key?: string;
   expires_at_ms?: number;
+};
+
+/** Only the selected request and the identities displayed by the separate approval window. */
+export type DesktopShellApprovalRequest = Pick<
+  DesktopAccessShellPending,
+  'approval_id' | 'command' | 'cwd' | 'requester_id' | 'agent_name'
+> & {
+  account_key: string;
+  account_user_id: string;
+  account_homeserver: string;
+  controller_user_id?: string;
 };
 
 export type DesktopAccessShellHandle = {
@@ -332,10 +344,6 @@ export type DesktopAccessBridge = {
   relaunch: () => Promise<DesktopResult<void>>;
   listInstalledApps: () => Promise<DesktopResult<InstalledMacApp[]>>;
   pickFolder: () => Promise<DesktopResult<string | null>>;
-  decideShell: (
-    request: DesktopShellDecisionRequest,
-    accountKey: string
-  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   killShellHandle: (
     handle: string,
     accountKey: string
@@ -350,11 +358,11 @@ export type DesktopAccessBridge = {
 };
 
 export type DesktopShellApprovalBridge = {
-  status: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  status: () => Promise<DesktopResult<DesktopShellApprovalRequest | null>>;
   decideShell: (
     request: DesktopShellDecisionRequest,
     accountKey: string
-  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  ) => Promise<DesktopResult<void>>;
 };
 
 /** What hands the page a URL the system opened: Capacitor's App plugin, or the desktop bridge. */

@@ -325,7 +325,6 @@ const installMacBridge = (homeserver?: string, userId?: string) => {
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),

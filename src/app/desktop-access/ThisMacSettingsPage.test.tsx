@@ -167,6 +167,12 @@ const makeSnapshot = (overrides?: Partial<ScopedDesktopAccess>): ScopedDesktopAc
     ...overrides,
   });
 
+const pushStatus = (snapshot: DesktopAccessSnapshot, reply = snapshot) => {
+  for (const listener of mocks.shellListeners)
+    listener({ type: 'desktop-access-status', snapshot });
+  return { ok: true as const, value: reply };
+};
+
 const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBridge => {
   let { status } = scopeDesktopAccessSnapshot(snapshot, ACCOUNT_KEY);
   const access: DesktopAccessBridge = {
@@ -179,34 +185,35 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
     updateLimits: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     removeController: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAccount: vi.fn(async () => ({ ok: true as const, value: snapshot })),
-    revokeAll: vi.fn(async () => ({
-      ok: true as const,
-      value: withTestAccount({
-        ...snapshot,
-        consent: {},
-        status: status
-          ? {
-              ...status,
-              config: { ...status.config, controllers: [] },
-              bridge: { ...status.bridge, state: 'stopped' as const },
-              shell: { ...status.shell, handles: [] },
-            }
-          : null,
-      }),
-    })),
+    revokeAll: vi.fn(async () =>
+      pushStatus(
+        withTestAccount({
+          ...snapshot,
+          consent: {},
+          status: status
+            ? {
+                ...status,
+                config: { ...status.config, controllers: [] },
+                bridge: { ...status.bridge, state: 'stopped' as const },
+                shell: { ...status.shell, handles: [] },
+              }
+            : null,
+        })
+      )
+    ),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: snapshot })),
-    killShellHandle: vi.fn(async () => ({
-      ok: true as const,
-      value: withTestAccount({
-        ...snapshot,
-        status: status ? { ...status, shell: { ...status.shell, handles: [] } } : null,
-        consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-      }),
-    })),
+    killShellHandle: vi.fn(async () =>
+      pushStatus(
+        withTestAccount({
+          ...snapshot,
+          status: status ? { ...status, shell: { ...status.shell, handles: [] } } : null,
+          consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
+        })
+      )
+    ),
     setBrowserConfig: vi.fn(async (req: DesktopAccessSetBrowserConfigRequest) => {
       const prevBrowser = status?.browser ?? {
         configured: false,
@@ -236,14 +243,13 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
             },
           }
         : null;
-      return {
-        ok: true as const,
-        value: withTestAccount({
+      return pushStatus(
+        withTestAccount({
           ...snapshot,
           status,
           consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-        }),
-      };
+        })
+      );
     }),
     browserConnect: vi.fn(async () => {
       status = status?.browser
@@ -252,14 +258,13 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
             browser: { ...status.browser, extension: 'connected' },
           }
         : status;
-      return {
-        ok: true as const,
-        value: withTestAccount({
+      return pushStatus(
+        withTestAccount({
           ...snapshot,
           status,
           consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-        }),
-      };
+        })
+      );
     }),
     browserDisconnect: vi.fn(async () => {
       status = status?.browser
@@ -271,14 +276,13 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
             },
           }
         : status;
-      return {
-        ok: true as const,
-        value: withTestAccount({
+      return pushStatus(
+        withTestAccount({
           ...snapshot,
           status,
           consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-        }),
-      };
+        })
+      );
     }),
     openBrowserExtensionDir: vi.fn(async () => ({
       ok: true as const,
@@ -408,18 +412,13 @@ describe('ThisMacSettingsPage', () => {
     const access = installDesktopAccess(deviceSnapshot);
     const remaining = { ...accounts };
     delete remaining[otherKey];
-    vi.mocked(access.revokeAccount).mockResolvedValueOnce({
-      ok: true,
-      value: { ...deviceSnapshot, accounts: remaining },
-    });
-    vi.mocked(access.revokeAll).mockResolvedValueOnce({
-      ok: true,
-      value: {
-        ...deviceSnapshot,
-
-        accounts: {},
-      },
-    });
+    vi.mocked(access.revokeAccount).mockImplementationOnce(async () =>
+      pushStatus({ ...deviceSnapshot, accounts: remaining })
+    );
+    // A stale mutation reply must not restore accounts cleared by the live push.
+    vi.mocked(access.revokeAll).mockImplementationOnce(async () =>
+      pushStatus({ ...deviceSnapshot, accounts: {} }, { ...deviceSnapshot, accounts: remaining })
+    );
 
     render(
       <Provider store={createStore()}>
@@ -458,9 +457,11 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.getByText(sessionOnlyUserId)).toBeTruthy();
     expect(screen.queryByText('Browser extension on this Mac')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
-    await waitFor(() => expect(screen.queryByText('Other accounts on this Mac')).toBeNull());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
+    });
     expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith();
+    expect(screen.queryByText('Other accounts on this Mac')).toBeNull();
   });
 
   it.each(['observe_only', 'control'] as const)(
@@ -494,7 +495,7 @@ describe('ThisMacSettingsPage', () => {
         lease_remaining_seconds: 0,
         control_scope: 'computer',
       };
-      vi.mocked(access.updateLimits).mockResolvedValueOnce({ ok: true, value: active });
+      vi.mocked(access.updateLimits).mockImplementationOnce(async () => pushStatus(active));
 
       render(
         <Provider store={createStore()}>
@@ -705,8 +706,7 @@ describe('ThisMacSettingsPage', () => {
       status: { ...disconnected.status!, shell: { ...status.shell, handles: [] } },
     });
     act(() => {
-      for (const listener of mocks.shellListeners)
-        listener({ type: 'desktop-access-status', snapshot: latest });
+      pushStatus(latest);
     });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
 

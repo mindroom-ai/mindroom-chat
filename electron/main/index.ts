@@ -22,11 +22,10 @@ import {
   registerDesktopAccessHandlers,
   type DesktopAccessHandle,
 } from './desktopAccess';
-import { sendDesktopAccessSnapshot } from './desktopAccessIpc';
 import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
-import { handle, registerDebugModeHandler } from './ipc';
+import { handle, registerDebugModeHandler, sendDesktopStatusEvent } from './ipc';
 import {
   configureMainWindow,
   flushMainWindowState,
@@ -263,8 +262,10 @@ const initializeApp = (): void => {
     enableLoginItem: app.isPackaged && process.platform === 'darwin',
     onStatusChange: (snapshot) => {
       if (snapshot.availability === 'available')
-        sendDesktopAccessSnapshot(getMainWindow()?.webContents, snapshot);
-      sendDesktopAccessSnapshot(desktopAccess?.shellApprovalContents(), snapshot);
+        sendDesktopStatusEvent(getMainWindow()?.webContents, {
+          type: 'desktop-access-status',
+          snapshot,
+        });
     },
     onOpenMainWindow: focusMainWindow,
     onOpenSettings: () => {

@@ -235,7 +235,6 @@ const makeDesktopAccessMock = (
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: installedApps })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: '/Users/alice/Projects' })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
@@ -262,12 +261,19 @@ const makeDesktopAccessMock = (
   return access;
 };
 
-const pushSnapshot = (snapshot: DesktopAccessSnapshot) =>
-  act(() =>
-    mocks.shellListeners.forEach((listener) =>
-      listener({ type: 'desktop-access-status', snapshot })
-    )
-  );
+const publishSnapshot = (snapshot: DesktopAccessSnapshot) => {
+  for (const listener of mocks.shellListeners)
+    listener({ type: 'desktop-access-status', snapshot });
+};
+
+const pushSnapshot = (snapshot: DesktopAccessSnapshot) => act(() => publishSnapshot(snapshot));
+
+const mockPairAndPush = (snapshot: DesktopAccessSnapshot) => {
+  mocks.pairAgentOnThisMac.mockImplementationOnce(async () => {
+    publishSnapshot(snapshot);
+    return snapshot;
+  });
+};
 
 const makeRoomClient = (
   members: Array<{ userId: string; name?: string; rawDisplayName?: string }>,
@@ -553,7 +559,7 @@ describe('DesktopAccessModal', () => {
     });
     const access = makeDesktopAccessMock(initial);
     vi.mocked(access.requestPermission).mockResolvedValueOnce({ ok: true, value: pairedWithAx });
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(paired);
+    mockPairAndPush(paired);
     mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
 
     const store = createStore();
@@ -637,7 +643,7 @@ describe('DesktopAccessModal', () => {
         },
       };
       makeDesktopAccessMock(initial);
-      mocks.pairAgentOnThisMac.mockResolvedValueOnce({
+      mockPairAndPush({
         ...initial,
         accounts: {
           ...initial.accounts,
@@ -755,7 +761,7 @@ describe('DesktopAccessModal', () => {
       consent: { 'ctrl:other': { mode: 'full', grantedAt: 1000, agentName: 'other' } },
     });
     const access = makeDesktopAccessMock(initial);
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(
+    mockPairAndPush(
       makeSnapshot({
         controllers: [
           {
@@ -847,7 +853,7 @@ describe('DesktopAccessModal', () => {
   it('disables per-agent shell approval radios and omits shellAutoApproveSeconds when Mac-wide shell toggle is turned off', async () => {
     const initial = makeSnapshot({ allowedAppIds: ['primary-screen'], shellEnabled: true });
     makeDesktopAccessMock(initial);
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(
+    mockPairAndPush(
       makeSnapshot({ accessibility: 'granted', screenRecording: 'granted', shellEnabled: false })
     );
     mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
@@ -918,7 +924,10 @@ describe('DesktopAccessModal', () => {
       consent: { 'ctrl:code': { mode: 'full', grantedAt: 2000, agentName: 'code' } },
     });
     const access = makeDesktopAccessMock(restricted);
-    vi.mocked(access.updateLimits).mockResolvedValueOnce({ ok: true, value: full });
+    vi.mocked(access.updateLimits).mockImplementationOnce(async () => {
+      publishSnapshot(full);
+      return { ok: true, value: full };
+    });
     mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
     mocks.mx = makeRoomClient([]);
 
@@ -983,7 +992,10 @@ describe('DesktopAccessModal', () => {
       let completePairing!: (snapshot: DesktopAccessSnapshot) => void;
       mocks.pairAgentOnThisMac.mockReturnValueOnce(
         new Promise<DesktopAccessSnapshot>((resolve) => {
-          completePairing = resolve;
+          completePairing = (snapshot) => {
+            pushSnapshot(snapshot);
+            resolve(snapshot);
+          };
         })
       );
       mocks.mx = makeRoomClient([]);
@@ -1388,7 +1400,7 @@ describe('DesktopAccessModal', () => {
       },
     });
     makeDesktopAccessMock(initial);
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(paired);
+    mockPairAndPush(paired);
     mocks.mx = makeRoomClient(
       [
         { userId: '@alice:matrix.localhost', name: 'Alice', rawDisplayName: 'Alice' },

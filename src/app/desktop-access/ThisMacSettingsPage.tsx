@@ -10,7 +10,7 @@ import {
   hasSharedFullAccessCapabilities,
   needsDesktopAccessRevoke,
 } from '../lib/desktopAccessStatus';
-import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -65,7 +65,6 @@ function ThisMacSettings({
     snapshot,
     deviceSnapshot,
     error: loadError,
-    applySnapshot,
   } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: desktopAvailable,
@@ -130,12 +129,11 @@ function ThisMacSettings({
               tone: 'neutral',
             };
 
-  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot | void>) => {
+  const runAction = async (key: string, fn: () => Promise<unknown>) => {
     setBusyKey(key);
     setActionError(null);
     try {
-      const next = await fn();
-      if (next) applySnapshot(next);
+      await fn();
     } catch (cause) {
       setActionError(errorMessage(cause));
     } finally {
@@ -384,7 +382,6 @@ function ThisMacSettings({
               accountKey={accountKey}
               snapshot={snapshot}
               disabled={busyKey !== null}
-              onSnapshot={applySnapshot}
             />
           )}
 

@@ -6,31 +6,19 @@ import type {
   DesktopAccessMode,
   DesktopAccessPairRequest,
   DesktopAccessSetBrowserConfigRequest,
-  DesktopAccessSnapshot,
   DesktopAccessUpdateLimitsRequest,
   DesktopBrowserMode,
+  DesktopShellApprovalBridge,
   DesktopShellDecisionRequest,
-  DesktopShellEvent,
 } from '../../src/app/lib/desktopBridge';
 import { isAllowedHomeserverBaseUrl } from '../../src/app/matrix/cs-api';
-import { handle, isAuthorized } from './ipc';
+import { isShellApprovalUrl } from './bundleProtocol';
+import { handle } from './ipc';
 
 export type DesktopAccessOperations = Omit<DesktopAccessBridge, 'status'> & {
   getStatus: DesktopAccessBridge['status'];
-};
-
-/** Push only to a status owner, under the same trusted main-frame check as the pull. */
-export const sendDesktopAccessSnapshot = (
-  owner: Electron.WebContents | undefined,
-  snapshot: DesktopAccessSnapshot
-): void => {
-  if (!owner || owner.isDestroyed()) return;
-  const senderFrame = owner.mainFrame;
-  if (isAuthorized({ sender: owner, senderFrame }, owner))
-    senderFrame.send('desktop:shell-event', {
-      type: 'desktop-access-status',
-      snapshot,
-    } satisfies DesktopShellEvent);
+  getShellApproval: DesktopShellApprovalBridge['status'];
+  decideShell: DesktopShellApprovalBridge['decideShell'];
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -340,13 +328,14 @@ export const registerDesktopAccessHandlers = (
   shellApprovalOwners: () => readonly Electron.WebContents[],
   access: DesktopAccessOperations
 ): void => {
-  const statusOwners = (): readonly Electron.WebContents[] => [
-    ...mainOwners(),
-    ...shellApprovalOwners(),
-  ];
+  const approvalPageOwners = () =>
+    shellApprovalOwners().filter((wc) => !wc.isDestroyed() && isShellApprovalUrl(wc.mainFrame.url));
   const noArgs = (args: unknown[]): true | undefined => (args.length === 0 ? true : undefined);
 
-  handle('desktop:access-status', statusOwners, noArgs, () => access.getStatus());
+  handle('desktop:access-status', mainOwners, noArgs, () => access.getStatus());
+  handle('desktop:shell-approval-status', approvalPageOwners, noArgs, () =>
+    access.getShellApproval()
+  );
   handle('desktop:access-begin-setup', mainOwners, parseAccountArgs, (args) =>
     access.beginSetup(...args)
   );
@@ -395,7 +384,7 @@ export const registerDesktopAccessHandlers = (
   handle('desktop:access-pick-folder', mainOwners, noArgs, () => access.pickFolder());
   handle(
     'desktop:access-decide-shell',
-    shellApprovalOwners,
+    approvalPageOwners,
     parseScopedArgs(parseDecideShellRequest),
     (args) => access.decideShell(...args)
   );

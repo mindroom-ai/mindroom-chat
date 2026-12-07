@@ -363,10 +363,19 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       signal: NodeJS.Signals | null;
       unexpected: boolean;
     }) => {
+      const lostStatus = latestStatus !== null;
       latestStatus = null;
       devicePermissions.cancelAutoAdvance();
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
-      if (!stopped) syncUi();
+      if (stopped) return;
+      syncUi();
+      // Restore the status transport, not the account runtimes or their grants. If the
+      // replacement exits during the probe, leave it stopped instead of retrying in a loop.
+      if (unexpected && lostStatus && !statusProbe) {
+        void probeHelperStatus()?.then(() => {
+          if (!stopped) syncUi();
+        });
+      }
     },
   };
 
@@ -657,6 +666,29 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
     hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
+  let statusProbe: Promise<void> | undefined;
+  const probeHelperStatus = (): Promise<void> | undefined => {
+    if (
+      !statusProbe &&
+      !stopped &&
+      bridge &&
+      !latestStatus &&
+      (bridge.isRunning() || hasSavedState())
+    ) {
+      statusProbe = requireBridge()
+        .then(
+          () => undefined,
+          (error: unknown) => {
+            helperError = error instanceof Error ? error.message : String(error);
+          }
+        )
+        .finally(() => {
+          statusProbe = undefined;
+        });
+    }
+    return statusProbe;
+  };
+
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
     stopControlEpoch += 1;
     if (!stopped && bridge?.isRunning()) {
@@ -880,16 +912,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     stopActiveControl,
 
     async getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      if (!stopped && bridge && !latestStatus && (bridge.isRunning() || hasSavedState())) {
-        try {
-          await requireBridge();
-        } catch (error) {
-          helperError = error instanceof Error ? error.message : String(error);
-        }
-      }
+      await probeHelperStatus();
       devicePermissions.maybeAdvance(bridge, syncUi);
       return { ok: true, value: buildSnapshot() };
     },
+
+    getShellApproval: () => Promise.resolve({ ok: true, value: shellWindow.pending() }),
 
     // The renderer calls this on the consent click, before it waits for the agent's setup offer,
     // which may take longer than a click counts for.
@@ -1200,7 +1228,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           auto_approve_seconds: req.autoApproveSeconds ?? 0,
           ...(req.autoApproveUntilRevoked ? { auto_approve_until_revoked: true } : {}),
         });
-        return syncUi();
+        syncUi();
       });
     },
 

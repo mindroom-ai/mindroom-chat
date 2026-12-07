@@ -35,13 +35,18 @@ it.each([
   if (shell) {
     expect(Object.keys(bridge.shellApproval!)).toEqual(['status', 'decideShell']);
     await bridge.shellApproval!.status();
-    expect(invoke).toHaveBeenCalledExactlyOnceWith('desktop:access-status');
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('desktop:shell-approval-status');
   }
 
   const listener = vi.fn();
   bridge.onShellEvent(listener);
   const [, deliver] = on.mock.lastCall!;
-  const event = { type: 'desktop-access-status', snapshot: {} } as DesktopShellEvent;
-  deliver(undefined, event);
-  expect(listener.mock.calls).toEqual(main || shell ? [[event]] : []);
+  const desktopStatus = { type: 'desktop-access-status', snapshot: {} } as DesktopShellEvent;
+  const approvalStatus = {
+    type: 'shell-approval-status',
+    pending: null,
+  } satisfies DesktopShellEvent;
+  deliver(undefined, desktopStatus);
+  deliver(undefined, approvalStatus);
+  expect(listener.mock.calls).toEqual(main ? [[desktopStatus]] : shell ? [[approvalStatus]] : []);
 });

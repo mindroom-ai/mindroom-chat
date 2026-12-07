@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { APP_ORIGIN } from './bundleProtocol';
 import { computeShellApprovalWindowBounds, createShellApprovalWindow } from './shellApprovalWindow';
 
 const electronMocks = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const area = { x: 0, y: 0, width: 1440, height: 875 };
 const mockPanel = () => {
   const panel = {
     webContents: Object.assign(new EventEmitter(), {
+      mainFrame: { url: `${APP_ORIGIN}/shell-approval/`, origin: APP_ORIGIN, send: vi.fn() },
       setWindowOpenHandler: vi.fn(),
       isDestroyed: () => false,
     }),

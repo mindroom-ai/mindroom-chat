@@ -132,7 +132,6 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: current })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: current })),
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: current })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: current })),
@@ -316,7 +315,7 @@ describe('useDesktopAccessSnapshot', () => {
     expect(mock.listenerCount()).toBe(1);
   });
 
-  it('reprojects IPC replies on account changes and never falls back to another homeserver', async () => {
+  it('reprojects pushed status on account changes and never falls back to another homeserver', async () => {
     const mine = makeSnapshot();
     const otherHomeserver = 'https://matrix2.example.org';
     const otherKey = desktopAccountKey(otherHomeserver, mockMx.getUserId()!);
@@ -341,7 +340,7 @@ describe('useDesktopAccessSnapshot', () => {
         },
       },
     };
-    createMockBridge(deviceSnapshot);
+    const mock = createMockBridge(deviceSnapshot);
     const { result, rerender } = renderHook(
       ({ accountKey }) => useDesktopAccessSnapshot({ accountKey }),
       {
@@ -358,12 +357,12 @@ describe('useDesktopAccessSnapshot', () => {
     expect(result.current.snapshot?.status?.pairing.homeserver).toBe(otherHomeserver);
     expect(result.current.snapshot?.consent['ctrl:agent']?.mode).toBe('full');
 
-    const permissionReply = {
+    const pushed = {
       ...deviceSnapshot,
       accounts: { [otherKey]: deviceSnapshot.accounts[otherKey]! },
     };
     rerender({ accountKey: ACCOUNT_KEY });
-    act(() => result.current.applySnapshot(permissionReply));
+    act(() => mock.emitShellEvent({ type: 'desktop-access-status', snapshot: pushed }));
     expect(result.current.snapshot?.status ?? null).toBeNull();
     expect(result.current.snapshot?.consent ?? {}).toEqual({});
   });

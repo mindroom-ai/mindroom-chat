@@ -2,18 +2,10 @@ import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type {
-  DesktopAccessControllerConfig,
-  DesktopAccessShellPending,
-} from '../lib/desktopBridge';
-import {
-  selectAccountSnapshot,
-  selectPendingShellApproval,
-  type AccountShellApproval,
-} from '../lib/desktopAccessStatus';
+import type { DesktopShellApprovalRequest } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
-import { unwrapDesktopResult, useDesktopSnapshot } from './desktopAccessController';
+import { unwrapDesktopResult } from './desktopAccessController';
 import {
   countShellCommandSize,
   getNonAsciiCommandLines,
@@ -27,12 +19,6 @@ import * as css from './desktopAccess.css';
 const ARMING_DELAY_MS = 1000;
 const COUNTDOWN_TICK_MS = 100;
 const AUTO_APPROVE_15_MIN_SECONDS = 900;
-
-const resolveControllerUserId = (
-  { controller_key }: DesktopAccessShellPending,
-  controllers: readonly DesktopAccessControllerConfig[]
-): string | undefined =>
-  controllers.find((controller) => controller.controller_key === controller_key)?.user_id;
 
 const getShellWarningKey = (
   hasEscaped: boolean,
@@ -75,20 +61,36 @@ export function ShellApprovalView() {
   const t = useShellApprovalT();
   const bridge = desktopBridge();
   const approval = bridge?.shellApproval;
-  const {
-    deviceSnapshot: snapshot,
-    error,
-    setError,
-    applySnapshot,
-  } = useDesktopSnapshot(approval ? bridge : undefined);
+  const [pending, setPending] = useState<DesktopShellApprovalRequest | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const pending = selectPendingShellApproval(snapshot);
-  const controllers =
-    selectAccountSnapshot(snapshot, pending?.account_key ?? null)?.status.config.controllers ?? [];
-  const controllerUserId = pending ? resolveControllerUserId(pending, controllers) : undefined;
+  useEffect(() => {
+    if (!bridge || !approval) return undefined;
+    let waitingForInitial = true;
+    const unsubscribe = bridge.onShellEvent((event) => {
+      if (event.type !== 'shell-approval-status') return;
+      waitingForInitial = false;
+      setPending(event.pending);
+      setError(null);
+    });
+    void approval
+      .status()
+      .then(unwrapDesktopResult)
+      .then((initial) => {
+        if (waitingForInitial) setPending(initial);
+      })
+      .catch((cause: unknown) => {
+        if (waitingForInitial) setError(errorMessage(cause));
+      });
+    return () => {
+      waitingForInitial = false;
+      unsubscribe();
+    };
+  }, [approval, bridge]);
+
   const approvalKey = pending
-    ? JSON.stringify([pending.account_key, pending.approval_id, controllerUserId])
+    ? JSON.stringify([pending.account_key, pending.approval_id, pending.controller_user_id])
     : null;
 
   const submitDecision = async (approved: boolean, autoApproveSeconds?: number) => {
@@ -101,8 +103,7 @@ export function ShellApprovalView() {
         approved,
         ...(autoApproveSeconds !== undefined ? { autoApproveSeconds } : {}),
       };
-      const next = unwrapDesktopResult(await approval.decideShell(request, pending.account_key));
-      applySnapshot(next);
+      unwrapDesktopResult(await approval.decideShell(request, pending.account_key));
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -123,7 +124,6 @@ export function ShellApprovalView() {
           <ShellApprovalPending
             key={approvalKey}
             pending={pending}
-            controllerUserId={controllerUserId}
             submitting={submitting}
             error={error}
             submitDecision={submitDecision}
@@ -148,14 +148,13 @@ function ShellApprovalPending({
     requester_id: requester = '',
     account_user_id: accountUserId = '',
     account_homeserver: accountHomeserver = '',
+    controller_user_id: controllerUserId,
   },
-  controllerUserId,
   submitting,
   error,
   submitDecision,
 }: {
-  pending: AccountShellApproval;
-  controllerUserId: string | undefined;
+  pending: DesktopShellApprovalRequest;
   submitting: boolean;
   error: string | null;
   submitDecision: (approved: boolean, autoApproveSeconds?: number) => Promise<void>;
