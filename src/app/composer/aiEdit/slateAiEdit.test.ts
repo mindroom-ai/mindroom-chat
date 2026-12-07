@@ -147,7 +147,7 @@ it('keeps a replacement and its retry unmarked when the selection ends at offset
   expect(target.text.context_after).toBe('secret');
   const inserted = applyAiText(editor, target.range, 'clean', false);
   expect(editor.children).toEqual([paragraph({ text: 'clean' }, spoiler)]);
-  applyAiText(editor, inserted, 'crisp', true);
+  applyAiText(editor, inserted.range, 'crisp', true);
   expect(editor.children).toEqual([paragraph({ text: 'crisp' }, spoiler)]);
   editor.undo();
   expect(editor.children).toEqual([paragraph({ text: 'rough' }, spoiler)]);
@@ -176,7 +176,7 @@ it('undoes and redoes a multiline replacement and retry as one step with the ori
   const original = structuredClone(editor.children);
   const first = applyAiText(editor, plan(editor).range, 'clear\ntext', false);
   expect(toPlainText(editor.children)).toBe('Hi Ada, clear\ntext today.');
-  applyAiText(editor, first, 'different', true);
+  applyAiText(editor, first.range, 'different', true);
   expect(toPlainText(editor.children)).toBe('Hi Ada, different today.');
   expect(editor.history.undos).toHaveLength(1);
   editor.undo();

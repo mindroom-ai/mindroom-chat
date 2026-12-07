@@ -24,10 +24,16 @@ type Problem = Validation | 'noSpeech' | 'micError' | 'rewriteError';
 type Panel =
   | { kind: 'prompt'; selection: boolean; problem?: Validation }
   | { kind: 'listening' | 'transcribing' | 'rewriting' }
-  | { kind: 'error'; problem: Problem; retry?: 'voice' | 'rewrite' }
+  | { kind: 'error'; problem: Problem; retry?: 'voice' | 'rewrite'; keepOnDisable?: boolean }
   | { kind: 'review'; action: Action; selection: boolean; before: string; after: string };
 
-type Job = { request: Rewrite; action: Action; range: Range; richLine: boolean; applied?: Range };
+type Job = {
+  request: Rewrite;
+  action: Action;
+  range: Range;
+  richLine: boolean;
+  applied?: ReturnType<typeof applyAiText>;
+};
 type Session = {
   selection: RangeRef | null;
   controller?: AbortController;
@@ -56,7 +62,7 @@ export const useComposerAiEdit = ({
   canStartInstruction?: () => boolean;
 }) => {
   const server = useComposerAiServer(roomId);
-  const available = Boolean(server);
+  const available = Boolean(server?.status);
   const serverKey = server?.key;
   const store = useStore();
   const liveCapture = useAtomValue(liveCaptureAtom);
@@ -81,21 +87,32 @@ export const useComposerAiEdit = ({
     ReactEditor.focus(editor);
   };
   const onChange = useCallback(() => {
+    // Slate flushes changes asynchronously. The exact tree distinguishes our own apply from typing.
+    const expected = active.current?.expected;
+    if (expected && editor.children !== expected) clear();
     if (!available) return;
     setHasDraft(Boolean(toPlainText(editor.children).trim()));
     const next = aiSelection(editor);
     setSelection((prev) => (prev && next && Range.equals(prev, next) ? prev : next));
-    // Slate flushes changes asynchronously. The exact tree distinguishes our own apply from typing.
-    const expected = active.current?.expected;
-    if (expected && editor.children !== expected) clear();
   }, [available, clear, editor]);
   useLayoutEffect(() => {
     clear();
-    onChange();
     return dispose;
-  }, [blocked, clear, dispose, onChange, ownerKey, roomId, serverKey]);
+  }, [blocked, clear, dispose, editor, ownerKey, roomId, serverKey]);
+  useLayoutEffect(onChange, [onChange, ownerKey, roomId]);
 
+  const keepDisabledError = panel?.kind === 'error' && panel.keepOnDisable;
+  useLayoutEffect(() => {
+    if (!available && !keepDisabledError) clear();
+  }, [available, clear, keepDisabledError]);
   const usable = available && !blocked;
+  const visiblePanel = blocked
+    ? undefined
+    : usable
+      ? panel
+      : keepDisabledError
+        ? { ...panel, retry: undefined }
+        : undefined;
   const begin = (selectionOnly: boolean) => {
     if (!usable || (selectionOnly && autocomplete)) return undefined;
     const range = aiSelection(editor);
@@ -130,7 +147,7 @@ export const useComposerAiEdit = ({
     return controller.signal;
   };
   const target = (session: Session) => {
-    if (!server || !current(session)) return undefined;
+    if (!server?.status || !current(session)) return undefined;
     const range = session.selection?.current;
     const plan =
       session.selection && !range
@@ -143,7 +160,11 @@ export const useComposerAiEdit = ({
     return undefined;
   };
   const run = async (session: Session, job: Job) => {
-    if (!server || !current(session)) return;
+    if (!server?.status || !current(session)) return;
+    if (job.applied && editor.history.undos.at(-1) !== job.applied.batch) {
+      clear();
+      return;
+    }
     session.job = job;
     const signal = start(session);
     ReactEditor.focus(editor);
@@ -154,7 +175,7 @@ export const useComposerAiEdit = ({
       const text = result.text.replace(/\r\n?/g, '\n');
       job.applied = applyAiText(
         editor,
-        job.applied ?? job.range,
+        job.applied?.range ?? job.range,
         text,
         !!job.applied,
         job.richLine
@@ -174,12 +195,18 @@ export const useComposerAiEdit = ({
         server.markMissing();
         return;
       }
-      fail('rewriteError', 'rewrite');
-      if (error instanceof MindroomServerError && error.status === 503) server.revalidate();
+      const unavailable = error instanceof MindroomServerError && error.status === 503;
+      show({
+        kind: 'error',
+        problem: 'rewriteError',
+        retry: 'rewrite',
+        keepOnDisable: unavailable,
+      });
+      if (unavailable) server.revalidate();
     }
   };
   const submit = (session: Session, action: Action, instruction?: string) => {
-    if (!server) return;
+    if (!server?.status) return;
     const plan = target(session);
     if (!plan) return;
     if (instruction && [...instruction].length > server.status.max_instruction_chars) {
@@ -234,14 +261,14 @@ export const useComposerAiEdit = ({
     ) {
       event.preventDefault();
       event.stopPropagation(); // The command palette also listens for this chord on window.
-    } else if (panel && event.key === 'Escape' && !autocomplete) {
+    } else if (visiblePanel && event.key === 'Escape' && !autocomplete) {
       event.preventDefault();
       event.stopPropagation();
       close();
     }
   };
   return {
-    panel: usable ? panel : undefined,
+    panel: visiblePanel,
     selection: usable && !autocomplete && !panel ? selection : null,
     showButton: usable && hasDraft,
     showVoice: !!transcriber,
@@ -267,7 +294,9 @@ export const useComposerAiEdit = ({
     },
     undo: () => {
       const session = active.current;
-      if (session?.job?.applied && current(session)) editor.undo();
+      const batch = session?.job?.applied?.batch;
+      if (session && batch && current(session) && editor.history.undos.at(-1) === batch)
+        editor.undo();
       close();
     },
   };

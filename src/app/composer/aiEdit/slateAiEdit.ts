@@ -91,45 +91,41 @@ export const applyAiText = (
   text: string,
   retry: boolean,
   richLine = false
-): Range => {
+) => {
   const selectionBefore = editor.selection;
   const previous = editor.history.undos.at(-1);
-  const lines = richLine ? [text] : text.split('\n');
-  let inserted: ReturnType<typeof Editor.rangeRef> | undefined;
-  const apply = () =>
-    Editor.withoutNormalizing(editor, () => {
-      Transforms.select(editor, range);
-      if (Range.isExpanded(range)) Transforms.delete(editor);
-      // The delete may collapse at offset 0 of a neighboring marked leaf. Insert a new
-      // unmarked leaf (even there) instead of inheriting that leaf's formatting.
-      const insertLine = (line: string) => {
-        if (!line) return editor.selection!.anchor;
-        Transforms.insertNodes(editor, { text: line }, { select: true });
-        const end = editor.selection!.focus;
-        return { path: end.path, offset: end.offset - line.length };
-      };
-      const [first = '', ...rest] = lines;
-      const start = Editor.pointRef(editor, insertLine(first), { affinity: 'backward' });
-      try {
-        for (const line of rest) {
-          editor.insertBreak();
-          insertLine(line);
-        }
-        // Keep the inserted span through normalization, which can merge its boundary leaves.
-        inserted = Editor.rangeRef(editor, {
-          anchor: start.current!,
-          focus: editor.selection!.focus,
-        });
-      } finally {
-        start.unref();
+  const [first = '', ...rest] = richLine ? [text] : text.split('\n');
+  let inserted: Range | undefined;
+  const apply = () => {
+    Transforms.select(editor, range);
+    if (Range.isExpanded(range)) Transforms.delete(editor);
+    // The delete may collapse at offset 0 of a neighboring marked leaf. Insert a new
+    // unmarked leaf (even there) instead of inheriting that leaf's formatting.
+    const insertLine = (line: string) => {
+      if (!line) return editor.selection!.anchor;
+      Transforms.insertNodes(editor, { text: line }, { select: true });
+      const end = editor.selection!.focus;
+      return { path: end.path, offset: end.offset - line.length };
+    };
+    // Normalize each Slate transform inside the same history batch. In particular, the live
+    // selection follows normalization off the disposable empty leaf created by a trailing break.
+    const start = Editor.pointRef(editor, insertLine(first), { affinity: 'backward' });
+    try {
+      for (const line of rest) {
+        editor.insertBreak();
+        insertLine(line);
       }
-    });
+      inserted = { anchor: start.current!, focus: editor.selection!.focus };
+    } finally {
+      start.unref();
+    }
+  };
   if (retry) HistoryEditor.withMerging(editor, apply);
   else HistoryEditor.withNewBatch(editor, apply);
-  const batch = editor.history.undos.at(-1);
-  if (batch && batch !== previous) {
+  const batch = editor.history.undos.at(-1)!;
+  if (batch !== previous) {
     batch.selectionBefore = selectionBefore;
     sealUndoBatch(editor);
   }
-  return inserted!.unref()!;
+  return { range: inserted!, batch };
 };

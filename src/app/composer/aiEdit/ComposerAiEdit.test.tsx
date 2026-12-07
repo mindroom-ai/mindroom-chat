@@ -217,6 +217,26 @@ it('fixes a docked selection, diffs it, retries the original, and undoes lossles
   expect(host.textContent).not.toContain('applied to selection');
 });
 
+it.each([false, true])(
+  'undoes a selection rewrite with a trailing newline (retry: %s)',
+  async (retry) => {
+    const { content, editor, select } = await mount();
+    await select(2, 7);
+    send.mockResolvedValueOnce(answer('clean\n')).mockResolvedValueOnce(answer('clear'));
+    await click('Fix');
+    expect(content()).toBe('A clean\n sentence.');
+    if (retry) {
+      await click('Retry');
+      expect(body(1)).toEqual(body(0));
+      expect(content()).toBe('A clear sentence.');
+    }
+    expect(editor.history.undos).toHaveLength(1);
+    await click('Undo');
+    expect(content()).toBe('A rough sentence.');
+    expect(find('Undo')).toBeUndefined();
+  }
+);
+
 it('floats above a selection in a 60px editor, falls below near the viewport top, and hides when scrolled out', async () => {
   const { select, editable } = await mount({ phone: false });
   const container = vi
@@ -408,24 +428,29 @@ it('retries a startup 503 in the same mounted room', async () => {
 });
 
 it.each([true, false])(
-  'a rewrite 503 keeps Retry unless status returns disabled (enabled: %s)',
+  'a rewrite 503 keeps feedback visible after revalidation (enabled: %s)',
   async (stillEnabled) => {
     const statusProbe = vi
       .fn()
       .mockImplementationOnce(() => Response.json(enabled))
       .mockImplementation(() => Response.json({ ...enabled, enabled: stillEnabled }));
-    const { content } = await mount({ statusProbe });
+    const { content, editor } = await mount({ statusProbe });
     send.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await click('AI edit');
     await click('Run');
     expect(statusProbe).toHaveBeenCalledTimes(2);
     expect(content()).toBe('A rough sentence.');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      'AI couldn’t edit the text'
+    );
     if (!stillEnabled) {
       expect(find('AI edit')).toBeUndefined();
       expect(find('Retry')).toBeUndefined();
+      expect(find('Dismiss')).toBeDefined();
+      await act(async () => editor.insertText('!'));
+      expect(host.querySelector('[role="alert"]')).toBeNull();
       return;
     }
-    expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(find('Retry')).toBeDefined();
     send.mockResolvedValueOnce(answer('A cleaner sentence.'));
     await click('Retry');

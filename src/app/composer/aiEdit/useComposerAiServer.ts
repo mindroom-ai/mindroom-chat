@@ -72,7 +72,9 @@ export const useComposerAiServer = (roomId: string) => {
       clearTimeout(timer);
     };
   }, [key, missingUntil, revision]);
-  return result?.key === key && result?.missingUntil === missingUntil
-    ? { key: result.key, status: result.status, revalidate, markMissing }
-    : undefined;
+  if (!key) return undefined;
+  const status =
+    result?.key === key && result.missingUntil === missingUntil ? result.status : undefined;
+  // Availability can turn off without the composer changing servers or destinations.
+  return { key, status, revalidate, markMissing };
 };
