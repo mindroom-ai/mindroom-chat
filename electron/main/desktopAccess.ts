@@ -10,6 +10,7 @@ import {
 import type {
   DesktopAccessAccountSnapshot,
   DesktopAccessBrowserExtensionInstall,
+  DesktopAccessControllerConfig,
   DesktopAccessDeviceStatus,
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
@@ -85,6 +86,25 @@ export type { DesktopBridgeClient };
 const GESTURE_WINDOW_MS = 10_000;
 const SETUP_AUTH_TTL_MS = 180_000;
 const LOGIN_TIMEOUT_MS = 120_000;
+type ControllerIdentity = Pick<DesktopAccessControllerConfig, 'user_id' | 'device_id' | 'ed25519'>;
+
+const matchesController = (entry: ControllerIdentity, controller: ControllerIdentity): boolean =>
+  entry.user_id === controller.user_id &&
+  entry.device_id === controller.device_id &&
+  entry.ed25519 === controller.ed25519;
+
+// These failures do not prove a config write was rejected by the helper.
+const unconfirmedUpsertCodes = new Set([
+  'timeout',
+  'helper_exited',
+  'helper_stopped',
+  'write_failed',
+  'internal_error',
+  'INCOMPATIBLE_HELPER',
+  'ACCOUNT_NOT_FOUND',
+  'controller_missing',
+]);
+
 /**
  * What one consent click still authorizes, in the order a setup runs. It only moves forward:
  * a sign-in or a pairing, then a pairing, then finishing the setup of the controller that paired.
@@ -92,6 +112,7 @@ const LOGIN_TIMEOUT_MS = 120_000;
  */
 type SetupAuth = { expiresAt: number; accountKey: string } & (
   | { stage: 'login_or_pair' | 'pair_only' }
+  | { stage: 'upsert'; controller: ControllerIdentity; wasRunning: boolean }
   | {
       stage: 'finish' | 'abort';
       controllerKey: string;
@@ -99,6 +120,8 @@ type SetupAuth = { expiresAt: number; accountKey: string } & (
       startUnconfirmed?: true;
     }
 );
+
+type SetupRollbackAuth = Exclude<SetupAuth, { stage: 'login_or_pair' | 'pair_only' }>;
 
 export type DesktopAccessOptions = {
   platform?: NodeJS.Platform;
@@ -437,7 +460,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     const clicked = consumeGesture();
     if (!matchesSetupAccount(accountKey)) return false;
     const auth = activeSetupAuth();
-    if (auth?.stage === 'abort') return false;
+    if (auth?.stage === 'abort' || auth?.stage === 'upsert') return false;
     return clicked || (auth?.stage === 'finish' && auth.controllerKey === controllerKey);
   };
 
@@ -983,6 +1006,54 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return result;
   };
 
+  const rollbackPairing = async (
+    auth: SetupRollbackAuth
+  ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
+    if (auth.stage !== 'upsert') return rollbackSetup(auth);
+    const { accountKey, controller } = auth;
+    const epoch = revocationEpoch;
+    const result = await runBridge(
+      () => true,
+      async (client) => {
+        await fetchStatus(client);
+        guardAccount(epoch, accountKey);
+        if (setupAuth !== auth) {
+          throw new DesktopHelperError(
+            'SETUP_SUPERSEDED',
+            'Computer Access setup changed during rollback.'
+          );
+        }
+        const slot = requireAccountStatus(accountKey);
+        const installed = slot.config.controllers.find((entry) =>
+          matchesController(entry, controller)
+        );
+        if (!installed) {
+          // A running helper can still be verifying the device before it writes the config.
+          if (auth.wasRunning || isBridgeRunning(slot)) {
+            throw new DesktopHelperError(
+              'PAIR_UPSERT_UNCONFIRMED',
+              'Could not confirm whether the controller was installed.'
+            );
+          }
+          setupAuth = undefined;
+          return undefined;
+        }
+        const cleanupAuth: Extract<SetupAuth, { controllerKey: string }> = {
+          stage: 'abort',
+          expiresAt: now() + SETUP_AUTH_TTL_MS,
+          accountKey,
+          controllerKey: installed.controller_key,
+          newlyAdded: true,
+        };
+        setupAuth = cleanupAuth;
+        return cleanupAuth;
+      },
+      true
+    );
+    if (!result.ok) return result;
+    return result.value ? rollbackSetup(result.value) : { ok: true, value: syncUi() };
+  };
+
   const trackSetupWork = <T>(work: Promise<DesktopResult<T>>): Promise<DesktopResult<T>> => {
     const pending = work.finally(() => {
       setupWork = undefined;
@@ -1063,8 +1134,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           // Finish any submitted RPC, then roll back an uncommitted setup while the helper is alive.
           await setupWork;
           const auth = setupAuth;
-          if (auth?.stage === 'finish' || auth?.stage === 'abort') {
-            const result = await rollbackSetup(auth);
+          if (auth?.stage === 'finish' || auth?.stage === 'abort' || auth?.stage === 'upsert') {
+            const result = await rollbackPairing(auth);
             if (!result.ok)
               throw new DesktopHelperError(result.code, result.message ?? result.code);
           }
@@ -1185,48 +1256,61 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           async (scoped, client): Promise<DesktopAccessPairResult> => {
             cleanup.assertPairAllowed(accountKey);
             const current = requireAccountStatus(accountKey);
+            const controller: ControllerIdentity = {
+              user_id: req.controller.userId,
+              device_id: req.controller.deviceId,
+              ed25519: req.controller.ed25519,
+            };
+            // A device already in the config is never removable by this attempt's rollback.
             const existedBefore = current.config.controllers.some(
-              (c) =>
-                c.user_id === req.controller.userId &&
-                c.device_id === req.controller.deviceId &&
-                c.ed25519 === req.controller.ed25519
+              (entry) =>
+                entry.user_id === controller.user_id && entry.device_id === controller.device_id
             );
-            await scoped.request('upsert_controller', {
-              expected_revision: current.config.revision,
-              controller: {
-                user_id: req.controller.userId,
-                device_id: req.controller.deviceId,
-                ed25519: req.controller.ed25519,
-              },
-              allowed_requester_ids: req.allowedRequesterIds,
-              allowed_agent_names: req.allowedAgentNames,
-            });
-            const after = requireAccountStatus(accountKey);
-            const matched = after.config.controllers.find(
-              (c) =>
-                c.user_id === req.controller.userId &&
-                c.device_id === req.controller.deviceId &&
-                c.ed25519 === req.controller.ed25519
-            );
-            if (!matched)
-              throw new DesktopHelperError('controller_missing', 'Upserted controller not found.');
-            const auth: Extract<SetupAuth, { controllerKey: string }> = {
-              stage: 'abort',
-              expiresAt: now() + SETUP_AUTH_TTL_MS,
-              accountKey,
-              controllerKey: matched.controller_key,
-              newlyAdded: !existedBefore,
-            };
-            // Own a new controller as soon as it is installed, even before the pair reply.
-            if (auth.newlyAdded) setupAuth = auth;
-            let res: {
-              device_id?: string;
-              device_ed25519?: string;
-              verification?: string;
-              confirmation_command?: string;
-              agent_confirmation_command?: string;
-            };
+            let rollbackAuth: SetupRollbackAuth | undefined;
+            if (!existedBefore) {
+              rollbackAuth = {
+                stage: 'upsert',
+                expiresAt: now() + SETUP_AUTH_TTL_MS,
+                accountKey,
+                controller,
+                wasRunning: isBridgeRunning(current),
+              };
+              setupAuth = rollbackAuth;
+            }
             try {
+              await scoped.request('upsert_controller', {
+                expected_revision: current.config.revision,
+                controller,
+                allowed_requester_ids: req.allowedRequesterIds,
+                allowed_agent_names: req.allowedAgentNames,
+              });
+              const after = requireAccountStatus(accountKey);
+              const matched = after.config.controllers.find((entry) =>
+                matchesController(entry, controller)
+              );
+              if (!matched)
+                throw new DesktopHelperError(
+                  'controller_missing',
+                  'Upserted controller not found.'
+                );
+              const auth: Extract<SetupAuth, { controllerKey: string }> = {
+                stage: 'abort',
+                expiresAt: now() + SETUP_AUTH_TTL_MS,
+                accountKey,
+                controllerKey: matched.controller_key,
+                newlyAdded: !existedBefore,
+              };
+              if (auth.newlyAdded) {
+                rollbackAuth = auth;
+                setupAuth = auth;
+              }
+              type PairReply = {
+                device_id?: string;
+                device_ed25519?: string;
+                verification?: string;
+                confirmation_command?: string;
+                agent_confirmation_command?: string;
+              };
               clearConsent(matched.controller_key, accountKey);
               if (existedBefore && (isBridgeRunning(after) || isBridgeRunning(current))) {
                 const warning = await cleanup.revokeControllerGrants(
@@ -1238,7 +1322,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
                 if (warning) throw warning;
               }
               cleanup.assertPairAllowed(accountKey);
-              res = await scoped.request('pair', {
+              const res = await scoped.request<PairReply>('pair', {
                 code: req.code,
                 expected_revision: after.config.revision,
                 controller_key: matched.controller_key,
@@ -1247,33 +1331,41 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
                   : {}),
               });
               guardNotStopping();
+              auth.stage = 'finish';
+              auth.expiresAt = now() + SETUP_AUTH_TTL_MS;
+              setupAuth = auth;
+              return {
+                controllerKey: matched.controller_key,
+                deviceId: res.device_id ?? after.pairing.device_id ?? '',
+                deviceEd25519: res.device_ed25519 ?? '',
+                verification: res.verification ?? '',
+                confirmationCommand: res.confirmation_command ?? '',
+                ...(res.agent_confirmation_command
+                  ? { agentConfirmationCommand: res.agent_confirmation_command }
+                  : {}),
+                snapshot: syncUi(),
+              };
             } catch (error) {
-              // Orderly shutdown owns rollback once it starts draining setupWork.
-              if (!stopPromise && setupAuth === auth) {
-                const result = await rollbackSetup(auth);
-                if (!result.ok)
-                  throw new DesktopHelperError(
-                    error instanceof DesktopHelperError ? error.code : 'INTERNAL_ERROR',
-                    `${errorMessage(error)} Pairing cleanup incomplete: ${result.message ?? result.code}`
-                  );
+              if (rollbackAuth && setupAuth === rollbackAuth) {
+                if (
+                  rollbackAuth.stage === 'upsert' &&
+                  error instanceof DesktopHelperError &&
+                  !unconfirmedUpsertCodes.has(error.code)
+                ) {
+                  setupAuth = undefined;
+                } else if (!stopPromise) {
+                  // Orderly shutdown owns rollback once it starts draining setupWork.
+                  const result = await rollbackPairing(rollbackAuth);
+                  if (!result.ok)
+                    throw new DesktopHelperError(
+                      error instanceof DesktopHelperError ? error.code : 'INTERNAL_ERROR',
+                      `${errorMessage(error)} Pairing cleanup incomplete: ${result.message ?? result.code}`
+                    );
+                }
               }
               syncUi();
               throw error;
             }
-            auth.stage = 'finish';
-            auth.expiresAt = now() + SETUP_AUTH_TTL_MS;
-            setupAuth = auth;
-            return {
-              controllerKey: matched.controller_key,
-              deviceId: res.device_id ?? after.pairing.device_id ?? '',
-              deviceEd25519: res.device_ed25519 ?? '',
-              verification: res.verification ?? '',
-              confirmationCommand: res.confirmation_command ?? '',
-              ...(res.agent_confirmation_command
-                ? { agentConfirmationCommand: res.agent_confirmation_command }
-                : {}),
-              snapshot: syncUi(),
-            };
           }
         )
       );

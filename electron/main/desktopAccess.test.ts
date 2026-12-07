@@ -1902,6 +1902,78 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
+  it.each(['new', 'quit', 'existing', 'status timeout'] as const)(
+    'reconciles a committed upsert whose reply timed out (%s)',
+    async (scenario) => {
+      const { access, fake } = makeConsentHarness();
+      const pairReq = {
+        controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
+        allowedRequesterIds: ['@requester:example.test'],
+        allowedAgentNames: ['general'],
+        code: 'PAIR-CODE',
+      };
+      if (scenario === 'existing') {
+        access.noteGesture();
+        const paired = await access.pair(pairReq, testAccountKey);
+        if (!paired.ok) throw new Error(paired.code);
+        expect(
+          await access.finishSetup(
+            { controllerKey: paired.value.controllerKey, mode: 'full' },
+            testAccountKey
+          )
+        ).toMatchObject({ ok: true });
+      } else {
+        await fake.client.start();
+      }
+      const request = vi.mocked(fake.client.request);
+      const original = request.getMockImplementation()!;
+      const committed = deferred();
+      const timeOutReply = deferred();
+      const upsertTimeout = new DesktopHelperError('timeout', 'Upsert reply timed out.');
+      fake.setOnStatus(() => {});
+      request.mockClear().mockImplementation(async (action, params) => {
+        if (scenario === 'status timeout' && action === 'status') {
+          throw new DesktopHelperError('timeout', 'Reconciliation status timed out.');
+        }
+        const reply = await original(action, params);
+        if (action === 'upsert_controller') {
+          committed.resolve();
+          await timeOutReply.promise;
+          throw upsertTimeout;
+        }
+        return reply;
+      });
+      access.noteGesture();
+      const pairing = access.pair(pairReq, testAccountKey);
+      await committed.promise;
+      expect(fake.currentStatus().config.controllers).toHaveLength(1);
+      const quitting = scenario === 'quit' ? access.stop() : undefined;
+      timeOutReply.resolve();
+      const result = await pairing;
+      expect(result).toMatchObject({ ok: false, code: upsertTimeout.code });
+      await quitting;
+      const actions = request.mock.calls.map(([action]) => action);
+      if (scenario === 'status timeout') {
+        expect(result).toMatchObject({
+          message: expect.stringContaining(
+            'Pairing cleanup incomplete: Reconciliation status timed out.'
+          ),
+        });
+        expect(actions).toEqual(['upsert_controller', 'status']);
+      } else if (scenario === 'existing') {
+        expect(actions).toEqual(['upsert_controller']);
+      } else {
+        expect(actions).toEqual(['upsert_controller', 'status', 'status', 'remove_controller']);
+      }
+      expect(fake.currentStatus().config.controllers).toHaveLength(
+        scenario === 'existing' || scenario === 'status timeout' ? 1 : 0
+      );
+      request.mockImplementation(original);
+      await access.stop();
+      expect(fake.currentStatus().config.controllers).toHaveLength(scenario === 'existing' ? 1 : 0);
+    }
+  );
+
   it.each(['success', 'failure'] as const)(
     'drains a pending pair (%s) on quit and removes its newly installed controller',
     async (outcome) => {
