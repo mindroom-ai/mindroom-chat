@@ -120,6 +120,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Vitest uses BASE...HEAD. On a PR merge checkout, the base is HEAD's first parent.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -133,7 +137,59 @@ jobs:
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Unit tests
-        run: npx vitest run
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          full_suite() {
+            printf 'Running full unit suite: %s\n' "$1"
+            npx vitest run
+            exit
+          }
+
+          [[ "$GITHUB_EVENT_NAME" == pull_request ]] || full_suite "not a pull request"
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse --verify HEAD^1)" != "$BASE_SHA" ]]; then
+            full_suite "PR base is not the first parent of the checkout"
+          fi
+          if ! status="$(git status --porcelain)" || [[ -n "$status" ]]; then
+            full_suite "working tree is not known to be clean"
+          fi
+
+          paths="$(mktemp)"
+          trap 'rm -f -- "$paths"' EXIT
+          if ! git diff --name-status --no-renames -z "$BASE_SHA...HEAD" -- > "$paths"; then
+            full_suite "could not diff against the PR base"
+          fi
+          [[ -s "$paths" ]] || full_suite "empty PR diff"
+          while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+            if [[ "$status" != [AM] || ! -f "$path" || -L "$path" ]]; then
+              full_suite "not a regular file addition or edit: $(printf '%q' "$path")"
+            fi
+            # Only ordinary app TS modules are eligible, not global setup inputs or test data.
+            case "$path" in
+              */test/*|*/test-utils/*|*/fixtures/*|*/__fixtures__/*|*/__mocks__/*|*.setup.*|*.d.ts|*.css.ts|\
+              src/app/i18n/englishResources.ts|src/app/rich-text/lazyKatex.tsx|src/app/ui/glass/GlassPrimitives.tsx) ;;
+              src/app/*.ts|src/app/*.tsx) continue ;;
+            esac
+            full_suite "outside the affected-test allowlist: $(printf '%q' "$path")"
+          done < "$paths"
+
+          # Source scans, filesystem reads and external builds can bypass Vite's module graph.
+          if ! git grep -l -z -E \
+            -e 'node:(fs|child_process)\b|from .(fs|child_process|vite|eslint|typescript)\b' \
+            -e '/architecture\b|import\.meta\.glob|withServePy|\b(readFileSync|readdirSync|existsSync|globSync|createRequire)\b' \
+            -- ':(glob)src/**/*.test.ts' ':(glob)src/**/*.test.tsx' \
+               ':(glob)electron/**/*.test.ts' ':(glob)scripts/**/*.test.ts' > "$paths"; then
+            full_suite "could not identify tests with out-of-graph inputs"
+          fi
+          mapfile -d '' -t disk_tests < "$paths"
+
+          printf 'Running affected unit tests (--changed %s)\n' "$BASE_SHA"
+          npx vitest run --changed "$BASE_SHA" --passWithNoTests
+          printf 'Running %s unit test files with possible out-of-graph inputs\n' "${#disk_tests[@]}"
+          npx vitest run "${disk_tests[@]}"
 
   e2e:
     name: End-to-end smoke specs
@@ -169,7 +225,14 @@ jobs:
       # The runner image already has the libraries Chromium needs; `--with-deps` only added fonts the
       # smoke specs do not look at (no screenshots), and its apt step fails whenever the Ubuntu archive
       # mirrors cannot be reached.
+      - name: Restore Playwright Chromium
+        id: playwright
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('package-lock.json') }}
       - name: Install Chromium
+        if: steps.playwright.outputs.cache-hit != 'true'
         run: npx playwright install chromium
       - name: Build
         id: build
