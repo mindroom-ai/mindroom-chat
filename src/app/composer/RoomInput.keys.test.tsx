@@ -54,6 +54,9 @@ const state = vi.hoisted(() => ({
   ),
 }));
 
+vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
+vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
+
 vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {

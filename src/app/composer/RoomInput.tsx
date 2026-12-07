@@ -117,6 +117,9 @@ import {
 } from './useRoomInputUploadTransport';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { VoiceMessageIcon } from './voice/VoiceMessageIcon';
+import { AiEditSparkle, ComposerAiEdit } from './aiEdit/ComposerAiEdit';
+import { Anchor as AiEditAnchor } from './aiEdit/ComposerAiEdit.css';
+import { useComposerAiEdit } from './aiEdit/useComposerAiEdit';
 import { useRoomInputDictation } from './dictation/useRoomInputDictation';
 import { handoffComposerDictationSend } from './dictation/dictationSendHandoff';
 import { useVoiceComposer } from './voiceHoldShortcut';
@@ -574,6 +577,22 @@ export function RoomInput({
     [deferredDraft, room, transport]
   );
 
+  // Only `@` mentions, `:` emoji, and `!` and `/` commands with a match show a menu; anything
+  // else sends on Enter.
+  const slashQuery = isSlashCommandQuery(editor, autocompleteQuery) ? autocompleteQuery : undefined;
+  let autocompleteMenuOpen = false;
+  if (autocompleteQuery && isRoomInputAutocompleteQuery(autocompleteQuery)) {
+    autocompleteMenuOpen =
+      getCommandSuggestions(MINDROOM_COMMANDS, autocompleteQuery.text).length > 0;
+  } else if (slashQuery) {
+    autocompleteMenuOpen = getCommandSuggestions(commandList, slashQuery.text).length > 0;
+  } else if (autocompleteQuery) {
+    autocompleteMenuOpen =
+      (autocompleteQuery.prefix === AutocompletePrefix.UserMention ||
+        autocompleteQuery.prefix === AutocompletePrefix.Emoticon) &&
+      !suggestionMenuEmpty;
+  }
+
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dictationOwnerKey = `${textKey}:${view ?? 'room'}`;
   const dictation = useRoomInputDictation({
@@ -612,6 +631,18 @@ export function RoomInput({
     stagedDraftKey,
     prepareAttachmentsForSend,
   });
+
+  const closeAutocomplete = useCallback(() => setAutocompleteQuery(undefined), []);
+  const aiEdit = useComposerAiEdit({
+    editor,
+    roomId,
+    ownerKey: dictationOwnerKey,
+    hidden: conversationHidden,
+    autocomplete: autocompleteMenuOpen,
+    onOpen: closeAutocomplete,
+    transcriber: dictation.instructionTranscriber,
+  });
+  const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies
   // in its thread; the send session keeps it on the message for a retry. A question asked from
@@ -948,6 +979,7 @@ export function RoomInput({
   const handleSend = useCallback(
     (explicitMode?: MidTurnMode, waited = false, options?: { voiceOnly?: boolean }) => {
       if (ask && !ask.canSend()) return Promise.resolve();
+      clearAiEdit();
       const sending = submit(explicitMode, waited, options);
       sending.catch((error: unknown) => {
         // eslint-disable-next-line no-console
@@ -955,28 +987,14 @@ export function RoomInput({
       });
       return sending;
     },
-    [ask, submit]
+    [ask, clearAiEdit, submit]
   );
-
-  // Only `@` mentions, `:` emoji, and `!` and `/` commands with a match show a menu; anything
-  // else sends on Enter.
-  const slashQuery = isSlashCommandQuery(editor, autocompleteQuery) ? autocompleteQuery : undefined;
-  let autocompleteMenuOpen = false;
-  if (autocompleteQuery && isRoomInputAutocompleteQuery(autocompleteQuery)) {
-    autocompleteMenuOpen =
-      getCommandSuggestions(MINDROOM_COMMANDS, autocompleteQuery.text).length > 0;
-  } else if (slashQuery) {
-    autocompleteMenuOpen = getCommandSuggestions(commandList, slashQuery.text).length > 0;
-  } else if (autocompleteQuery) {
-    autocompleteMenuOpen =
-      (autocompleteQuery.prefix === AutocompletePrefix.UserMention ||
-        autocompleteQuery.prefix === AutocompletePrefix.Emoticon) &&
-      !suggestionMenuEmpty;
-  }
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isComposing(event.nativeEvent)) return;
+      onAiEditKeyDown(event);
+      if (event.defaultPrevented) return;
       setCommandProblem(undefined);
       const keyEvent = event.nativeEvent ?? event;
       if (toggleKeyboardShortcut(editor, event)) return;
@@ -991,7 +1009,7 @@ export function RoomInput({
         void handleSend();
       }
     },
-    [autocompleteMenuOpen, editor, enterForNewline, handleSend, isComposing]
+    [autocompleteMenuOpen, editor, enterForNewline, handleSend, isComposing, onAiEditKeyDown]
   );
 
   const syncAutocompleteQuery = useCallback(() => {
@@ -1018,6 +1036,7 @@ export function RoomInput({
     const draftBefore = store.get(draftAtom);
     saveDraft();
     attachments.onEditorChange();
+    onAiEditChange();
     const empty = isEmptyEditor(editor);
     setNoText(holdsNoText(editor, parseCommands));
     setEmpty(empty);
@@ -1025,9 +1044,17 @@ export function RoomInput({
     // tap, a cleared draft) comes without one, which would leave it naming text that is gone.
     if (empty) setAutocompleteQuery(undefined);
     if (store.get(draftAtom) !== draftBefore) sendTypingStatus(!empty);
-  }, [attachments, editor, parseCommands, saveDraft, sendTypingStatus, store, textKey]);
+  }, [
+    attachments,
+    editor,
+    onAiEditChange,
+    parseCommands,
+    saveDraft,
+    sendTypingStatus,
+    store,
+    textKey,
+  ]);
 
-  const closeAutocomplete = useCallback(() => setAutocompleteQuery(undefined), []);
   const insertEmoji = useCallback(
     (insert: () => void) => {
       insert();
@@ -1184,6 +1211,7 @@ export function RoomInput({
   return (
     <div
       ref={setComposerRef}
+      className={aiEdit.selection && !phone ? AiEditAnchor : undefined}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
@@ -1230,6 +1258,7 @@ export function RoomInput({
       )}
       {recorder}
       {dictation.capsule}
+      <ComposerAiEdit ai={aiEdit} editor={editor} root={rootRef} phone={phone} />
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
@@ -1352,6 +1381,7 @@ export function RoomInput({
                 onAttachAppLogs={attachments.attachAppLogs}
               />
             )}
+            <AiEditSparkle ai={aiEdit} />
             {dictation.button}
             {showPhoneEmptyVoice ? (
               voice.microphone

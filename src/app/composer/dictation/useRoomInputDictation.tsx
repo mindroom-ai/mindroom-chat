@@ -46,6 +46,7 @@ import {
   clearLiveCapture,
   discardLiveCapture,
   liveCaptureAtom,
+  instructionMicAtom,
   shouldConfirmCaptureDiscard,
   trackCaptureDiscard,
 } from '../capture/liveCapture';
@@ -68,7 +69,12 @@ import {
   registerMountedDictationOwner,
   type CreateVoiceUploadItems,
 } from './dictationSendHandoff';
-import type { DictationPhase, DictationSession, DictationSessionOptions } from './dictationSession';
+import type {
+  DictationPhase,
+  DictationSession,
+  DictationSessionOptions,
+  DictationTranscriber,
+} from './dictationSession';
 import { insertDictatedText } from './insertDictatedText';
 import {
   createNativeIOSDictationTranscriber,
@@ -104,6 +110,7 @@ export type UseRoomInputDictationOptions = {
 };
 
 export type RoomInputDictationFeature = {
+  instructionTranscriber?: () => DictationTranscriber;
   available: boolean;
   blocksSubmit: boolean;
   canSend: boolean;
@@ -269,6 +276,7 @@ export const useRoomInputDictation = ({
   const detachedSends = useAtomValue(detachedDictationSendsAtom);
   const detachedEntry = detachedSends.get(sendKey);
   const liveCapture = useAtomValue(liveCaptureAtom);
+  const instructionMic = useAtomValue(instructionMicAtom);
   const liveSession = liveCapture?.kind === 'dictation' ? liveCapture.session : undefined;
   const voiceAutoSendPending = useAtomValue(voiceAutoSendPendingAtom);
   const dictationRestores = useAtomValue(dictationRestoresAtom);
@@ -444,6 +452,7 @@ export const useRoomInputDictation = ({
       if (nativeMicrophoneBusy(store)) return false;
       if (
         store.get(liveCaptureAtom) !== undefined ||
+        store.get(instructionMicAtom) !== undefined ||
         store.get(voiceAutoSendPendingAtom) ||
         store.get(detachedDictationSendsAtom).has(sendKey) ||
         restoresPending(store.get(dictationRestoresAtom), store.get(voiceDraftRestoresAtom))
@@ -578,7 +587,9 @@ export const useRoomInputDictation = ({
             }
             const { journalId } = result;
             if (journalId) {
-              void trackCaptureDiscard(store, () => deleteCapture(journalId).catch(() => undefined));
+              void trackCaptureDiscard(store, () =>
+                deleteCapture(journalId).catch(() => undefined)
+              );
             }
             clearLiveCapture(store, session);
           } else if (result.status === 'cancelled') {
@@ -852,6 +863,7 @@ export const useRoomInputDictation = ({
     !provider ||
     detachedEntry !== undefined ||
     liveCapture !== undefined ||
+    instructionMic !== undefined ||
     voiceAutoSendPending ||
     restoresPending();
   const label = temporarilyUnavailable
@@ -953,6 +965,7 @@ export const useRoomInputDictation = ({
     ) : null;
 
   return {
+    instructionTranscriber: nativeCallBusy ? undefined : provider?.createClient,
     available,
     blocksSubmit,
     canSend,
