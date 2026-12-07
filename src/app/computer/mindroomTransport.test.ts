@@ -227,6 +227,30 @@ it.each(['GET', 'POST'])(
   }
 );
 
+it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503', async (method) => {
+  vi.useFakeTimers();
+  const { transport, signIn, target, send } = fake();
+  signIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  expect(await (await transport.send(PATH, { method })).text()).toBe('matrix');
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method });
+
+  expect(await (await transport.send(PATH)).text()).toBe('matrix');
+  expect(signIn).toHaveBeenCalledTimes(1);
+  expect(target).not.toHaveBeenCalled();
+});
+
+it('propagates a target 503 without replaying the mutation over Matrix', async () => {
+  const { transport, target, send } = fake();
+  target.mockResolvedValueOnce(Response.json({ error: 'busy' }, { status: 503 }));
+  await expect(transport.request(PATH, { method: 'POST' })).rejects.toMatchObject({
+    name: 'MindroomServerError',
+    status: 503,
+    body: { error: 'busy' },
+  });
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.each(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])(
   'does not replay an ambiguous %s',
   async (method) => {

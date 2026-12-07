@@ -263,7 +263,7 @@ export class MindroomTransport {
         : error;
       if (
         !(failure instanceof MindroomServerError) ||
-        !(failure.status === 0 || (signInFailed && failure.status === 403))
+        !(failure.status === 0 || (signInFailed && (failure.status === 403 || failure.status === 503)))
       )
         throw failure;
       if (fallback) {
