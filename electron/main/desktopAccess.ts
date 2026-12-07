@@ -1425,7 +1425,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             clearConsent(matched.controller_key, accountKey);
             if (oldKey) {
               const warning = await (observing?.attempt ??
-                (!confirmsNoControllerGrants(current, oldKey)
+                (!confirmsNoControllerGrants(current, oldKey) ||
+                !confirmsNoControllerGrants(after, oldKey)
                   ? revokeControllerGrants(
                       client,
                       accountKey,

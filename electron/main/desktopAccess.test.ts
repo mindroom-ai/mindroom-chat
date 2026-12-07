@@ -1560,6 +1560,40 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
+  it('does not pair when a reply-only upsert loses wire proof that an idle controller is safe', async () => {
+    const { access, fake, controllerKey } = await grantFullAccess();
+    await access.stopActiveControl();
+    const before = fake.client.lastStatus()!;
+    const slot = before.accounts[testAccountKey]!;
+    expect(confirmsNoControllerGrants(slot, controllerKey)).toBe(true);
+    const after = {
+      ...before,
+      accounts: { [testAccountKey]: normalizeSlotStatus({ ...slot, shell: undefined }) },
+    };
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockClear().mockImplementation(async (action, params) => {
+      // No pushed status: the missing shell evidence is visible only in the reply.
+      if (action === 'upsert_controller' || action === 'status') return { status: after };
+      if (action === 'revoke_shell')
+        throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
+      return original(action, params);
+    });
+    access.noteGesture();
+    expect(await access.pair(pairReq, testAccountKey)).toMatchObject({
+      ok: false,
+      code: 'REVOKE_INCOMPLETE',
+    });
+    expect(request).toHaveBeenCalledWith(
+      'revoke_shell',
+      { account_key: testAccountKey, controller_key: controllerKey },
+      undefined
+    );
+    expect(request).toHaveBeenCalledWith('stop', { account_key: testAccountKey }, undefined);
+    expect(request.mock.calls.map(([action]) => action)).not.toContain('pair');
+    await access.stop();
+  });
+
   it('revokes shell and stops the account if stale consent is pruned with shell status missing', async () => {
     const { access, fake, controllerKey, userDataDir, onStatusChange } = await grantFullAccess();
     fake.omitShellFromWire();
