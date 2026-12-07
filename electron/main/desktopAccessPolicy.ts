@@ -24,6 +24,7 @@ export type DesktopBridgeClient = {
   start(): Promise<void>;
   stop(): Promise<void>;
   isRunning(): boolean;
+  supportsBrowserExtensionInstall(): boolean;
   lastStatus(): DesktopAccessDeviceStatus | null;
   request<T = Record<string, unknown>>(
     action: string,
