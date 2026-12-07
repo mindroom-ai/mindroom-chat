@@ -330,6 +330,29 @@ describe('useDesktopAccessSnapshot', () => {
     expect(mock.listenerCount()).toBe(1);
   });
 
+  it('queues one permission reconnect when views mount during a passive read', async () => {
+    const initial = makeSnapshot();
+    const refreshed = makeSnapshot({ accessibility: 'missing' });
+    const mock = createMockBridge(refreshed);
+    let resolveStatus!: (value: { ok: true; value: DesktopAccessSnapshot }) => void;
+    vi.mocked(mock.desktopAccess.status).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      })
+    );
+    renderHook(() => useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY }));
+    const usePermissions = () =>
+      useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true });
+    const first = renderHook(usePermissions);
+    const second = renderHook(usePermissions);
+    expect(vi.mocked(mock.desktopAccess.status).mock.calls).toEqual([[]]);
+
+    await act(async () => resolveStatus({ ok: true, value: initial }));
+    expect(vi.mocked(mock.desktopAccess.status).mock.calls).toEqual([[], ['reconnect']]);
+    expect(first.result.current.deviceSnapshot).toBe(refreshed);
+    expect(second.result.current.deviceSnapshot).toBe(refreshed);
+  });
+
   it('reprojects pushed status on account changes and never falls back to another homeserver', async () => {
     const mine = makeSnapshot();
     const otherHomeserver = 'https://matrix2.example.org';

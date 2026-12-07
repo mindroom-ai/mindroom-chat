@@ -260,6 +260,23 @@ describe('DesktopBridgeProcess', () => {
     expect(proc.lastStatus()).toBeNull();
   });
 
+  it('can stop and retry after a spawn failure without an exit event', async () => {
+    const dir = makeTempDir();
+    const proc = new DesktopBridgeProcess({ binaryPath: path.join(dir, 'fake-helper.mjs') });
+    const startup = proc.start();
+    const stopped = proc.stop();
+    await expect(startup).rejects.toMatchObject({ code: 'spawn_failed' });
+    await stopped;
+
+    writeFakeHelper(dir);
+    try {
+      await proc.start();
+      expect(proc.isRunning()).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  });
+
   it('speaks NDJSON over stdio with real args, correlates concurrent requests, normalizes pushed status, and stops cleanly', async () => {
     const dir = makeTempDir();
     const helperBin = writeFakeHelper(dir);

@@ -79,7 +79,8 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
     loading: Boolean(access),
   };
   let subscribed = false;
-  let reading = false;
+  let reading: 'passive' | 'reconnect' | undefined;
+  let reconnectQueued = false;
   const update = (next: typeof state) => {
     if (!access) return;
     state = next;
@@ -89,8 +90,12 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
     update({ deviceSnapshot, error: null, loading: false });
   const setError = (error: string | null) => update({ ...state, error, loading: false });
   const refresh = async (...args: Parameters<DesktopAccessBridge['status']>): Promise<void> => {
-    if (!access || reading) return;
-    reading = true;
+    if (!access) return;
+    if (reading) {
+      if (reading === 'passive' && args[0] === 'reconnect') reconnectQueued = true;
+      return;
+    }
+    reading = args[0] ?? 'passive';
     const before = state;
     try {
       const next = unwrapDesktopResult(await access.status(...args));
@@ -99,7 +104,11 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
     } catch (cause) {
       if (state === before) setError(errorMessage(cause));
     } finally {
-      reading = false;
+      reading = undefined;
+      if (reconnectQueued) {
+        reconnectQueued = false;
+        void refresh('reconnect');
+      }
     }
   };
   const subscribe = (probePermissions: boolean) => (listener: () => void) => {

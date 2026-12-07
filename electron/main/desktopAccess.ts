@@ -196,7 +196,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let setupAuth: SetupAuth | undefined;
   let setupGeneration = 0;
   let helperError: string | null = null;
-  let autoRecoveryUsed = false;
+  let automaticProbeBlocked = false;
   let latestStatus: DesktopAccessDeviceStatus | null = null;
   let stopped = false;
   let stopPromise: Promise<void> | undefined;
@@ -439,14 +439,23 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const requireBridge = async (
-    source: 'action' | 'probe' = 'action'
+    source: 'explicit' | 'probe' | 'startup' = 'explicit'
   ): Promise<DesktopBridgeClient> => {
     if (!bridge || stopped) {
       throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
     }
-    if (!bridge.isRunning()) await bridge.start();
-    if (!latestStatus) await fetchStatus(bridge);
-    if (source === 'action') autoRecoveryUsed = false;
+    try {
+      if (!bridge.isRunning()) await bridge.start();
+      if (source === 'startup' || !latestStatus) await fetchStatus(bridge);
+    } catch (error) {
+      if (error instanceof DesktopHelperError && error.code === 'unsupported_protocol_version') {
+        automaticProbeBlocked = true;
+        helperError = error.message;
+        syncUi();
+      }
+      throw error;
+    }
+    if (source !== 'probe') automaticProbeBlocked = false;
     return bridge;
   };
 
@@ -676,26 +685,23 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       stopped ||
       !bridge ||
       latestStatus ||
-      (autoRecoveryUsed && mode !== 'reconnect') ||
+      (automaticProbeBlocked && mode !== 'reconnect') ||
       (!bridge.isRunning() && !hasSavedState())
     )
       return undefined;
 
     // Initial status from a replacement is not proof that it will stay up. Passive reads
     // leave the helper stopped after its one automatic restart; only a successful reconnect re-arms it.
-    if (mode === 'auto') autoRecoveryUsed = true;
-    statusProbe = requireBridge('probe')
-      .then(
-        () => {
-          if (mode === 'reconnect') autoRecoveryUsed = false;
-        },
-        (error: unknown) => {
-          helperError = error instanceof Error ? error.message : String(error);
-        }
-      )
-      .finally(() => {
+    if (mode === 'auto') automaticProbeBlocked = true;
+    statusProbe = (async () => {
+      try {
+        await requireBridge(mode === 'reconnect' ? 'explicit' : 'probe');
+      } catch (error) {
+        helperError = error instanceof Error ? error.message : String(error);
+      } finally {
         statusProbe = undefined;
-      });
+      }
+    })();
     return statusProbe;
   };
 
@@ -846,7 +852,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async start(): Promise<void> {
       if (stopped) return;
-      autoRecoveryUsed = false;
       syncBrowserExtension(false);
       try {
         restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
@@ -860,9 +865,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         }
         const epoch = revocationEpoch;
         const stopEpoch = stopControlEpoch;
-        await bridge.start();
-        await fetchStatus(bridge);
-        const client = bridge;
+        const client = await requireBridge('startup');
         const slots = getHelperSlots();
         let failure: PromiseRejectedResult | undefined;
         // Leave headroom under the helper's four concurrent Matrix startups.

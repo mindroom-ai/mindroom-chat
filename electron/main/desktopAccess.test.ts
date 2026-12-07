@@ -637,6 +637,7 @@ describe('desktopAccess', () => {
     electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
     let now = 1_000_000;
     let onCrash: (() => void) | undefined;
+    const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
     const makeAccess = () =>
       createDesktopAccess({
         platform: 'darwin',
@@ -654,7 +655,7 @@ describe('desktopAccess', () => {
           onCrash = () => onExit({ code: 1, signal: null, unexpected: true });
           return fake.client;
         },
-        onStatusChange: vi.fn(),
+        onStatusChange,
         onOpenMainWindow: vi.fn(),
         onOpenSettings: vi.fn(),
       });
@@ -666,6 +667,7 @@ describe('desktopAccess', () => {
       userDataDir,
       storagePath,
       makeAccess,
+      onStatusChange,
       crash: async () => {
         await fake.client.stop();
         onCrash?.();
@@ -720,6 +722,44 @@ describe('desktopAccess', () => {
     await access.getStatus();
     await access.stop();
   });
+
+  it.each(['startup', 'status', 'action'])(
+    'does not retry an incompatible helper from passive status after %s',
+    async (source) => {
+      const { access, fake, storagePath, onStatusChange } = makeConsentHarness();
+      writeSavedAccountConfig(storagePath, testAccountKey);
+      const error = new DesktopHelperError('unsupported_protocol_version', 'Unsupported helper.');
+      vi.mocked(fake.client.start).mockRejectedValueOnce(error);
+
+      if (source === 'startup') await access.start();
+      else if (source === 'status') await access.getStatus();
+      else {
+        access.noteGesture();
+        expect(await access.requestPermission('accessibility')).toMatchObject({
+          ok: false,
+          code: error.code,
+        });
+      }
+
+      expect(onStatusChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ helperRunning: false, helperError: error.message })
+      );
+      for (let poll = 0; poll < 3; poll += 1) {
+        expect(await access.getStatus()).toMatchObject({
+          ok: true,
+          value: { helperRunning: false, helperError: error.message },
+        });
+      }
+      expect(fake.client.start).toHaveBeenCalledTimes(1);
+
+      expect(await access.getStatus('reconnect')).toMatchObject({
+        ok: true,
+        value: { helperRunning: true, helperError: null },
+      });
+      expect(fake.client.start).toHaveBeenCalledTimes(2);
+      await access.stop();
+    }
+  );
 
   it('keeps passive reads from restarting the helper after a permission action fails to reconnect', async () => {
     const { access, fake, storagePath, crash } = makeConsentHarness();
