@@ -170,7 +170,7 @@ export function IncomingPairInviteModalDialog({
                       )}
               </Text>
             </div>
-            <PermissionsRow snapshot={deviceSnapshot} onSnapshot={applySnapshot} />
+            <PermissionsRow snapshot={deviceSnapshot} />
           </div>
           <div className={css.ModalFooter}>
             <Button

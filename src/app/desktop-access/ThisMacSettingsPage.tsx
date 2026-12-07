@@ -66,7 +66,6 @@ function ThisMacSettings({
     deviceSnapshot,
     error: loadError,
     applySnapshot,
-    refresh,
   } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: desktopAvailable,
@@ -131,7 +130,7 @@ function ThisMacSettings({
               tone: 'neutral',
             };
 
-  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot | null>) => {
+  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot | void>) => {
     setBusyKey(key);
     setActionError(null);
     try {
@@ -159,7 +158,7 @@ function ThisMacSettings({
       await requireOwnedPairedController(mx, snapshot, ctrl);
       if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
         review();
-        return null;
+        return undefined;
       }
       const result = await updateDesktopAccessLimits(
         {
@@ -171,7 +170,7 @@ function ThisMacSettings({
       );
       if (!result.ok && result.code === FULL_ACCESS_REVIEW_REQUIRED) {
         review();
-        return null;
+        return undefined;
       }
       return unwrapDesktopResult(result);
     });
@@ -358,17 +357,14 @@ function ThisMacSettings({
                           disabled={busyKey !== null}
                           before={busyKey === disconnectKey ? <Spinner size="100" /> : undefined}
                           onClick={() =>
-                            void runAction(disconnectKey, async () => {
-                              await disconnectAgentFromThisMac(
+                            void runAction(disconnectKey, () =>
+                              disconnectAgentFromThisMac(
                                 mx,
                                 ctrl.controller_key,
                                 ctrl.user_id,
                                 primaryName
-                              );
-                              // The Matrix notice may outlast newer device status updates.
-                              if (mounted.current) await refresh();
-                              return null;
-                            })
+                              )
+                            )
                           }
                         >
                           <Text size="B300">
@@ -430,11 +426,7 @@ function ThisMacSettings({
                 'Device-wide macOS Permissions'
               )}
             >
-              <PermissionsRow
-                snapshot={deviceSnapshot}
-                showWhenAllGranted
-                onSnapshot={applySnapshot}
-              />
+              <PermissionsRow snapshot={deviceSnapshot} showWhenAllGranted />
             </SettingsSection>
           )}
 

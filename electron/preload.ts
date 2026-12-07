@@ -65,11 +65,14 @@ const titlebarControlsLeftArg = process.argv
 const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
   ? Number(titlebarControlsLeftArg)
   : 0;
+const hasDesktopAccess = process.argv.includes('--mindroom-desktop-access=1');
+const hasShellApproval = process.argv.includes('--mindroom-shell-approval=1');
 
 const bridge = {
   onShellEvent: (listener: (event: DesktopShellEvent) => void): (() => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
-      listener(payload);
+      if (payload.type !== 'desktop-access-status' || hasDesktopAccess || hasShellApproval)
+        listener(payload);
     };
     ipcRenderer.on('desktop:shell-event', handle);
     return () => {
@@ -144,7 +147,7 @@ const bridge = {
         },
       }
     : {}),
-  ...(process.argv.includes('--mindroom-desktop-access=1')
+  ...(hasDesktopAccess
     ? {
         desktopAccess: {
           status: () => ipcRenderer.invoke('desktop:access-status'),
@@ -183,7 +186,7 @@ const bridge = {
         },
       }
     : {}),
-  ...(process.argv.includes('--mindroom-shell-approval=1')
+  ...(hasShellApproval
     ? {
         shellApproval: {
           status: () => ipcRenderer.invoke('desktop:access-status'),

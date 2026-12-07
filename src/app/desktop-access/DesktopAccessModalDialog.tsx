@@ -200,13 +200,14 @@ export function DesktopAccessModal({
 
   const runMutation = async (
     kind: 'update' | 'disconnect',
-    fn: () => Promise<DesktopAccessSnapshot>,
+    fn: () => Promise<DesktopAccessSnapshot | void>,
     onSuccess?: () => void
   ) => {
     setBusyAction(kind);
     setError(null);
     try {
-      applySnapshot(await fn());
+      const next = await fn();
+      if (next) applySnapshot(next);
       onSuccess?.();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -432,7 +433,6 @@ export function DesktopAccessModal({
           agent={activeAgent.displayName}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
-          onSnapshot={applySnapshot}
           restriction={restriction}
           needsReconnectForFull={needsReconnectForFull}
           progressText={progressText}

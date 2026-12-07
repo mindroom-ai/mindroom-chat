@@ -72,7 +72,6 @@ export type ShellApprovalWindowOptions = {
 
 export type ShellApprovalWindowHandle = {
   syncPending(pending: AccountShellApproval | null): void;
-  notifyStatus(): void;
   hide(): void;
   destroy(): void;
   contents(): Electron.WebContents | undefined;
@@ -87,12 +86,6 @@ export const createShellApprovalWindow = (
   let pendingShow = false;
 
   const getWindow = (): BrowserWindow | undefined => (win && !win.isDestroyed() ? win : undefined);
-
-  const notifyStatus = (): void => {
-    const panel = getWindow();
-    if (!panel || panel.webContents.isDestroyed()) return;
-    panel.webContents.send('desktop:shell-event', { type: 'desktop-access-status' });
-  };
 
   const presentInactive = (panel: BrowserWindow): void => {
     if (panel.isDestroyed()) return;
@@ -147,7 +140,6 @@ export const createShellApprovalWindow = (
       if (pendingShow && !panel.isDestroyed()) {
         pendingShow = false;
         presentInactive(panel);
-        notifyStatus();
       }
     });
     panel.on('close', (event) => {
@@ -189,13 +181,8 @@ export const createShellApprovalWindow = (
   };
 
   const syncPending = (pending: AccountShellApproval | null): void => {
-    if (pending) {
-      showInactive(pending);
-      notifyStatus();
-    } else {
-      hide();
-      notifyStatus();
-    }
+    if (pending) showInactive(pending);
+    else hide();
   };
 
   const destroy = (): void => {
@@ -208,7 +195,6 @@ export const createShellApprovalWindow = (
 
   return {
     syncPending,
-    notifyStatus,
     hide,
     destroy,
     contents: () => getWindow()?.webContents,

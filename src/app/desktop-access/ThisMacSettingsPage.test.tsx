@@ -3,7 +3,7 @@ import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react';
 import type { FocusTrap } from 'focus-trap-react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -684,10 +684,10 @@ describe('ThisMacSettingsPage', () => {
         config: { ...status.config, controllers: status.config.controllers.slice(1) },
       },
     });
-    let finishNotice: () => void = () => undefined;
+    let finishNotice!: () => void;
     mocks.disconnectAgentFromThisMac.mockReturnValueOnce(
-      new Promise<DesktopAccessSnapshot>((resolve) => {
-        finishNotice = () => resolve(disconnected);
+      new Promise<void>((resolve) => {
+        finishNotice = resolve;
       })
     );
     render(
@@ -704,8 +704,10 @@ describe('ThisMacSettingsPage', () => {
       ...disconnected,
       status: { ...disconnected.status!, shell: { ...status.shell, handles: [] } },
     });
-    vi.mocked(access.status).mockResolvedValue({ ok: true, value: latest });
-    for (const listener of mocks.shellListeners) listener({ type: 'desktop-access-status' });
+    act(() => {
+      for (const listener of mocks.shellListeners)
+        listener({ type: 'desktop-access-status', snapshot: latest });
+    });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
 
     finishNotice();
@@ -715,6 +717,7 @@ describe('ThisMacSettingsPage', () => {
       )
     );
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(access.status).toHaveBeenCalledTimes(1);
   });
 
   it('shows the reconnect hint only for a legacy paired agent', async () => {

@@ -9,7 +9,7 @@ export type DesktopShellEvent =
   | { type: 'swipe-tracking'; enabled: boolean }
   | { type: 'scroll-gesture'; phase: 'begin' | 'end' | 'cancel' }
   | { type: 'swipe'; direction: 'left' | 'right' }
-  | { type: 'desktop-access-status' }
+  | { type: 'desktop-access-status'; snapshot: DesktopAccessSnapshot }
   | { type: 'open-desktop-access-settings' };
 export type DesktopResult<T> =
   { ok: true; value: T } | { ok: false; code: string; message?: string };

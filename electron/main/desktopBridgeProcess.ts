@@ -19,6 +19,7 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_STOP_TIMEOUT_MS = 3_000;
 const KILL_GRACE_MS = 1_500;
+const SUPPORTED_PROTOCOL_VERSIONS = new Set<unknown>([1, 2]);
 
 export type DesktopHelperResolution =
   | { availability: 'available'; binaryPath: string }
@@ -177,10 +178,22 @@ export class DesktopBridgeProcess {
           return;
         }
         if (!isRecord(frame)) return;
-        if (frame.type === 'hello') {
-          finishStart();
+        if (frame.type === 'hello' && !settled) {
+          const version = frame.protocol_version;
+          if (SUPPORTED_PROTOCOL_VERSIONS.has(version)) finishStart();
+          else {
+            const reported = typeof version === 'number' ? String(version) : 'missing or invalid';
+            finishStart(
+              new DesktopHelperError(
+                'unsupported_protocol_version',
+                `Unsupported Desktop Helper protocol version (${reported}); expected 1 or 2.`
+              )
+            );
+            void this.stop();
+          }
           return;
         }
+        if (!this.ready) return;
         if (frame.type === 'status') {
           this.applyStatus(frame.status);
           return;

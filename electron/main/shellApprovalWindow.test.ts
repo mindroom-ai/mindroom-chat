@@ -24,7 +24,6 @@ const area = { x: 0, y: 0, width: 1440, height: 875 };
 const mockPanel = () => {
   const panel = {
     webContents: Object.assign(new EventEmitter(), {
-      send: vi.fn(),
       setWindowOpenHandler: vi.fn(),
       isDestroyed: () => false,
     }),
@@ -102,6 +101,12 @@ describe('createShellApprovalWindow', () => {
         frame: false,
         show: false,
         paintWhenInitiallyHidden: false,
+        webPreferences: expect.objectContaining({
+          additionalArguments: ['--mindroom-shell-approval=1'],
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+        }),
       })
     );
   });
@@ -147,9 +152,6 @@ describe('createShellApprovalWindow', () => {
       );
       expect(panel.setBounds.mock.invocationCallOrder[0]).toBeLessThan(
         panel.showInactive.mock.invocationCallOrder.at(-1)!
-      );
-      expect(panel.showInactive.mock.invocationCallOrder.at(-1)).toBeLessThan(
-        panel.webContents.send.mock.invocationCallOrder.at(-1)!
       );
     }
   );

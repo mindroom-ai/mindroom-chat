@@ -149,6 +149,13 @@ const installBridge = (
   };
 };
 
+const pushSnapshot = (snapshot: DesktopAccessSnapshot) =>
+  act(() =>
+    mocks.shellListeners.forEach((listener) =>
+      listener({ type: 'desktop-access-status', snapshot })
+    )
+  );
+
 const renderPending = async (
   pending: Partial<DesktopAccessShellPending>,
   controllers?: DesktopAccessControllerConfig[]
@@ -286,10 +293,8 @@ describe('ShellApprovalView', () => {
     });
     expect(approve().disabled).toBe(false);
 
-    mocks.status.mockResolvedValue({ ok: true, value: makeMultiSnapshot(second) });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+    pushSnapshot(makeMultiSnapshot(second));
+    expect(mocks.status).toHaveBeenCalledTimes(1);
     expect(approve().disabled).toBe(true);
     act(() => {
       vi.advanceTimersByTime(1000);
@@ -562,7 +567,7 @@ describe('ShellApprovalView', () => {
     );
   });
 
-  it('re-arms when a status refresh changes the resolved identity for the same pending request', async () => {
+  it('re-arms when a status push changes the resolved identity for the same pending request', async () => {
     const pending = {
       approval_id: 'approval-demo',
       command: 'pwd',
@@ -579,10 +584,7 @@ describe('ShellApprovalView', () => {
     expect(approve().disabled).toBe(false);
 
     const second = pairedController('second');
-    mocks.status.mockResolvedValue({ ok: true, value: makeSnapshot(pending, [second]) });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+    pushSnapshot(makeSnapshot(pending, [second]));
     expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(second.user_id);
     expect(approve().disabled).toBe(true);
   });
@@ -626,19 +628,14 @@ describe('ShellApprovalView', () => {
     expect(autoApprove.disabled).toBe(false);
 
     // Switching straight from armed command A to a brand new command B immediately disables Approve
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({
+    pushSnapshot(
+      makeSnapshot({
         approval_id: 'cmd-B',
         command: 'printf demo',
         cwd: '/Users/alice/repo',
         agent_name: 'code',
-      }),
-    });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-      await Promise.resolve();
-    });
+      })
+    );
 
     const approveB = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/i });
     const autoB = screen.getByRole<HTMLButtonElement>('button', {
@@ -669,19 +666,14 @@ describe('ShellApprovalView', () => {
 
     // Command C arrives, waits 1000 ms, then Auto-approve 15 min succeeds
     mocks.decideShell.mockClear();
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({
+    pushSnapshot(
+      makeSnapshot({
         approval_id: 'cmd-C',
         command: 'git status',
         cwd: '/Users/alice/repo',
         agent_name: 'code',
-      }),
-    });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-      await Promise.resolve();
-    });
+      })
+    );
 
     const autoC = screen.getByRole<HTMLButtonElement>('button', {
       name: /Auto-approve 15 min/i,
@@ -736,17 +728,13 @@ describe('ShellApprovalView', () => {
     expect([approve().disabled, auto().disabled]).toEqual([false, false]);
     expect(screen.queryByTestId('shell-approval-scroll-hint')).toBeNull();
 
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({
+    pushSnapshot(
+      makeSnapshot({
         approval_id: 'approval-b',
         cwd: '/tmp',
         command: 'echo next\n'.repeat(40),
-      }),
-    });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+      })
+    );
     const nextBody = screen.getByTestId('shell-approval-body');
     expect(nextBody).not.toBe(body);
     expect(nextBody.scrollTop).toBe(0);

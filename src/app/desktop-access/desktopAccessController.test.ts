@@ -240,11 +240,11 @@ afterEach(() => {
 });
 
 describe('useDesktopAccessSnapshot', () => {
-  it('loads status, refreshes on shell event, polls missing accessibility every 1000ms, and stops once granted', async () => {
+  it('polls missing accessibility every 1000ms and stops once granted', async () => {
     vi.useFakeTimers();
     const mock = createMockBridge(makeSnapshot({ accessibility: 'missing' }));
 
-    const { result, unmount } = renderHook(() =>
+    const { result } = renderHook(() =>
       useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true })
     );
 
@@ -272,16 +272,48 @@ describe('useDesktopAccessSnapshot', () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(mock.desktopAccess.status).toHaveBeenCalledTimes(3);
+  });
 
-    // Shell event still triggers a refresh.
+  it('shares a single cold read and receives pushes without pulling or rolling back', async () => {
+    const stale = makeSnapshot({ accessibility: 'missing' });
+    const pushed = makeSnapshot();
+    const mock = createMockBridge(stale);
+    let resolveStatus!: (value: { ok: true; value: DesktopAccessSnapshot }) => void;
+    const deferred = new Promise<{ ok: true; value: DesktopAccessSnapshot }>((resolve) => {
+      resolveStatus = resolve;
+    });
+    vi.mocked(mock.desktopAccess.status).mockReturnValueOnce(deferred);
+    const useSnapshot = () => useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY });
+    const first = renderHook(useSnapshot);
+    const second = renderHook(useSnapshot);
     await act(async () => {
-      mock.emitShellEvent({ type: 'desktop-access-status' });
       await Promise.resolve();
     });
-    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(4);
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(1);
+    expect(mock.listenerCount()).toBe(1);
+    expect(first.result.current.loading).toBe(true);
 
-    unmount();
-    expect(mock.listenerCount()).toBe(0);
+    act(() => mock.emitShellEvent({ type: 'desktop-access-status', snapshot: pushed }));
+    expect(first.result.current.deviceSnapshot).toBe(pushed);
+    expect(second.result.current.deviceSnapshot).toBe(pushed);
+    expect(first.result.current.loading).toBe(false);
+    await act(async () => {
+      resolveStatus({ ok: true, value: stale });
+    });
+    expect(first.result.current.deviceSnapshot).toBe(pushed);
+    expect(second.result.current.deviceSnapshot).toBe(pushed);
+
+    first.unmount();
+    second.unmount();
+    const pushedBetweenMounts = { ...pushed, helperVersion: 'new' };
+    mock.emitShellEvent({ type: 'desktop-access-status', snapshot: pushedBetweenMounts });
+    const third = renderHook(useSnapshot);
+    expect(third.result.current.deviceSnapshot).toBe(pushedBetweenMounts);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(1);
+    expect(mock.listenerCount()).toBe(1);
   });
 
   it('reprojects IPC replies on account changes and never falls back to another homeserver', async () => {
@@ -791,14 +823,13 @@ describe('disconnectAgentFromThisMac', () => {
     const mock = createMockBridge(makeSnapshot());
     olmMocks.disconnectAgentPairing.mockRejectedValue(new Error('Agent offline'));
 
-    const snapshot = await disconnectAgentFromThisMac(
+    await disconnectAgentFromThisMac(
       mockMx,
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       '@mindroom_general:example.org',
       'general'
     );
 
-    expect(snapshot).toBeDefined();
     expect(mock.desktopAccess.removeController).toHaveBeenCalledWith(
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       ACCOUNT_KEY

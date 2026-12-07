@@ -1,20 +1,10 @@
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   DesktopAccessControllerConfig,
   DesktopAccessShellPending,
-  DesktopAccessSnapshot,
 } from '../lib/desktopBridge';
 import {
   selectAccountSnapshot,
@@ -23,7 +13,7 @@ import {
 } from '../lib/desktopAccessStatus';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
-import { unwrapDesktopResult } from './desktopAccessController';
+import { unwrapDesktopResult, useDesktopSnapshot } from './desktopAccessController';
 import {
   countShellCommandSize,
   getNonAsciiCommandLines,
@@ -83,28 +73,15 @@ const useShellApprovalT = () =>
 /** Floating non-focus-stealing window view for approving or denying a pending shell command. */
 export function ShellApprovalView() {
   const t = useShellApprovalT();
-  const [snapshot, setSnapshot] = useState<DesktopAccessSnapshot | null>(null);
+  const bridge = desktopBridge();
+  const approval = bridge?.shellApproval;
+  const {
+    deviceSnapshot: snapshot,
+    error,
+    setError,
+    applySnapshot,
+  } = useDesktopSnapshot(approval ? bridge : undefined);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    const approval = desktopBridge()?.shellApproval;
-    if (!approval) return;
-    try {
-      setSnapshot(unwrapDesktopResult(await approval.status()));
-      setError(null);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const bridge = desktopBridge();
-    return bridge?.onShellEvent((event) => {
-      if (event.type === 'desktop-access-status') void refresh();
-    });
-  }, [refresh]);
 
   const pending = selectPendingShellApproval(snapshot);
   const controllers =
@@ -115,7 +92,6 @@ export function ShellApprovalView() {
     : null;
 
   const submitDecision = async (approved: boolean, autoApproveSeconds?: number) => {
-    const approval = desktopBridge()?.shellApproval;
     if (!approval || !pending || submitting) return;
     setSubmitting(true);
     setError(null);
@@ -126,7 +102,7 @@ export function ShellApprovalView() {
         ...(autoApproveSeconds !== undefined ? { autoApproveSeconds } : {}),
       };
       const next = unwrapDesktopResult(await approval.decideShell(request, pending.account_key));
-      setSnapshot(next);
+      applySnapshot(next);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {

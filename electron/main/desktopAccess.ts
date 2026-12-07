@@ -127,7 +127,7 @@ export type DesktopAccessOptions = {
     nativeIconPath?: string;
   }) => DesktopControlHudHandle;
   enableControlHud?: boolean;
-  onStatusChange: () => void;
+  onStatusChange: (snapshot: DesktopAccessSnapshot) => void;
   onOpenMainWindow: () => void;
   onOpenSettings: () => void;
 };
@@ -332,7 +332,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     tray.sync(snapshot);
     syncControlHud(snapshot);
     shellWindow.syncPending(selectPendingShellApproval(snapshot));
-    options.onStatusChange();
+    options.onStatusChange(snapshot);
     return snapshot;
   };
 
@@ -647,6 +647,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     getLatest: () => latestSlot(key),
     hasFullConsent: (status, controllerKey) =>
       isControllerFullAccessForStatus(loadConsent(options.userDataDir), key, status, controllerKey),
+    fullConsentKeys: (status) =>
+      Object.keys(toPublicConsentMap(loadConsent(options.userDataDir), key, status)),
     saveFullConsent: (controllerKey, status, agentName) =>
       saveFullConsent(key, controllerKey, status, agentName),
     clearConsent: (controllerKey) => clearConsent(controllerKey, key),
@@ -810,9 +812,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       }
       try {
         if (!bridge || !hasSavedState()) {
-          const snapshot = buildSnapshot();
-          tray.sync(snapshot);
-          syncControlHud(snapshot);
+          syncUi();
           return;
         }
         const epoch = revocationEpoch;

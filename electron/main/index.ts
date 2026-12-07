@@ -22,6 +22,7 @@ import {
   registerDesktopAccessHandlers,
   type DesktopAccessHandle,
 } from './desktopAccess';
+import { sendDesktopAccessSnapshot } from './desktopAccessIpc';
 import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
@@ -260,8 +261,10 @@ const initializeApp = (): void => {
     resolution: desktopHelperResolution,
     isTestHelper: Boolean(desktopHelperOverride),
     enableLoginItem: app.isPackaged && process.platform === 'darwin',
-    onStatusChange: () => {
-      getMainWindow()?.webContents.send('desktop:shell-event', { type: 'desktop-access-status' });
+    onStatusChange: (snapshot) => {
+      if (snapshot.availability === 'available')
+        sendDesktopAccessSnapshot(getMainWindow()?.webContents, snapshot);
+      sendDesktopAccessSnapshot(desktopAccess?.shellApprovalContents(), snapshot);
     },
     onOpenMainWindow: focusMainWindow,
     onOpenSettings: () => {

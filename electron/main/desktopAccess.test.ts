@@ -84,7 +84,11 @@ import {
   loadConsent,
   setControllerFullAccess,
 } from './desktopAccessConsent';
-import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
+import {
+  parseBrowserConfigRequest,
+  parseDecideShellRequest,
+  sendDesktopAccessSnapshot,
+} from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
 import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
 import type { StartNativeHud } from './nativeControlHud';
@@ -532,6 +536,31 @@ afterEach(() => {
 });
 
 describe('desktopAccess', () => {
+  it('pushes a snapshot only to a trusted, live main frame of a status owner', () => {
+    const snapshot = {} as DesktopAccessSnapshot;
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN, send: vi.fn() };
+    const owner = { mainFrame, isDestroyed: vi.fn(() => false) } as unknown as Electron.WebContents;
+
+    sendDesktopAccessSnapshot(owner, snapshot);
+    mainFrame.url = `${APP_ORIGIN}/shell-approval/`;
+    sendDesktopAccessSnapshot(owner, snapshot);
+    expect(mainFrame.send.mock.calls).toEqual([
+      ['desktop:shell-event', { type: 'desktop-access-status', snapshot }],
+      ['desktop:shell-event', { type: 'desktop-access-status', snapshot }],
+    ]);
+
+    mainFrame.send.mockClear();
+    mainFrame.url = 'https://example.test/';
+    sendDesktopAccessSnapshot(owner, snapshot);
+    mainFrame.url = `${APP_ORIGIN}/shell-approval/`;
+    mainFrame.origin = 'null';
+    sendDesktopAccessSnapshot(owner, snapshot);
+    mainFrame.origin = APP_ORIGIN;
+    vi.mocked(owner.isDestroyed).mockReturnValue(true);
+    sendDesktopAccessSnapshot(owner, snapshot);
+    expect(mainFrame.send).not.toHaveBeenCalled();
+  });
+
   const makeConsentHarness = () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
@@ -1436,6 +1465,11 @@ describe('desktopAccess', () => {
           name: 'MindRoom Chat',
           path: '/Applications/MindRoom Chat.app',
         },
+        ...['control-hud', 'update-hud'].map((name) => ({
+          bundleId: `chat.mindroom.${name}`,
+          name,
+          path: `/Applications/${name}.app`,
+        })),
         { bundleId: 'com.apple.Safari', name: 'Safari', path: '/Applications/Safari.app' },
         { bundleId: 'com.apple.Finder', name: 'Finder', path: '/System/Applications/Finder.app' },
       ],
@@ -4491,7 +4525,12 @@ describe('desktop control HUD integration', () => {
     });
 
     await expect(fake.client.start()).resolves.toBeUndefined();
-    expect(onStatusChange).toHaveBeenCalledTimes(1);
+    expect(onStatusChange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        helperRunning: true,
+        accounts: expect.objectContaining({ [testAccountKey]: expect.any(Object) }),
+      })
+    );
     expect(warn).toHaveBeenCalledWith('[desktop control HUD] Could not update:', expect.any(Error));
     warn.mockRestore();
   });

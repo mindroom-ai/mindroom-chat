@@ -262,6 +262,13 @@ const makeDesktopAccessMock = (
   return access;
 };
 
+const pushSnapshot = (snapshot: DesktopAccessSnapshot) =>
+  act(() =>
+    mocks.shellListeners.forEach((listener) =>
+      listener({ type: 'desktop-access-status', snapshot })
+    )
+  );
+
 const makeRoomClient = (
   members: Array<{ userId: string; name?: string; rawDisplayName?: string }>,
   options?: { viewerUserId?: string; roomId?: string }
@@ -575,6 +582,7 @@ describe('DesktopAccessModal', () => {
     await waitFor(() => {
       expect(access.requestPermission).toHaveBeenCalledWith('accessibility');
     });
+    pushSnapshot(pairedWithAx);
     expect(await screen.findByText('Allowed')).toBeTruthy();
 
     const relaunchBtn = screen.getByRole('button', {
@@ -1031,17 +1039,13 @@ describe('DesktopAccessModal', () => {
 
       if (view === 'Manage') {
         // The helper can publish the new pairing ID before Full Access is granted.
-        vi.mocked(access.status).mockResolvedValueOnce({
-          ok: true,
-          value: makeSnapshot({
+        pushSnapshot(
+          makeSnapshot({
             controllers: [controller],
             accessibility: 'granted',
             screenRecording: 'granted',
-          }),
-        });
-        await act(async () => {
-          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-        });
+          })
+        );
         expect(screen.getByText('Restricted access active on this Mac.')).toBeTruthy();
         expect(
           screen.getByRole<HTMLButtonElement>('button', { name: 'Reconnect for Full Access' })
@@ -1617,13 +1621,7 @@ describe('DesktopAccessModal', () => {
     expect(screen.getByText('Browser Control')).toBeTruthy();
     expect(screen.getByText('Off for this account')).toBeTruthy();
 
-    vi.mocked(access.status).mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({ controllers: [controller], browserConfigured: true }),
-    });
-    act(() => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+    pushSnapshot(makeSnapshot({ controllers: [controller], browserConfigured: true }));
     expect(await screen.findByText('On for this account')).toBeTruthy();
 
     const openSettings = screen.getByRole('button', {
@@ -2011,13 +2009,7 @@ describe('DesktopAccessModal ownership', () => {
       let warning: string;
       if (problem === 'unavailable helper') {
         warning = 'The helper is unavailable.';
-        vi.mocked(access.status).mockResolvedValue({
-          ok: true,
-          value: { ...snapshot, availability: 'helper_missing', helperError: warning },
-        });
-        act(() =>
-          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }))
-        );
+        pushSnapshot({ ...snapshot, availability: 'helper_missing', helperError: warning });
       } else {
         warning =
           problem === 'outage'

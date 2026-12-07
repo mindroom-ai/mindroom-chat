@@ -28,7 +28,7 @@ const startReplacement = async (bridge: DesktopBridgeProcess) => {
   await timedOut;
 
   const started = bridge.start();
-  replacement.stdout.write('{"type":"hello"}\n');
+  replacement.stdout.write('{"type":"hello","protocol_version":1}\n');
   await started;
   return { stale, replacement };
 };
