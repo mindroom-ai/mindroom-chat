@@ -70,6 +70,7 @@ import {
 } from './desktopBridgeProcess';
 import {
   confirmsNoControllerGrants,
+  confirmsNoShellGrants,
   hasControllerConfig,
   normalizeBrowserExtensionInstall,
 } from './desktopBridgeStatus';
@@ -762,7 +763,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     client: DesktopBridgeClient,
     accountKey: string,
     controllerKey: string,
-    shellEnabled: boolean
+    revokeShell: boolean
   ): Promise<DesktopHelperError | undefined> => {
     const id = revocationId(accountKey, controllerKey);
     const existing = pendingRevocations.get(id);
@@ -775,7 +776,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       const params = { controller_key: controllerKey };
       const results = await Promise.allSettled([
         requestForAccount(client, accountKey, 'revoke_control', params),
-        ...(shellEnabled ? [requestForAccount(client, accountKey, 'revoke_shell', params)] : []),
+        ...(revokeShell ? [requestForAccount(client, accountKey, 'revoke_shell', params)] : []),
       ]);
       const failures = results.filter((result) => result.status === 'rejected');
       if (!failures.length || !isCurrent()) return;
@@ -816,17 +817,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
   };
 
-  const shellMayBeActive = (
-    slot: DesktopAccessHelperStatus | null | undefined,
-    key: string
-  ): boolean => {
-    const shell = slot?.shell;
-    return (
-      Boolean(shell?.enabled || shell?.controllers[key] || shell?.pending) ||
-      Boolean(shell?.active_request_id || shell?.handles.length)
-    );
-  };
-
   const pruneConsentForStatus = (
     status: DesktopAccessDeviceStatus,
     previous: DesktopAccessDeviceStatus | null
@@ -834,15 +824,15 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     for (const [accountKey, slot] of Object.entries(status.accounts)) {
       const { wasManaged, prunedKeys } = pruneStaleConsent(options.userDataDir, accountKey, slot);
       if (bridge?.isRunning()) {
+        const prior = previous?.accounts[accountKey];
         for (const key of prunedKeys) {
-          if (!isBridgeRunning(slot) && confirmsNoControllerGrants(slot, key)) continue;
-          void revokeControllerGrants(
-            bridge,
-            accountKey,
-            key,
-            shellMayBeActive(slot, key) || shellMayBeActive(previous?.accounts[accountKey], key)
-          ).catch((error: unknown) =>
-            console.warn('[desktop access] Revocation incomplete:', error)
+          const revokeShell =
+            !confirmsNoShellGrants(slot, key) ||
+            (prior !== undefined && !confirmsNoShellGrants(prior, key));
+          if (!revokeShell && !isBridgeRunning(slot) && confirmsNoControllerGrants(slot, key))
+            continue;
+          void revokeControllerGrants(bridge, accountKey, key, revokeShell).catch(
+            (error: unknown) => console.warn('[desktop access] Revocation incomplete:', error)
           );
         }
       }
@@ -1122,7 +1112,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               client,
               accountKey,
               key,
-              !slot || shellMayBeActive(slot, key)
+              !confirmsNoShellGrants(slot ?? undefined, key)
             );
           }
         } catch (error) {
@@ -1440,7 +1430,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
                       client,
                       accountKey,
                       oldKey,
-                      shellMayBeActive(current, oldKey) || shellMayBeActive(after, oldKey)
+                      !confirmsNoShellGrants(current, oldKey) ||
+                        !confirmsNoShellGrants(after, oldKey)
                     )
                   : undefined));
               if (warning) throw warning;
@@ -1616,7 +1607,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               client,
               accountKey,
               controllerKey,
-              shellMayBeActive(before, controllerKey)
+              !confirmsNoShellGrants(before, controllerKey)
             );
           } catch (error) {
             revocationError = errorMessage(error);

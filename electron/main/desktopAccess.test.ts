@@ -219,6 +219,7 @@ const createFakeBridgeClient = (
   extensionRequest?: (action: string, parameters: Record<string, unknown>) => Promise<unknown>
 ) => {
   let running = false;
+  let omitShell = false;
   let status = structuredClone(initialStatus);
   let onStatusCb: ((next: DesktopAccessDeviceStatus) => void) | undefined;
   const calls: CallRecord[] = [];
@@ -231,7 +232,11 @@ const createFakeBridgeClient = (
     const { helper, permissions, ...account } = structuredClone(status);
     return {
       device: { helper, permissions, extensionPeer: null },
-      accounts: { [accountKey]: fakeWireSlot(account) },
+      accounts: {
+        [accountKey]: omitShell
+          ? normalizeSlotStatus({ ...account, shell: undefined })
+          : fakeWireSlot(account),
+      },
     };
   };
 
@@ -492,6 +497,10 @@ const createFakeBridgeClient = (
     },
     pushStatus(patch: Partial<FakeSlot>) {
       status = makeBaseStatus({ ...status, ...patch });
+      emitStatus();
+    },
+    omitShellFromWire() {
+      omitShell = true;
       emitStatus();
     },
     currentStatus: () => structuredClone(status),
@@ -1409,14 +1418,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     {
       method: 'updateLimits',
       changedOn: 'start',
-      actions: [
-        'stop',
-        'set_allowed_apps',
-        'set_local_access',
-        'start',
-        'revoke_control',
-        'revoke_shell',
-      ],
+      actions: ['stop', 'set_allowed_apps', 'set_local_access', 'start', 'revoke_control'],
     },
   ] as const)(
     '$method rejects Full Access when $changedOn reveals a replacement Matrix session',
@@ -1558,6 +1560,42 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
+  it('revokes shell and stops the account if stale consent is pruned with shell status missing', async () => {
+    const { access, fake, controllerKey, userDataDir, onStatusChange } = await grantFullAccess();
+    fake.omitShellFromWire();
+    expect(
+      loadConsent(userDataDir).accounts[testAccountKey]?.controllers[controllerKey]
+    ).toBeDefined();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockClear().mockImplementation(async (action, params) => {
+      if (action === 'revoke_shell') {
+        expect(loadConsent(userDataDir).accounts).toEqual({});
+        throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
+      }
+      if (action === 'stop') {
+        expect(fake.currentStatus().authority.controllers[controllerKey]).toBeUndefined();
+        expect(
+          fake.currentStatus().shell.controllers[controllerKey]?.auto_approve_until_revoked
+        ).toBe(true);
+      }
+      return original(action, params);
+    });
+    prunePairing(fake);
+    const scoped = { account_key: testAccountKey, controller_key: controllerKey };
+    await vi.waitFor(() =>
+      expect(onStatusChange.mock.lastCall?.[0].helperError).toEqual(
+        expect.stringContaining('Shell revoke timed out.')
+      )
+    );
+    expect(request).toHaveBeenCalledWith('revoke_control', scoped, undefined);
+    expect(request).toHaveBeenCalledWith('revoke_shell', scoped, undefined);
+    expect(request).toHaveBeenCalledWith('status', {});
+    expect(request).toHaveBeenCalledWith('stop', { account_key: testAccountKey }, undefined);
+    expect(fake.currentStatus().shell.controllers).toEqual({});
+    await access.stop();
+  });
+
   it('does not treat a stopped UI snapshot without wire evidence as proof', () => {
     expect(confirmsNoControllerGrants(makeBaseStatus(), 'ctrl')).toBe(false);
   });
@@ -1579,7 +1617,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     [{ bridge: { state: 'unknown' } }, false],
     [{ authority: {} }, false],
     [{ shell: { enabled: true } }, false],
-    [{ shell: { ...idleShell, controllers: timedShell } }, false],
+    [{ shell: { ...idleShell, enabled: false, controllers: timedShell } }, false],
     [{ shell: { ...idleShell, active_request_id: 'request' } }, false],
     [{ shell: { ...idleShell, handles: [{ handle: 'running' }] } }, false],
     [{ shell: { ...idleShell, pending: { controller_key: 'ctrl' } } }, false],
@@ -2370,15 +2408,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       { action: 'revoke_shell', parameters: { controller_key: 'ctrl-a' } },
     ]);
 
-    // Remove ctrl-b clears its grants and calls remove_controller.
+    // Disconnect clears GUI authority and skips the redundant shell revoke (wire status is idle).
     fake.calls.length = 0;
     access.noteGesture();
     expect((await access.removeController('ctrl-b', testAccountKey)).ok).toBe(true);
-    expect(fake.calls.map((c) => c.action)).toEqual([
-      'revoke_control',
-      'revoke_shell',
-      'remove_controller',
-    ]);
+    expect(fake.calls.map((c) => c.action)).toEqual(['revoke_control', 'remove_controller']);
 
     // Login maps camelCase request fields to strict helper snake_case keys.
     fake.calls.length = 0;

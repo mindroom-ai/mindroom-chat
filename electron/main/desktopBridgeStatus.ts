@@ -211,44 +211,45 @@ const wireGrantEvidence = new WeakMap<
   {
     state: unknown;
     control: unknown;
-    shellEnabled: unknown;
     shell: unknown;
-    shellPending: unknown;
-    shellActiveRequestId: unknown;
-    shellHandles: unknown;
     validConfig: boolean;
   }
 >();
+
+export const confirmsNoShellGrants = (
+  slot: DesktopAccessHelperStatus | undefined,
+  key: string
+): boolean => {
+  const evidence = slot && wireGrantEvidence.get(slot);
+  if (evidence?.state === 'stopped') return true;
+  if (evidence?.state !== 'observe_only' && evidence?.state !== 'control') return false;
+  const { shell } = evidence;
+  if (!isRecord(shell) || typeof shell.enabled !== 'boolean' || !isRecord(shell.controllers))
+    return false;
+  const { pending, active_request_id, handles, controllers } = shell;
+  if (active_request_id !== null || !Array.isArray(handles) || handles.length !== 0) return false;
+  const pendingKey = isRecord(pending) ? pending.controller_key : undefined;
+  if (pending !== null && (typeof pendingKey !== 'string' || pendingKey === key)) return false;
+  if (!Object.hasOwn(controllers, key)) return true;
+  const grant = controllers[key];
+  return (
+    isRecord(grant) &&
+    grant.auto_approve_until_revoked === false &&
+    grant.auto_approve_remaining_seconds === 0
+  );
+};
 
 export const confirmsNoControllerGrants = (
   slot: DesktopAccessHelperStatus | undefined,
   key: string
 ): boolean => {
   const evidence = slot && wireGrantEvidence.get(slot);
-  if (!evidence) return false;
-  const { state, control, shellEnabled, shell } = evidence;
-  if (state === 'stopped') return true;
-  if (state !== 'observe_only' && state !== 'control') return false;
+  if (!evidence || !confirmsNoShellGrants(slot, key)) return false;
+  if (evidence.state === 'stopped') return true;
+  const { control } = evidence;
   if (!isRecord(control)) return false;
-  const controlGrant = control[key];
-  if (
-    Object.hasOwn(control, key) &&
-    (!isRecord(controlGrant) || controlGrant.control_available !== false)
-  ) {
-    return false;
-  }
-  if (typeof shellEnabled !== 'boolean' || !isRecord(shell)) return false;
-  const { shellPending: pending, shellActiveRequestId: active, shellHandles: handles } = evidence;
-  if (active !== null || !Array.isArray(handles) || handles.length !== 0) return false;
-  const pendingKey = isRecord(pending) ? pending.controller_key : undefined;
-  if (pending !== null && (typeof pendingKey !== 'string' || pendingKey === key)) return false;
-  if (!Object.hasOwn(shell, key)) return true;
-  const grant = shell[key];
-  return (
-    isRecord(grant) &&
-    grant.auto_approve_until_revoked === false &&
-    grant.auto_approve_remaining_seconds === 0
-  );
+  const grant = control[key];
+  return !Object.hasOwn(control, key) || (isRecord(grant) && grant.control_available === false);
 };
 
 export const hasControllerConfig = (slot: DesktopAccessHelperStatus): boolean =>
@@ -385,11 +386,7 @@ export const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccess
   wireGrantEvidence.set(normalized, {
     state: bridge.state,
     control: authority.controllers,
-    shellEnabled: shell.enabled,
-    shell: shell.controllers,
-    shellPending: shell.pending,
-    shellActiveRequestId: shell.active_request_id,
-    shellHandles: shell.handles,
+    shell: raw.shell,
     validConfig:
       cfg.state === 'ready' &&
       Number.isSafeInteger(cfg.revision) &&
