@@ -10,7 +10,7 @@ import {
 } from '../helpers/sidePanels';
 
 // Workflow graph panel e2e coverage:
-// 1. Fixture screenshots at wide and phone widths, with a selected chip and message edges.
+// 1. Fixture screenshots at wide and compact sizes, with reachable tabs and graph nodes.
 // 2. Live homeserver flow: Graph opens panel, delta updates a chip without reload, Open switches
 //    to Sub-agents on that run, panel frame passes checkPanelFrame, finished card opens graph
 //    after reload with no ephemeral history, and phone width covers conversation and Close returns.
@@ -271,7 +271,7 @@ const seedLiveWorkflow = async (room: PanelRoom) => {
 const workflowPanelFrame = (page: Page) => page.getByTestId('resizable-workflow-panel');
 
 test.describe('workflow graph panel fixture screenshots', () => {
-  test('renders panel wide, with selected chip and message edges, and at phone width', async ({
+  test('renders the wide panel with a selected chip and message edges', async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -280,14 +280,6 @@ test.describe('workflow graph panel fixture screenshots', () => {
     await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
     await expect(page.getByText('28/40 steps')).toBeVisible();
     await expect(page.locator('svg path').first()).toBeVisible();
-    const header = page.getByTestId('workflow-panel').locator('header');
-    const description = header.getByText(/Check the sample module for compatibility/);
-    const liveStatus = header
-      .locator('[data-workflow-live-status]')
-      .getByText(/Checking session and token changes/);
-    await expect(description).toBeVisible();
-    await expect(liveStatus).toBeVisible();
-
     await page.screenshot({
       path: testInfo.outputPath('workflow-panel-wide.png'),
       fullPage: true,
@@ -301,10 +293,25 @@ test.describe('workflow graph panel fixture screenshots', () => {
       path: testInfo.outputPath('workflow-panel-selected-edges.png'),
       fullPage: true,
     });
+  });
 
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
+  for (const [width, height] of [
+    [320, 568],
+    [290, 700],
+  ] as const) {
+    test(`keeps tabs and graph reachable with long summaries at ${width}×${height}`, async ({
+      page,
+    }, testInfo) => {
+      await page.setViewportSize({ width, height });
+      await page.goto('/e2e/fixtures/workflow-run.html?surface=panel&lang=en');
+
+      const panel = page.getByTestId('workflow-panel');
+      const tabBar = panel.getByRole('tablist');
+      const description = panel.getByText(/Check the sample module for compatibility/);
+      const liveStatus = panel
+        .locator('[data-workflow-live-status]')
+        .getByText(/Checking session and token changes/);
+      await expect(tabBar).toBeInViewport({ ratio: 1 });
       for (const text of [description, liveStatus]) {
         await expect(text).toBeVisible();
         await expect(text).toHaveCSS('-webkit-line-clamp', 'none');
@@ -312,12 +319,16 @@ test.describe('workflow graph panel fixture screenshots', () => {
           0
         );
       }
-      await page.screenshot({
-        path: testInfo.outputPath(`workflow-panel-phone-${width}.png`),
-        fullPage: true,
-      });
-    }
-  });
+      await page.screenshot({ path: testInfo.outputPath(`workflow-panel-${width}x${height}.png`) });
+
+      const node = panel.getByRole('button', { name: /Write summary report/ });
+      await node.scrollIntoViewIfNeeded();
+      await expect(tabBar).toBeInViewport({ ratio: 1 });
+      await expect(description).not.toBeInViewport();
+      await node.click();
+      await expect(node).toHaveAttribute('aria-pressed', 'true');
+    });
+  }
 });
 
 test.describe('workflow graph panel integration', () => {
@@ -346,7 +357,7 @@ test.describe('workflow graph panel integration', () => {
     const panel = workflowPanelFrame(page);
     await expect(panel).toBeVisible({ timeout: 15_000 });
     await expect(panel.getByText('Check sample exports against the reference.')).toBeVisible();
-    const liveStatus = panel.locator('header [data-workflow-live-status]');
+    const liveStatus = panel.locator('[data-workflow-live-status]');
     await expect(liveStatus).toHaveText('Verifying the sample exports');
     const chip4 = panel.locator('[data-workflow-chip-id="n4"]');
     await expect(chip4).toHaveAttribute('data-workflow-node-status', 'running');

@@ -40,13 +40,17 @@ describe('workflowFrame', () => {
     });
   });
 
-  it('reads optional run description and status text', () => {
+  it('trims optional run description and status text', () => {
     const parseMeta = (fields: Record<string, unknown>) =>
       parseWorkflowFrame({ ...firstFrame, meta: { ...firstFrame.meta, ...fields } })?.meta;
     expect(
-      parseMeta({ description: 'Check sample exports.', status_text: 'Scanning exports' })
+      parseMeta({ description: '  Check sample exports. \n', status_text: '\tScanning exports ' })
     ).toMatchObject({ description: 'Check sample exports.', statusText: 'Scanning exports' });
-    for (const fields of [{}, { description: '', status_text: '' }]) {
+    for (const fields of [
+      {},
+      { description: '', status_text: '' },
+      { description: ' \t', status_text: ' \n' },
+    ]) {
       const meta = parseMeta(fields);
       expect(meta).toBeDefined();
       expect(meta).not.toHaveProperty('description');

@@ -139,9 +139,9 @@ const createFixtureClient = () => {
         title: 'Audit the sample module',
         name: 'audit-module',
         description:
-          'Check the sample module for compatibility issues, verify the riskiest changes, and summarize what needs a closer look.',
+          'Check the sample module for compatibility issues, verify how existing integrations handle the session changes, and compare the sample exports against the previous release. Flag any differences in the migration examples and summarize what still needs a closer look before the release can move forward.',
         statusText:
-          'Checking session and token changes against the compatibility checklist, then comparing the sample exports with the previous release.',
+          'Checking session and token changes against the compatibility checklist. Next, compare the sample exports, confirm the migration examples still work, and summarize changes for the release readiness.',
         status: 'running',
         attempt: 1,
         startedAt: nowSec - 95,

@@ -22,7 +22,10 @@ import { isLiveWorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { type SubagentRun, useRoomSubagentRuns } from '../../messages/live/subagentRunStore';
 import { getWorkflowRunStore, useWorkflowRun } from '../../messages/live/workflowRunStore';
-import { workflowRunHeading } from '../../messages/workflow-run/workflowRunLabels';
+import {
+  workflowRunHeading,
+  workflowRunLiveStatus,
+} from '../../messages/workflow-run/workflowRunLabels';
 import {
   useCanCancelBackgroundJob,
   WorkflowRunControls,
@@ -288,7 +291,6 @@ export function WorkflowPanel({
           <div className={cardCss.Row} style={{ gap: '4px' }}>
             <WorkflowRunTitleBadges heading={heading} view={entry} asHeading />
           </div>
-          <WorkflowRunDescription description={entry?.description} />
           {entry && (
             <WorkflowRunMetrics
               view={entry}
@@ -305,7 +307,6 @@ export function WorkflowPanel({
               }
             />
           )}
-          {entry && <WorkflowRunLiveStatus view={entry} />}
         </Box>
         <PanelHeaderControls onClose={onClose} closeLabel={t('mindroomUi.workflowRun.panel.close')}>
           <WorkflowRunControls
@@ -357,6 +358,12 @@ export function WorkflowPanel({
         </div>
       )}
       <div className={css.Body}>
+        {entry && (entry.description || workflowRunLiveStatus(entry)) && (
+          <div className={css.Stack}>
+            <WorkflowRunDescription description={entry.description} />
+            <WorkflowRunLiveStatus view={entry} />
+          </div>
+        )}
         {errorBanner && (
           <Text role="alert" size="T200" className={Failure}>
             {errorBanner}

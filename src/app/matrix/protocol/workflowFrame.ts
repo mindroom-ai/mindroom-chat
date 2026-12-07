@@ -144,8 +144,8 @@ export const parseRunSummary = (v: Record<string, unknown>, requireStartedAt: bo
   if (requireStartedAt ? !isFiniteNum(rawStarted) : rawStarted != null && !isFiniteNum(rawStarted))
     return null;
   const name = optStr(v.name);
-  const description = optStr(v.description);
-  const statusText = optStr(v.status_text);
+  const description = optStr(v.description)?.trim();
+  const statusText = optStr(v.status_text)?.trim();
   return {
     title: nullStr(v.title),
     ...(name ? { name } : {}),

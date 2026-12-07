@@ -218,7 +218,7 @@ describe('WorkflowPanel', () => {
       </JotaiProvider>
     );
 
-  it('keeps the latest live status in the header across tabs and hides it on completion', () => {
+  it('keeps the run summary out of the header and across tabs, and hides live status on completion', () => {
     const { mx, room } = makeClient();
     const store = getWorkflowRunStore(mx);
     const description = 'Check sample exports against a reference.';
@@ -230,17 +230,22 @@ describe('WorkflowPanel', () => {
     ingest(1, { statusText: 'Checking exports' });
     const { container } = renderPanel(mx, room);
     const header = within(container.querySelector('header')!);
-    expect(header.getByText(description)).toBeTruthy();
-    expect(header.getByText('Checking exports')).toBeTruthy();
+    const liveStatus = () => container.querySelector('[data-workflow-live-status]');
+    expect(header.queryByText(description)).toBeNull();
+    expect(header.queryByText('Checking exports')).toBeNull();
+    expect(screen.getByText(description)).toBeTruthy();
+    expect(liveStatus()?.textContent).toBe('Checking exports');
 
     act(() => ingest(2, { status: 'waiting' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Log 1' }));
-    expect(header.queryByText('Checking exports')).toBeNull();
-    expect(header.getByText('Waiting for approval')).toBeTruthy();
+    for (const name of [/^Steps/, /^Messages/, /^Log/]) {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      expect(screen.getByText(description)).toBeTruthy();
+      expect(liveStatus()?.textContent).toBe('Waiting for approval');
+    }
 
     act(() => ingest(3, { status: 'completed', endedAt: 1795389800 }));
-    expect(header.getByText(description)).toBeTruthy();
-    expect(container.querySelector('[data-workflow-live-status]')).toBeNull();
+    expect(screen.getByText(description)).toBeTruthy();
+    expect(liveStatus()).toBeNull();
     expect(screen.getByRole('tabpanel').textContent).toContain('Waiting for approval');
   });
 
