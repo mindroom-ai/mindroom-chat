@@ -4221,6 +4221,9 @@ describe('desktop access browser extension RPCs', () => {
     const storagePath = makeTempDir();
     if (saved) writeSavedAccountConfig(storagePath, testAccountKey);
     const fake = createFakeBridgeClient(initial, extensionRequest);
+    electronMocks.Tray.mockImplementation(function () {
+      return makeFakeTrayInstance();
+    });
     const openPath = vi.fn(async () => '');
     const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
     const access = createDesktopAccess({
@@ -4281,6 +4284,152 @@ describe('desktop access browser extension RPCs', () => {
       ['install_browser_extension', {}],
     ]);
   });
+
+  it('writes extension files under the test helper home, not the inherited home', async () => {
+    const userDataDir = makeTempDir();
+    const inheritedHome = makeTempDir();
+    const inheritedRelay = path.join(inheritedHome, 'existing-relay.sock');
+    const testHome = path.join(userDataDir, 'desktop-bridge-test');
+    const extensionDir = path.join(testHome, 'browser-extension');
+    const helper = path.join(userDataDir, 'extension-helper.mjs');
+    const reportedRelay = path.join(userDataDir, 'relay-path');
+    fs.writeFileSync(
+      helper,
+      `#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+const write = (frame) => console.log(JSON.stringify(frame));
+const extensionDir = path.join(os.homedir(), 'browser-extension');
+write({ type: 'hello', protocol_version: 2 });
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const { action, request_id } = JSON.parse(line);
+  if (action === 'install_browser_extension') {
+    fs.mkdirSync(extensionDir, { recursive: true });
+    fs.writeFileSync(${JSON.stringify(reportedRelay)}, process.env.MINDROOM_BROWSER_RELAY_SOCKET ?? '');
+  }
+  const result = action === 'status'
+    ? { status: { device: {}, accounts: {} } }
+    : { installation: { ...${JSON.stringify(installation)}, extension_dir: extensionDir } };
+  write({ type: 'response', request_id, ok: true, result });
+});
+`,
+      { mode: 0o755 }
+    );
+    const openPath = vi.fn(async () => '');
+    const access = createDesktopAccess({
+      platform: 'linux',
+      userDataDir,
+      isTestHelper: true,
+      openPath,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: helper },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    vi.stubEnv('HOME', inheritedHome);
+    vi.stubEnv('MINDROOM_BROWSER_RELAY_SOCKET', inheritedRelay);
+    try {
+      access.noteGesture();
+      await expect(access.openBrowserExtensionDir()).resolves.toEqual({
+        ok: true,
+        value: { ok: true, extensionDir },
+      });
+      expect(openPath).toHaveBeenCalledWith(extensionDir);
+      expect(fs.existsSync(extensionDir)).toBe(true);
+      expect(fs.readdirSync(inheritedHome)).toEqual([]);
+      expect(fs.readFileSync(reportedRelay, 'utf8')).toBe(path.join(testHome, 'run', 's'));
+    } finally {
+      await access.stop();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(['startup', 'configuration restart'])(
+    'settles the extension install attempt before account %s',
+    async (scenario) => {
+      const cold = scenario === 'startup';
+      const initial = makeBaseStatus();
+      initial.config.enabled = true;
+      initial.config.allowed_app_ids = ['com.example.Editor'];
+      initial.config.controllers = [
+        {
+          controller_key: 'controller',
+          user_id: '@controller:example.org',
+          device_id: 'DEV',
+          ed25519: 'key',
+          allowed_agent_names: ['code'],
+          allowed_requester_ids: ['@alice:example.org'],
+        },
+      ];
+      initial.browser = {
+        ...initial.browser!,
+        configured: true,
+        mode: cold ? 'extension' : 'profile',
+      };
+      let finishInspection!: () => void;
+      const inspecting = new Promise<void>((resolve) => {
+        finishInspection = resolve;
+      });
+      let finishInstall!: () => void;
+      const installing = new Promise<void>((resolve) => {
+        finishInstall = resolve;
+      });
+      let blockInspection = cold;
+      const request = vi.fn(async (action: string) => {
+        if (action === 'inspect_browser_extension') {
+          if (blockInspection) await inspecting;
+          return availableBundle;
+        }
+        await installing;
+        throw new DesktopHelperError('install_failed', 'Could not stage extension.');
+      });
+      const { access, fake } = makeHarness(request, { saved: true, initial });
+      if (!cold) {
+        await access.start();
+        fake.calls.length = 0;
+        request.mockClear();
+        blockInspection = true;
+      }
+      access.noteGesture();
+      const starting = cold
+        ? access.start()
+        : access.setBrowserConfig({ enabled: true, mode: 'extension' }, testAccountKey);
+      try {
+        await vi.waitFor(() =>
+          expect(request).toHaveBeenCalledWith('inspect_browser_extension', {})
+        );
+        expect(fake.calls.map(({ action }) => action)).not.toContain('start');
+        finishInspection();
+        await vi.waitFor(() =>
+          expect(request).toHaveBeenCalledWith('install_browser_extension', {})
+        );
+        expect(fake.calls.map(({ action }) => action)).not.toContain('start');
+        finishInstall();
+        await starting;
+        const status = await access.getStatus();
+        expect(status).toMatchObject({
+          ok: true,
+          value: {
+            accounts: { [testAccountKey]: { status: { bridge: { state: 'observe_only' } } } },
+            browserExtension: { syncError: 'Could not stage extension.' },
+          },
+        });
+        expect(
+          request.mock.calls.filter(([action]) => action === 'install_browser_extension')
+        ).toHaveLength(1);
+      } finally {
+        finishInspection();
+        finishInstall();
+        await starting;
+        await access.stop();
+      }
+    }
+  );
 
   it.each(['linked', 'dangling'])(
     'preserves a %s extension directory at startup and on folder clicks',
@@ -4398,7 +4547,7 @@ describe('desktop access browser extension RPCs', () => {
     }
   );
 
-  it('retries a failed install on the next status refresh', async () => {
+  it('retries a failed install on explicit reconnect, not a passive status read', async () => {
     let busy = true;
     const request = vi.fn(async (action: string) => {
       if (action === 'inspect_browser_extension') return availableBundle;
@@ -4416,12 +4565,15 @@ describe('desktop access browser extension RPCs', () => {
     });
     busy = false;
     request.mockClear();
-    for (let i = 0; i < 2; i += 1) {
-      await expect(access.getStatus()).resolves.toMatchObject({
-        ok: true,
-        value: { browserExtension: { installed: true, syncError: null } },
-      });
-    }
+    await expect(access.getStatus()).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installed: false, syncError: 'Try again.' } },
+    });
+    expect(request).not.toHaveBeenCalled();
+    await expect(access.getStatus('reconnect')).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installed: true, syncError: null } },
+    });
     expect(request.mock.calls).toEqual([
       ['inspect_browser_extension', {}],
       ['install_browser_extension', {}],

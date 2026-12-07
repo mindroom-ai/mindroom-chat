@@ -80,6 +80,7 @@ export type DesktopBridgeProcessOptions = {
   binaryPath: string;
   configPath?: string;
   storagePath?: string;
+  testHomeDir?: string;
   startupTimeoutMs?: number;
   requestTimeoutMs?: number;
   stopTimeoutMs?: number;
@@ -98,6 +99,7 @@ export class DesktopBridgeProcess {
   private readonly binaryPath: string;
   private readonly configPath: string;
   private readonly storagePath: string;
+  private readonly testHomeDir?: string;
   private readonly startupTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
@@ -115,6 +117,7 @@ export class DesktopBridgeProcess {
     this.binaryPath = options.binaryPath;
     this.configPath = options.configPath ?? path.join(os.homedir(), '.mindroom', 'config.yaml');
     this.storagePath = options.storagePath ?? path.join(os.homedir(), '.mindroom', 'mindroom_data');
+    this.testHomeDir = options.testHomeDir;
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
@@ -149,7 +152,17 @@ export class DesktopBridgeProcess {
       const child = spawn(
         this.binaryPath,
         ['--config', this.configPath, '--storage-path', this.storagePath],
-        { stdio: ['pipe', 'pipe', 'pipe'] }
+        {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: this.testHomeDir
+            ? {
+                ...process.env,
+                HOME: this.testHomeDir,
+                // Override inherited settings and the helper's shared short-path fallback.
+                MINDROOM_BROWSER_RELAY_SOCKET: path.join(this.testHomeDir, 'run', 's'),
+              }
+            : undefined,
+        }
       );
       this.child = child;
       child.stdin.on('error', () => undefined);
