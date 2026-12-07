@@ -17,7 +17,11 @@ import {
   runThreadOpenSdkBootstrap,
 } from './threadOpenSdkBootstrap';
 import { runThreadOpenTargetEvent } from './threadOpenTargetEvent';
-import { createThreadFirstPaintGate, getTailLongTextSources } from './threadOpenFirstPaint';
+import {
+  createThreadFirstPaintGate,
+  getTailLongTextSources,
+  warmThreadContentCache,
+} from './threadOpenFirstPaint';
 import type {
   PendingThreadTarget,
   ThreadOpenRuntime,
@@ -238,6 +242,32 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const pinThreadToBottomOnOpen = () => {
           if (isCurrentThreadOpen()) viewport.requestLatestPin();
         };
+        const readRows = () => render.getEvents(threadId);
+        const readTimelineSet = () =>
+          room.getThread(threadId)?.getUnfilteredTimelineSet() ?? room.getUnfilteredTimelineSet();
+        const warmController = new AbortController();
+        let paintHeld = false;
+        let cancelWarm: (() => void) | undefined;
+        let warmWork = Promise.resolve();
+        const scheduleWarmContent = () => {
+          if (!isCurrentThreadOpen() || paintHeld || cancelWarm) return;
+          cancelWarm = afterNextPaint(() => {
+            cancelWarm = undefined;
+            // Cache and SDK can both supply rows. Keep one worker pool per open.
+            warmWork = warmWork
+              .then(async () => {
+                if (!isCurrentThreadOpen()) return;
+                await warmThreadContentCache(
+                  mx,
+                  room.roomId,
+                  readRows(),
+                  readTimelineSet(),
+                  warmController.signal
+                );
+              })
+              .catch(() => logTimelineDebug(debugTraceId, 'thread-content-warmup-error'));
+          });
+        };
         // A first open that knows of replies its first rows leave out shows the loading state
         // until a view without them is in and its last long texts have loaded, not the root and
         // newest reply with the rest arriving between them a moment later. Its long texts are
@@ -245,20 +275,18 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const firstPaint = createThreadFirstPaintGate({
           held: shouldScrollToLatestOnOpen && threadOpenSeedSession.hasGap(),
           mx,
-          readTail: () =>
-            getTailLongTextSources(
-              render.getEvents(threadId),
-              room.getThread(threadId)?.getUnfilteredTimelineSet() ??
-                room.getUnfilteredTimelineSet()
-            ),
+          readTail: () => getTailLongTextSources(readRows(), readTimelineSet()),
           onRelease: () => {
             if (!isCurrentThreadOpen()) return;
+            paintHeld = false;
             publish((current) => ({
               ...current,
               open: { ...current.open, firstPaintHeld: false },
             }));
+            scheduleWarmContent();
           },
         });
+        paintHeld = firstPaint.held;
         const resetForOpen = () => {
           reset(shouldScrollToLatestOnOpen, firstPaint.held);
           render.reset(threadId);
@@ -329,6 +357,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }).then((result) => {
             cacheResult = result;
             if (cacheComplete) firstPaint.ready();
+            scheduleWarmContent();
           });
 
         // Storage can stall independently of the homeserver. Start server loading now;
@@ -373,6 +402,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               },
             });
             firstPaint.ready();
+            scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
             if (!shouldContinue) return;
             liveProgressed = true;
@@ -483,6 +513,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           logTimelineDebug(debugTraceId, 'thread-open-close');
           mounted = false;
           cancelWork?.();
+          cancelWarm?.();
+          warmController.abort();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
         };

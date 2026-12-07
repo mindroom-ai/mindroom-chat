@@ -1,4 +1,6 @@
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
+import { clearCanvasPageCache } from '../../messages/canvas/useCanvasPage';
+import { clearInlineCanvasHeightCache } from '../../messages/canvas/InlineCanvasFrame';
 import { clearAttachmentRepositoryMemory } from '../../event-store/cache/attachmentRepository';
 import { clearRoomInputDrafts } from '../../composer/roomInputDrafts';
 import { clearUnsentMessages } from '../../matrix/client/unsentMessages';
@@ -166,4 +168,6 @@ export const clearInMemoryCaches = (): void => {
   revokeAllCacheStoreWrites();
   clearAttachmentRepositoryMemory();
   clearLongTextHydrationCache();
+  clearCanvasPageCache();
+  clearInlineCanvasHeightCache();
 };

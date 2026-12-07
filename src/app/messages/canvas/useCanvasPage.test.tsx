@@ -5,7 +5,12 @@ import { act } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatUiCanvas } from '../../matrix/protocol/chatUiProtocol';
-import { type CanvasPage, useCanvasPage } from './useCanvasPage';
+import {
+  type CanvasPage,
+  clearCanvasPageCache,
+  hydrateCachedCanvasDocument,
+  useCanvasPage,
+} from './useCanvasPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,6 +45,7 @@ beforeEach(() => {
   container = document.createElement('div');
   root = createRoot(container);
   download.mockReset();
+  clearCanvasPageCache();
 });
 
 afterEach(() => {
@@ -70,6 +76,56 @@ describe('useCanvasPage', () => {
         maxBytes: 4 * 1024 * 1024,
       })
     );
+  });
+
+  it('renders a previously loaded upload synchronously when its row remounts', async () => {
+    const canvas = { title: 'T', document: { mxcUrl: 'mxc://example.org/remount', size: 15 } };
+    const html = '<p>Report</p>';
+    download.mockResolvedValue({ text: async () => html });
+    await render(canvas);
+    expect(page).toEqual({ status: 'ready', html });
+    act(() => root.render(null));
+    download.mockReturnValue(new Promise(() => undefined));
+    act(() => root.render(<Probe canvas={canvas} attempt={0} />));
+    expect(page).toEqual({ status: 'ready', html });
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a warmed document on the first render until the cache is cleared', async () => {
+    const document = { mxcUrl: 'mxc://example.org/warmed', size: 15 };
+    const canvas = { title: 'T', document };
+    const html = '<p>Warmed</p>';
+    download.mockResolvedValueOnce({ text: async () => html });
+    await expect(
+      hydrateCachedCanvasDocument(mx, '!room:example.org', '$canvas', document)
+    ).resolves.toBe(html);
+    await expect(
+      hydrateCachedCanvasDocument(mx, '!room:example.org', '$canvas', document)
+    ).resolves.toBe(html);
+    act(() => root.render(<Probe canvas={canvas} attempt={0} />));
+    expect(page).toEqual({ status: 'ready', html });
+    expect(download).toHaveBeenCalledTimes(1);
+
+    act(() => root.render(null));
+    clearCanvasPageCache();
+    download.mockReturnValue(new Promise(() => undefined));
+    act(() => root.render(<Probe canvas={canvas} attempt={0} />));
+    expect(page).toEqual({ status: 'loading' });
+    expect(download).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not repopulate the cache from a download started before cleanup', async () => {
+    const document = { mxcUrl: 'mxc://example.org/stale', size: 15 };
+    let finish!: (blob: { text: () => Promise<string> }) => void;
+    download.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const loading = hydrateCachedCanvasDocument(mx, '!room:example.org', '$canvas', document);
+    clearCanvasPageCache();
+    finish({ text: async () => '<p>Old session</p>' });
+    await expect(loading).resolves.toBeUndefined();
   });
 
   it('reports a page that cannot be loaded', async () => {

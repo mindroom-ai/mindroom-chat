@@ -11,7 +11,11 @@ import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
-import { InlineCanvasFrame, inlineCanvasScale } from './InlineCanvasFrame';
+import {
+  clearInlineCanvasHeightCache,
+  InlineCanvasFrame,
+  inlineCanvasScale,
+} from './InlineCanvasFrame';
 import { canvasFrameWindow, CANVAS_WRAPPER_SANDBOX, type CanvasSaved } from './canvasDocument';
 import { CANVAS_RESPONSE_KEY } from './canvasMessages';
 import {
@@ -145,6 +149,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  clearInlineCanvasHeightCache();
   container.remove();
   store.set(settingsAtom, { ...store.get(settingsAtom), pageZoom: PAGE_ZOOM_DEFAULT });
   vi.restoreAllMocks();
@@ -177,6 +182,22 @@ describe('InlineCanvasFrame', () => {
       'https://example.org'
     );
     expect(frame().style.height).toBe('20000px');
+  });
+  it('restores the last clamped height on remount and updates it on new reports', () => {
+    const request = event();
+    render(request);
+    post({ type: 'mindroom.canvas.size', version: 1, height: 600.5 });
+    act(() => root.render(null));
+    render(request);
+    expect(frame().style.height).toBe('601px');
+    post({ type: 'mindroom.canvas.size', version: 1, height: 481 });
+    act(() => root.render(null));
+    render(request);
+    expect(frame().style.height).toBe('481px');
+    act(() => root.render(null));
+    clearInlineCanvasHeightCache();
+    render(request);
+    expect(frame().style.height).toBe('160px');
   });
   it('keeps a read-only row display-only: no saved state, answers, saves, or error reports', () => {
     const send = vi.spyOn(fixture.mx, 'sendEvent');

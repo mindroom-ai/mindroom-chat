@@ -133,19 +133,27 @@ const readCanvas = (value: unknown): ChatUiCanvas | undefined => {
   return document ? { title, document, ...readPresentation(value) } : undefined;
 };
 
+const readCanvasNotice = (content: Record<string, unknown>): ChatUiCanvas | undefined => {
+  const data = content[CHAT_UI_ACTION_KEY];
+  return record(data) && data.version === 1 && data.action === 'show_canvas'
+    ? readCanvas(data.canvas)
+    : undefined;
+};
+
+/** The uploaded page a show_canvas message references, without opening the canvas. */
+export const readUploadedCanvasDocument = (
+  content: Record<string, unknown>
+): ChatUiCanvasDocument | undefined => {
+  const canvas = readCanvasNotice(content);
+  return canvas && 'document' in canvas ? canvas.document : undefined;
+};
+
 /**
  * The title of the canvas a notice shows. The notice's body is the fallback for other Matrix
  * clients ("Open it in MindRoom Chat"), so Chat names the canvas by its title instead.
  */
-export const readCanvasNoticeTitle = (content: Record<string, unknown>): string | undefined => {
-  const data = content[CHAT_UI_ACTION_KEY];
-  return content.msgtype === 'm.notice' &&
-    record(data) &&
-    data.version === 1 &&
-    data.action === 'show_canvas'
-    ? readCanvas(data.canvas)?.title
-    : undefined;
-};
+export const readCanvasNoticeTitle = (content: Record<string, unknown>): string | undefined =>
+  content.msgtype === 'm.notice' ? readCanvasNotice(content)?.title : undefined;
 
 const AUTHORITY_FIELDS = [
   'version',

@@ -61,6 +61,10 @@ export const inlineCanvasScale = (column: number, width: number | undefined, zoo
 /** A page that keeps escaping its frame, such as one that navigates as it loads, stops reloading. */
 const MAX_ESCAPE_RELOADS = 3;
 
+const MAX_REMEMBERED_HEIGHTS = 128;
+const inlineCanvasHeights = new Map<string, number>();
+export const clearInlineCanvasHeightCache = (): void => inlineCanvasHeights.clear();
+
 function SizedFrame({
   doc,
   title,
@@ -84,7 +88,11 @@ function SizedFrame({
   const box = useRef<HTMLDivElement>(null);
   const ownFrame = useRef<HTMLIFrameElement>(null);
   const frame = frameRef ?? ownFrame;
-  const [reported, setReported] = useState<number>();
+  const heightKey = useMemo(
+    () => `${canvasDocumentKey(doc)}:${width ?? 'fluid'}:${raw ? 'raw' : 'themed'}`,
+    [doc, width, raw]
+  );
+  const [reported, setReported] = useState(() => inlineCanvasHeights.get(heightKey));
   const [column, setColumn] = useState(0);
   const [reloads, setReloads] = useState(0);
   const restart = useRef(onRestart);
@@ -118,11 +126,17 @@ function SizedFrame({
         return;
       }
       const size = readCanvasSize(event, canvasFrameWindow(frame.current));
-      if (size !== undefined) setReported(clampInlineCanvasHeight(size));
+      if (size === undefined) return;
+      const height = clampInlineCanvasHeight(size);
+      inlineCanvasHeights.delete(heightKey);
+      inlineCanvasHeights.set(heightKey, height);
+      if (inlineCanvasHeights.size > MAX_REMEMBERED_HEIGHTS)
+        inlineCanvasHeights.delete(inlineCanvasHeights.keys().next().value!);
+      setReported(height);
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [frame]);
+  }, [frame, heightKey]);
   // A website preview (raw, or with its own width) is laid out in a browser window of a fixed height,
   // 16:10 of its width, so its viewport never depends on its content; the box shows as much of the
   // window as the page fills and the rest scrolls inside it. A themed page's frame fits its content.

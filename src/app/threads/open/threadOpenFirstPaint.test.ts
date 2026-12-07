@@ -1,14 +1,27 @@
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
-import { clearLongTextHydrationCache, type LongTextSource } from '../../matrix/protocol/longText';
+import {
+  downloadCachedAttachment,
+  hydrateCachedLongText,
+} from '../../event-store/cache/attachmentRepository';
+import {
+  clearLongTextHydrationCache,
+  hydrateLongTextSource,
+  type LongTextSource,
+} from '../../matrix/protocol/longText';
+import {
+  clearCanvasPageCache,
+  hydrateCachedCanvasDocument,
+} from '../../messages/canvas/useCanvasPage';
 import {
   createThreadFirstPaintGate,
   getTailLongTextSources,
   THREAD_FIRST_PAINT_CAP_MS,
+  warmThreadContentCache,
 } from './threadOpenFirstPaint';
 
 vi.mock('../../event-store/cache/attachmentRepository', () => ({
+  downloadCachedAttachment: vi.fn(),
   hydrateCachedLongText: vi.fn(async () => ({})),
 }));
 
@@ -54,6 +67,8 @@ const flush = async () => {
 beforeEach(() => {
   vi.mocked(hydrateCachedLongText).mockReset().mockResolvedValue({});
   clearLongTextHydrationCache();
+  clearCanvasPageCache();
+  vi.mocked(downloadCachedAttachment).mockReset();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -133,4 +148,80 @@ describe('createThreadFirstPaintGate', () => {
     expect(notHeld.held).toBe(false);
     expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
   });
+});
+
+it('warms cold canvas and long-text rows newest first, with four cancellable workers', async () => {
+  const mx = {} as MatrixClient;
+  const roomId = '!room:example.org';
+  const controller = new AbortController();
+  const canvasDoc = (index: number) => ({ mxcUrl: `mxc://example.org/canvas-${index}`, size: 12 });
+  const canvasReply = (index: number) => {
+    const { mxcUrl, size } = canvasDoc(index);
+    return new MatrixEvent({
+      ...reply(index).event,
+      content: {
+        ...reply(index).getContent(),
+        msgtype: 'm.notice',
+        'io.mindroom.ui_action': {
+          version: 1,
+          action: 'show_canvas',
+          canvas: { title: 'Report', document: { url: mxcUrl, size, mimetype: 'text/html' } },
+        },
+      },
+    });
+  };
+  await hydrateLongTextSource(source('long-7'), async () => '{"body":"cached"}', mx);
+  vi.mocked(downloadCachedAttachment).mockResolvedValueOnce(new Blob(['<p>Cached</p>']));
+  await hydrateCachedCanvasDocument(mx, roomId, '$reply-8', canvasDoc(8));
+
+  const started: string[] = [];
+  const pending = new Map<string, () => void>();
+  const start = (mxcUri: string, signal?: AbortSignal) =>
+    new Promise<never>((_, reject) => {
+      expect(signal).toBe(controller.signal);
+      started.push(mxcUri.split('/').at(-1)!);
+      const finish = () => {
+        pending.delete(mxcUri);
+        signal?.removeEventListener('abort', finish);
+        reject(new Error('Download interrupted'));
+      };
+      pending.set(mxcUri, finish);
+      signal?.addEventListener('abort', finish, { once: true });
+    });
+  vi.mocked(downloadCachedAttachment).mockImplementation((_, doc, options) =>
+    start(doc.mxcUri, options?.signal)
+  );
+  vi.mocked(hydrateCachedLongText).mockImplementation((_, sidecar, signal) =>
+    start(sidecar.mxcUri, signal)
+  );
+
+  const edit = new MatrixEvent({
+    ...reply(9, true).event,
+    content: {
+      ...reply(9, true).getContent(),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply-1' },
+    },
+  });
+  const redaction = new MatrixEvent({ ...canvasReply(10).event, type: 'm.room.redaction' });
+  const rows = [
+    reply(1, true),
+    canvasReply(2),
+    reply(3, true),
+    canvasReply(4),
+    reply(5, true),
+    canvasReply(6),
+    reply(7, true),
+    canvasReply(8),
+    edit,
+    redaction,
+  ];
+  const warming = warmThreadContentCache(mx, roomId, rows, undefined, controller.signal);
+  expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3']);
+  pending.get(canvasDoc(6).mxcUrl)!();
+  await vi.waitFor(() => expect(started.at(-1)).toBe('canvas-2'));
+  expect(pending.size).toBe(4);
+  controller.abort();
+  await warming;
+  expect(pending.size).toBe(0);
+  expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3', 'canvas-2']);
 });

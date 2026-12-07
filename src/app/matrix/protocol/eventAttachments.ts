@@ -1,6 +1,7 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { describeMatrixEventRevision } from '../eventRevision';
 import type { IEncryptedFile } from '../types/common';
+import { readUploadedCanvasDocument } from './chatUiProtocol';
 import { getLongTextSource } from './longText';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from './inlineMedia';
 
@@ -162,6 +163,12 @@ export const collectEventAttachments = (
         autoDownload: size !== undefined && size <= AUTO_MEDIA_MAX_BYTES,
       });
     };
+    const document = readUploadedCanvasDocument(content);
+    if (document)
+      add('files', document.mxcUrl, document.encryptedFile, {
+        mimetype: 'text/html',
+        size: document.size,
+      });
     if (
       event.getType() === 'm.sticker' ||
       (typeof content.msgtype === 'string' &&

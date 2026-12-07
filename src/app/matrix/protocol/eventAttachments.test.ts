@@ -475,3 +475,64 @@ it('downloads bounded image-tier media without fetching main video, audio or fil
   expect(await loadCachedAttachment(sessionId, 'mxc://test/at-cap')).toBeDefined();
   expect(await loadCachedAttachment(sessionId, 'mxc://test/stream-limit')).toBeUndefined();
 });
+
+it('prefetches canvas documents and tracks their replacement and redaction like other media', async () => {
+  const plain = 'mxc://test/canvas';
+  const encrypted = 'mxc://test/canvas-edit';
+  const html = '<p>Report</p>';
+  vi.stubGlobal('window', { crypto, atob, btoa, location: { protocol: 'https:' } });
+  const { data, info } = await encryptAttachment(new TextEncoder().encode(html));
+  const file = { ...info, url: encrypted };
+  const content = (reference: { url: string } | { file: typeof file }) => ({
+    msgtype: 'm.notice',
+    body: 'Open canvas',
+    'io.mindroom.ui_action': {
+      version: 1,
+      action: 'show_canvas',
+      canvas: {
+        title: 'Report',
+        document: { mimetype: 'text/html', size: html.length, ...reference },
+      },
+    },
+  });
+  const root = event('$canvas', content({ url: plain }));
+  const edit = event(
+    '$canvas-edit',
+    {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$canvas' },
+      'm.new_content': content({ file }),
+    },
+    2
+  );
+  const redaction = new MatrixEvent({
+    event_id: '$canvas-redaction',
+    room_id: '!room',
+    type: 'm.room.redaction',
+    redacts: '$canvas',
+    origin_server_ts: 3,
+    content: {},
+  });
+  expect(collectEventAttachments([root])[0]?.attachments).toMatchObject([
+    { mxcUri: plain, mimeType: 'text/html', size: html.length, autoDownload: true },
+  ]);
+  expect(collectEventAttachments([root, edit])[0]).toMatchObject({
+    eventId: '$canvas',
+    revisionId: '$canvas-edit',
+    attachments: [{ mxcUri: encrypted, encryptedFile: file, autoDownload: true }],
+  });
+  expect(collectEventAttachments([root, edit, redaction])[0]).toMatchObject({
+    redacted: true,
+    attachments: [],
+  });
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValueOnce(new Response(html)).mockResolvedValueOnce(new Response(data))
+  );
+  expect(await saveAndReadCoverage(mx, [root])).toMatchObject({ saved: 1, missing: 0 });
+  expect(await saveAndReadCoverage(mx, [root, edit])).toMatchObject({ saved: 1, missing: 0 });
+  expect(await loadCachedAttachment(sessionId, plain)).toBeUndefined();
+  expect(await loadCachedAttachment(sessionId, encrypted)).toBeDefined();
+  await persistAttachmentEvents(mx, [root, edit, redaction]);
+  expect(await loadCachedAttachment(sessionId, encrypted)).toBeUndefined();
+});

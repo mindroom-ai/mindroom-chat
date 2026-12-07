@@ -4,6 +4,11 @@ import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapS
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import { readUploadedCanvasDocument } from '../../matrix/protocol/chatUiProtocol';
+import {
+  getCachedCanvasDocument,
+  hydrateCachedCanvasDocument,
+} from '../../messages/canvas/useCanvasPage';
 import {
   getCachedLongTextContent,
   getLongTextSource,
@@ -53,6 +58,46 @@ export const getTailLongTextSources = (
       const source = getLongTextSource(getLatestMessageContent(mEvent, edited));
       return source ? [{ ...source, owner: getEventAttachmentOwner(mEvent) }] : [];
     });
+
+/** Warm the rows outside the paint gate, favoring those nearest the tail. */
+export const warmThreadContentCache = async (
+  mx: MatrixClient,
+  roomId: string,
+  rows: readonly MatrixEvent[],
+  timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
+  signal: AbortSignal
+): Promise<void> => {
+  function* coldLoads() {
+    for (let index = rows.length - 1; index >= 0 && !signal.aborted; index -= 1) {
+      const row = rows[index]!;
+      const eventId = row.getId();
+      if (!eventId || row.isRedacted() || row.isRedaction() || reactionOrEditEvent(row)) continue;
+      const edit = getEditedEvent(eventId, row, timelineSet);
+      const content = getLatestMessageContent(row, edit);
+      const source = getLongTextSource(content);
+      if (source && !getCachedLongTextContent(source, mx)) {
+        const owner = getEventAttachmentOwner(edit ?? row, row);
+        yield () => hydrateCachedLongText(mx, { ...source, owner }, signal);
+      }
+      const document = readUploadedCanvasDocument(content);
+      if (document && getCachedCanvasDocument(mx, document) === undefined) {
+        yield () =>
+          hydrateCachedCanvasDocument(mx, roomId, edit?.getId() ?? eventId, document, signal);
+      }
+    }
+  }
+  const loads = coldLoads();
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (!signal.aborted) {
+        const next = loads.next();
+        if (next.done) return;
+        // eslint-disable-next-line no-await-in-loop
+        await next.value().catch(() => undefined);
+      }
+    })
+  );
+};
 
 /**
  * Holds an open's first paint until the tail `readTail` gives, read again after each load, has

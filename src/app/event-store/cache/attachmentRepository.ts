@@ -402,25 +402,28 @@ export const prefetchEventAttachments = async (
 /** Each owner validates the shared raw payload before claiming readable coverage. */
 export const hydrateCachedLongText = async (
   mx: MatrixClient,
-  source: LongTextSource
+  source: LongTextSource,
+  signal?: AbortSignal
 ): Promise<Record<string, unknown>> => {
   const owner = source.owner;
   const sessionId = getSessionId(mx);
   const writeLease = captureCacheStoreWriteLease(sessionId, owner?.roomId);
-  const isCurrent = () => isCacheStoreWriteLeaseCurrent(writeLease);
+  const isCurrent = () => !signal?.aborted && isCacheStoreWriteLeaseCurrent(writeLease);
   const load = async (nextSource: LongTextSource) => {
     const blob = await downloadCachedAttachment(
       mx,
       { ...nextSource, mimeType: 'application/json' },
-      { ...owner, essential: true, maxBytes: ESSENTIAL_BODY_MAX_BYTES, writeLease }
+      { ...owner, essential: true, maxBytes: ESSENTIAL_BODY_MAX_BYTES, writeLease, signal }
     );
     return blob.text();
   };
-  if (!owner) return hydrateLongTextSource(source, load, mx, isCurrent);
+  // A cancellable caller owns its download before joining shared parsing.
+  if (!owner && !signal) return hydrateLongTextSource(source, load, mx, isCurrent);
   const cached = getCachedLongTextContent(source, mx);
   if (
     cached &&
-    hasCachedReference(await getCachedAttachmentMetadata(sessionId, source.mxcUri), owner)
+    (!owner ||
+      hasCachedReference(await getCachedAttachmentMetadata(sessionId, source.mxcUri), owner))
   )
     return isCurrent() ? cached : source.previewContent;
   try {

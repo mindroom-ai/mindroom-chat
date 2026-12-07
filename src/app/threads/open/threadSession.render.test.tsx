@@ -421,6 +421,23 @@ describe('a first open without a thread model', () => {
     }
   });
 
+  it('warms loaded rows without holding a targeted paint and aborts when leaving', async () => {
+    const { mx, room, answer, finishSidecar } = setup();
+    const view = await mountThreadSession({ mx, room, eventId: '$root' });
+    try {
+      await act(async () => answer());
+      expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
+      await vi.waitFor(() => expect(hydrateCachedLongText).toHaveBeenCalled());
+      const signal = vi.mocked(hydrateCachedLongText).mock.calls[0]?.[2];
+      expect(signal?.aborted).toBe(false);
+      await view.switchTo('$other');
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      await view.unmount();
+      finishSidecar();
+    }
+  });
+
   it('does not let the thread it left release the hold of the thread it switched to', async () => {
     const { mx, room, answer, finishSidecar } = setup();
     const view = await mountThreadSession({ mx, room });
