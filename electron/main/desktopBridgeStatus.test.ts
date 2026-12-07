@@ -153,22 +153,28 @@ describe('normalizeHelperStatus', () => {
     }
   );
 
-  it.each(['user_data_dir', 'profile_dir'])(
-    'normalizes %s to the renderer profile field',
-    (key) => {
-      const browser = { mode: 'profile', configured: true, [key]: '/fixture-home/profile' };
-      expect(
-        normalizeHelperStatus({
-          device: {},
-          accounts: { [activeKey]: { account_key: activeKey, browser } },
-        })?.accounts[activeKey]?.browser
-      ).toMatchObject({
-        mode: 'profile',
-        configured: true,
-        user_data_dir: '/fixture-home/profile',
-      });
-    }
-  );
+  it.each([
+    [{ user_data_dir: '/fixture-home/custom-profile' }, '/fixture-home/custom-profile'],
+    [{}, null],
+    [{ user_data_dir: null }, null],
+  ])('keeps user_data_dir separate from profile_dir with legacy fields %j', (legacy, expected) => {
+    const browser = {
+      mode: 'profile',
+      configured: true,
+      profile_dir: '/fixture-home/managed-profile',
+      ...legacy,
+    };
+    expect(
+      normalizeHelperStatus({
+        device: {},
+        accounts: { [activeKey]: { account_key: activeKey, browser } },
+      })?.accounts[activeKey]?.browser
+    ).toMatchObject({
+      mode: 'profile',
+      configured: true,
+      user_data_dir: expected,
+    });
+  });
 });
 
 describe('normalizeBrowserExtensionInstall', () => {
