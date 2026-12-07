@@ -142,6 +142,7 @@ const seedLiveWorkflow = async (room: PanelRoom) => {
       job_id: 'job-wf-panel',
       requester: room.viewer.userId,
       title: 'Audit the sample module',
+      description: 'Check sample exports against the reference.',
       status: 'running',
       counts: {
         queued: 0,
@@ -249,7 +250,7 @@ const seedLiveWorkflow = async (room: PanelRoom) => {
       run: RUN_ID,
       sid,
       seq: 1,
-      meta: baseMeta,
+      meta: { ...baseMeta, status_text: 'Verifying the sample exports' },
       snapshot: {
         phases: ['Audit'],
         groups: [
@@ -279,6 +280,11 @@ test.describe('workflow graph panel fixture screenshots', () => {
     await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
     await expect(page.getByText('28/40 steps')).toBeVisible();
     await expect(page.locator('svg path').first()).toBeVisible();
+    const header = page.getByTestId('workflow-panel').locator('header');
+    const description = header.getByText(/Check the sample module for compatibility/);
+    const liveStatus = header.locator('[data-workflow-live-status]');
+    await expect(description).toBeVisible();
+    await expect(liveStatus).toHaveText(/Checking session and token changes/);
 
     await page.screenshot({
       path: testInfo.outputPath('workflow-panel-wide.png'),
@@ -296,6 +302,8 @@ test.describe('workflow graph panel fixture screenshots', () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
+    await expect(description).toBeVisible();
+    await expect(liveStatus).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath('workflow-panel-phone.png'),
       fullPage: true,
@@ -328,6 +336,9 @@ test.describe('workflow graph panel integration', () => {
 
     const panel = workflowPanelFrame(page);
     await expect(panel).toBeVisible({ timeout: 15_000 });
+    await expect(panel.getByText('Check sample exports against the reference.')).toBeVisible();
+    const liveStatus = panel.locator('header [data-workflow-live-status]');
+    await expect(liveStatus).toHaveText('Verifying the sample exports');
     const chip4 = panel.locator('[data-workflow-chip-id="n4"]');
     await expect(chip4).toHaveAttribute('data-workflow-node-status', 'running');
 
@@ -356,6 +367,7 @@ test.describe('workflow graph panel integration', () => {
             { id: 'n1', kind: 'foreach', phase: 0, parent: null, total: 2, done: 2, failed: 0 },
           ],
           nodes: [{ ...node4, status: 'completed', ended_at: startedAt + 15 }],
+          log_append: ['All sample exports verified'],
         },
       },
       '2'
@@ -363,6 +375,7 @@ test.describe('workflow graph panel integration', () => {
     await expect(chip4).toHaveAttribute('data-workflow-node-status', 'completed', {
       timeout: 15_000,
     });
+    await expect(liveStatus).toHaveText('All sample exports verified');
 
     await checkPanelFrame(page, testInfo, room, { panel, label: 'Workflow' });
 
@@ -393,6 +406,8 @@ test.describe('workflow graph panel integration', () => {
         job_id: 'job-wf-done',
         requester: room.viewer.userId,
         title: 'Audit the sample module',
+        description: 'Check sample exports against the reference.',
+        status_text: 'Writing the final report',
         status: 'completed',
         counts: {
           queued: 0,
@@ -435,6 +450,8 @@ test.describe('workflow graph panel integration', () => {
     await finishedCard.getByRole('button', { name: 'Graph' }).click();
     await expect(workflowPanelFrame(page)).toBeVisible({ timeout: 15_000 });
     await expect(workflowPanelFrame(page).getByText('Audit auth/session.py')).toBeVisible();
+    await expect(panel.getByText('Check sample exports against the reference.')).toBeVisible();
+    await expect(liveStatus).toHaveCount(0);
   });
 
   test('covers the conversation at phone width and Close returns', async ({ context, page }) => {

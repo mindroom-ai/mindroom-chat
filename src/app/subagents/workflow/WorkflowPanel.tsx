@@ -26,6 +26,8 @@ import { workflowRunHeading } from '../../messages/workflow-run/workflowRunLabel
 import {
   useCanCancelBackgroundJob,
   WorkflowRunControls,
+  WorkflowRunDescription,
+  WorkflowRunLiveStatus,
   WorkflowRunMetrics,
   WorkflowRunTitleBadges,
 } from '../../messages/workflow-run/WorkflowRunSummary';
@@ -286,6 +288,7 @@ export function WorkflowPanel({
           <div className={cardCss.Row} style={{ gap: '4px' }}>
             <WorkflowRunTitleBadges heading={heading} view={entry} asHeading />
           </div>
+          <WorkflowRunDescription description={entry?.description} />
           {entry && (
             <WorkflowRunMetrics
               view={entry}
@@ -302,6 +305,7 @@ export function WorkflowPanel({
               }
             />
           )}
+          {entry && <WorkflowRunLiveStatus view={entry} />}
         </Box>
         <PanelHeaderControls onClose={onClose} closeLabel={t('mindroomUi.workflowRun.panel.close')}>
           <WorkflowRunControls
