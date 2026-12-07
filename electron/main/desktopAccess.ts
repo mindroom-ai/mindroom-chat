@@ -369,8 +369,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       if (stopped) return;
       syncUi();
-      // Restore the status transport, not the account runtimes or their grants.
-      if (unexpected && lostStatus) void connectHelper('automatic')?.catch(() => undefined);
+      if (unexpected && lostStatus) void recoverHelperAfterExit().catch(() => undefined);
     },
   };
 
@@ -479,6 +478,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       automaticRecoveryBlocked = false;
       return client;
     });
+  };
+
+  const recoverHelperAfterExit = async (): Promise<void> => {
+    // The dead helper may still have a status request unwinding in connectHelper.
+    if (helperConnection) await helperConnection.catch(() => undefined);
+    if (stopped || bridge?.isRunning()) return;
+    // Restore only the transport, not the account runtimes or their grants.
+    await connectHelper('automatic');
   };
 
   const requireBridge = async (

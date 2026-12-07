@@ -591,6 +591,62 @@ describe('desktopAccess', () => {
     }
   );
 
+  it('recovers without a status read if the helper exits before its startup status reply', async () => {
+    const userDataDir = makeTempDir();
+    const storagePath = makeTempDir();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    const launches = path.join(storagePath, 'launches');
+    const binaryPath = path.join(userDataDir, 'fake-helper.mjs');
+    fs.writeFileSync(
+      binaryPath,
+      `#!/usr/bin/env node
+import fs from 'node:fs';
+import readline from 'node:readline';
+const launches = ${JSON.stringify(launches)};
+const version = fs.existsSync(launches) ? '2' : '1';
+fs.appendFileSync(launches, version);
+const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
+const status = { device: { helper: { state: 'running', version } }, accounts: {} };
+send({ type: 'hello', protocol_version: 1 });
+send({ type: 'status', status });
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const { action, request_id } = JSON.parse(line);
+  if (version === '1' && action === 'status') process.exit(1);
+  send({ type: 'response', request_id, ok: true, result: { status } });
+});
+`,
+      { mode: 0o755 }
+    );
+
+    const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
+    const access = createDesktopAccess({
+      platform: 'linux',
+      isTestHelper: true,
+      userDataDir,
+      storagePath,
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath },
+      onStatusChange,
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    try {
+      await access.start();
+      expect(onStatusChange).toHaveBeenCalledWith(
+        expect.objectContaining({ helperRunning: true, helperVersion: '1' })
+      );
+      await vi.waitFor(() =>
+        expect(onStatusChange).toHaveBeenLastCalledWith(
+          expect.objectContaining({ helperRunning: true, helperVersion: '2', helperError: null })
+        )
+      );
+      expect(fs.readFileSync(launches, 'utf8')).toBe('12');
+    } finally {
+      await access.stop();
+    }
+  });
+
   it('pushes device and approval status only to their respective trusted, live frames', () => {
     const snapshot = {} as DesktopAccessSnapshot;
     const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN, send: vi.fn() };
