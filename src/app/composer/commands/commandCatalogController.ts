@@ -13,6 +13,7 @@ import {
 } from 'matrix-js-sdk';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
+import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { randomUuid } from '../../lib/randomUuid';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
@@ -55,6 +56,14 @@ type WatchedRoom = {
     timer: ReturnType<typeof setTimeout>;
     replied?: true;
   };
+};
+
+const repliesTo = (content: Record<string, unknown>, eventId: string | undefined): boolean => {
+  const relation = content['m.relates_to'];
+  if (!eventId || !isRecord(relation) || relation.is_falling_back === true) return false;
+  // MindRoom sends an unquoted reply outside threads, and a standard reply inside threads.
+  const reply = relation['m.in_reply_to'] ?? relation['io.mindroom.in_reply_to'];
+  return isRecord(reply) && reply.event_id === eventId;
 };
 
 const merge = (catalogs: RuntimeCommandCatalog[]): readonly AgentCommandItem[] => {
@@ -289,14 +298,16 @@ class CommandCatalogController {
     )
       return;
     const { room, reload } = state;
-    const { msgtype, body } = event.getOriginalContent<Record<string, unknown>>();
+    const content = event.getOriginalContent<Record<string, unknown>>();
+    const { msgtype, body } = content;
     if (
       msgtype === 'm.text' &&
       typeof body === 'string' &&
       /^[!/]reload[-_]plugins$/i.test(body.trim())
     ) {
       // Sync, decryption and the confirmed local echo can all report the same command.
-      if (event.getId() === reload?.command.getId() || event.getLocalAge() >= TTL) return;
+      const eventId = event.getId();
+      if (!eventId || eventId === reload?.command.getId() || event.getLocalAge() >= TTL) return;
       clearTimeout(reload?.timer);
       state.reload = {
         command: event,
@@ -306,8 +317,8 @@ class CommandCatalogController {
       reload &&
       !reload.replied &&
       reload.command.getLocalAge() < TTL &&
-      event.getTs() >= reload.command.getTs() &&
-      isMindroomAgentUserIdForViewer(sender, this.userId)
+      isMindroomAgentUserIdForViewer(sender, this.userId) &&
+      repliesTo(content, reload.command.getId())
     ) {
       // The backend publishes before it replies. Still accept a reply after the fallback probe.
       reload.replied = true;

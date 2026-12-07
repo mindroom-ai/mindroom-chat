@@ -30,13 +30,25 @@ const device = (user: string, signed = true) => ({
   curveKey: `key-${user}`,
   signed,
 });
-const textEvent = (sender: string, body: string, id = '$reload') =>
+const replyTo = (eventId: string, key = 'm.in_reply_to') => ({ [key]: { event_id: eventId } });
+const threadReplyTo = (threadId: string, eventId: string, fallingBack = false) => ({
+  rel_type: 'm.thread',
+  event_id: threadId,
+  is_falling_back: fallingBack,
+  ...replyTo(eventId),
+});
+const textEvent = (
+  sender: string,
+  body: string,
+  id = '$reload',
+  relation?: Record<string, unknown>
+) =>
   new MatrixEvent({
     type: 'm.room.message',
     room_id: ROOM,
     event_id: id,
     sender,
-    content: { msgtype: 'm.text', body },
+    content: { msgtype: 'm.text', body, ...(relation && { 'm.relates_to': relation }) },
     origin_server_ts: Date.now(),
   });
 const brew = {
@@ -300,9 +312,14 @@ describe('room command discovery', () => {
     expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
   });
 
-  it.each(['/reload-plugins', '!Reload-Plugins', '/reload_plugins', '!RELOAD_PLUGINS'])(
+  it.each([
+    ['/reload-plugins', 'm.in_reply_to'],
+    ['!Reload-Plugins', 'io.mindroom.in_reply_to'],
+    ['/reload_plugins', 'io.mindroom.in_reply_to'],
+    ['!RELOAD_PLUGINS', 'm.in_reply_to'],
+  ])(
     'waits for a joined bot reply after %s, including a confirmed retry or another client',
-    async (body) => {
+    async (body, replyKey) => {
       const agent = device('router');
       const h = setup([agent]);
       h.controller.subscribe(h.room, vi.fn());
@@ -320,7 +337,10 @@ describe('room command discovery', () => {
       h.events.emit(ClientEvent.Event, textEvent(REMOTE, 'not a bot reply', '$unrelated'));
       await h.flush();
       expect(h.requests).toHaveLength(1);
-      h.events.emit(ClientEvent.Event, textEvent(agent.userId, 'Reloaded plugins', '$reply'));
+      h.events.emit(
+        ClientEvent.Event,
+        textEvent(agent.userId, 'Reloaded plugins', '$reply', replyTo('$reload', replyKey))
+      );
       await h.flush();
       expect(h.requests).toHaveLength(2);
       await h.reply(agent, []);
@@ -331,6 +351,51 @@ describe('room command discovery', () => {
       expect(h.requests).toHaveLength(2);
     }
   );
+
+  it('ignores unrelated bot replies and thread fallbacks before a direct reload reply', async () => {
+    const agent = device('router');
+    const h = setup([agent]);
+    h.controller.subscribe(h.room, vi.fn());
+    await h.flush();
+    await h.reply(agent, [brew]);
+    h.events.emit(
+      ClientEvent.Event,
+      textEvent(VIEWER, '/reload-plugins', '$reload', threadReplyTo('$root', '$earlier', true))
+    );
+    h.events.emit(
+      ClientEvent.Event,
+      textEvent(
+        agent.userId,
+        'Unrelated reply',
+        '$other',
+        threadReplyTo('$other-root', '$other-ask')
+      )
+    );
+    await h.flush();
+    expect(h.requests).toHaveLength(1);
+
+    h.events.emit(
+      ClientEvent.Event,
+      textEvent(
+        agent.userId,
+        'Thread continuation',
+        '$next',
+        threadReplyTo('$root', '$reload', true)
+      )
+    );
+    await h.flush();
+    expect(h.requests).toHaveLength(1);
+
+    h.events.emit(
+      MatrixEventEvent.Decrypted,
+      textEvent(agent.userId, 'Reloaded plugins', '$reply', threadReplyTo('$root', '$reload'))
+    );
+    await h.flush();
+    expect(h.requests).toHaveLength(2);
+    await h.reply(agent, []);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.requests).toHaveLength(2);
+  });
 
   it('tries once after five seconds without a reply, still refreshes on a late reply, and clears reload timers', async () => {
     const agent = device('alpha');
@@ -347,7 +412,7 @@ describe('room command discovery', () => {
     await h.reply(agent, [brew]);
     h.events.emit(
       MatrixEventEvent.Decrypted,
-      textEvent(agent.userId, 'Reloaded plugins', '$reply')
+      textEvent(agent.userId, 'Reloaded plugins', '$reply', replyTo('$reload'))
     );
     await h.flush();
     expect(h.requests).toHaveLength(3);

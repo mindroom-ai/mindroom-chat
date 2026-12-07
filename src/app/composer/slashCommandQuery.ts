@@ -25,7 +25,7 @@ export const isSlashCommandQuery = (
   return before.trim() === '';
 };
 
-/** A complete canonical name stands alone; otherwise rank exact aliases, prefixes, then substrings. */
+/** A complete canonical name stands alone; otherwise rank exact aliases ahead of prefixes. */
 export const getCommandSuggestions = <T extends { name: string; aliases?: readonly string[] }>(
   commands: readonly T[],
   typed: string
@@ -33,7 +33,6 @@ export const getCommandSuggestions = <T extends { name: string; aliases?: readon
   const start = typed.toLowerCase();
   const exactAliases: T[] = [];
   const prefixes: T[] = [];
-  const substrings: T[] = [];
   for (const command of commands) {
     const name = command.name.toLowerCase();
     if (name === start) return [command];
@@ -41,11 +40,9 @@ export const getCommandSuggestions = <T extends { name: string; aliases?: readon
     if (aliases.includes(start)) exactAliases.push(command);
     else if (name.startsWith(start) || aliases.some((alias) => alias.startsWith(start))) {
       prefixes.push(command);
-    } else if (name.includes(start) || aliases.some((alias) => alias.includes(start))) {
-      substrings.push(command);
     }
   }
-  return [...exactAliases, ...prefixes, ...substrings];
+  return [...exactAliases, ...prefixes];
 };
 
 /** The composer's text for a command's arguments: a mention pill reads as its Matrix ID. */

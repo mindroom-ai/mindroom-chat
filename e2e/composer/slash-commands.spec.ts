@@ -178,13 +178,15 @@ test('slash commands: the menu, a message command, commands that act, and a refu
     .poll(async () => (await latestMessages(token, roomId))[0]?.content.body, { timeout: 30_000 })
     .toBe('/goal review the release notes');
 
-  await page.keyboard.type('/zz');
+  // A typo must not be completed to a different command when Enter is pressed.
+  await page.keyboard.type('/eave');
+  await expect(commands).toHaveCount(0);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alert').filter({ hasText: '/zz is not a command' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '/eave is not a command' })).toBeVisible();
   // The refused text stays; delete it key by key, as select-all does not reliably reach the editor.
-  await expect(composer(page)).toContainText('/zz');
-  for (let i = 0; i < '/zz'.length; i++) await page.keyboard.press('Backspace');
-  await expect(composer(page)).not.toContainText('/zz');
+  await expect(composer(page)).toContainText('/eave');
+  for (let i = 0; i < '/eave'.length; i++) await page.keyboard.press('Backspace');
+  await expect(composer(page)).not.toContainText('/eave');
   await expect(page.getByRole('button', { name: 'Send to room anyway' })).toHaveCount(0);
 
   const typo = `/kik @${guest}:${SERVER_NAME} typed as a message`;

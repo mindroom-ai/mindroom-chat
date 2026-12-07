@@ -125,16 +125,16 @@ describe('readActingCommand', () => {
 });
 
 describe('getCommandSuggestions', () => {
-  it('prefers canonical names and exact aliases over prefixes, then substrings', () => {
+  it('prefers canonical names and exact aliases over prefixes', () => {
     const substring = { name: 'publish-draft' };
     const prefix = { name: 'draft-status' };
     const alias = { name: 'write-draft', aliases: ['draft'] };
     const exact = { name: 'draft' };
-    expect(getCommandSuggestions([substring, prefix, alias], 'DrAfT')).toEqual([
-      alias,
-      prefix,
-      substring,
-    ]);
+    expect(getCommandSuggestions([substring, prefix, alias], 'DrAfT')).toEqual([alias, prefix]);
     expect(getCommandSuggestions([substring, prefix, alias, exact], 'DrAfT')).toEqual([exact]);
+  });
+
+  it('does not suggest /leave for /eave', () => {
+    expect(getCommandSuggestions([{ name: 'leave' }], 'eave')).toEqual([]);
   });
 });
