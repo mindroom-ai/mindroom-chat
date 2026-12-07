@@ -43,6 +43,7 @@ const RELOAD_REPLY_FALLBACK = 5_000;
 type Query = {
   id: string;
   abort: AbortController;
+  retryAbort: AbortController;
   timer: ReturnType<typeof setTimeout>;
   devices?: ModelRuntime[];
   responses: Map<string, RuntimeCommandCatalog>;
@@ -59,8 +60,6 @@ type WatchedRoom = {
 class CommandCatalogController {
   private readonly userId: string | null;
   private readonly cache: ReturnType<typeof loadCommandCatalogStorage>;
-  // Invalidate freshness without losing display seeds. Replacements need no explicit cleanup.
-  private readonly stale = new WeakSet<RuntimeCommandCatalog>();
   private readonly observeReload: ReturnType<typeof createPluginReloadObserver>;
   private readonly watched = new Map<string, WatchedRoom>();
   private unhookClose?: () => void;
@@ -112,10 +111,9 @@ class CommandCatalogController {
         room,
         commands: mergeRuntimeCommands(catalogs),
         listeners: new Set(),
-        lastRefresh:
-          catalogs.length && !catalogs.some((catalog) => this.stale.has(catalog))
-            ? Math.min(...catalogs.map(({ updatedAt }) => updatedAt))
-            : -Infinity,
+        lastRefresh: catalogs.length
+          ? Math.min(...catalogs.map(({ updatedAt }) => updatedAt || -Infinity))
+          : -Infinity,
       };
       this.watched.set(room.roomId, state);
       this.refresh(room);
@@ -153,6 +151,7 @@ class CommandCatalogController {
     state.query = undefined;
     clearTimeout(query?.timer);
     query?.abort.abort();
+    query?.retryAbort.abort();
   }
 
   refresh(room: Room, { force = false }: { force?: boolean } = {}): void {
@@ -164,6 +163,7 @@ class CommandCatalogController {
     const query: Query = {
       id: randomUuid(),
       abort: new AbortController(),
+      retryAbort: new AbortController(),
       responses: new Map(),
       timer: setTimeout(() => this.finishQuery(state, query), QUERY_TIMEOUT),
     };
@@ -197,7 +197,8 @@ class CommandCatalogController {
       query.devices,
       commandCatalogRequest(query.id, room.roomId),
       query.abort.signal,
-      (id) => query.responses.has(id)
+      (id) => query.responses.has(id),
+      query.retryAbort.signal
     );
   }
 
@@ -249,9 +250,9 @@ class CommandCatalogController {
           this.finishQuery(state, query);
         } else {
           if (query.responses.size === 1) {
-            // Only the elected poster of each deployment answers. Stop transport retries, but
-            // leave the query open briefly for replies from other deployments already in flight.
-            query.abort.abort();
+            // Only the elected poster of each deployment answers. Let other deployments finish
+            // their initial sends and reply during the grace window, without starting retries.
+            query.retryAbort.abort();
             clearTimeout(query.timer);
             query.timer = setTimeout(() => this.finishQuery(state, query), RESPONSE_GRACE);
           }
@@ -268,7 +269,7 @@ class CommandCatalogController {
     const reload = this.active() && this.observeReload(event);
     if (!reload) return;
     const { room, isCommand } = reload;
-    this.markStale(room.roomId);
+    this.cache.markStale((roomId) => roomId === room.roomId);
     const state = this.watched.get(room.roomId);
     if (!state) return;
     clearTimeout(state.reloadTimer);
@@ -280,14 +281,8 @@ class CommandCatalogController {
     } else refresh();
   };
 
-  private markStale(roomId: string) {
-    this.cache.rooms.get(roomId)?.forEach((entry) => this.stale.add(entry));
-  }
-
   private onDevices = (users: string[]) => {
-    for (const [roomId, catalogs] of this.cache.rooms) {
-      if (catalogs.some(({ userId }) => users.includes(userId))) this.markStale(roomId);
-    }
+    this.cache.markStale((_, catalogs) => catalogs.some(({ userId }) => users.includes(userId)));
     this.watched.forEach(({ room }) => {
       if (joinedModelCandidates(this.mx, room).some((id) => users.includes(id))) {
         this.refresh(room, { force: true });
@@ -359,8 +354,8 @@ class CommandCatalogController {
       this.publish(view);
     });
     this.watched.clear();
-    // Revalidate cached rooms on remount: invalidations may have been missed while stopped.
-    for (const roomId of this.cache.rooms.keys()) this.markStale(roomId);
+    // A stopped client can resume and remount after missing invalidations; a closed one cannot.
+    if (!isClientClosed(this.mx)) this.cache.markStale(() => true);
   };
 }
 

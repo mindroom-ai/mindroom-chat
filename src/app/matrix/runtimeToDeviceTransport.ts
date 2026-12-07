@@ -106,21 +106,30 @@ const sendBatch = async (
   eventType: string,
   devices: ModelRuntime[],
   content: Record<string, unknown>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  retrySignal = signal
 ): Promise<void> => {
   const crypto = mx.getCrypto();
   if (crypto === undefined) return;
   let remaining = devices;
   for (const delay of [0, 250, 1000]) {
-    if (signal.aborted || remaining.length === 0) return;
-    if (delay) await abortableDelay(delay, signal);
-    if (signal.aborted) return;
+    const roundSignal = delay ? retrySignal : signal;
+    if (roundSignal.aborted || remaining.length === 0) return;
+    if (delay) await abortableDelay(delay, roundSignal);
+    if (roundSignal.aborted) return;
     try {
       const current = await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
-      if (signal.aborted) return;
+      if (roundSignal.aborted) return;
       remaining = remaining.filter((d) => current.some((known) => known.id === d.id));
       if (!remaining.length) return;
-      const sent = await encryptAndSendDevices(mx, crypto, eventType, remaining, content, signal);
+      const sent = await encryptAndSendDevices(
+        mx,
+        crypto,
+        eventType,
+        remaining,
+        content,
+        roundSignal
+      );
       remaining = remaining.filter((device) => !sent.has(recipientKey(device)));
     } catch {
       // Olm session creation or transport may race device discovery. The deadline owns failure.
@@ -135,15 +144,31 @@ export const sendEncryptedToDeviceRequest = async (
   devices: ModelRuntime[],
   content: Record<string, unknown>,
   signal: AbortSignal,
-  answered: (runtimeId: string) => boolean
+  answered: (runtimeId: string) => boolean,
+  retrySignal?: AbortSignal
 ): Promise<void> => {
-  await sendBatch(mx, eventType, devices, content, signal);
-  for (const delay of [2000, 3000]) {
-    if (signal.aborted || devices.every((device) => answered(device.id))) return;
-    await abortableDelay(delay, signal);
-    if (signal.aborted) return;
-    const unanswered = devices.filter((device) => !answered(device.id));
-    if (!unanswered.length) return;
-    await sendBatch(mx, eventType, unanswered, content, signal);
+  if (signal.aborted) return;
+  // Either signal stops retries. Use listeners because iOS 16 does not have AbortSignal.any.
+  const combined = retrySignal && new AbortController();
+  const retries = combined?.signal ?? signal;
+  const abortRetries = () => combined?.abort();
+  if (retrySignal?.aborted) abortRetries();
+  else if (retrySignal) {
+    signal.addEventListener('abort', abortRetries, { once: true });
+    retrySignal.addEventListener('abort', abortRetries, { once: true });
+  }
+  try {
+    await sendBatch(mx, eventType, devices, content, signal, retries);
+    for (const delay of [2000, 3000]) {
+      if (retries.aborted || devices.every((device) => answered(device.id))) return;
+      await abortableDelay(delay, retries);
+      if (retries.aborted) return;
+      const unanswered = devices.filter((device) => !answered(device.id));
+      if (!unanswered.length) return;
+      await sendBatch(mx, eventType, unanswered, content, retries);
+    }
+  } finally {
+    signal.removeEventListener('abort', abortRetries);
+    retrySignal?.removeEventListener('abort', abortRetries);
   }
 };

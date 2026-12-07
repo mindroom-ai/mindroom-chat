@@ -70,25 +70,44 @@ export const loadCommandCatalogStorage = (userId: string | null) => {
       // An unreadable cache is equivalent to no catalog.
     }
   }
+  const persist = () => {
+    if (!key || !storage) return;
+    const header = '{"version":1,"rooms":{';
+    let remaining = CHAR_LIMIT - header.length - 2;
+    const serialized: string[] = [];
+    for (const [id, entries] of [...rooms].reverse()) {
+      const field = `${JSON.stringify(id)}:${JSON.stringify(entries)}`;
+      if (field.length + 1 > remaining) continue;
+      serialized.push(field);
+      remaining -= field.length + 1;
+    }
+    if (!setStorageItemSafe(storage, key, `${header}${serialized.reverse().join(',')}}}`)) {
+      removeStorageItemSafe(storage, key);
+    }
+  };
   return {
     rooms,
     save: (roomId: string, catalogs: RuntimeCommandCatalog[]) => {
       rooms.delete(roomId);
       if (catalogs.length) rooms.set(roomId, catalogs);
       if (rooms.size > ROOM_LIMIT) rooms.delete(rooms.keys().next().value!);
-      if (!key || !storage) return;
-      const header = '{"version":1,"rooms":{';
-      let remaining = CHAR_LIMIT - header.length - 2;
-      const serialized: string[] = [];
-      for (const [id, entries] of [...rooms].reverse()) {
-        const field = `${JSON.stringify(id)}:${JSON.stringify(entries)}`;
-        if (field.length + 1 > remaining) continue;
-        serialized.push(field);
-        remaining -= field.length + 1;
+      persist();
+    },
+    // Keep display seeds and their eviction order, but persist expiry in one write.
+    markStale: (
+      matches: (roomId: string, catalogs: readonly RuntimeCommandCatalog[]) => boolean
+    ) => {
+      let changed = false;
+      for (const [roomId, catalogs] of rooms) {
+        if (!matches(roomId, catalogs) || catalogs.every(({ updatedAt }) => updatedAt === 0))
+          continue;
+        rooms.set(
+          roomId,
+          catalogs.map((entry) => ({ ...entry, updatedAt: 0 }))
+        );
+        changed = true;
       }
-      if (!setStorageItemSafe(storage, key, `${header}${serialized.reverse().join(',')}}}`)) {
-        removeStorageItemSafe(storage, key);
-      }
+      if (changed) persist();
     },
   };
 };

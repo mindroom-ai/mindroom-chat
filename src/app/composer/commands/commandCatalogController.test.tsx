@@ -411,6 +411,41 @@ describe('room command discovery', () => {
     expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
   });
 
+  it('lets a slow initial send finish during the reply grace window without retrying missing devices', async () => {
+    const fast = device('alpha');
+    const slow = device('beta');
+    const missing = device('missing');
+    const h = setup([fast, slow, missing]);
+    const encrypt = h.encrypt.getMockImplementation()!;
+    h.encrypt.mockImplementation(async (...args) => {
+      const target = args[1][0];
+      if (target?.deviceId === slow.deviceId) {
+        await new Promise<void>((resolve) => {
+          globalThis.setTimeout(resolve, 100);
+        });
+      }
+      const encrypted = await encrypt(...args);
+      return target?.deviceId === missing.deviceId ? { ...encrypted, batch: [] } : encrypted;
+    });
+
+    h.controller.subscribe(h.room, vi.fn());
+    await h.flush();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    await h.reply(fast, [brew]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(h.send).toHaveBeenLastCalledWith(
+      'm.room.encrypted',
+      new Map([[slow.userId, new Map([[slow.deviceId, { ciphertext: 'cipher' }]])]]),
+      undefined
+    );
+    const next = { ...brew, name: 'pour', syntax: '/pour' };
+    await h.reply(slow, [next]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.controller.snapshot(h.room)).toEqual([brew, next]);
+    expect(h.encrypt).toHaveBeenCalledTimes(3);
+  });
+
   it.each(['before', 'after'])(
     'revalidates a reload seen %s leaving, without probing in the background',
     async (when) => {
@@ -450,6 +485,36 @@ describe('room command discovery', () => {
       }
       await h.reply(agent, []);
       expect(h.controller.snapshot(h.room)).toEqual([]);
+    }
+  );
+
+  it.each(['reload', 'device update'])(
+    'reprobes a seeded room after restart following an unwatched %s',
+    async (invalidation) => {
+      const agent = device('alpha');
+      const h = setup([agent]);
+      const unsubscribe = h.controller.subscribe(h.room, vi.fn());
+      await h.flush();
+      await h.reply(agent, [brew]);
+      unsubscribe();
+
+      if (invalidation === 'reload') {
+        h.events.emit(ClientEvent.Event, textEvent(REMOTE, '!reload_plugins'));
+      } else {
+        h.events.emit(CryptoEvent.DevicesUpdated, [agent.userId], false);
+      }
+      await h.flush();
+      expect(h.requests).toHaveLength(1);
+
+      // A fresh client reads only disk, even when no shutdown handler ran for the old one.
+      const restarted = setup([agent]);
+      client = restarted.mx;
+      const { result } = renderHook(() => useRoomMindroomCommands(restarted.room));
+      expect(result.current).toEqual([brew]);
+      await restarted.flush();
+      expect(restarted.requests).toHaveLength(1);
+      await restarted.reply(agent, []);
+      expect(result.current).toEqual([]);
     }
   );
 
