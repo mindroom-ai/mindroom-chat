@@ -196,6 +196,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let setupAuth: SetupAuth | undefined;
   let setupGeneration = 0;
   let helperError: string | null = null;
+  let autoRecoveryUsed = false;
   let latestStatus: DesktopAccessDeviceStatus | null = null;
   let stopped = false;
   let stopPromise: Promise<void> | undefined;
@@ -369,10 +370,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       if (stopped) return;
       syncUi();
-      // Restore the status transport, not the account runtimes or their grants. If the
-      // replacement exits during the probe, leave it stopped instead of retrying in a loop.
+      // Restore the status transport, not the account runtimes or their grants.
       if (unexpected && lostStatus && !statusProbe) {
-        void probeHelperStatus()?.then(() => {
+        void probeHelperStatus('auto')?.then(() => {
           if (!stopped) syncUi();
         });
       }
@@ -438,10 +438,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return clicked || (auth?.stage === 'finish' && auth.controllerKey === controllerKey);
   };
 
-  const requireBridge = async (): Promise<DesktopBridgeClient> => {
+  const requireBridge = async (
+    source: 'action' | 'probe' = 'action'
+  ): Promise<DesktopBridgeClient> => {
     if (!bridge || stopped) {
       throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
     }
+    if (source === 'action') autoRecoveryUsed = false;
     if (!bridge.isRunning()) await bridge.start();
     if (!latestStatus) await fetchStatus(bridge);
     return bridge;
@@ -667,25 +670,31 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
   let statusProbe: Promise<void> | undefined;
-  const probeHelperStatus = (): Promise<void> | undefined => {
+  const probeHelperStatus = (mode?: 'auto' | 'reconnect'): Promise<void> | undefined => {
+    if (statusProbe) return statusProbe;
     if (
-      !statusProbe &&
-      !stopped &&
-      bridge &&
-      !latestStatus &&
-      (bridge.isRunning() || hasSavedState())
-    ) {
-      statusProbe = requireBridge()
-        .then(
-          () => undefined,
-          (error: unknown) => {
-            helperError = error instanceof Error ? error.message : String(error);
-          }
-        )
-        .finally(() => {
-          statusProbe = undefined;
-        });
-    }
+      stopped ||
+      !bridge ||
+      latestStatus ||
+      (autoRecoveryUsed && mode !== 'reconnect') ||
+      (!bridge.isRunning() && !hasSavedState())
+    )
+      return undefined;
+
+    // Initial status from a replacement is not proof that it will stay up. Passive reads
+    // leave the helper stopped after its one automatic restart; an explicit retry re-arms it.
+    if (mode === 'auto') autoRecoveryUsed = true;
+    else if (mode === 'reconnect') autoRecoveryUsed = false;
+    statusProbe = requireBridge('probe')
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          helperError = error instanceof Error ? error.message : String(error);
+        }
+      )
+      .finally(() => {
+        statusProbe = undefined;
+      });
     return statusProbe;
   };
 
@@ -836,6 +845,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async start(): Promise<void> {
       if (stopped) return;
+      autoRecoveryUsed = false;
       syncBrowserExtension(false);
       try {
         restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
@@ -911,8 +921,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     stopActiveControl,
 
-    async getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      await probeHelperStatus();
+    async getStatus(mode?: 'reconnect'): Promise<DesktopResult<DesktopAccessSnapshot>> {
+      await probeHelperStatus(mode);
       devicePermissions.maybeAdvance(bridge, syncUi);
       return { ok: true, value: buildSnapshot() };
     },

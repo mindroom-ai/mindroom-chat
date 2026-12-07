@@ -192,6 +192,9 @@ describe('desktop access account IPC', () => {
     expect(access.beginSetup).not.toHaveBeenCalled();
 
     await expect(invoke('status', main)).resolves.toEqual(REFUSED);
+    await expect(invoke('status', main, 'reconnect')).resolves.toEqual(REFUSED);
+    await expect(invoke('status', main, ACCOUNT_KEY)).resolves.toEqual(BAD_ARGUMENTS);
+    await expect(invoke('status', approval, 'reconnect')).resolves.toEqual(FORBIDDEN);
     await expect(invoke('status', approval)).resolves.toEqual(FORBIDDEN);
     await expect(invoke('shell-approval-status', main)).resolves.toEqual(FORBIDDEN);
     await expect(invoke('shell-approval-status', approval)).resolves.toEqual(REFUSED);
@@ -203,7 +206,7 @@ describe('desktop access account IPC', () => {
     await expect(invoke('decide-shell', approval, decision, ACCOUNT_KEY)).resolves.toEqual(
       FORBIDDEN
     );
-    expect(access.getStatus.mock.calls).toEqual([[]]);
+    expect(access.getStatus.mock.calls).toEqual([[], ['reconnect']]);
     expect(access.getShellApproval.mock.calls).toEqual([[]]);
     expect(access.decideShell).not.toHaveBeenCalled();
   });

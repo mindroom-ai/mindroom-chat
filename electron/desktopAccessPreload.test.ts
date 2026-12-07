@@ -32,6 +32,14 @@ it.each([
   const bridge = exposeInMainWorld.mock.lastCall![1];
   expect(Boolean(bridge.desktopAccess)).toBe(main);
   expect(Boolean(bridge.shellApproval)).toBe(shell);
+  if (main) {
+    await bridge.desktopAccess!.status();
+    await bridge.desktopAccess!.status('reconnect');
+    expect(invoke.mock.calls).toEqual([
+      ['desktop:access-status'],
+      ['desktop:access-status', 'reconnect'],
+    ]);
+  }
   if (shell) {
     expect(Object.keys(bridge.shellApproval!)).toEqual(['status', 'decideShell']);
     await bridge.shellApproval!.status();

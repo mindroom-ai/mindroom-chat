@@ -88,12 +88,12 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
   const applySnapshot = (deviceSnapshot: DesktopAccessSnapshot) =>
     update({ deviceSnapshot, error: null, loading: false });
   const setError = (error: string | null) => update({ ...state, error, loading: false });
-  const refresh = async (): Promise<void> => {
+  const refresh = async (...args: Parameters<DesktopAccessBridge['status']>): Promise<void> => {
     if (!access || reading) return;
     reading = true;
     const before = state;
     try {
-      const next = unwrapDesktopResult(await access.status());
+      const next = unwrapDesktopResult(await access.status(...args));
       // A snapshot that arrived during the read takes precedence over its reply.
       if (state === before) applySnapshot(next);
     } catch (cause) {
@@ -112,13 +112,9 @@ const createSnapshotStore = (bridge?: DesktopBridge) => {
       });
     }
     const snapshot = state.deviceSnapshot;
-    // macOS can grant a permission while the view is closed without a helper status push.
-    const needsPermissionProbe =
-      probePermissions &&
-      snapshot?.availability === 'available' &&
-      !snapshot.permissions.gui_permissions_ready;
-    if (!snapshot || (!snapshot.helperRunning && snapshot.helperError) || needsPermissionProbe)
-      void refresh();
+    // macOS permissions can change in either direction while the view is closed.
+    if (probePermissions) void refresh('reconnect');
+    else if (!snapshot || (!snapshot.helperRunning && snapshot.helperError)) void refresh();
     return () => {
       listeners.delete(listener);
     };

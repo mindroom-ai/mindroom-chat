@@ -676,6 +676,39 @@ describe('desktopAccess', () => {
     };
   };
 
+  it('does not auto-recover again if the replacement helper publishes status and then exits', async () => {
+    const { access, fake, storagePath, crash } = makeConsentHarness();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    await access.start();
+    expect(fake.client.start).toHaveBeenCalledTimes(1);
+
+    // The fake publishes initial status on every start. Let the first recovery finish.
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+    expect(await access.getStatus()).toMatchObject({ ok: true, value: { helperRunning: true } });
+
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+    expect(await access.getStatus()).toMatchObject({
+      ok: true,
+      value: {
+        helperRunning: false,
+        helperError: 'MindRoom Desktop Helper exited unexpectedly.',
+      },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+
+    expect(await access.getStatus('reconnect')).toMatchObject({
+      ok: true,
+      value: { helperRunning: true, helperError: null },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(4);
+    await access.getStatus();
+    await access.stop();
+  });
+
   const grantFullAccess = async () => {
     const h = makeConsentHarness();
     const { access, fake, tray, userDataDir, storagePath, makeAccess } = h;

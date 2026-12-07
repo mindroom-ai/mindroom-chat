@@ -332,7 +332,15 @@ export const registerDesktopAccessHandlers = (
     shellApprovalOwners().filter((wc) => !wc.isDestroyed() && isShellApprovalUrl(wc.mainFrame.url));
   const noArgs = (args: unknown[]): true | undefined => (args.length === 0 ? true : undefined);
 
-  handle('desktop:access-status', mainOwners, noArgs, () => access.getStatus());
+  handle(
+    'desktop:access-status',
+    mainOwners,
+    (args): [mode?: 'reconnect'] | undefined => {
+      if (args.length === 0) return [];
+      return args.length === 1 && args[0] === 'reconnect' ? ['reconnect'] : undefined;
+    },
+    (args) => access.getStatus(...args)
+  );
   handle('desktop:shell-approval-status', approvalPageOwners, noArgs, () =>
     access.getShellApproval()
   );

@@ -151,7 +151,7 @@ const bridge = {
   ...(hasDesktopAccess
     ? {
         desktopAccess: {
-          status: () => ipcRenderer.invoke('desktop:access-status'),
+          status: (...args) => ipcRenderer.invoke('desktop:access-status', ...args),
           beginSetup: (accountKey) => ipcRenderer.invoke('desktop:access-begin-setup', accountKey),
           login: (request, accountKey) =>
             ipcRenderer.invoke('desktop:access-login', request, accountKey),

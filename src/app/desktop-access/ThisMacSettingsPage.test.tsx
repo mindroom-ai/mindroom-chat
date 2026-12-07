@@ -704,6 +704,46 @@ describe('ThisMacSettingsPage', () => {
     expect(access.status).toHaveBeenCalledTimes(2);
   });
 
+  it('checks for revoked Accessibility on reopen with both permissions previously allowed', async () => {
+    const initial: DesktopAccessSnapshot = {
+      ...makeSnapshot(),
+      accounts: {},
+      helperRunning: false,
+      permissions: {
+        accessibility: 'granted',
+        screen_recording: 'granted',
+        gui_permissions_ready: true,
+      },
+    };
+    const access = installDesktopAccess(initial);
+    const page = (
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    const first = render(page);
+    expect(await screen.findAllByText('Allowed')).toHaveLength(2);
+    first.unmount();
+    vi.mocked(access.status).mockResolvedValueOnce({
+      ok: true,
+      value: {
+        ...initial,
+        permissions: {
+          ...initial.permissions,
+          accessibility: 'missing',
+          gui_permissions_ready: false,
+        },
+      },
+    });
+
+    render(page);
+    expect(await screen.findByRole('button', { name: 'Allow Accessibility' })).toBeTruthy();
+    expect(screen.getAllByText('Allowed')).toHaveLength(1);
+    expect(access.status).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps newer shell status when the disconnect notice finishes', async () => {
     const initial = makeSnapshot();
     const access = installDesktopAccess(initial);
