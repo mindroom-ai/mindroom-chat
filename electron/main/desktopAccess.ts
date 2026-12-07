@@ -444,9 +444,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     if (!bridge || stopped) {
       throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
     }
-    if (source === 'action') autoRecoveryUsed = false;
     if (!bridge.isRunning()) await bridge.start();
     if (!latestStatus) await fetchStatus(bridge);
+    if (source === 'action') autoRecoveryUsed = false;
     return bridge;
   };
 

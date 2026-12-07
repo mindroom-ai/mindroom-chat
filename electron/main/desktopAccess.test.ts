@@ -721,6 +721,31 @@ describe('desktopAccess', () => {
     await access.stop();
   });
 
+  it('keeps passive reads from restarting the helper after a permission action fails to reconnect', async () => {
+    const { access, fake, storagePath, crash } = makeConsentHarness();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    await access.start();
+    await crash();
+    await access.getStatus(); // Let the automatic recovery finish before its replacement exits.
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+
+    vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
+    access.noteGesture();
+    expect(await access.requestPermission('accessibility')).toEqual({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+      message: 'Helper unavailable.',
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+
+    for (let poll = 0; poll < 3; poll += 1) {
+      expect(await access.getStatus()).toMatchObject({ ok: true, value: { helperRunning: false } });
+    }
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+    await access.stop();
+  });
+
   const grantFullAccess = async () => {
     const h = makeConsentHarness();
     const { access, fake, tray, userDataDir, storagePath, makeAccess } = h;
