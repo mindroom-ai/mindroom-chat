@@ -196,7 +196,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let setupAuth: SetupAuth | undefined;
   let setupGeneration = 0;
   let helperError: string | null = null;
-  let automaticProbeBlocked = false;
   let latestStatus: DesktopAccessDeviceStatus | null = null;
   let stopped = false;
   let stopPromise: Promise<void> | undefined;
@@ -371,11 +370,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (stopped) return;
       syncUi();
       // Restore the status transport, not the account runtimes or their grants.
-      if (unexpected && lostStatus && !statusProbe) {
-        void probeHelperStatus('auto')?.then(() => {
-          if (!stopped) syncUi();
-        });
-      }
+      if (unexpected && lostStatus) void connectHelper('automatic')?.catch(() => undefined);
     },
   };
 
@@ -438,25 +433,62 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return clicked || (auth?.stage === 'finish' && auth.controllerKey === controllerKey);
   };
 
+  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
+    hasAnyConsent(consent) || fs.existsSync(accountStorage);
+
+  let automaticRecoveryBlocked = false;
+  let helperConnection: Promise<DesktopBridgeClient> | undefined;
+  const connectHelper = (
+    mode: 'automatic' | 'reconnect' | 'explicit' | 'startup'
+  ): Promise<DesktopBridgeClient> | undefined => {
+    if (!bridge || stopped) return undefined;
+    const automatic = mode === 'automatic';
+    if (!helperConnection) {
+      const launch = !bridge.isRunning();
+      if (!launch && latestStatus && mode !== 'startup') return Promise.resolve(bridge);
+      if (automatic && automaticRecoveryBlocked) return undefined;
+      if (launch && (automatic || mode === 'reconnect') && !hasSavedState()) return undefined;
+
+      // A crash-triggered launch and a passive status read share one recovery attempt.
+      if (launch && automatic) automaticRecoveryBlocked = true;
+      helperConnection = (async () => {
+        if (launch) await bridge.start();
+        if (mode === 'startup' || !latestStatus) await fetchStatus(bridge);
+        if (automatic) syncUi();
+        return bridge;
+      })()
+        .catch((error: unknown) => {
+          if (
+            error instanceof DesktopHelperError &&
+            error.code === 'unsupported_protocol_version'
+          ) {
+            automaticRecoveryBlocked = true;
+          }
+          helperError = error instanceof Error ? error.message : String(error);
+          syncUi();
+          throw error;
+        })
+        .finally(() => {
+          helperConnection = undefined;
+        });
+    }
+
+    // Only establishing a connection explicitly can re-arm automatic recovery.
+    if (automatic) return helperConnection;
+    return helperConnection.then((client) => {
+      automaticRecoveryBlocked = false;
+      return client;
+    });
+  };
+
   const requireBridge = async (
-    source: 'explicit' | 'probe' | 'startup' = 'explicit'
+    mode: 'explicit' | 'startup' = 'explicit'
   ): Promise<DesktopBridgeClient> => {
-    if (!bridge || stopped) {
+    const connection = connectHelper(mode);
+    if (!connection) {
       throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
     }
-    try {
-      if (!bridge.isRunning()) await bridge.start();
-      if (source === 'startup' || !latestStatus) await fetchStatus(bridge);
-    } catch (error) {
-      if (error instanceof DesktopHelperError && error.code === 'unsupported_protocol_version') {
-        automaticProbeBlocked = true;
-        helperError = error.message;
-        syncUi();
-      }
-      throw error;
-    }
-    if (source !== 'probe') automaticProbeBlocked = false;
-    return bridge;
+    return connection;
   };
 
   const runBridge = async <T>(
@@ -674,36 +706,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       saveFullConsent(key, controllerKey, status, agentName),
     clearConsent: (controllerKey) => clearConsent(controllerKey, key),
   });
-
-  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
-    hasAnyConsent(consent) || fs.existsSync(accountStorage);
-
-  let statusProbe: Promise<void> | undefined;
-  const probeHelperStatus = (mode?: 'auto' | 'reconnect'): Promise<void> | undefined => {
-    if (statusProbe) return statusProbe;
-    if (
-      stopped ||
-      !bridge ||
-      latestStatus ||
-      (automaticProbeBlocked && mode !== 'reconnect') ||
-      (!bridge.isRunning() && !hasSavedState())
-    )
-      return undefined;
-
-    // Initial status from a replacement is not proof that it will stay up. Passive reads
-    // leave the helper stopped after its one automatic restart; only a successful reconnect re-arms it.
-    if (mode === 'auto') automaticProbeBlocked = true;
-    statusProbe = (async () => {
-      try {
-        await requireBridge(mode === 'reconnect' ? 'explicit' : 'probe');
-      } catch (error) {
-        helperError = error instanceof Error ? error.message : String(error);
-      } finally {
-        statusProbe = undefined;
-      }
-    })();
-    return statusProbe;
-  };
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
     stopControlEpoch += 1;
@@ -926,7 +928,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     stopActiveControl,
 
     async getStatus(mode?: 'reconnect'): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      await probeHelperStatus(mode);
+      await connectHelper(mode ?? 'automatic')?.catch(() => undefined);
       devicePermissions.maybeAdvance(bridge, syncUi);
       return { ok: true, value: buildSnapshot() };
     },

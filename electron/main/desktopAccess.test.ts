@@ -723,6 +723,48 @@ describe('desktopAccess', () => {
     await access.stop();
   });
 
+  it('allows only one passive launch when the helper keeps exiting before hello', async () => {
+    const { access, fake, storagePath, crash } = makeConsentHarness();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    const error = new DesktopHelperError('helper_exited', 'Desktop helper exited before ready.');
+    const failStart = async () => {
+      await crash();
+      throw error;
+    };
+    vi.mocked(fake.client.start)
+      .mockImplementationOnce(failStart)
+      .mockImplementationOnce(failStart)
+      .mockImplementationOnce(failStart);
+
+    const startup = access.start();
+    const pendingRead = access.getStatus();
+    await startup;
+    const failedStart = {
+      ok: true,
+      value: { helperRunning: false, helperError: error.message, accounts: {} },
+    };
+    expect(await pendingRead).toMatchObject(failedStart);
+    expect(fake.client.start).toHaveBeenCalledTimes(1);
+    expect(await access.getStatus('reconnect')).toMatchObject(failedStart);
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+
+    for (let poll = 0; poll < 3; poll += 1) {
+      expect(await access.getStatus()).toMatchObject(failedStart);
+    }
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+
+    expect(await access.getStatus('reconnect')).toMatchObject({
+      ok: true,
+      value: {
+        helperRunning: true,
+        helperError: null,
+        accounts: { [testAccountKey]: expect.anything() },
+      },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(4);
+    await access.stop();
+  });
+
   it.each(['startup', 'status', 'action'])(
     'does not retry an incompatible helper from passive status after %s',
     async (source) => {

@@ -232,8 +232,10 @@ const ensureHelperSession = async (
   runUia: UiaRunner,
   onSignIn: () => void
 ): Promise<void> => {
-  const snapshot = unwrapDesktopResult(await access.status());
+  const snapshot = unwrapDesktopResult(await access.status('reconnect'));
   const session = selectAccountSnapshot(snapshot, accountKey)?.status.pairing;
+  // An empty snapshot after a helper error does not mean the saved session is missing.
+  if (!session && snapshot.helperError) throw new Error(snapshot.helperError);
   const { user_id: userId, cloudflare_access: cloudflareAccess } = target;
   const homeserver = normalizeHomeserverUrl(mx.getHomeserverUrl());
   const signedIn =

@@ -470,6 +470,31 @@ describe('pairAgentOnThisMac', () => {
     );
   });
 
+  it.each([false, true])(
+    'does not try to sign in after a failed session probe (running: %s)',
+    async (helperRunning) => {
+      const helperError = 'Could not read the Desktop Helper session.';
+      const { desktopAccess } = createMockBridge({
+        ...makeSnapshot(),
+        helperRunning,
+        helperError,
+        accounts: {},
+      });
+
+      await expect(
+        pairAgentOnThisMac(
+          mockMx,
+          { agentUserId: '@mindroom_general:example.org', agentName: 'general', mode: 'full' },
+          directRunUia
+        )
+      ).rejects.toThrow(helperError);
+      expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
+      expect(tokenMock.mintDesktopLoginToken).not.toHaveBeenCalled();
+      expect(desktopAccess.login).not.toHaveBeenCalled();
+      expect(desktopAccess.pair).not.toHaveBeenCalled();
+    }
+  );
+
   it('mints an MSC3882 login token silently when helper has no session', async () => {
     const mock = createMockBridge(
       makeSnapshot({ sessionState: 'missing', homeserver: null, userId: null })
