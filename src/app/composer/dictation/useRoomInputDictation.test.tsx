@@ -1980,6 +1980,47 @@ describe('useRoomInputDictation', () => {
     expect(latest.instructionTranscriber).toBeDefined();
     view.unmount();
   });
+  it('offers a Voice Edit transcriber on Home before any composer has restored saved voice', () => {
+    const store = createStore();
+    const editor = makeSlateEditor();
+    const userId = '@home:example.org';
+    const baseUrl = 'https://hs.example.org';
+    const mx = {
+      baseUrl,
+      getHomeserverUrl: () => baseUrl,
+      getUserId: () => userId,
+      getRoom: () => null,
+    } as unknown as MatrixClient;
+    let latest!: RoomInputDictationFeature;
+    function Home() {
+      const rootRef = useRef<HTMLDivElement | null>(null);
+      latest = useRoomInputDictation({
+        editor,
+        roomId: '!home:example.org',
+        ownerKey: 'home',
+        rootRef,
+        voiceRestoreEnabled: false,
+      });
+      return <div ref={rootRef} />;
+    }
+    const view = render(
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <Home />
+        </MatrixClientProvider>
+      </Provider>
+    );
+    expect(store.get(voiceDraftRestoresAtom).has(userId)).toBe(false);
+    expect(latest.instructionTranscriber).toBeDefined();
+    expect(latest.canStartInstruction?.()).toBe(true);
+    act(() =>
+      store.set(voiceDraftRestoresAtom, new Map([[userId, new Promise<void>(() => undefined)]]))
+    );
+    expect(latest.instructionTranscriber).toBeUndefined(); // Another composer really is restoring.
+    expect(latest.canStartInstruction?.()).toBe(false);
+    view.unmount();
+  });
+
   it('binds saved Slate RangeRef to its DictationSession so side-by-side Room + Thread handoffs never reuse a stale selection', async () => {
     const store = createStore();
     const roomEditor = makeSlateEditor('red blue');

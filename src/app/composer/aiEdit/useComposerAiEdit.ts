@@ -56,6 +56,8 @@ export const useComposerAiEdit = ({
   canStartInstruction?: () => boolean;
 }) => {
   const server = useComposerAiServer(roomId);
+  const available = Boolean(server);
+  const serverKey = server?.key;
   const store = useStore();
   const liveCapture = useAtomValue(liveCaptureAtom);
   const blocked = hidden || liveCapture !== undefined;
@@ -79,21 +81,21 @@ export const useComposerAiEdit = ({
     ReactEditor.focus(editor);
   };
   const onChange = useCallback(() => {
-    if (!server) return;
+    if (!available) return;
     setHasDraft(Boolean(toPlainText(editor.children).trim()));
     const next = aiSelection(editor);
     setSelection((prev) => (prev && next && Range.equals(prev, next) ? prev : next));
     // Slate flushes changes asynchronously. The exact tree distinguishes our own apply from typing.
     const expected = active.current?.expected;
     if (expected && editor.children !== expected) clear();
-  }, [clear, editor, server]);
+  }, [available, clear, editor]);
   useLayoutEffect(() => {
     clear();
     onChange();
     return dispose;
-  }, [clear, dispose, onChange, ownerKey, blocked]);
+  }, [blocked, clear, dispose, onChange, ownerKey, roomId, serverKey]);
 
-  const usable = Boolean(server) && !blocked;
+  const usable = available && !blocked;
   const begin = (selectionOnly: boolean) => {
     if (!usable || (selectionOnly && autocomplete)) return undefined;
     const range = aiSelection(editor);
@@ -167,10 +169,13 @@ export const useComposerAiEdit = ({
       });
     } catch (error) {
       if (signal.aborted) return;
-      if (error instanceof MindroomServerError && (error.status === 404 || error.status === 503)) {
+      if (error instanceof MindroomServerError && error.status === 404) {
         clear();
-        server.refresh();
-      } else fail('rewriteError', 'rewrite');
+        server.markMissing();
+        return;
+      }
+      fail('rewriteError', 'rewrite');
+      if (error instanceof MindroomServerError && error.status === 503) server.revalidate();
     }
   };
   const submit = (session: Session, action: Action, instruction?: string) => {

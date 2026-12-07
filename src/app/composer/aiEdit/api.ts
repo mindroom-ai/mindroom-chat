@@ -48,6 +48,42 @@ type StatusProbe = ComposerAiStatus | null | undefined;
 type Cached = { expires: number; value: StatusProbe };
 const statuses = new WeakMap<ClientSessions, Map<string | undefined, Pending | Cached>>();
 
+// A missing rewrite route overrides even a healthy-looking status endpoint for this server.
+const missingByServer = new WeakMap<
+  ClientSessions,
+  { until: number; listeners: Set<() => void> }
+>();
+const missingState = (sessions: ClientSessions) => {
+  let state = missingByServer.get(sessions);
+  if (!state) {
+    state = { until: 0, listeners: new Set() };
+    missingByServer.set(sessions, state);
+  }
+  return state;
+};
+
+export const readComposerAiMissingUntil = (sessions: ClientSessions) =>
+  missingByServer.get(sessions)?.until ?? 0;
+
+export const watchComposerAiMissing = (sessions: ClientSessions, notify: () => void) => {
+  const { listeners } = missingState(sessions);
+  listeners.add(notify);
+  return () => {
+    listeners.delete(notify);
+  };
+};
+
+export const markComposerAiMissing = (sessions: ClientSessions) => {
+  const state = missingState(sessions);
+  state.until = Date.now() + STATUS_TTL;
+  const cache = statuses.get(sessions);
+  statuses.delete(sessions);
+  cache?.forEach((entry) => {
+    if ('controller' in entry) entry.controller.abort();
+  });
+  state.listeners.forEach((notify) => notify());
+};
+
 export const invalidateComposerAiStatus = (
   sessions: ClientSessions,
   roomId: string | undefined
@@ -64,6 +100,7 @@ export const probeComposerAiStatus = async (
   signal: AbortSignal
 ): Promise<StatusProbe> => {
   signal.throwIfAborted();
+  if (readComposerAiMissingUntil(sessions) > Date.now()) return null;
   const cache = statuses.get(sessions) ?? new Map<string | undefined, Pending | Cached>();
   statuses.set(sessions, cache);
   const entry = cache.get(roomId);

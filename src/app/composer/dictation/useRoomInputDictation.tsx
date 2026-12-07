@@ -93,6 +93,8 @@ export type UseRoomInputDictationOptions = {
   threadId?: string;
   /** Whether this composer writes a thread (used to prioritize Mod+Shift+D). */
   thread?: boolean;
+  /** Home and fork composers do not start a saved-voice restore of their own. */
+  voiceRestoreEnabled?: boolean;
   ownerKey: string;
   /** Stable composer key across remounts for detached Finish & Send recovery; defaults to ownerKey. */
   sendKey?: string;
@@ -237,6 +239,7 @@ export const useRoomInputDictation = ({
   roomId,
   threadId,
   thread = threadId !== undefined,
+  voiceRestoreEnabled = true,
   ownerKey,
   sendKey = ownerKey,
   draftKey = sendKey,
@@ -366,8 +369,10 @@ export const useRoomInputDictation = ({
     !nativeMicrophoneBusy(store) &&
     !store.get(voiceAutoSendPendingAtom) &&
     !restoresPending(store.get(dictationRestoresAtom), store.get(voiceDraftRestoresAtom)) &&
-    // The voice journal has not been checked yet when its entry is absent.
-    (userId === undefined || store.get(voiceDraftRestoresAtom).get(userId) === null);
+    // An absent voice journal entry only implies pending startup when this composer restores it.
+    (!voiceRestoreEnabled ||
+      userId === undefined ||
+      store.get(voiceDraftRestoresAtom).get(userId) === null);
 
   // Release any saved Slate RangeRef once its owning session changes or ends elsewhere.
   useEffect(() => {

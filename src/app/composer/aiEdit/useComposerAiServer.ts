@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { clientSessions } from '../../computer/clientSessions';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   invalidateComposerAiStatus,
+  markComposerAiMissing,
   probeComposerAiStatus,
+  readComposerAiMissingUntil,
   TRANSIENT_STATUS_TTL,
+  watchComposerAiMissing,
   type ComposerAiStatus,
 } from './api';
 
@@ -20,17 +23,30 @@ export const useComposerAiServer = (roomId: string) => {
     () => (url ? { sessions: clientSessions(mx, url), roomId: scope } : undefined),
     [mx, scope, url]
   );
+  const sessions = key?.sessions;
+  const subscribe = useCallback(
+    (notify: () => void) => (sessions ? watchComposerAiMissing(sessions, notify) : () => {}),
+    [sessions]
+  );
+  const snapshot = useCallback(
+    () => (sessions ? readComposerAiMissingUntil(sessions) : 0),
+    [sessions]
+  );
+  const missingUntil = useSyncExternalStore(subscribe, snapshot);
   const [result, setResult] = useState<{
     key: NonNullable<typeof key>;
     status: ComposerAiStatus;
+    missingUntil: number;
   }>();
   const [revision, recheck] = useState(0);
-  const refresh = useCallback(() => {
+  const revalidate = useCallback(() => {
     if (!key) return;
     invalidateComposerAiStatus(key.sessions, key.roomId);
-    setResult(undefined);
     recheck((current) => current + 1);
   }, [key]);
+  const markMissing = useCallback(() => {
+    if (sessions) markComposerAiMissing(sessions);
+  }, [sessions]);
   useEffect(() => {
     if (!key) return undefined;
     const controller = new AbortController();
@@ -45,17 +61,18 @@ export const useComposerAiServer = (roomId: string) => {
       void probeComposerAiStatus(key.sessions, key.roomId, controller.signal).then((status) => {
         if (controller.signal.aborted) return;
         if (status === undefined) retry();
-        else if (status) setResult({ key, status });
+        else setResult(status ? { key, status, missingUntil } : undefined);
       }, retry);
     };
-    probe();
+    const wait = missingUntil - Date.now();
+    if (wait > 0) timer = setTimeout(probe, wait);
+    else probe();
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [key, revision]);
-  return useMemo(
-    () => (result?.key === key && result ? { ...result, refresh } : undefined),
-    [key, refresh, result]
-  );
+  }, [key, missingUntil, revision]);
+  return result?.key === key && result?.missingUntil === missingUntil
+    ? { key: result.key, status: result.status, revalidate, markMissing }
+    : undefined;
 };

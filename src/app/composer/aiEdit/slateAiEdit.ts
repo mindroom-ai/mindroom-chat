@@ -100,12 +100,21 @@ export const applyAiText = (
     Editor.withoutNormalizing(editor, () => {
       Transforms.select(editor, range);
       if (Range.isExpanded(range)) Transforms.delete(editor);
-      const start = Editor.pointRef(editor, editor.selection!.anchor, { affinity: 'backward' });
+      // The delete may collapse at offset 0 of a neighboring marked leaf. Insert a new
+      // unmarked leaf (even there) instead of inheriting that leaf's formatting.
+      const insertLine = (line: string) => {
+        if (!line) return editor.selection!.anchor;
+        Transforms.insertNodes(editor, { text: line }, { select: true });
+        const end = editor.selection!.focus;
+        return { path: end.path, offset: end.offset - line.length };
+      };
+      const [first = '', ...rest] = lines;
+      const start = Editor.pointRef(editor, insertLine(first), { affinity: 'backward' });
       try {
-        lines.forEach((line, index) => {
-          if (index > 0) editor.insertBreak();
-          if (line) Transforms.insertText(editor, line);
-        });
+        for (const line of rest) {
+          editor.insertBreak();
+          insertLine(line);
+        }
         // Keep the inserted span through normalization, which can merge its boundary leaves.
         inserted = Editor.rangeRef(editor, {
           anchor: start.current!,

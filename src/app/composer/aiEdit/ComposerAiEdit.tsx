@@ -57,35 +57,25 @@ function SelectionPill({
         const rect = ReactEditor.toDOMRange(editor, range).getBoundingClientRect();
         const bounds = container.getBoundingClientRect();
         const port = scrollport?.getBoundingClientRect() ?? bounds;
-        const left = Math.max(bounds.left, port.left, viewport?.offsetLeft ?? 0);
-        const top = Math.max(bounds.top, port.top, viewport?.offsetTop ?? 0);
-        const right = Math.min(
-          bounds.right,
-          port.right,
-          viewport ? viewport.offsetLeft + viewport.width : window.innerWidth
-        );
-        const bottom = Math.min(
-          bounds.bottom,
-          port.bottom,
-          viewport ? viewport.offsetTop + viewport.height : window.innerHeight
-        );
-        if (
-          left >= right ||
-          top >= bottom ||
-          rect.bottom < top ||
-          rect.top > bottom ||
-          rect.right < left ||
-          rect.left > right ||
-          (!rect.width && !rect.height)
-        )
-          return;
+        const viewportLeft = viewport?.offsetLeft ?? 0;
+        const top = viewport?.offsetTop ?? 0;
+        const right = Math.min(bounds.right, viewportLeft + (viewport?.width ?? window.innerWidth));
+        const bottom = top + (viewport?.height ?? window.innerHeight);
+        const left = Math.max(bounds.left, viewportLeft);
+        const visibleLeft = Math.max(left, port.left, rect.left);
+        const visibleRight = Math.min(right, port.right, rect.right);
+        const visibleTop = Math.max(top, port.top, rect.top);
+        const visibleBottom = Math.min(bottom, port.bottom, rect.bottom);
+        if (visibleLeft >= visibleRight || visibleTop >= visibleBottom) return;
+
         element.style.maxInlineSize = `${right - left}px`;
         const { offsetWidth: w, offsetHeight: h } = element;
-        if (h > bottom - top) return;
-        const center = (Math.max(rect.left, left) + Math.min(rect.right, right)) / 2;
-        const x = clamp(center - w / 2, left, right - w);
-        const above = rect.top - h - 4;
-        const y = clamp(above >= top ? above : rect.bottom + 4, top, bottom - h);
+        const x = clamp((visibleLeft + visibleRight - w) / 2, left, right - w);
+        // The scrollport clips the selection, not its toolbar. Put the pill above the text,
+        // even outside the composer, rather than covering the selection in a short editor.
+        const above = visibleTop - h - 4;
+        const y = above >= top ? above : visibleBottom + 4;
+        if (y + h > bottom) return;
         const origin =
           getComputedStyle(container).direction === 'rtl' ? bounds.right - w : bounds.left;
         element.style.transform = `translate(${x - origin}px, ${y - bounds.top}px)`;

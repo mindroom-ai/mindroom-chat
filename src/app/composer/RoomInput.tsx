@@ -595,11 +595,16 @@ export function RoomInput({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dictationOwnerKey = `${textKey}:${view ?? 'room'}`;
+  // A fork draft neither shows nor sends a recording: one would start a thread, not the fork.
+  // Home's ask field neither shows nor sends a voice recording either. Neither
+  // brings one back from disk: it would hold it from a tab that can show it.
+  const voiceActive = !forkFrom && !ask;
   const dictation = useRoomInputDictation({
     editor,
     roomId,
     threadId,
     thread: threadId !== undefined || forkFrom !== undefined,
+    voiceRestoreEnabled: voiceActive,
     ownerKey: dictationOwnerKey,
     sendKey: textKey,
     draftKey: textKey,
@@ -613,10 +618,6 @@ export function RoomInput({
     saveDraft,
   });
 
-  // A fork draft neither shows nor sends a recording: one would start a thread, not the fork.
-  // Home's ask field neither shows nor sends a voice recording either. Neither
-  // brings one back from disk: it would hold it from a tab that can show it.
-  const voiceActive = !forkFrom && !ask;
   const prepareAttachmentsForSend = deferredDraft ? attachments.prepareForSend : undefined;
   const voice = useRoomInputVoice({
     mx,

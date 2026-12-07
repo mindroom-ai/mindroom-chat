@@ -135,6 +135,24 @@ it('preserves rich line types and unselected marked text beside a replacement', 
   expect(editor.children).toEqual(before);
 });
 
+it('keeps a replacement and its retry unmarked when the selection ends at offset zero of an adjacent spoiler', () => {
+  const spoiler = { text: 'secret', spoiler: true };
+  const editor = draft(paragraph({ text: 'rough' }, spoiler));
+  Transforms.select(editor, {
+    anchor: { path: [0, 0], offset: 0 },
+    focus: { path: [0, 1], offset: 0 },
+  });
+  const target = plan(editor);
+  expect(target.text.target_text).toBe('rough');
+  expect(target.text.context_after).toBe('secret');
+  const inserted = applyAiText(editor, target.range, 'clean', false);
+  expect(editor.children).toEqual([paragraph({ text: 'clean' }, spoiler)]);
+  applyAiText(editor, inserted, 'crisp', true);
+  expect(editor.children).toEqual([paragraph({ text: 'crisp' }, spoiler)]);
+  editor.undo();
+  expect(editor.children).toEqual([paragraph({ text: 'rough' }, spoiler)]);
+});
+
 it('separates post-edit typing from AI Undo and Redo', async () => {
   const editor = draft(paragraph({ text: 'rough' }));
   const target = plan(editor);
