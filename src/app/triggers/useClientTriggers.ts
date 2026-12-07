@@ -1,5 +1,11 @@
 import { useEffect, useMemo } from 'react';
-import { queryOptions, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useQueries,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
 import {
   ClientEvent,
   MatrixEventEvent,
@@ -73,14 +79,29 @@ export const clientTriggersOptions = (mx: MatrixClient, transport?: MindroomTran
 export const invalidateTriggerQueries = (
   queryClient: QueryClient,
   mx: MatrixClient,
-  ...keys: string[]
-) =>
-  queryClient.invalidateQueries({
-    predicate: ({ queryKey: [kind, url, scope] }) =>
-      (kind === CLIENT_TRIGGERS || kind === ROOM_TRIGGERS) &&
-      scope === triggerScope(mx) &&
-      (keys.length === 0 || (typeof url === 'string' && keys.includes(url))),
-  });
+  { keys = [], dialogQueryKey }: { keys?: readonly string[]; dialogQueryKey?: QueryKey } = {}
+) => {
+  const scope = triggerScope(mx);
+  const invalidate = (include: (key: QueryKey) => boolean) =>
+    queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => {
+        const [kind, url, owner] = queryKey;
+        return (
+          (kind === CLIENT_TRIGGERS || kind === ROOM_TRIGGERS) &&
+          owner === scope &&
+          (keys.length === 0 || (typeof url === 'string' && keys.includes(url))) &&
+          include(queryKey)
+        );
+      },
+    });
+  if (!dialogQueryKey) return invalidate(() => true);
+
+  const usedByDialog = (key: QueryKey) =>
+    key.length === dialogQueryKey.length && key.every((part, i) => part === dialogQueryKey[i]);
+  // Invalidate shared caches, but don't leave the mutation pending on a paced sidebar query.
+  void invalidate((key) => !usedByDialog(key));
+  return invalidate(usedByDialog);
+};
 
 const isTriggerWake = (event: MatrixEvent): boolean => {
   const type = event.getType();

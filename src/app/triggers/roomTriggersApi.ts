@@ -1,3 +1,4 @@
+import { readMindroomJson } from '../lib/mindroomHttp';
 import type { MindroomFetch, MindroomRequestInit } from '../computer/mindroomTransport';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { isRecord } from '../lib/isRecord';
@@ -85,7 +86,7 @@ export const fetchRoomTriggers = (
   route?: Pick<MindroomRequestInit, 'carrier' | 'background'>
 ): Promise<RoomTrigger[] | null> =>
   send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { ...route, signal }, async (res) =>
-    res.ok ? parseRoomTriggersResponse(await res.json()) : null
+    res.ok ? parseRoomTriggersResponse(await readMindroomJson(res)) : null
   );
 
 export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] | undefined>>;
@@ -98,7 +99,7 @@ export const fetchClientTriggers = (
   send(transport, '/api/client/triggers', GET_TIMEOUT_MS, { signal }, async (res) => {
     if (res.status === 404) return 'unsupported';
     if (!res.ok) return null;
-    const raw: unknown = await res.json();
+    const raw: unknown = await readMindroomJson(res);
     if (!isRecord(raw) || !isRecord(raw.rooms)) return null;
     return Object.fromEntries(
       Object.entries(raw.rooms).flatMap(([roomId, rows]) =>

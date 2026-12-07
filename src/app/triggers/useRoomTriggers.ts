@@ -32,8 +32,9 @@ export function useRoomTriggers(room: Room) {
   const enabled = joined && !pending && Boolean(transport);
   const direct = clientTriggerServer(mx, transport);
   const unsupported = direct !== undefined && isClientTriggersUnsupported(direct.key);
+  const clientOptions = clientTriggersOptions(mx, direct);
   const clientQuery = useQuery({
-    ...clientTriggersOptions(mx, direct),
+    ...clientOptions,
     enabled: enabled && direct !== undefined && !unsupported,
   });
   // Older cross-origin servers can reject the preflight instead of returning a readable 404.
@@ -42,13 +43,14 @@ export function useRoomTriggers(room: Room) {
     unsupported ||
     clientQuery.data === 'unsupported' ||
     (clientQuery.errorUpdatedAt > 0 && clientQuery.data == null);
+  const roomQueryKey = roomTriggersQueryKey(
+    mx,
+    useFallback ? (transport?.key ?? '') : '',
+    useFallback ? room.roomId : ''
+  );
   const roomQuery = useQuery({
     ...triggerCacheOptions,
-    queryKey: roomTriggersQueryKey(
-      mx,
-      useFallback ? (transport?.key ?? '') : '',
-      useFallback ? room.roomId : ''
-    ),
+    queryKey: roomQueryKey,
     enabled: enabled && useFallback,
     // Show a completed sidebar answer for a Matrix-only room without waiting on its next fetch.
     // A hybrid room's interactive request may go to a different (direct) server.
@@ -73,7 +75,10 @@ export function useRoomTriggers(room: Room) {
   const mutate = async (fn: (route: MindroomTransport) => Promise<void>) => {
     if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
     await fn(transport);
-    await invalidateTriggerQueries(queryClient, mx, transport.key, ...(direct ? [direct.key] : []));
+    await invalidateTriggerQueries(queryClient, mx, {
+      keys: direct ? [transport.key, direct.key] : [transport.key],
+      dialogQueryKey: useFallback ? roomQueryKey : clientOptions.queryKey,
+    });
   };
 
   const toggleTrigger = (triggerId: string, nextEnabled: boolean) =>

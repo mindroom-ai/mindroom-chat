@@ -1,3 +1,5 @@
+import { MindroomServerError } from './mindroomRequestError';
+
 export type MindroomTransportCapabilities = {
   http: boolean;
   directHttp: boolean;
@@ -23,13 +25,34 @@ export type MindroomCarrier = {
   dispose?(): void;
 };
 export type MindroomFetch = Pick<MindroomCarrier, 'send'> & {
-  /** Consume a non-streaming response inside the carrier's attempt deadline. */
+  /** Consume a buffered response inside the attempt deadline. Use the MindRoom body readers. */
   withResponse?<T>(
     path: string,
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T
   ): Promise<T>;
 };
+/** A successful HTTP response whose body could not be read from the connection. */
+export class MindroomBodyReadError extends MindroomServerError {
+  constructor() {
+    super('MindRoom response body could not be read.', 0);
+  }
+}
+
+/** Isolate body I/O from JSON parsing and application validation. */
+export const readMindroomBody = async (response: Response): Promise<string> => {
+  const readable = !response.bodyUsed && !response.body?.locked;
+  try {
+    return await response.text();
+  } catch (error) {
+    if (response.ok && readable && error instanceof TypeError) throw new MindroomBodyReadError();
+    throw error;
+  }
+};
+
+export const readMindroomJson = async (response: Response): Promise<unknown> =>
+  JSON.parse(await readMindroomBody(response));
+
 /** Let buffered callers share the attempt deadline, while still accepting direct ClientSessions. */
 export const readMindroomResponse = <T>(
   route: MindroomFetch,

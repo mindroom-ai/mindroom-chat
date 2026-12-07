@@ -2,6 +2,7 @@ import { isMindroomAbort, MindroomServerError, untilAborted } from '../../comput
 import { MatrixHttpDiscoveryError } from '../../lib/mindroomRequestError';
 import type { MindroomFetch } from '../../computer/mindroomTransport';
 import {
+  readMindroomJson,
   readMindroomResponse,
   responseTargetKeys,
   type MindroomRequestInit,
@@ -53,7 +54,11 @@ const refusal = async (response: Response): Promise<DictationApiError> => {
   let message = `Dictation request failed (${response.status}).`;
   let code: DictationRefusalCode | undefined;
   try {
-    const body = (await response.json()) as { error?: unknown; detail?: unknown; code?: unknown };
+    const body = (await readMindroomJson(response)) as {
+      error?: unknown;
+      detail?: unknown;
+      code?: unknown;
+    };
     const text = body.error ?? body.detail;
     if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
     if (typeof body.code === 'string') code = body.code as DictationRefusalCode;
@@ -88,9 +93,9 @@ export class DictationClient {
       if (!response.ok) throw await refusal(response);
       onTarget?.(responseTargetKeys.get(response));
       try {
-        return (await response.json()) as T;
+        return (await readMindroomJson(response)) as T;
       } catch (error) {
-        if (isMindroomAbort(error)) throw error;
+        if (!(error instanceof SyntaxError)) throw error;
         throw new DictationApiError('MindRoom answered with something that is not JSON.', 0);
       }
     });

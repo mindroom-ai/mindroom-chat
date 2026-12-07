@@ -15,6 +15,8 @@ import {
 } from './clientSessions';
 import {
   matrixPeerKey,
+  MindroomBodyReadError,
+  readMindroomBody,
   validateMindroomPath,
   responseTargetKeys,
   type MatrixHttpTargetSpec,
@@ -107,7 +109,7 @@ export class MindroomTransport {
     const canFallback = this.matrix !== undefined && carrier === undefined;
     if (this.direct && carrier !== 'matrix' && (!canFallback || Date.now() >= this.retryAt)) {
       let signInFailed = false;
-      let received = false;
+      let response: Response | undefined;
       const read = isMindroomRead(init.method);
       const requestedTimeout = Number.isFinite(timeoutMs) ? timeoutMs! : undefined;
       const attemptMs = !buffered
@@ -117,14 +119,13 @@ export class MindroomTransport {
           : requestedTimeout;
       const deadline = attemptMs === undefined ? undefined : abortDeadline(attemptMs, init.signal);
       try {
-        const response = await this.direct.send(
+        response = await this.direct.send(
           path,
           deadline ? { ...directInit, signal: deadline.signal } : directInit,
           () => {
             signInFailed = true;
           }
         );
-        received = true;
         if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
         const result = await untilAborted(
           Promise.resolve(consume(response)),
@@ -135,10 +136,20 @@ export class MindroomTransport {
         return result;
       } catch (error) {
         if (init.signal?.aborted) {
-          if (received && !read) throw cancelled(true);
+          if (response && !read) throw cancelled(true);
           throw error;
         }
-        if (!deadline?.expired() && (received || isMindroomAbort(error))) throw error;
+        if (deadline?.expired() && response && !response.ok) {
+          throw new MindroomServerError(
+            `MindRoom answered ${response.status} to ${path}.`,
+            response.status
+          );
+        }
+        if (
+          !deadline?.expired() &&
+          (isMindroomAbort(error) || (response && !(error instanceof MindroomBodyReadError)))
+        )
+          throw error;
         const failure = deadline?.expired()
           ? new MindroomServerError('MindRoom direct HTTP request timed out.', 0)
           : error;
@@ -171,10 +182,10 @@ export class MindroomTransport {
     return this.withResponse(path, init, async (response) => {
       let body: unknown;
       try {
-        const text = await response.text();
+        const text = await readMindroomBody(response);
         body = text ? JSON.parse(text) : undefined;
       } catch (error) {
-        if (isMindroomAbort(error)) throw error;
+        if (isMindroomAbort(error) || error instanceof MindroomBodyReadError) throw error;
         if (response.ok)
           throw new MindroomServerError(`MindRoom answered ${path} without JSON.`, 0);
       }

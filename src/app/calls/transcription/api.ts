@@ -1,6 +1,7 @@
 import { isMindroomAbort, MindroomServerError } from '../../lib/mindroomRequestError';
 import {
   responseCarrier,
+  readMindroomJson,
   readMindroomResponse,
   type MindroomFetch,
   type MindroomCarrierKind,
@@ -86,7 +87,11 @@ const refusal = async (response: Response): Promise<TranscriptionApiError> => {
   let message = `Call transcripts request failed (${response.status}).`;
   let code: RefusalCode | undefined;
   try {
-    const body = (await response.json()) as { error?: unknown; detail?: unknown; code?: unknown };
+    const body = (await readMindroomJson(response)) as {
+      error?: unknown;
+      detail?: unknown;
+      code?: unknown;
+    };
     const text = body.error ?? body.detail;
     if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
     if (typeof body.code === 'string') code = body.code as RefusalCode;
@@ -125,11 +130,11 @@ export class TranscriptionClient {
     return readMindroomResponse(this.sessions, `${API_PATH}${path}`, init, async (response) => {
       if (!response.ok) throw await refusal(response);
       try {
-        const body = (await response.json()) as T;
+        const body = (await readMindroomJson(response)) as T;
         onAnswer?.(response);
         return body;
       } catch (error) {
-        if (isMindroomAbort(error)) throw error;
+        if (!(error instanceof SyntaxError)) throw error;
         throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
       }
     });

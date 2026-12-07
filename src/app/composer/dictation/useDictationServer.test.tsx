@@ -12,7 +12,9 @@ import {
 } from '../../matrix/matrixHttpTransport.testHarness';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
-import type { ClientSessions } from '../../computer/clientSessions';
+import { matrixPeerKey } from '../../lib/mindroomHttp';
+import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
+import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
 import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
 import { settingsAtom } from '../../preferences/settings';
@@ -323,6 +325,49 @@ describe('useDictationServer', () => {
       originTargetKey: origin,
     });
   });
+
+  it.each(['online', 'backoff'] as const)(
+    'rediscovers the Matrix peer after an unreachable direct fallback (%s)',
+    async (retry) => {
+      const { mx, onHello, onHttp, reply } = setupMatrixHttp();
+      const answerHello = onHello.getMockImplementation()!;
+      vi.mocked(mx.getRoom).mockRestore();
+      const roomId = '!reconnecting:example.org';
+      await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+      onHello.mockImplementation(() => undefined);
+      const store = createStore();
+      store.set(getComputerServicePreferenceAtom(VIEWER), 'https://unreachable.example');
+      state.send.mockRejectedValue(new MindroomServerError('Network unavailable', 0));
+      vi.useFakeTimers();
+      const { result } = renderServerHook(mx, { roomId, store });
+      await flushEffects();
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => vi.advanceTimersByTimeAsync(6_000));
+      expect(state.send).toHaveBeenCalledTimes(1);
+      expect(onHttp).not.toHaveBeenCalled();
+      expect(result.current.confirmed).toBe(false);
+
+      onHello.mockImplementation(answerHello);
+      onHttp.mockImplementation((request) =>
+        reply(request, {
+          ...P4_RESPONSE,
+          body_b64: btoa(JSON.stringify({ enabled: true })),
+        })
+      );
+      await act(async () => {
+        if (retry === 'online') window.dispatchEvent(new Event('online'));
+        await vi.advanceTimersByTimeAsync(retry === 'online' ? 0 : 30_000);
+      });
+      expect(onHttp).toHaveBeenCalledTimes(1);
+      expect(state.send).toHaveBeenCalledTimes(1);
+      expect(result.current).toMatchObject({
+        mode: 'server',
+        confirmed: true,
+        apiUrl: undefined,
+        originTargetKey: matrixPeerKey(roomId, httpAgent),
+      });
+    }
+  );
 
   it('shows Dictate only with Built-in mic priority when iOS has no browser capture or server', async () => {
     installMediaCapabilities(false);

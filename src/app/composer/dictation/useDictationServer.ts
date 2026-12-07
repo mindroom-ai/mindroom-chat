@@ -132,10 +132,10 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     !roomRoute ||
     (!roomRoute.directOrigin && readCachedDictationReason(roomRoute, roomId) === 'no-peer');
   const fallback =
-    supported && !roomServer.pending && needsFallback
+    supported && !roomServer.pending && !roomRoute?.directOrigin
       ? directMindroomTransport(mx, computerUrls.urls[0])
       : undefined;
-  const sessions = fallback ?? roomRoute;
+  const sessions = needsFallback && fallback ? fallback : roomRoute;
   const apiUrl = sessions?.directOrigin;
   const discoveryPending = roomServer.pending || (needsFallback && computerUrls.pending);
   const discoveryUnavailable = Boolean(
@@ -156,7 +156,8 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   >(undefined);
 
   useEffect(() => {
-    if (!sessions) {
+    const primary = roomRoute ?? fallback;
+    if (!primary) {
       if (
         supported &&
         userId &&
@@ -189,8 +190,10 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     const isVisible = () =>
       typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
-    const attachTransientRecovery = () => {
-      if (readCachedDictationRetryAt(sessions, roomId) === undefined) return;
+    const attachTransientRecovery = (routes: readonly MindroomFetch[]) => {
+      const nextRetryAt = () =>
+        Math.min(...routes.map((route) => readCachedDictationRetryAt(route, roomId) ?? Infinity));
+      if (!Number.isFinite(nextRetryAt())) return;
 
       const triggerRetry = () => {
         if (cancelled) return;
@@ -201,17 +204,14 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       const armTimer = () => {
         clearRetryTimer();
         if (cancelled || !isVisible()) return;
-        const retryAt = readCachedDictationRetryAt(sessions, roomId);
-        if (retryAt === undefined) return;
+        const retryAt = nextRetryAt();
+        if (!Number.isFinite(retryAt)) return;
         retryTimer = setTimeout(triggerRetry, Math.max(0, retryAt - Date.now()));
       };
 
       armTimer();
 
-      const isRetryDue = () => {
-        const retryAt = readCachedDictationRetryAt(sessions, roomId);
-        return retryAt === undefined || Date.now() >= retryAt;
-      };
+      const isRetryDue = () => Date.now() >= nextRetryAt();
 
       const cleanups: Array<() => void> = [];
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -232,7 +232,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
         };
         const onOnline = () => {
           if (cancelled) return;
-          expireTransientDictationCache(sessions, roomId);
+          routes.forEach((route) => expireTransientDictationCache(route, roomId));
           if (isVisible()) triggerRetry();
         };
         window.addEventListener('focus', onFocus);
@@ -248,32 +248,48 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       };
     };
 
-    const applyResult = (value: boolean) => {
-      const reason = readCachedDictationReason(sessions, roomId);
-      setProbed({ sessions, roomId, value, reason });
-      if (shouldRetryDictationProbe(reason)) attachTransientRecovery();
-      else if (userId) writePersistedDictationAvailability(userId, roomId, value);
-    };
-
-    const hit = readCachedDictationAvailability(sessions, roomId);
-    if (hit !== undefined) {
-      applyResult(hit);
-      return cleanup;
-    }
-
     const controller = new AbortController();
-    void probeDictationAvailability(sessions, roomId, controller.signal).then(
-      (value) => {
-        if (cancelled || controller.signal.aborted) return;
-        applyResult(value);
-      },
-      () => undefined
-    );
+    const applyResult = (route: MindroomFetch, value: boolean) => {
+      if (cancelled || controller.signal.aborted) return;
+      const reason = readCachedDictationReason(route, roomId);
+      setProbed({ sessions: route, roomId, value, reason });
+      if (userId && !shouldRetryDictationProbe(reason))
+        writePersistedDictationAvailability(userId, roomId, value);
+      // A failed fallback is not a decision about the room's Matrix peer. Keep both
+      // retryable on their existing backoffs, and expire both on reconnect.
+      if (!value) attachTransientRecovery(route === primary ? [route] : [primary, route]);
+    };
+    const probe = async () => {
+      const value = await probeDictationAvailability(primary, roomId, controller.signal);
+      if (cancelled) return;
+      if (
+        fallback &&
+        fallback !== primary &&
+        readCachedDictationReason(primary, roomId) === 'no-peer'
+      ) {
+        applyResult(
+          fallback,
+          await probeDictationAvailability(fallback, roomId, controller.signal)
+        );
+      } else {
+        applyResult(primary, value);
+      }
+    };
+    void probe().catch(() => undefined);
     return () => {
       controller.abort();
       cleanup();
     };
-  }, [discoveryUnavailable, retryTick, roomId, discoveryPending, sessions, supported, userId]);
+  }, [
+    discoveryUnavailable,
+    retryTick,
+    roomId,
+    discoveryPending,
+    roomRoute,
+    fallback,
+    supported,
+    userId,
+  ]);
 
   const matchedProbed =
     probed !== undefined && probed.sessions === sessions && probed.roomId === roomId

@@ -1,5 +1,5 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
-import { readMindroomResponse, type MindroomFetch } from '../../lib/mindroomHttp';
+import { readMindroomJson, readMindroomResponse, type MindroomFetch } from '../../lib/mindroomHttp';
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
@@ -33,7 +33,7 @@ export const rewrite = async (sessions: MindroomFetch, request: Rewrite, signal:
     },
     async (response) => {
       if (!response.ok) throw new MindroomServerError('AI edit request failed.', response.status);
-      const result = (await response.json()) as { text: string; model: string };
+      const result = (await readMindroomJson(response)) as { text: string; model: string };
       if (typeof result?.text !== 'string' || typeof result.model !== 'string') {
         throw new Error('Invalid AI edit response.');
       }
@@ -65,7 +65,7 @@ const fetchStatus = async (
       { method: 'GET', timeoutMs: 8_000 },
       async (response) => {
         if (!response.ok) return statusUnavailable(response.status) ? null : undefined;
-        const status = (await response.json()) as ComposerAiStatus;
+        const status = (await readMindroomJson(response)) as ComposerAiStatus;
         if (
           status?.enabled === true &&
           Number.isInteger(status.max_text_chars) &&

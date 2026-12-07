@@ -308,6 +308,49 @@ it('opens and refetches a cold room without joining its queued sidebar discovery
   expect(queryClient.getQueryState(sidebarKey)?.fetchStatus).toBe('fetching');
 });
 
+it('finishes a trigger toggle while its first sidebar read is still queued', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!cold:example.org');
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx, {});
+  let enabled = true;
+  const list = () => Response.json({ triggers: [{ ...row(room, 'toggle')[0], enabled }] });
+  let finishSidebar!: (response: Response) => void;
+  const queued = new Promise<Response>((resolve) => {
+    finishSidebar = resolve;
+  });
+  matrixSend.mockImplementation(async (_roomId, _path, init) => {
+    if (init.background) return queued;
+    if (init.method === 'PATCH') {
+      expect(JSON.parse(String(init.body))).toEqual({ enabled: false });
+      enabled = false;
+      return new Response(null, { status: 204 });
+    }
+    return list();
+  });
+  const sidebar = renderHook(() => useAllRoomTriggers(true), { wrapper });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(1));
+  const { result } = renderHook(() => useRoomTriggers(room), { wrapper });
+  await waitFor(() => expect(result.current.triggers[0]?.enabled).toBe(true));
+
+  const completed = vi.fn();
+  let toggling!: Promise<void>;
+  await act(async () => {
+    toggling = result.current.toggleTrigger('toggle', false).then(completed);
+  });
+  try {
+    await waitFor(() => expect(result.current.triggers[0]?.enabled).toBe(false));
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(sidebar.result.current.has(room.roomId)).toBe(false);
+  } finally {
+    await act(async () => {
+      finishSidebar(list());
+      await toggling;
+    });
+  }
+  await waitFor(() => expect(sidebar.result.current.get(room.roomId)?.[0]?.enabled).toBe(false));
+});
+
 it('keeps cached rows while paused without fetching or sharing them with another client', async () => {
   const queryClient = new QueryClient();
   let mx = createMatrixClient();

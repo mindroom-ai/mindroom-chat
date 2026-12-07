@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readMindroomJson } from '../lib/mindroomHttp';
 import { ClientSessions } from './clientSessions';
 import { isDirectOriginEligible, MindroomTransport } from './mindroomTransport';
 
@@ -186,5 +187,50 @@ it('preserves caller abort after raw direct response headers without backoff or 
   caller.abort();
   await expect(body).rejects.toMatchObject({ name: 'AbortError' });
   await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(send).not.toHaveBeenCalled();
+});
+
+const brokenBody = (status = 200) =>
+  new Response(
+    new ReadableStream({
+      pull(stream) {
+        stream.error(new TypeError('connection reset'));
+      },
+    }),
+    { status }
+  );
+
+it('fails over a buffered read when the direct body connection drops', async () => {
+  const { target, transport, send } = fake();
+  target.mockResolvedValueOnce(brokenBody());
+  send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
+  await expect(
+    transport.withResponse(PATH, { timeoutMs: 8_000 }, readMindroomJson)
+  ).resolves.toEqual({ carrier: 'matrix' });
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('reports an unknown mutation outcome when a successful direct response body drops', async () => {
+  const { target, transport, send } = fake();
+  target.mockResolvedValueOnce(brokenBody());
+  await expect(transport.request(PATH, { method: 'POST' })).rejects.toMatchObject({
+    status: 0,
+    outcomeUnknown: true,
+  });
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('does not fail over a refusal with an unreadable body, invalid JSON, or a validation error', async () => {
+  const { target, transport, send } = fake();
+  target.mockResolvedValueOnce(brokenBody(403)).mockResolvedValueOnce(new Response('{'));
+  await expect(transport.request(PATH)).rejects.toMatchObject({ status: 403 });
+  await expect(transport.request(PATH)).rejects.toThrow('without JSON');
+  await expect(
+    transport.withResponse(PATH, {}, () => {
+      throw new TypeError('invalid response fields');
+    })
+  ).rejects.toThrow('invalid response fields');
   expect(send).not.toHaveBeenCalled();
 });

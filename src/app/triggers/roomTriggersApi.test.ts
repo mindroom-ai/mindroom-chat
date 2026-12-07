@@ -138,17 +138,15 @@ describe('roomTriggersApi', () => {
     await expect(deleteRoomTrigger(transport, ROOM_ID, 'tr_123')).rejects.toThrow('403');
   });
 
-  it('keeps both caller abort and deadline active while reading res.json()', async () => {
+  it('keeps both caller abort and deadline active while reading the body', async () => {
     const abortableResponse = (signal: AbortSignal) =>
-      ({
-        ok: true,
-        json: () =>
-          new Promise((_, reject) => {
-            signal.addEventListener('abort', () => reject(new Error('body aborted')), {
-              once: true,
-            });
-          }),
-      }) as unknown as Response;
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            signal.addEventListener('abort', () => stream.error(signal.reason), { once: true });
+          },
+        })
+      );
 
     // Caller abort during body read aborts the request signal.
     const caller = new AbortController();
@@ -158,7 +156,7 @@ describe('roomTriggersApi', () => {
     const callerPending = fetchRoomTriggers(transport, ROOM_ID, caller.signal);
     await Promise.resolve();
     caller.abort();
-    await expect(callerPending).rejects.toThrow('body aborted');
+    await expect(callerPending).rejects.toMatchObject({ name: 'AbortError' });
 
     // Timeout during body read also aborts the request signal.
     vi.useFakeTimers();
@@ -166,7 +164,7 @@ describe('roomTriggersApi', () => {
       abortableResponse(init.signal!)
     );
     const timedPending = fetchRoomTriggers(transport, ROOM_ID);
-    const settled = expect(timedPending).rejects.toThrow('body aborted');
+    const settled = expect(timedPending).rejects.toMatchObject({ name: 'AbortError' });
     await vi.advanceTimersByTimeAsync(10_000);
     await settled;
   });

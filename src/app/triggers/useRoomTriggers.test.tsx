@@ -400,7 +400,7 @@ describe('useRoomTriggers', () => {
       throw new TypeError('Failed to fetch');
     });
     act(() => {
-      void invalidateTriggerQueries(queryClient, mx, apiUrl);
+      void invalidateTriggerQueries(queryClient, mx, { keys: [apiUrl] });
     });
     expect(
       queryClient.getQueryState(clientTriggersOptions(mx, { key: apiUrl } as never).queryKey)

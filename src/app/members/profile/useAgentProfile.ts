@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useAgentMindroomServer } from '../../computer/useAgentMindroomServer';
-import { readMindroomResponse } from '../../lib/mindroomHttp';
+import { readMindroomJson, readMindroomResponse } from '../../lib/mindroomHttp';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { parseAgentProfile, type AgentProfile } from './agentProfile';
 
@@ -53,7 +53,8 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
       transport,
       path,
       { signal: controller.signal, timeoutMs: TIMEOUT_MS, redirect: 'error' },
-      async (response) => (response.ok ? parseAgentProfile(await response.json()) : undefined)
+      async (response) =>
+        response.ok ? parseAgentProfile(await readMindroomJson(response)) : undefined
     )
       .catch(() => undefined)
       .then((profile) => open && setAnswer({ key, profile }))
