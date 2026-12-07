@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { completeHelperPairing } from '../../src/app/desktop-access/desktopAccessController';
 import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
@@ -524,6 +525,7 @@ const makeFakeBrowserWindow = () => {
 };
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
   electronMocks.ipcHandlers.clear();
@@ -1638,7 +1640,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   );
 
   it.each([false, true])(
-    'drains a setup start that outlived its RPC before rolling back (busy stop: %s)',
+    'drains a pending helper start through completeHelperPairing (busy stop: %s)',
     async (busyStop) => {
       const { access, fake } = makeConsentHarness();
       access.noteGesture();
@@ -1661,10 +1663,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       let stopBusy = busyStop;
       request.mockImplementation(async (action, params) => {
         if (action === 'start') {
+          expect(fake.currentStatus()).toMatchObject({
+            config: { enabled: true },
+            bridge: { state: 'stopped' },
+          });
           startPending = true;
           throw timeout;
         }
         if (action === 'stop' && startPending) {
+          expect(params?.account_key).toBe(testAccountKey);
           if (stopBusy) {
             stopBusy = false;
             throw busy;
@@ -1680,41 +1687,25 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         }
         return original(action, params);
       });
-      const finish = { controllerKey, mode: 'full' } as const;
-      expect(await access.finishSetup(finish, testAccountKey)).toMatchObject({
-        ok: false,
-        code: timeout.code,
-      });
-      expect(startPending).toBe(true);
-      expect(fake.currentStatus()).toMatchObject({
-        config: { enabled: true },
-        bridge: { state: 'stopped' },
-      });
       fake.setOnStatus(() => {});
-      request.mockClear();
-      if (busyStop) {
-        expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({
-          ok: false,
-          code: busy.code,
-        });
-        expect(request.mock.calls.map(([action]) => action)).toEqual(['stop']);
-        expect(await access.abortSetup('another-controller', testAccountKey)).toEqual({
-          ok: false,
-          code: 'NO_USER_GESTURE',
-        });
-        expect(await access.abortSetup(controllerKey, demoAccountKey)).toEqual({
-          ok: false,
-          code: 'NO_USER_GESTURE',
-        });
-        expect(await access.finishSetup(finish, testAccountKey)).toEqual({
-          ok: false,
-          code: 'NO_USER_GESTURE',
-        });
-        request.mockClear();
-      }
-      expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({ ok: true });
-      expect(request.mock.calls.map(([action]) => action)).toEqual([
+      const abortSetup = vi.fn(access.abortSetup);
+      vi.stubGlobal('window', {
+        mindroomDesktop: { desktopAccess: { abortSetup, finishSetup: access.finishSetup } },
+      });
+
+      await expect(
+        completeHelperPairing(
+          controllerKey,
+          { agentName: 'general', mode: 'full' },
+          testAccountKey,
+          () => Promise.resolve()
+        )
+      ).rejects.toThrow(new Error(timeout.message));
+      expect(abortSetup).toHaveBeenCalledExactlyOnceWith(controllerKey, testAccountKey);
+      const actions = request.mock.calls.map(([action]) => action);
+      expect(actions.slice(actions.indexOf('start') + 1)).toEqual([
         'stop',
+        ...(busyStop ? ['stop'] : []),
         'status',
         'remove_controller',
       ]);

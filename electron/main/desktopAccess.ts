@@ -36,7 +36,11 @@ import {
   normalizeInstalledApps,
   scanInstalledMacApps,
 } from './desktopAccessApps';
-import { createDesktopAccessCleanup, incompleteRevoke } from './desktopAccessCleanup';
+import {
+  createDesktopAccessCleanup,
+  drainSetupStart,
+  incompleteRevoke,
+} from './desktopAccessCleanup';
 import {
   clearAccountConsent,
   clearAllConsent,
@@ -1181,9 +1185,21 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         accountKey,
         async (scoped, client) => {
           if (auth.startUnconfirmed) {
+            const guardSetupAttempt = (): void => {
+              if (activeSetupAuth() !== auth) {
+                throw new DesktopHelperError(
+                  'SETUP_SUPERSEDED',
+                  'Computer Access setup changed during rollback.'
+                );
+              }
+            };
             // The helper reports a pending start as stopped. Stop must drain it before removal.
-            await cleanup.stopAccount(client, accountKey);
+            await drainSetupStart(() => {
+              guardSetupAttempt();
+              return scoped.request('stop');
+            });
             await fetchStatus(client);
+            guardSetupAttempt();
             delete auth.startUnconfirmed;
           }
           await cleanupController(scoped, client, accountKey, controllerKey, auth.newlyAdded);

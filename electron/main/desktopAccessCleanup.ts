@@ -7,7 +7,8 @@ import { errorMessage } from '../../src/app/lib/errorMessage';
 import { isBridgeRunning, type DesktopBridgeClient } from './desktopAccessPolicy';
 import { DesktopHelperError } from './desktopBridgeProcess';
 
-const REVOCATION_RETRY_MS = 1_000;
+const STOP_RETRY_MS = 1_000;
+const SETUP_STOP_BUSY_RETRIES = 30;
 
 export const incompleteRevoke = (message: string): DesktopHelperError =>
   new DesktopHelperError('REVOKE_INCOMPLETE', message);
@@ -22,6 +23,24 @@ const hasLiveGrant = (slot: DesktopAccessHelperStatus, key: string): boolean => 
         (shell?.auto_approve_remaining_seconds ?? 0) > 0))
   );
 };
+
+const stopAccount = async (requestStop: () => Promise<unknown>, busyRetries = 0): Promise<void> => {
+  for (let retries = 0; ; retries += 1) {
+    try {
+      await requestStop();
+      return;
+    } catch (error) {
+      if (!(error instanceof DesktopHelperError)) throw error;
+      if (error.code === 'not_running') return;
+      if (error.code !== 'busy' || retries >= busyRetries) throw error;
+    }
+    await delay(STOP_RETRY_MS, undefined, { ref: false });
+  }
+};
+
+/** Wait for the helper's single account-stop slot without holding setup open indefinitely. */
+export const drainSetupStart = (requestStop: () => Promise<unknown>): Promise<void> =>
+  stopAccount(requestStop, SETUP_STOP_BUSY_RETRIES);
 
 type PendingRevocation = {
   accountKey: string;
@@ -46,14 +65,6 @@ export const createDesktopAccessCleanup = ({
 }) => {
   const pending = new Map<string, PendingRevocation>();
 
-  const stopAccount = async (client: DesktopBridgeClient, accountKey: string): Promise<void> => {
-    try {
-      await requestForAccount(client, accountKey, 'stop');
-    } catch (error) {
-      if (!(error instanceof DesktopHelperError && error.code === 'not_running')) throw error;
-    }
-  };
-
   const revokeControllerGrants = (
     client: DesktopBridgeClient,
     accountKey: string,
@@ -67,6 +78,7 @@ export const createDesktopAccessCleanup = ({
     const entry: PendingRevocation = { accountKey };
     pending.set(id, entry);
     const isCurrent = () => pending.get(id) === entry && client.isRunning();
+    const stop = () => stopAccount(() => requestForAccount(client, accountKey, 'stop'));
     const confirmRevoked = async (): Promise<boolean> => {
       if (!isCurrent()) return false;
       // A timed-out revoke may still have reached the helper. Only a fresh status can tell.
@@ -78,12 +90,12 @@ export const createDesktopAccessCleanup = ({
     const retryStop = async (): Promise<void> => {
       while (isCurrent()) {
         // The helper admits only one account stop at a time. Retry even when it emits no new status.
-        await delay(REVOCATION_RETRY_MS, undefined, { ref: false });
+        await delay(STOP_RETRY_MS, undefined, { ref: false });
         if (!isCurrent()) return;
         if (!(await confirmRevoked())) {
           if (!isCurrent()) return;
           try {
-            await stopAccount(client, accountKey);
+            await stop();
           } catch {
             continue;
           }
@@ -108,7 +120,7 @@ export const createDesktopAccessCleanup = ({
       const message = `Could not confirm revocation of computer access: ${detail}`;
       if (!isCurrent()) throw incompleteRevoke(message);
       try {
-        await stopAccount(client, accountKey);
+        await stop();
       } catch (error) {
         const warning = incompleteRevoke(`${message} Account stop failed: ${errorMessage(error)}`);
         if (isCurrent()) {
@@ -129,7 +141,6 @@ export const createDesktopAccessCleanup = ({
 
   return {
     revokeControllerGrants,
-    stopAccount,
     assertPairAllowed(accountKey: string): void {
       for (const entry of pending.values()) {
         if (entry.accountKey === accountKey) {
