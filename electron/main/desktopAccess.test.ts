@@ -1516,6 +1516,69 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     await access.stop();
   });
 
+  it('keeps stale-consent revocation pending across status updates and retries a busy stop', async () => {
+    const { access, fake, controllerKey, pairReq, userDataDir, onStatusChange } =
+      await grantFullAccess();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    const busy = new DesktopHelperError('busy', 'Another account stop is in progress.');
+    let stopAttempts = 0;
+    request.mockClear().mockImplementation(async (action, params) => {
+      if (action === 'revoke_shell') {
+        throw new DesktopHelperError('timeout', 'Shell revoke timed out.');
+      }
+      if (action === 'stop') {
+        expect(params?.account_key).toBe(testAccountKey);
+        if (++stopAttempts === 1) throw busy;
+      }
+      return original(action, params);
+    });
+
+    const { config } = fake.currentStatus();
+    fake.pushStatus({
+      config: {
+        ...config,
+        controllers: config.controllers.map((c) => ({ ...c, pairing_id: null })),
+      },
+    });
+    expect(loadConsent(userDataDir).accounts).toEqual({});
+    const warning = expect.objectContaining({ helperError: expect.stringContaining(busy.message) });
+    await vi.waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith(warning));
+    expect(fake.currentStatus().shell.controllers[controllerKey]?.auto_approve_until_revoked).toBe(
+      true
+    );
+
+    fake.pushStatus({});
+    expect(onStatusChange).toHaveBeenLastCalledWith(warning);
+    access.noteGesture();
+    expect(await access.pair(pairReq, testAccountKey)).toMatchObject({
+      ok: false,
+      code: 'REVOKE_INCOMPLETE',
+    });
+    expect(request.mock.calls.map(([action]) => action)).toEqual([
+      'revoke_control',
+      'revoke_shell',
+      'status',
+      'stop',
+    ]);
+
+    await vi.waitFor(
+      () =>
+        expect(onStatusChange).toHaveBeenLastCalledWith(
+          expect.objectContaining({ helperError: null })
+        ),
+      { timeout: 3_000 }
+    );
+    expect(stopAttempts).toBe(2);
+    expect(fake.currentStatus()).toMatchObject({
+      bridge: { state: 'stopped' },
+      shell: { controllers: {} },
+    });
+    access.noteGesture();
+    expect(await access.pair(pairReq, testAccountKey)).toMatchObject({ ok: true });
+    await access.stop();
+  });
+
   it.each([true, false])(
     'cleans up partial finishSetup for a newly added controller: %s',
     async (newlyAdded) => {
@@ -1570,6 +1633,93 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       expect(shell.controllers[controllerKey]).toBeUndefined();
       expect(hasConsent()).toBe(false);
       expect(config.controllers.some((c) => c.controller_key === controllerKey)).toBe(!newlyAdded);
+      await access.stop();
+    }
+  );
+
+  it.each([false, true])(
+    'drains a setup start that outlived its RPC before rolling back (busy stop: %s)',
+    async (busyStop) => {
+      const { access, fake } = makeConsentHarness();
+      access.noteGesture();
+      const paired = await access.pair(
+        {
+          controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
+          allowedRequesterIds: ['@requester:example.test'],
+          allowedAgentNames: ['general'],
+          code: 'PAIR-CODE',
+        },
+        testAccountKey
+      );
+      if (!paired.ok) throw new Error(paired.code);
+      const { controllerKey } = paired.value;
+      const request = vi.mocked(fake.client.request);
+      const original = request.getMockImplementation()!;
+      const timeout = new DesktopHelperError('timeout', 'Desktop helper timed out on start.');
+      const busy = new DesktopHelperError('busy', 'The helper is handling another account stop.');
+      let startPending = false;
+      let stopBusy = busyStop;
+      request.mockImplementation(async (action, params) => {
+        if (action === 'start') {
+          startPending = true;
+          throw timeout;
+        }
+        if (action === 'stop' && startPending) {
+          if (stopBusy) {
+            stopBusy = false;
+            throw busy;
+          }
+          await original(action, params);
+          startPending = false;
+          const { config } = fake.currentStatus();
+          fake.pushStatus({ config: { ...config, revision: config.revision + 1 } });
+          return {};
+        }
+        if (action === 'remove_controller' && startPending) {
+          throw new DesktopHelperError('busy', 'Wait for the desktop bridge to start, or stop it.');
+        }
+        return original(action, params);
+      });
+      const finish = { controllerKey, mode: 'full' } as const;
+      expect(await access.finishSetup(finish, testAccountKey)).toMatchObject({
+        ok: false,
+        code: timeout.code,
+      });
+      expect(startPending).toBe(true);
+      expect(fake.currentStatus()).toMatchObject({
+        config: { enabled: true },
+        bridge: { state: 'stopped' },
+      });
+      fake.setOnStatus(() => {});
+      request.mockClear();
+      if (busyStop) {
+        expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({
+          ok: false,
+          code: busy.code,
+        });
+        expect(request.mock.calls.map(([action]) => action)).toEqual(['stop']);
+        expect(await access.abortSetup('another-controller', testAccountKey)).toEqual({
+          ok: false,
+          code: 'NO_USER_GESTURE',
+        });
+        expect(await access.abortSetup(controllerKey, demoAccountKey)).toEqual({
+          ok: false,
+          code: 'NO_USER_GESTURE',
+        });
+        expect(await access.finishSetup(finish, testAccountKey)).toEqual({
+          ok: false,
+          code: 'NO_USER_GESTURE',
+        });
+        request.mockClear();
+      }
+      expect(await access.abortSetup(controllerKey, testAccountKey)).toMatchObject({ ok: true });
+      expect(request.mock.calls.map(([action]) => action)).toEqual([
+        'stop',
+        'status',
+        'remove_controller',
+      ]);
+      expect(startPending).toBe(false);
+      expect(fake.currentStatus().config).toMatchObject({ enabled: false, controllers: [] });
       await access.stop();
     }
   );

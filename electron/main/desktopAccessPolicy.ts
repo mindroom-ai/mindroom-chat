@@ -44,6 +44,7 @@ export type DesktopFullGrantClient = {
 export type PolicyContext = {
   client: DesktopAccountClient;
   restoreGrantClient?: DesktopFullGrantClient;
+  onStartTimeout?: () => void;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
   hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
@@ -279,7 +280,12 @@ const configureAndStart = async (
     if (expectedBinding) {
       assertConsentBindingUnchanged(expectedBinding.binding, status, expectedBinding.controllerKey);
     }
-    await ctx.client.request('start', {});
+    try {
+      await ctx.client.request('start', {});
+    } catch (error) {
+      if (error instanceof DesktopHelperError && error.code === 'timeout') ctx.onStartTimeout?.();
+      throw error;
+    }
     status = ctx.getLatest() ?? (await ctx.getStatus());
   }
   return status;
