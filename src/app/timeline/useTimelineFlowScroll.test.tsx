@@ -145,6 +145,61 @@ it('does not relinquish latest on a native scroll before resize notification', (
   expect(f.pane.scrollTop).toBe(870);
 });
 
+it('returns a near-latest reader to the end when the pane narrows', () => {
+  const f = fixture(true);
+  void act(() => f.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })));
+  f.nativeScroll(630);
+  void act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.runFrame();
+  expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
+  expect(f.pane.scrollTop).toBe(630);
+
+  f.resizeWidth(265);
+  f.heights.set(f.tail, 600);
+  // Native compensation can fire a scroll event before the resize observer runs.
+  f.nativeScroll(640);
+  void act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.runFrame();
+  f.report();
+  expect(f.pane.scrollTop).toBe(870);
+  expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
+});
+
+it('preserves a clicked link near latest instead of pinning the end on reflow', () => {
+  const f = fixture(true);
+  void act(() => f.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })));
+  f.nativeScroll(630);
+  f.runFrame();
+  const link = f.tail.appendChild(document.createElement('button'));
+  let offset = 250;
+  link.getBoundingClientRect = () =>
+    new DOMRect(0, f.tail.getBoundingClientRect().top + offset, 120, 20);
+  void act(() => link.click());
+  const before = link.getBoundingClientRect().top;
+
+  f.resizeWidth(265);
+  offset += 80;
+  f.heights.set(f.tail, 600);
+  f.report();
+  expect(link.getBoundingClientRect().top).toBe(before);
+  expect(f.pane.scrollTop).toBe(710);
+});
+
+it('preserves a jump target near latest through width reflow', () => {
+  const f = fixture(true);
+  const target = f.add('$late', 80);
+  expect(f.result.current.port.revealKey('$late', { align: 'start', offset: 90 })).toBe(true);
+  const before = target.getBoundingClientRect().top;
+  expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
+
+  f.resizeWidth(265);
+  f.heights.set(f.tail, 500);
+  f.heights.set(target, 180);
+  f.rerender();
+  expect(target.getBoundingClientRect().top).toBe(before);
+  expect(f.pane.scrollTop).toBe(830);
+});
+
 it('holds a clicked link through width changes and a sticky header resize', () => {
   const f = fixture();
   f.nativeScroll(325);

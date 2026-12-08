@@ -133,8 +133,8 @@ function PassiveInlineCanvas({ mx, action, libraries, remote }: InlineCanvasProp
 
 /**
  * The page as the panel hosts it: its answers wait for the user's Send, its inputs and saved
- * state come back whenever it starts again (every time its row scrolls back into view), its errors
- * can go to the agent, and an update waits while the user works in it.
+ * state come back whenever it starts again, its errors can go to the agent, and an update waits
+ * while the user works in it.
  */
 function InteractiveInlineCanvas({
   mx,
@@ -223,6 +223,7 @@ function InteractiveInlineCanvas({
           )}
           frameRef={host.frameRef}
           suspendDisabled={host.locked}
+          mayHaveUnsavedWork={host.mayHaveUnsavedWork}
           onResume={host.refreshDoc}
           onRestart={() => setRestarts((count) => count + 1)}
           doc={displayed.status ? undefined : host.doc}

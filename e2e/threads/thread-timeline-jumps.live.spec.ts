@@ -606,8 +606,11 @@ test.describe('thread timeline jumps reproducers', () => {
         const smallHeight = await message.evaluate((node, approach) => {
           const tile = node.closest<HTMLElement>('[data-index]')!;
           const scroller = tile.closest<HTMLElement>('[data-thread-header-scroller]')!;
-          const height = tile.getBoundingClientRect().height;
-          scroller.scrollTop = parseFloat(tile.style.top) + height / 2 + approach;
+          const banner = scroller.querySelector('[data-thread-context-banner]')!;
+          const { top, height } = tile.getBoundingClientRect();
+          scroller.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
+          // After the upward approach, the banner should cover only the first half of the tile.
+          scroller.scrollTop += top - banner.getBoundingClientRect().bottom + height / 2 + approach;
           return height;
         }, approach);
         expect(smallHeight).toBe(30); // Real DOM height was exactly the estimate in the original jump.

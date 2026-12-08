@@ -17,7 +17,7 @@ import type { TimelineScrollPort } from './timelineScrollPort';
 type Placement = NonNullable<Parameters<TimelineScrollPort['revealKey']>[1]>;
 type Intent =
   | { kind: 'follow'; smooth?: boolean }
-  | { kind: 'anchor'; anchor?: FlowAnchor }
+  | { kind: 'anchor'; anchor?: FlowAnchor; explicit?: boolean }
   | ({ kind: 'reveal'; generation: number } & (
       { key: string; placement: Placement; smooth?: boolean } | { schedule: () => void }
     ));
@@ -52,6 +52,8 @@ export function useTimelineFlowScroll(options: {
     let intent: Intent;
     let generation = 0;
     let lastTop = 0;
+    let lastWidth = 0;
+    let wasNearLatest = false;
     let frame = 0;
     let motion: ReturnType<typeof setTimeout> | undefined;
 
@@ -84,20 +86,26 @@ export function useTimelineFlowScroll(options: {
         rows = inner;
         generation += 1;
         lastTop = el.scrollTop;
+        lastWidth = el.clientWidth;
+        wasNearLatest = false;
         intent = latest.current.opensAtLatest ? { kind: 'follow' } : { kind: 'anchor' };
       }
       return { el, inner };
     };
-    const snapshot = (clicked?: Element | null) => {
+    const snapshot = (element?: Element, explicit = !!element) => {
       const active = current();
       if (!active) return;
       const { el, inner } = active;
-      intent = { kind: 'anchor', anchor: captureFlowAnchor(el, inner, clicked) };
+      intent = { kind: 'anchor', anchor: captureFlowAnchor(el, inner, element), explicit };
       lastTop = el.scrollTop;
     };
     const publish = (el: HTMLElement) => {
       lastTop = el.scrollTop;
-      latest.current.onAtLatest(isNearLatestEnd(el, false));
+      const nearLatest = isNearLatestEnd(el, false);
+      // Keep the pre-reflow reading until restore has handled the width change.
+      if (el.clientWidth === lastWidth)
+        wasNearLatest = nearLatest && (lastTop > 0 || endOffset(el) === 0);
+      latest.current.onAtLatest(nearLatest);
     };
     const write = (el: HTMLElement, target: number, bounded: boolean, smooth = false) => {
       const max = endOffset(el);
@@ -119,6 +127,13 @@ export function useTimelineFlowScroll(options: {
       const active = current();
       if (!active || motion !== undefined) return false;
       const { el, inner } = active;
+      if (el.clientWidth !== lastWidth) {
+        lastWidth = el.clientWidth;
+        if (intent.kind === 'anchor' && intent.anchor) {
+          clearFrame();
+          if (wasNearLatest && !intent.explicit) intent = { kind: 'follow' };
+        }
+      }
       let moved = false;
       if (intent.kind === 'follow') {
         moved = write(el, endOffset(el), true, intent.smooth);
@@ -139,7 +154,7 @@ export function useTimelineFlowScroll(options: {
           const aligned = align === 'start' || space < 0 ? 0 : align === 'end' ? space : space / 2;
           moved = write(el, el.scrollTop + rect.top - top - aligned - offset, true, intent.smooth);
         }
-        if (motion === undefined) snapshot(moved ? row : undefined);
+        if (motion === undefined) snapshot(row);
         else intent.smooth = false;
       } else {
         const { anchor } = intent;
@@ -179,7 +194,7 @@ export function useTimelineFlowScroll(options: {
         const { el } = active;
         // Native scroll adjustments can arrive before the resize notification. Only a
         // reader gesture, not that transient offset, relinquishes an active follow.
-        if (intent.kind === 'follow') {
+        if (intent.kind === 'follow' || el.clientWidth !== lastWidth) {
           restore();
           return;
         }
@@ -233,7 +248,7 @@ export function useTimelineFlowScroll(options: {
         cancel();
         clearFrame();
         const moved = write(el, el.scrollTop + delta, true);
-        snapshot();
+        snapshot(undefined, true);
         publish(el);
         return moved;
       },
@@ -243,11 +258,11 @@ export function useTimelineFlowScroll(options: {
       restore,
       // The sticky header changes its spacer outside React; preserve the pre-change geometry.
       beforeLayout: () => {
-        if (current() && intent.kind === 'anchor' && motion === undefined) snapshot();
+        if (current() && intent.kind === 'anchor' && !intent.explicit) snapshot();
       },
       beforeHeaderResize: () => {
         const active = current();
-        if (!active || intent.kind !== 'anchor') return;
+        if (!active || intent.kind !== 'anchor' || intent.explicit) return;
         // A reader at the very start is looking at the header, not scrolling under it.
         if (active.el.scrollTop <= TOLERANCE) intent = { kind: 'anchor' };
         // A width reflow can resize the header too. Don't replace a pre-reflow anchor
@@ -313,6 +328,19 @@ export function useTimelineFlowScroll(options: {
           const clicked = clickedAnchorTarget(event.target);
           if (clicked && rows?.contains(clicked)) snapshot(clicked);
         };
+        const onFocusIn = (event: FocusEvent) => {
+          const active = stillCurrent() && current();
+          const focused = event.target;
+          if (!active || !(focused instanceof Element) || !active.inner.contains(focused))
+            return;
+          const { top, bottom } = readableScrollBounds(el);
+          const rect = focused.getBoundingClientRect();
+          // Tab and Shift+Tab can start outside the pane. Yield when focus needs (or has
+          // already caused) a browser scroll, not on an ordinary click in the readable area.
+          if (el.scrollTop === lastTop && rect.top >= top && rect.bottom <= bottom) return;
+          cancel();
+          latest.current.onReader();
+        };
         const observer =
           typeof ResizeObserver === 'undefined'
             ? undefined
@@ -324,6 +352,7 @@ export function useTimelineFlowScroll(options: {
         el.addEventListener('scroll', onScroll, { passive: true });
         el.addEventListener('scrollend', finishMotion);
         el.addEventListener('click', onClick, true);
+        el.addEventListener('focusin', onFocusIn);
         READER_EVENTS.forEach((type) =>
           el.addEventListener(type, onReader, { capture: true, passive: true })
         );
@@ -335,6 +364,7 @@ export function useTimelineFlowScroll(options: {
           el.removeEventListener('scroll', onScroll);
           el.removeEventListener('scrollend', finishMotion);
           el.removeEventListener('click', onClick, true);
+          el.removeEventListener('focusin', onFocusIn);
           READER_EVENTS.forEach((type) => el.removeEventListener(type, onReader, true));
         };
       },

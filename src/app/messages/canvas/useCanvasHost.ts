@@ -544,6 +544,9 @@ export function useCanvasHost({
     if (loads.current.count > 1) setEscapedFrame(frameKey);
   }, [frameKey]);
 
+  // A submission or a saved value need not include all of the page's local state.
+  const mayHaveUnsavedWork = useCallback(() => touched.current || used.current, []);
+
   return {
     frameRef,
     displayed,
@@ -567,6 +570,7 @@ export function useCanvasHost({
     loadUpdate: () => setDisplayed({ ...canvas, colorScheme, theme }),
     escaped: escapedFrame === frameKey,
     handleLoad,
+    mayHaveUnsavedWork,
     // An answer waiting or sending belongs to the version shown, so the version stays until it resolves.
     locked: !!staged || busy,
     /** The user chose another page, as with Load update, so it replaces this one at once. */

@@ -44,6 +44,7 @@ export function SizedInlineCanvasFrame({
   onRestart,
   onResume,
   suspendDisabled,
+  mayHaveUnsavedWork,
 }: {
   heightKey: string;
   doc?: string;
@@ -58,6 +59,7 @@ export function SizedInlineCanvasFrame({
   onRestart?: () => void;
   onResume?: () => void;
   suspendDisabled?: boolean;
+  mayHaveUnsavedWork?: () => boolean;
 }) {
   const { t } = useTranslation();
   const [pageZoom] = useSetting(settingsAtom, 'pageZoom');
@@ -142,7 +144,12 @@ export function SizedInlineCanvasFrame({
     }
     if (suspended || stopped || !ready || reported === undefined) return undefined;
     const suspend = () => {
-      if (frame.current === document.activeElement || document.fullscreenElement) return;
+      if (
+        frame.current === document.activeElement ||
+        document.fullscreenElement ||
+        mayHaveUnsavedWork?.()
+      )
+        return;
       setSuspended(true);
     };
     suspend();
@@ -153,7 +160,17 @@ export function SizedInlineCanvasFrame({
       document.removeEventListener('focusin', suspend);
       document.removeEventListener('fullscreenchange', suspend);
     };
-  }, [frame, offscreen, onResume, ready, reported, stopped, suspendDisabled, suspended]);
+  }, [
+    frame,
+    mayHaveUnsavedWork,
+    offscreen,
+    onResume,
+    ready,
+    reported,
+    stopped,
+    suspendDisabled,
+    suspended,
+  ]);
   useLayoutEffect(() => {
     const element = box.current;
     if (!preview || stopped || !element) return undefined;

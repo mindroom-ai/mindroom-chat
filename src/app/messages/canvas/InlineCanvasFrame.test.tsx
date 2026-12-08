@@ -840,7 +840,7 @@ describe('InlineCanvasFrame as a host', () => {
     expect(pageSource()).toContain('{\\"step\\":3}');
   });
 
-  it('suspends only a sized, unlocked, unfocused frame and resumes from current saved state', async () => {
+  it('suspends a sized, untouched frame and resumes from current saved state', () => {
     const io = observeVisibility();
     render();
     const first = frame();
@@ -853,20 +853,8 @@ describe('InlineCanvasFrame as a host', () => {
     expect(frame()).toBe(first);
     io.show(true);
     post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
-    act(() => first.focus());
-    expect(document.activeElement).toBe(first);
+    save('{"step":3}', false);
     io.show(false);
-    expect(frame()).toBe(first);
-    io.show(true);
-    container.tabIndex = -1;
-    act(() => container.focus());
-    expect(document.activeElement).toBe(container);
-    post(submit(true));
-    await later(CANVAS_SEND_ARM_DELAY_MS);
-    io.show(false);
-    expect(frame()).toBe(first);
-    save('{"step":3}', true);
-    act(() => discardButton()!.click());
     expect(frame()).toBeNull();
     expect(box.style.height).toBe('500px');
     io.show(true);
@@ -875,6 +863,42 @@ describe('InlineCanvasFrame as a host', () => {
     expect(box.style.height).toBe('500px');
     expect(pageSource()).toContain('{\\"step\\":3}');
   });
+
+  it('keeps a sized frame mounted past the observer margin while an answer is staged', () => {
+    const io = observeVisibility();
+    render();
+    const first = frame();
+    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+    post(submit(true));
+    expect(sendButton()).not.toBeNull();
+    io.show(false);
+    expect(frame()).toBe(first);
+  });
+
+  it.each([false, true])(
+    'keeps unsent canvas work after blur (already offscreen: %s)',
+    (offscreenBeforeBlur) => {
+      const io = observeVisibility();
+      render();
+      const first = frame();
+      post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+      act(() => {
+        first.focus();
+        // Entering the frame blurs the host window in a browser.
+        window.dispatchEvent(new Event('blur'));
+        first.contentDocument!.body.dataset.localStep = '3';
+      });
+      expect(document.activeElement).toBe(first);
+      if (offscreenBeforeBlur) io.show(false);
+      container.tabIndex = -1;
+      act(() => container.focus());
+      expect(document.activeElement).toBe(container);
+      if (!offscreenBeforeBlur) io.show(false);
+      expect(sendButton()).toBeNull();
+      expect(frame()).toBe(first);
+      expect(frame().contentDocument!.body.dataset.localStep).toBe('3');
+    }
+  );
 
   it('keeps the escape budget across suspension', () => {
     const io = observeVisibility();

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { startMockMatrixServer, type MatrixEventJson } from '../helpers/mockMatrixServer';
 
 const ROOM = '!calibration:localhost';
@@ -142,6 +142,30 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
   return events;
 };
 
+const openThread = async (page: Page, baseUrl: string) => {
+  const setup = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
+  await page.addLocatorHandler(setup, () => setup.getByRole('button', { name: 'Not now' }).click());
+  await page.addLocatorHandler(page.locator('[data-tour-offer-action="dismiss"]'), (l) => l.click());
+  const sid = `${baseUrl}|${USER}`;
+  const session = {
+    sessionId: sid,
+    baseUrl,
+    userId: USER,
+    deviceId: 'E2EDEVICE',
+    accessToken: 'fake-token',
+    lastUsedAt: Date.now(),
+  };
+  await page.addInitScript(
+    (j: string) => localStorage.setItem('mindroom_multi_account_store', j),
+    JSON.stringify({ version: 1, activeSessionId: sid, sessions: [session] })
+  );
+
+  await page.goto(`/home/${encodeURIComponent(ROOM)}?threadId=${encodeURIComponent(ROOT)}`);
+  await expect(page.getByText('Wave 10 verified: Service X ok.').first()).toBeVisible({
+    timeout: 30_000,
+  });
+};
+
 test('phone thread renders rich rows in chronological flow and compensates only visible drift @webkit', async ({
   page,
 }) => {
@@ -155,31 +179,7 @@ test('phone thread renders rich rows in chronological flow and compensates only 
   });
 
   try {
-    const setup = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
-    await page.addLocatorHandler(setup, () =>
-      setup.getByRole('button', { name: 'Not now' }).click()
-    );
-    await page.addLocatorHandler(page.locator('[data-tour-offer-action="dismiss"]'), (l) =>
-      l.click()
-    );
-    const sid = `${mock.baseUrl}|${USER}`;
-    const session = {
-      sessionId: sid,
-      baseUrl: mock.baseUrl,
-      userId: USER,
-      deviceId: 'E2EDEVICE',
-      accessToken: 'fake-token',
-      lastUsedAt: Date.now(),
-    };
-    await page.addInitScript(
-      (j: string) => localStorage.setItem('mindroom_multi_account_store', j),
-      JSON.stringify({ version: 1, activeSessionId: sid, sessions: [session] })
-    );
-
-    await page.goto(`/home/${encodeURIComponent(ROOM)}?threadId=${encodeURIComponent(ROOT)}`);
-    await expect(page.getByText('Wave 10 verified: Service X ok.').first()).toBeVisible({
-      timeout: 30_000,
-    });
+    await openThread(page, mock.baseUrl);
     const rows = page.locator('[data-thread-count]');
     await expect(rows.locator('[data-flow-row]').last()).toBeInViewport();
     const geometry = await rows.evaluate((inner, richIds) => {
@@ -231,3 +231,45 @@ test('phone thread renders rich rows in chronological flow and compensates only 
     await mock.close();
   }
 });
+
+for (const { key, beforeIndex } of [
+  { key: 'Tab', beforeIndex: 1 },
+  { key: 'Shift+Tab', beforeIndex: 3 },
+]) {
+  test(`${key} lets the browser reveal a focused row while following latest`, async ({ page }) => {
+    const mock = await startMockMatrixServer(buildCalibrationEvents(), {
+      roomId: ROOM,
+      roomName: 'Calibration Room',
+      userId: USER,
+      otherUserId: AGENT,
+    });
+    try {
+      await openThread(page, mock.baseUrl);
+      const rows = page.locator('[data-thread-count]');
+      await expect(rows.locator('[data-flow-row]').last()).toBeInViewport();
+      // Positive tab order isolates one keyboard move from outside the pane into an older row.
+      await rows.locator('[data-flow-row="$cal_prose"]').evaluate((row, index) => {
+        const older = document.createElement('button');
+        older.textContent = 'Older row focus target';
+        older.tabIndex = 2;
+        row.append(older);
+        const before = document.createElement('button');
+        before.tabIndex = index;
+        before.style.position = 'fixed';
+        document.body.append(before);
+        before.focus();
+      }, beforeIndex);
+      const older = rows.getByRole('button', { name: 'Older row focus target' });
+      await expect(older).not.toBeInViewport();
+      await page.keyboard.press(key);
+      await expect(older).toBeFocused();
+      // Check after the scroll owner has had a frame to reconcile the native scroll.
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      );
+      await expect(older).toBeInViewport();
+    } finally {
+      await mock.close();
+    }
+  });
+}

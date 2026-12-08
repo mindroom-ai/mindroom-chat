@@ -17,10 +17,8 @@ import {
 import { sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
-// While a ResizeObserver row-report commit holds virtualInnerRef's height to avoid ResizeObserver
-// loop errors on contentRef's observers, exposing net growth outside contentRef keeps scrollHeight
-// accurate before paint on Path A (overscan row grows) and Path B (in-view row grows under the
-// opening pin), while leaving post-gesture expansion unfolding in place.
+// Growth above and inside the viewport must not displace the newest message while following.
+// After a reader gesture, in-view growth should unfold in place instead.
 const PASSWORD = 'thread-held-growth-flicker-password';
 const RUN = Date.now().toString(36);
 const REPLY_COUNT = 24;
@@ -35,7 +33,6 @@ test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
 type World = { reader: DisposableUser; roomId: string; rootId: string };
 type Sample = {
-  postCommit: boolean;
   newestBottom: number;
   scrollTop: number;
   gapAfterTarget: number | null;
@@ -50,7 +47,6 @@ type GrowthResult = {
   finalBottomGap: number;
   finalNewestBottom: number;
   finalGapAfterTarget: number | null;
-  sawCommit: boolean;
   samples: Sample[];
 };
 
@@ -120,12 +116,10 @@ const mutateAndSampleGrowth = (
       const index = Number(tile.dataset.index);
       if (index >= newestIndex || tile.querySelector('[data-e2e-growth]')) return false;
       const rect = tile.getBoundingClientRect();
-      const start = Number.parseFloat(tile.style.top);
       return kind === 'above-viewport'
-        ? rect.bottom < scrollerRect.top - 20 && start + tile.offsetHeight <= scroller.scrollTop
-        : start > scroller.scrollTop &&
-            rect.top >= scrollerRect.top + 80 &&
-            rect.bottom <= newestTop + 1;
+        ? rect.bottom < scrollerRect.top - 20
+        : rect.top >= scrollerRect.top + 80 &&
+            rect.bottom <= Math.min(scrollerRect.bottom, newestTop + 1);
     });
     const target =
       kind === 'above-viewport'
@@ -141,11 +135,8 @@ const mutateAndSampleGrowth = (
     const baselineScrollHeight = scroller.scrollHeight;
     const baselineTargetHeight = target.getBoundingClientRect().height;
     const samples: Sample[] = [];
-    let sawCommit = false;
-
     const record = () => {
       samples.push({
-        postCommit: sawCommit,
         newestBottom: newestTile.getBoundingClientRect().bottom,
         scrollTop: scroller.scrollTop,
         gapAfterTarget: nextTile
@@ -153,12 +144,6 @@ const mutateAndSampleGrowth = (
           : null,
       });
     };
-    const observer = new MutationObserver(() => {
-      sawCommit = true;
-      record();
-    });
-    observer.observe(rows, { attributes: true, attributeFilter: ['style'], subtree: true });
-
     return new Promise<GrowthResult>((resolve) => {
       requestAnimationFrame(() => {
         const growth = document.createElement('div');
@@ -175,7 +160,6 @@ const mutateAndSampleGrowth = (
             requestAnimationFrame(step);
             return;
           }
-          observer.disconnect();
           resolve({
             baselineNewestBottom,
             baselineScrollTop,
@@ -188,7 +172,6 @@ const mutateAndSampleGrowth = (
             finalGapAfterTarget: nextTile
               ? nextTile.getBoundingClientRect().top - target.getBoundingClientRect().bottom
               : null,
-            sawCommit,
             samples,
           });
         };
@@ -260,13 +243,12 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
 
     const loopsBeforeGrowth = (await readLoopErrors(page, pageErrors)).length;
 
-    // Case 1 (Path A): above-viewport overscan row grows while at bottom.
+    // Case 1 (Path A): above-viewport row grows while at bottom.
     const pathA = await mutateAndSampleGrowth(page, {
       kind: 'above-viewport',
       deltaPx: 80,
       frames: 8,
     });
-    expect(pathA.sawCommit).toBe(true);
     expect(pathA.targetGrowthPx).toBeGreaterThanOrEqual(75);
     expect(pathA.finalScrollHeight - pathA.baselineScrollHeight).toBeGreaterThanOrEqual(75);
     expect(
@@ -276,9 +258,8 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
     expect(pathA.finalScrollTop - pathA.baselineScrollTop).toBeGreaterThanOrEqual(75);
     expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
 
-    // Case 2 (Path B): in-view non-last row grows while opening pin still holds.
+    // Case 2 (Path B): in-view non-last row grows while following latest.
     const pathB = await mutateAndSampleGrowth(page, { kind: 'in-view', deltaPx: 60, frames: 8 });
-    expect(pathB.sawCommit).toBe(true);
     expect(pathB.targetGrowthPx).toBeGreaterThanOrEqual(55);
     expect(pathB.finalScrollHeight - pathB.baselineScrollHeight).toBeGreaterThanOrEqual(55);
     expect(
@@ -286,11 +267,11 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
       'Path B newest reply downward jump (px)'
     ).toBeLessThanOrEqual(2);
     expect(Math.abs(pathB.finalNewestBottom - pathB.baselineNewestBottom)).toBeLessThanOrEqual(2);
-    const postCommitGaps = pathB.samples.flatMap((s) =>
-      s.postCommit && s.gapAfterTarget !== null ? [s.gapAfterTarget] : []
+    const gaps = pathB.samples.flatMap((s) =>
+      s.gapAfterTarget !== null ? [s.gapAfterTarget] : []
     );
-    expect(postCommitGaps.length).toBeGreaterThan(0);
-    expect(Math.min(...postCommitGaps), 'gap after grown row (px)').toBeGreaterThanOrEqual(-1);
+    expect(gaps.length).toBeGreaterThan(0);
+    expect(Math.min(...gaps), 'gap after grown row (px)').toBeGreaterThanOrEqual(-1);
     expect(pathB.finalBottomGap).toBeLessThanOrEqual(2);
     expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
 
@@ -308,7 +289,6 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
       deltaPx: 60,
       frames: 8,
     });
-    expect(postGesture.sawCommit).toBe(true);
     expect(postGesture.targetGrowthPx).toBeGreaterThanOrEqual(55);
     expect(postGesture.finalScrollHeight - postGesture.baselineScrollHeight).toBeGreaterThanOrEqual(
       55
