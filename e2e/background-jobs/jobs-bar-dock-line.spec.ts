@@ -137,10 +137,9 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     requester_id: viewer.user_id,
     started_at: new Date(Date.now() - 30_000).toISOString(),
   });
-  const jobs = [
-    job('job_1', 'placeholder_task_alpha'),
-    { ...job('job_2', 'placeholder_task_beta'), status: 'awaiting_approval' },
-  ];
+  const workJob = job('job_1', 'placeholder_task_alpha');
+  const approvalJob = { ...job('job_2', 'placeholder_task_beta'), status: 'awaiting_approval' };
+  const jobs = [workJob, approvalJob];
   const publishJobs = (entries: Record<string, unknown>[]) =>
     sendStateEvent(
       HOMESERVER,
@@ -297,7 +296,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     expect(await stopAllRightGap()).toBeCloseTo(untypedStopAllGap, 0);
 
     // With no typing, a long Following label still leaves room for both inventory counts.
-    await publishJobs([jobs[0], { ...jobs[1], status: 'running', service: true }]);
+    await publishJobs([workJob, { ...approvalJob, status: 'running', service: true }]);
     const mixed = page.getByRole('region', { name: '1 background job and 1 service', exact: true });
     const mixedTitle = mixed.getByRole('button', { name: '1 job and 1 service', exact: true });
     const mixedStop = mixed.getByRole('button', {
@@ -321,7 +320,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
 
     // One waiting workflow shows Open, Thread and Stop with typing and Following on the same line.
     await publishJobs([
-      { ...jobs[1], kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
+      { ...approvalJob, kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
     ]);
     // Leave the latest message unread so Following cannot resize the bar during the Stop check.
     const workflowBody = 'Latest message after the workflow update';
