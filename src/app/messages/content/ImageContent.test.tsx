@@ -145,10 +145,14 @@ describe('ImageContent', () => {
     mimeType,
     info = { w: 4, h: 3 },
     onFallbackToFile,
+    autoPlay,
+    box,
   }: {
     mimeType?: string;
     info?: IImageInfo;
     onFallbackToFile?: () => void;
+    autoPlay?: boolean;
+    box?: { parentElement: null };
   }) => {
     act(() => {
       renderer = create(
@@ -159,10 +163,12 @@ describe('ImageContent', () => {
           info,
           encInfo: FILE,
           owner: OWNER,
+          autoPlay,
           onFallbackToFile,
           renderImage: ({ onClick, ...props }) =>
             React.createElement('button', { ...props, 'data-role': 'image', onClick }),
-        })
+        }),
+        { createNodeMock: () => box ?? null }
       );
     });
     return renderer!;
@@ -184,7 +190,51 @@ describe('ImageContent', () => {
       });
     renderer = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
+
+  it.each([true, false])(
+    'loads the encrypted original only when allowed (autoPlay: %s)',
+    async (autoPlay) => {
+      mocks.srcState = { status: AsyncStatus.Idle, data: '' };
+      mocks.loadSrc.mockImplementation(() => mocks.loadSrcCallback?.());
+      mocks.downloadCachedAttachment.mockResolvedValue(new Blob(['image']));
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image');
+      const box = { parentElement: null };
+      const observe = vi.fn();
+      const disconnect = vi.fn();
+      let notify!: IntersectionObserverCallback;
+      vi.stubGlobal(
+        'IntersectionObserver',
+        function Observer(callback: IntersectionObserverCallback) {
+          notify = callback;
+          return { observe, disconnect };
+        }
+      );
+      const intersect = (isIntersecting: boolean) =>
+        notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+      const tree = renderImageContent({ mimeType: 'image/png', autoPlay, box });
+      expect(mocks.downloadCachedAttachment).not.toHaveBeenCalled();
+
+      if (autoPlay) {
+        expect(observe).toHaveBeenCalledExactlyOnceWith(box);
+        act(() => intersect(false));
+        expect(mocks.downloadCachedAttachment).not.toHaveBeenCalled();
+        await act(async () => intersect(true));
+        expect(disconnect).toHaveBeenCalled();
+      } else {
+        expect(observe).not.toHaveBeenCalled();
+        await act(async () => {
+          tree.root.findByType('button').props.onClick();
+        });
+      }
+      expect(mocks.downloadCachedAttachment).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        { owner: OWNER, mxcUri: FILE.url, encryptedFile: FILE, mimeType: 'image/png' },
+        { signal: expect.any(AbortSignal) }
+      );
+    }
+  );
 
   it.each([
     ['image/svg+xml', 'application/octet-stream'],

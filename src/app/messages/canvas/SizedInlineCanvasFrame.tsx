@@ -113,8 +113,10 @@ export function SizedInlineCanvasFrame({
   // window as the page fills and the rest scrolls inside it. A themed page's frame fits its content.
   const preview = raw || width !== undefined;
   const stopped = reloads > MAX_ESCAPE_RELOADS;
-  const [offscreen, setOffscreen] = useState(false);
-  const [suspended, setSuspended] = useState(false);
+  const [offscreen, setOffscreen] = useState(
+    () => suspendOffscreen && typeof IntersectionObserver !== 'undefined'
+  );
+  const [suspended, setSuspended] = useState(offscreen);
   useEffect(() => {
     const element = box.current;
     if (!suspendOffscreen || stopped || !element || typeof IntersectionObserver === 'undefined')

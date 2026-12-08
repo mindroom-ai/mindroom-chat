@@ -8,6 +8,7 @@ import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachment
 import { getBlobSafeMimeType } from '../../lib/mimeTypes';
 import { useAttachmentObjectUrl } from './attachmentDownload';
 import { BlurHash, getInfoBlurHash } from '../../ui/media/BlurHash';
+import { useNearViewport } from './useNearViewport';
 
 type RenderVideoProps = {
   src: string;
@@ -61,9 +62,6 @@ export function VideoContent({
   const [playRequested, setPlayRequested] = useState(false);
   const [revealed, setRevealed] = useState(!markedAsSpoiler);
   const preview = useRef<HTMLDivElement>(null);
-  const [nearViewport, setNearViewport] = useState(
-    () => typeof IntersectionObserver === 'undefined'
-  );
   const toUrl = useCallback(
     async (blob: Blob) =>
       URL.createObjectURL(new Blob([blob], { type: getBlobSafeMimeType(mimeType) })),
@@ -75,24 +73,7 @@ export function VideoContent({
     load: start,
   } = useAttachmentObjectUrl({ owner, url, mimeType, encInfo }, toUrl);
 
-  useEffect(() => {
-    const element = preview.current;
-    if (!autoPlay || !revealed || nearViewport || src || !element) return undefined;
-    let root = element.parentElement;
-    while (root && !/^(auto|scroll|overlay)$/.test(getComputedStyle(root).overflowY)) {
-      root = root.parentElement;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        observer.disconnect();
-        setNearViewport(true);
-      },
-      { root, rootMargin: '1200px 0px' }
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [autoPlay, nearViewport, revealed, src]);
+  const nearViewport = useNearViewport(preview, autoPlay && revealed && !src);
   useEffect(() => {
     if (autoPlay && revealed && nearViewport) start();
   }, [autoPlay, nearViewport, revealed, start]);

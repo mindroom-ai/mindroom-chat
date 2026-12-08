@@ -44,6 +44,7 @@ export function useTimelineFlowScroll(options: {
   scrollElement: HTMLElement | null;
   contentRef: RefObject<HTMLElement | null>;
   rowsRef: RefObject<HTMLElement | null>;
+  anchorSkipLeading?: number;
   opensAtLatest: boolean;
   onReader: () => void;
   onAtLatest: (latest: boolean) => void;
@@ -114,11 +115,15 @@ export function useTimelineFlowScroll(options: {
       intent = latest.current.opensAtLatest ? { kind: 'follow' } : { kind: 'anchor' };
       return pane;
     };
-    const snapshot = (element?: Element, explicit = !!element) => {
+    const snapshot = (element?: Element, explicit = !!element, skipLeading = 0) => {
       const active = current();
       if (!active) return;
       const { el, inner } = active;
-      intent = { kind: 'anchor', anchor: captureFlowAnchor(el, inner, element), explicit };
+      intent = {
+        kind: 'anchor',
+        anchor: captureFlowAnchor(el, inner, element, skipLeading),
+        explicit,
+      };
       noteGeometry(el);
     };
     const publish = (el: HTMLElement, inset?: number) => {
@@ -265,7 +270,13 @@ export function useTimelineFlowScroll(options: {
       restore,
       // Capture the reader's position at rest before prepending older rows.
       beforeLayout: () => {
-        if (current() && intent.kind === 'anchor' && !intent.explicit) snapshot();
+        const active = current();
+        if (!active || intent.kind !== 'anchor') return;
+        const skipLeading = latest.current.anchorSkipLeading ?? 0;
+        const { anchor, explicit } = intent;
+        const row = explicit && anchor && skipLeading > 0 && findFlowRow(active.inner, anchor.key);
+        if (!explicit || (row && Array.from(active.inner.children).indexOf(row) < skipLeading))
+          snapshot(undefined, false, skipLeading);
       },
       beforeHeaderResize: () => {
         const active = current();

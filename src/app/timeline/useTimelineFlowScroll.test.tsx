@@ -2,16 +2,17 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
+import { THREAD_LOAD_OLDER_KEY } from './roomTimelineRows';
 import { useTimelineFlowScroll } from './useTimelineFlowScroll';
 
-const fixture = (opensAtLatest = false) => {
+const fixture = (opensAtLatest = false, prepend?: { rootHeight: number; scrollTop: number }) => {
   const pane = document.body.appendChild(document.createElement('div'));
   const content = pane.appendChild(document.createElement('div'));
   const rows = content.appendChild(document.createElement('div'));
   const heights = new Map<Element, number>();
-  let top = 300;
+  let top = prepend?.scrollTop ?? 300;
   let width = 390;
-  let height = 180;
+  let height = prepend ? 600 : 180;
   let header = 0;
   let resize!: () => void;
   const onReader = vi.fn();
@@ -72,15 +73,17 @@ const fixture = (opensAtLatest = false) => {
     };
     return row;
   };
-  const above = add('$above', 300);
-  const reading = add('$reading', 150);
-  const tail = add('$tail', 400);
+  const above = prepend ? add(THREAD_LOAD_OLDER_KEY, 40) : add('$above', 300);
+  const reading = prepend ? add('$thread-root', prepend.rootHeight) : add('$reading', 150);
+  const tail = prepend ? add('$reply-0', 100) : add('$tail', 400);
+  if (prepend) add('$later-replies', 1000);
   const opts = {
     viewKey: '$thread',
     scrollRef: { current: pane },
     scrollElement: pane,
     contentRef: { current: content },
     rowsRef: { current: rows },
+    anchorSkipLeading: prepend ? 2 : 0,
     opensAtLatest,
     onReader,
     onAtLatest: vi.fn(),
@@ -131,6 +134,49 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
+
+const prependOlderReplies = (f: ReturnType<typeof fixture>) => {
+  f.result.current.beforeLayout();
+  for (let i = 0; i < 8; i += 1) f.tail.before(f.add(`$older-reply-${i}`, 100));
+  f.rerender();
+};
+
+it.each([
+  { scrollTop: 0, clicked: false },
+  { scrollTop: 20, clicked: false },
+  { scrollTop: 60, clicked: false },
+  { scrollTop: 0, clicked: true },
+])(
+  'holds the first reply below a short root on prepend at $scrollTop (clicked: $clicked)',
+  ({ scrollTop, clicked }) => {
+    const f = fixture(false, { rootHeight: 100, scrollTop });
+    if (clicked) {
+      const button = f.above.appendChild(document.createElement('button'));
+      button.getBoundingClientRect = () => f.above.getBoundingClientRect();
+      act(() => button.click());
+    }
+    expect(f.tail.getBoundingClientRect().top).toBe(140 - scrollTop);
+    prependOlderReplies(f);
+    expect(f.pane.scrollTop).toBe(scrollTop + 800);
+    expect(f.tail.getBoundingClientRect().top).toBe(140 - scrollTop);
+  }
+);
+
+it.each([200, 300])(
+  'holds the reading block inside a tall thread root on prepend at %i',
+  (scrollTop) => {
+    const f = fixture(false, { rootHeight: 1200, scrollTop });
+    const paragraph = f.reading.appendChild(document.createElement('p'));
+    paragraph.getBoundingClientRect = () =>
+      new DOMRect(0, f.reading.getBoundingClientRect().top + 360, 390, 80);
+    const before = 400 - scrollTop;
+    expect(paragraph.getBoundingClientRect().top).toBe(before);
+    expect(f.tail.getBoundingClientRect().top).toBeGreaterThan(f.pane.clientHeight);
+    prependOlderReplies(f);
+    expect(f.pane.scrollTop).toBe(scrollTop);
+    expect(paragraph.getBoundingClientRect().top).toBe(before);
+  }
+);
 
 it.each([false, true])(
   'holds the keyed row through prepend and resize (native anchoring: %s)',

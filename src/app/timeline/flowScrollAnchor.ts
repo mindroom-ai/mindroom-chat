@@ -66,21 +66,29 @@ export function firstFlowRowPast(rows: HTMLElement, line: number): number {
 export function captureFlowAnchor(
   scroller: HTMLElement,
   rows: HTMLElement,
-  clicked?: Element | null
+  clicked?: Element | null,
+  skipLeading = 0
 ): FlowAnchor | undefined {
   const view = scroller.getBoundingClientRect();
   const padding = readScrollPadding(scroller);
   const line = view.top + padding.top;
+  const midpoint = (line + view.bottom - padding.bottom) / 2;
   let row = clicked?.closest(`[${FLOW_ROW_ATTRIBUTE}]`);
   let block = row?.parentElement === rows ? clicked : undefined;
   if (!block) {
-    const index = firstFlowRowPast(rows, line);
+    let index = firstFlowRowPast(rows, line);
+    while (
+      index < skipLeading &&
+      index + 1 < rows.children.length &&
+      rows.children[index + 1]!.getBoundingClientRect().top < midpoint
+    )
+      index += 1;
     row = rows.children[index] ?? rows.lastElementChild;
     if (!row) return undefined;
     const box = row.getBoundingClientRect();
     if (box.top < line - 1) {
       const next = rows.children[index + 1];
-      if (next && next.getBoundingClientRect().top < (line + view.bottom - padding.bottom) / 2) {
+      if (next && next.getBoundingClientRect().top < midpoint) {
         row = next;
       } else {
         block = findVisibleBlockInRow(row, scroller, padding.top)?.element;

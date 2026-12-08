@@ -15,6 +15,7 @@ import { revealDirectionControls } from '../../ui/directional';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
 import { ImageGallery } from './ImageGallery';
+import { useNearViewport } from './useNearViewport';
 import * as css from './style.css';
 
 type RenderImageContentProps = {
@@ -36,7 +37,7 @@ type ImageContentProps = {
   info?: IImageInfo;
   encInfo?: EncryptedAttachmentInfo;
   owner?: EventAttachmentOwner;
-  /** Load the image right away instead of on a click. */
+  /** Load the image as it approaches the viewport instead of waiting for a click. */
   autoPlay?: boolean;
   markedAsSpoiler?: boolean;
   onFallbackToFile?: () => void;
@@ -73,7 +74,7 @@ function CenteredLayer({ children }: { children: ReactNode }) {
 }
 
 /**
- * An `m.image` attachment: loads the image (right away, or on "View" without `autoPlay`), keeps
+ * An `m.image` attachment: loads near the viewport, or on "View" without `autoPlay`, keeps
  * a spoiler blurred until it is revealed, and opens the full viewer on click or Enter, which
  * pages on through the conversation's other pictures (ImageGallery.tsx).
  */
@@ -101,6 +102,16 @@ export const ImageContent = as<'div', ImageContentProps>(
     const [loaded, setLoaded] = useState(false);
     const [failed, setFailed] = useState(false);
     const [spoilerRevealed, setSpoilerRevealed] = useState(!markedAsSpoiler);
+    const boxRef = useRef<HTMLDivElement>(null);
+    const attachBox = useCallback(
+      (node: HTMLDivElement | null) => {
+        boxRef.current = node;
+        if (typeof ref === 'function') return ref(node);
+        if (ref) ref.current = node;
+        return undefined;
+      },
+      [ref]
+    );
 
     // Callers rebuild the owner and file objects on each render; the load follows what they
     // identify (the event revision and the file), not their identity.
@@ -170,9 +181,10 @@ export const ImageContent = as<'div', ImageContentProps>(
       Promise.resolve(loadSrc()).catch(() => undefined);
     }, [loadSrc]);
 
+    const nearViewport = useNearViewport(boxRef, autoPlay && srcState.status === AsyncStatus.Idle);
     useEffect(() => {
-      if (autoPlay) load();
-    }, [autoPlay, load]);
+      if (autoPlay && nearViewport) load();
+    }, [autoPlay, load, nearViewport]);
 
     const closeViewer = useCallback(() => setViewerOpen(false), []);
 
@@ -195,7 +207,7 @@ export const ImageContent = as<'div', ImageContentProps>(
         className={classNames(css.RelativeBase, className)}
         style={{ aspectRatio }}
         {...props}
-        ref={ref}
+        ref={attachBox}
       >
         {blurHash && !loaded && <BlurHash hash={blurHash} />}
         {viewerOpen && (

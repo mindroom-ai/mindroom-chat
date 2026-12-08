@@ -661,6 +661,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollElement,
     contentRef: scroll.contentRef,
     rowsRef: flowRowsRef,
+    anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     opensAtLatest,
     onReader,
     onAtLatest: (latest) => {

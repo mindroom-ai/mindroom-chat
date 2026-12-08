@@ -144,6 +144,7 @@ const observeVisibility = () => {
   container.style.overflowY = 'auto';
   return {
     observer,
+    observe,
     show: (isIntersecting: boolean) =>
       act(() =>
         notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
@@ -247,18 +248,22 @@ describe('InlineCanvasFrame', () => {
     expect(shares.enabled).toEqual([]);
     expect(frame().style.height).toBe('160px');
   });
-  it('suspends a sized read-only frame without changing the row height', () => {
+  it('defers a cold read-only frame, then suspends it without changing the measured height', () => {
     const io = observeVisibility();
     render(event(), true, false, { readOnly: true });
-    const first = frame();
-    const box = first.parentElement!;
+    expect(frame()).toBeNull();
+    const box = io.observe.mock.calls[0]![0] as HTMLDivElement;
+    expect(box.style.height).toBe('160px');
     expect(io.observer).toHaveBeenCalledWith(expect.any(Function), {
       root: container,
       rootMargin: '1200px 0px',
     });
     io.show(false);
-    expect(frame()).toBe(first);
+    expect(frame()).toBeNull();
+    expect(box.style.height).toBe('160px');
     io.show(true);
+    const first = frame();
+    expect(first.parentElement).toBe(box);
     post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
     io.show(false);
     expect(frame()).toBeNull();
@@ -272,6 +277,7 @@ describe('InlineCanvasFrame', () => {
   it('keeps the escape budget across suspension', () => {
     const io = observeVisibility();
     render(event(), true, false, { readOnly: true });
+    io.show(true);
     const escape = () => post({ type: 'mindroom.canvas.escaped' }, frame().contentWindow!);
     post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
     escape();
