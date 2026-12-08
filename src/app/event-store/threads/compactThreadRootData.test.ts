@@ -1070,7 +1070,7 @@ describe('buildCompactThreadRootData', () => {
         getCompactCachedThreadActivityTs({
           threadId: '$root',
           cachedPage: { events: [reply, rawEdit] },
-          mapper: (raw) => (raw === rawEdit ? edit : new MatrixEvent(raw)),
+          mapper: (raw) => (raw.event_id === rawEdit.event_id ? edit : new MatrixEvent(raw)),
         })
       ).toBe(ts);
     }
