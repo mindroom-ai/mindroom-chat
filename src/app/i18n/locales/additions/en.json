@@ -1611,6 +1611,7 @@
         "someSpendUnknown": "{{replies}} · some spend unknown",
         "retryHistory": "Retry",
         "subagents": "Sub-agents",
+        "workflows": "Workflows",
         "writtenToCache": "Written to cache",
         "notCached": "Not cached",
         "conversation": "Conversation"

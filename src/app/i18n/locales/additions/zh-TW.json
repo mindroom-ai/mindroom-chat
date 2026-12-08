@@ -1568,6 +1568,7 @@
         "someSpendUnknown": "{{replies}} · 部分費用未知",
         "retryHistory": "重試",
         "subagents": "子代理",
+        "workflows": "工作流程",
         "writtenToCache": "寫入快取",
         "notCached": "未快取",
         "conversation": "對話"

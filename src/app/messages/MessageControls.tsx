@@ -41,8 +41,16 @@ export const useMessageControls = (
   const aiRunInfo = useMemo(() => {
     const info = getAiRunInfo(content);
     // Anyone can write the run keys; a cost counts only from MindRoom's own accounts.
-    if (!info || (info.costUsd === undefined && info.subagentsCostUsd === undefined)) return info;
-    return isMindroomAgentUserIdForViewer(sender, viewerId) ? info : withoutAiRunCost(info);
+    if (
+      info &&
+      (info.costUsd !== undefined ||
+        info.subagentsCostUsd !== undefined ||
+        info.workflowsCostUsd !== undefined ||
+        info.costUnknown !== undefined) &&
+      !isMindroomAgentUserIdForViewer(sender, viewerId)
+    )
+      return withoutAiRunCost(info);
+    return info;
   }, [content, sender, viewerId]);
   const longTextSource = useMemo(() => getLongTextSource(content), [content]);
   const resolvedLongTextContent = useLongTextResolvedContent(longTextSource, menuOpen);

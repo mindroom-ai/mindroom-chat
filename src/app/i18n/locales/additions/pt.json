@@ -1654,6 +1654,7 @@
         "someSpendUnknown": "{{replies}} · parte do custo é desconhecida",
         "retryHistory": "Tentar novamente",
         "subagents": "Subagentes",
+        "workflows": "Fluxos de trabalho",
         "writtenToCache": "Gravados na cache",
         "notCached": "Fora da cache",
         "conversation": "Conversa"

@@ -128,7 +128,8 @@ describe('useMessageControls', () => {
     'io.mindroom.ai_run': {
       version: 1,
       status: 'completed',
-      cost: { usd: '0.0125', subagents_usd: '0.375' },
+      cost: { usd: '0.0125', subagents_usd: '0.375', workflows_usd: '0.01' },
+      cost_unknown: true,
     },
   };
   const infoFrom = (sender: string, runContent: Record<string, unknown> = content) => {
@@ -153,18 +154,35 @@ describe('useMessageControls', () => {
     const info = infoFrom('@mindroom_code:example.org');
     expect(info?.costUsd).toBe(0.0125);
     expect(info?.subagentsCostUsd).toBe(0.375);
+    expect(info?.workflowsCostUsd).toBe(0.01);
+    expect(info?.costUnknown).toBe(true);
   });
 
-  it('drops both costs from anyone else, a subagents cost alone included', () => {
+  it('drops all costs from anyone else, a subagents cost alone included', () => {
     const info = infoFrom('@someone:example.org');
     expect(info?.costUsd).toBeUndefined();
     expect(info?.subagentsCostUsd).toBeUndefined();
+    expect(info?.workflowsCostUsd).toBeUndefined();
+    expect(info?.costUnknown).toBeUndefined();
     const subagentsOnly = {
       ...content,
       'io.mindroom.ai_run': { version: 1, status: 'completed', cost: { subagents_usd: '0.375' } },
     };
     expect(infoFrom('@someone:example.org', subagentsOnly)?.subagentsCostUsd).toBeUndefined();
   });
+
+  it.each([{ cost: { workflows_usd: '0.01' } }, { cost_unknown: true }, { cost_unknown: false }])(
+    'strips standalone cost metadata %j from a remote agent',
+    (amounts) => {
+      const info = infoFrom('@mindroom_code:elsewhere.example.org', {
+        ...content,
+        'io.mindroom.ai_run': { version: 1, status: 'completed', ...amounts },
+      });
+      expect(info?.status).toBe('completed');
+      expect(info?.workflowsCostUsd).toBeUndefined();
+      expect(info?.costUnknown).toBeUndefined();
+    }
+  );
 });
 
 describe('AiRunMenuItem', () => {

@@ -1697,6 +1697,7 @@
         "someSpendUnknown": "{{replies}} · часть расходов неизвестна",
         "retryHistory": "Повторить",
         "subagents": "Субагенты",
+        "workflows": "Рабочие процессы",
         "writtenToCache": "Записано в кеш",
         "notCached": "Без кеша",
         "conversation": "Разговор"

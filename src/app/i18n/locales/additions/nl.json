@@ -1611,6 +1611,7 @@
         "someSpendUnknown": "{{replies}} · een deel van de kosten is onbekend",
         "retryHistory": "Opnieuw proberen",
         "subagents": "Subagenten",
+        "workflows": "Workflows",
         "writtenToCache": "Naar cache geschreven",
         "notCached": "Niet in cache",
         "conversation": "Gesprek"

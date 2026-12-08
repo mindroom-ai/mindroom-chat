@@ -1611,6 +1611,7 @@
         "someSpendUnknown": "{{replies}} · Kosten teilweise unbekannt",
         "retryHistory": "Erneut versuchen",
         "subagents": "Sub-Agenten",
+        "workflows": "Workflows",
         "writtenToCache": "In den Cache geschrieben",
         "notCached": "Nicht im Cache",
         "conversation": "Unterhaltung"

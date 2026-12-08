@@ -98,9 +98,14 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: false });
   });
 
-  it.each([true, false])(
-    'keeps explicit final spend and usage exact unless an unreadable edit is newer (%s)',
-    (newer) => {
+  it.each([
+    ['usd', true],
+    ['usd', false],
+    ['workflows_usd', true],
+    ['workflows_usd', false],
+  ] as const)(
+    'keeps final %s and usage exact unless an unreadable edit is newer (%s)',
+    (costKey, newer) => {
       const original = message('$r1', AGENT);
       const reply = new MatrixEvent({ ...original.event, type: 'm.room.encrypted', content: {} });
       reply['setClearData']({
@@ -114,7 +119,7 @@ describe('summarizeThreadConversationCost', () => {
           'm.new_content': message('$r1', AGENT, undefined, {
             'io.mindroom.ai_run': {
               version: 1,
-              cost: { usd: 2 },
+              cost: { [costKey]: 2 },
               usage: { input_tokens: 100, output_tokens: 50 },
             },
           }).getContent(),
@@ -375,6 +380,51 @@ describe('summarizeThreadConversationCost', () => {
     ]);
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.26, replyCount: 1, hasUnknownCost: false });
     expect(cost?.byEventId.get('$r2')).toEqual({ usd: 0.76, replyCount: 2, hasUnknownCost: false });
+  });
+
+  it('counts workflow spend only on the reply that consumed it and keeps its unknown flag', () => {
+    const reply = (id: string, cost: Record<string, string>, costUnknown?: boolean) =>
+      message(id, AGENT, undefined, {
+        'io.mindroom.ai_run': { version: 1, status: 'completed', cost, cost_unknown: costUnknown },
+      });
+    const card = message('$card', AGENT, undefined, {
+      msgtype: 'm.notice',
+      'io.mindroom.workflow_run': {
+        run: 'wf-0123456789abcdef0123456789abcdef',
+        status: 'completed',
+        attempt: 1,
+        counts: { completed: 1 },
+        usage: { input_tokens: 10, output_tokens: 5, tool_calls: 0, cost_usd: '0.027001' },
+      },
+    });
+    const cost = summarizeThreadConversationCost(
+      [
+        card,
+        reply('$workflow', { workflows_usd: '0.027001' }),
+        reply(
+          '$mixed',
+          { usd: '0.000002', subagents_usd: '0.003004', workflows_usd: '0.005006' },
+          true
+        ),
+      ],
+      { historyComplete: true, isTrustedSender }
+    );
+    expect(cost?.historyComplete).toBe(true);
+    expect(cost?.complete).toBe(false);
+    expect(cost?.replies).toEqual([
+      { eventId: '$workflow', usd: 0.027001 },
+      { eventId: '$mixed', usd: 0.008012 },
+    ]);
+    expect(cost?.byEventId.get('$workflow')).toEqual({
+      usd: 0.027001,
+      replyCount: 1,
+      hasUnknownCost: false,
+    });
+    expect(cost?.byEventId.get('$mixed')).toEqual({
+      usd: 0.035013,
+      replyCount: 2,
+      hasUnknownCost: true,
+    });
   });
 
   it.each(['cancelled', 'error', 'interrupted'])(

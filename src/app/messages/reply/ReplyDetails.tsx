@@ -7,7 +7,7 @@ import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import { IconTooltip } from '../../ui/IconTooltip';
 import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
 import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
-import type { AiRunInfo } from '../../matrix/protocol/aiRun';
+import { MICROS_PER_USD, type AiRunInfo } from '../../matrix/protocol/aiRun';
 import {
   formatAiRunCompactNumber,
   formatAiRunNumber,
@@ -217,7 +217,16 @@ function CostCard({
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const { costUsd, subagentsCostUsd } = info;
+  const { costUsd, subagentsCostUsd, workflowsCostUsd } = info;
+  const hasBothParts = subagentsCostUsd !== undefined && workflowsCostUsd !== undefined;
+  const showBreakdown = costUsd !== undefined || hasBothParts;
+  const replyCost =
+    costUsd ??
+    (hasBothParts
+      ? (Math.round(subagentsCostUsd * MICROS_PER_USD) +
+          Math.round(workflowsCostUsd * MICROS_PER_USD)) /
+        MICROS_PER_USD
+      : (subagentsCostUsd ?? workflowsCostUsd ?? 0));
   const throughReply = eventId ? threadCost?.byEventId.get(eventId) : undefined;
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
@@ -232,6 +241,7 @@ function CostCard({
     );
   const replyCount = throughReply && replyCountLabel(t, throughReply.replyCount, historyComplete);
   const subagentsLabel = t('mindroomUi.messages.mindroomReplyDetails.subagents');
+  const workflowsLabel = t('mindroomUi.messages.mindroomReplyDetails.workflows');
   return (
     <section
       className={css.CostCard}
@@ -240,17 +250,23 @@ function CostCard({
       <div className={throughReply || loading || retry ? css.CostFigures.two : css.CostFigures.one}>
         <div className={css.CostFigure}>
           <span className={css.CostLabel}>
-            {costUsd === undefined
-              ? subagentsLabel
-              : t('mindroomUi.messages.mindroomReplyDetails.thisReply')}
+            {showBreakdown
+              ? t('mindroomUi.messages.mindroomReplyDetails.thisReply')
+              : subagentsCostUsd !== undefined
+                ? subagentsLabel
+                : workflowsLabel}
           </span>
-          <span className={css.CostValue}>
-            {formatCostUsd(costUsd ?? subagentsCostUsd ?? 0, language)}
-          </span>
-          {costUsd !== undefined && subagentsCostUsd !== undefined && (
+          <span className={css.CostValue}>{formatCostUsd(replyCost, language)}</span>
+          {showBreakdown && subagentsCostUsd !== undefined && (
             <span className={css.CostPart}>
               <span>{subagentsLabel}</span>
               <span className={css.CostPartValue}>{formatCostUsd(subagentsCostUsd, language)}</span>
+            </span>
+          )}
+          {showBreakdown && workflowsCostUsd !== undefined && (
+            <span className={css.CostPart}>
+              <span>{workflowsLabel}</span>
+              <span className={css.CostPartValue}>{formatCostUsd(workflowsCostUsd, language)}</span>
             </span>
           )}
         </div>
@@ -428,7 +444,10 @@ const STATUS_LABEL_KEYS = {
  */
 export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: string }) {
   const { t } = useTranslation();
-  const showCost = info.costUsd !== undefined || info.subagentsCostUsd !== undefined;
+  const showCost =
+    info.costUsd !== undefined ||
+    info.subagentsCostUsd !== undefined ||
+    info.workflowsCostUsd !== undefined;
   const {
     cost: threadCost,
     status: historyStatus,

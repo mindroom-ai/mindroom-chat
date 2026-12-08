@@ -31,11 +31,11 @@ export type ThreadConversationCost = {
   complete: boolean;
   /** The conversation's cost through priced replies, or the prior floor at unreadable replies. */
   byEventId: ReadonlyMap<string, ConversationCostTotal>;
-  /** Each priced reply's cost, its subagents' included, in thread order. */
+  /** Each priced reply's cost, its subagents and workflows included, in thread order. */
   replies: readonly { eventId: string; usd: number }[];
   /**
    * The conversation's tokens by kind through replies that reported any, or the prior floor at
-   * unreadable replies. The metadata gives subagents' cost, not their tokens.
+   * unreadable replies. The metadata gives subagent and workflow costs, not their tokens.
    */
   tokensByEventId: ReadonlyMap<string, ConversationTokenTotal>;
 };
@@ -122,6 +122,7 @@ export const summarizeThreadConversationCost = (
       (olderUnreadable &&
         run?.costUsd === undefined &&
         run?.subagentsCostUsd === undefined &&
+        run?.workflowsCostUsd === undefined &&
         run?.costUnknown === undefined) ||
       unknown.cost;
     hasUnknownUsage ||= (olderUnreadable && !hasTokens) || unknown.usage;
@@ -139,8 +140,8 @@ export const summarizeThreadConversationCost = (
         hasUnknownUsage,
       });
     }
-    // A reply's spend is its own cost plus its subagents'; either alone prices it.
-    const costs = [run?.costUsd, run?.subagentsCostUsd].filter(
+    // A reply's spend is its own cost plus its subagents and workflows; any alone prices it.
+    const costs = [run?.costUsd, run?.subagentsCostUsd, run?.workflowsCostUsd].filter(
       (usd): usd is number => usd !== undefined
     );
     if (costs.length === 0) return;

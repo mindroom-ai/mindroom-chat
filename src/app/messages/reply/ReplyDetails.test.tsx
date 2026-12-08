@@ -17,6 +17,7 @@ import {
 } from '../../event-store/threads/threadConversationCost';
 import {
   AI_RUN_TOKEN_KINDS,
+  getAiRunInfo,
   type AiRunInfo,
   type AiRunTokenCounts,
 } from '../../matrix/protocol/aiRun';
@@ -153,6 +154,27 @@ describe('ReplyDetails', () => {
     expect(costCard()?.textContent).toContain('This reply$0.0051');
     expect(costCard()?.textContent).toContain('Conversation so far$0.0097');
     expect(costCard()?.textContent).toContain('3 replies');
+  });
+
+  it('includes workflow spend in the conversation figure and cost history', () => {
+    const sender = '@mindroom_agent:example.org';
+    const events = [{ usd: '0.0034' }, { usd: '0.0051', workflows_usd: '0.0012' }].map(
+      (cost, index) =>
+        new MatrixEvent({
+          type: 'm.room.message',
+          event_id: `$r${index + 1}`,
+          sender,
+          content: { 'io.mindroom.ai_run': { version: 1, cost } },
+        })
+    );
+    const total = summarizeThreadConversationCost(events, {
+      historyComplete: true,
+      isTrustedSender: (id) => id === sender,
+    });
+    render(getAiRunInfo(events[1]!.getContent())!, '$r2', total);
+    expect(costCard()?.textContent).toContain('This reply$0.0051Workflows$0.0012');
+    expect(costCard()?.textContent).toContain('Conversation so far$0.00972 replies');
+    expect(bars().map((bar) => bar.textContent)).toEqual(['Reply 1: $0.0034', 'Reply 2: $0.0063']);
   });
 
   it('marks the conversation cost as a lower bound while older replies are not loaded', () => {
@@ -369,6 +391,22 @@ describe('ReplyDetails', () => {
     render({ ...reply, costUsd: undefined, subagentsCostUsd: 0.42 }, '$r3');
 
     expect(costCard()?.textContent).toBe('Sub-agents$0.42');
+  });
+
+  it.each([
+    [
+      { costUsd: 0.0051, subagentsCostUsd: 0.42, workflowsCostUsd: 0.03 },
+      'This reply$0.0051Sub-agents$0.42Workflows$0.03',
+    ],
+    [{ workflowsCostUsd: 0.03 }, 'Workflows$0.03'],
+    [
+      { subagentsCostUsd: 0.0000014, workflowsCostUsd: 0.0000014 },
+      'This reply$0.000002Sub-agents$0.0000014Workflows$0.0000014',
+    ],
+  ] as const)('labels and breaks down workflow spend with reply costs %j', (info, expected) => {
+    render(info, '$r3');
+
+    expect(costCard()?.textContent).toBe(expected);
   });
 
   it('leaves out the cost card without a cost', () => {
@@ -628,6 +666,7 @@ describe('ReplyDetails', () => {
     expect(hasRenderableAiRunDetails({ status: 'cancelled' })).toBe(true);
     expect(hasRenderableAiRunDetails({ costUsd: 0 })).toBe(true);
     expect(hasRenderableAiRunDetails({ subagentsCostUsd: 0.01 })).toBe(true);
+    expect(hasRenderableAiRunDetails({ workflowsCostUsd: 0.01 })).toBe(true);
     expect(hasRenderableAiRunDetails({ outputTokens: 12 })).toBe(true);
     expect(hasRenderableAiRunDetails({ contextInputTokens: 100, contextWindowTokens: 4000 })).toBe(
       true

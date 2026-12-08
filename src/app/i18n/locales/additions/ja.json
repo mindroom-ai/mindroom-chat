@@ -1568,6 +1568,7 @@
         "someSpendUnknown": "{{replies}} · 一部の費用は不明",
         "retryHistory": "再試行",
         "subagents": "サブエージェント",
+        "workflows": "ワークフロー",
         "writtenToCache": "キャッシュに書き込み",
         "notCached": "キャッシュなし",
         "conversation": "会話"

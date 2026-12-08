@@ -454,6 +454,33 @@ it('refreshes when the first text-only edit displaces a directly priced original
   }
 });
 
+it('refreshes when a metadata-only edit displaces an original priced only for workflows', async () => {
+  const { mx, fetch, controller, scheduler, start, result, total, reads } = fixture();
+  const original = reply('$one', 2);
+  original.content['io.mindroom.ai_run'] = { version: 1, cost: { workflows_usd: '0.25' } };
+  const correction = raw('$correction', 4, {
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: '$one' },
+    'm.new_content': {
+      msgtype: 'm.text',
+      body: 'Correction',
+      'io.mindroom.ai_run': { version: 1, model: { config: 'luna' } },
+    },
+  });
+  const page = nested(original, reply('$two', 3, 2));
+  fetch.mockImplementation(async () => (reads() === 1 ? page : nested(...page.chunk, correction)));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(2.25));
+    expect(result()?.cost?.complete).toBe(true);
+    mx.emit(ClientEvent.Event, new MatrixEvent(correction));
+    await vi.waitFor(() => expect(total()).toBe(2));
+    expect(reads()).toBe(2);
+  } finally {
+    controller.abort();
+    scheduler.abortAll();
+  }
+});
+
 it.each(['completed', 'error', 'cancelled'])(
   'refreshes once when a reply regenerates after %s, not on later streaming checkpoints',
   async (status) => {
