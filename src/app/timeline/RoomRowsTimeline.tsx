@@ -17,13 +17,18 @@ import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
-import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
+import {
+  hasThreadReplies,
+  useTimelineMessageFeature,
+} from './message-rendering/useTimelineMessageFeature';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
+import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
@@ -88,6 +93,8 @@ export function RoomRowsTimeline({
   const showThreadRepliesInRoom = viewMode === 'classic';
   const {
     threadFilteredEvents: loadedRoomRows,
+    threadFilteredEventEntries: loadedRoomEntries,
+    readUptoAbsoluteIndex,
     activeTimelineRange: stateRange,
     naturalHiddenThreadRootIds,
   } = windowState;
@@ -263,12 +270,51 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
+  const workflowRunShelves = useWorkflowRunShelfPlan(
+    useMemo(() => {
+      void rowDataRevision;
+      const { start, end } = stateRange;
+      return {
+        roomId: room.roomId,
+        // Do not hide a visible member under an anchor outside the current room window.
+        events: loadedRoomRows.slice(start, end),
+        viewerId,
+        timelineSetFor: timelineSetForRow,
+        isHidden: isHiddenBeforeFolding,
+        pinnedIds: membershipPinnedIds,
+        forksByPoint: feature.forksByPoint,
+        hasThreadReplies: (id: string) =>
+          !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+        latestAtTop,
+        readUptoAbsoluteIndex,
+        getAbsoluteIndex: (index: number) => {
+          const entry = loadedRoomEntries[start + index];
+          return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
+        },
+      };
+    }, [
+      rowDataRevision,
+      stateRange,
+      room.roomId,
+      loadedRoomRows,
+      loadedRoomEntries,
+      viewerId,
+      timelineSetForRow,
+      isHiddenBeforeFolding,
+      membershipPinnedIds,
+      feature.forksByPoint,
+      showThreadRepliesInRoom,
+      threadIndex.threadRecordMap,
+      latestAtTop,
+      readUptoAbsoluteIndex,
+    ])
+  );
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
     enabled: true,
     events: loadedRoomRows,
-    entries: windowState.threadFilteredEventEntries,
+    entries: loadedRoomEntries,
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
@@ -618,6 +664,7 @@ export function RoomRowsTimeline({
       approvalTimeline,
       voiceTranscripts,
       pasteAttachments,
+      workflowRunShelves,
       handleOpenReply,
     }),
     [
@@ -625,6 +672,7 @@ export function RoomRowsTimeline({
       approvalTimeline,
       voiceTranscripts,
       pasteAttachments,
+      workflowRunShelves,
       handleOpenReply,
     ]
   );

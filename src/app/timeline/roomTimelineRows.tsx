@@ -447,13 +447,25 @@ export const pasteFileOwnsRow =
 export const isTimelineRowHidden = (
   event: MatrixEvent,
   {
-    messageData: { approvalTimeline, voiceTranscripts, replyCards, modelChanges, pasteAttachments },
+    messageData: {
+      approvalTimeline,
+      voiceTranscripts,
+      replyCards,
+      modelChanges,
+      pasteAttachments,
+      workflowRunShelves,
+    },
     ignoredUsersSet,
     showHiddenEvents,
     isHiddenByPlugin = NEVER_HIDDEN,
   }: {
     messageData: Pick<TimelineMessageData, 'approvalTimeline' | 'voiceTranscripts'> &
-      Partial<Pick<TimelineMessageData, 'modelChanges' | 'replyCards' | 'pasteAttachments'>>;
+      Partial<
+        Pick<
+          TimelineMessageData,
+          'modelChanges' | 'replyCards' | 'pasteAttachments' | 'workflowRunShelves'
+        >
+      >;
     ignoredUsersSet: ReadonlySet<string>;
     showHiddenEvents: boolean;
     isHiddenByPlugin?: (event: MatrixEvent) => boolean;
@@ -465,7 +477,8 @@ export const isTimelineRowHidden = (
     voiceTranscripts.hiddenEventIds.has(id) ||
     !!pasteAttachments?.hiddenEventIds.has(id) ||
     !!modelChanges?.hiddenEventIds.has(id) ||
-    !!replyCards?.hiddenEventIds.has(id)
+    !!replyCards?.hiddenEventIds.has(id) ||
+    !!workflowRunShelves?.hiddenEventIds.has(id)
   ) {
     return true;
   }

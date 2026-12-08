@@ -64,6 +64,7 @@ import {
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
 import {
@@ -590,12 +591,47 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ),
     [forkPrefixEventIds, isQuietMarkerRow, modelChanges, rowTimelineSet, threadSummaryTimeline]
   );
+  const workflowRunShelves = useWorkflowRunShelfPlan(
+    useMemo(() => {
+      void rowDataRevision; // An edit can change the effective status without replacing the row.
+      return {
+        roomId: room.roomId,
+        events: threadEvents,
+        viewerId,
+        timelineSetFor: timelineSetForRow,
+        pinnedIds: pinnedRowIds,
+        forkPrefixEventIds,
+        forkStartId,
+        forksByPoint,
+        shownForkPoint,
+        isHidden: (event: MatrixEvent) =>
+          threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+          secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+          isHiddenBeforeFolding(event),
+      };
+    }, [
+      rowDataRevision,
+      room.roomId,
+      threadEvents,
+      viewerId,
+      timelineSetForRow,
+      pinnedRowIds,
+      forkPrefixEventIds,
+      forkStartId,
+      forksByPoint,
+      shownForkPoint,
+      threadSummaryTimeline.hiddenEventIds,
+      secretRequestTimeline.hiddenEventIds,
+      isHiddenBeforeFolding,
+    ])
+  );
   const isTurnRowSkipped = useCallback(
     (event: MatrixEvent) =>
       !!silentRuns?.breaks.has(event.getId() ?? '') ||
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+      workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
       isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline]
+    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
   );
   const { jobs: backgroundJobs } = useRoomBackgroundJobs(room);
   const backgroundState = useMemo(
@@ -630,6 +666,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       replyCards.hiddenEventIds,
       modelChanges.hiddenEventIds,
       pluginHiddenThreadIds,
+      workflowRunShelves.hiddenEventIds,
       turnFolds.view.hiddenIds,
     ];
     if (secretRequestTimeline.hiddenEventIds.size === 0 && extra.every((s) => s.size === 0)) {
@@ -649,6 +686,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     replyCards.hiddenEventIds,
     modelChanges.hiddenEventIds,
     pluginHiddenThreadIds,
+    workflowRunShelves.hiddenEventIds,
     turnFolds.view,
   ]);
   useLayoutEffect(() => {
@@ -1111,6 +1149,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       pasteAttachments,
       replyCards,
       modelChanges,
+      workflowRunShelves,
       handleOpenReply,
       forkPrefixEventIds,
     }),
@@ -1122,6 +1161,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       pasteAttachments,
       replyCards,
       modelChanges,
+      workflowRunShelves,
       handleOpenReply,
       forkPrefixEventIds,
     ]

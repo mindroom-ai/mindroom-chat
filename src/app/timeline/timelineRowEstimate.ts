@@ -13,6 +13,8 @@ import {
   isFinishedAgentReply,
   readReplyPhase,
 } from '../matrix/protocol/aiRun';
+import { parseWorkflowRunCard } from '../matrix/protocol/workflowRunContent';
+import { isLiveWorkflowRunStatus } from '../matrix/protocol/workflowFrame';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import {
   INTERACTIVE_INSTRUCTION_TEXT,
@@ -288,6 +290,8 @@ const priceMessageRow = (
     estimateThreadEventRowHeight(event, { compact, wrapChars: wrap, content: src, showsInFull });
   if (mediaPx !== undefined) return Math.max(textH(content), base + mediaPx);
   const isAgent = isMindroomAgentUserId(event.getSender() ?? undefined);
+  const workflow = isAgent ? parseWorkflowRunCard(content) : null;
+  if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
   const alwaysExpanded = isAgent || hasThreadSummary(content);
   const inFull = alwaysExpanded || (hasSidecar && expandAll);
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';

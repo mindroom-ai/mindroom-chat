@@ -5,6 +5,11 @@ import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { readTriggerHealth } from '../matrix/protocol/triggerHealth';
 import type { ClientConfig } from '../config/useClientConfig';
@@ -139,6 +144,9 @@ export const isTurnCard = (
   const action = content.msgtype === 'm.notice' && !!content[CHAT_UI_ACTION_KEY];
   return (
     action ||
+    (WORKFLOW_RUN_CONTENT_KEY in content &&
+      isMindroomAgentUserIdForViewer(event.getSender(), viewerId) &&
+      !!parseWorkflowRunCard(content)) ||
     (readTriggerHealth(content) !== null && threadRowAuthor(event) === 'agent') ||
     !!pickRenderer(config, row, viewerId)
   );

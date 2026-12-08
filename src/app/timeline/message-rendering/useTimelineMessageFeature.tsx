@@ -10,6 +10,8 @@ import React, {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { WorkflowRunShelf } from '../../messages/workflow-run/WorkflowRunShelf';
+import { workflowRunCardUpdatedAt } from '../../messages/workflow-run/workflowRunLabels';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { useTranslation } from 'react-i18next';
 import { Text, color, config, toRem } from 'folds';
@@ -772,6 +774,7 @@ export const useTimelineMessageFeature = ({
         eventType: event.getType(),
         ts: event.getTs(),
         edited: !!editedEvent || !!event.replacingEvent(),
+        editedAt: workflowRunCardUpdatedAt(event, editedEvent),
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,
@@ -783,14 +786,26 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
       };
+      const shelf = data.workflowRunShelves?.byAnchor.get(eventId);
+      shelf?.members.slice(1).forEach(({ event: member, eventId: memberId }) => {
+        renderedEventsRef.current?.push(member, ...getPendingEdits(memberId, member, timelineSet));
+      });
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
-      const renderContent = (hydrateLongText: boolean) => (
-        <PasteAttachmentsContext
-          value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
-        >
-          <Content {...contentProps} hydrateLongText={hydrateLongText} />
-        </PasteAttachmentsContext>
-      );
+      const renderContent = (hydrateLongText: boolean) =>
+        shelf ? (
+          <WorkflowRunShelf
+            group={shelf}
+            roomId={eventRoom.roomId}
+            threadId={prefixThreadId ?? threadId}
+            readOnly={readOnly}
+          />
+        ) : (
+          <PasteAttachmentsContext
+            value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
+          >
+            <Content {...contentProps} hydrateLongText={hydrateLongText} />
+          </PasteAttachmentsContext>
+        );
       // A voice message's echo shows under it, as its latest version says.
       const voiceEcho = data.voiceTranscripts.byVoiceId.get(eventId);
       const voiceEchoId = voiceEcho?.getId() ?? '';
