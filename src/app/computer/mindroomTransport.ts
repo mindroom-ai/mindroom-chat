@@ -145,11 +145,13 @@ export class MindroomTransport {
     if (this.disposed) throw noDirect();
     const carrier = pinnedCarrier(init, this.directOrigin);
     const routePath = path.split(/[?#]/, 1)[0] ?? '';
-    const matrixEligible = isMatrixHttpRoute(routePath, init.method);
+    // Only direct fetch enforces request integrity.
+    const requiresIntegrity = Boolean(init.integrity);
+    const matrixEligible = !requiresIntegrity && isMatrixHttpRoute(routePath, init.method);
     const canFallback = this.matrix !== undefined && carrier === undefined && matrixEligible;
     const backedOff = canFallback && Date.now() < this.retryAt;
     const sendMatrix = (signal = init.signal) => {
-      if (!this.matrix || carrier === 'direct') throw noDirect();
+      if (!this.matrix || carrier === 'direct' || requiresIntegrity) throw noDirect();
       // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
       validateMindroomPath(path);
       return this.matrix.send(path, signal === init.signal ? init : { ...init, signal });
@@ -301,7 +303,7 @@ export class MindroomTransport {
       if (direct || carrier === 'direct') return direct;
     }
     const routePath = path.split(/[?#]/, 1)[0] ?? '';
-    if (!isMatrixHttpRoute(routePath, init.method)) return;
+    if (init.integrity || !isMatrixHttpRoute(routePath, init.method)) return;
     validateMindroomPath(path);
     await this.matrix?.sendNow?.(path, init);
   }

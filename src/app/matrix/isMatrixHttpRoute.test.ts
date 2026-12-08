@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { isMatrixHttpRoute } from './matrixHttpFields';
+import { isMatrixHttpRoute } from './isMatrixHttpRoute';
 
 it.each([
   ['/api/plugins', undefined, true],
@@ -7,7 +7,12 @@ it.each([
   ['/api/plugins', 'HEAD', false],
   ['/api/plugins', 'POST', false],
   ['/api/plugins/demo/items', 'GET', true],
+  ['/api/plugins/demo/items', 'HEAD', true],
+  ['/api/plugins/demo/items', 'POST', true],
+  ['/api/plugins/demo/items', 'PUT', true],
+  ['/api/plugins/demo/items', 'PATCH', true],
   ['/api/plugins/demo/items', 'DELETE', true],
+  ['/api/plugins/demo/items', 'OPTIONS', false],
   ['/api/plugins/demo/', 'POST', true],
   ['/api/plugins/demo', 'GET', false],
   ['/api/plugins/', 'GET', false],

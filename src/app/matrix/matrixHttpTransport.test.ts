@@ -205,6 +205,14 @@ it.each([
   expect(t.requests).toMatchObject([{ method, path, query: 'a=1' }]);
 });
 
+it('rejects integrity-checked requests without sending to Matrix', async () => {
+  const t = setup();
+  await expect(
+    t.carrier.send('/api/plugins/demo/items', { integrity: 'sha256-...' })
+  ).rejects.toMatchObject({ status: 400 });
+  expect(t.send).not.toHaveBeenCalled();
+});
+
 it.each([
   ['DELETE', 204],
   ['GET', 205],

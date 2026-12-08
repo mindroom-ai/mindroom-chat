@@ -140,6 +140,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const { path, query } = validateMindroomPath(input);
     const method = (init.method ?? 'GET').toUpperCase();
     if (this.stop.signal.aborted || init.signal?.aborted) throw cancelled();
+    if (init.integrity) throw invalidRequest();
     if (init.targetKey) {
       const agent = this.pinnedAgent(init.targetKey);
       if (agent !== this) return agent.send(input, init);

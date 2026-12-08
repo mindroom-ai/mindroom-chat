@@ -249,18 +249,57 @@ it.each(['PUT', 'DELETE'])(
   }
 );
 
-it('does not start a speculative Matrix read for a direct-only route', async () => {
+it('keeps integrity-checked reads direct when the digest mismatches, even during backoff', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake();
+  const init = { integrity: 'sha256-...' };
+  const mismatch = new TypeError('integrity digest mismatch');
+  target.mockRejectedValueOnce(mismatch);
+  await expect(transport.send(PATH, init)).rejects.toMatchObject({ status: 0 });
+  expect(send).not.toHaveBeenCalled();
+
+  target.mockRejectedValueOnce(new TypeError('direct connection lost'));
+  expect(await (await transport.send(PATH, { integrity: '' })).text()).toBe('matrix');
+  send.mockClear();
+
+  target.mockRejectedValueOnce(mismatch);
+  await expect(transport.send(PATH, init)).rejects.toMatchObject({ status: 0 });
+  expect(target).toHaveBeenCalledTimes(3);
+  expect(target).toHaveBeenLastCalledWith(expect.objectContaining(init));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['/api/github/token', {}],
+  [PATH, { integrity: 'sha256-...' }],
+] as const)('does not start a speculative Matrix read for %s with %j', async (path, init) => {
   vi.useFakeTimers();
   const { target, transport, request, send } = fake();
-  const path = '/api/github/token';
   target.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => setTimeout(() => resolve(Response.json({ direct: true })), 5_000))
+    () => new Promise((resolve) => setTimeout(() => resolve(new Response('direct')), 5_000))
   );
-  const result = transport.request(path);
+  const result = transport.withResponse(path, init, (response) => response.text());
   await vi.advanceTimersByTimeAsync(5_000);
-  await expect(result).resolves.toEqual({ direct: true });
+  await expect(result).resolves.toBe('direct');
   expect(request).toHaveBeenLastCalledWith(`${ORIGIN}${path}`, expect.anything());
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('rejects integrity-checked reads explicitly pinned to Matrix', async () => {
+  const { transport, target, send } = fake();
+  await expect(
+    transport.send(PATH, { carrier: 'matrix', integrity: 'sha256-...' })
+  ).rejects.toMatchObject({ status: 0 });
+  expect(target).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('rejects integrity-checked reads on Matrix-only transports', async () => {
+  const send = vi.fn(async () => new Response('matrix'));
+  const transport = new MindroomTransport('matrix-peer:room', undefined, undefined, { send });
+  await expect(transport.send(PATH, { integrity: 'sha256-...' })).rejects.toMatchObject({
+    status: 0,
+  });
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -275,6 +314,7 @@ it('sendNow only falls back to Matrix for eligible routes without a direct sessi
   const { transport, matrix, request } = fake();
   await transport.sendNow('/api/github/token', { method: 'DELETE' });
   await transport.sendNow('/api/github/status', { method: 'POST' });
+  await transport.sendNow(PATH, { method: 'PATCH', integrity: 'sha256-...' });
   await transport.sendNow(`${PATH}?a=1`, { method: 'PATCH' });
   expect(matrix.sendNow).toHaveBeenCalledExactlyOnceWith(`${PATH}?a=1`, { method: 'PATCH' });
   expect(request).not.toHaveBeenCalled();
