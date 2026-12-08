@@ -44,47 +44,47 @@ const isDocumentRoot = (token: Selector) =>
     /^(html|body)$/i.test(token.name)) ||
   (token.type === SelectorType.Pseudo && token.name === 'root');
 
-function needsAnchor(tokens: Selector[], ignoreInnerAnchors = false): boolean {
+function needsAnchor(tokens: Selector[]): boolean {
   const start = subjectStart(tokens);
   const subject = tokens.slice(start);
-  if (!ignoreInnerAnchors && subject.some((token) => isPositive(token) || isDocumentRoot(token))) {
-    return false;
+  if (
+    tokens.slice(0, start).some(containsHas) &&
+    !subject.some((token) => isPositive(token) || isDocumentRoot(token))
+  ) {
+    return true;
   }
-  if (tokens.slice(0, start).some(containsHas)) return true;
-
-  return subject.some((token) => {
-    if (token.type !== SelectorType.Pseudo) return false;
-    const alternative = isAlternativeList(token.name);
-    if (!alternative && token.name !== 'not' && !isNthChild(token.name)) return false;
-    // Only positive alternatives can supply their own anchor. An anchor inside a negation or
-    // an `of` filter does not satisfy the guard for their outer subject.
-    return selectorBranches(token).some((branch) =>
-      needsAnchor(branch, ignoreInnerAnchors || !alternative)
-    );
-  });
+  // Blink collects invalidation features for each selector-list branch independently.
+  return subject.some(
+    (token) =>
+      token.type === SelectorType.Pseudo &&
+      (isAlternativeList(token.name) || token.name === 'not' || isNthChild(token.name)) &&
+      selectorBranches(token).some(needsAnchor)
+  );
 }
 
 function invalidSubjects(selectors: string): string[] {
   if (!HAS.test(selectors)) return [];
   return parse(selectors)
-    .filter((tokens) => needsAnchor(tokens))
+    .filter(needsAnchor)
     .map((tokens) => stringify([tokens]));
 }
 
 // Only replace nesting selectors, not ampersands in strings, comments, or escapes.
 const NESTING = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*.*?\*\/|\\.|&/gs;
 
-function resolvedSelectors(rule: Rule): string[] {
+function resolvedSelector(rule: Rule): string {
   let parent = rule.parent;
   while (parent?.type === 'atrule') parent = parent.parent;
-  if (parent?.type !== 'rule') return rule.selectors;
+  if (parent?.type !== 'rule') return rule.selector;
 
-  return resolvedSelectors(parent).flatMap((scope) =>
-    rule.selectors.map((selector) => {
+  // Each `&` matches the whole parent selector list, independently of any other `&`.
+  const scope = `:is(${resolvedSelector(parent)})`;
+  return rule.selectors
+    .map((selector) => {
       const expanded = selector.replace(NESTING, (token) => (token === '&' ? scope : token));
       return expanded === selector ? `${scope} ${selector}` : expanded;
     })
-  );
+    .join(', ');
 }
 
 function cssViolations(source: string, file: string): string[] {
@@ -94,8 +94,8 @@ function cssViolations(source: string, file: string): string[] {
     rule.remove();
   });
   sheet.walkRules((rule) => {
-    for (const selector of resolvedSelectors(rule)) {
-      for (const invalid of invalidSubjects(selector)) violations.push(`${file}: ${invalid}`);
+    for (const invalid of invalidSubjects(resolvedSelector(rule))) {
+      violations.push(`${file}: ${invalid}`);
     }
   });
   return violations;
@@ -121,21 +121,21 @@ it('allows positive subjects, document roots, and :has() on the subject itself',
   ).toEqual([]);
 });
 
-it('checks relational selectors inside subject pseudos unless the subject is anchored', () => {
+it('checks the subject of each selector-list branch independently of the outer subject', () => {
   const invalid = [
     ':is(.a:has(.p) > :not(.x))',
     ':where(.a:has(.p) > span)',
     ':not(.a:has(.p) > :not(.x))',
-    ':not(.a:has(.p) > .x)',
+    ':is(.a:has(.p) > :not(.x)).safe',
     ':where(:is(.a:has(.p) > span))',
   ];
   expect(invalidSubjects(invalid.join(', '))).toEqual(invalid);
-  expect(invalidSubjects(':nth-child(2n of .a:has(.p) > .x)')).toHaveLength(1);
-  expect(invalidSubjects(':nth-last-child(2n of :is(.a:has(.p) > .x))')).toHaveLength(1);
+  expect(invalidSubjects(':nth-child(2n of .a:has(.p) > :not(.x))')).toHaveLength(1);
+  expect(invalidSubjects(':nth-last-child(2n of :is(.a:has(.p) > span))')).toHaveLength(1);
   expect(
     invalidSubjects(
-      ':is(.a:has(.p) > .x, .b), :is(.a:has(.p) > :not(.x)).safe, ' +
-        ':where(:is(.a:has(.p) > .x)), :not(.a:has(.p) > .x)#safe'
+      ':is(.a:has(.p) > .x, .b), :where(:is(.a:has(.p) > .x)), :not(.a:has(.p) > .x), ' +
+        ':nth-child(2n of .a:has(.p) > .x), :nth-last-child(2n of :is(.a:has(.p) > .x))'
     )
   ).toEqual([]);
 });
@@ -152,12 +152,19 @@ it('checks nested rules against every enclosing rule, across selector lists and 
     }
   `;
   expect(cssViolations(css, 'nested.css')).toEqual([
-    'nested.css: .a:has(.p) > :not(.x)',
-    'nested.css: .a:has(.p) > span',
-    'nested.css: .a:has(.p) > svg',
-    'nested.css: .a:has(.p) div',
-    'nested.css: .a:has(.p) > .middle > em',
+    'nested.css: :is(.a:has(.p), .b) > :not(.x)',
+    'nested.css: :is(.a:has(.p), .b) > span',
+    'nested.css: :is(.a:has(.p), .b) > svg',
+    'nested.css: :is(.a:has(.p), .b) div',
+    'nested.css: :is(:is(.a:has(.p), .b) > .middle) > em',
   ]);
+});
+
+it('resolves repeated & against the parent selector list independently', () => {
+  expect(cssViolations('.a:has(.p), :not(.x) { & > & { opacity: .5 } }', 'nested.css')).toEqual([
+    'nested.css: :is(.a:has(.p), :not(.x)) > :is(.a:has(.p), :not(.x))',
+  ]);
+  expect(cssViolations('.a:has(.p), .b { & > .safe { opacity: .5 } }', 'nested.css')).toEqual([]);
 });
 
 it('reads conditional rules and uses the expanded local class for &', () => {
