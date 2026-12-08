@@ -48,13 +48,18 @@ function subjectIsAnchored(subject: Selector[]): boolean {
     return true;
   }
   if (subject.some((token) => token.type === SelectorType.Tag)) return false;
-  return subject.some(
-    (token) =>
-      token.type === SelectorType.Pseudo &&
-      isAlternativeList(token.name) &&
-      Array.isArray(token.data) &&
-      token.data.length > 0 &&
-      token.data.every((branch) => subjectIsAnchored(branch.slice(subjectStart(branch))))
+  // A broad list can still supply features even if another list is fully anchored.
+  const alternativeLists = subject
+    .filter((token) => token.type === SelectorType.Pseudo)
+    .filter((token) => isAlternativeList(token.name));
+  return (
+    alternativeLists.length > 0 &&
+    alternativeLists.every(
+      ({ data }) =>
+        Array.isArray(data) &&
+        data.length > 0 &&
+        data.every((branch) => subjectIsAnchored(branch.slice(subjectStart(branch))))
+    )
   );
 }
 
@@ -179,6 +184,7 @@ it('checks each sibling compound after :has() even when the final subject is anc
 it('rejects subjects Blink widens despite alternatives or a direct class', () => {
   const invalid = [
     '.else:has(.x) > span:is(.warning, .error)',
+    '.toolbar:has(.busy) > :is(button, [role="button"]):where(.primary, .secondary)',
     '.else:has(.x) > .label::first-letter',
     '.else:has(.x) > .label::first-line',
     '.else:has(.x) > .label:first-line',
@@ -187,6 +193,7 @@ it('rejects subjects Blink widens despite alternatives or a direct class', () =>
   ];
   const valid = [
     '.else:has(.x) > :is(.warning, .error)',
+    '.toolbar:has(.busy) > :is(.warning, [role="button"]):where(.primary, .secondary)',
     '.else:has(.x) > span.safe',
     '.else:has(.x) > .label::before',
     '.else:has(.x)::before',
