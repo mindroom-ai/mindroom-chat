@@ -148,6 +148,7 @@ type SegmentRecord = RefinementSegmentRecord & {
   error?: string;
   retryable: boolean;
   autoRetried: boolean;
+  timedOutDuringFinish?: boolean;
 };
 
 const EMPTY_STATS: SessionRecordSummary = {
@@ -456,6 +457,9 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     return last ? sealRefinementGroup(last, records) : false;
   };
 
+  const isFinishTimeout = (error: unknown): boolean =>
+    snapshot.phase === 'finishing' && error instanceof DictationApiError && error.code === 'timeout';
+
   const uploadOne = async (record: SegmentRecord, index: number, activeGen: number) => {
     const signal = sessionAbort?.signal;
     const client = activeClient;
@@ -505,6 +509,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
         }
 
         record.status = 'failed';
+        record.timedOutDuringFinish = isFinishTimeout(error);
         publishRecords();
         void checkpointer.checkpointState();
         return;
@@ -537,13 +542,14 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       group.startIndex,
       group.refinedText && group.refinedEndIndex !== undefined ? group.refinedEndIndex + 1 : 0
     );
-    const allUncoveredCompleted = records
-      .slice(firstUncovered, targetEnd + 1)
-      .every((item) => item.status === 'completed');
-    const requestSignal = allUncoveredCompleted ? (finishPolishAbort?.signal ?? signal) : signal;
+    const uncovered = records.slice(firstUncovered, targetEnd + 1);
+    const requestSignal = uncovered.every((item) => item.status === 'completed')
+      ? (finishPolishAbort?.signal ?? signal)
+      : signal;
     if (
       !merged ||
       requestSignal.aborted ||
+      uncovered.some((item) => item.timedOutDuringFinish) ||
       !canAffordRefinement(rateBudget.uploadHistory, now(), merged.seconds)
     ) {
       failOpen();
@@ -585,6 +591,16 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     } catch (error) {
       if (isStale(activeGen)) return;
       applyRetryAfter(error);
+      // Do not re-upload timed-out audio as individual segments during this Finish.
+      if (isFinishTimeout(error)) {
+        for (const record of uncovered) {
+          if (record.status === 'completed') continue;
+          record.status = 'failed';
+          record.error = describeUploadError(error);
+          record.retryable = true;
+          record.timedOutDuringFinish = true;
+        }
+      }
       failOpen();
     }
   };
@@ -764,10 +780,11 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       if (
         record?.status === 'failed' &&
         !isRecordCoveredByRefinement(groups, i) &&
-        (!onlyRetryable || record.retryable)
+        (!onlyRetryable || (record.retryable && !record.timedOutDuringFinish))
       ) {
         record.status = 'queued';
         record.autoRetried = true;
+        record.timedOutDuringFinish = false;
       }
     }
     publishRecords(patch);

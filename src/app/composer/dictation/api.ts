@@ -3,9 +3,14 @@ import {
   untilAborted,
   type ClientSessions,
 } from '../../computer/clientSessions';
+import { combineAbortSignals } from '../aiEdit/combineAbortSignals';
 import { createDictationRateBudget, type DictationRateBudget } from './dictationRefinement';
 
 const API_PATH = '/api/dictation/v1';
+// mindroom/api/dictation.py: _ACCESS_TIMEOUT_SECONDS (20 s); allows a 15 s cold sign-in.
+export const DICTATION_STATUS_TIMEOUT_MS = 20_000;
+// _BODY_READ_TIMEOUT_SECONDS (15 s) + _TRANSCRIBE_TIMEOUT_SECONDS (25 s) + 5 s headroom.
+export const DICTATION_TRANSCRIBE_TIMEOUT_MS = 45_000;
 export const DICTATION_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
 const TRANSIENT_CACHE_TTL_MS = 30 * 1000;
 
@@ -21,7 +26,13 @@ export type DictationTranscribeResult = {
 };
 
 export type DictationRefusalCode =
-  'forbidden' | 'not-found' | 'invalid' | 'too-many-requests' | 'unavailable' | 'too-large';
+  | 'forbidden'
+  | 'not-found'
+  | 'invalid'
+  | 'too-many-requests'
+  | 'unavailable'
+  | 'too-large'
+  | 'timeout';
 
 export class DictationApiError extends MindroomServerError {
   readonly code?: DictationRefusalCode;
@@ -53,7 +64,10 @@ const refusal = async (response: Response): Promise<DictationApiError> => {
     const body = (await response.json()) as { error?: unknown; detail?: unknown; code?: unknown };
     const text = body.error ?? body.detail;
     if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
-    if (typeof body.code === 'string') code = body.code as DictationRefusalCode;
+    // The timeout code is reserved for the client deadline.
+    if (typeof body.code === 'string' && body.code !== 'timeout') {
+      code = body.code as DictationRefusalCode;
+    }
   } catch {
     // Non-JSON response; HTTP status suffices.
   }
@@ -75,8 +89,9 @@ export class DictationClient {
     this.rateBudget = getDictationRateBudget(sessions);
   }
 
-  private async sendJson<T>(path: string, init: RequestInit): Promise<T> {
+  private async requestJson<T>(path: string, init: RequestInit): Promise<T> {
     const response = await this.sessions.send(`${API_PATH}${path}`, init);
+    init.signal?.throwIfAborted();
     if (!response.ok) throw await refusal(response);
     try {
       return (await response.json()) as T;
@@ -85,16 +100,42 @@ export class DictationClient {
     }
   }
 
+  private async sendJson<T>(path: string, init: RequestInit, timeoutMs: number): Promise<T> {
+    const callerSignal = init.signal;
+    callerSignal?.throwIfAborted();
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), timeoutMs);
+    const { signal, cleanup } = combineAbortSignals(
+      timeout.signal,
+      ...(callerSignal ? [callerSignal] : [])
+    );
+    try {
+      // WKWebView can ignore abort on a stalled fetch or body read. Race both, outside JSON parsing.
+      return await untilAborted(this.requestJson<T>(path, { ...init, signal }), signal);
+    } catch (error) {
+      callerSignal?.throwIfAborted();
+      if (timeout.signal.aborted) {
+        throw new DictationApiError('Dictation request timed out.', 0, 'timeout');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      cleanup();
+    }
+  }
+
   status(roomId?: string, signal?: AbortSignal): Promise<DictationStatus> {
     const query = roomId ? `?room_id=${encodeURIComponent(roomId)}` : '';
-    return this.sendJson<DictationStatus>(`/status${query}`, { method: 'GET', signal }).then(
-      (status) => {
-        if (typeof status?.enabled !== 'boolean') {
-          throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
-        }
-        return status;
+    return this.sendJson<DictationStatus>(
+      `/status${query}`,
+      { method: 'GET', signal },
+      DICTATION_STATUS_TIMEOUT_MS
+    ).then((status) => {
+      if (typeof status?.enabled !== 'boolean') {
+        throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
       }
-    );
+      return status;
+    });
   }
 
   transcribe(
@@ -106,11 +147,11 @@ export class DictationClient {
     const form = new FormData();
     form.append('audio', wav, 'speech.wav');
     if (opts.prompt) form.append('prompt', opts.prompt);
-    return this.sendJson<DictationTranscribeResult>(`/transcribe${query}`, {
-      method: 'POST',
-      body: form,
-      signal,
-    });
+    return this.sendJson<DictationTranscribeResult>(
+      `/transcribe${query}`,
+      { method: 'POST', body: form, signal },
+      DICTATION_TRANSCRIBE_TIMEOUT_MS
+    );
   }
 }
 

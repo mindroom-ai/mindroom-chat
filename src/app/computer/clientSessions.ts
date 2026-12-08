@@ -40,10 +40,10 @@ const cancelled = () => noAnswer('MindRoom request cancelled.');
 /** Rejects as soon as `signal` aborts, for steps that cannot be cancelled themselves. */
 export const untilAborted = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(cancelled());
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(cancelled());
-    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (value) => {
         signal.removeEventListener('abort', onAbort);
@@ -131,9 +131,14 @@ export class ClientSessions {
   }
 
   private async fetch(url: string, init: RequestInit): Promise<Response> {
+    if (init.signal?.aborted) throw cancelled();
     try {
-      return await this.request(url, { ...init, credentials: 'omit', cache: 'no-store' });
+      return await untilAborted(
+        this.request(url, { ...init, credentials: 'omit', cache: 'no-store' }),
+        init.signal ?? undefined
+      );
     } catch {
+      if (init.signal?.aborted) throw cancelled();
       throw noAnswer('MindRoom could not be reached.');
     }
   }
@@ -149,6 +154,7 @@ export class ClientSessions {
   }
 
   private async exchange(signal: AbortSignal): Promise<ClientSession> {
+    if (signal.aborted) throw cancelled();
     const openIdToken = await untilAborted(this.getOpenIdToken(), signal).catch(
       (error: unknown) => {
         throw tokenError(error);
@@ -160,7 +166,7 @@ export class ClientSessions {
       body: JSON.stringify({ openid_token: openIdToken }),
       signal,
     });
-    const body = (await response.json().catch(() => undefined)) as
+    const body = (await untilAborted(response.json().catch(() => undefined), signal)) as
       { session_token?: unknown; expires_at?: unknown } | undefined;
     if (!response.ok) {
       throw new MindroomServerError(

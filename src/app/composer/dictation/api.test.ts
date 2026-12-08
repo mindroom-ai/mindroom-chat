@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { ClientSessions } from '../../computer/clientSessions';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
 import {
   DICTATION_STATUS_CACHE_TTL_MS,
+  DICTATION_STATUS_TIMEOUT_MS,
+  DICTATION_TRANSCRIBE_TIMEOUT_MS,
   DictationApiError,
   DictationClient,
   expireTransientDictationCache,
@@ -15,6 +17,10 @@ import {
 const makeSessions = (
   send = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>()
 ): ClientSessions => ({ send }) as unknown as ClientSessions;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('DictationClient', () => {
   it('probes GET /api/dictation/v1/status with optional encoded room_id', async () => {
@@ -31,13 +37,13 @@ describe('DictationClient', () => {
     });
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status', {
       method: 'GET',
-      signal: undefined,
+      signal: expect.any(AbortSignal),
     });
 
     await client.status('!room:example.org');
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status?room_id=!room%3Aexample.org', {
       method: 'GET',
-      signal: undefined,
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -96,9 +102,68 @@ describe('DictationClient', () => {
     expect(readRetryAfterMs('invalid')).toBeUndefined();
     expect(new DictationApiError('fail', 503, 'unavailable').code).toBe('unavailable');
   });
+
+  it.each([
+    [200, 'timeout'],
+    [403, 'timeout'],
+    [200, 'caller abort'],
+    [403, 'caller abort'],
+  ] as const)('settles a stalled HTTP %i body on %s', async (status, trigger) => {
+    vi.useFakeTimers();
+    const response = new Response(new ReadableStream(), { status });
+    const send = vi.fn(async (_path: string, _init?: RequestInit) => response);
+    const client = new DictationClient(makeSessions(send));
+    const caller = new AbortController();
+    const rejected = vi.fn<(error: unknown) => void>();
+    void client.transcribe(new Blob(['audio']), {}, caller.signal).catch(rejected);
+    await vi.advanceTimersByTimeAsync(DICTATION_TRANSCRIBE_TIMEOUT_MS - 1);
+    expect(response.bodyUsed).toBe(true);
+    expect(rejected).not.toHaveBeenCalled();
+
+    if (trigger === 'timeout') {
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rejected).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'DictationApiError', status: 0, code: 'timeout' })
+      );
+      expect(caller.signal.aborted).toBe(false);
+    } else {
+      const reason = new DOMException('No longer needed.', 'AbortError');
+      caller.abort(reason);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rejected).toHaveBeenCalledWith(reason);
+    }
+    expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not turn a network error into a timeout', async () => {
+    const error = new MindroomServerError('MindRoom could not be reached.', 0);
+    const send = vi.fn<() => Promise<Response>>().mockRejectedValueOnce(error);
+    await expect(new DictationClient(makeSessions(send)).status()).rejects.toBe(error);
+  });
 });
 
 describe('probeDictationAvailability cache', () => {
+  it('releases a hung status probe at the deadline so a subsequent probe can recover', async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .fn<() => Promise<Response>>()
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValueOnce(Response.json({ enabled: true }));
+    const sessions = makeSessions(send);
+    const received = vi.fn<(available: boolean) => void>();
+    void probeDictationAvailability(sessions).then(received);
+    await vi.advanceTimersByTimeAsync(DICTATION_STATUS_TIMEOUT_MS - 1);
+    expect(received).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(received).toHaveBeenCalledWith(false);
+    expect(readCachedDictationReason(sessions)).toBe('transient');
+
+    expireTransientDictationCache(sessions);
+    await expect(probeDictationAvailability(sessions)).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     [true, 'enabled'],
     [false, 'unconfigured'],
