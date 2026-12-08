@@ -371,7 +371,7 @@ export const isDirectInvite = (room: Room, myUserId: string): boolean =>
   room.getMember(myUserId)?.events.member?.getContent().is_direct === true;
 
 const relationType = (mEvent: MatrixEvent): string | undefined =>
-  mEvent.getRelation()?.rel_type ?? undefined;
+  mEvent.getRelation?.()?.rel_type ?? undefined;
 
 /** Reactions and edits annotate other events; timelines and unread counts skip them. */
 export const reactionOrEditEvent = (mEvent: MatrixEvent): boolean => {

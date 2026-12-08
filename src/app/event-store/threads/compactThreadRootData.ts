@@ -1,5 +1,10 @@
 import { Direction, IEvent, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
-import { getEditedEvent, getLatestEdit, getLatestMessageContent } from '../../matrix/room';
+import {
+  getEditedEvent,
+  getLatestEdit,
+  getLatestMessageContent,
+  isHiddenReferenceEvent,
+} from '../../matrix/room';
 import type { CachedThreadEventPage } from '../cache/eventRepository';
 import { applySerializedCachedReplaceRelations } from '../cache/eventCacheEditUtils';
 import { createIsKnownRedacted } from '../../matrix/eventRevision';
@@ -70,7 +75,8 @@ export const isNestedThreadReplyEvent = (event: MatrixEvent | undefined): boolea
 const isEditRelationEvent = (event: MatrixEvent | undefined): boolean =>
   event?.getRelation?.()?.rel_type === 'm.replace';
 
-export const isZeroReplyStandaloneThreadRootEvent = (
+/** Catalogs keep opaque references as candidates in case they decrypt to messages. */
+export const isZeroReplyStandaloneThreadRootCandidate = (
   event: MatrixEvent | undefined,
   now = Date.now(),
   room?: Room
@@ -87,6 +93,15 @@ export const isZeroReplyStandaloneThreadRootEvent = (
   if (!isPendingLocalEchoThreadRootEvent(event) && activityTs <= 0) return false;
   return true;
 };
+
+export const isZeroReplyStandaloneThreadRootEvent = (
+  event: MatrixEvent | undefined,
+  now = Date.now(),
+  room?: Room
+): boolean =>
+  !!event &&
+  isZeroReplyStandaloneThreadRootCandidate(event, now, room) &&
+  !isHiddenReferenceEvent(event);
 
 const hasRawThreadActivity = (thread: Thread): boolean =>
   !!thread.replyToEvent ||

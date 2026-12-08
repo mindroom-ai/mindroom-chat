@@ -32,7 +32,7 @@ import { subscribeCacheStoreRevocation } from '../cache/db/cacheStoreDb';
 import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
-import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
+import { isZeroReplyStandaloneThreadRootCandidate } from './compactThreadRootData';
 import { isVisibleThreadTextMessageEventType } from './threadUtils';
 import type { SyncEngine } from '../engine/types';
 import { createThreadListRetry } from './threadListRetry';
@@ -97,7 +97,7 @@ export const hasNoKnownReplies = (
   !thread?.length &&
   !thread?.replyToEvent &&
   !hasBundledThreadReplies(event.getUnsigned()) &&
-  isZeroReplyStandaloneThreadRootEvent(event, undefined, room);
+  isZeroReplyStandaloneThreadRootCandidate(event, undefined, room);
 
 const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) =>
   !isKnownRedactedEventId(room, id) && hasNoKnownReplies(room, room.getThread(id), event);
@@ -390,7 +390,7 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
     changed(room, catalog);
   };
   const onThreadDelete = (thread: Thread) => {
-    if (!isZeroReplyStandaloneThreadRootEvent(thread.rootEvent, undefined, room)) return;
+    if (!isZeroReplyStandaloneThreadRootCandidate(thread.rootEvent, undefined, room)) return;
     catalog.deletedRoots.add(thread.id);
     catalog.rootIds.add(thread.id);
     changed(room, catalog);

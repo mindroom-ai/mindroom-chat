@@ -51,6 +51,7 @@ import {
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
+import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
 import {
   planMembershipFolds,
   planSilentRunFolds,
@@ -1109,6 +1110,33 @@ describe('silent scheduled audits', () => {
     expect(projection.foldedRows.get('$audit-new')).toBe(3);
     hook.rerender({ root: '$different' });
     expect(hook.result.current).toEqual([]);
+  });
+
+  it('keeps a departed agent audit out of All Threads but discovers it on thread open', async () => {
+    const { mx, room, live } = fixture();
+    bindRoster(room);
+    const audit = new MatrixEvent({
+      ...wire(cipher('$departed-audit', 10, reference())),
+      sender: ROSTER_AGENT,
+    });
+    live.push(
+      audit,
+      new MatrixEvent({ ...wire(cipher('$marked-member-message', 20)), sender: MEMBER })
+    );
+    bindRoster(room, 'leave');
+
+    expect(
+      scanStandaloneThreadEntries(room, ME).entries.map(({ threadRootId }) => threadRootId)
+    ).toEqual(['$marked-member-message']);
+
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    mockAuditDecrypt(mx);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() =>
+      expect(result.current.map(readSilentRun)).toMatchObject([
+        { id: '$departed-audit', sender: ROSTER_AGENT },
+      ])
+    );
   });
 
   it.each(['history', 'history after leave', 'live'])(

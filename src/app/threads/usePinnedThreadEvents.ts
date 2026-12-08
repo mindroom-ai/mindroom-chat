@@ -9,7 +9,10 @@ import {
 import { createPreferLiveHydrator } from '../event-store/cache/preferLiveHydrator';
 import { useOptionalSyncEngine } from '../event-store/engine/engineContext';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
-import { isZeroReplyStandaloneThreadRootEvent as isStandaloneRoot } from '../event-store/threads/compactThreadRootData';
+import {
+  isZeroReplyStandaloneThreadRootCandidate,
+  isZeroReplyStandaloneThreadRootEvent as isStandaloneRoot,
+} from '../event-store/threads/compactThreadRootData';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { threadListRetryDelay } from '../matrix/client/threadListRetryDelay';
@@ -48,7 +51,10 @@ export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent
         isCacheStoreWriteLeaseCurrent(lease) &&
         !findPlacedEvent(room, id);
       const hydrate = createPreferLiveHydrator(room, (event) => {
-        if (current() && (event.isRedacted() || isStandaloneRoot(event, undefined, room)))
+        if (
+          current() &&
+          (event.isRedacted() || isZeroReplyStandaloneThreadRootCandidate(event, undefined, room))
+        )
           catchUp(room.addKnownEvent(event));
       });
       const adopt = async (raw?: Partial<IEvent>) => {
