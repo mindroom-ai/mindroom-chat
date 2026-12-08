@@ -118,7 +118,7 @@ describe('useCanvasFrame', () => {
     return {
       render,
       result: () => latestResult!,
-      frame: () => container.querySelector('iframe')!,
+      frame: () => container.querySelector<HTMLIFrameElement>('iframe[data-canvas-frame]')!,
     };
   };
 
