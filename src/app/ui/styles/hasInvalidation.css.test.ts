@@ -106,9 +106,16 @@ function cssViolations(source: string, file: string): string[] {
   sheet.walkAtRules(/(?:^|-)keyframes$/i, (rule) => {
     rule.remove();
   });
-  // Scope roots and limits can both broaden invalidation, independently of the nested rules.
+  // A scope can broaden invalidation through its root, limit, or enclosing style rule.
   sheet.walkAtRules(/^scope$/i, (rule) => {
-    if (!HAS.test(rule.params)) return;
+    if (rule.root() !== sheet) return;
+    let hasRelationalSelector = HAS.test(rule.params);
+    let parent = rule.parent;
+    while (!hasRelationalSelector && (parent?.type === 'rule' || parent?.type === 'atrule')) {
+      hasRelationalSelector = parent.type === 'rule' && HAS.test(parent.selector);
+      parent = parent.parent;
+    }
+    if (!hasRelationalSelector) return;
     violations.push(`${file}: @scope ${rule.params}`);
     rule.remove();
   });
@@ -213,13 +220,18 @@ it('rejects :has() in scope roots and limits without duplicate nested violations
   expect(
     cssViolations('@scope (.root) to (.else:has(.x)) { span { color: red } }', 'scoped.css')
   ).toEqual(['scoped.css: @scope (.root) to (.else:has(.x))']);
+  expect(
+    cssViolations('@scope (.outer:has(.x)) { @scope (.inner:has(.y)) {} }', 'scoped.css')
+  ).toEqual(['scoped.css: @scope (.outer:has(.x))']);
 });
 
-it('checks nesting through a plain scope at-rule without rejecting the scope itself', () => {
+it('rejects an otherwise plain scope nested inside a :has() style rule', () => {
   expect(cssViolations('@scope (.card) { .safe { color: red } }', 'scoped.css')).toEqual([]);
-  expect(
-    cssViolations('.a:has(.p) { @scope (.inner) { :scope { color: red } } }', 'scoped.css')
-  ).toEqual(['scoped.css: :is(.a:has(.p)) :scope']);
+  for (const selector of [':scope', '&']) {
+    expect(
+      cssViolations(`.else:has(.x) { @scope (.inner) { ${selector} { color: red } } }`, 'scoped.css')
+    ).toEqual(['scoped.css: @scope (.inner)']);
+  }
 });
 
 it('reads conditional rules and uses the expanded local class for &', () => {
@@ -294,7 +306,7 @@ it('keeps broad subjects out of the shared :has() invalidation set', async () =>
   expect(
     violations,
     'Blink shares one :has() invalidation set across the document. ' +
-      'Use a narrow class, ID, or attribute subject. Keep :has() out of @scope params ' +
-      'and away from ::first-letter and ::first-line subjects.'
+      'Use a narrow class, ID, or attribute subject. Keep :has() out of @scope params and ' +
+      'enclosing selectors, and away from ::first-letter and ::first-line subjects.'
   ).toEqual([]);
 }, 60_000);
