@@ -120,6 +120,29 @@ test.describe('workflow run cards fixture', () => {
   }
 });
 
+test('keeps a dark Arabic workflow shelf and open phases within the phone viewport', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=ar&theme=dark');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  const live = page.locator('[data-workflow-run-status="running"]');
+  const statusStrip = live.locator('[data-workflow-live-status]');
+  await expect(statusStrip).toHaveCSS('border-left-width', '0px');
+  await expect(statusStrip).not.toHaveCSS('border-right-width', '0px');
+  const phases = live.locator('summary');
+  await expect(phases.locator('svg')).toHaveCSS('transition-property', 'none');
+  await phases.click();
+  await expect(live.getByTitle('Audit', { exact: true })).toBeVisible();
+  await page.locator('[data-workflow-run-shelf]').getByRole('button').click();
+  await expectNoOverflow(page);
+  await page.screenshot({
+    path: testInfo.outputPath('workflow-run-cards-rtl-dark.png'),
+    fullPage: true,
+  });
+});
+
 test('keeps the selected receipt visible after closing Find in the phone timeline', async ({
   context,
   page,

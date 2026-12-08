@@ -160,6 +160,31 @@ describe('WorkflowRunCard', () => {
     }
     expect(screen.getByText(description)).toBeTruthy();
     expect(container.querySelector('[data-workflow-live-status]')?.textContent).toBe(expected);
+    if (expected === undefined)
+      expect(container.querySelector('[data-workflow-run-progress]')).toBeNull();
+  });
+
+  it('shows the live step distribution, leaving queued space and not double-counting cached steps', () => {
+    const { mx } = makeClient();
+    const counts = {
+      queued: 6,
+      completed: 8,
+      failed: 1,
+      indeterminate: 2,
+      running: 2,
+      waiting: 1,
+      cached: 5,
+    };
+    const { container } = render(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard card={makeCard({ counts })} roomId={ROOM_ID} />
+      </MatrixClientProvider>
+    );
+    const progress = container.querySelector('[data-workflow-run-progress]');
+    expect(progress?.getAttribute('aria-hidden')).toBe('true');
+    expect(Array.from(progress!.querySelectorAll('span'), (part) => part.style.inlineSize)).toEqual(
+      ['40%', '15%', '10%', '5%']
+    );
   });
 
   it('prefers the live run over the card it was posted with', () => {

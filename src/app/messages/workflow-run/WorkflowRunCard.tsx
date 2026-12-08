@@ -5,12 +5,12 @@ import { Button, Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../../matrix/hooks/useRoom';
+import type { WorkflowRunCounts } from '../../matrix/protocol/workflowFrame';
 import type { WorkflowRunCard as WorkflowRunCardData } from '../../matrix/protocol/workflowRunContent';
 import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualExpansionState';
-import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 import { VisuallyHidden } from '../question/QuestionCard.css';
 import { getWorkflowRunStore, selectWorkflowRun, useWorkflowRun } from '../live/workflowRunStore';
 import {
@@ -21,6 +21,7 @@ import {
   workflowRunStatusLabel,
 } from './workflowRunLabels';
 import {
+  hasWorkflowRunBadges,
   WorkflowPhasesDisclosure,
   WorkflowRunBadges,
   WorkflowRunControls,
@@ -30,6 +31,27 @@ import {
   WorkflowRunTitleBadges,
 } from './WorkflowRunSummary';
 import * as css from './WorkflowRunCard.css';
+
+function WorkflowRunProgress({ counts }: { counts: WorkflowRunCounts }) {
+  const { completed, failed, indeterminate, running, waiting, queued } = counts;
+  const total = completed + failed + indeterminate + running + waiting + queued;
+  if (total <= 0) return null;
+  const segments = { completed, failed: failed + indeterminate, running, waiting };
+  return (
+    <div className={css.Progress} data-workflow-run-progress="" aria-hidden="true">
+      {(Object.keys(segments) as (keyof typeof segments)[]).map((status) => {
+        const percent = Math.max(0, Math.min(100, (segments[status] / total) * 100));
+        return percent > 0 ? (
+          <span
+            key={status}
+            className={css.ProgressSegment[status]}
+            style={{ inlineSize: `${percent}%` }}
+          />
+        ) : null;
+      })}
+    </div>
+  );
+}
 
 export type WorkflowRunCardProps = {
   card: WorkflowRunCardData;
@@ -91,7 +113,7 @@ export function WorkflowRunCard({
         size="300"
         variant="Primary"
         fill="Soft"
-        className={finished ? css.GraphAction : undefined}
+        className={css.GraphAction}
         onClick={() => {
           getWorkflowRunStore(mx).showCard(roomId, sender ?? '', card, cardObservedAt, threadId);
           openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
@@ -112,9 +134,14 @@ export function WorkflowRunCard({
       leading={finished ? null : graphButton}
     />
   ) : (
-    !finished && graphButton && <div className={css.Row}>{graphButton}</div>
+    !finished && graphButton && <div className={css.Actions}>{graphButton}</div>
   );
-  const metrics = <WorkflowRunMetrics view={view} />;
+  const footer = (
+    <div className={css.CardFooter}>
+      <WorkflowRunMetrics view={view} />
+      {controls}
+    </div>
+  );
   const phaseDisclosure = <WorkflowPhasesDisclosure phases={phases} />;
   const subtitle = finished ? workflowRunReceiptLine(view, t, language) : undefined;
 
@@ -140,12 +167,12 @@ export function WorkflowRunCard({
                 setOpen(!open);
               }}
             >
-              <span className={css.StatusPill[status]} aria-hidden="true">
+              <span className={css.StatusGlyph[status]} aria-hidden="true">
                 {WORKFLOW_FINISHED_GLYPH[status]}
               </span>
               <span className={VisuallyHidden}>{workflowRunStatusLabel(status, t)}</span>
               <span className={css.HeaderText}>
-                <span className={css.HeaderLine} title={heading} {...ownDirectionLine}>
+                <span className={css.ReceiptTitle} title={heading} {...ownDirectionLine}>
                   {heading}
                 </span>
                 <span
@@ -166,10 +193,12 @@ export function WorkflowRunCard({
             {graphButton}
           </div>
           <div ref={panelRef} id={panelId} hidden={!open}>
-            <div className={`${disclosure.Body} ${css.Body}`}>
-              <div className={css.Row}>
-                <WorkflowRunBadges view={view} />
-              </div>
+            <div className={css.Body}>
+              {hasWorkflowRunBadges(view) && (
+                <div className={css.Row}>
+                  <WorkflowRunBadges view={view} />
+                </div>
+              )}
               <WorkflowRunDescription description={view.description} />
               {view.error && (
                 <Text size="T200" className={css.ErrorLine} {...ownDirectionBlock}>
@@ -177,29 +206,20 @@ export function WorkflowRunCard({
                 </Text>
               )}
               {phaseDisclosure}
-              {metrics}
-              {controls}
+              {footer}
             </div>
           </div>
         </>
       ) : (
         <>
-          <div className={css.Row}>
-            <span
-              className={
-                status === 'waiting'
-                  ? css.LiveStatusDot.waiting
-                  : `${css.LiveStatusDot.active} ${css.Pulse}`
-              }
-              aria-hidden="true"
-            />
+          <div className={css.LiveHeader}>
             <WorkflowRunTitleBadges heading={heading} view={view} showRunBadges />
           </div>
           <WorkflowRunDescription description={view.description} clamp />
           <WorkflowRunLiveStatus view={view} clamp hideDot />
+          <WorkflowRunProgress counts={view.counts} />
           {phaseDisclosure}
-          {metrics}
-          {controls}
+          {footer}
         </>
       )}
     </section>

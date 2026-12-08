@@ -1,4 +1,4 @@
-import { Activity, Fragment, type ReactNode, useId, useRef, useState } from 'react';
+import { Activity, type ReactNode, useId, useRef, useState } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -46,7 +46,7 @@ export function WorkflowRunShelf({
     <section className={css.Shelf} data-workflow-run-shelf="" data-message-disclosure="">
       <button
         ref={toggleRef}
-        className={css.Toggle}
+        className={css.ShelfToggle}
         type="button"
         data-message-id={open ? undefined : members[0].eventId}
         aria-expanded={open}
@@ -58,22 +58,29 @@ export function WorkflowRunShelf({
         }}
       >
         <span className={css.HeaderText}>
-          <span className={css.DotRow} aria-hidden="true">
-            {members.slice(0, DOT_LIMIT).map(({ eventId, status }) => (
-              <span key={eventId} className={css.FinishedDot[status]} />
-            ))}
-            {members.length > DOT_LIMIT && (
-              <span className={css.Pill}>+{members.length - DOT_LIMIT}</span>
+          <span className={css.ShelfTop}>
+            <span className={css.DotRow} aria-hidden="true">
+              {members.slice(0, DOT_LIMIT).map(({ eventId, status }) => (
+                <span key={eventId} className={css.FinishedDot[status]} />
+              ))}
+              {members.length > DOT_LIMIT && (
+                <span className={css.MoreDots}>+{members.length - DOT_LIMIT}</span>
+              )}
+            </span>
+            <span className={css.ShelfCount}>
+              {t('mindroomUi.workflowRun.shelf.count', { count: members.length })}
+            </span>
+            {senderName && (
+              <>
+                <span className={css.Muted} aria-hidden="true">
+                  ·
+                </span>
+                <span className={css.Subtitle} title={senderName} {...ownDirectionLine}>
+                  {senderName}
+                </span>
+              </>
             )}
           </span>
-          <span className={css.HeaderLine}>
-            {t('mindroomUi.workflowRun.shelf.count', { count: members.length })}
-          </span>
-          {senderName && (
-            <span className={css.Subtitle} title={senderName} {...ownDirectionLine}>
-              {senderName}
-            </span>
-          )}
           <span className={css.ShelfSummary} {...ownDirectionLine}>
             {workflowRunShelfLine(summary, t, language)}
           </span>
@@ -104,9 +111,9 @@ export function WorkflowRunShelf({
                 />
               );
               return (
-                <Fragment key={eventId}>
+                <div key={eventId} className={css.ShelfItem}>
                   {renderMember ? renderMember(member, receipt, open) : receipt}
-                </Fragment>
+                </div>
               );
             })}
           </Activity>
