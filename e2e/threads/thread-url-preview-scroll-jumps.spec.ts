@@ -234,8 +234,12 @@ const checkPreviewScroll = async (page: Page) => {
     const readGap = () =>
       scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
     await expect.poll(readGap).toBeLessThanOrEqual(1);
-    await scroller.dispatchEvent('touchstart');
-    await reader.scrollIntoViewIfNeeded();
+    await reader.evaluate((row) => {
+      const scroller = row.closest('[data-thread-header-scroller]')!;
+      scroller.dispatchEvent(new Event('touchstart'));
+      scroller.dispatchEvent(new Event('touchmove'));
+      row.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
     await expect(reader).toBeInViewport();
     const position = () => reader.evaluate((row) => row.getBoundingClientRect().top);
     const before = await position();

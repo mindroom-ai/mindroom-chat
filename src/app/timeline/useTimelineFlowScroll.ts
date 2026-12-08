@@ -183,9 +183,9 @@ export function useTimelineFlowScroll(options: {
       generation += 1;
       intent = { kind: 'anchor' };
       // Let the gesture's default scroll run before picking a new reading position.
-      scheduleCapture(allowFollow);
+      scheduleCapture(allowFollow, allowFollow ? el.scrollTop : undefined);
     };
-    const scheduleCapture = (allowFollow: boolean) => {
+    const scheduleCapture = (allowFollow: boolean, beforeGesture?: number) => {
       clearFrame();
       const expected = pane;
       frame = requestAnimationFrame(() => {
@@ -199,9 +199,13 @@ export function useTimelineFlowScroll(options: {
           restore();
           return;
         }
-        if (allowFollow && endOffset(el) - el.scrollTop <= 1)
+        // The tail can grow before a tap's frame settles, without the reader having moved.
+        if (allowFollow && (endOffset(el) - el.scrollTop <= 1 || el.scrollTop === beforeGesture)) {
           intent = { kind: 'follow' };
-        else snapshot();
+          restore();
+          return;
+        }
+        snapshot();
         publish(el);
       });
     };

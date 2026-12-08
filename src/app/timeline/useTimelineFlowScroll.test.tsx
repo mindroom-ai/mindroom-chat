@@ -221,6 +221,16 @@ it.each(['wheel', 'touchstart', 'End'])('keeps following growth after %s at the 
   expect(f.pane.scrollTop).toBe(790);
 });
 
+it('resumes follow if the tail grew before a stationary gesture settled', () => {
+  const f = fixture(true);
+  void act(() => f.pane.dispatchEvent(new Event('touchstart')));
+  f.heights.set(f.tail, 520);
+  f.report();
+  expect(f.pane.scrollTop).toBe(670);
+  f.runFrame();
+  expect(f.pane.scrollTop).toBe(790);
+});
+
 it('follows the first growth out of a non-scrollable viewport after a tap', () => {
   const f = fixture(true);
   for (const row of f.heights.keys()) f.heights.set(row, 30);
