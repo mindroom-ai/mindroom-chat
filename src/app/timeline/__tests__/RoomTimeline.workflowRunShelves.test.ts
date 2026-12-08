@@ -1,14 +1,16 @@
 import React from 'react';
 import { act } from 'react-test-renderer';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
-import { getWorkflowRunStore } from '../../messages/live/workflowRunStore';
 import {
   AGENT,
   START,
   workflowContent,
 } from '../../messages/workflow-run/workflowRunEvents.test-utils';
+import { toggleReaction } from '../../messages/reactions/reactionToggle';
+import { useFindTarget } from '../../shortcuts/findTarget';
+import type { useTimelineFind } from '../find/useTimelineFind';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
   create,
@@ -24,6 +26,15 @@ import {
   roomUnreadState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
+import { getWorkflowRunStore } from '../../messages/live/workflowRunStore';
+
+vi.mock('../../shortcuts/findTarget', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../shortcuts/findTarget')>()),
+  useFindTarget: vi.fn(),
+}));
+vi.mock('../../messages/reactions/reactionToggle', () => ({
+  toggleReaction: vi.fn(async () => undefined),
+}));
 
 importBeforeTests(() => import('../RoomTimeline'));
 
@@ -35,6 +46,8 @@ afterEach(() => {
   if (renderer) act(() => renderer?.unmount());
   renderer = undefined;
   store.clear();
+  vi.mocked(useFindTarget).mockClear();
+  vi.mocked(toggleReaction).mockClear();
 });
 
 const openTimeline = async ({
@@ -42,11 +55,15 @@ const openTimeline = async ({
   target,
   unread = false,
   differentDay = false,
+  withReaction = false,
+  find = false,
 }: {
   thread?: boolean;
   target?: string;
   unread?: boolean;
   differentDay?: boolean;
+  withReaction?: boolean;
+  find?: boolean;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -64,6 +81,13 @@ const openTimeline = async ({
   ];
   const timeline = makeTimeline(rows, { backwardToken: null });
   const room = makeRoom({ liveEvents: thread ? [root] : rows });
+  const relations = withReaction
+    ? {
+        getChildEventsForEvent: (id: string, relationType: string) =>
+          id === '$run2' && relationType === 'm.annotation' ? sampleReactions : undefined,
+      }
+    : undefined;
+  Object.assign(room.getUnfilteredTimelineSet(), { relations });
   if (thread) {
     room.getThread = () =>
       ({
@@ -72,6 +96,7 @@ const openTimeline = async ({
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => timeline,
           getTimelineForEvent: () => undefined,
+          relations,
         }),
       }) as never;
     threadRenderStateMock.threadEvents = rows;
@@ -94,6 +119,8 @@ const openTimeline = async ({
         room,
         threadId: thread ? threadId : undefined,
         eventId: target,
+        initialViewMode: find && !thread ? 'classic' : 'threaded',
+        extraProps: { findEnabled: find },
       })
     );
     await flushAsyncWork();
@@ -157,3 +184,76 @@ it.each([
   expect(drawn()).toEqual([threadId, '$run1', '$run2']);
   expect(shelves()).toHaveLength(0);
 });
+
+it.each([false, true])(
+  'reveals the later shelf member through Find (thread=%s)',
+  async (thread) => {
+    // This timeline renderer has no DOM; open Find through its registered shortcut handler.
+    vi.stubGlobal('HTMLElement', class {});
+    Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const { TimelineViewport } = await import('../TimelineViewport');
+    await openTimeline({ thread, find: true });
+    expect(drawn()).toEqual([threadId, '$run1']);
+    const find = () =>
+      renderer!.root.findByType(TimelineViewport).props.find as ReturnType<typeof useTimelineFind>;
+    const target = vi.mocked(useFindTarget).mock.lastCall?.[0];
+    act(() => {
+      expect(target?.handlers.open()).toBe(true);
+    });
+    act(() => find().bar.onQueryChange('Example workflow 2'));
+    expect(find().bar.matchCount).toBe(1);
+    expect(find().revealRequest?.eventId).toBe('$run2');
+    expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+    expect(shelves()).toHaveLength(0);
+
+    act(() => find().bar.onClose());
+    expect(drawn()).toEqual([threadId, '$run1']);
+    expect(shelves()).toHaveLength(1);
+  }
+);
+
+const sampleReactions = { getRelations: () => [makeEvent('$sample-reaction')] };
+
+it.each([false, true])(
+  'restores the later member’s message actions and reactions (thread=%s)',
+  async (thread) => {
+    const { Message } = await import('../../messages/Message');
+    await openTimeline({ thread, withReaction: true });
+    expect(drawn()).toEqual([threadId, '$run1']);
+    const toggle = shelves()[0]!.findByType('button');
+    act(() => (toggle.props.onClick as () => void)());
+    expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+    const message = renderer!.root
+      .findAllByType(Message)
+      .find((node) => node.props['data-message-id'] === '$run2');
+    expect(message?.props).toMatchObject({
+      canDelete: true,
+      canSendReaction: true,
+      relations: sampleReactions,
+    });
+    expect(message?.props.reactions).toMatchObject({
+      props: {
+        children: expect.arrayContaining([
+          expect.objectContaining({
+            props: expect.objectContaining({
+              event: message?.props.mEvent,
+              relations: sampleReactions,
+            }),
+          }),
+        ]),
+      },
+    });
+    const react = message?.props.onReactionToggle as NonNullable<
+      React.ComponentProps<typeof Message>['onReactionToggle']
+    >;
+    await act(async () => react('👍'));
+    expect(toggleReaction).toHaveBeenCalledWith(
+      matrixClientMock,
+      expect.objectContaining({
+        targetEventId: '$run2',
+        key: '👍',
+        threadId: thread ? threadId : undefined,
+      })
+    );
+  }
+);

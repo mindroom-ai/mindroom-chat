@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { Activity, Fragment, type ReactNode, useId, useRef, useState } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -17,11 +17,19 @@ export function WorkflowRunShelf({
   roomId,
   threadId,
   readOnly,
+  senderName,
+  renderMember,
 }: {
   group: WorkflowRunShelfGroup;
   roomId: string;
   threadId?: string;
   readOnly?: boolean;
+  senderName?: string;
+  renderMember?: (
+    member: WorkflowRunShelfGroup['members'][number],
+    receipt: ReactNode,
+    visible: boolean
+  ) => ReactNode;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
@@ -29,12 +37,13 @@ export function WorkflowRunShelf({
   const [open, setOpen] = usePersistedDisclosure(
     `${DISCLOSURE_KEY_PREFIX}workflow-shelf:${members[0].eventId}`
   );
+  const [opened, setOpened] = useState(false);
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, panelRef);
   return (
-    <section className={css.Surface} data-workflow-run-shelf="" data-message-disclosure="">
+    <section className={css.Shelf} data-workflow-run-shelf="" data-message-disclosure="">
       <button
         ref={toggleRef}
         className={css.Toggle}
@@ -43,6 +52,7 @@ export function WorkflowRunShelf({
         aria-controls={panelId}
         onClick={() => {
           if (!open) armReveal();
+          else setOpened(true);
           setOpen(!open);
         }}
       >
@@ -58,7 +68,12 @@ export function WorkflowRunShelf({
           <span className={css.HeaderLine}>
             {t('mindroomUi.workflowRun.shelf.count', { count: members.length })}
           </span>
-          <span className={css.Subtitle} {...ownDirectionLine}>
+          {senderName && (
+            <span className={css.Subtitle} title={senderName} {...ownDirectionLine}>
+              {senderName}
+            </span>
+          )}
+          <span className={css.ShelfSummary} {...ownDirectionLine}>
             {workflowRunShelfLine(summary, t, language)}
           </span>
         </span>
@@ -70,20 +85,31 @@ export function WorkflowRunShelf({
         <Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} aria-hidden />
       </button>
       <div ref={panelRef} id={panelId} hidden={!open} className={css.ShelfBody}>
-        {open &&
-          members.map(({ eventId, record }) => (
-            <WorkflowRunCard
-              key={eventId}
-              eventId={eventId}
-              card={record.card}
-              roomId={roomId}
-              threadId={threadId ?? record.threadId}
-              sender={record.sender}
-              updatedAt={record.receivedAt}
-              readOnly={readOnly}
-              nested
-            />
-          ))}
+        {/* Start lazy. Once opened, keep receipt controls alive without running hidden effects. */}
+        {(open || opened) && (
+          <Activity mode={open ? 'visible' : 'hidden'}>
+            {members.map((member) => {
+              const { eventId, record } = member;
+              const receipt = (
+                <WorkflowRunCard
+                  eventId={eventId}
+                  card={record.card}
+                  roomId={roomId}
+                  threadId={threadId ?? record.threadId}
+                  sender={record.sender}
+                  updatedAt={record.receivedAt}
+                  readOnly={readOnly}
+                  nested
+                />
+              );
+              return (
+                <Fragment key={eventId}>
+                  {renderMember ? renderMember(member, receipt, open) : receipt}
+                </Fragment>
+              );
+            })}
+          </Activity>
+        )}
       </div>
     </section>
   );

@@ -9,7 +9,7 @@ import {
   type WorkflowRunUsage,
   type WorkflowWaitingOn,
 } from '../../matrix/protocol/workflowFrame';
-import { formatCostUsd } from '../agent-run/aiRunDisplay';
+import { formatCostUsd, formatLowerBoundCostUsd } from '../agent-run/aiRunDisplay';
 import type { WorkflowRunView } from '../live/workflowRunStore';
 
 export const workflowRunCardUpdatedAt = (
@@ -172,13 +172,14 @@ export const workflowRunShelfLine = (
   language: string
 ) => {
   const { counts, completedSteps, costUsd, costUnknown } = summary;
-  const spent = costUsd === undefined ? undefined : formatCostUsd(costUsd, language);
   const cost =
-    spent === undefined
+    costUsd === undefined
       ? t('mindroomUi.workflowRun.shelf.costUnknown')
       : costUnknown
-        ? t('mindroomUi.workflowRun.shelf.costAtLeast', { spent })
-        : spent;
+        ? t('mindroomUi.workflowRun.shelf.costAtLeast', {
+            spent: formatLowerBoundCostUsd(costUsd, language),
+          })
+        : formatCostUsd(costUsd, language);
   return [
     t('mindroomUi.workflowRun.shelf.doneCount', { count: counts.completed }),
     counts.failed ? t('mindroomUi.workflowRun.failedCount', { count: counts.failed }) : undefined,

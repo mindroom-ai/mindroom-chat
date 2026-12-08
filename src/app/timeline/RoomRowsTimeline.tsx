@@ -307,7 +307,8 @@ export function RoomRowsTimeline({
       threadIndex.threadRecordMap,
       latestAtTop,
       readUptoAbsoluteIndex,
-    ])
+    ]),
+    !findSearching
   );
   const membershipFolds = useMembershipFolds({
     mx,

@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useAtomValue } from 'jotai';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import { shouldRenderUnreadDividerAt } from '../../event-store/timeline/timelineScrollUtils';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
@@ -7,6 +8,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
 import {
   getWorkflowRunStore,
   selectWorkflowRun,
@@ -185,14 +187,14 @@ const groupFinishedRuns = (
   return byAnchor.size ? { hiddenEventIds, byAnchor } : NO_SHELVES;
 };
 
-/** Pure row projection: no cards are registered until their own component mounts. */
+/** Pure row projection: never registers cards with the live store. */
 export const planWorkflowRunShelves = (rows: ShelfRows, getLive: GetLive = noLive) =>
   groupFinishedRuns(collectCandidates(rows), getLive);
 
-export const useWorkflowRunShelfPlan = (rows: ShelfRows): WorkflowRunShelfPlan => {
+export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
   const store = getWorkflowRunStore(useMatrixClient());
   const { roomId } = rows;
-  const segments = useMemo(() => collectCandidates(rows), [rows]);
+  const segments = useMemo(() => (enabled ? collectCandidates(rows) : []), [enabled, rows]);
   const hasRuns = segments.length > 0;
   const subscribe = useCallback(
     (listener: () => void) => (hasRuns ? store.subscribe(roomId, listener) : () => {}),
@@ -219,8 +221,26 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows): WorkflowRunShelfPlan =
     [getLive, segments]
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return useMemo(() => {
+  const plan = useMemo(() => {
     void snapshot;
     return groupFinishedRuns(segments, getLive);
   }, [getLive, segments, snapshot]);
+
+  // A durable edit can move a live card into a closed shelf before the card publishes it.
+  // Only forward the record in use by the open Graph panel, not every shelved card.
+  const panel = useAtomValue(workflowRunPanelAtom);
+  const inspected = useMemo(() => {
+    if (panel?.roomId !== roomId) return undefined;
+    for (const { members } of plan.byAnchor.values()) {
+      const member = members.find(({ record }) => record.card.run === panel.run);
+      if (member) return member.record;
+    }
+    return undefined;
+  }, [panel, plan, roomId]);
+  useEffect(() => {
+    if (!inspected) return;
+    const { sender, card, receivedAt, threadId } = inspected;
+    store.showCard(roomId, sender, card, receivedAt, threadId);
+  }, [inspected, roomId, store]);
+  return plan;
 };

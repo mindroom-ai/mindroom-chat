@@ -155,6 +155,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const cancelThreadScrollRef = useRef<(() => void) | undefined>(undefined);
   const onPrependBegin = useCallback(() => cancelThreadScrollRef.current?.(), []);
 
+  const [findSearching, setFindSearching] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
   const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
@@ -623,7 +624,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadSummaryTimeline.hiddenEventIds,
       secretRequestTimeline.hiddenEventIds,
       isHiddenBeforeFolding,
-    ])
+    ]),
+    !findSearching
   );
   const isTurnRowSkipped = useCallback(
     (event: MatrixEvent) =>
@@ -1009,6 +1011,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     void membershipRevision;
+    if (!findSearching) return [];
     return timelineFindEntries({
       events: threadEvents,
       isSkipped: (event) =>
@@ -1028,6 +1031,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
     });
   }, [
+    findSearching,
     timelineSetForRow,
     forkPrefix.parent,
     forkPrefixEventIds,
@@ -1061,6 +1065,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         mx.getRoom(forkPrefix.parent.roomId)?.hasEncryptionStateEvent?.())
     ),
     onDecrypted: forceDataRender,
+    onSearchActivity: setFindSearching,
     onRevealEvent: turnFolds.openForEvent,
     scrollToEvent: (id) => {
       cancelThreadBottomSettle();

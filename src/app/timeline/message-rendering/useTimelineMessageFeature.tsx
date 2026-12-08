@@ -66,9 +66,11 @@ import {
   getEditedEvent,
   getEventReactions,
   getLatestMessageContent,
+  getMemberDisplayName,
   getPendingEdits,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
+import { getMxIdLocalPart } from '../../matrix/matrix';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
@@ -578,7 +580,11 @@ export const useTimelineMessageFeature = ({
 
   /** The row of a message, approval, sticker or undecryptable event. */
   const renderMessageRow = useCallback(
-    (row: TimelineMessageRow, data: TimelineMessageData): ReactNode | null => {
+    (
+      row: TimelineMessageRow,
+      data: TimelineMessageData,
+      shelved?: { receipt: ReactNode; showEventId: boolean }
+    ): ReactNode | null => {
       void liveExpansionRevision;
       void roomMembersReady;
       void roomState;
@@ -601,7 +607,9 @@ export const useTimelineMessageFeature = ({
         kind === 'message' &&
         (!!editedEvent || !event.isDecryptionFailure?.()) &&
         hasUndecryptedNewerEdit(eventId, event, timelineSet, editedEvent);
-      renderedEventsRef.current?.push(...getPendingEdits(eventId, event, timelineSet));
+      // The shelf tracks replacements for all its members in the anchor's row capture.
+      const renderedEvents = shelved ? undefined : renderedEventsRef.current;
+      renderedEvents?.push(...getPendingEdits(eventId, event, timelineSet));
       const content = (
         kind === 'approval'
           ? getToolApprovalRenderContent(event.getOriginalContent(), editedEvent?.getContent())
@@ -624,7 +632,7 @@ export const useTimelineMessageFeature = ({
         // command, or an edit of it into another message, decrypts.
         const command = data.modelChanges.byMarkerId.get(eventId)?.command;
         if (command && command !== event) {
-          renderedEventsRef.current?.push(
+          renderedEvents?.push(
             command,
             ...getPendingEdits(command.getId() ?? '', command, timelineSet)
           );
@@ -638,7 +646,7 @@ export const useTimelineMessageFeature = ({
             data.forkPrefixEventIds
           );
           const markerRoom = rowEventRoom(client, room, marker.event, markerPrefixThreadId);
-          renderedEventsRef.current?.push(
+          renderedEvents?.push(
             marker.event,
             ...getPendingEdits(
               marker.eventId,
@@ -699,7 +707,7 @@ export const useTimelineMessageFeature = ({
       const editable = kind === 'message' && !readOnly;
       const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
       const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
-      inlinePastes?.forEach(({ event: file }) => renderedEventsRef.current?.push(file));
+      inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
       const collapseMode =
         inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
           ? 'always-expanded'
@@ -786,19 +794,10 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
       };
-      const shelf = data.workflowRunShelves?.byAnchor.get(eventId);
-      shelf?.members.slice(1).forEach(({ event: member, eventId: memberId }) => {
-        renderedEventsRef.current?.push(member, ...getPendingEdits(memberId, member, timelineSet));
-      });
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) =>
-        shelf ? (
-          <WorkflowRunShelf
-            group={shelf}
-            roomId={eventRoom.roomId}
-            threadId={prefixThreadId ?? threadId}
-            readOnly={readOnly}
-          />
+        shelved ? (
+          shelved.receipt
         ) : (
           <PasteAttachmentsContext
             value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
@@ -810,10 +809,7 @@ export const useTimelineMessageFeature = ({
       const voiceEcho = data.voiceTranscripts.byVoiceId.get(eventId);
       const voiceEchoId = voiceEcho?.getId() ?? '';
       if (voiceEcho) {
-        renderedEventsRef.current?.push(
-          voiceEcho,
-          ...getPendingEdits(voiceEchoId, voiceEcho, timelineSet)
-        );
+        renderedEvents?.push(voiceEcho, ...getPendingEdits(voiceEchoId, voiceEcho, timelineSet));
       }
       const voiceTranscript = voiceEcho ? (
         <VoiceTranscript
@@ -836,9 +832,7 @@ export const useTimelineMessageFeature = ({
       ) : data.voiceTranscripts.pendingVoiceIds.has(eventId) ? (
         <VoiceTranscriptPending />
       ) : null;
-      cards?.forEach(
-        (card) => 'canvas' in card && renderedEventsRef.current?.push(card.canvas.event)
-      );
+      cards?.forEach((card) => 'canvas' in card && renderedEvents?.push(card.canvas.event));
       const relations = getEventReactions(timelineSet, eventId);
       const canDelete =
         !readOnly &&
@@ -876,8 +870,8 @@ export const useTimelineMessageFeature = ({
       return (
         <React.Fragment key={eventId}>
           <Message
-            data-message-id={eventId}
-            data-message-item={row.index}
+            data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
+            data-message-item={shelved ? undefined : row.index}
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
@@ -985,7 +979,7 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {foldCaptionOnly || foldTextBody || inlinePastes
+              {shelved || foldCaptionOnly || foldTextBody || inlinePastes
                 ? renderContent(true)
                 : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}
@@ -1080,10 +1074,45 @@ export const useTimelineMessageFeature = ({
         );
       }
       if (deferUntilDecrypted(event)) return null;
-      renderedEventsRef.current?.push(event);
-      return renderMessageRow(row, data);
+      const shelf = data.workflowRunShelves?.byAnchor.get(eventId);
+      if (!shelf) {
+        renderedEventsRef.current?.push(event);
+        return renderMessageRow(row, data);
+      }
+      for (const { event: member, eventId: memberId } of shelf.members) {
+        const prefix = forkPrefixThreadId(member, memberId, data.forkPrefixEventIds);
+        const memberRoom = rowEventRoom(client, room, member, prefix);
+        const set = rowEditTimelineSet(memberRoom, prefix, row.timelineSet);
+        renderedEventsRef.current?.push(member, ...getPendingEdits(memberId, member, set));
+      }
+      const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
+      const sender = shelf.members[0].record.sender;
+      return (
+        <MessageAside key={eventId} data-message-id={eventId} data-message-item={row.index} spaced>
+          <WorkflowRunShelf
+            group={shelf}
+            roomId={room.roomId}
+            threadId={prefixThreadId ?? threadId}
+            readOnly={prefixThreadId !== undefined}
+            senderName={getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender}
+            renderMember={({ event: member, eventId: memberId }, receipt, visible) =>
+              renderMessageRow(
+                {
+                  ...row,
+                  event: member,
+                  eventId: memberId,
+                  collapse: true,
+                  previousEventId: undefined,
+                },
+                data,
+                { receipt, showEventId: visible && memberId !== eventId }
+              )
+            }
+          />
+        </MessageAside>
+      );
     },
-    [deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room]
+    [client, deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room, threadId]
   );
 
   /**

@@ -85,6 +85,10 @@ test.describe('workflow run cards fixture', () => {
       const shelfToggle = shelf.getByRole('button', { name: /3 workflows/ });
       await expect(shelfToggle).toHaveAttribute('aria-expanded', 'false');
       await expect(shelfToggle).toContainText('1 done · 1 failed · 1 cancelled');
+      await expect(shelfToggle.getByText(/6 steps done · at least/)).toHaveCSS(
+        'white-space',
+        'normal'
+      );
       await expect(shelf.locator('[data-workflow-run-card]')).toHaveCount(0);
       await expectNoOverflow(page);
       await shelfToggle.click();
@@ -92,7 +96,7 @@ test.describe('workflow run cards fixture', () => {
       await expect(shelf.locator('[data-workflow-run-status="failed"]')).toBeVisible();
       await expectNoOverflow(page);
       await shelfToggle.click();
-      await expect(shelf.locator('[data-workflow-run-card]')).toHaveCount(0);
+      await expect(shelf.locator('[data-workflow-run-status="failed"]')).toBeHidden();
 
       await expect(page.getByText('Answered: Yes')).toBeVisible();
       const option = page.getByRole('button', { name: 'Yes, deploy' });

@@ -40,13 +40,22 @@ export const workflowEvent = (
     ts?: number;
     sender?: string;
     costUsd?: number | null;
+    requester?: string;
   } = {}
-) =>
-  new MatrixEvent({
+) => {
+  const content = workflowContent(index, options.status, options.costUsd);
+  return new MatrixEvent({
     type: 'm.room.message',
     event_id: `$run${index}`,
     room_id: ROOM,
     sender: options.sender ?? AGENT,
     origin_server_ts: options.ts ?? START + index * 1000,
-    content: workflowContent(index, options.status, options.costUsd),
+    content: {
+      ...content,
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...content[WORKFLOW_RUN_CONTENT_KEY],
+        requester: options.requester,
+      },
+    },
   });
+};

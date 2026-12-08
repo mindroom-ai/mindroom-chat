@@ -37,17 +37,7 @@ export const useCanCancelBackgroundJob = (room: Room, readOnly = false): boolean
   );
 };
 
-/** Stop and Resume/Run again controls shared by the workflow run card and side panel. */
-export function WorkflowRunControls({
-  room,
-  run,
-  view,
-  jobId,
-  threadId,
-  readOnly = false,
-  leading,
-  onError,
-}: {
+type WorkflowRunControlsProps = {
   room: Room;
   run: string;
   view?: Pick<WorkflowRunView, 'status' | 'attempt' | 'requester'>;
@@ -56,13 +46,37 @@ export function WorkflowRunControls({
   readOnly?: boolean;
   leading?: ReactNode;
   onError?: (error: string | null) => void;
-}) {
+};
+
+/** Stop and Resume/Run again controls shared by the workflow run card and side panel. */
+export function WorkflowRunControls(props: WorkflowRunControlsProps) {
+  const { room, run, view } = props;
+  const status = view?.status ?? 'starting';
+  const actionState = isLiveWorkflowRunStatus(status) ? 'live' : status;
+  return (
+    <WorkflowRunAttemptControls
+      key={`${room.roomId}:${run}:${actionState}:${view?.attempt ?? 1}:${view?.requester ?? ''}`}
+      {...props}
+    />
+  );
+}
+
+function WorkflowRunAttemptControls({
+  room,
+  run,
+  view,
+  jobId,
+  threadId,
+  readOnly = false,
+  leading,
+  onError,
+}: WorkflowRunControlsProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const viewerId = mx.getUserId();
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const sentCancels = useSentCancels(room.roomId);
-  const [resumingAt, setResumingAt] = useState<{ status: string; attempt: number } | null>(null);
+  const [resumeDeadline, setResumeDeadline] = useState<number>();
   const [confirmingRunAgain, setConfirmingRunAgain] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const runAgainRef = useRef<HTMLButtonElement | null>(null);
@@ -70,17 +84,18 @@ export function WorkflowRunControls({
   const focusTargetRef = useRef<'cancel' | 'trigger' | null>(null);
 
   const status = view?.status ?? 'starting';
-  const attempt = view?.attempt ?? 1;
   const isLive = isLiveWorkflowRunStatus(status);
   const stopping = isLive && !!jobId && sentCancels.has(jobId);
-  const resuming =
-    resumingAt !== null && resumingAt.status === status && resumingAt.attempt === attempt;
+  const resuming = resumeDeadline !== undefined;
 
   useEffect(() => {
-    if (!resuming) return undefined;
-    const timer = window.setTimeout(() => setResumingAt(null), RESUME_TIMEOUT_MS);
+    if (resumeDeadline === undefined) return undefined;
+    const timer = window.setTimeout(
+      () => setResumeDeadline(undefined),
+      Math.max(0, resumeDeadline - Date.now())
+    );
     return () => window.clearTimeout(timer);
-  }, [resuming]);
+  }, [resumeDeadline]);
 
   const setError = (message: string | null) => {
     if (onError) onError(message);
@@ -98,11 +113,6 @@ export function WorkflowRunControls({
       : status === 'failed' || status === 'cancelled' || status === 'interrupted'
         ? 'resume'
         : null;
-
-  useEffect(() => {
-    focusTargetRef.current = null;
-    setConfirmingRunAgain(false);
-  }, [run, status, attempt, resumeMode]);
 
   useEffect(() => {
     if (focusTargetRef.current === 'cancel' && confirmingRunAgain && !resuming) {
@@ -132,11 +142,11 @@ export function WorkflowRunControls({
   const resume = async () => {
     if (resuming) return;
     setError(null);
-    setResumingAt({ status, attempt });
+    setResumeDeadline(Date.now() + RESUME_TIMEOUT_MS);
     try {
       await sendWorkflowRunResume(mx, room, threadId, run);
     } catch {
-      setResumingAt(null);
+      setResumeDeadline(undefined);
       setError(t('activity.actions.failed'));
     }
   };

@@ -96,6 +96,8 @@ export const ErrorLine = style({
 export const FreeTextInput = style({ flex: '1 1 auto', minInlineSize: 0 });
 
 export const Surface = style([disclosure.Surface, { maxInlineSize: toRem(540) }]);
+// Expanded shelves contain real message rows whose hover actions must not be clipped.
+export const Shelf = style([Surface, { overflow: 'visible' }]);
 export const Nested = style({ minInlineSize: 0, maxInlineSize: '100%' });
 export const ReceiptHeader = style({ display: 'flex', alignItems: 'center', minInlineSize: 0 });
 export const Toggle = style([disclosure.Header, { flex: 1, minInlineSize: 0 }]);
@@ -103,6 +105,11 @@ export const GraphAction = style({ flexShrink: 0, marginInlineEnd: space.S200 })
 export const HeaderText = style({ flex: 1, minInlineSize: 0 });
 export const HeaderLine = style([disclosure.Label, { display: 'block' }]);
 export const Subtitle = style([HeaderLine, { fontWeight: 400 }]);
+export const ShelfSummary = style({
+  display: 'block',
+  fontWeight: 400,
+  overflowWrap: 'anywhere',
+});
 export const InterruptedText = style({ color: color.Warning.Main });
 export const Body = style({ display: 'grid', minInlineSize: 0, gap: space.S200 });
 export const ShelfBody = style([disclosure.Body, { paddingInline: space.S100 }]);

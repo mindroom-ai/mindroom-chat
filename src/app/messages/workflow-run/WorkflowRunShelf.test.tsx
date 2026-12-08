@@ -1,31 +1,61 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react';
+import { EventEmitter } from 'node:events';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
+import type { PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_CONTROL_EVENT_TYPE,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../../matrix/protocol/workflowRunContent';
+import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
-import { ROOM, VIEWER, workflowEvent } from './workflowRunEvents.test-utils';
+import {
+  AGENT,
+  ROOM,
+  START,
+  VIEWER,
+  runId,
+  workflowContent,
+  workflowEvent,
+} from './workflowRunEvents.test-utils';
 import { WorkflowRunShelf } from './WorkflowRunShelf';
-import { planWorkflowRunShelves } from './workflowRunShelves';
+import { planWorkflowRunShelves, useWorkflowRunShelfPlan } from './workflowRunShelves';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const rows = (events: readonly MatrixEvent[]) => ({
+  roomId: ROOM,
+  events,
+  viewerId: VIEWER,
+  isHidden: () => false,
+  timelineSetFor: () => undefined,
+});
 
 it('shows bounded status dots and partial cost without registering any collapsed cards', () => {
   const events = [
-    workflowEvent(1),
+    workflowEvent(1, { costUsd: 0.509 }),
     workflowEvent(2, { status: 'failed', costUsd: null }),
     workflowEvent(3, { status: 'interrupted' }),
     workflowEvent(4, { status: 'cancelled' }),
     ...Array.from({ length: 6 }, (_, i) => workflowEvent(i + 5)),
   ];
-  const { byAnchor } = planWorkflowRunShelves({
-    roomId: ROOM,
-    events,
-    viewerId: VIEWER,
-    isHidden: () => false,
-    timelineSetFor: () => undefined,
-  });
+  const { byAnchor } = planWorkflowRunShelves(rows(events));
   const group = byAnchor.get('$run1')!;
   const mx = { getRoom: () => null } as unknown as MatrixClient;
   const store = getWorkflowRunStore(mx);
@@ -59,6 +89,119 @@ it('shows bounded status dots and partial cost without registering any collapsed
   expect(screen.getByRole('button', { name: /10 workflows/ }).getAttribute('aria-expanded')).toBe(
     'true'
   );
+  cleanup();
+  store.clear();
+});
+
+it('keeps confirmation and a pending Resume when the shelf is closed and reopened', async () => {
+  vi.useFakeTimers();
+  const group = planWorkflowRunShelves(
+    rows([
+      workflowEvent(1, { requester: VIEWER }),
+      workflowEvent(2, { status: 'failed', requester: VIEWER }),
+    ])
+  ).byAnchor.get('$run1')!;
+  const sendEvent = vi.fn(async () => ({ event_id: '$control' }));
+  const room = {
+    roomId: ROOM,
+    getLiveTimeline: () => ({ getState: () => null }),
+  } as unknown as Room;
+  const mx = Object.assign(new EventEmitter(), {
+    getRoom: () => room,
+    getUserId: () => VIEWER,
+    makeTxnId: () => 'sample-txn',
+    sendEvent,
+  }) as unknown as MatrixClient;
+  (room as unknown as { client: MatrixClient }).client = mx;
+  const store = getWorkflowRunStore(mx);
+  const showCard = vi.spyOn(store, 'showCard');
+  render(
+    <MatrixClientProvider value={mx}>
+      <WorkflowRunShelf group={group} roomId={ROOM} />
+    </MatrixClientProvider>
+  );
+  const shelf = screen.getByRole('button', { name: /2 workflows/ });
+  fireEvent.click(shelf);
+  fireEvent.click(screen.getByRole('button', { name: /Example workflow 1/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Example workflow 2/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume' })));
+  expect(sendEvent).toHaveBeenCalledWith(
+    ROOM,
+    WORKFLOW_CONTROL_EVENT_TYPE,
+    { action: 'resume', run: runId(2) },
+    'sample-txn'
+  );
+  showCard.mockClear();
+  fireEvent.click(shelf);
+  expect(screen.queryByRole('button', { name: 'Confirm run again' })).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(14_000);
+  });
+  expect(showCard).not.toHaveBeenCalled();
+
+  fireEvent.click(shelf);
+  expect(screen.getByRole('button', { name: 'Confirm run again' })).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+  expect(sendEvent).toHaveBeenCalledTimes(1);
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Resume' }).disabled).toBe(false);
+  cleanup();
+  store.clear();
+});
+
+it('forwards a terminal edit to the open Graph panel without mounting the shelf', () => {
+  const first = workflowEvent(1);
+  const second = workflowEvent(2, { status: 'running' });
+  const mx = {} as MatrixClient;
+  const store = getWorkflowRunStore(mx);
+  const jotai = createStore();
+  const original = parseWorkflowRunCard(second.getContent())!;
+  store.showCard(ROOM, AGENT, original, second.getTs());
+  openWorkflowRunPanel(jotai, ROOM, original.run);
+  const showCard = vi.spyOn(store, 'showCard');
+  const { result, rerender } = renderHook((props) => useWorkflowRunShelfPlan(props), {
+    initialProps: rows([first, second]),
+    wrapper: ({ children }: PropsWithChildren) => (
+      <Provider store={jotai}>
+        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+      </Provider>
+    ),
+  });
+  expect(result.current.byAnchor.size).toBe(0);
+  expect(store.getView(ROOM, original.run)?.status).toBe('running');
+  expect(showCard).not.toHaveBeenCalled();
+
+  const content = workflowContent(2, 'completed');
+  const edit = new MatrixEvent({
+    type: 'm.room.message',
+    event_id: '$edit-run2',
+    room_id: ROOM,
+    sender: AGENT,
+    origin_server_ts: START + 4000,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$run2' },
+      'm.new_content': {
+        ...content,
+        [WORKFLOW_RUN_CONTENT_KEY]: {
+          ...content[WORKFLOW_RUN_CONTENT_KEY],
+          graph: { log: ['Sample workflow finished'] },
+        },
+      },
+    },
+  });
+  second.makeReplaced(edit);
+  rerender(rows([first, second, edit]));
+  expect([...result.current.hiddenEventIds]).toEqual(['$run2']);
+  expect(store.getView(ROOM, original.run)).toMatchObject({
+    status: 'completed',
+    graph: { log: ['Sample workflow finished'] },
+  });
+  expect(showCard).toHaveBeenCalledTimes(1);
+  expect(store.getView(ROOM, runId(1))).toBeUndefined();
   cleanup();
   store.clear();
 });
