@@ -225,25 +225,26 @@ it.each([
   expect(f.pane.scrollTop).toBe(790);
 });
 
-it.each([
-  ['wheel up', () => new WheelEvent('wheel', { deltaY: -40 })],
-  ...['PageUp', 'ArrowUp', 'Home'].map((key) =>
-    [key, () => new KeyboardEvent('keydown', { key })] as const
-  ),
-  ['Shift+Space', () => new KeyboardEvent('keydown', { key: ' ', shiftKey: true })],
-])('lets %s leave the end even when native scrolling starts late', (_input, event) => {
-  const f = fixture(true);
-  void act(() => f.pane.dispatchEvent(event()));
-  f.runFrame();
-  expect(f.pane.scrollTop).toBe(670);
+it.each(['PageUp', 'ArrowUp', 'Home', 'Shift+Space', 'wheel up'])(
+  'lets %s leave the end even when native scrolling starts late',
+  (key) => {
+    const f = fixture(true);
+    const event =
+      key === 'wheel up'
+        ? new WheelEvent('wheel', { deltaY: -40 })
+        : new KeyboardEvent('keydown', key === 'Shift+Space' ? { key: ' ', shiftKey: true } : { key });
+    void act(() => f.pane.dispatchEvent(event));
+    f.runFrame();
+    expect(f.pane.scrollTop).toBe(670);
 
-  f.nativeScroll(630);
-  void act(() => f.pane.dispatchEvent(new Event('scroll')));
-  f.runFrame();
-  f.heights.set(f.tail, 520);
-  f.report();
-  expect(f.pane.scrollTop).toBe(630);
-});
+    f.nativeScroll(630);
+    void act(() => f.pane.dispatchEvent(new Event('scroll')));
+    f.runFrame();
+    f.heights.set(f.tail, 520);
+    f.report();
+    expect(f.pane.scrollTop).toBe(630);
+  }
+);
 
 it('resumes follow if the tail grew before a stationary gesture settled', () => {
   const f = fixture(true);
