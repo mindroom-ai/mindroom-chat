@@ -533,6 +533,8 @@ type MessageAbilities = Partial<Record<'canDelete' | 'canPinEvent' | 'canSendRea
 type MessageAppearance = {
   /** Continues the previous sender's group: no avatar or name header. */
   collapse: boolean;
+  /** The surrounding shelf supplies the timeline layout. */
+  embedded?: boolean;
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -856,6 +858,7 @@ export function Message({
   room,
   mEvent,
   collapse,
+  embedded,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
@@ -1275,9 +1278,9 @@ export function Message({
     // timing before its run details.
     const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
     const toolbarAnchorClass =
-      messageLayout === MessageLayout.Modern
-        ? !showHeader && css.MessageOptionsBaseCollapsed
-        : css.MessageOptionsBaseAbove;
+      embedded || messageLayout !== MessageLayout.Modern
+        ? css.MessageOptionsBaseAbove
+        : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
       <div
         ref={toolbarRef}
@@ -1368,23 +1371,24 @@ export function Message({
           />
         </div>
       ) : undefined;
-    const layout =
-      messageLayout === MessageLayout.Compact ? (
-        <CompactLayout before={header}>{body}</CompactLayout>
-      ) : messageLayout === MessageLayout.Bubble ? (
-        <BubbleLayout
-          before={renderAvatar(true)}
-          header={showHeader && header}
-          own={senderId === client.getUserId()}
-        >
-          {body}
-        </BubbleLayout>
-      ) : (
-        <ModernLayout before={showHeader ? renderAvatar(true) : collapsedTime}>
-          {showHeader && header}
-          {body}
-        </ModernLayout>
-      );
+    const layout = embedded ? (
+      body
+    ) : messageLayout === MessageLayout.Compact ? (
+      <CompactLayout before={header}>{body}</CompactLayout>
+    ) : messageLayout === MessageLayout.Bubble ? (
+      <BubbleLayout
+        before={renderAvatar(true)}
+        header={showHeader && header}
+        own={senderId === client.getUserId()}
+      >
+        {body}
+      </BubbleLayout>
+    ) : (
+      <ModernLayout before={showHeader ? renderAvatar(true) : collapsedTime}>
+        {showHeader && header}
+        {body}
+      </ModernLayout>
+    );
 
     return (
       <MessageBase
@@ -1393,6 +1397,7 @@ export function Message({
         highlight={highlight}
         className={css.MessageBase}
         collapse={!showHeader}
+        embedded={embedded}
         space={messageSpacing}
         selected={!!menuAnchor || edit}
         onContextMenu={openMenuAtPointer}

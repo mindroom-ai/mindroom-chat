@@ -253,6 +253,7 @@ it.each([false, true])(
       .findAllByType(Message)
       .find((node) => node.props['data-message-id'] === '$run2');
     expect(message?.props).toMatchObject({
+      embedded: true,
       canDelete: true,
       canSendReaction: true,
       relations: sampleReactions,

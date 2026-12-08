@@ -9,6 +9,7 @@ type MessageBaseProps = {
   space?: MessageSpacing;
   /** A follow-up from the same sender: no gap and no header. */
   collapse?: boolean;
+  embedded?: boolean;
   /** Passed for state events; adds no styling, and is kept off the DOM. */
   autoCollapse?: boolean;
   highlight?: boolean;
@@ -17,11 +18,14 @@ type MessageBaseProps = {
 
 /** The row of one timeline event, with spacing, highlight, and selection. */
 export const MessageBase = as<'div', MessageBaseProps>(
-  ({ className, space, collapse, autoCollapse, highlight, selected, ...props }, ref) => (
+  ({ className, space, collapse, embedded, autoCollapse, highlight, selected, ...props }, ref) => (
     <div
       {...props}
       ref={ref}
-      className={classNames(css.MessageBase({ space, collapse, highlight, selected }), className)}
+      className={classNames(
+        css.MessageBase({ space, collapse, embedded, highlight, selected }),
+        className
+      )}
     />
   )
 );

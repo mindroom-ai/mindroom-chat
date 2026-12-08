@@ -882,6 +882,7 @@ export const useTimelineMessageFeature = ({
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
+            embedded={Boolean(shelved)}
             highlight={highlighted}
             edit={editable && editingEventId === eventId ? true : undefined}
             onEditId={editable ? setEditingEventId : undefined}

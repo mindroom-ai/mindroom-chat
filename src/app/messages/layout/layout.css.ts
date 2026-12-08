@@ -31,6 +31,9 @@ export const MessageBase = recipe({
     collapse: {
       true: { marginTop: 0 },
     },
+    embedded: {
+      true: { marginTop: 0, paddingInline: 0, paddingBlock: toRem(2) },
+    },
     highlight: {
       true: { backgroundColor: color.Primary.Container },
       false: {},

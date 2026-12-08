@@ -123,7 +123,7 @@ test.describe('workflow run cards fixture', () => {
 test('keeps the selected receipt visible after closing Find in the phone timeline', async ({
   context,
   page,
-}) => {
+}, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable homeserver is not running');
   await page.setViewportSize({ width: 390, height: 844 });
   const { agent, roomId, rootId } = await openPanelRoom(context, page);
@@ -153,12 +153,20 @@ test('keeps the selected receipt visible after closing Find in the phone timelin
   await toggle.click();
 
   const selected = page.locator(`[data-message-id="${events[1]}"]`);
-  await selected.getByRole('button', { name: /Example workflow 2/ }).click();
+  const receiptToggle = selected.getByRole('button', { name: /Example workflow 2/ });
+  await expect(receiptToggle).toBeVisible();
+  const label = toggle.getByText('4 workflows', { exact: true });
+  const receipt = (await receiptToggle.boundingBox())!;
+  const headerLabel = (await label.boundingBox())!;
+  expect(receipt.x).toBeLessThan(headerLabel.x);
+  await receiptToggle.click();
   await selected.getByText('1 phase', { exact: true }).click();
   await expect(selected.getByTitle(phase)).toBeVisible();
   await selected.hover();
-  await expect(selected.locator('[data-message-toolbar]')).toBeVisible();
+  const toolbar = selected.locator('[data-message-toolbar]');
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
   await expectNoOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('expanded-workflow-shelf-phone.png') });
   await toggle.click();
 
   await page.keyboard.press('ControlOrMeta+f');
@@ -172,5 +180,5 @@ test('keeps the selected receipt visible after closing Find in the phone timelin
   await expect(find).toHaveCount(0);
   await expect(shelf.getByRole('button', { name: /2 workflows/ })).toBeVisible();
   await expect(selected).toBeInViewport();
-  await expect(selected.getByRole('button', { name: /Example workflow 2/ })).toBeVisible();
+  await expect(receiptToggle).toBeVisible();
 });
