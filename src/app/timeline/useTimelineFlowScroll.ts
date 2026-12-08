@@ -272,7 +272,7 @@ export function useTimelineFlowScroll(options: {
       port,
       restore,
       // Capture before SDK inserts can render, and again when pagination reaches scroll rest.
-      beforeLayout: () => {
+      beforeLayout: (takeOver = false) => {
         const active = current();
         if (!active) return;
         const skipLeading = latest.current.anchorSkipLeading ?? 0;
@@ -283,7 +283,8 @@ export function useTimelineFlowScroll(options: {
             const row = anchor && skipLeading > 0 && findFlowRow(active.inner, anchor.key);
             if (!row || Array.from(active.inner.children).indexOf(row) >= skipLeading) return;
           }
-        } else begin({ kind: 'anchor' });
+        } else if (takeOver) begin({ kind: 'anchor' });
+        else return;
         snapshot(undefined, false, skipLeading);
       },
       beforeHeaderResize: () => {

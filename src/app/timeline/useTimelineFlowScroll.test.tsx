@@ -192,7 +192,7 @@ it.each([false, true])(
     const f = fixture(false, { rootHeight: 100, scrollTop: 0, isPrepending: () => pending });
     clickLoadOlder(f.above);
     pending = true;
-    f.result.current.beforeLayout(); // onBegin runs before starting network pagination.
+    f.result.current.beforeLayout(true); // onBegin runs before starting network pagination.
     if (inFlightScroll) {
       f.scroll(6);
       f.runFrame();
@@ -213,6 +213,24 @@ it.each([false, true])(
     expect(f.pane.scrollTop).toBe(0); // Normal reading may anchor to the root again.
   }
 );
+
+it('takes over follow at pagination start but preserves a later Jump to Latest at quiescence', () => {
+  let pending = false;
+  const f = fixture(true, { rootHeight: 100, scrollTop: 0, isPrepending: () => pending });
+  const initialEnd = f.pane.scrollTop;
+  pending = true;
+  f.result.current.beforeLayout(true);
+  f.add('$new-1', 100);
+  f.report();
+  expect(f.pane.scrollTop).toBe(initialEnd);
+
+  f.result.current.port.followLatest(false);
+  expect(f.pane.scrollTop).toBe(initialEnd + 100);
+  f.result.current.beforeLayout(false);
+  f.add('$new-2', 100);
+  f.report();
+  expect(f.pane.scrollTop).toBe(initialEnd + 200);
+});
 
 it.each([false, true])(
   'holds the keyed row through prepend and resize (native anchoring: %s)',
