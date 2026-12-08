@@ -545,9 +545,13 @@ export const StopAll = style([
   },
 ]);
 
-// On a phone, leave the icon and its tooltip for Stop task and for Stop all when the mixed
-// inventory heading already names both jobs and services.
+// A phone hides the single task's label and swaps the mixed inventory's long label for "Stop all".
 export const StopLabel = style(hiddenOnPhone);
+export const CompactStopAllLabel = style({
+  display: 'none',
+  '@container': { [phone]: { display: 'inline' } },
+});
+export const MixedStopAll = style({});
 
 // "Stopping…" in Stop's place: a spinner in its slot, its words for screen readers.
 export const Stopping = style({
@@ -605,9 +609,11 @@ globalStyle(`${WithServiceInventory} ${CompactTitle}`, {
     [phone]: { display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' },
   },
 });
-globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > span`, {
-  '@container': { [compactJumpArea]: { display: 'none' } },
-});
+// Mixed inventory keeps a visible bulk label even when typing is inline.
+globalStyle(
+  `${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll}:not(${MixedStopAll}) > span`,
+  { '@container': { [compactJumpArea]: { display: 'none' } } }
+);
 // Let the warning's words give way, but reserve the icon alongside the job and typing counts.
 globalStyle(`${inlineStatus} ${SummaryWaiting}`, {
   '@container': {

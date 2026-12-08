@@ -263,6 +263,7 @@ function BackgroundJobsBarActive({
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
   const { stopAll: stopAllCopy } = model;
+  const mixedInventory = model.serviceInventory?.mixed;
   const stopAll = () => {
     bar.current?.focus();
     void cancel(
@@ -476,15 +477,20 @@ function BackgroundJobsBarActive({
                     <button
                       key="all"
                       type="button"
-                      className={css.StopAll}
+                      className={classNames(css.StopAll, mixedInventory && css.MixedStopAll)}
                       aria-label={stopAllCopy.label}
                       title={stopAllCopy.label}
                       onClick={stopAll}
                     >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      <span className={model.serviceInventory?.mixed ? css.StopLabel : undefined}>
+                      <span className={mixedInventory ? css.StopLabel : undefined}>
                         {stopAllCopy.label}
                       </span>
+                      {mixedInventory && (
+                        <span className={css.CompactStopAllLabel}>
+                          {t('mindroomUi.backgroundJobs.stopAll')}
+                        </span>
+                      )}
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}

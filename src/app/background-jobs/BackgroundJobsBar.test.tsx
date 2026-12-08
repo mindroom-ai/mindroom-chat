@@ -95,6 +95,8 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   StopButton: 'StopButton',
   StopAll: 'StopAll',
   StopLabel: 'StopLabel',
+  CompactStopAllLabel: 'CompactStopAllLabel',
+  MixedStopAll: 'MixedStopAll',
   Stopping: 'Stopping',
   Summary: 'Summary',
   SummarySeparator: 'SummarySeparator',
@@ -535,6 +537,22 @@ it.each([
     );
   }
 );
+
+it('renders compact mixed inventory and bulk Stop all copy without changing the button name', () => {
+  state.jobs = [job('a'), job('b', { service: true })];
+  render(null);
+  const fullLabel = 'mindroomUi.backgroundJobs.stopAllJobsAndServices';
+  const stopAll = screen.getByRole('button', { name: fullLabel });
+  expect(stopAll.getAttribute('title')).toBe(fullLabel);
+  expect(within(stopAll).getByText(fullLabel)).toBeDefined();
+  expect(within(stopAll).getByText('mindroomUi.backgroundJobs.stopAll')).toBeDefined();
+  expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.jobsAndServices', {
+      jobs: tr('mindroomUi.backgroundJobs.compactCount', { count: 1 }),
+      services: tr('mindroomUi.backgroundJobs.serviceCount', { count: 1 }),
+    })
+  );
+});
 
 it.each([
   {

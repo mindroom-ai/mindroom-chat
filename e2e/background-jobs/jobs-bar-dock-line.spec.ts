@@ -140,6 +140,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
   const workJob = job('job_1', 'placeholder_task_alpha');
   const approvalJob = { ...job('job_2', 'placeholder_task_beta'), status: 'awaiting_approval' };
   const jobs = [workJob, approvalJob];
+  const mixedJobs = [workJob, { ...approvalJob, status: 'running', service: true }];
   const publishJobs = (entries: Record<string, unknown>[]) =>
     sendStateEvent(
       HOMESERVER,
@@ -209,6 +210,16 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
       rows: bar.getByRole('listitem'),
       inline: page.locator('[data-inline-typing]'),
       following: page.locator('[data-room-following]'),
+    };
+  };
+  const mixedDock = (page: Page) => {
+    const bar = page.getByRole('region', { name: '1 background job and 1 service', exact: true });
+    const stop = bar.getByRole('button', { name: 'Stop all jobs and services', exact: true });
+    return {
+      bar,
+      stop,
+      fullLabel: stop.getByText('Stop all jobs and services', { exact: true }),
+      compactLabel: stop.getByText('Stop all', { exact: true }),
     };
   };
 
@@ -295,28 +306,37 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await expect(stopAllLabel).toBeVisible();
     expect(await stopAllRightGap()).toBeCloseTo(untypedStopAllGap, 0);
 
-    // With no typing, a long Following label still leaves room for both inventory counts.
-    await publishJobs([workJob, { ...approvalJob, status: 'running', service: true }]);
-    const mixed = page.getByRole('region', { name: '1 background job and 1 service', exact: true });
+    // With no typing, a long Following label still leaves room for the inventory and bulk Stop.
+    await publishJobs(mixedJobs);
+    const { bar: mixed, stop: mixedStop, fullLabel, compactLabel } = mixedDock(page);
     const mixedTitle = mixed.getByRole('button', { name: '1 job and 1 service', exact: true });
-    const mixedStop = mixed.getByRole('button', {
-      name: 'Stop all jobs and services',
-      exact: true,
-    });
-    await expect(mixedTitle).toBeVisible();
-    await expect(mixedStop).toBeVisible();
-    await expect(mixedStop.getByText('Stop all jobs and services', { exact: true })).toBeHidden();
-    expect(
-      await mixedTitle.getByText('1 job and 1 service', { exact: true }).evaluate((label) => {
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        const ink = range.getBoundingClientRect();
-        const box = label.getBoundingClientRect();
-        return ink.width > 0 && ink.left >= box.left - 0.5 && ink.right <= box.right + 0.5;
-      })
-    ).toBe(true);
-    await expectSeparateTouchTargets(mixedTitle.or(mixedStop));
+    const mixedHeading = mixedTitle.getByText('1 job and 1 service', { exact: true });
+    const expectMixedLabels = async () => {
+      await expect(fullLabel).toBeHidden();
+      await expect(mixedStop).toHaveAttribute('title', 'Stop all jobs and services');
+      for (const label of [mixedHeading, compactLabel]) {
+        await expect(label).toBeVisible();
+        expect(
+          await label.evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const ink = range.getBoundingClientRect();
+            const box = element.getBoundingClientRect();
+            return ink.width > 0 && ink.left >= box.left - 0.5 && ink.right <= box.right + 0.5;
+          })
+        ).toBe(true);
+      }
+      const headingBox = (await mixedTitle.boundingBox())!;
+      const stopBox = (await mixedStop.boundingBox())!;
+      expect(headingBox.x + headingBox.width).toBeLessThanOrEqual(stopBox.x);
+      await expectSeparateTouchTargets(mixedTitle.or(mixedStop));
+    };
+    await expectMixedLabels();
     await page.screenshot({ path: testInfo.outputPath('phone-mixed-inventory.png') });
+    await setTyping(true);
+    await expect(mixed.locator('[data-inline-typing]')).toBeVisible();
+    await expectMixedLabels();
+    await setTyping(false);
 
     // One waiting workflow shows Open, Thread and Stop with typing and Following on the same line.
     await publishJobs([
@@ -378,4 +398,8 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
   expect(focused.strip!.right).toBeLessThan(focused.bar!.left);
   await desktop.screenshot({ path: testInfo.outputPath('desktop-focused-strip.png') });
   await setTyping(false);
+  await publishJobs(mixedJobs);
+  const { fullLabel, compactLabel } = mixedDock(desktop);
+  await expect(fullLabel).toBeVisible();
+  await expect(compactLabel).toBeHidden();
 });
