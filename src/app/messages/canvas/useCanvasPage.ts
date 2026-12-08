@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
-import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 import {
   captureCacheStoreWriteLease,
+  downloadCachedAttachment,
   isCacheStoreWriteLeaseCurrent,
-} from '../../event-store/cache/db';
+} from '../../event-store/cache/attachmentRepository';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   MAX_CANVAS_DOCUMENT_BYTES,

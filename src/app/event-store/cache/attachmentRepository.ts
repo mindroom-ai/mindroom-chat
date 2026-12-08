@@ -34,6 +34,8 @@ import {
 } from '../../matrix/protocol/eventAttachments';
 import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
 
+export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent };
+
 export type CachedAttachmentSource = {
   tier?: EventAttachment['tier'];
   owner?: EventAttachmentOwner;

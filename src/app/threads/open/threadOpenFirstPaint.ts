@@ -8,7 +8,7 @@ import {
   getEventAttachmentOwner,
   getEventAttachmentOwnerForRevision,
 } from '../../matrix/protocol/eventAttachments';
-import { readUploadedCanvasDocument } from '../../matrix/protocol/chatUiProtocol';
+import { readCanvasNoticeRevision } from '../../matrix/protocol/chatUiProtocol';
 import {
   getCachedCanvasDocument,
   getCanvasDocumentCacheKey,
@@ -97,15 +97,16 @@ export const warmThreadContentCache = async (
       }
       // Loading more than this (including already warm pages) would evict the tail again.
       if (canvasPages.size >= MAX_CACHED_CANVAS_PAGES) continue;
-      const document = readUploadedCanvasDocument(content);
-      if (!document) continue;
+      const shown = readCanvasNoticeRevision(row, edit);
+      if (!shown || !('document' in shown.canvas)) continue;
+      const { document } = shown.canvas;
       const key = getCanvasDocumentCacheKey(document);
       if (canvasPages.has(key)) continue;
       canvasPages.add(key);
       if (getCachedCanvasDocument(mx, document) === undefined) {
         yield () =>
           hydrateCachedCanvasDocument(mx, row.getRoomId(), document, {
-            owner: readOwner(),
+            owner: getEventAttachmentOwnerForRevision(row, shown.revisionEventId, edit),
             signal,
           });
       }

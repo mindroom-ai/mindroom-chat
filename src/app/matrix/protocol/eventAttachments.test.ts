@@ -24,7 +24,7 @@ import {
   getCachedCanvasDocument,
   hydrateCachedCanvasDocument,
 } from '../../messages/canvas/useCanvasPage';
-import { MAX_CANVAS_DOCUMENT_BYTES, readUploadedCanvasDocument } from './chatUiProtocol';
+import { MAX_CANVAS_DOCUMENT_BYTES } from './chatUiProtocol';
 import {
   BACKGROUND_IMAGE_MAX_BYTES,
   collectEventAttachments,
@@ -493,12 +493,13 @@ it('prefetches canvas documents and tracks their replacement and redaction like 
   vi.stubGlobal('window', { crypto, atob, btoa, location: { protocol: 'https:' } });
   const { data, info } = await encryptAttachment(new TextEncoder().encode(html));
   const file = { ...info, url: encrypted };
-  const content = (reference: { url: string } | { file: typeof file }) => ({
+  const content = (reference: { url: string } | { file: typeof file }, inline?: true) => ({
     msgtype: 'm.notice',
     body: 'Open canvas',
     'io.mindroom.ui_action': {
       version: 1,
       action: 'show_canvas',
+      ...(inline ? { inline } : {}),
       canvas: {
         title: 'Report',
         document: { mimetype: 'text/html', size: html.length, ...reference },
@@ -506,20 +507,23 @@ it('prefetches canvas documents and tracks their replacement and redaction like 
     },
   });
   const root = event('$canvas', content({ url: plain }));
-  const edit = event(
-    '$canvas-edit',
-    {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$canvas' },
-      'm.new_content': content({ file }),
-    },
-    2
-  );
+  const makeEdit = (id: string, ts: number, inline?: true) =>
+    event(
+      id,
+      {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$canvas' },
+        'm.new_content': content({ file }, inline),
+      },
+      ts
+    );
+  const rejected = makeEdit('$rejected', 2, true);
+  const edit = makeEdit('$canvas-edit', 3);
   const redaction = new MatrixEvent({
     event_id: '$canvas-redaction',
     room_id: '!room',
     type: 'm.room.redaction',
     redacts: '$canvas',
-    origin_server_ts: 3,
+    origin_server_ts: 4,
     content: {},
   });
   expect(collectEventAttachments([root])[0]?.attachments).toMatchObject([
@@ -543,8 +547,15 @@ it('prefetches canvas documents and tracks their replacement and redaction like 
     saved: 1,
     missing: 0,
   });
+  await persistAttachmentEvents(mx, [root, rejected]);
+  await prefetchEventAttachments(mx, [root, rejected], { tier: 'message-content' });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect((await getCachedAttachmentMetadata(sessionId, plain))?.references).toMatchObject([
+    { eventId: '$canvas', revisionId: '', revisionTs: 1, status: 'cached' },
+  ]);
+  expect(await loadCachedAttachment(sessionId, encrypted)).toBeUndefined();
   await persistAttachmentEvents(mx, [root, edit]);
-  const document = readUploadedCanvasDocument(edit.getContent()['m.new_content'])!;
+  const document = { mxcUrl: encrypted, encryptedFile: file, size: html.length };
   expect(
     await hydrateCachedCanvasDocument(mx, root.getRoomId(), document, {
       owner: getEventAttachmentOwner(edit, root),
@@ -554,7 +565,7 @@ it('prefetches canvas documents and tracks their replacement and redaction like 
     expect.objectContaining({
       eventId: '$canvas',
       revisionId: '$canvas-edit',
-      revisionTs: 2,
+      revisionTs: 3,
       status: 'cached',
     }),
   ]);
@@ -570,6 +581,10 @@ const uploadedCanvas = (id: string, mxcUri: string) =>
     'io.mindroom.ui_action': {
       version: 1,
       action: 'show_canvas',
+      requester_id: '@alice:example.org',
+      agent_user_id: '@alice:example.org',
+      room_id: '!room',
+      thread_id: null,
       canvas: {
         title: 'Report',
         document: { url: mxcUri, mimetype: 'text/html', size: 100 },
@@ -577,13 +592,55 @@ const uploadedCanvas = (id: string, mxcUri: string) =>
     },
   });
 
+it('does not collect uploads hidden in text messages or stickers', () => {
+  const text = uploadedCanvas('$text', 'mxc://test/hidden');
+  text.event.content!.msgtype = 'm.text';
+  const sticker = uploadedCanvas('$sticker', 'mxc://test/sticker');
+  sticker.event.type = 'm.sticker';
+  expect(collectEventAttachments([text, sticker]).map(({ attachments }) => attachments)).toEqual([
+    [],
+    [],
+  ]);
+});
+
+it.each([
+  ['an accepted', {}, '$edit', 2, 'mxc://test/b'],
+  ['an inline-changing', { inline: true }, '', 1, 'mxc://test/a'],
+  ['a requester-changing', { requester_id: '@bob:example.org' }, '', 1, 'mxc://test/a'],
+] as const)(
+  'collects the displayed canvas revision for %s edit, bundled or standalone',
+  (_, authority, revisionId, revisionTs, mxcUri) => {
+    const root = uploadedCanvas('$canvas', 'mxc://test/a');
+    const content = uploadedCanvas('$unused', 'mxc://test/b').getContent();
+    const edit = event(
+      '$edit',
+      {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$canvas' },
+        'm.new_content': {
+          ...content,
+          'io.mindroom.ui_action': { ...content['io.mindroom.ui_action'], ...authority },
+        },
+      },
+      2
+    );
+    const bundled = new MatrixEvent({
+      ...root.event,
+      unsigned: { 'm.relations': { 'm.replace': edit.event } },
+    });
+    const expected = [{ eventId: '$canvas', revisionId, revisionTs, attachments: [{ mxcUri }] }];
+    expect(collectEventAttachments([bundled])).toMatchObject(expected);
+    expect(collectEventAttachments([edit, root])).toMatchObject(expected);
+    expect(collectEventAttachments([edit])).toEqual([]);
+  }
+);
+
 it.each(['prefetch', 'on-demand'] as const)(
   'rejects a blank canvas during %s without poisoning Retry',
   async (firstLoad) => {
     const mxcUri = `mxc://test/retry-canvas-${firstLoad}`;
     const canvas = uploadedCanvas('$retry-canvas', mxcUri);
     const roomId = canvas.getRoomId()!;
-    const document = readUploadedCanvasDocument(canvas.getContent())!;
+    const document = { mxcUrl: mxcUri, size: 100 };
     const owner = getEventAttachmentOwner(canvas);
     const hydrate = () => hydrateCachedCanvasDocument(mx, roomId, document, { owner });
     const html = '<p>Report</p>';
@@ -616,7 +673,7 @@ it('does not publish a canvas download that completes after its room cache was c
   const mxcUri = 'mxc://test/clear-canvas';
   const canvas = uploadedCanvas('$clear-canvas', mxcUri);
   const roomId = canvas.getRoomId()!;
-  const document = readUploadedCanvasDocument(canvas.getContent())!;
+  const document = { mxcUrl: mxcUri, size: 100 };
   const owner = getEventAttachmentOwner(canvas);
   await persistAttachmentEvents(mx, [canvas]);
   let finish!: (response: Response) => void;

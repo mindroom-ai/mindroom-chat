@@ -1,4 +1,4 @@
-import { createClient, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadCachedAttachment,
@@ -22,7 +22,8 @@ import {
   warmThreadContentCache,
 } from './threadOpenFirstPaint';
 
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: vi.fn(),
   hydrateCachedLongText: vi.fn(async () => ({})),
 }));
@@ -153,16 +154,21 @@ describe('createThreadFirstPaintGate', () => {
 });
 
 const canvasDoc = (index: number) => ({ mxcUrl: `mxc://example.org/canvas-${index}`, size: 12 });
-const canvasReply = (index: number) => {
+const canvasReply = (index: number, msgtype = 'm.notice', authority?: Record<string, unknown>) => {
   const { mxcUrl, size } = canvasDoc(index);
   return new MatrixEvent({
     ...reply(index).event,
     content: {
       ...reply(index).getContent(),
-      msgtype: 'm.notice',
+      msgtype,
       'io.mindroom.ui_action': {
         version: 1,
         action: 'show_canvas',
+        requester_id: '@alice:example.org',
+        agent_user_id: '@mindroom_dev:example.org',
+        room_id: '!room:example.org',
+        thread_id: '$root',
+        ...authority,
         canvas: { title: 'Report', document: { url: mxcUrl, size, mimetype: 'text/html' } },
       },
     },
@@ -251,6 +257,58 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
   expect(pending.size).toBe(0);
   expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3', 'canvas-2']);
 });
+
+it('does not warm a canvas upload hidden in a text message', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  await warmThreadContentCache(
+    mx,
+    [canvasReply(1, 'm.text')],
+    undefined,
+    new AbortController().signal
+  );
+  expect(downloadCachedAttachment).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['an accepted', {}, 3, '$reply-3'],
+  ['an inline-changing', { inline: true }, 1, ''],
+  ['a requester-changing', { requester_id: '@bob:example.org' }, 1, ''],
+] as const)(
+  'warms the displayed canvas revision for %s relation edit',
+  async (_, authority, shown, revisionId) => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+    const root = canvasReply(1);
+    const canvasEdit = (index: number, overrides?: Record<string, unknown>) => {
+      const updated = canvasReply(index, 'm.notice', overrides);
+      return new MatrixEvent({
+        ...updated.event,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: root.getId() },
+          'm.new_content': updated.getContent(),
+        },
+      });
+    };
+    root.makeReplaced(canvasEdit(2));
+    const room = new Room(root.getRoomId()!, mx, mx.getSafeUserId());
+    const timelineSet = room.getUnfilteredTimelineSet();
+    timelineSet.relations.aggregateChildEvent(canvasEdit(3, authority), timelineSet);
+
+    const html = '<p>Report</p>';
+    vi.mocked(downloadCachedAttachment).mockResolvedValue(new Blob([html]));
+    await warmThreadContentCache(mx, [root], timelineSet, new AbortController().signal);
+    expect(downloadCachedAttachment).toHaveBeenCalledExactlyOnceWith(
+      mx,
+      expect.objectContaining({ mxcUri: canvasDoc(shown).mxcUrl }),
+      expect.objectContaining({
+        roomId: '!room:example.org',
+        eventId: '$reply-1',
+        revisionId,
+        revisionTs: shown,
+      })
+    );
+    expect(getCachedCanvasDocument(mx, canvasDoc(shown))).toBe(html);
+  }
+);
 
 it('keeps the newest canvas pages when a thread has more uploads than the cache can hold', async () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });

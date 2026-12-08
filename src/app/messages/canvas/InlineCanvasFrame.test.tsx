@@ -24,7 +24,8 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const download = vi.hoisted(() => vi.fn());
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: download,
 }));
 const windows = vi.hoisted(() => new WeakMap<object, Window>());
