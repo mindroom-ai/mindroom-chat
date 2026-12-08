@@ -11,6 +11,7 @@ import { abortableDelay } from '../lib/waitForScheduledWork';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
+import { isMatrixHttpRoute } from '../matrix/isMatrixHttpRoute';
 import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
@@ -143,7 +144,9 @@ export class MindroomTransport {
     if (init.signal?.aborted) throw cancelled();
     if (this.disposed) throw noDirect();
     const carrier = pinnedCarrier(init, this.directOrigin);
-    const canFallback = this.matrix !== undefined && carrier === undefined;
+    const routePath = path.split(/[?#]/, 1)[0] ?? '';
+    const matrixEligible = isMatrixHttpRoute(routePath, init.method);
+    const canFallback = this.matrix !== undefined && carrier === undefined && matrixEligible;
     const backedOff = canFallback && Date.now() < this.retryAt;
     const sendMatrix = (signal = init.signal) => {
       if (!this.matrix || carrier === 'direct') throw noDirect();
@@ -297,6 +300,8 @@ export class MindroomTransport {
       const direct = this.direct?.trySendNow(path, directRequestInit(init));
       if (direct || carrier === 'direct') return direct;
     }
+    const routePath = path.split(/[?#]/, 1)[0] ?? '';
+    if (!isMatrixHttpRoute(routePath, init.method)) return;
     validateMindroomPath(path);
     await this.matrix?.sendNow?.(path, init);
   }

@@ -10,7 +10,7 @@ import { isDirectOriginEligible, MindroomTransport, mindroomTransport } from './
 import { mindroomTransports } from './mindroomTransportLifecycle';
 
 const ORIGIN = 'https://mindroom.example';
-const PATH = '/api/plugins';
+const PATH = '/api/plugins/demo/items';
 const fake = (hybrid = true, hasPeer = true, advertised = false) => {
   const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ plugins: [] })
@@ -32,7 +32,8 @@ const fake = (hybrid = true, hasPeer = true, advertised = false) => {
     request,
   });
   const send = vi.fn(async () => new Response('matrix'));
-  const matrix = { hasPeer, advertised, send };
+  const sendNow = vi.fn(async () => undefined);
+  const matrix = { hasPeer, advertised, send, sendNow };
   const transport = new MindroomTransport(ORIGIN, ORIGIN, sessions, hybrid ? matrix : undefined);
   disposals.add(transport);
   return { signIn, target, request, send, matrix, transport };
@@ -215,16 +216,69 @@ it('backs off 30s, 60s, 120s, then at most 300s, and resets online', async () =>
   expect(signIn).toHaveBeenCalledTimes(8);
 });
 
-it.each(['GET', 'POST'])(
-  'fails over %s after a refused sign-in, before target dispatch',
+it.each([
+  ['GET', `${PATH}?a=1`],
+  ['POST', '/api/github/request'],
+])('fails over %s %s after a refused sign-in, before target dispatch', async (method, path) => {
+  const { transport, signIn, target, send } = fake();
+  signIn.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect(await (await transport.send(path, { method })).text()).toBe('matrix');
+  expect(target).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledExactlyOnceWith(path, { method });
+});
+
+it.each(['PUT', 'DELETE'])(
+  'keeps %s /api/github/token direct even during backoff',
   async (method) => {
-    const { transport, signIn, target, send } = fake();
+    vi.useFakeTimers();
+    const { transport, signIn, target, request, send } = fake();
+    const path = '/api/github/token';
+    const init = { method };
     signIn.mockResolvedValueOnce(new Response(null, { status: 403 }));
-    expect(await (await transport.send(PATH, { method })).text()).toBe('matrix');
-    expect(target).not.toHaveBeenCalled();
-    expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method });
+    await expect(transport.request(path, init)).rejects.toMatchObject({ status: 403 });
+    expect(send).not.toHaveBeenCalled();
+
+    target.mockRejectedValueOnce(new TypeError('direct connection lost'));
+    expect(await (await transport.send(`${PATH}?a=1`)).text()).toBe('matrix');
+    send.mockClear();
+
+    target.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(transport.send(path, init)).resolves.toMatchObject({ status: 204 });
+    expect(request).toHaveBeenLastCalledWith(`${ORIGIN}${path}`, expect.objectContaining(init));
+    expect(send).not.toHaveBeenCalled();
   }
 );
+
+it('does not start a speculative Matrix read for a direct-only route', async () => {
+  vi.useFakeTimers();
+  const { target, transport, request, send } = fake();
+  const path = '/api/github/token';
+  target.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => setTimeout(() => resolve(Response.json({ direct: true })), 5_000))
+  );
+  const result = transport.request(path);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).resolves.toEqual({ direct: true });
+  expect(request).toHaveBeenLastCalledWith(`${ORIGIN}${path}`, expect.anything());
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('preserves a direct failure for a relative SDK path', async () => {
+  const { target, transport, send } = fake();
+  target.mockRejectedValueOnce(new TypeError('direct connection lost'));
+  await expect(transport.request(PATH.slice(1))).rejects.toMatchObject({ status: 0 });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('sendNow only falls back to Matrix for eligible routes without a direct session', async () => {
+  const { transport, matrix, request } = fake();
+  await transport.sendNow('/api/github/token', { method: 'DELETE' });
+  await transport.sendNow('/api/github/status', { method: 'POST' });
+  await transport.sendNow(`${PATH}?a=1`, { method: 'PATCH' });
+  expect(matrix.sendNow).toHaveBeenCalledExactlyOnceWith(`${PATH}?a=1`, { method: 'PATCH' });
+  expect(request).not.toHaveBeenCalled();
+});
 
 it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503', async (method) => {
   vi.useFakeTimers();
@@ -306,7 +360,7 @@ it('checks the direct bearer after a pre-open socket close even during direct ba
 
   expect(send).not.toHaveBeenCalled();
   const [url, init] = request.mock.calls[0] ?? [];
-  expect(url).toBe(`${ORIGIN}${PATH}`);
+  expect(url).toBe(`${ORIGIN}/api/plugins`);
   expect(init?.method ?? 'GET').toBe('GET');
   expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session');
   expect(next).toMatchObject({ protocols: ['mindroom-session', 'mindroom-session.renewed'] });

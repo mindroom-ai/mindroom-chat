@@ -17,7 +17,7 @@ import { useRoomMindroomServer } from '../app/computer/useRoomMindroomServer';
 import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 import { requestAudienceOpenIdToken } from '../app/matrix/openidAudience';
-import { serverAt } from './internal/serverAt';
+import { httpForTransport, serverAt, serverForTransport } from './internal/serverAt';
 
 export { ComputerApiError, MindroomServerError };
 export type { ComputerSessionClient };
@@ -29,18 +29,19 @@ export type MindroomServer = {
   origin: string;
   /**
    * Sends a request to `path` on the server, such as `/api/plugins/<name>/rooms/<room ID>/hello`,
-   * with the signed-in user's session as bearer and no cookies, and resolves with the answer's
-   * JSON, or undefined for an empty answer. Rejects with `MindroomServerError`: `status` 0 for no
-   * answer or one that is not JSON, else the refusal's status and its parsed `body`. A path that
-   * leads to another origin rejects with a `TypeError` before anything is sent.
+   * and resolves with the answer's JSON, or undefined for an empty answer. Direct requests use the
+   * signed-in user's session as bearer and no cookies. A room's server can fall back to Matrix HTTP
+   * for eligible `/api/` paths. Rejects with `MindroomServerError`: `status` 0 for no answer or one
+   * that is not JSON, else the refusal's status and its parsed `body`. A path that leads to another
+   * origin rejects with a `TypeError` before anything is sent.
    */
   request: <T = unknown>(path: string, init?: RequestInit) => Promise<T>;
   /**
    * Sends a request to `path` on the server as `request` does, asking for JSON unless `init`'s
    * headers name an `Accept`, never from the HTTP cache, and resolves with the answer's `Response`
-   * whatever its type or status, such as an image a route serves. A 401 signs in again and sends
-   * once more. Rejects as `request` does when there is no answer or the sign-in fails, and with a
-   * `TypeError` for a path that leads to another origin before anything is sent.
+   * whatever its type or status, such as an image a route serves. A direct 401 signs in again and
+   * sends once more. Rejects as `request` does when there is no answer or the sign-in fails, and
+   * with a `TypeError` for a path that leads to another origin before anything is sent.
    */
   send: (path: string, init?: RequestInit) => Promise<Response>;
   /**
@@ -63,6 +64,14 @@ export type MindroomServer = {
   token: (options?: { signal?: AbortSignal; refused?: string }) => Promise<string>;
 };
 
+/** The room's HTTP transport, including when it has no direct server origin. */
+export type MindroomHttp = {
+  /** Stable transport identity for keying requests, not a URL. */
+  key: string;
+  request: MindroomServer['request'];
+  send: MindroomServer['send'];
+};
+
 /**
  * The MindRoom server of the room `roomId`, by the rule call transcripts use: the newest one the
  * room's agents published that `config.json` trusts (its `mindroom.computers.apiUrl`, or one on
@@ -75,12 +84,17 @@ export type MindroomServer = {
  */
 export const useMindroomServer = (roomId: string): MindroomServer | undefined => {
   const mx = useMatrixClient();
-  const { apiUrl } = useRoomMindroomServer(mx, roomId);
-  return apiUrl ? serverAt(mx, apiUrl) : undefined;
+  const { apiUrl, transport } = useRoomMindroomServer(mx, roomId);
+  return apiUrl
+    ? transport
+      ? serverForTransport(transport, apiUrl)
+      : serverAt(mx, apiUrl)
+    : undefined;
 };
 
 /**
- * The room's MindRoom server as `useMindroomServer` gives it, `pending` with no `server` while the
+ * The room's `server` as `useMindroomServer` gives it, and its `http` transport, which can also
+ * reach eligible routes in a Matrix-only room. Both are undefined while `pending`, when the
  * room's members or the homeserver's answer on binding sign-in tokens are not in yet. Once both
  * are in, the server can still change, as when an agent that just joined publishes its own. A
  * check that could not reach the homeserver counts as an answer that it does not bind them, and a
@@ -91,10 +105,19 @@ export const useMindroomServer = (roomId: string): MindroomServer | undefined =>
  */
 export const useMindroomServerStatus = (
   roomId: string
-): { server: MindroomServer | undefined; pending: boolean } => {
+): { server: MindroomServer | undefined; http: MindroomHttp | undefined; pending: boolean } => {
   const mx = useMatrixClient();
-  const { apiUrl, pending } = useRoomMindroomServer(mx, roomId);
-  return { server: !pending && apiUrl ? serverAt(mx, apiUrl) : undefined, pending };
+  const { apiUrl, transport, pending } = useRoomMindroomServer(mx, roomId);
+  return {
+    server:
+      !pending && apiUrl
+        ? transport
+          ? serverForTransport(transport, apiUrl)
+          : serverAt(mx, apiUrl)
+        : undefined,
+    http: !pending && transport ? httpForTransport(transport) : undefined,
+    pending,
+  };
 };
 
 /** An agent of the room with a computer, as `useRoomComputers` gives it. */

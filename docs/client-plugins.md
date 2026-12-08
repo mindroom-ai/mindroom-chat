@@ -110,10 +110,18 @@ It fills its parent, a flex column; its columns scroll sideways where they do no
 
 `server` reaches the room's MindRoom server, for a plugin whose MindRoom plugin serves routes under `/api/plugins/<name>/` (MindRoom's `docs/plugins.md`, "HTTP routes"): `useMindroomServer(roomId)` gives that server by the rule call transcripts use (the one the room's agents published while the homeserver binds sign-in tokens to it and the deployment trusts it, else `mindroom.computers.apiUrl` from `config.json`), or undefined in a room without a MindRoom agent or without either.
 Until the room's members and the homeserver's answer on binding tokens are in (at the page's start, and on a switch to a room whose members still load), it can be undefined, or the configured server with the published one after it;
-`useMindroomServerStatus(roomId)` gives `{ server, pending }`, `pending` with no `server` until both are in and then the server `useMindroomServer` gives, for a plugin that signs in at once or tells the person there is no server;
-that server can still change after, as when an agent that just joined publishes its own.
+`useMindroomServerStatus(roomId)` gives `{ server, http, pending }`, with neither adapter while `pending`. Once both checks are in, `server` is the same as `useMindroomServer` gives and `http` is the room's `MindroomHttp` transport, if available.
+The route can still change, as when an agent that just joined publishes its own server.
 A check that could not reach the homeserver counts as an answer that it binds no tokens, and a member list that could not load as the members the client has.
 A room the client does not know has no member list to wait for: once the homeserver answered, it has no server, and once the client learns of the room, as by a join or an invite, it is `pending` again until the room's members are in.
+
+#### `MindroomHttp`
+
+`http` has `request(path, init?)` and `send(path, init?)` like `server`, plus a stable `key` for keying work on the transport, not a URL.
+In a hybrid room, both adapters use the same transport: `server.request` and `server.send` automatically fall back to Matrix HTTP for eligible `/api/` paths, including `/api/plugins/<name>/*`, `GET /api/github/status` and `POST /api/github/request`.
+A mutation that might already have reached the direct server is never replayed over Matrix.
+In a joined room with a same-homeserver MindRoom agent but no server origin, `server` is undefined and `http` can reach eligible routes over Matrix alone. Use paths starting with `/api/` for Matrix HTTP.
+`openSocket`, `token` and direct-only routes like `PUT` and `DELETE /api/github/token` require `server` and stay on direct HTTP(S).
 
 #### Room computers
 
@@ -131,7 +139,7 @@ Retrying, reconnecting, choosing an agent for the person, drawing the screen and
 #### `MindroomServer`
 
 The server has its `origin`;
-`request(path, init?)`, which sends a request to that path as the signed-in user, with their client session as bearer and no cookies, and resolves with the answer's JSON, undefined for an empty answer, or rejects with `MindroomServerError` (its `status`, 0 without an answer or for one that is not JSON, and the parsed `body`), and rejects with a `TypeError` for a path that leads to another origin before sending anything;
+`request(path, init?)`, which sends a request to that path as the signed-in user (with their client session as bearer and no cookies on direct HTTP), and resolves with the answer's JSON, undefined for an empty answer, or rejects with `MindroomServerError` (its `status`, 0 without an answer or for one that is not JSON, and the parsed `body`), and rejects with a `TypeError` for a path that leads to another origin before sending anything;
 `send(path, init?)`, which sends as `request` does, never from the HTTP cache, and resolves with the answer's `Response` whatever its type or status, such as an image a route serves, and rejects as `request` does without an answer, when the sign-in fails or for another origin;
 `openSocket(path)`, which resolves with a `WebSocket` (`wss:`, or `ws:` for an `http:` server) that offers the session as `mindroom-session` and `mindroom-session.<token>`, as MindRoom's `client_stream` takes it, and rejects as `request` does when the sign-in fails;
 and `token({ signal?, refused? })`, the session's token for a request `send` cannot make, such as an upload that reports its progress through `XMLHttpRequest` with `Authorization: Bearer <token>`, asked for anew for each request and never kept: it signs in when there is no session or it is about to run out, and after a 401 the plugin asks again with `refused`, the token the server refused, which signs in again, and sends once more.
@@ -207,7 +215,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 75), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 76), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -286,6 +294,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 73 `messageBodyFormatters`
 - version 74 `matrix`'s `AuthenticatedImage`
 - version 75 `railTabs`, `room`'s `useThreadStatus` and `useThreadStatuses`, and `sidePanel` on `navigateRoom` and `navigateRoomThread`
+- version 76 `server`'s `MindroomHttp` and `useMindroomServerStatus().http`
 
 ## Page zoom
 
