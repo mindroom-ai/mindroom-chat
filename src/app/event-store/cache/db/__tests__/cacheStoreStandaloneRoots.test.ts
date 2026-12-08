@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto';
-import type { IEvent } from 'matrix-js-sdk';
+import { createClient, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { trustAgentsOfViewer } from '../../../../matrix/protocol/untrustedContent';
 import { deleteCacheStoreDb, saveRoomEventsToCache, saveThreadEventsToCache } from '..';
 import {
   isRawStandaloneRootCandidate,
@@ -50,19 +49,22 @@ it('skips unmarked plaintext notices before mapping, using bundled edit content'
 });
 
 it('skips marked encrypted carriers from the scheduler, not ordinary senders', () => {
-  trustAgentsOfViewer('@reader:example.org');
+  const viewer = '@reader:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room(roomId, mx, viewer);
   const raw = {
     ...message('$sealed', 1),
     type: 'm.room.encrypted',
     content: { 'io.mindroom.silent_scheduled': true },
   };
-  expect(isRawStandaloneRootCandidate(raw, roomId)).toBe(true);
+  expect(isRawStandaloneRootCandidate(raw, roomId, room)).toBe(true);
   const scheduled = { ...raw, sender: '@mindroom_router_test:example.org' };
-  expect(isRawStandaloneRootCandidate(scheduled, roomId)).toBe(false);
+  expect(isRawStandaloneRootCandidate(scheduled, roomId, room)).toBe(false);
   expect(
     isRawStandaloneRootCandidate(
       { ...scheduled, content: { 'io.mindroom.suppress_push': true } },
-      roomId
+      roomId,
+      room
     )
   ).toBe(true);
 });

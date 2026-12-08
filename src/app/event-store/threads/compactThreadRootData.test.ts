@@ -15,9 +15,10 @@ import {
 } from './compactThreadRootData';
 
 const AGENT_SENDER = '@mindroom_bot:example.org';
+const VIEWER = '@viewer:example.org';
 
 beforeAll(() => {
-  trustAgentsOfViewer('@viewer:example.org');
+  trustAgentsOfViewer(VIEWER);
   installEventContentGuard();
 });
 
@@ -90,6 +91,7 @@ const makeThread = (id: string, rootEvent?: ReturnType<typeof makeEvent>) =>
 describe('buildCompactThreadRootData', () => {
   const makeRoom = (eventsById?: Record<string, ReturnType<typeof makeEvent>>) =>
     ({
+      myUserId: VIEWER,
       getThread: () => undefined,
       getUnfilteredTimelineSet: () =>
         ({

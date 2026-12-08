@@ -1,8 +1,8 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { isMindroomAgentUserIdForViewer } from './agentIdentity';
 import { isRoomBoundAgent } from './agentRoomState';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
-import { isTrustedAgentSender } from './untrustedContent';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
 export const SILENT_SCHEDULE_TRIGGER_EVENT_TYPE = 'io.mindroom.scheduled.trigger';
@@ -18,13 +18,12 @@ const isScheduleCarrier = (type: unknown): boolean =>
   type === SILENT_SCHEDULE_TRIGGER_EVENT_TYPE ||
   type === 'io.mindroom.route';
 
-// Room history endpoints can omit room_id; use the room the caller read it from.
+// History can omit room_id. Trust the owning room's account, never another signed-in client.
 const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolean =>
-  isTrustedAgentSender(sender) ||
-  (typeof sender === 'string' &&
-    !!room &&
-    (roomId === undefined || roomId === room.roomId) &&
-    isRoomBoundAgent(room, sender));
+  typeof sender === 'string' &&
+  !!room &&
+  (roomId === undefined || roomId === room.roomId) &&
+  (isMindroomAgentUserIdForViewer(sender, room.myUserId) || isRoomBoundAgent(room, sender));
 
 export const isSilentScheduledRawEvent = (
   event: {
