@@ -146,7 +146,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
   tailLoaded,
 }: FetchedRelationOverviewUpdateOptions): CachedOverviewUpdate | null => {
   const { oldestTs, newestTs } = getMatrixEventTsRange(events);
-  const fetchedActivityTs = getCompactThreadActivityTs(rootId, events);
+  const fetchedActivityTs = getCompactThreadActivityTs(rootId, events, room);
   const liveActivityTs = currentRecord?.status.lastActivityTs ?? 0;
   const nextActivityTs =
     fetchedActivityTs !== undefined && fetchedActivityTs > liveActivityTs
@@ -155,7 +155,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
   const cachedPresentation = resolveThreadPresentationSnapshot({
     room,
     threadRootId: rootId,
-    thread: { events, timeline: events },
+    thread: { room, events, timeline: events },
     rootEvent: rootEvent ?? undefined,
   });
   const currentPresentation = currentRecord?.presentation;
@@ -263,6 +263,7 @@ export const resolveCachedOverviewUpdate = ({
     room,
   })?.sourceTs;
   const cachedActivityTs = getCompactCachedThreadActivityTs({
+    room,
     threadId: rootId,
     cachedPage,
     mapper,
@@ -275,7 +276,7 @@ export const resolveCachedOverviewUpdate = ({
   const cachedPresentation = resolveThreadPresentationSnapshot({
     room,
     threadRootId: rootId,
-    thread: { events: cachedEvents, timeline: cachedEvents },
+    thread: { room, events: cachedEvents, timeline: cachedEvents },
     rootEvent: cachedEvents.find((event) => event.getId() === rootId) ?? currentRootEvent,
   });
   const currentPresentation = currentRecord?.presentation;

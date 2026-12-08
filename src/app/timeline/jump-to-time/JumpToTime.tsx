@@ -182,7 +182,7 @@ export function JumpToTime({ room, threadId, requestClose }: JumpToTimeProps) {
             !event ||
             !isConfirmedMatrixEventId(eventId) ||
             eventId === threadId ||
-            !isVisibleThreadReplyEvent(event)
+            !isVisibleThreadReplyEvent(event, room)
           )
             continue;
           const ts = event.getTs();

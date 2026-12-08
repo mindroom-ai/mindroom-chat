@@ -41,7 +41,7 @@ export function timelineFindEntries({
 }: Options): TimelineFindEntry[] {
   // A silent audit is not searchable, but its dated break ends the preceding author group.
   const isSilentFold = (event: MatrixEvent) =>
-    !!isFoldBreak?.(event) && isSilentScheduledEvent(event);
+    !!isFoldBreak?.(event) && isSilentScheduledEvent(event, roomFor(event));
   const isDatedFold = (index: number) => {
     const event = events[index];
     return !!event && isSilentFold(event);
@@ -68,7 +68,7 @@ export function timelineFindEntries({
       !id ||
       !context ||
       event.isRedacted() ||
-      isSilentScheduledEvent(event) ||
+      isSilentScheduledEvent(event, roomFor(event)) ||
       isRowlessTimelineEvent(event) ||
       isQuietMarker?.(event)
     )

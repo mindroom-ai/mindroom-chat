@@ -2848,6 +2848,43 @@ describe('RoomCall native whole-phone screen share and companion folding', () =>
     expect(call.getState().nativeScreenShare).toBe(false);
   });
 
+  it.each(['grant', 'picker'])(
+    'switches to app sharing while native sharing waits for %s',
+    async (stage) => {
+      vi.stubGlobal('navigator', IPHONE);
+      fakes.nativeScreenShareAvailable = true;
+      const { call, mx } = setup();
+      await call.join();
+      const grant = pending<Awaited<ReturnType<typeof requestSfuGrant>>>();
+      if (stage === 'grant') vi.mocked(requestSfuGrant).mockReturnValueOnce(grant.promise);
+      const nativeStart = call.setNativeScreenShare(true);
+      if (stage === 'picker') await nativeStart;
+      else await settle();
+      expect(call.getState()).toMatchObject({
+        screenShare: false,
+        nativeScreenShareStatus: 'connecting',
+      });
+
+      const stop = pending<undefined>();
+      fakes.nativePlugin.stop.mockReturnValueOnce(stop.promise);
+      const appStart = call.setScreenShare(true);
+      const pickerOpened = onlyMediaRoom().localParticipant.setScreenShareEnabled.mock.calls.length;
+      fakes.nativeScreenListener?.({ generation: 1, state: 'broadcasting' });
+      grant.resolve({ url: 'wss://sfu.calls.test', jwt: 'jwt' });
+      stop.resolve(undefined);
+      try {
+        await Promise.all([appStart, nativeStart]);
+        expect(pickerOpened).toBe(1);
+        expect(fakes.nativePlugin.stop).toHaveBeenCalledTimes(1);
+        expect(fakes.nativePlugin.start).toHaveBeenCalledTimes(stage === 'picker' ? 1 : 0);
+        expect(mx.sendStateEvent).not.toHaveBeenCalled();
+        expect(call.getState()).toMatchObject({ screenShare: true, nativeScreenShare: false });
+      } finally {
+        await call.leave();
+      }
+    }
+  );
+
   it('surfaces typed native screen-share statuses and forwards picker sheet strings', async () => {
     vi.stubGlobal('navigator', IPHONE);
     fakes.nativeScreenShareAvailable = true;

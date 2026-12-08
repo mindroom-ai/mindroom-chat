@@ -8,8 +8,8 @@ import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
 
 import {
-  isSilentScheduledContent,
   isSilentScheduledEvent,
+  isSilentScheduledRawEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 
 const isStreamingEdit = (edit: MatrixEvent): boolean => {
@@ -21,32 +21,40 @@ const isStreamingEdit = (edit: MatrixEvent): boolean => {
 // An agent's reply counts from when it was sent, not from each edit while it streams.
 export const getThreadEditActivityTs = (
   edit: MatrixEvent | null | undefined,
-  target: MatrixEvent | undefined
+  target: MatrixEvent | undefined,
+  room: Room
 ): number | undefined =>
   edit &&
   (!target || edit.getSender() === target.getSender()) &&
-  !isSilentScheduledEvent(edit) &&
+  !isSilentScheduledEvent(edit, room) &&
   !isStreamingEdit(edit)
     ? edit.getTs()
     : undefined;
 
 export const getThreadEventActivityTs = (
   event: MatrixEvent | null | undefined,
+  room: Room,
   getSentTs: (event: MatrixEvent) => number = (event) => event.getTs()
 ): number | undefined => {
-  if (!event || isSilentScheduledEvent(event)) return undefined;
+  if (!event || isSilentScheduledEvent(event, room)) return undefined;
 
-  return Math.max(getSentTs(event), getThreadEditActivityTs(event.replacingEvent(), event) ?? 0);
+  return Math.max(
+    getSentTs(event),
+    getThreadEditActivityTs(event.replacingEvent(), event, room) ?? 0
+  );
 };
 
 const getPositiveTs = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 
-const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): number | undefined => {
+const getBundledThreadLatestEventTs = (
+  rootEvent: MatrixEvent | undefined,
+  room: Room
+): number | undefined => {
   const latestEvent: unknown =
     rootEvent?.getUnsigned()?.['m.relations']?.['m.thread']?.latest_event;
 
-  if (!isRecord(latestEvent) || isSilentScheduledContent(latestEvent.content)) return undefined;
+  if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent, room)) return undefined;
   if (
     !isVisibleThreadReplyEventType(
       typeof latestEvent.type === 'string' ? latestEvent.type : undefined
@@ -61,7 +69,7 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =
     latestEdit &&
-    !isSilentScheduledContent(latestEdit.content) &&
+    !isSilentScheduledRawEvent(latestEdit, room) &&
     !isAiRunStreaming(latestEdit.content ?? {})
       ? getPositiveTs(latestEdit.origin_server_ts)
       : undefined;
@@ -83,16 +91,16 @@ export const getThreadLastActivityTs = (
     ...getThreadTailEvents(thread, DEFAULT_THREAD_TAIL_EVENT_COUNT),
     thread?.lastReply?.(),
     thread?.replyToEvent,
-  ].filter((mEvent): mEvent is MatrixEvent => !!mEvent && isVisibleThreadReplyEvent(mEvent));
+  ].filter((mEvent): mEvent is MatrixEvent => !!mEvent && isVisibleThreadReplyEvent(mEvent, room));
   const trackedEvents = [...replies, rootEvent];
   const liveActivityTs = trackedEvents
-    .map((mEvent) => getThreadEventActivityTs(mEvent))
+    .map((mEvent) => getThreadEventActivityTs(mEvent, room))
     .reduce<number | undefined>((latestTs, candidateTs) => {
       if (candidateTs === undefined) return latestTs;
       if (latestTs === undefined) return candidateTs;
       return candidateTs > latestTs ? candidateTs : latestTs;
     }, undefined);
-  const bundledActivityTs = getBundledThreadLatestEventTs(rootEvent);
+  const bundledActivityTs = getBundledThreadLatestEventTs(rootEvent, room);
   if (liveActivityTs === undefined) return bundledActivityTs;
   if (bundledActivityTs === undefined) return liveActivityTs;
   return Math.max(liveActivityTs, bundledActivityTs);

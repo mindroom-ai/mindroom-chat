@@ -143,6 +143,8 @@ export const useThreadReplyAbove = ({
   list: TimelineListLedger;
   onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
+  const room = thread?.room;
+  const eventRoom = room ?? timelineSet.room ?? undefined;
   const readerSees = useReaderSees();
   const outOfSight = useAtomValue(useConversationOutOfSightAtom());
   const [{ viewed, dismissed, sent }] = useViewScopedState(viewKey, () => ({
@@ -175,14 +177,16 @@ export const useThreadReplyAbove = ({
     const known =
       thread && byReply.size
         ? events
-            .filter((event) => event.threadRootId === threadId && isVisibleThreadReplyEvent(event))
+            .filter(
+              (event) => event.threadRootId === threadId && isVisibleThreadReplyEvent(event, eventRoom)
+            )
             .map((event) => ({
               edit: getEditedEvent(event.getId()!, event, thread.timelineSet),
               finish: byReply.get(event.getId()!) ?? getFinishingEdit(event, thread),
             }))
         : [];
     return { receiptEdits: collectThreadReceiptEdits(known), finishByReply: byReply };
-  }, [candidates, events, thread, threadId]);
+  }, [candidates, eventRoom, events, thread, threadId]);
   const foldedAnchors = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const [anchorId, { fold, open }] of folds.breaks) {
@@ -221,7 +225,7 @@ export const useThreadReplyAbove = ({
             event.threadRootId !== threadId ||
             event.getSender() === viewerId ||
             event.getTs() > candidate.finish.getTs() ||
-            !isVisibleThreadReplyEvent(event) ||
+            !isVisibleThreadReplyEvent(event, eventRoom) ||
             isHidden(event)
           )
             continue;
@@ -288,7 +292,6 @@ export const useThreadReplyAbove = ({
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [scrollElement, candidates.length, refreshRef]);
-  const room = thread?.room;
   useLayoutEffect(() => {
     if (!room || !viewerId) return undefined;
     const onReceipt = (receipt: MatrixEvent) => {

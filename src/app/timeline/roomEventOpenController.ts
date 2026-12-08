@@ -202,7 +202,8 @@ export const useRoomEventOpenController = (opts: {
       );
       const loadedRenderableEvents = renderableEntries.map(({ event }) => event);
       const loadedThreadReplyCountMap = buildVisibleThreadReplyCountMap(
-        linkedTimelines.flatMap((timeline) => timeline.getEvents())
+        linkedTimelines.flatMap((timeline) => timeline.getEvents()),
+        o.room
       );
       const readUptoId = o.readUptoEventIdRef?.current;
       const anchor =

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
   createClient,
   EventType,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   RoomStateEvent,
@@ -15,16 +16,20 @@ import {
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
+import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
+import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { RoomType } from '../../matrix/types/room';
+import { planSilentRunFolds } from '../../timeline/membershipFolds';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import {
   clearPendingThreadTag,
@@ -81,8 +86,8 @@ function harness({
     getRoom: (id: string) => allRooms.find((room) => room.roomId === id) ?? null,
   }) as unknown as MatrixClient;
   const scans = vi.spyOn(standaloneThreadEntries, 'scanStandaloneThreadEntries');
-  scans.mockImplementation((room, userId) => {
-    if (room === standaloneRoom) return scanStandalone(room, userId);
+  scans.mockImplementation((room, userId, onRoot) => {
+    if (room === standaloneRoom) return scanStandalone(room, userId, onRoot);
     return {
       room,
       ...(room.roomId === '!first' &&
@@ -178,6 +183,81 @@ it('optimistically resolves and rolls back a cached standalone thread without Ma
   expect(entry()?.isResolved).toBe(false);
   expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual([room.roomId, room.roomId]);
   expect(result.current.standalone.get('!first')).toBe(unaffected);
+});
+
+it('decrypts a room audit after its sender leaves and drops out of the roster', async () => {
+  const room = makeRoom('!standalone:example.org');
+  const router = '@router:example.org';
+  const agent = '@custom_helper:example.org';
+  const state = (type: string, state_key: string, content: object, sender = router) =>
+    new MatrixEvent({ type, state_key, sender, room_id: room.roomId, content });
+  const member = (membership: string) => state(EventType.RoomMember, agent, { membership }, agent);
+  const roster = (accounts: string[]) => state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts });
+  room.currentState.setStateEvents([
+    state(EventType.RoomCreate, '', { room_version: '11' }),
+    state(EventType.RoomPowerLevels, '', { users: { [router]: 100 } }),
+    state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
+    roster([agent]),
+    member('join'),
+  ]);
+  const encrypted = (id: string, sender: string, marked = true) =>
+    new MatrixEvent({
+      type: EventType.RoomMessageEncrypted,
+      event_id: id,
+      room_id: room.roomId,
+      sender,
+      origin_server_ts: Date.now(),
+      content: { ciphertext: 'sample', ...(marked && { 'io.mindroom.silent_scheduled': true }) },
+    });
+  const audit = encrypted('$room-audit', agent);
+  const message = encrypted('$marked-message', '@member:example.org');
+  const unmarked = encrypted('$unmarked-message', '@member:example.org', false);
+  const live = room.getLiveTimeline();
+  live.getEvents().push(audit, message, unmarked);
+  room.currentState.setStateEvents([member('leave'), roster([])]);
+
+  const clearRun = {
+    type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+    content: {
+      'io.mindroom.scheduled_run': {
+        version: 1,
+        task_id: 'sample',
+        agent_name: 'helper',
+        trigger_event_id: '$check',
+        outcome: 'no_report',
+        started_at_ms: 1,
+        ended_at_ms: 2,
+      },
+    },
+  };
+  const clearMessage = {
+    type: EventType.RoomMessage,
+    content: { msgtype: 'm.text', body: 'Ordinary message' },
+  };
+  vi.spyOn(room.client, 'getCrypto').mockReturnValue({} as never);
+  vi.spyOn(room.client, 'decryptEventIfNeeded').mockImplementation((event) =>
+    event.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: event === audit ? clearRun : clearMessage }),
+    } as never)
+  );
+  const { result, emitter } = harness({ standaloneRoom: room });
+  for (const event of [audit, message, unmarked]) {
+    event.on(MatrixEventEvent.Decrypted, (item) => emitter.emit(MatrixEventEvent.Decrypted, item));
+  }
+  await waitFor(() =>
+    expect(
+      result.current.standalone.get(room.roomId)?.entries.map(({ threadRootId }) => threadRootId)
+    ).toEqual(['$marked-message', '$unmarked-message'])
+  );
+  expect(unmarked.getType()).toBe(EventType.RoomMessageEncrypted);
+
+  const classic = getRenderableEvents([live], room, undefined, new Set(), false, false, false);
+  expect(classic.filter((event) => getTimelineMessageKind(event.getType()))).toEqual([
+    message,
+    unmarked,
+  ]);
+  expect(message.getType()).toBe(EventType.RoomMessage);
+  expect(planSilentRunFolds(classic, () => false)).toMatchObject([{ eventIds: ['$room-audit'] }]);
 });
 
 it('refreshes only the standalone room whose schedule expires without a Matrix event', () => {

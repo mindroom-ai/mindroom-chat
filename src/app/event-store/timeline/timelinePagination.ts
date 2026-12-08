@@ -250,7 +250,7 @@ export const getRoomUnreadInfo = (room: Room, scrollTo = false): RoomUnreadInfo 
     readIndex >= 0 &&
     liveEvents
       .slice(readIndex + 1)
-      .every((e) => e.getSender() === userId || isSilentScheduledEvent(e))
+      .every((e) => e.getSender() === userId || isSilentScheduledEvent(e, room))
   )
     return undefined;
   return { readUptoEventId, inLiveTimeline: readIndex >= 0, scrollTo };

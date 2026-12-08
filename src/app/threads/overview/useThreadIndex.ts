@@ -493,8 +493,10 @@ export const useThreadIndex = ({
   }, [skipBuild, linkedTimelines]);
   const threadReplyCountMap = useMemo(
     () =>
-      skipBuild ? new Map<string, number>() : buildVisibleThreadReplyCountMap(loadedTimelineEvents),
-    [skipBuild, loadedTimelineEvents]
+      skipBuild
+        ? new Map<string, number>()
+        : buildVisibleThreadReplyCountMap(loadedTimelineEvents, room),
+    [skipBuild, loadedTimelineEvents, room]
   );
   const threadWriters = useThreadWriters(room);
   const threadParticipantMap = useMemo(
@@ -502,10 +504,10 @@ export const useThreadIndex = ({
       skipBuild
         ? new Map<string, string[]>()
         : mergeThreadWriterIds(
-            buildVisibleThreadParticipantMap(loadedTimelineEvents, Infinity),
+            buildVisibleThreadParticipantMap(loadedTimelineEvents, Infinity, room),
             threadWriters
           ),
-    [skipBuild, loadedTimelineEvents, threadWriters]
+    [skipBuild, loadedTimelineEvents, room, threadWriters]
   );
   const threadSummaryInfoMap = useMemo(
     () =>

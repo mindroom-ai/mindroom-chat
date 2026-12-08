@@ -1203,6 +1203,8 @@ export class RoomCall {
     const media = this.media;
     const participant = media?.localParticipant;
     if (!participant || this.state.phase === 'connecting' || this.rejoin) return;
+    // Cancel even a pending native share, without yielding the click before the web picker.
+    if (on && this.nativeScreenShare) void this.setNativeScreenShare(false);
     const start = on ? { hid: false } : undefined;
     if (start) this.screenShareStart = start;
     await participant

@@ -1,5 +1,7 @@
-import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
+import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isRoomBoundAgent } from './agentRoomState';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
@@ -7,17 +9,63 @@ export const SILENT_SCHEDULE_TRIGGER_EVENT_TYPE = 'io.mindroom.scheduled.trigger
 const SILENT_SCHEDULED_KEY = 'io.mindroom.silent_scheduled';
 const RUN_KEY = 'io.mindroom.scheduled_run';
 
-export const isSilentScheduledContent = (content: unknown): boolean =>
+const hasSilentMarker = (content: unknown): boolean =>
   isRecord(content) && content[SILENT_SCHEDULED_KEY] === true;
 
-export const isSilentScheduledEvent = (event: {
-  getType?: () => string | undefined;
-  getWireContent?: () => unknown;
-  getContent?: () => unknown;
-}): boolean =>
-  event.getType?.() === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
-  isSilentScheduledContent(event.getWireContent?.()) ||
-  isSilentScheduledContent(event.getContent?.());
+const isScheduleCarrier = (type: unknown): boolean =>
+  type === EventType.RoomMessage ||
+  type === EventType.RoomMessageEncrypted ||
+  type === SILENT_SCHEDULE_TRIGGER_EVENT_TYPE ||
+  type === 'io.mindroom.route';
+
+// History can omit room_id. Trust the owning room's account, never another signed-in client.
+const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolean =>
+  typeof sender === 'string' &&
+  !!room &&
+  (roomId === undefined || roomId === room.roomId) &&
+  (isMindroomAgentUserIdForViewer(sender, room.myUserId) || isRoomBoundAgent(room, sender));
+
+export const isSilentScheduledRawEvent = (
+  event: {
+    type?: unknown;
+    sender?: unknown;
+    state_key?: unknown;
+    content?: unknown;
+    room_id?: unknown;
+  },
+  room?: Room
+): boolean =>
+  event.state_key === undefined &&
+  (event.type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+    (isScheduleCarrier(event.type) &&
+      hasSilentMarker(event.content) &&
+      isScheduleSender(event.sender, event.room_id, room)));
+
+export const isSilentScheduledEvent = (
+  event: {
+    getType?: () => string | undefined;
+    getSender?: () => string | undefined;
+    getStateKey?: () => string | undefined;
+    getWireContent?: () => unknown;
+    getContent?: () => unknown;
+    getRoomId?: () => string | undefined;
+    getThread?: () => { room: Room } | undefined;
+  },
+  room?: Room
+): boolean => {
+  const wire = event.getWireContent?.();
+  return isSilentScheduledRawEvent(
+    {
+      type: event.getType?.(),
+      // Read the authenticated envelope, not the sender claimed in decrypted content.
+      sender: event.getSender?.(),
+      state_key: event.getStateKey?.(),
+      room_id: event.getRoomId?.(),
+      content: hasSilentMarker(wire) ? wire : event.getContent?.(),
+    },
+    room ?? event.getThread?.()?.room
+  );
+};
 
 const referenceRoot = (relation: unknown): string | undefined =>
   isRecord(relation) && relation.rel_type === RelationType.Reference
@@ -26,10 +74,19 @@ const referenceRoot = (relation: unknown): string | undefined =>
       : ''
     : undefined;
 
-export const silentRunWireReference = (event: MatrixEvent): string | undefined => {
-  const content = event.getWireContent();
-  return isSilentScheduledContent(content) ? referenceRoot(content['m.relates_to']) : undefined;
-};
+/** A decryption hint for audit discovery, never a reason to suppress a message. */
+export const isSilentRunAuditCandidate = (
+  event: { type?: unknown; state_key?: unknown; content?: unknown } | undefined
+): boolean =>
+  !!event &&
+  event.state_key === undefined &&
+  (event.type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+    (event.type === EventType.RoomMessageEncrypted && hasSilentMarker(event.content)));
+
+export const silentRunWireReference = (event: MatrixEvent): string | undefined =>
+  isSilentRunAuditCandidate(event.event)
+    ? referenceRoot(event.getWireContent()['m.relates_to'])
+    : undefined;
 
 export const silentRunTargets = (event: MatrixEvent): string[] => {
   const content = event.getContent<Record<string, unknown>>();

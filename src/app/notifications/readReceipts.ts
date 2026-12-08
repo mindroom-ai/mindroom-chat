@@ -40,8 +40,8 @@ const newer = (
   return preferred.getTs() >= current.getTs() ? preferred : current;
 };
 
-const isConfirmedReply = (event: MatrixEvent): boolean =>
-  isConfirmed(event) && isVisibleThreadReplyEvent(event);
+const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
+  isConfirmed(event) && isVisibleThreadReplyEvent(event, room);
 
 /**
  * The edit that finished a reply streamed in a thread. The server counts the finished reply as
@@ -63,21 +63,22 @@ const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | unde
 
 /** The latest known activity for an explicit whole-thread read, including bundled finishes. */
 const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
+  const { room } = thread;
   const events = thread.events ?? [];
   const loaded = events.findLast(
-    (event) => isConfirmedReply(event) || isConfirmedFinishingEdit(event)
+    (event) => isConfirmedReply(event, room) || isConfirmedFinishingEdit(event)
   );
   const summary = thread.replyToEvent ?? undefined;
   // Don't move back to a summary already in the loaded stream, even if its timestamp is skewed.
   const hasSummary =
     summary &&
-    isConfirmedReply(summary) &&
+    isConfirmedReply(summary, room) &&
     !events.some((event) => event.getId() === summary.getId());
   const tail = hasSummary ? newer(loaded, summary) : loaded;
-  let latest = tail && isConfirmedReply(tail) ? newer(tail, finishingEditOf(tail, thread)) : tail;
+  let latest = tail && isConfirmedReply(tail, room) ? newer(tail, finishingEditOf(tail, thread)) : tail;
   for (const event of summary ? [...events, summary] : events) {
     if (event === tail) continue;
-    const finish = isConfirmedReply(event)
+    const finish = isConfirmedReply(event, room)
       ? finishingEditOf(event, thread)
       : isConfirmedFinishingEdit(event)
         ? event
@@ -246,10 +247,11 @@ const receiptReachesKnownTail = (
   target: MatrixEvent,
   loadedTail?: readonly MatrixEvent[]
 ): boolean => {
+  const { room } = thread;
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
   const followsTarget = (event: MatrixEvent) =>
-    isConfirmedReply(event)
+    isConfirmedReply(event, room)
       ? (event.getId() !== target.relationEventId && isLater(event)) ||
         isLater(finishingEditOf(event, thread))
       : isConfirmedFinishingEdit(event) && isLater(event);
@@ -316,9 +318,10 @@ const markThreadRootAsRead = async (
  */
 const reachedReply = (
   shown: readonly MatrixEvent[],
-  thread: Thread | null
+  thread: Thread | null,
+  room: Room
 ): MatrixEvent | undefined => {
-  const reply = shown.findLast(isConfirmedReply);
+  const reply = shown.findLast((event) => isConfirmedReply(event, room));
   return reply && thread ? newer(reply, finishingEditOf(reply, thread)) : reply;
 };
 
@@ -351,13 +354,13 @@ export const markThreadAsRead = async (
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const target = shown
-    ? reachedReply(shown, thread)
+    ? reachedReply(shown, thread, room)
     : (known ??
       (await fetchThreadTail(mx, roomId, rootId)) ??
       room
         .getLiveTimeline()
         .getEvents()
-        .findLast((event) => isConfirmedReply(event) && event.threadRootId === rootId));
+        .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
   if (thread && threadReceiptReads(thread, mx.getUserId() ?? undefined, target)) return;
@@ -381,7 +384,7 @@ const readShownThreadReplies = async (
   shown.forEach((event) => {
     const rootId = event.threadRootId;
     if (!rootId || !isConfirmedMatrixEventId(rootId)) return;
-    if (!isConfirmedReply(event) && !isConfirmedFinishingEdit(event)) return;
+    if (!isConfirmedReply(event, room) && !isConfirmedFinishingEdit(event)) return;
     newestByThread.set(rootId, newer(newestByThread.get(rootId), event) ?? event);
   });
   const userId = mx.getUserId() ?? undefined;

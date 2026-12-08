@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { getRoomUnreadInfo } from './timelinePagination';
 
 /**
@@ -69,6 +70,7 @@ describe('getRoomUnreadInfo', () => {
   it.each(['io.mindroom.scheduled.run', 'm.room.encrypted'])(
     'does not add a New messages marker for a trailing %s silent audit after my message',
     (type) => {
+      trustAgentsOfViewer('@reader:x');
       const afterMyMessage = (content: Record<string, unknown>, eventType = type) =>
         makeRoom(
           ['$read', '$mine'],
@@ -76,7 +78,7 @@ describe('getRoomUnreadInfo', () => {
           ['$mine'],
           new MatrixEvent({
             event_id: '$later',
-            sender: '@writer:x',
+            sender: '@mindroom_notifier:x',
             type: eventType,
             content,
           })

@@ -99,8 +99,9 @@ export const runThreadOpenSdkBootstrap = async ({
   const knownEmptyRoot = () =>
     root &&
     (!threadModel || hasLoadedFirstThreadPage(threadModel) || room.getKnownEvent?.(threadId)) &&
-    hasNoKnownReplies(threadModel, root);
-  const newRoot = !threadModel && isZeroReplyStandaloneThreadRootEvent(root) ? root : undefined;
+    hasNoKnownReplies(room, threadModel, root);
+  const newRoot =
+    !threadModel && isZeroReplyStandaloneThreadRootEvent(root, undefined, room) ? root : undefined;
   if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
   if (newRoot || knownEmptyRoot()) {
     onBootstrap({ kind: 'root-ready' });

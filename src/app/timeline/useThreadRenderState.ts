@@ -117,7 +117,7 @@ const buildThreadEvents = ({
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
   const addThreadEvent = (mEvent?: MatrixEvent | null, requireThreadMatch = true) => {
-    if (!mEvent || isSilentScheduledEvent(mEvent)) return;
+    if (!mEvent || isSilentScheduledEvent(mEvent, room)) return;
     const eventId = mEvent.getId();
     if (!eventId) return;
     if (requireThreadMatch && eventId !== threadId && !eventBelongsToThread(mEvent, threadId))
@@ -148,7 +148,10 @@ const buildThreadEvents = ({
   const prefix: MatrixEvent[] = [];
   if (ownEvents.length > 0) {
     for (const mEvent of prefixEvents) {
-      if (isSilentScheduledEvent(mEvent)) continue;
+      const roomId = mEvent.getRoomId();
+      const owner =
+        roomId && roomId !== room.roomId ? (room.client?.getRoom?.(roomId) ?? undefined) : room;
+      if (isSilentScheduledEvent(mEvent, owner)) continue;
       const eventId = mEvent.getId();
       if (!eventId || ownIds.has(eventId) || prefixIds.has(eventId)) continue;
       prefixIds.add(eventId);
@@ -462,9 +465,9 @@ export const useThreadRenderState = ({
   const audits = useMemo(
     () =>
       threadId && events.length > 0 && runs.length > 0
-        ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet)
+        ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet, room)
         : undefined,
-    [events, forkEnd, ignoredUsersSet, runs, threadId]
+    [events, forkEnd, ignoredUsersSet, room, runs, threadId]
   );
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(

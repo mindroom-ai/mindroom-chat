@@ -45,9 +45,8 @@ const notice = (
   });
 
 const room = {
-  getUnfilteredTimelineSet: () =>
-    ({ relations: { getChildEventsForEvent: () => undefined } }) as never,
-};
+  getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
+} as never;
 
 describe('isZeroReplyStandaloneThreadRootEvent for notices', () => {
   it.each([

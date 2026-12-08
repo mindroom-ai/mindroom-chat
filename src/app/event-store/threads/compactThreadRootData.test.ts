@@ -15,9 +15,10 @@ import {
 } from './compactThreadRootData';
 
 const AGENT_SENDER = '@mindroom_bot:example.org';
+const VIEWER = '@viewer:example.org';
 
 beforeAll(() => {
-  trustAgentsOfViewer('@viewer:example.org');
+  trustAgentsOfViewer(VIEWER);
   installEventContentGuard();
 });
 
@@ -90,6 +91,7 @@ const makeThread = (id: string, rootEvent?: ReturnType<typeof makeEvent>) =>
 describe('buildCompactThreadRootData', () => {
   const makeRoom = (eventsById?: Record<string, ReturnType<typeof makeEvent>>) =>
     ({
+      myUserId: VIEWER,
       getThread: () => undefined,
       getUnfilteredTimelineSet: () =>
         ({
@@ -907,6 +909,7 @@ describe('buildCompactThreadRootData', () => {
 
   it('hydrates latest activity timestamps from cached thread pages', () => {
     const activityTs = getCompactCachedThreadActivityTs({
+      room: makeRoom(),
       threadId: '$thread-a',
       cachedPage: {
         rootEvent: {
@@ -1018,6 +1021,7 @@ describe('buildCompactThreadRootData', () => {
 
       expect(
         getCompactCachedThreadActivityTs({
+          room: makeRoom(),
           threadId: '$root',
           cachedPage: { events: bundled ? [reply] : [reply, edit] },
           mapper: (event) => new MatrixEvent(event),
@@ -1068,6 +1072,7 @@ describe('buildCompactThreadRootData', () => {
 
       expect(
         getCompactCachedThreadActivityTs({
+          room: makeRoom(),
           threadId: '$root',
           cachedPage: { events: [reply, rawEdit] },
           mapper: (raw) => (raw.event_id === rawEdit.event_id ? edit : new MatrixEvent(raw)),
@@ -1079,6 +1084,7 @@ describe('buildCompactThreadRootData', () => {
   it('does not count a silent scheduled reply as cached activity', () => {
     const reply = {
       event_id: '$silent-reply',
+      sender: AGENT_SENDER,
       origin_server_ts: 5,
       type: 'm.room.message',
       content: {
@@ -1088,6 +1094,7 @@ describe('buildCompactThreadRootData', () => {
     };
     expect(
       getCompactCachedThreadActivityTs({
+        room: makeRoom(),
         threadId: '$root',
         cachedPage: { events: [reply] },
         mapper: (event) => new MatrixEvent(event),
