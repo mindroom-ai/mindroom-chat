@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { setFrameCanvasMemory } from '../../diagnostics/mediaMemory';
 import { isDesktopApp } from '../../lib/nativeShell';
 import { CANVAS_MEDIA_MESSAGE, canvasFrameWindow, readCanvasMedia } from './canvasDocument';
@@ -20,26 +20,15 @@ export const useCanvasFrame = (
   const onLoadRef = useRef(onLoad);
   const writtenRef = useRef(new WeakSet<MessageEventSource>());
   const loadedRef = useRef(new WeakSet<HTMLIFrameElement>());
-  const committedFrame = useRef<{ el: HTMLIFrameElement; doc: string }>(null);
+  const committedDoc = useRef(doc);
 
   useLayoutEffect(() => {
     onLoadRef.current = onLoad;
     const el = frame.current;
-    const previous = committedFrame.current;
-    if (previous?.el === el && previous.doc === doc) return;
-    if (previous) setFrameCanvasMemory(previous.el, null);
-    committedFrame.current = el && { el, doc };
+    // A srcDoc update can keep the browsing context; an iframe replacement cannot.
+    if (el && committedDoc.current !== doc) setFrameCanvasMemory(el, null);
+    committedDoc.current = doc;
   });
-
-  useEffect(
-    () => () => {
-      // Passive cleanup runs after DOM removal. Reconnecting an effect (e.g. Fast Refresh)
-      // leaves the iframe in place, and it won't report again unless its totals change.
-      const el = committedFrame.current?.el;
-      if (el && !el.isConnected) setFrameCanvasMemory(el, null);
-    },
-    []
-  );
 
   useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {

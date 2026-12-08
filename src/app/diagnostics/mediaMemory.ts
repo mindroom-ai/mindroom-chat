@@ -20,7 +20,9 @@ const wasmMemories: WeakRef<WebAssembly.Memory>[] = [];
 // The same memory can be exported under several names or by several instances.
 let seenMemories = new WeakSet<WebAssembly.Memory>();
 const objectUrlBytes = new Map<string, number>();
-const frameCanvasMemory = new Map<HTMLIFrameElement, CanvasMediaUsage>();
+// Removing an iframe destroys its browsing context, even if the element is kept and reinserted.
+// Weak keys let reports survive effect replays without keeping detached frames alive.
+const frameCanvasMemory = new WeakMap<Window, CanvasMediaUsage>();
 let uninstallHooks: (() => void) | undefined;
 // Bumped by each uninstall: a load or a kept wrapper of an older installation records nothing.
 let generation = 0;
@@ -157,8 +159,10 @@ export const setFrameCanvasMemory = (
   frame: HTMLIFrameElement,
   usage: CanvasMediaUsage | null
 ): void => {
-  if (usage) frameCanvasMemory.set(frame, usage);
-  else frameCanvasMemory.delete(frame);
+  const win = frame.contentWindow;
+  if (!win) return;
+  if (usage) frameCanvasMemory.set(win, usage);
+  else frameCanvasMemory.delete(win);
 };
 
 /**
@@ -187,12 +191,12 @@ export const readMediaMemory = () => {
     canvasPixels += canvases[index]!.width * canvases[index]!.height;
   }
   let canvasCount = canvases.length;
-  for (const [frame, usage] of frameCanvasMemory) {
-    if (!frame.isConnected) frameCanvasMemory.delete(frame);
-    else {
-      canvasCount += usage.canvases;
-      canvasPixels += usage.canvasPixels;
-    }
+  for (const frame of document.getElementsByTagName('iframe')) {
+    const win = frame.contentWindow;
+    const usage = win && frameCanvasMemory.get(win);
+    if (!usage) continue;
+    canvasCount += usage.canvases;
+    canvasPixels += usage.canvasPixels;
   }
   return {
     object_urls: objectUrlBytes.size,

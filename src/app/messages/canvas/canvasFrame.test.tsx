@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, startTransition, Suspense, useLayoutEffect, useRef } from 'react';
+import { Activity, act, startTransition, Suspense, useLayoutEffect, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readMediaMemory } from '../../diagnostics/mediaMemory';
@@ -31,9 +31,10 @@ const setDesktop = (enabled: boolean): void => {
 };
 
 const stubFrameWindow = (frame: HTMLIFrameElement, inner?: Window) => {
+  const win = frame.contentWindow!;
   const postMessage = vi.fn();
-  const win = { postMessage, frames: inner ? [inner] : [] } as unknown as Window;
-  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: win });
+  win.postMessage = postMessage;
+  if (inner) Object.defineProperty(win, 'frames', { configurable: true, value: [inner] });
   return { win, postMessage };
 };
 
@@ -91,8 +92,14 @@ describe('useCanvasFrame', () => {
       const { generation, ...frameProps } = result;
       return <iframe key={`${extraKey}:${generation}`} ref={ref} title="Canvas" {...frameProps} />;
     }
-    const render = (next = props) => {
-      act(() => root.render(<Harness {...next} />));
+    const render = (next = props, mode: 'visible' | 'hidden' = 'visible') => {
+      act(() =>
+        root.render(
+          <Activity mode={mode}>
+            <Harness {...next} />
+          </Activity>
+        )
+      );
     };
     render(props);
     return {
@@ -143,7 +150,7 @@ describe('useCanvasFrame', () => {
 
     harness.render({ doc: '<p>v2</p>', onLoad });
     const current = harness.frame();
-    // Check that stale reports were deleted, not just pruned because an iframe was detached.
+    // A changed srcDoc must clear the old report even when the element stays mounted.
     if (current !== frame) container.append(frame);
     expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
     if (current !== frame) frame.remove();
@@ -154,6 +161,26 @@ describe('useCanvasFrame', () => {
 
     act(() => root.render(null));
     container.append(current);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+  });
+
+  it('does not count a frame reinserted after unmounting a hidden Activity', () => {
+    const props = { doc: '<p>Canvas</p>', onLoad: vi.fn() };
+    const harness = renderHarness(props);
+    const frame = harness.frame();
+    const inner = {} as Window;
+    const { win } = stubFrameWindow(frame, inner);
+    reportMedia(inner, 1);
+
+    harness.render(props, 'hidden');
+    expect(frame.isConnected).toBe(true);
+    expect(frame.style.display).toBe('none');
+    act(() => root.render(null));
+    expect(frame.isConnected).toBe(false);
+
+    // Reinsert before sampling so a disconnected-frame sweep cannot hide a stale report.
+    container.append(frame);
+    expect(frame.contentWindow).not.toBe(win);
     expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
   });
 
