@@ -27,6 +27,7 @@ import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import { useSyncWorkflowRunPanelCard } from '../messages/workflow-run/useSyncWorkflowRunPanelCard';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
@@ -310,6 +311,7 @@ export function RoomRowsTimeline({
     ]),
     !findSearching
   );
+  useSyncWorkflowRunPanelCard(room.roomId, workflowRunShelves);
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,

@@ -64,6 +64,7 @@ import {
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import { useSyncWorkflowRunPanelCard } from '../messages/workflow-run/useSyncWorkflowRunPanelCard';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
@@ -627,6 +628,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]),
     !findSearching
   );
+  useSyncWorkflowRunPanelCard(room.roomId, workflowRunShelves);
   const isTurnRowSkipped = useCallback(
     (event: MatrixEvent) =>
       !!silentRuns?.breaks.has(event.getId() ?? '') ||

@@ -19,6 +19,7 @@ import {
   WORKFLOW_CONTROL_EVENT_TYPE,
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
+import * as messageRenderers from '../../plugins/messageRenderers';
 import { openWorkflowRunPanel, workflowRunPanelAtom } from '../../navigation/workflowPanel';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
@@ -32,6 +33,7 @@ import {
   workflowEvent,
 } from './workflowRunEvents.test-utils';
 import { WorkflowRunShelf } from './WorkflowRunShelf';
+import { useSyncWorkflowRunPanelCard } from './useSyncWorkflowRunPanelCard';
 import { planWorkflowRunShelves, useWorkflowRunShelfPlan } from './workflowRunShelves';
 
 afterEach(() => {
@@ -46,6 +48,12 @@ const rows = (events: readonly MatrixEvent[]) => ({
   isHidden: () => false,
   timelineSetFor: () => undefined,
 });
+
+const usePlanWithGraphSync = (shelfRows: ReturnType<typeof rows>) => {
+  const plan = useWorkflowRunShelfPlan(shelfRows);
+  useSyncWorkflowRunPanelCard(shelfRows.roomId, plan);
+  return plan;
+};
 
 it('shows bounded status dots and partial cost without registering any collapsed cards', () => {
   const events = [
@@ -163,7 +171,7 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   store.showCard(ROOM, AGENT, original, second.getTs());
   openWorkflowRunPanel(jotai, ROOM, original.run);
   const showCard = vi.spyOn(store, 'showCard');
-  const { result, rerender } = renderHook((props) => useWorkflowRunShelfPlan(props), {
+  const { result, rerender } = renderHook(usePlanWithGraphSync, {
     initialProps: rows([first, second]),
     wrapper: ({ children }: PropsWithChildren) => (
       <Provider store={jotai}>
@@ -237,7 +245,7 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
   const store = getWorkflowRunStore(mx);
   const jotai = createStore();
   function Shelf() {
-    const { byAnchor } = useWorkflowRunShelfPlan(shelfRows);
+    const { byAnchor } = usePlanWithGraphSync(shelfRows);
     return <WorkflowRunShelf group={byAnchor.get(threadId)!} roomId={ROOM} threadId={threadId} />;
   }
   try {
@@ -256,5 +264,59 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
   } finally {
     cleanup();
     store.clear();
+  }
+});
+
+it('keeps a run standalone when a plugin renderer matches its latest edit', () => {
+  const first = workflowEvent(1);
+  const second = workflowEvent(2);
+  const content = { ...workflowContent(2), body: 'Example plugin notice' };
+  const edit = new MatrixEvent({
+    room_id: ROOM,
+    event_id: '$sample-edit',
+    sender: AGENT,
+    type: 'm.room.message',
+    origin_server_ts: START + 3000,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: second.getId() },
+      'm.new_content': content,
+    },
+  });
+  const match = vi.spyOn(messageRenderers, 'pickRenderer').mockImplementation((_config, event) =>
+    event?.content.body === content.body
+      ? {
+          id: 'sample',
+          tag: 'sample@1.0.0',
+          renderer: { match: () => true, Component: () => null },
+        }
+      : undefined
+  );
+  const mx = {} as MatrixClient;
+  try {
+    const { result, rerender } = renderHook((props) => useWorkflowRunShelfPlan(props), {
+      initialProps: rows([first, second]),
+      wrapper: ({ children }: PropsWithChildren) => (
+        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+      ),
+    });
+    expect([...result.current.hiddenEventIds]).toEqual(['$run2']);
+    second.makeReplaced(edit);
+    rerender(rows([first, second, edit]));
+    expect(result.current.byAnchor.size).toBe(0);
+    expect(result.current.hiddenEventIds.size).toBe(0);
+    expect(match).toHaveBeenLastCalledWith(
+      undefined,
+      {
+        eventId: '$run2',
+        roomId: ROOM,
+        type: 'm.room.message',
+        sender: AGENT,
+        content,
+      },
+      VIEWER
+    );
+  } finally {
+    cleanup();
+    match.mockRestore();
   }
 });

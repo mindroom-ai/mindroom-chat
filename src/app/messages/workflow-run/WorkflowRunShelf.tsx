@@ -48,6 +48,7 @@ export function WorkflowRunShelf({
         ref={toggleRef}
         className={css.Toggle}
         type="button"
+        data-message-id={open ? undefined : members[0].eventId}
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => {

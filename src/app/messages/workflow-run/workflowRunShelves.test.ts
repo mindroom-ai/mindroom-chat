@@ -1,5 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { WORKFLOW_QUESTION_CONTENT_KEY } from '../../matrix/protocol/workflowRunContent';
 import {
   AGENT,
@@ -65,10 +66,29 @@ describe('planWorkflowRunShelves', () => {
     });
   });
 
+  it('sums known costs exactly before reporting a partial total', () => {
+    const result = plan([
+      workflowEvent(1, { costUsd: 0.1 }),
+      workflowEvent(2, { costUsd: 0.7 }),
+      workflowEvent(3, { costUsd: null }),
+    ]);
+    expect(result.byAnchor.get('$run1')?.summary).toMatchObject({
+      costUsd: 0.8,
+      costUnknown: true,
+    });
+  });
+
   it.each([
     ['sender change', workflowEvent(2, { sender: '@mindroom_second:example.test' })],
     ['non-agent sender', workflowEvent(2, { sender: VIEWER })],
     ['live run', workflowEvent(2, { status: 'starting' })],
+    [
+      'streaming reply with a finished workflow record',
+      new MatrixEvent({
+        ...workflowEvent(2).event,
+        content: { ...workflowContent(2), [STREAM_STATUS_KEY]: 'streaming' },
+      }),
+    ],
     [
       'workflow question',
       new MatrixEvent({

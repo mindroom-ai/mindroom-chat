@@ -11,6 +11,7 @@ import {
 import { toggleReaction } from '../../messages/reactions/reactionToggle';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import type { useTimelineFind } from '../find/useTimelineFind';
+import type { RoomRowsPlace } from '../roomTimelineScroll';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
   create,
@@ -56,6 +57,7 @@ const openTimeline = async ({
   unread = false,
   differentDay = false,
   withReaction = false,
+  withReply = false,
   find = false,
 }: {
   thread?: boolean;
@@ -63,6 +65,7 @@ const openTimeline = async ({
   unread?: boolean;
   differentDay?: boolean;
   withReaction?: boolean;
+  withReply?: boolean;
   find?: boolean;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
@@ -79,6 +82,14 @@ const openTimeline = async ({
       })
     ),
   ];
+  if (withReply)
+    rows.push(
+      makeEvent('$reply', {
+        ts: START + 3000,
+        replyTo: '$run1',
+        threadRootId: thread ? threadId : undefined,
+      })
+    );
   const timeline = makeTimeline(rows, { backwardToken: null });
   const room = makeRoom({ liveEvents: thread ? [root] : rows });
   const relations = withReaction
@@ -257,3 +268,77 @@ it.each([false, true])(
     );
   }
 );
+
+it.each([false, true])(
+  'quotes the specific run instead of its shelf summary (thread=%s)',
+  async (thread) => {
+    const { Message } = await import('../../messages/Message');
+    await openTimeline({ thread, withReply: true });
+    expect(drawn()).toEqual([threadId, '$run1', '$reply']);
+    const row = renderer!.root
+      .findAllByType(Message)
+      .find(({ props }) => props['data-message-id'] === '$reply');
+    expect(row?.props.reply).toMatchObject({ props: { replyEventId: '$run1' } });
+  }
+);
+
+it('returns from a thread to the later receipt at the top of an expanded shelf', async () => {
+  const { Message } = await import('../../messages/Message');
+  const { MessageAside } = await import('../../messages/layout/MessageAside');
+  const { useThreadReturnPlace } = await import('../roomTimelineScroll');
+  const room = await openTimeline();
+  const toggle = shelves()[0]!.findByType('button');
+  const collapsedAnchor = toggle.props['data-message-id'];
+  act(() => (toggle.props.onClick as () => void)());
+
+  // Give the actual message-ID owners room-row rectangles, with the shelf header above the pane.
+  const scroller = {
+    scrollTop: 800,
+    scrollHeight: 2000,
+    clientHeight: 500,
+    getBoundingClientRect: () => ({ top: 100 }),
+    querySelectorAll: () =>
+      renderer!.root
+        .findAll(
+          (node) => node.type === Message || node.type === MessageAside || node.type === 'button'
+        )
+        .flatMap((node) => {
+          const id = node.props['data-message-id'] as string | undefined;
+          if (id !== '$run1' && id !== '$run2') return [];
+          const top = id === '$run2' ? 95 : -300;
+          const bottom = node.type === MessageAside || id === '$run2' ? 260 : 80;
+          return [{ getAttribute: () => id, getBoundingClientRect: () => ({ top, bottom }) }];
+        }),
+  } as unknown as HTMLElement;
+  const scrollRef = { current: scroller };
+  const memoryRef: { current: RoomRowsPlace | undefined } = { current: undefined };
+  const places: (RoomRowsPlace | undefined)[] = [];
+  function View({ thread }: { thread?: string }) {
+    places.push(
+      useThreadReturnPlace({
+        memoryRef,
+        roomId: room.roomId,
+        threadId: thread,
+        eventId: undefined,
+        roomRowsShown: !thread,
+        latestAtTop: true,
+        scrollRef,
+      })
+    );
+    return null;
+  }
+  let transition!: ReturnType<typeof create>;
+  act(() => {
+    transition = create(React.createElement(View, { key: 'room' }));
+  });
+  try {
+    act(() => transition.update(React.createElement(View, { key: 'thread', thread: '$run2' })));
+    const expectedPlace = { roomId: room.roomId, eventId: '$run2', offset: -5 };
+    expect(memoryRef.current).toEqual(expectedPlace);
+    act(() => transition.update(React.createElement(View, { key: 'back' })));
+    expect(places.at(-1)).toEqual(expectedPlace);
+    expect(collapsedAnchor).toBe('$run1');
+  } finally {
+    act(() => transition.unmount());
+  }
+});

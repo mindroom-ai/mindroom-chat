@@ -153,11 +153,18 @@ const latestConfirmedOwnMessage = (
 
 /**
  * Whether the row quotes what it replies to: a genuine reply (not a thread fallback) to a message
- * that does not show right above it (`previousEventId`, from `foldTimelineRowContexts`).
+ * that does not show right above it (`previousEventId`, from `foldTimelineRowContexts`). A shelf
+ * anchor can stand for multiple runs, so it does not replace a quote of the individual receipt.
  */
-const shouldShowReply = (row: TimelineMessageRow): boolean => {
+const shouldShowReply = (
+  row: TimelineMessageRow,
+  shelves: TimelineMessageData['workflowRunShelves']
+): boolean => {
   const replyEventId = genuineReplyEventId(row.event);
-  return replyEventId !== undefined && replyEventId !== row.previousEventId;
+  return (
+    replyEventId !== undefined &&
+    (replyEventId !== row.previousEventId || shelves?.byAnchor.has(replyEventId) === true)
+  );
 };
 
 /**
@@ -740,7 +747,9 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId =
-        kind !== 'sticker' && shouldShowReply(row) ? event.replyEventId : undefined;
+        kind !== 'sticker' && shouldShowReply(row, data.workflowRunShelves)
+          ? event.replyEventId
+          : undefined;
       // The classic view shows thread replies in the room; each quotes its thread's root, and the
       // quote opens the thread.
       const rootInline =
@@ -1088,7 +1097,7 @@ export const useTimelineMessageFeature = ({
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
       const sender = shelf.members[0].record.sender;
       return (
-        <MessageAside key={eventId} data-message-id={eventId} data-message-item={row.index} spaced>
+        <MessageAside key={eventId} data-message-item={row.index} spaced>
           <WorkflowRunShelf
             group={shelf}
             roomId={room.roomId}
@@ -1105,7 +1114,7 @@ export const useTimelineMessageFeature = ({
                   previousEventId: undefined,
                 },
                 data,
-                { receipt, showEventId: visible && memberId !== eventId }
+                { receipt, showEventId: visible }
               )
             }
           />
