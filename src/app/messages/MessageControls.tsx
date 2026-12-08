@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, IconButton, Icons, Spinner, Text } from 'folds';
+import { unknownRunAmounts } from '../event-store/threads/threadConversationCost';
 import { PageScroll } from '../ui/page/PageScroll';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../ui/MenuEntry';
@@ -41,8 +42,16 @@ export const useMessageControls = (
   const aiRunInfo = useMemo(() => {
     const info = getAiRunInfo(content);
     // Anyone can write the run keys; a cost counts only from MindRoom's own accounts.
-    if (!info || (info.costUsd === undefined && info.subagentsCostUsd === undefined)) return info;
-    return isMindroomAgentUserIdForViewer(sender, viewerId) ? info : withoutAiRunCost(info);
+    if (
+      info &&
+      (info.costUsd !== undefined ||
+        info.subagentsCostUsd !== undefined ||
+        info.workflowsCostUsd !== undefined ||
+        info.costUnknown !== undefined) &&
+      !isMindroomAgentUserIdForViewer(sender, viewerId)
+    )
+      return withoutAiRunCost(info);
+    return info;
   }, [content, sender, viewerId]);
   const longTextSource = useMemo(() => getLongTextSource(content), [content]);
   const resolvedLongTextContent = useLongTextResolvedContent(longTextSource, menuOpen);
@@ -92,6 +101,8 @@ function ReplyDetailsHeader({
 type AiRunControlsProps = {
   /** The reply's run details; without them there is no dialog and the children get no controls. */
   info: AiRunInfo | undefined;
+  /** Resolved message content; the stream may have stopped without an ai_run status. */
+  content?: Record<string, unknown>;
   eventId?: string;
   /** The message element; focus returns there when the dialog closes. */
   forwardedRef?: Ref<HTMLDivElement>;
@@ -99,7 +110,13 @@ type AiRunControlsProps = {
 };
 
 /** Owns the Reply details dialog of an agent reply; the children render its triggers. */
-export function AiRunControls({ info, eventId, forwardedRef, children }: AiRunControlsProps) {
+export function AiRunControls({
+  info,
+  content,
+  eventId,
+  forwardedRef,
+  children,
+}: AiRunControlsProps) {
   const renderableInfo = info && hasRenderableAiRunDetails(info) ? info : undefined;
   const [open, setOpen] = useState(false);
   const openDetails = useCallback(() => setOpen(true), []);
@@ -143,7 +160,11 @@ export function AiRunControls({ info, eventId, forwardedRef, children }: AiRunCo
               }
               className={css.ReplyDetailsScroll}
             >
-              <ReplyDetails info={renderableInfo} eventId={eventId} />
+              <ReplyDetails
+                info={renderableInfo}
+                eventId={eventId}
+                costUnknown={content && unknownRunAmounts(renderableInfo, content).cost}
+              />
             </PageScroll>
           </Dialog>
         </ModalLayer>

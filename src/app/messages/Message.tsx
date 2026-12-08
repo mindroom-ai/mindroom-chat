@@ -1419,7 +1419,7 @@ export function Message({
   // renders through the controls, so a streaming reply whose run details arrive with a later
   // edit keeps its row and the state inside it, such as an open tool-call list.
   return (
-    <AiRunControls info={aiRunInfo} eventId={eventId} forwardedRef={baseRef}>
+    <AiRunControls info={aiRunInfo} content={content} eventId={eventId} forwardedRef={baseRef}>
       {renderBody}
     </AiRunControls>
   );

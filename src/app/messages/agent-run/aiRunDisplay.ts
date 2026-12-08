@@ -223,6 +223,7 @@ export const hasRenderableAiRunDetails = (info: AiRunInfo): boolean => {
     isFlaggedAiRunStatus(status) ||
     info.costUsd !== undefined ||
     info.subagentsCostUsd !== undefined ||
+    info.workflowsCostUsd !== undefined ||
     getAiRunTokenParts(info) ||
     getAiRunContextLabel(info) ||
     info.toolCount !== undefined ||

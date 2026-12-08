@@ -164,6 +164,34 @@ it.each(['missing run', 'ambiguous stream status', 'redacted bundle'] as const)(
   }
 );
 
+it('checks older stream status even when a bundle reports workflow spend and tokens', async () => {
+  const { fetch, fetchRoot, root, read } = fixture();
+  fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+  const latest = edit('$latest', 4, '$one', {
+    'io.mindroom.ai_run': {
+      version: 1,
+      cost: { workflows_usd: '2' },
+      usage: { input_tokens: 20 },
+    },
+  });
+  const older = edit('$older', 3, '$one', { 'io.mindroom.stream_status': 'cancelled' });
+  fetch
+    .mockResolvedValueOnce({ chunk: [bundle(reply('$one', 2), latest)] })
+    .mockResolvedValueOnce({ chunk: [latest, older] });
+  const history = await read({ isTrustedSender: (sender) => sender === AGENT });
+
+  expect(fetch.mock.calls.map(([, id, relation]) => [id, relation])).toEqual([
+    ['$root', RelationType.Thread],
+    ['$one', RelationType.Replace],
+  ]);
+  expect(history.complete).toBe(true);
+  expect(cost(history)?.byEventId.get('$one')).toEqual({
+    usd: 2,
+    replyCount: 1,
+    hasUnknownCost: true,
+  });
+});
+
 it.each([403, 404, 503])(
   'does not certify a targeted replacement request that returns %i',
   async (status) => {

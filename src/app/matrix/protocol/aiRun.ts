@@ -3,6 +3,9 @@ import { BORROWED_AI_RUN_KEY, STREAM_STATUS_TS_KEY } from './editMetadata';
 // The backend rounds each cost to micro-dollars, so integer sums are exact.
 export const MICROS_PER_USD = 1_000_000;
 
+export const sumAiRunCostMicros = (costs: readonly number[]): number =>
+  costs.reduce((sum, usd) => sum + Math.round(usd * MICROS_PER_USD), 0);
+
 const AI_RUN_METADATA_KEY = 'io.mindroom.ai_run';
 
 type AiRunModel = {
@@ -36,6 +39,7 @@ type AiRunTools = {
 type AiRunCost = {
   usd?: unknown;
   subagents_usd?: unknown;
+  workflows_usd?: unknown;
 };
 
 type AiRunError = {
@@ -126,6 +130,8 @@ export type AiRunInfo = {
    * subagents included, in USD at the same prices; not part of `costUsd`.
    */
   subagentsCostUsd?: number;
+  /** The cost of workflows this reply consumed, in USD; separate from `costUsd` and `subagentsCostUsd`. */
+  workflowsCostUsd?: number;
   error?: AiRunErrorInfo;
 };
 
@@ -271,6 +277,7 @@ export const getAiRunInfo = (content: Record<string, unknown>): AiRunInfo | unde
     costUsd: asNonNegativeDecimal(cost?.usd),
     costUnknown: typeof metadata.cost_unknown === 'boolean' ? metadata.cost_unknown : undefined,
     subagentsCostUsd: asNonNegativeDecimal(cost?.subagents_usd),
+    workflowsCostUsd: asNonNegativeDecimal(cost?.workflows_usd),
     error: parseAiRunError(metadata.error),
   };
 
@@ -322,6 +329,7 @@ export const withoutAiRunCost = (info: AiRunInfo): AiRunInfo => ({
   costUsd: undefined,
   costUnknown: undefined,
   subagentsCostUsd: undefined,
+  workflowsCostUsd: undefined,
 });
 
 const TERMINAL_AI_RUN_STATUSES = new Set([

@@ -98,9 +98,14 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: false });
   });
 
-  it.each([true, false])(
-    'keeps explicit final spend and usage exact unless an unreadable edit is newer (%s)',
-    (newer) => {
+  it.each([
+    ['usd', true],
+    ['usd', false],
+    ['workflows_usd', true],
+    ['workflows_usd', false],
+  ] as const)(
+    'keeps final %s and usage exact unless an unreadable edit is newer (%s)',
+    (costKey, newer) => {
       const original = message('$r1', AGENT);
       const reply = new MatrixEvent({ ...original.event, type: 'm.room.encrypted', content: {} });
       reply['setClearData']({
@@ -114,7 +119,7 @@ describe('summarizeThreadConversationCost', () => {
           'm.new_content': message('$r1', AGENT, undefined, {
             'io.mindroom.ai_run': {
               version: 1,
-              cost: { usd: 2 },
+              cost: { [costKey]: 2 },
               usage: { input_tokens: 100, output_tokens: 50 },
             },
           }).getContent(),
@@ -377,25 +382,103 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.byEventId.get('$r2')).toEqual({ usd: 0.76, replyCount: 2, hasUnknownCost: false });
   });
 
-  it.each(['cancelled', 'error', 'interrupted'])(
-    "is a lower bound when a reply ended %s with only its subagents' cost",
-    (status) => {
+  it.each([
+    [{ usd: '0.000002' }, 2],
+    [{ subagents_usd: '0.000003' }, 3],
+    [{ workflows_usd: '0.000005' }, 5],
+    [{ usd: '0.000002', subagents_usd: '0.000003' }, 5],
+    [{ usd: '0.000002', workflows_usd: '0.000005' }, 7],
+    [{ subagents_usd: '0.000003', workflows_usd: '0.000005' }, 8],
+    [{ usd: '0.000002', subagents_usd: '0.000003', workflows_usd: '0.000005' }, 10],
+  ])('adds %j to the reply and conversation totals in microdollars', (amounts, micros) => {
+    const cost = summarizeThreadConversationCost(
+      [
+        message('$prior', AGENT, '0.000001'),
+        message('$reply', AGENT, undefined, {
+          'io.mindroom.ai_run': { version: 1, cost: amounts },
+        }),
+      ],
+      { historyComplete: true, isTrustedSender }
+    );
+    expect(cost?.replies[1]).toEqual({ eventId: '$reply', usd: micros / 1_000_000 });
+    expect(cost?.byEventId.get('$reply')?.usd).toBe((1 + micros) / 1_000_000);
+  });
+
+  it('counts workflow spend only on the reply that consumed it and keeps its unknown flag', () => {
+    const reply = (id: string, cost: Record<string, string>, costUnknown?: boolean) =>
+      message(id, AGENT, undefined, {
+        'io.mindroom.ai_run': { version: 1, status: 'completed', cost, cost_unknown: costUnknown },
+      });
+    const card = message('$card', AGENT, undefined, {
+      msgtype: 'm.notice',
+      'io.mindroom.workflow_run': {
+        run: 'wf-0123456789abcdef0123456789abcdef',
+        status: 'completed',
+        attempt: 1,
+        counts: { completed: 1 },
+        usage: { input_tokens: 10, output_tokens: 5, tool_calls: 0, cost_usd: '0.027001' },
+      },
+    });
+    const cost = summarizeThreadConversationCost(
+      [
+        card,
+        reply('$workflow', { workflows_usd: '0.027001' }),
+        reply(
+          '$mixed',
+          { usd: '0.000002', subagents_usd: '0.003004', workflows_usd: '0.005006' },
+          true
+        ),
+      ],
+      { historyComplete: true, isTrustedSender }
+    );
+    expect(cost?.historyComplete).toBe(true);
+    expect(cost?.complete).toBe(false);
+    expect(cost?.replies).toEqual([
+      { eventId: '$workflow', usd: 0.027001 },
+      { eventId: '$mixed', usd: 0.008012, costUnknown: true },
+    ]);
+    expect(cost?.byEventId.get('$workflow')).toEqual({
+      usd: 0.027001,
+      replyCount: 1,
+      hasUnknownCost: false,
+    });
+    expect(cost?.byEventId.get('$mixed')).toEqual({
+      usd: 0.035013,
+      replyCount: 2,
+      hasUnknownCost: true,
+    });
+  });
+
+  it.each([
+    ['cancelled', 'workflows_usd'],
+    ['error', 'subagents_usd'],
+    ['interrupted', 'subagents_usd'],
+  ])(
+    'marks a %s reply with only %s as partial but keeps the next reply exact',
+    (status, costKey) => {
       const cost = summarizeThreadConversationCost(
         [
           message('$r1', AGENT, '0.01'),
           message('$r2', AGENT, undefined, {
-            'io.mindroom.ai_run': { version: 1, status, cost: { subagents_usd: '0.5' } },
+            'io.mindroom.ai_run': { version: 1, status, cost: { [costKey]: '0.255' } },
           }),
+          message('$r3', AGENT, '0.20'),
         ],
         { historyComplete: true, isTrustedSender }
       );
 
       expect(cost?.complete).toBe(false);
       expect(cost?.byEventId.get('$r2')).toEqual({
-        usd: 0.51,
+        usd: 0.265,
         replyCount: 2,
         hasUnknownCost: true,
       });
+      expect(cost?.byEventId.get('$r3')?.hasUnknownCost).toBe(true);
+      expect(cost?.replies).toEqual([
+        { eventId: '$r1', usd: 0.01 },
+        { eventId: '$r2', usd: 0.255, costUnknown: true },
+        { eventId: '$r3', usd: 0.2 },
+      ]);
     }
   );
 
@@ -432,6 +515,11 @@ describe('summarizeThreadConversationCost', () => {
       expect(cost?.byEventId.get('$r1')?.hasUnknownCost).toBe(false);
       expect(cost?.byEventId.get('$r3')?.hasUnknownCost).toBe(unknown);
       expect(cost?.tokensByEventId.get('$r3')?.hasUnknownUsage).toBe(true);
+      expect(cost?.replies).toEqual([
+        { eventId: '$r1', usd: 0.01 },
+        ...(priced ? [{ eventId: '$ended', usd: 0.02, costUnknown: true }] : []),
+        { eventId: '$r3', usd: 0.03 },
+      ]);
       expect(cost?.complete).toBe(!unknown);
     }
   );
