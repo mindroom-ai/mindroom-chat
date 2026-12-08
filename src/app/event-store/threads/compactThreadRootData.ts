@@ -18,8 +18,10 @@ import {
   getPreferredVisibleThreadReplyEvents,
   hasLoadedThreadReplyEvents,
   isVisibleThreadReplyEvent,
+  isVisibleThreadReplyEventType,
   isVisibleThreadTextMessageEventType,
 } from './threadUtils';
+import { getThreadEditActivityTs, getThreadEventActivityTs } from './useThreadLastActivityTs';
 
 export type CompactThreadRootData = {
   ids: string[];
@@ -36,14 +38,6 @@ export type CompactThreadRootPreviewInfo = {
 export type CompactThreadRootEntry = {
   event: MatrixEvent;
   absoluteIndex: number;
-};
-
-const getEventActivityTs = (event: MatrixEvent): number => {
-  const replacingEvent = event.replacingEvent();
-  const replacingTs =
-    replacingEvent && replacingEvent.getSender() === event.getSender() ? replacingEvent.getTs() : 0;
-
-  return Math.max(getEffectiveThreadRootActivityTs(event), replacingTs);
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -222,10 +216,12 @@ export const getCompactCachedThreadRootPreviewInfo = ({
 };
 
 export const getCompactCachedThreadActivityTs = ({
+  room,
   threadId,
   cachedPage,
   mapper,
 }: {
+  room: Room;
   threadId: string;
   cachedPage: Pick<CachedThreadEventPage, 'rootEvent' | 'events'>;
   mapper: (rawEvent: IEvent) => MatrixEvent;
@@ -234,22 +230,36 @@ export const getCompactCachedThreadActivityTs = ({
   const mappedEvents = cachedPage.events.map((rawEvent) => mapper(rawEvent as IEvent));
   const allEvents = mappedRootEvent ? [mappedRootEvent, ...mappedEvents] : mappedEvents;
 
-  if (allEvents.length === 0) return undefined;
-
   applySerializedCachedReplaceRelations(allEvents);
+  return getCompactThreadActivityTs(threadId, allEvents, room);
+};
 
-  return allEvents.reduce<number | undefined>((latestTs, event) => {
-    const isRootEvent = event.getId() === threadId;
-    const relationType = event.getRelation()?.rel_type;
-    const isThreadReply = relationType === 'm.thread';
-    const isEdit = relationType === 'm.replace';
+/** Read activity from an overview page without attaching any edits to its events. */
+export const getCompactThreadActivityTs = (
+  threadId: string,
+  events: readonly MatrixEvent[],
+  room: Room
+): number | undefined => {
+  const eventsById = new Map(events.map((event) => [event.getId(), event]));
+  return events.reduce<number | undefined>((latestTs, event) => {
+    const isRoot = event.getId() === threadId;
+    const relation = event.getRelation();
+    const isReply = relation?.rel_type === 'm.thread';
+    const isEdit = relation?.rel_type === 'm.replace';
 
-    if (!isRootEvent && !isThreadReply && !isEdit) return latestTs;
-    if (!isVisibleThreadTextMessageEventType(event.getType())) return latestTs;
+    if (!isRoot && !isReply && !isEdit) return latestTs;
+    if (!isRoot && event.isRedacted()) return latestTs;
+    const isVisibleType = isReply
+      ? isVisibleThreadReplyEventType(event.getType())
+      : isVisibleThreadTextMessageEventType(event.getType());
+    if (!isVisibleType) return latestTs;
 
-    const activityTs = getEventActivityTs(event);
-    if (latestTs === undefined) return activityTs;
-    return activityTs > latestTs ? activityTs : latestTs;
+    const target = isEdit && relation.event_id ? eventsById.get(relation.event_id) : undefined;
+    const activityTs = isEdit
+      ? getThreadEditActivityTs(event, target, room)
+      : getThreadEventActivityTs(event, room, isRoot ? getEffectiveThreadRootActivityTs : undefined);
+    if (activityTs === undefined || !Number.isFinite(activityTs)) return latestTs;
+    return latestTs === undefined ? activityTs : Math.max(latestTs, activityTs);
   }, undefined);
 };
 
