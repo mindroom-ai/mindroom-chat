@@ -2,6 +2,8 @@ import { MatrixEvent, Room } from 'matrix-js-sdk';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matrix/thread';
 import { isVisibleThreadReplyEvent, isVisibleThreadReplyEventType } from './threadUtils';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
+import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
 
@@ -10,21 +12,31 @@ import {
   isSilentScheduledEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 
-const getEventActivityTs = (mEvent: MatrixEvent | null | undefined): number | undefined => {
-  if (!mEvent || isSilentScheduledEvent(mEvent)) return undefined;
+const isStreamingEdit = (edit: MatrixEvent): boolean => {
+  if (!isUnreadableYet(edit)) return isAiRunStreaming(edit.getContent());
+  // After a failed decryption, getContent() is the SDK's error placeholder, not the wire status.
+  return canReadAgentWireMetadata(edit.getSender()) && isAiRunStreaming(edit.getWireContent());
+};
 
-  const replacingEvent = mEvent.replacingEvent();
-  // An agent's reply streams in as edits, several a second. Until the stream ends the reply counts
-  // from when it was sent, so the cards of streaming threads do not trade places at every edit.
-  const replacingTs =
-    replacingEvent &&
-    !isSilentScheduledEvent(replacingEvent) &&
-    replacingEvent.getSender() === mEvent.getSender() &&
-    !isAiRunStreaming(replacingEvent.getContent())
-      ? replacingEvent.getTs()
-      : undefined;
+// An agent's reply counts from when it was sent, not from each edit while it streams.
+export const getThreadEditActivityTs = (
+  edit: MatrixEvent | null | undefined,
+  target: MatrixEvent | undefined
+): number | undefined =>
+  edit &&
+  (!target || edit.getSender() === target.getSender()) &&
+  !isSilentScheduledEvent(edit) &&
+  !isStreamingEdit(edit)
+    ? edit.getTs()
+    : undefined;
 
-  return Math.max(mEvent.getTs(), replacingTs ?? 0);
+export const getThreadEventActivityTs = (
+  event: MatrixEvent | null | undefined,
+  getSentTs: (event: MatrixEvent) => number = (event) => event.getTs()
+): number | undefined => {
+  if (!event || isSilentScheduledEvent(event)) return undefined;
+
+  return Math.max(getSentTs(event), getThreadEditActivityTs(event.replacingEvent(), event) ?? 0);
 };
 
 const getPositiveTs = (value: unknown): number | undefined =>
@@ -45,7 +57,7 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
 
   const latestEventTs = getPositiveTs(latestEvent.origin_server_ts);
   const latestEdit = getSameSenderBundledEdit(latestEvent);
-  // As for an edit put on a loaded reply (`getEventActivityTs`): one that still streams moves no
+  // As for an edit put on a loaded reply: one that still streams moves no
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =
     latestEdit &&
@@ -74,7 +86,7 @@ export const getThreadLastActivityTs = (
   ].filter((mEvent): mEvent is MatrixEvent => !!mEvent && isVisibleThreadReplyEvent(mEvent));
   const trackedEvents = [...replies, rootEvent];
   const liveActivityTs = trackedEvents
-    .map((mEvent) => getEventActivityTs(mEvent))
+    .map((mEvent) => getThreadEventActivityTs(mEvent))
     .reduce<number | undefined>((latestTs, candidateTs) => {
       if (candidateTs === undefined) return latestTs;
       if (latestTs === undefined) return candidateTs;

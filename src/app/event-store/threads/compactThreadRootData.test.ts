@@ -1,5 +1,8 @@
 import { createClient, Direction, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { installEventContentGuard, trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import {
   buildCompactZeroReplyRootData,
   buildCompactThreadRootData,
@@ -10,6 +13,13 @@ import {
   mergeCompactThreadRootData,
   pickPreferredThreadRootPreviewText,
 } from './compactThreadRootData';
+
+const AGENT_SENDER = '@mindroom_bot:example.org';
+
+beforeAll(() => {
+  trustAgentsOfViewer('@viewer:example.org');
+  installEventContentGuard();
+});
 
 const makeEvent = (
   eventId: string,
@@ -964,6 +974,125 @@ describe('buildCompactThreadRootData', () => {
     });
 
     expect(activityTs).toBe(6);
+  });
+
+  it.each<[string, boolean, Record<string, unknown>, number, string?]>([
+    ['bundled streaming edit', true, { 'io.mindroom.stream_status': 'streaming' }, 3],
+    ['standalone streaming edit', false, { 'io.mindroom.stream_status': 'streaming' }, 3],
+    ['bundled completed edit', true, { 'io.mindroom.stream_status': 'completed' }, 6],
+    ['bundled silent edit', true, { 'io.mindroom.silent_scheduled': true }, 3],
+    ['standalone silent edit', false, { 'io.mindroom.silent_scheduled': true }, 3],
+    ['standalone cross-sender edit', false, {}, 3, '@another:mindroom.chat'],
+  ])(
+    'uses the correct cached activity timestamp with a %s',
+    (_label, bundled, metadata, ts, sender) => {
+      const message = {
+        type: 'm.room.message',
+        sender: AGENT_SENDER,
+      };
+      const edit = {
+        ...message,
+        event_id: '$edit',
+        origin_server_ts: 6,
+        sender: sender ?? message.sender,
+        content: {
+          body: '* Updated reply',
+          msgtype: 'm.text',
+          'm.new_content': { body: 'Updated reply', msgtype: 'm.text' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          ...metadata,
+        },
+      };
+      const reply = {
+        ...message,
+        event_id: '$reply',
+        origin_server_ts: 3,
+        content: {
+          body: 'Starting reply',
+          msgtype: 'm.text',
+          'io.mindroom.stream_status': 'streaming',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+        ...(bundled ? { unsigned: { 'm.relations': { 'm.replace': edit } } } : {}),
+      };
+
+      expect(
+        getCompactCachedThreadActivityTs({
+          threadId: '$root',
+          cachedPage: { events: bundled ? [reply] : [reply, edit] },
+          mapper: (event) => new MatrixEvent(event),
+        })
+      ).toBe(ts);
+    }
+  );
+
+  it.each<[string, string, string, number]>([
+    ['streaming agent edit', AGENT_SENDER, 'streaming', 2],
+    ['completed agent edit', AGENT_SENDER, 'completed', 50],
+    ['user edit with spoofed status', '@alice:example.org', 'streaming', 50],
+  ])(
+    'uses the correct cached activity timestamp after decryption fails for a %s',
+    async (_label, sender, status, ts) => {
+      const reply = {
+        event_id: '$reply',
+        type: 'm.room.message',
+        sender,
+        origin_server_ts: 2,
+        content: {
+          body: 'Starting reply',
+          msgtype: 'm.text',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      };
+      const rawEdit = {
+        event_id: '$edit',
+        type: 'm.room.encrypted',
+        sender,
+        origin_server_ts: 50,
+        content: {
+          algorithm: 'm.megolm.v1.aes-sha2',
+          ciphertext: 'opaque',
+          'io.mindroom.stream_status': status,
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        },
+      };
+      const edit = new MatrixEvent(rawEdit);
+      await edit.attemptDecryption({
+        decryptEvent: vi
+          .fn()
+          .mockRejectedValue(
+            new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+          ),
+      } as never);
+      expect(edit.getContent().msgtype).toBe('m.bad.encrypted');
+
+      expect(
+        getCompactCachedThreadActivityTs({
+          threadId: '$root',
+          cachedPage: { events: [reply, rawEdit] },
+          mapper: (raw) => (raw.event_id === rawEdit.event_id ? edit : new MatrixEvent(raw)),
+        })
+      ).toBe(ts);
+    }
+  );
+
+  it('does not count a silent scheduled reply as cached activity', () => {
+    const reply = {
+      event_id: '$silent-reply',
+      origin_server_ts: 5,
+      type: 'm.room.message',
+      content: {
+        'io.mindroom.silent_scheduled': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    expect(
+      getCompactCachedThreadActivityTs({
+        threadId: '$root',
+        cachedPage: { events: [reply] },
+        mapper: (event) => new MatrixEvent(event),
+      })
+    ).toBeUndefined();
   });
 });
 

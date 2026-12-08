@@ -13,6 +13,7 @@ import type { ThreadCacheCoverage, ThreadRecord } from '../../event-store/thread
 import {
   getCompactCachedThreadActivityTs,
   getCompactCachedThreadRootPreviewInfo,
+  getCompactThreadActivityTs,
   getCompactThreadRootPreviewInfo,
 } from '../../event-store/threads/compactThreadRootData';
 import {
@@ -145,8 +146,12 @@ export const resolveFetchedRelationOverviewUpdate = ({
   tailLoaded,
 }: FetchedRelationOverviewUpdateOptions): CachedOverviewUpdate | null => {
   const { oldestTs, newestTs } = getMatrixEventTsRange(events);
+  const fetchedActivityTs = getCompactThreadActivityTs(rootId, events);
   const liveActivityTs = currentRecord?.status.lastActivityTs ?? 0;
-  const nextActivityTs = newestTs !== undefined && newestTs > liveActivityTs ? newestTs : undefined;
+  const nextActivityTs =
+    fetchedActivityTs !== undefined && fetchedActivityTs > liveActivityTs
+      ? fetchedActivityTs
+      : undefined;
   const cachedPresentation = resolveThreadPresentationSnapshot({
     room,
     threadRootId: rootId,
@@ -161,7 +166,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
     (currentReplyTs !== undefined
       ? cachedPresentation.latestReplyTs !== undefined &&
         cachedPresentation.latestReplyTs >= currentReplyTs
-      : newestTs !== undefined && newestTs >= liveActivityTs) ||
+      : fetchedActivityTs !== undefined && fetchedActivityTs >= liveActivityTs) ||
     !currentPresentation?.latestReplyPreviewText;
   // Stored even when the card shows the same reply: it may show it from a bundle on its root event,
   // which another copy of the root does not carry. The metadata keeps an equal value as it is.

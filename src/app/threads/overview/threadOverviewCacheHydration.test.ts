@@ -342,6 +342,32 @@ describe('resolveCachedOverviewUpdate', () => {
     ).toBeNull();
   });
 
+  it.each([
+    ['streaming', { 'io.mindroom.stream_status': 'streaming' }],
+    ['silent scheduled', { 'io.mindroom.silent_scheduled': true }],
+  ])('does not promote a live thread on a cached %s edit', (_label, metadata) => {
+    const originalEdit = cachedEditedRootPage.events[0]!;
+    const edit = {
+      ...originalEdit,
+      content: { ...originalEdit.content, ...metadata },
+    };
+    const currentRecord = makeRecord();
+    currentRecord.status.isStreaming = true;
+    const update = resolveCachedOverviewUpdate({
+      rootId: '$thread-root',
+      room: makeRoom(),
+      mapper: (event) => new MatrixEvent(event),
+      cachedPage: { ...cachedEditedRootPage, events: [edit] },
+      currentRecord,
+      showCompactRoomView: true,
+      compactCachedThreadRootBodyMap: new Map(),
+      compactThreadRootBodyMap: new Map(),
+    });
+
+    expect(update).toMatchObject({ nextCacheCoverage: { newestTs: 200 } });
+    expect(update?.nextActivityTs).toBeUndefined();
+  });
+
   it('projects freshly fetched relation events directly into overview metadata', () => {
     const threadRootId = '$thread-root';
     const rootEvent = makeEvent(threadRootId, { isThreadRoot: true, ts: 10 });
@@ -394,5 +420,79 @@ describe('resolveCachedOverviewUpdate', () => {
         tailLoaded: true,
       },
     });
+  });
+
+  it.each([
+    ['streaming edit', 'm.room.message', 'm.replace', { 'io.mindroom.stream_status': 'streaming' }],
+    ['silent reply', 'm.room.message', 'm.thread', { 'io.mindroom.silent_scheduled': true }],
+    ['silent edit', 'm.room.message', 'm.replace', { 'io.mindroom.silent_scheduled': true }],
+    ['reaction', 'm.reaction', 'm.annotation', {}],
+  ])(
+    'keeps fetched %s in cache coverage but not activity or reply metadata',
+    (_label, type, rel_type, metadata) => {
+      const rootId = '$thread-root';
+      const reply = makeEvent('$older-reply', {
+        relation: { rel_type: 'm.thread', event_id: rootId },
+        threadRootId: rootId,
+        ts: 90,
+      });
+      const extraEvent = makeEvent('$fetched-event', {
+        type,
+        relation: { rel_type, event_id: rel_type === 'm.thread' ? rootId : reply.getId() },
+        threadRootId: rootId,
+        ts: 200,
+        content: { body: 'Not activity', msgtype: 'm.text', ...metadata },
+      });
+      const update = resolveFetchedRelationOverviewUpdate({
+        rootId,
+        room: makeRoom([reply]),
+        events: [reply, extraEvent],
+        currentRecord: makeRecord(),
+        beforeToken: 'older',
+      });
+
+      expect(update).toMatchObject({
+        nextCacheCoverage: { eventCount: 2, oldestTs: 90, newestTs: 200, backwardToken: 'older' },
+      });
+      expect(update?.nextActivityTs).toBeUndefined();
+      expect(update?.nextReplyPreviewText).toBeUndefined();
+      expect(update?.nextLastSenderId).toBeUndefined();
+    }
+  );
+
+  it.each([
+    ['streaming', undefined],
+    ['completed', 200],
+  ])('reads fetched reply activity with a %s replacement without changing it', (status, ts) => {
+    const rootId = '$thread-root';
+    const message = { type: 'm.room.message', sender: '@agent:example.org' };
+    const reply = new MatrixEvent({
+      ...message,
+      event_id: '$reply',
+      origin_server_ts: 90,
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } },
+    });
+    const edit = new MatrixEvent({
+      ...message,
+      event_id: '$edit',
+      origin_server_ts: 200,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { body: 'Edited reply', msgtype: 'm.text' },
+        'io.mindroom.stream_status': status,
+      },
+    });
+    reply.makeReplaced(edit);
+
+    const update = resolveFetchedRelationOverviewUpdate({
+      rootId,
+      room: makeRoom([reply]),
+      events: [reply],
+      currentRecord: makeRecord(),
+    });
+
+    expect(update?.nextActivityTs).toBe(ts);
+    expect(update?.nextCacheCoverage).toMatchObject({ eventCount: 1, newestTs: 90 });
+    expect(reply.replacingEvent()).toBe(edit);
   });
 });
