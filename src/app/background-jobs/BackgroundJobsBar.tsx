@@ -468,7 +468,7 @@ function BackgroundJobsBarActive({
                       onClick={stopAll}
                     >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      <span>{stopAllLabel}</span>
+                      <span className={css.StopLabel}>{stopAllLabel}</span>
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}

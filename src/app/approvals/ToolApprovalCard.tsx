@@ -184,7 +184,13 @@ function StandaloneToolApprovalCard({
           getApprovalCapabilities(record, currentUserId, action, now).deny
         )}
       />
-      <div className={sectionCss.SectionBody}>
+      <div
+        className={
+          requestedRelative
+            ? `${sectionCss.SectionBody} ${css.DetailsWithTime}`
+            : sectionCss.SectionBody
+        }
+      >
         <ApprovalMeta approval={approval} room={room} viewerId={currentUserId} />
         {requestedRelative && (
           <Text size="T200" className={css.MetaDot}>

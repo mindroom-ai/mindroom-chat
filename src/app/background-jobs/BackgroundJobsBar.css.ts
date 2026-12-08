@@ -544,8 +544,11 @@ export const StopAll = style([
   },
 ]);
 
-// A single job's "Stop task" beside its icon; on a phone the icon and its tooltip stay.
-export const StopLabel = style(hiddenOnPhone);
+// On a phone, "Stop task" leaves just its icon and tooltip. Keep "Stop all" unless typing shares
+// the line (below).
+export const StopLabel = style({
+  '@container': { [phone]: { selectors: { '[data-cancel-job] > &': { display: 'none' } } } },
+});
 
 // "Stopping…" in Stop's place: a spinner in its slot, its words for screen readers.
 export const Stopping = style({
@@ -569,9 +572,8 @@ export const SummaryWaiting = style({
   color: color.Warning.Main,
 });
 export const SummarySeparator = style(hiddenOnPhone);
-
-const warningIcon = `${SummaryWaiting} > svg`;
-globalStyle(warningIcon, { display: 'none', flex: 'none' });
+export const SummaryWaitingIcon = style({ display: 'none', flex: 'none' });
+export const SummaryWaitingText = style({});
 
 // The time keeps its width as it ticks.
 export const Elapsed = style({
@@ -589,7 +591,7 @@ const inlineStatus = `${Status}:has(> ${InlineTyping})`;
 globalStyle(`${inlineStatus} ${Title}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
 });
-globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > span`, {
+globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > ${StopLabel}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
 });
 // Let the warning's words give way, but reserve the icon alongside the job and typing counts.
@@ -606,10 +608,10 @@ globalStyle(`${inlineStatus} ${SummaryWaiting}`, {
 globalStyle(`${inlineStatus} ${SummarySeparator}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
 });
-globalStyle(`${inlineStatus} ${warningIcon}`, {
+globalStyle(`${inlineStatus} ${SummaryWaiting} > ${SummaryWaitingIcon}`, {
   '@container': { [compactJumpArea]: { display: 'block' } },
 });
-globalStyle(`${inlineStatus} ${SummaryWaiting} > span`, {
+globalStyle(`${inlineStatus} ${SummaryWaiting} > ${SummaryWaitingText}`, {
   '@container': { [compactJumpArea]: truncate },
 });
 
