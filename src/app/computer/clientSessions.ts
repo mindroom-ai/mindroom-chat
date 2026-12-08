@@ -138,7 +138,7 @@ export class ClientSessions {
       signal,
     });
     const body = (await untilAborted(response.json(), signal).catch((error: unknown) => {
-      if (isMindroomAbort(error)) throw error;
+      if (response.ok && isMindroomAbort(error)) throw error;
       return undefined;
     })) as { session_token?: unknown; expires_at?: unknown } | undefined;
     if (!response.ok) {

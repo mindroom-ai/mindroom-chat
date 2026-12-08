@@ -238,6 +238,24 @@ it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503',
   expect(target).not.toHaveBeenCalled();
 });
 
+it('preserves a 401 sign-in refusal with a stalled body without sending the POST', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn, target, send } = fake();
+  signIn.mockResolvedValueOnce(new Response(new ReadableStream(), { status: 401 }));
+
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport.send(PATH, { method: 'POST' }).catch(rejected);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send).not.toHaveBeenCalled();
+  expect(target).not.toHaveBeenCalled();
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'MindroomServerError', status: 401 })
+  );
+});
+
 it('propagates a target 503 without replaying the mutation over Matrix', async () => {
   const { transport, target, send } = fake();
   target.mockResolvedValueOnce(Response.json({ error: 'busy' }, { status: 503 }));
