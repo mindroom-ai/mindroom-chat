@@ -1,5 +1,5 @@
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
-import type { Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -14,7 +14,11 @@ export type StandaloneRoomEntries = {
   nextScheduleExpiryTs?: number | undefined;
 };
 
-export const scanStandaloneThreadEntries = (room: Room, userId: string): StandaloneRoomEntries => {
+export const scanStandaloneThreadEntries = (
+  room: Room,
+  userId: string,
+  onRoot?: (root: MatrixEvent) => void
+): StandaloneRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
   let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
@@ -32,7 +36,9 @@ export const scanStandaloneThreadEntries = (room: Room, userId: string): Standal
       currentUserId: userId,
       ...snapshot(eventId),
     });
-    if (entry) entries.set(key, entry);
+    if (!entry) return;
+    entries.set(key, entry);
+    onRoot?.(event);
   });
   const roots = [...entries.values()];
   return {

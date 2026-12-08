@@ -23,6 +23,7 @@ import { hasActiveMindroomAgent } from '../../matrix/protocol/agentIdentity';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
+import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
@@ -117,7 +118,19 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
       for (const id of refreshIds) {
         const room = rooms.get(id);
-        if (room) next.set(id, scanStandaloneThreadEntries(room, userId));
+        if (!room) continue;
+        const entries = scanStandaloneThreadEntries(room, userId, (event) => {
+          // Only try loaded standalone roots once. The SDK owns retries when keys arrive, and
+          // the Decrypted listener rescans without using the marker as a visibility rule.
+          if (
+            isSilentRunAuditCandidate(event.event) &&
+            event.shouldAttemptDecryption() &&
+            room.client.getCrypto()
+          ) {
+            void room.client.decryptEventIfNeeded(event).catch(() => undefined);
+          }
+        });
+        next.set(id, entries);
       }
       standaloneCache.current = next;
       setStandalone(next);
@@ -249,6 +262,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       if (!latest.current.roomById.has(id)) return;
       if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
       if (isAgentTrustStateEvent(type)) {
+        dirtyRoom(id);
         if (latest.current.directIds.has(id)) changedDirects.add(id);
         metadataDirty = true;
         schedule();
