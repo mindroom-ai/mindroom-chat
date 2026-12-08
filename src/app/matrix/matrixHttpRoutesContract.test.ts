@@ -47,7 +47,7 @@ function builtInPaths(): string[] {
   const rest = source.replaceAll(
     /\bpath === '([^']+)'|\/\^(.+)\$\/\.test\(\s*path\s*\)/g,
     (_match, literal?: string, pattern?: string) => {
-      if (literal && literal !== '/api/plugins') paths.push(literal);
+      if (literal) paths.push(literal);
       if (pattern) {
         const builtIns = pattern
           .replaceAll('\\/', '/')

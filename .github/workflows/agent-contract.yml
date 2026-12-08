@@ -175,6 +175,23 @@ jobs:
           uv python install 3.13
 
       # Shard 4 has just two spec files, leaving room for these extra checks.
+      - name: Supply Matrix HTTP contract harness for older Chat refs
+        if: matrix.shard == 4
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          missing=()
+          for file in scripts/export-matrix-http-routes.py src/app/matrix/matrixHttpRoutesContract.test.ts; do
+            if [[ ! -f "$file" ]]; then
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            # Add only the missing harness files, leaving the selected matcher in place.
+            git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
+            git archive "$WORKFLOW_SHA" -- "${missing[@]}" | tar -xf -
+          fi
+
       - name: Export live Chat UI contract fixture
         if: matrix.shard == 4
         env:
