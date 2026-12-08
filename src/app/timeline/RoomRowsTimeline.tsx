@@ -33,7 +33,7 @@ import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import {
   useRetryAfterPageWithoutRows,
@@ -109,12 +109,16 @@ export function RoomRowsTimeline({
   );
   const roomUnread = !!useRoomUnread(room.roomId, roomToUnreadAtom);
   const viewKey = `${room.roomId}|`;
+  const findScopeKey = `${viewKey}|${viewMode}`;
   const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);
   const suppressFocusPaginationRef = useRef(false);
   const [decryptRevision, repaintDecrypted] = useReducer((v: number) => v + 1, 0);
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
-  const [findResultId, setFindResultId] = useState<string>();
+  const [findResultId, setFindResultId] = useViewScopedState<string | undefined>(
+    findScopeKey,
+    () => undefined
+  );
   const [, forceRender] = useReducer((v: number) => v + 1, 0);
   const threadRecordMapRef = useLatestRef(threadIndex.threadRecordMap);
   const firstRoomTimelineRef = useLatestRef(state.timeline.linkedTimelines[0]);
@@ -714,7 +718,7 @@ export function RoomRowsTimeline({
     windowState.readUptoAbsoluteIndex,
   ]);
   const find = useTimelineFind({
-    scopeKey: `${viewKey}|${viewMode}`,
+    scopeKey: findScopeKey,
     findEnabled: state.timelineFindEnabled,
     passiveHighlightTerms: state.overviewHighlightTerms,
     containerRef: state.defaultFindPaneRef,

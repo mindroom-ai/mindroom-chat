@@ -199,9 +199,14 @@ it.each([
   expect(shelves()).toHaveLength(0);
 });
 
-it.each([false, true])(
-  'keeps the last workflow result visible after closing Find (thread=%s)',
-  async (thread) => {
+it.each([
+  { thread: false, stop: 'close' },
+  { thread: false, stop: 'clear' },
+  { thread: true, stop: 'close' },
+  { thread: true, stop: 'clear' },
+])(
+  'keeps the last workflow result visible after $stop (thread=$thread)',
+  async ({ thread, stop }) => {
     // This timeline renderer has no DOM; open Find through its registered shortcut handler.
     vi.stubGlobal('HTMLElement', class {});
     Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
@@ -222,7 +227,11 @@ it.each([false, true])(
     expect(drawn()).toEqual([threadId, '$run1', '$run2', '$run3', '$run4']);
     expect(shelves()).toHaveLength(0);
 
-    act(() => find().bar.onClose());
+    act(() => {
+      if (stop === 'close') find().bar.onClose();
+      else find().bar.onQueryChange('');
+    });
+    expect(find().revealRequest).toBeUndefined();
     // The last result stays standalone; the other consecutive runs can group again.
     expect(drawn()).toEqual([threadId, '$run1', '$run2', '$run3']);
     expect(shelves()).toHaveLength(1);

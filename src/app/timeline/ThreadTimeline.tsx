@@ -84,7 +84,7 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
-import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
@@ -138,6 +138,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { mx, alive, engine, sessionId, phone, navigateRoomThread, ignoredUsersSet, settings } =
     env;
   const viewKey = `${room.roomId}|${threadId}`;
+  const findScopeKey = `${viewKey}|${forkAt ?? ''}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
@@ -158,7 +159,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
-  const [findResultId, setFindResultId] = useState<string>();
+  const [findResultId, setFindResultId] = useViewScopedState<string | undefined>(
+    findScopeKey,
+    () => undefined
+  );
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
   const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
@@ -1055,7 +1059,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     voiceTranscripts.byVoiceId,
   ]);
   const find = useTimelineFind({
-    scopeKey: `${viewKey}|${forkAt ?? ''}`,
+    scopeKey: findScopeKey,
     findEnabled: props.findEnabled,
     paneRef: props.findPaneRef,
     priority: props.findPanePriority ?? 1,

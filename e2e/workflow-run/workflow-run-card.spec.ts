@@ -1,13 +1,23 @@
 import { expect, test, type Page } from '@playwright/test';
+import { workflowContent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
+import { WORKFLOW_RUN_CONTENT_KEY } from '../../src/app/matrix/protocol/workflowRunContent';
+import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
+import { sendRoomMessage } from '../helpers/matrix';
+import { openPanelRoom } from '../helpers/sidePanels';
 
 test.use({ video: 'off' });
+
+test.afterEach(async ({ context }) => {
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
+});
 
 const expectNoOverflow = async (page: Page) => {
   const overflowing = await page.evaluate(() =>
     [
       document.documentElement,
       ...document.querySelectorAll(
-        'main, [data-workflow-run-card], [data-workflow-run-shelf], details[open] ul'
+        'main, [data-workflow-run-card], [data-workflow-run-shelf], details[open] ul, ' +
+          '[data-workflow-run-shelf] [data-message-id], [data-workflow-run-shelf] [data-message-toolbar]'
       ),
     ]
       .filter((el) => el.scrollWidth > el.clientWidth)
@@ -108,4 +118,59 @@ test.describe('workflow run cards fixture', () => {
       });
     });
   }
+});
+
+test('keeps the selected receipt visible after closing Find in the phone timeline', async ({
+  context,
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable homeserver is not running');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { agent, roomId, rootId } = await openPanelRoom(context, page);
+  const phase = 'SamplePhaseName'.repeat(24);
+  const events: string[] = [];
+  for (const index of [1, 2, 3, 4]) {
+    const content = workflowContent(index, 'completed', null);
+    // Send in order so the selected second run leaves two consecutive runs to regroup.
+    // eslint-disable-next-line no-await-in-loop
+    const id = await sendRoomMessage(DISPOSABLE_HOMESERVER, agent.accessToken, roomId, {
+      ...content,
+      [WORKFLOW_RUN_CONTENT_KEY]: { ...content[WORKFLOW_RUN_CONTENT_KEY], phases: [phase] },
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: rootId,
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: rootId },
+      },
+    });
+    events.push(id);
+  }
+
+  const shelf = page.locator('[data-workflow-run-shelf]');
+  const toggle = shelf.getByRole('button', { name: /4 workflows/ });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expectNoOverflow(page);
+  await toggle.click();
+
+  const selected = page.locator(`[data-message-id="${events[1]}"]`);
+  await selected.getByRole('button', { name: /Example workflow 2/ }).click();
+  await selected.getByText('1 phase', { exact: true }).click();
+  await expect(selected.getByTitle(phase)).toBeVisible();
+  await selected.hover();
+  await expect(selected.locator('[data-message-toolbar]')).toBeVisible();
+  await expectNoOverflow(page);
+  await toggle.click();
+
+  await page.keyboard.press('ControlOrMeta+f');
+  const find = page.getByRole('search', { name: 'Find in conversation' });
+  const query = find.getByRole('searchbox');
+  await query.fill('Example workflow 2');
+  await expect(find.getByText(/1 of 1/)).toBeVisible();
+  await expect(shelf).toHaveCount(0);
+  await expect(selected).toBeInViewport();
+  await query.press('Escape');
+  await expect(find).toHaveCount(0);
+  await expect(shelf.getByRole('button', { name: /2 workflows/ })).toBeVisible();
+  await expect(selected).toBeInViewport();
+  await expect(selected.getByRole('button', { name: /Example workflow 2/ })).toBeVisible();
 });
