@@ -275,13 +275,11 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
     expect(pathB.finalBottomGap).toBeLessThanOrEqual(2);
     expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
 
-    // Case 3 (Path B after reader gesture): unfolds in place without yanking scrollTop.
-    const tapBox = await page
-      .getByText(`Harbor log entry ${REPLY_COUNT - 2}`, { exact: false })
-      .first()
-      .boundingBox();
-    expect(tapBox).not.toBeNull();
-    await page.touchscreen.tap(tapBox!.x + tapBox!.width / 2, tapBox!.y + tapBox!.height / 2);
+    // Case 3: growth unfolds in place after the reader moves away from the end.
+    await page.locator('[data-thread-header-scroller]').evaluate((scroller) => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -60 }));
+      scroller.scrollTop -= 60;
+    });
     await waitFrames(page, 4);
 
     const postGesture = await mutateAndSampleGrowth(page, {

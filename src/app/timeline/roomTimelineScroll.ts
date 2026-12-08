@@ -546,10 +546,6 @@ export const useTimelineRowJumps = (o: {
         if (element)
           scrollToLatestEnd(element, !!latestAtTopRef?.current, smooth ? 'smooth' : 'instant');
       },
-      isAtLatest: () => {
-        const element = rowsRef.current.getScrollElement();
-        return !!element && isNearLatestEnd(element, !!latestAtTopRef?.current);
-      },
       cancel: jumped,
       canWrite: () => canWriteScroll(virtualizerRef.current),
     }),

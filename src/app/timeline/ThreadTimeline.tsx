@@ -74,7 +74,7 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag } from './roomTimelineViewScope';
-import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
+import { useGestureBottomPins } from './roomTimelineScroll';
 import { useTimelineFlowScroll } from './useTimelineFlowScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
@@ -208,8 +208,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const threadLeadingOffset = showThreadLoadOlder ? 1 : 0;
 
-  const openAtLatest = useThreadOpenedAtLatest(viewKey, session.snapshot.open.latestPending);
-  const { startOpen: startOpenAtLatest, pinnedAtLatest } = openAtLatest;
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => threadStateRef.current.resetThreadRenderState(id),
@@ -241,13 +239,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       seed: NOOP_SEED_PORT,
       render: renderPort,
       viewport: {
-        resetForOpen: () => {
-          backController.reset();
-          startOpenAtLatest();
-        },
+        resetForOpen: backController.reset,
         resetAfterLeave: () => backController.reset(),
         requestLatestPin: () => {
-          if (backController.requestOpenBottomPin(scrollToBottomRef)) pinnedAtLatest();
+          backController.requestOpenBottomPin(scrollToBottomRef);
         },
       },
       debugTraceId: threadDebugTraceId,
@@ -259,12 +254,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       engine.scheduler,
       mx,
       onThreadLoadErrorRef,
-      pinnedAtLatest,
       renderPort,
       room,
       scrollToBottomRef,
       sessionId,
-      startOpenAtLatest,
       threadDebugTraceId,
       threadDebugTraceIdRef,
     ]
@@ -683,11 +676,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => backController.suppressOpenBottomPin(),
     [backController]
   );
-  const requestBottomPinAfterEdit = useCallback(() => {
-    if (!atLiveEndRef.current || !port.isAtLatest()) return;
-    scrollToBottomRef.current.count += 1;
-    scrollToBottomRef.current.smooth = false;
-  }, [atLiveEndRef, port, scrollToBottomRef]);
   const scrollThreadEventIntoView = useCallback(
     (id: string) => threadEventIndexMapRef.current.has(id) && port.revealKey(id),
     [port, threadEventIndexMapRef]
@@ -744,7 +732,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTimelineTick: session.snapshot.timelineRevision,
     timelineAtLiveEnd,
   });
-  const hideOpeningThreadRows = openAtLatest.latestOpenPending && !threadUserScrolled;
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
       isTurnRowSkipped(event) || secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
@@ -752,7 +739,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const replyAbove = useThreadReplyAbove({
     viewKey,
-    enabled: !hideOpeningThreadRows && !forkAt,
+    enabled: !session.snapshot.open.firstPaintHeld && !forkAt,
     viewerId,
     scrollElement,
     rowsRef: flowRowsRef,
@@ -821,7 +808,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     mx,
     beginThreadCacheWrite,
     room,
-    requestBottomPinAfterEdit,
     notifyThreadEventsChanged: notifyEventsChanged,
     editResetEpoch: session.snapshot.open.editResetEpoch,
     readEditResetEpoch,
@@ -1033,7 +1019,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }
       scroll={scroll}
       flowRowsRef={flowRowsRef}
-      hideRows={hideOpeningThreadRows}
       threadCount={threadEvents.length}
       threadConversationCost={threadConversationCost}
       getImageSlides={getImageSlides}

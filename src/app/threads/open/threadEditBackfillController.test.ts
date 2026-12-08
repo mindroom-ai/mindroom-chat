@@ -88,7 +88,6 @@ const makeProps = (harness: ReturnType<typeof makeHarness>, threadEvents: Matrix
       mx: harness.mx,
       beginThreadCacheWrite: vi.fn().mockReturnValue(vi.fn()),
       room: harness.room,
-      requestBottomPinAfterEdit: vi.fn(),
       notifyThreadEventsChanged: vi.fn(),
       editResetEpoch: 0,
       readEditResetEpoch: () => 0,
@@ -116,7 +115,7 @@ describe('useThreadEditBackfillController (task #129)', () => {
   beforeEach(() => vi.useRealTimers());
   afterEach(() => vi.restoreAllMocks());
 
-  it('leaves the bottom pin to the viewport owner when an edit lands', async () => {
+  it('refreshes the timeline when an edit lands', async () => {
     const harness = makeHarness();
     const target = makePlaceholder('$edit-after-gesture');
     const { props } = makeProps(harness, [target]);
@@ -125,13 +124,13 @@ describe('useThreadEditBackfillController (task #129)', () => {
       await act(async () => {
         renderer = create(React.createElement(Harness, props));
       });
-      expect(props.requestBottomPinAfterEdit).not.toHaveBeenCalled();
+      expect(props.forceTimelineUpdate).not.toHaveBeenCalled();
       await act(async () => {
         harness.deferreds.get('$edit-after-gesture')!.resolve();
         await flush();
       });
       expect(target.getContent().body).toBe('resolved');
-      expect(props.requestBottomPinAfterEdit).toHaveBeenCalledOnce();
+      expect(props.forceTimelineUpdate).toHaveBeenCalledOnce();
     } finally {
       act(() => renderer.unmount());
     }

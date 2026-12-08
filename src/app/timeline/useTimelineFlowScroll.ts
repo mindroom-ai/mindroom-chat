@@ -26,6 +26,7 @@ const TOLERANCE = 0.5;
 const READER_EVENTS = [
   'wheel',
   'touchstart',
+  'touchmove',
   'keydown',
   'pointerdown',
   STATUS_BAR_SCROLL_TOP_EVENT,
@@ -172,7 +173,7 @@ export function useTimelineFlowScroll(options: {
       clearMotion();
       restore();
     }
-    const cancel = () => {
+    const cancel = (allowFollow = false) => {
       const active = current();
       if (!active) return;
       const { el } = active;
@@ -182,7 +183,7 @@ export function useTimelineFlowScroll(options: {
       generation += 1;
       intent = { kind: 'anchor' };
       // Let the gesture's default scroll run before picking a new reading position.
-      scheduleCapture(false);
+      scheduleCapture(allowFollow);
     };
     const scheduleCapture = (allowFollow: boolean) => {
       clearFrame();
@@ -198,7 +199,7 @@ export function useTimelineFlowScroll(options: {
           restore();
           return;
         }
-        if (allowFollow && el.scrollTop > 0 && endOffset(el) - el.scrollTop <= 1)
+        if (allowFollow && endOffset(el) - el.scrollTop <= 1)
           intent = { kind: 'follow' };
         else snapshot();
         publish(el);
@@ -233,10 +234,6 @@ export function useTimelineFlowScroll(options: {
         clearFrame();
         intent = { kind: 'follow', smooth };
         restore();
-      },
-      isAtLatest: () => {
-        const active = current();
-        return !!active && isNearLatestEnd(active.el, false);
       },
       cancel,
       canWrite: () => current() !== undefined,
@@ -302,6 +299,8 @@ export function useTimelineFlowScroll(options: {
         };
         const onReader = (event: Event) => {
           if (!stillCurrent() || !current()) return;
+          // A tap may have resumed follow before the finger starts to drag.
+          if (event.type === 'touchmove' && intent.kind !== 'follow') return;
           if (
             event instanceof KeyboardEvent &&
             (!SCROLL_KEYS.has(event.key) ||
@@ -320,13 +319,20 @@ export function useTimelineFlowScroll(options: {
             )
           )
             return;
-          cancel();
+          const mayStayAtEnd =
+            event.type === 'touchstart' || event.type === 'wheel' || event.type === 'keydown';
+          cancel(intent.kind === 'follow' && mayStayAtEnd);
           latest.current.onReader();
         };
         const onClick = (event: MouseEvent) => {
-          if (!stillCurrent() || !current() || intent.kind !== 'anchor') return;
+          const active = stillCurrent() && current();
+          if (!active) return;
           const clicked = clickedAnchorTarget(event.target);
-          if (clicked && rows?.contains(clicked)) snapshot(clicked);
+          if (!clicked || !active.inner.contains(clicked)) return;
+          cancel();
+          clearFrame();
+          snapshot(clicked);
+          latest.current.onReader();
         };
         let tabKey: KeyboardEvent | undefined;
         let tabFrame = 0;
@@ -360,7 +366,8 @@ export function useTimelineFlowScroll(options: {
                 if (stillCurrent()) restore();
               });
         observer?.observe(el);
-        observer?.observe(content);
+        // The floating composer's inset changes padding, not the content box.
+        observer?.observe(content, { box: 'border-box' });
         el.addEventListener('scroll', onScroll, { passive: true });
         el.addEventListener('scrollend', finishMotion);
         el.addEventListener('click', onClick, true);

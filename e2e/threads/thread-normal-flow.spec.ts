@@ -142,7 +142,7 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
   return events;
 };
 
-const openThread = async (page: Page, baseUrl: string) => {
+const openThread = async (page: Page, baseUrl: string, waitForTail = true) => {
   const setup = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
   await page.addLocatorHandler(setup, () => setup.getByRole('button', { name: 'Not now' }).click());
   await page.addLocatorHandler(page.locator('[data-tour-offer-action="dismiss"]'), (l) =>
@@ -163,9 +163,10 @@ const openThread = async (page: Page, baseUrl: string) => {
   );
 
   await page.goto(`/home/${encodeURIComponent(ROOM)}?threadId=${encodeURIComponent(ROOT)}`);
-  await expect(page.getByText('Wave 10 verified: Service X ok.').first()).toBeVisible({
-    timeout: 30_000,
-  });
+  if (waitForTail)
+    await expect(page.getByText('Wave 10 verified: Service X ok.').first()).toBeVisible({
+      timeout: 30_000,
+    });
 };
 
 const mockThread = () =>
@@ -176,6 +177,108 @@ const mockThread = () =>
     otherUserId: AGENT,
     otherDisplayName: 'Agent',
   });
+
+const settleFlow = () =>
+  new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+
+test('shows available SDK rows while a cold thread bootstrap is still pending', async ({ page }) => {
+  const events = buildCalibrationEvents();
+  const newest = events.at(-1)!;
+  const root = {
+    ...events[0]!,
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: events.length - 1,
+          latest_event: newest,
+          current_user_participated: true,
+        },
+      },
+    },
+  };
+  let fetchingHistory = false;
+  const mock = await startMockMatrixServer([root, newest], {
+    roomId: ROOM,
+    userId: USER,
+    otherUserId: AGENT,
+    handleRequest: (_req, _res, url) => {
+      if (!decodeURIComponent(url.pathname).includes(`/relations/${ROOT}`)) return false;
+      // Leave the request pending until the mock server closes.
+      fetchingHistory = true;
+      return true;
+    },
+  });
+  try {
+    await openThread(page, mock.baseUrl, false);
+    await expect.poll(() => fetchingHistory).toBe(true);
+    await expect(page.locator('[data-flow-row="$cal_tail_a_10"]')).toBeVisible();
+  } finally {
+    await mock.close();
+  }
+});
+
+test('keeps the live end above growing composer padding without moving a history reader', async ({
+  page,
+}) => {
+  const mock = await mockThread();
+  try {
+    await openThread(page, mock.baseUrl);
+    const scroller = page.locator('[data-thread-header-scroller]');
+    const result = await scroller.evaluate(async (el) => {
+      const content = el.querySelector('[data-timeline-rows]')!.parentElement!;
+      const settle = () =>
+        new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop;
+      const grow = () => {
+        const padding = Number.parseFloat(getComputedStyle(content).paddingBottom);
+        content.style.paddingBottom = `${padding + 120}px`;
+      };
+      const initialGap = gap();
+      grow();
+      await settle();
+      const liveGap = gap();
+
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -400 }));
+      el.scrollTop -= 400;
+      await settle();
+      const readingTop = el.scrollTop;
+      grow();
+      await settle();
+      return { initialGap, liveGap, readingDrift: el.scrollTop - readingTop };
+    });
+    expect(Math.abs(result.initialGap)).toBeLessThanOrEqual(1);
+    expect(Math.abs(result.liveGap)).toBeLessThanOrEqual(1);
+    expect(Math.abs(result.readingDrift)).toBeLessThanOrEqual(1);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('a mouse click on a row control anchors it before it expands at latest', async ({ page }) => {
+  const mock = await mockThread();
+  try {
+    await openThread(page, mock.baseUrl);
+    const row = page.locator('[data-flow-row="$cal_tail_a_10"]');
+    await row.evaluate((el) => {
+      const toggle = document.createElement('button');
+      toggle.textContent = 'Expand row';
+      toggle.onclick = () => {
+        el.style.paddingBottom = '500px';
+      };
+      el.prepend(toggle);
+    });
+    const toggle = row.getByRole('button', { name: 'Expand row' });
+    await expect(toggle).toBeInViewport();
+    await page.evaluate(settleFlow);
+    const before = (await toggle.boundingBox())!.y;
+    await toggle.click();
+    await page.evaluate(settleFlow);
+    expect(Math.abs((await toggle.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
+    expect(await row.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(500);
+  } finally {
+    await mock.close();
+  }
+});
 
 test('phone thread renders rich rows in chronological flow and compensates only visible drift @webkit', async ({
   page,
@@ -264,9 +367,7 @@ for (const { key, beforeIndex } of [
       await page.keyboard.press(key);
       await expect(older).toBeFocused();
       // Check after the scroll owner has had a frame to reconcile the native scroll.
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
-      );
+      await page.evaluate(settleFlow);
       await expect(older).toBeInViewport();
     } finally {
       await mock.close();

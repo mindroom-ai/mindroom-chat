@@ -637,6 +637,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   style={{
                     ...overlay.overviewInsetStop,
                     position: 'relative',
+                    // Let the browser anchor flow rows first; the flow owner corrects only the residual drift.
                     overflowAnchor: list ? 'none' : 'auto',
                     height: list?.heldLayout.listHeight,
                     visibility: p.hideRows ? 'hidden' : undefined,

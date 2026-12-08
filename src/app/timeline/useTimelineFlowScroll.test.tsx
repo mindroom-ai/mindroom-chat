@@ -196,19 +196,54 @@ it('preserves a clicked link near latest instead of pinning the end on reflow', 
   expect(f.pane.scrollTop).toBe(710);
 });
 
-it('preserves a jump target near latest through width reflow', () => {
+it.each(['width reflow', 'edit backfill'])('preserves a jump target near latest through %s', (change) => {
   const f = fixture(true);
   const target = f.add('$late', 80);
   expect(f.result.current.port.revealKey('$late', { align: 'start', offset: 90 })).toBe(true);
   const before = target.getBoundingClientRect().top;
   expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
 
-  f.resizeWidth(265);
+  if (change === 'width reflow') f.resizeWidth(265);
   f.heights.set(f.tail, 500);
   f.heights.set(target, 180);
   f.rerender();
   expect(target.getBoundingClientRect().top).toBe(before);
   expect(f.pane.scrollTop).toBe(830);
+});
+
+it.each(['wheel', 'touchstart', 'End'])('keeps following growth after %s at the end', (kind) => {
+  const f = fixture(true);
+  const event = kind === 'End' ? new KeyboardEvent('keydown', { key: kind }) : new Event(kind);
+  void act(() => f.pane.dispatchEvent(event));
+  f.runFrame();
+  f.heights.set(f.tail, 520);
+  f.report();
+  expect(f.pane.scrollTop).toBe(790);
+});
+
+it('follows the first growth out of a non-scrollable viewport after a tap', () => {
+  const f = fixture(true);
+  for (const row of f.heights.keys()) f.heights.set(row, 30);
+  f.report();
+  expect(f.pane.scrollTop).toBe(0);
+  void act(() => f.pane.dispatchEvent(new Event('touchstart')));
+  f.runFrame();
+  f.heights.set(f.tail, 320);
+  f.report();
+  expect(f.pane.scrollTop).toBe(200);
+});
+
+it('hands a drag to the reader even if they paused at the end after touching down', () => {
+  const f = fixture(true);
+  void act(() => f.pane.dispatchEvent(new Event('touchstart')));
+  f.runFrame();
+  void act(() => f.pane.dispatchEvent(new Event('touchmove')));
+  f.nativeScroll(610);
+  void act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.runFrame();
+  f.heights.set(f.tail, 520);
+  f.report();
+  expect(f.pane.scrollTop).toBe(610);
 });
 
 it('holds a clicked link through width changes and a sticky header resize', () => {
@@ -235,7 +270,7 @@ it('holds a clicked link through width changes and a sticky header resize', () =
 });
 
 it.each(['wheel', 'touchstart', 'keydown', 'pointerdown', STATUS_BAR_SCROLL_TOP_EVENT])(
-  'immediately drops follow and pending reveals on %s',
+  'cancels pending reveals on %s',
   (type) => {
     const f = fixture(true);
     expect(f.pane.scrollTop).toBe(670);

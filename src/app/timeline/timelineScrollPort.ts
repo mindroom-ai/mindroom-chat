@@ -6,7 +6,6 @@ export type TimelineScrollPort = {
   scrollToItem?: ScrollToItem;
   revealKey: (key: string, options?: Parameters<ScrollToElement>[1]) => boolean;
   followLatest: (smooth?: boolean) => void;
-  isAtLatest: () => boolean;
   cancel: () => void;
   canWrite: () => boolean;
   /** Explicit line reveal after Find has measured its current range. */
