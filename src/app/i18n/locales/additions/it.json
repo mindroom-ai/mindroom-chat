@@ -1907,8 +1907,6 @@
       "serviceCount_other": "{{count}} servizi",
       "jobsAndServices": "{{jobs}} e {{services}}",
       "inventoryShowing": "{{inventory}} ({{shown}} visibili)",
-      "stopAllServices": "Ferma tutti i servizi",
-      "stopAllJobsAndServices": "Ferma tutte le attività e i servizi",
       "stopAllWithServicesFailed": "Impossibile fermare tutto. Riprova.",
       "compactCount_one": "{{count}} attività",
       "compactCount_many": "{{count}} attività",

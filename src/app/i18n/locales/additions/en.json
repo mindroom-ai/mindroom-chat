@@ -1853,8 +1853,6 @@
       "serviceCount_other": "{{count}} services",
       "jobsAndServices": "{{jobs}} and {{services}}",
       "inventoryShowing": "{{inventory}} (showing {{shown}})",
-      "stopAllServices": "Stop all services",
-      "stopAllJobsAndServices": "Stop all jobs and services",
       "stopAllWithServicesFailed": "Could not stop everything. Try again.",
       "compactCount_one": "{{count}} job",
       "compactCount_other": "{{count}} jobs",

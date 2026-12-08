@@ -1799,8 +1799,6 @@
       "serviceCount_other": "{{count}} 個服務",
       "jobsAndServices": "{{jobs}}和{{services}}",
       "inventoryShowing": "{{inventory}}（顯示 {{shown}} 個）",
-      "stopAllServices": "停止所有服務",
-      "stopAllJobsAndServices": "停止所有工作和服務",
       "stopAllWithServicesFailed": "無法全部停止。請再試一次。",
       "compactCount_other": "{{count}} 個工作",
       "jobCountShowing": "{{count}} 個背景工作（顯示 {{shown}} 個）",

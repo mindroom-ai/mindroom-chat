@@ -56,9 +56,8 @@ export type BackgroundJobsBarModel = {
   // The listed bar's title line: how many jobs run, or ran.
   heading: string;
   // Narrow bars keep both inventory counts without the long job label or the truncation note.
-  serviceInventory?: { compactHeading: string; mixed: boolean };
-  // The action's copy describes what the cancel can reach, not just the visible inventory.
-  stopAll: { label: string; failure: string };
+  serviceInventory?: { compactHeading: string };
+  stopAllFailure: string;
   // Sub-agents first, each child right under its parent, then tools; oldest first in each.
   items: BackgroundJobsBarItem[];
   // The items by kind, one group per kind present.
@@ -191,17 +190,8 @@ export const presentBackgroundJobs = (
   lookups = NO_LOOKUPS,
   // Whether the reader shows the usage details (`showUsageDetails`), which name a tool job by its tool.
   details = true,
-  {
-    passiveTotal,
-    mayHaveUnlistedWork = false,
-    mayHaveUnlistedServices = false,
-  }: {
-    // Only the whole-room view knows the count of passive services not listed.
-    passiveTotal?: number;
-    // Thread-only: unlisted room jobs could be in the scope of Stop all.
-    mayHaveUnlistedWork?: boolean;
-    mayHaveUnlistedServices?: boolean;
-  } = {}
+  // Only the whole-room view knows the count of passive services not listed.
+  passiveTotal?: number
 ): BackgroundJobsBarModel | null => {
   const [first] = jobs;
   if (!first) return null;
@@ -272,24 +262,21 @@ export const presentBackgroundJobs = (
   const passive = finished ? 0 : (passiveTotal ?? jobs.filter(isPassiveService).length);
   const serviceCount =
     passive + jobs.filter((job) => job.service && job.status === 'awaiting_approval').length;
-  const mayStopServices = serviceCount > 0 || mayHaveUnlistedServices;
   let serviceHeading: string | undefined;
   let serviceInventory: BackgroundJobsBarModel['serviceInventory'];
   if (passive > 0) {
     const services = t('mindroomUi.backgroundJobs.serviceCount', { count: passive });
     const work = total - passive;
-    const mixed = work > 0;
     const splitCount = (jobs: string) =>
       t('mindroomUi.backgroundJobs.jobsAndServices', { jobs, services });
     serviceInventory = {
-      mixed,
-      compactHeading: mixed
-        ? splitCount(t('mindroomUi.backgroundJobs.compactCount', { count: work }))
-        : services,
+      compactHeading:
+        work > 0
+          ? splitCount(t('mindroomUi.backgroundJobs.compactCount', { count: work }))
+          : services,
     };
-    serviceHeading = mixed
-      ? splitCount(t('mindroomUi.backgroundJobs.jobTotal', { count: work }))
-      : services;
+    serviceHeading =
+      work > 0 ? splitCount(t('mindroomUi.backgroundJobs.jobTotal', { count: work })) : services;
   }
   const inventoryHeading =
     serviceHeading && total > jobs.length
@@ -302,20 +289,11 @@ export const presentBackgroundJobs = (
     items,
     groups,
     summary,
-    stopAll: {
-      label: t(
-        !mayStopServices
-          ? 'mindroomUi.backgroundJobs.stopAll'
-          : serviceCount === total && !mayHaveUnlistedWork
-            ? 'mindroomUi.backgroundJobs.stopAllServices'
-            : 'mindroomUi.backgroundJobs.stopAllJobsAndServices'
-      ),
-      failure: t(
-        mayStopServices
-          ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
-          : 'mindroomUi.backgroundJobs.stopAllFailed'
-      ),
-    },
+    stopAllFailure: t(
+      serviceCount > 0
+        ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
+        : 'mindroomUi.backgroundJobs.stopAllFailed'
+    ),
     ...(serviceInventory ? { serviceInventory } : {}),
   };
   if (several) {

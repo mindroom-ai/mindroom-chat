@@ -46,7 +46,6 @@ describe('presentBackgroundJobs', () => {
     expect(presentBackgroundJobs([service], none, t)).toMatchObject({
       title,
       heading,
-      stopAll: { label: 'Stop all services' },
     });
   });
 
@@ -54,13 +53,19 @@ describe('presentBackgroundJobs', () => {
     const jobs = [job('job_1'), job('job_2', { service: true })];
     expect(presentBackgroundJobs(jobs, none, t)).toMatchObject({
       heading: '1 background job and 1 service',
-      serviceInventory: { compactHeading: '1 job and 1 service', mixed: true },
+      serviceInventory: { compactHeading: '1 job and 1 service' },
     });
-    expect(
-      presentBackgroundJobs(jobs, none, t, 6, undefined, true, { passiveTotal: 4 })
-    ).toMatchObject({
+    expect(presentBackgroundJobs(jobs, none, t, 6, undefined, true, 4)).toMatchObject({
       heading: '2 background jobs and 4 services (showing 2)',
-      serviceInventory: { compactHeading: '2 jobs and 4 services', mixed: true },
+      serviceInventory: { compactHeading: '2 jobs and 4 services' },
+    });
+  });
+
+  it('counts services without a work count when only services are present', () => {
+    const services = [job('job_1', { service: true }), job('job_2', { service: true })];
+    expect(presentBackgroundJobs(services, none, t)).toMatchObject({
+      heading: '2 services',
+      serviceInventory: { compactHeading: '2 services' },
     });
   });
 

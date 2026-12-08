@@ -1853,8 +1853,6 @@
       "serviceCount_other": "{{count}} सेवाएँ",
       "jobsAndServices": "{{jobs}} और {{services}}",
       "inventoryShowing": "{{inventory}} ({{shown}} दिखाए गए)",
-      "stopAllServices": "सभी सेवाएँ रोकें",
-      "stopAllJobsAndServices": "सभी कार्य और सेवाएँ रोकें",
       "stopAllWithServicesFailed": "सब कुछ रोका नहीं जा सका। फिर कोशिश करें।",
       "compactCount_one": "{{count}} कार्य",
       "compactCount_other": "{{count}} कार्य",

@@ -2069,8 +2069,6 @@
       "serviceCount_other": "الخدمات: ⁨{{count}}⁩",
       "jobsAndServices": "⁨{{jobs}}⁩ و⁨{{services}}⁩",
       "inventoryShowing": "⁨{{inventory}}⁩ (المعروض: ⁨{{shown}}⁩)",
-      "stopAllServices": "إيقاف جميع الخدمات",
-      "stopAllJobsAndServices": "إيقاف جميع المهام والخدمات",
       "stopAllWithServicesFailed": "تعذّر إيقاف الكل. حاول مرة أخرى.",
       "compactCount_zero": "لا مهام (⁨{{count}}⁩)",
       "compactCount_one": "مهمة (⁨{{count}}⁩)",

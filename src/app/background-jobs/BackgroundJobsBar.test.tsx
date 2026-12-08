@@ -95,8 +95,6 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   StopButton: 'StopButton',
   StopAll: 'StopAll',
   StopLabel: 'StopLabel',
-  CompactStopAllLabel: 'CompactStopAllLabel',
-  MixedStopAll: 'MixedStopAll',
   Stopping: 'Stopping',
   Summary: 'Summary',
   SummarySeparator: 'SummarySeparator',
@@ -515,19 +513,19 @@ it('keeps a running service visible and stops it with the usual thread-scoped ev
 });
 
 it.each([
-  { total: 2, passiveTotal: 2, listedService: true, label: 'stopAllServices' },
-  { total: 3, passiveTotal: 2, listedService: true, label: 'stopAllJobsAndServices' },
-  { total: 2, passiveTotal: 1, listedService: false, label: 'stopAllJobsAndServices' },
+  { inventory: 'only services', total: 2, passiveTotal: 2, listedService: true },
+  { inventory: 'unlisted work', total: 3, passiveTotal: 2, listedService: true },
+  { inventory: 'listed work and services', total: 2, passiveTotal: 1, listedService: false },
 ])(
-  'labels Stop all for the actual room inventory ($label)',
-  async ({ total, passiveTotal, listedService, label }) => {
+  'uses the same Stop all label and name when the room inventory shows $inventory',
+  async ({ total, passiveTotal, listedService }) => {
     state.jobs = [job('a', { service: true }), job('b', { service: listedService })];
     state.total = total;
     state.passiveTotal = passiveTotal;
     render(null);
     expect(title()).toContain(total === passiveTotal ? 'serviceCount' : 'jobsAndServices');
-    const stopLabel = `mindroomUi.backgroundJobs.${label}`;
-    expect(button(stopLabel)).toBeDefined();
+    const stopLabel = 'mindroomUi.backgroundJobs.stopAll';
+    expect(screen.getByRole('button', { name: stopLabel }).textContent).toBe(stopLabel);
     await click(stopLabel);
     expect(state.send).toHaveBeenCalledWith(
       room.roomId,
@@ -538,14 +536,9 @@ it.each([
   }
 );
 
-it('renders compact mixed inventory and bulk Stop all copy without changing the button name', () => {
+it('renders both counts in the compact jobs and services heading', () => {
   state.jobs = [job('a'), job('b', { service: true })];
   render(null);
-  const fullLabel = 'mindroomUi.backgroundJobs.stopAllJobsAndServices';
-  const stopAll = screen.getByRole('button', { name: fullLabel });
-  expect(stopAll.getAttribute('title')).toBe(fullLabel);
-  expect(within(stopAll).getByText(fullLabel)).toBeDefined();
-  expect(within(stopAll).getByText('mindroomUi.backgroundJobs.stopAll')).toBeDefined();
   expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(
     tr('mindroomUi.backgroundJobs.jobsAndServices', {
       jobs: tr('mindroomUi.backgroundJobs.compactCount', { count: 1 }),
@@ -554,69 +547,33 @@ it('renders compact mixed inventory and bulk Stop all copy without changing the 
   );
 });
 
-it.each([
-  {
-    scenario: 'the room has one unlisted work job',
-    total: 4,
-    passiveTotal: 2,
-    servicesOnly: false,
-  },
-  { scenario: 'no room jobs are unlisted', total: 3, passiveTotal: 2, servicesOnly: true },
-  { scenario: 'only a service is unlisted', total: 4, passiveTotal: 3, servicesOnly: true },
-])(
-  'labels thread Stop all according to its possible scope when $scenario',
-  async ({ total, passiveTotal, servicesOnly }) => {
-    state.jobs = [
-      job('a', { service: true }),
-      job('b', { service: true }),
-      job('c', { threadId: '$other' }),
-    ];
-    state.total = total;
-    state.passiveTotal = passiveTotal;
-    render();
-    expect(title()).toBe(tr('mindroomUi.backgroundJobs.serviceCount', { count: 2 }));
-    const services = 'mindroomUi.backgroundJobs.stopAllServices';
-    const mixed = 'mindroomUi.backgroundJobs.stopAllJobsAndServices';
-    expect(button(servicesOnly ? mixed : services)).toBeUndefined();
-    await click(servicesOnly ? services : mixed);
-    expect(state.send).toHaveBeenCalledWith(
-      room.roomId,
-      'io.mindroom.background_job_cancel',
-      { all: true, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
-      'txn'
-    );
-  }
-);
+it('keeps Stop all thread-scoped when the thread lists only services', async () => {
+  state.jobs = [
+    job('a', { service: true }),
+    job('b', { service: true }),
+    job('c', { threadId: '$other' }),
+  ];
+  state.total = 4;
+  render();
+  expect(title()).toBe(tr('mindroomUi.backgroundJobs.serviceCount', { count: 2 }));
+  await click('mindroomUi.backgroundJobs.stopAll');
+  expect(state.send).toHaveBeenCalledWith(
+    room.roomId,
+    'io.mindroom.background_job_cancel',
+    { all: true, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+    'txn'
+  );
+});
 
-it.each([
-  {
-    listedElsewhere: false,
-    label: 'stopAllJobsAndServices',
-    failure: 'stopAllWithServicesFailed',
-  },
-  { listedElsewhere: true, label: 'stopAll', failure: 'stopAllFailed' },
-])(
-  'includes services in thread Stop all copy unless the room service is listed elsewhere ($listedElsewhere)',
-  async ({ listedElsewhere, label, failure }) => {
-    state.jobs = [job('a'), job('b')];
-    if (listedElsewhere) state.jobs.push(job('c', { service: true, threadId: '$other' }));
-    state.total = 3;
-    state.passiveTotal = 1;
-    state.send.mockRejectedValue(new Error('offline'));
-    render();
-    expect(title()).toBe(tr('mindroomUi.backgroundJobs.jobCount', { count: 2 }));
-    await click(`mindroomUi.backgroundJobs.${label}`);
-    expect(state.send).toHaveBeenCalledWith(
-      room.roomId,
-      'io.mindroom.background_job_cancel',
-      { all: true, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
-      'txn'
-    );
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      `mindroomUi.backgroundJobs.${failure}`
-    );
-  }
-);
+it('says not everything could be stopped when Stop all fails with a service in the view', async () => {
+  state.jobs = [job('a'), job('b', { service: true })];
+  state.send.mockRejectedValue(new Error('offline'));
+  render();
+  await click('mindroomUi.backgroundJobs.stopAll');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
+  );
+});
 
 it('counts the live jobs the agents did not list in the main timeline only', () => {
   state.jobs = [job('a'), job('b', { threadId: '$other' })];

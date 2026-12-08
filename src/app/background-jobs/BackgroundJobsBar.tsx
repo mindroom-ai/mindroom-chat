@@ -23,7 +23,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './BackgroundJobsBar.css';
-import { isPassiveService, jobsInView } from '../matrix/protocol/backgroundJobsContract';
+import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
 import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
 import { BackgroundJobRow } from './BackgroundJobRow';
 import { BackgroundJobGroupHeading, BackgroundJobsTitle } from './BackgroundJobsHeading';
@@ -80,8 +80,11 @@ function BackgroundJobsBarActive({
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
   const store = useStore();
-  const roomInventory = useRoomBackgroundJobs(room);
-  const roomJobs = roomInventory.jobs;
+  const {
+    jobs: roomJobs,
+    total: roomTotal,
+    passiveTotal: roomPassiveTotal,
+  } = useRoomBackgroundJobs(room);
   const sent = useSentCancels(room.roomId);
   const viewJobs = useMemo(() => jobsInView(roomJobs, threadId), [roomJobs, threadId]);
   const jobs = useJobsHeldBetweenCalls(viewJobs, threadId, (jobId) => sent.has(jobId), room);
@@ -194,9 +197,8 @@ function BackgroundJobsBarActive({
     [mx, room, threadId]
   );
 
-  // Room counts cannot place unlisted jobs in a thread, but Stop all could still reach them there.
-  const total = threadId === null ? Math.max(roomInventory.total, jobs.length) : jobs.length;
-  const listedPassive = roomJobs.filter(isPassiveService).length;
+  // The agents count their live jobs per room, so only the main timeline knows of jobs they do not list.
+  const total = threadId === null ? Math.max(roomTotal, jobs.length) : jobs.length;
   const model = presentBackgroundJobs(
     jobs,
     (jobId) => sent.has(jobId),
@@ -204,12 +206,7 @@ function BackgroundJobsBarActive({
     total,
     lookups,
     details,
-    threadId === null
-      ? { passiveTotal: roomInventory.passiveTotal }
-      : {
-          mayHaveUnlistedWork: roomInventory.activeTotal > roomJobs.length - listedPassive,
-          mayHaveUnlistedServices: roomInventory.passiveTotal > listedPassive,
-        }
+    threadId === null ? roomPassiveTotal : undefined
   );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({
     room,
@@ -262,14 +259,13 @@ function BackgroundJobsBarActive({
         : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
-  const { stopAll: stopAllCopy } = model;
-  const mixedInventory = model.serviceInventory?.mixed;
+  const stopAllLabel = t('mindroomUi.backgroundJobs.stopAll');
   const stopAll = () => {
     bar.current?.focus();
     void cancel(
       { all: true },
       model.items.map((item) => item.jobId),
-      stopAllCopy.failure
+      model.stopAllFailure
     );
   };
   // Stop and Stop all are buttons on the bar's own material, red under the pointer: Stop all and
@@ -477,20 +473,12 @@ function BackgroundJobsBarActive({
                     <button
                       key="all"
                       type="button"
-                      className={classNames(css.StopAll, mixedInventory && css.MixedStopAll)}
-                      aria-label={stopAllCopy.label}
-                      title={stopAllCopy.label}
+                      className={css.StopAll}
+                      aria-label={stopAllLabel}
                       onClick={stopAll}
                     >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      <span className={mixedInventory ? css.StopLabel : undefined}>
-                        {stopAllCopy.label}
-                      </span>
-                      {mixedInventory && (
-                        <span className={css.CompactStopAllLabel}>
-                          {t('mindroomUi.backgroundJobs.stopAll')}
-                        </span>
-                      )}
+                      <span>{stopAllLabel}</span>
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}

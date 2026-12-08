@@ -1799,8 +1799,6 @@
       "serviceCount_other": "{{count}} layanan",
       "jobsAndServices": "{{jobs}} dan {{services}}",
       "inventoryShowing": "{{inventory}} (menampilkan {{shown}})",
-      "stopAllServices": "Hentikan semua layanan",
-      "stopAllJobsAndServices": "Hentikan semua tugas dan layanan",
       "stopAllWithServicesFailed": "Tidak dapat menghentikan semuanya. Coba lagi.",
       "compactCount_other": "{{count}} tugas",
       "jobCountShowing": "{{count}} tugas latar belakang (menampilkan {{shown}})",
