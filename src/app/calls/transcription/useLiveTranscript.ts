@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAtomValue } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { clientSessions, type ClientSessions } from '../../computer/clientSessions';
+import type { MindroomTransport } from '../../computer/mindroomTransport';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useActiveCall } from '../callStore';
 import { TranscriptionClient } from './api';
@@ -39,10 +39,9 @@ type LastRead = { client: TranscriptionClient; roomId: string; lineId?: string }
  * One client per account and server, so rows, panels and remounts share it, and reads on the
  * server they left go on after its last line when it comes back.
  */
-const clients = new WeakMap<ClientSessions, TranscriptionClient>();
+const clients = new WeakMap<MindroomTransport, TranscriptionClient>();
 
-const sharedClient = (mx: MatrixClient, apiUrl: string) => {
-  const sessions = clientSessions(mx, apiUrl);
+const sharedClient = (sessions: MindroomTransport) => {
   const client = clients.get(sessions) ?? new TranscriptionClient(sessions);
   clients.set(sessions, client);
   return client;
@@ -69,8 +68,8 @@ const useLiveCallReads = (
   const mx = useMatrixClient();
   const reading = usePageShown() && wanted;
   const { roomId } = room;
-  const { apiUrl } = useRoomMindroomServer(mx, roomId);
-  const client = useMemo(() => (apiUrl ? sharedClient(mx, apiUrl) : undefined), [apiUrl, mx]);
+  const { transport } = useRoomMindroomServer(mx, roomId);
+  const client = useMemo(() => (transport ? sharedClient(transport) : undefined), [transport]);
   const [view, setView] = useState<ReadView>({ state: 'loading' });
   const lastRead = useRef<LastRead>(undefined);
   useEffect(() => {

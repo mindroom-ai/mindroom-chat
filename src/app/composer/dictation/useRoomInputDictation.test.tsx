@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { resolveComputerApiUrl } from '../../computer/api';
+import type { DictationTarget } from './dictationTarget';
 import React, { useRef } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -67,6 +69,7 @@ const serverMock = vi.hoisted(
         temporarilyUnavailable?: boolean;
         mode?: 'server' | 'native-ios';
         nativeLocale?: string;
+        originTargetKey?: string;
         apiUrl?: string;
         sessions?: ClientSessions;
       }
@@ -121,6 +124,7 @@ vi.mock('./useDictationServer', () => ({
         temporarilyUnavailable: override.temporarilyUnavailable ?? false,
         mode: override.mode ?? (override.confirmed ? 'server' : undefined),
         nativeLocale: override.nativeLocale,
+        originTargetKey: override.originTargetKey ?? resolveComputerApiUrl(override.apiUrl),
         apiUrl: override.apiUrl,
         roomId,
         sessions: override.sessions,
@@ -131,6 +135,7 @@ vi.mock('./useDictationServer', () => ({
       confirmed: serverMock.available && serverMock.confirmed,
       temporarilyUnavailable: serverMock.temporarilyUnavailable,
       mode: serverMock.confirmed ? 'server' : undefined,
+      originTargetKey: resolveComputerApiUrl(serverMock.apiUrl),
       apiUrl: serverMock.available && serverMock.sessions ? serverMock.apiUrl : undefined,
       roomId: roomId ?? '!room:example.org',
       sessions: serverMock.available ? serverMock.sessions : undefined,
@@ -175,14 +180,13 @@ const readText = (editor: Editor): string => Editor.string(editor, []);
 
 const createMockSession = (opts?: {
   initial?: Partial<DictationSnapshot>;
-  originApiUrl?: string;
+  target?: DictationTarget;
   journalId?: string;
   hasClient?: boolean;
   voiceAudio?: DictationVoiceAudio | undefined;
 }) => {
   const listeners = new Set<() => void>();
   let clientAttached = opts?.hasClient ?? true;
-  let originApiUrl = opts?.originApiUrl;
   let snap: DictationSnapshot = {
     phase: 'idle',
     elapsedMs: 0,
@@ -267,13 +271,12 @@ const createMockSession = (opts?: {
       if (discardDeferred) await discardDeferred;
       setSnap({ phase: 'idle' });
     }),
-    attachClient: vi.fn((_client, _roomId, nextOrigin) => {
+    attachClient: vi.fn(() => {
       clientAttached = true;
-      if (originApiUrl === undefined && nextOrigin !== undefined) originApiUrl = nextOrigin;
       setSnap({ hasClient: true });
     }),
     hasClient: vi.fn(() => clientAttached),
-    getOriginApiUrl: vi.fn(() => originApiUrl),
+    getTarget: vi.fn(() => opts?.target),
     getJournalId: vi.fn(() => opts?.journalId),
     clearError: vi.fn(() => {
       setSnap({ errorMessage: undefined });
@@ -569,7 +572,7 @@ describe('useRoomInputDictation', () => {
     expect(prepareNativeIOSSpeech).toHaveBeenCalledExactlyOnceWith('fr-FR');
     expect(createSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
+        target: expect.objectContaining({ key: NATIVE_IOS_DICTATION_ORIGIN }),
         client: expect.objectContaining({ refine: false }),
       })
     );
@@ -609,12 +612,12 @@ describe('useRoomInputDictation', () => {
       const store = createStore();
       const { session: live } = createMockSession({
         initial: { phase: 'paused' },
-        originApiUrl,
+        target: { key: originApiUrl, roomId },
         hasClient: false,
       });
       const { session: detached } = createMockSession({
         initial: { phase: 'failed' },
-        originApiUrl,
+        target: { key: originApiUrl, roomId },
         hasClient: false,
       });
       restoreLiveCapture(store, { kind: 'dictation', session: live });
@@ -651,16 +654,8 @@ describe('useRoomInputDictation', () => {
       expect(detached.attachClient).not.toHaveBeenCalled();
       serverMock.byRoom.set(roomId, nativeOrigin ? native : server);
       forceRerender();
-      expect(live.attachClient).toHaveBeenCalledExactlyOnceWith(
-        expect.anything(),
-        roomId,
-        originApiUrl
-      );
-      expect(detached.attachClient).toHaveBeenCalledExactlyOnceWith(
-        expect.anything(),
-        roomId,
-        originApiUrl
-      );
+      expect(live.attachClient).toHaveBeenCalledExactlyOnceWith(expect.anything(), roomId);
+      expect(detached.attachClient).toHaveBeenCalledExactlyOnceWith(expect.anything(), roomId);
     }
   );
 
@@ -1800,7 +1795,7 @@ describe('useRoomInputDictation', () => {
     view.unmount();
   });
 
-  it('lazily binds client to recovered session only when originApiUrl is unset or matches composer apiUrl', () => {
+  it('lazily binds client to recovered session only when the saved target matches the composer target', () => {
     const store = createStore();
     const editor = makeSlateEditor();
     serverMock.byRoom.set('!roomA:example.org', {
@@ -1818,7 +1813,7 @@ describe('useRoomInputDictation', () => {
 
     const recoveredFixed = createMockSession({
       initial: { phase: 'paused', recovered: true, elapsedMs: 5_000 },
-      originApiUrl: 'https://server-a.example',
+      target: { key: 'https://server-a.example' },
       hasClient: false,
     });
     restoreLiveCapture(store, { kind: 'dictation', session: recoveredFixed.session });
@@ -1845,13 +1840,12 @@ describe('useRoomInputDictation', () => {
     );
     expect(recoveredFixed.session.attachClient).toHaveBeenCalledTimes(1);
 
-    // Recovered session with unset originApiUrl attaches in any confirmed room.
+    // Recovered session without a saved target must not attach anywhere.
     act(() => {
       store.set(liveCaptureAtom, undefined);
     });
     const recoveredUnset = createMockSession({
       initial: { phase: 'paused', recovered: true, elapsedMs: 5_000 },
-      originApiUrl: undefined,
       hasClient: false,
     });
     act(() => {
@@ -1862,7 +1856,36 @@ describe('useRoomInputDictation', () => {
         <Composer roomId="!roomB:example.org" />
       </Provider>
     );
-    expect(recoveredUnset.session.attachClient).toHaveBeenCalledTimes(1);
+    expect(recoveredUnset.session.attachClient).not.toHaveBeenCalled();
+    // A Matrix journal names both its room and its authenticated peer, never an HTTP substitute.
+    const target = 'matrix-peer:!roomA%3Aexample.org:%40mindroom_code%3Aexample.org';
+    const recoveredMatrix = createMockSession({
+      initial: { phase: 'paused', recovered: true, elapsedMs: 5_000 },
+      target: { key: target, roomId: '!roomA:example.org' },
+      hasClient: false,
+    });
+    act(() => {
+      store.set(liveCaptureAtom, undefined);
+      restoreLiveCapture(store, { kind: 'dictation', session: recoveredMatrix.session });
+    });
+    const reroute = (originTargetKey: string) => {
+      serverMock.byRoom.set('!roomA:example.org', {
+        available: true,
+        confirmed: true,
+        originTargetKey,
+        sessions: serverMock.defaultSessions,
+      });
+      view.rerender(
+        <Provider store={store}>
+          <Composer roomId="!roomA:example.org" />
+        </Provider>
+      );
+    };
+    reroute(target.replace('roomA', 'roomB'));
+    reroute(target.replace('mindroom_code', 'mindroom_other'));
+    expect(recoveredMatrix.session.attachClient).not.toHaveBeenCalled();
+    reroute(target);
+    expect(recoveredMatrix.session.attachClient).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 
@@ -2169,11 +2192,11 @@ describe('useRoomInputDictation', () => {
 
     const speechFrame = new Float32Array(DICTATION_FRAME_SAMPLES).fill(0.25);
     const session = createDictationSession({
-      originApiUrl: 'https://server-a.example',
+      target: { key: 'https://server-a.example' },
       recovered: {
         startedAt: 1_000,
         elapsedMs: 2_000,
-        originApiUrl: 'https://server-a.example',
+        target: { key: 'https://server-a.example' },
         records: [
           {
             segment: {

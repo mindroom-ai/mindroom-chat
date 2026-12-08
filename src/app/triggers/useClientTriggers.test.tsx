@@ -12,15 +12,21 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { directMindroomTransport } from '../computer/mindroomTransport';
+import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
+import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
+import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
-import { ClientConfigProvider } from '../config/useClientConfig';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   clientTriggersOptions,
   invalidateTriggerQueries,
   roomTriggersQueryKey,
+  sidebarRoomTriggersQueryKey,
   useAllRoomTriggers,
   useTriggerInvalidation,
 } from './useClientTriggers';
@@ -28,9 +34,25 @@ import { useRoomTriggers } from './useRoomTriggers';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 const send = vi.hoisted(() => vi.fn<(apiUrl: string, path: string) => Response>());
-vi.mock('../computer/clientSessions', () => ({
+vi.mock('../computer/clientSessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: (_mx: unknown, apiUrl: string) => ({
     send: async (path: string) => send(apiUrl, path),
+  }),
+}));
+const matrixSend = vi.hoisted(() =>
+  vi.fn<
+    (
+      roomId: string,
+      path: string,
+      init: import('../lib/mindroomHttp').MindroomRequestInit
+    ) => Promise<Response>
+  >()
+);
+vi.mock('../matrix/lazyMatrixHttpCarrier', () => ({
+  lazyMatrixHttpCarrier: (_mx: unknown, { roomId }: { roomId: string }) => ({
+    send: (path: string, init: import('../lib/mindroomHttp').MindroomRequestInit) =>
+      matrixSend(roomId, path, init),
   }),
 }));
 const binding = vi.hoisted(() => ({ read: vi.fn<() => Promise<boolean>>() }));
@@ -47,7 +69,8 @@ const makeRoom = (
   mx: ReturnType<typeof createMatrixClient>,
   id: string,
   url?: string,
-  agentMembership: 'join' | 'leave' | null = 'join'
+  agentMembership: 'join' | 'leave' | null = 'join',
+  matrix = false
 ) => {
   const room = new Room(id, mx, mx.getSafeUserId());
   room.updateMyMembership('join');
@@ -64,7 +87,14 @@ const makeRoom = (
     });
   room.currentState.setStateEvents([
     ...(agentMembership ? [state('m.room.member', { membership: agentMembership })] : []),
-    ...(url ? [state(MINDROOM_SERVER_EVENT, { api_origin: url })] : []),
+    ...(url || matrix
+      ? [
+          state(MINDROOM_SERVER_EVENT, {
+            api_origin: url,
+            ...(matrix ? { matrix_http: { v: 1 } } : {}),
+          }),
+        ]
+      : []),
   ]);
   mx.store.storeRoom(room);
   mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomStateEvent.Events, RoomEvent.Timeline]);
@@ -78,13 +108,14 @@ const response = (rooms: Record<string, ReturnType<typeof row>>) =>
   new Response(JSON.stringify({ rooms }));
 const makeWrapper = (
   queryClient: QueryClient,
-  client: () => ReturnType<typeof createMatrixClient>
+  client: () => ReturnType<typeof createMatrixClient>,
+  clientConfig: ClientConfig = config
 ) =>
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
         <MatrixClientProvider value={client()}>
-          <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
+          <ClientConfigProvider value={clientConfig}>{children}</ClientConfigProvider>
         </MatrixClientProvider>
       </QueryClientProvider>
     );
@@ -92,6 +123,7 @@ const makeWrapper = (
 
 beforeEach(() => {
   send.mockReset();
+  matrixSend.mockReset();
   binding.read.mockReset().mockResolvedValue(true);
 });
 
@@ -112,7 +144,7 @@ it.each([
     const room = makeRoom(mx, '!wake:example.org');
     const queryClient = new QueryClient();
     const keys = [
-      clientTriggersOptions(mx, primary).queryKey,
+      clientTriggersOptions(mx, { key: primary } as never).queryKey,
       roomTriggersQueryKey(mx, primary, room.roomId),
     ];
     keys.forEach((key) => queryClient.setQueryData(key, []));
@@ -148,7 +180,7 @@ it.each([
   }
 );
 
-it('shares server requests, including for unloaded publishers but not for publishers who left', async () => {
+it('shares room-route requests, including for unloaded publishers but not for publishers who left', async () => {
   const mx = createMatrixClient();
   const a = makeRoom(mx, '!a:example.org');
   const b = makeRoom(mx, '!b:example.org', secondary, null);
@@ -194,6 +226,7 @@ it('shares server requests, including for unloaded publishers but not for publis
     ])
   );
   expect(send).toHaveBeenCalledTimes(2);
+  expect(matrixSend).not.toHaveBeenCalled();
   expect(all.result.current.get(a.roomId)?.[0]?.triggerId).toBe('primary');
   expect(all.result.current.get(b.roomId)?.[0]?.triggerId).toBe('secondary');
   expect(all.result.current.get(c.roomId)?.[0]?.triggerId).toBe('deployment');
@@ -224,24 +257,203 @@ it('routes an unloaded agent DM after an m.direct update', async () => {
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
 });
 
-it('does not request room endpoints after the shared request rejects', async () => {
+it('falls back from one failed direct list to independently attributed Matrix room reads', async () => {
   const mx = createMatrixClient();
-  makeRoom(mx, '!a:example.org');
-  makeRoom(mx, '!b:example.org');
+  const a = makeRoom(mx, '!a:example.org', undefined, 'join', true);
+  const b = makeRoom(mx, '!b:example.org', undefined, 'join', true);
+  const transport = directMindroomTransport(mx, primary);
   const queryClient = new QueryClient();
   send.mockImplementation(() => {
-    throw new TypeError('Failed to fetch');
+    throw new MindroomServerError('Failed to fetch', 0);
   });
+  matrixSend.mockImplementation(async (roomId, path) =>
+    path === `/api/rooms/${encodeURIComponent(roomId)}/triggers` && roomId === a.roomId
+      ? Response.json({ triggers: row(a, 'matrix') })
+      : new Response(null, { status: 404 })
+  );
   const { result } = renderHook(() => useAllRoomTriggers(true), {
     wrapper: makeWrapper(queryClient, () => mx),
   });
-  await waitFor(() =>
-    expect(queryClient.getQueryState(clientTriggersOptions(mx, primary).queryKey)?.status).toBe(
-      'error'
-    )
+  await waitFor(() => expect(result.current.get(a.roomId)?.[0]?.triggerId).toBe('matrix'));
+  expect(queryClient.getQueryState(clientTriggersOptions(mx, transport).queryKey)?.status).toBe(
+    'error'
   );
-  expect(result.current.size).toBe(0);
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
+  expect(
+    matrixSend.mock.calls.map(([roomId, path, init]) => [roomId, path, init.background])
+  ).toEqual([
+    [a.roomId, '/api/rooms/!a%3Aexample.org/triggers', true],
+    [b.roomId, '/api/rooms/!b%3Aexample.org/triggers', true],
+  ]);
+  expect(result.current.has(b.roomId)).toBe(false);
+});
+
+it('uses an unadvertised Matrix route only after the configured direct origin fails', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!unpublished:example.org');
+  const wrapper = makeWrapper(new QueryClient(), () => mx);
+  const { result } = renderHook(
+    () => [
+      useRoomMindroomServer(mx, room.roomId),
+      useAgentMindroomServer(mx, room.roomId, agent, { trust: 'room' }),
+    ],
+    { wrapper }
+  );
+  await waitFor(() =>
+    expect(result.current.every((state) => !state.pending && !!state.transport)).toBe(true)
+  );
+  const path = `/api/rooms/${encodeURIComponent(room.roomId)}/agents/${encodeURIComponent(agent)}/profile`;
+  const routes = result.current.map(({ transport }) => transport!);
+  expect(routes.every(({ directOrigin }) => directOrigin === primary)).toBe(true);
+  send.mockImplementation(() => Response.json({ route: 'direct' }));
+  for (const route of routes)
+    await expect(route.request(path)).resolves.toEqual({ route: 'direct' });
+  expect(matrixSend).not.toHaveBeenCalled();
+
+  send.mockImplementation(() => {
+    throw new MindroomServerError('Network offline', 0);
+  });
+  matrixSend.mockImplementation(async () => Response.json({ route: 'matrix' }));
+  for (const route of routes)
+    await expect(route.request(path)).resolves.toEqual({ route: 'matrix' });
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+});
+
+it('replaces stale direct rows with Matrix room rows in both trigger views', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!roaming:example.org', primary, 'join', true);
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx);
+  send.mockImplementation(() => response({ [room.roomId]: row(room, 'lan') }));
+  const sidebar = renderHook(() => useAllRoomTriggers(true), { wrapper });
+  const dialog = renderHook(() => useRoomTriggers(room), { wrapper });
+  const shown = () => [
+    sidebar.result.current.get(room.roomId)?.[0]?.triggerId,
+    dialog.result.current.triggers[0]?.triggerId,
+  ];
+  await waitFor(() => expect(shown()).toEqual(['lan', 'lan']));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(matrixSend).not.toHaveBeenCalled();
+
+  // TanStack keeps the last successful direct data when the refetch fails.
+  send.mockImplementation(() => {
+    throw new MindroomServerError('Network offline', 0);
+  });
+  const targetKey = matrixPeerKey(room.roomId, agent);
+  matrixSend.mockImplementation(async (_roomId, _path, init) => {
+    if (init.method === 'PATCH' || init.method === 'DELETE')
+      return new Response(null, { status: 204 });
+    const res = Response.json({ triggers: row(room, 'matrix') });
+    responseTargetKeys.set(res, targetKey);
+    return res;
+  });
+  await act(async () => {
+    await dialog.result.current.refetch();
+  });
+  await waitFor(() => expect(shown()).toEqual(['matrix', 'matrix']));
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+  for (const [, , init] of matrixSend.mock.calls)
+    expect(init.carrier).toBe(init.background ? 'matrix' : undefined);
+  expect(
+    queryClient.getQueryData(
+      clientTriggersOptions(mx, directMindroomTransport(mx, primary)).queryKey
+    )
+  ).toMatchObject({
+    [room.roomId]: [expect.objectContaining({ triggerId: 'lan' })],
+  });
+
+  await act(async () => {
+    await dialog.result.current.toggleTrigger('matrix', false);
+    await dialog.result.current.deleteTrigger('matrix');
+  });
+  const mutationPath = `/api/rooms/${encodeURIComponent(room.roomId)}/triggers/matrix`;
+  expect(matrixSend.mock.calls.filter(([, , init]) => init.method)).toEqual([
+    [room.roomId, mutationPath, expect.objectContaining({ method: 'PATCH', targetKey })],
+    [room.roomId, mutationPath, expect.objectContaining({ method: 'DELETE', targetKey })],
+  ]);
+  expect(
+    send.mock.calls.map(([, path]) => path).filter((path) => path !== '/api/client/triggers')
+  ).toEqual([`/api/rooms/${encodeURIComponent(room.roomId)}/triggers`]);
+
+  send.mockImplementation(() => response({ [room.roomId]: row(room, 'restored') }));
+  await act(async () => {
+    await invalidateTriggerQueries(queryClient, mx);
+  });
+  await waitFor(() => expect(shown()).toEqual(['restored', 'restored']));
+});
+
+it('opens and refetches a cold room without joining its queued sidebar discovery', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!cold:example.org');
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx, {});
+  matrixSend.mockImplementation(async (_roomId, _path, init) =>
+    init.background
+      ? new Promise<Response>(() => undefined)
+      : Response.json({ triggers: row(room, 'interactive') })
+  );
+  renderHook(() => useAllRoomTriggers(true), { wrapper });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(1));
+
+  const { result } = renderHook(() => useRoomTriggers(room), { wrapper });
+  await waitFor(() => expect(result.current.triggers[0]?.triggerId).toBe('interactive'));
+  await act(async () => {
+    await result.current.refetch();
+  });
+  expect(matrixSend.mock.calls.map(([, , init]) => !!init.background)).toEqual([
+    true,
+    false,
+    false,
+  ]);
+  const sidebarKey = sidebarRoomTriggersQueryKey(
+    mx,
+    `matrix-peer:${encodeURIComponent(room.roomId)}`,
+    room.roomId
+  );
+  expect(queryClient.getQueryState(sidebarKey)?.fetchStatus).toBe('fetching');
+});
+
+it('finishes a trigger toggle while its first sidebar read is still queued', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!cold:example.org');
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx, {});
+  let enabled = true;
+  const list = () => Response.json({ triggers: [{ ...row(room, 'toggle')[0], enabled }] });
+  let finishSidebar!: (response: Response) => void;
+  const queued = new Promise<Response>((resolve) => {
+    finishSidebar = resolve;
+  });
+  matrixSend.mockImplementation(async (_roomId, _path, init) => {
+    if (init.background) return queued;
+    if (init.method === 'PATCH') {
+      expect(JSON.parse(String(init.body))).toEqual({ enabled: false });
+      enabled = false;
+      return new Response(null, { status: 204 });
+    }
+    return list();
+  });
+  const sidebar = renderHook(() => useAllRoomTriggers(true), { wrapper });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(1));
+  const { result } = renderHook(() => useRoomTriggers(room), { wrapper });
+  await waitFor(() => expect(result.current.triggers[0]?.enabled).toBe(true));
+
+  const completed = vi.fn();
+  let toggling!: Promise<void>;
+  await act(async () => {
+    toggling = result.current.toggleTrigger('toggle', false).then(completed);
+  });
+  try {
+    await waitFor(() => expect(result.current.triggers[0]?.enabled).toBe(false));
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(sidebar.result.current.has(room.roomId)).toBe(false);
+  } finally {
+    await act(async () => {
+      finishSidebar(list());
+      await toggling;
+    });
+  }
+  await waitFor(() => expect(sidebar.result.current.get(room.roomId)?.[0]?.enabled).toBe(false));
 });
 
 it('keeps cached rows while paused without fetching or sharing them with another client', async () => {

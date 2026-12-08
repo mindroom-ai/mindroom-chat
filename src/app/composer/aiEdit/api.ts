@@ -1,8 +1,10 @@
+import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
 import {
-  MindroomServerError,
-  untilAborted,
-  type ClientSessions,
-} from '../../computer/clientSessions';
+  readMindroomJson,
+  readMindroomResponse,
+  responseTargetKeys,
+  type MindroomFetch,
+} from '../../lib/mindroomHttp';
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
@@ -13,6 +15,8 @@ export type ComposerAiStatus = {
   model: string | null;
   max_text_chars: number;
   max_instruction_chars: number;
+  /** The authenticated backend whose status enabled the edit, not a wire field. */
+  targetKey?: string;
 };
 
 export type Rewrite = {
@@ -22,57 +26,70 @@ export type Rewrite = {
   room_id?: string;
 } & ({ mode: 'fix' } | { mode: 'prompt'; instruction: string });
 
-export const rewrite = async (sessions: ClientSessions, request: Rewrite, signal: AbortSignal) => {
+export const rewrite = async (
+  sessions: MindroomFetch,
+  request: Rewrite,
+  signal: AbortSignal,
+  targetKey?: string
+) => {
   signal.throwIfAborted();
-  const response = await sessions.send(`${API}/rewrite`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-    signal,
-  });
-  if (!response.ok) throw new MindroomServerError('AI edit request failed.', response.status);
-  const result = (await response.json()) as { text: string; model: string };
-  if (typeof result?.text !== 'string' || typeof result.model !== 'string') {
-    throw new Error('Invalid AI edit response.');
-  }
-  return result;
+  return readMindroomResponse(
+    sessions,
+    `${API}/rewrite`,
+    {
+      method: 'POST',
+      ...(targetKey ? { targetKey } : {}),
+      timeoutMs: 70_000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+    },
+    async (response) => {
+      if (!response.ok) throw new MindroomServerError('AI edit request failed.', response.status);
+      const result = (await readMindroomJson(response)) as { text: string; model: string };
+      if (typeof result?.text !== 'string' || typeof result.model !== 'string') {
+        throw new Error('Invalid AI edit response.');
+      }
+      return result;
+    }
+  );
 };
 
 // null means disabled/unsupported; undefined means retry while the room is still open.
 type StatusProbe = ComposerAiStatus | null | undefined;
 type Cached = { expires: number; value: StatusProbe };
 type StatusCache = Map<string | undefined, Promise<StatusProbe> | Cached>;
-const statuses = new WeakMap<ClientSessions, StatusCache>();
+const statuses = new WeakMap<MindroomFetch, StatusCache>();
 
-export const invalidateComposerAiStatus = (
-  sessions: ClientSessions,
-  roomId: string | undefined
-) => {
+export const invalidateComposerAiStatus = (sessions: MindroomFetch, roomId: string | undefined) => {
   statuses.get(sessions)?.delete(roomId);
 };
 
 const statusUnavailable = (status: number) => status === 403 || status === 404;
 
 const fetchStatus = async (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId: string | undefined
 ): Promise<StatusProbe> => {
   try {
-    const response = await sessions.send(
+    return await readMindroomResponse(
+      sessions,
       `${API}/status${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
-      { method: 'GET' }
+      { method: 'GET', timeoutMs: 8_000 },
+      async (response) => {
+        if (!response.ok) return statusUnavailable(response.status) ? null : undefined;
+        const status = (await readMindroomJson(response)) as ComposerAiStatus;
+        if (
+          status?.enabled === true &&
+          Number.isInteger(status.max_text_chars) &&
+          status.max_text_chars > 0 &&
+          Number.isInteger(status.max_instruction_chars) &&
+          status.max_instruction_chars > 0
+        )
+          return { ...status, targetKey: responseTargetKeys.get(response) };
+        return null;
+      }
     );
-    if (!response.ok) return statusUnavailable(response.status) ? null : undefined;
-    const status = (await response.json()) as ComposerAiStatus;
-    if (
-      status?.enabled === true &&
-      Number.isInteger(status.max_text_chars) &&
-      status.max_text_chars > 0 &&
-      Number.isInteger(status.max_instruction_chars) &&
-      status.max_instruction_chars > 0
-    )
-      return status;
-    return null;
   } catch (error) {
     return error instanceof MindroomServerError && statusUnavailable(error.status)
       ? null
@@ -81,7 +98,7 @@ const fetchStatus = async (
 };
 
 export const probeComposerAiStatus = async (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId: string | undefined,
   signal: AbortSignal
 ): Promise<StatusProbe> => {

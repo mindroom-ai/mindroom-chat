@@ -49,9 +49,14 @@ const state = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock('../../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => ({ apiUrl: state.apiUrl }),
-}));
+vi.mock('../../computer/useRoomMindroomServer', async () => {
+  const { directMindroomTransport } = await import('../../computer/mindroomTransport');
+  return {
+    useRoomMindroomServer: () => ({
+      transport: directMindroomTransport(mx as never, state.apiUrl),
+    }),
+  };
+});
 vi.mock('./liveCallPoll', () => ({
   pollLiveCall: (
     client: unknown,

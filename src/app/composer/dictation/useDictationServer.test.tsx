@@ -6,9 +6,15 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, MemoryStore, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
+import {
+  setup as setupMatrixHttp,
+  agent as httpAgent,
+} from '../../matrix/matrixHttpTransport.testHarness';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
-import type { ClientSessions } from '../../computer/clientSessions';
+import { matrixPeerKey } from '../../lib/mindroomHttp';
+import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
+import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
 import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
 import { settingsAtom } from '../../preferences/settings';
@@ -261,6 +267,108 @@ describe('useDictationServer', () => {
     }
   );
 
+  it.each([false, true])(
+    'falls back to native after unanswered Matrix discovery only if no server was confirmed (persisted: %s)',
+    async (persisted) => {
+      installNativeIOSAudio();
+      const roomId = '!no-http:example.org';
+      if (persisted)
+        localStorage.setItem(
+          dictationAvailabilityStorageKey(VIEWER),
+          JSON.stringify({ [roomId]: true })
+        );
+      const { mx, onHello } = setupMatrixHttp();
+      vi.mocked(mx.getRoom).mockRestore();
+      await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+      onHello.mockImplementation(() => undefined);
+      vi.useFakeTimers();
+      const { result } = renderServerHook(mx, { roomId });
+      await flushEffects();
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(onHello).toHaveBeenCalled();
+      expect(result.current.mode).toBeUndefined();
+      expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(6_000));
+      expect(result.current.mode).toBe(persisted ? undefined : 'native-ios');
+      expect(result.current.temporarilyUnavailable).toBe(persisted);
+      expect(state.send).not.toHaveBeenCalled();
+    }
+  );
+
+  it('probes the configured direct fallback after a Matrix-only room does not answer hello', async () => {
+    installNativeIOSAudio();
+    const { mx, onHello } = setupMatrixHttp();
+    vi.mocked(mx.getRoom).mockRestore();
+    const roomId = '!old-agent:example.org';
+    await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+    onHello.mockImplementation(() => undefined);
+    const store = createStore();
+    const origin = 'https://personal.example';
+    store.set(getComputerServicePreferenceAtom(VIEWER), origin);
+    vi.useFakeTimers();
+    const { result } = renderServerHook(mx, { roomId, store });
+    await flushEffects();
+    await act(async () => vi.dynamicImportSettled());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(onHello).toHaveBeenCalled();
+    expect(state.send).not.toHaveBeenCalled();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({
+      mode: 'server',
+      confirmed: true,
+      apiUrl: origin,
+      originTargetKey: origin,
+    });
+  });
+
+  it.each(['online', 'backoff'] as const)(
+    'rediscovers the Matrix peer after an unreachable direct fallback (%s)',
+    async (retry) => {
+      const { mx, onHello, onHttp, reply } = setupMatrixHttp();
+      const answerHello = onHello.getMockImplementation()!;
+      vi.mocked(mx.getRoom).mockRestore();
+      const roomId = '!reconnecting:example.org';
+      await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+      onHello.mockImplementation(() => undefined);
+      const store = createStore();
+      store.set(getComputerServicePreferenceAtom(VIEWER), 'https://unreachable.example');
+      state.send.mockRejectedValue(new MindroomServerError('Network unavailable', 0));
+      vi.useFakeTimers();
+      const { result } = renderServerHook(mx, { roomId, store });
+      await flushEffects();
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => vi.advanceTimersByTimeAsync(6_000));
+      expect(state.send).toHaveBeenCalledTimes(1);
+      expect(onHttp).not.toHaveBeenCalled();
+      expect(result.current.confirmed).toBe(false);
+
+      onHello.mockImplementation(answerHello);
+      onHttp.mockImplementation((request) =>
+        reply(request, {
+          ...P4_RESPONSE,
+          body_b64: btoa(JSON.stringify({ enabled: true })),
+        })
+      );
+      await act(async () => {
+        if (retry === 'online') window.dispatchEvent(new Event('online'));
+        await vi.advanceTimersByTimeAsync(retry === 'online' ? 0 : 30_000);
+      });
+      expect(onHttp).toHaveBeenCalledTimes(1);
+      expect(state.send).toHaveBeenCalledTimes(1);
+      expect(result.current).toMatchObject({
+        mode: 'server',
+        confirmed: true,
+        apiUrl: undefined,
+        originTargetKey: matrixPeerKey(roomId, httpAgent),
+      });
+    }
+  );
+
   it('shows Dictate only with Built-in mic priority when iOS has no browser capture or server', async () => {
     installMediaCapabilities(false);
     installNativeIOSAudio();
@@ -335,7 +443,8 @@ describe('useDictationServer', () => {
     expect(state.send).toHaveBeenCalledTimes(1);
     expect(state.send).toHaveBeenCalledWith(
       '/api/dictation/v1/status?room_id=!agent-room%3Aexample.org',
-      expect.objectContaining({ method: 'GET' })
+      expect.objectContaining({ method: 'GET' }),
+      expect.any(Function)
     );
   });
 

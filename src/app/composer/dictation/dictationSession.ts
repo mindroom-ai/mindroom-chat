@@ -1,4 +1,4 @@
-import { MindroomServerError } from '../../computer/clientSessions';
+import { isMindroomAbort, MindroomServerError } from '../../computer/clientSessions';
 import { VOICE_WAVEFORM_SAMPLE_INTERVAL_MS } from '../../lib/audioWaveform';
 import { pauseAllMediaElements } from '../../lib/dom';
 import { NativeIOSAudioError } from '../../native/nativeAudio';
@@ -39,6 +39,7 @@ import {
   type SessionRecordSummary,
 } from './dictationRefinement';
 import { DictationSegmenter, type DictationSegment } from './dictationSegmenter';
+import type { DictationTarget } from './dictationTarget';
 import {
   buildDictationVoiceAudio,
   hasUsableDictationWav,
@@ -112,7 +113,7 @@ export type DictationSessionOptions = DictationAudioCaptureOptions & {
   client?: DictationTranscriber;
   rateBudget?: DictationRateBudget;
   roomId?: string;
-  originApiUrl?: string;
+  target?: DictationTarget;
   journal?: DictationJournalHandle;
   recovered?: RecoveredDictationState;
   maxRetainedWavBytes?: number;
@@ -137,9 +138,9 @@ export type DictationSession = {
   park: () => void;
   reset: () => void;
   discard: () => Promise<void>;
-  attachClient: (client: DictationTranscriber, roomId?: string, originApiUrl?: string) => void;
+  attachClient: (client: DictationTranscriber, roomId?: string) => void;
   hasClient: () => boolean;
-  getOriginApiUrl: () => string | undefined;
+  getTarget: () => DictationTarget | undefined;
   getJournalId: () => string | undefined;
   clearError: () => void;
 };
@@ -187,10 +188,14 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
   });
 };
 
-const isTransientUploadError = (error: unknown): boolean =>
-  error instanceof NativeIOSAudioError
-    ? error.retryable
-    : !(error instanceof MindroomServerError) || TRANSIENT_STATUSES.has(error.status);
+const isTransientUploadError = (error: unknown): boolean => {
+  if (isMindroomAbort(error)) return false;
+  if (error instanceof NativeIOSAudioError) return error.retryable;
+  return (
+    !(error instanceof MindroomServerError) ||
+    (!error.outcomeUnknown && TRANSIENT_STATUSES.has(error.status))
+  );
+};
 
 const describeUploadError = (error: unknown): string =>
   error instanceof Error && error.message.trim()
@@ -202,7 +207,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     client,
     rateBudget: explicitRateBudget,
     roomId,
-    originApiUrl,
+    target = options.recovered?.target,
     journal,
     recovered,
     maxRetainedWavBytes = DICTATION_MAX_RETAINED_WAV_BYTES,
@@ -215,9 +220,8 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   const hasExplicitRateBudget = Boolean(explicitRateBudget);
   let activeClient = client;
   let activeRoomId = roomId;
-  let activeOriginApiUrl = originApiUrl ?? recovered?.originApiUrl;
   const shouldRefine = () =>
-    activeClient?.refine !== false && activeOriginApiUrl !== NATIVE_IOS_DICTATION_ORIGIN;
+    activeClient?.refine !== false && target?.key !== NATIVE_IOS_DICTATION_ORIGIN;
   let rateBudget = explicitRateBudget ?? client?.rateBudget ?? createDictationRateBudget();
 
   const listeners = new Set<() => void>();
@@ -319,8 +323,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     () => ({
       startedAt,
       elapsedMs: currentElapsedMs(),
-      originApiUrl: activeOriginApiUrl,
-      originRoomId: activeRoomId,
+      target,
       records,
       groups,
     }),
@@ -944,13 +947,10 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       releaseAll();
       if (toRemove) await toRemove.remove();
     },
-    attachClient: (nextClient, nextRoomId, nextOriginApiUrl) => {
+    attachClient: (nextClient, nextRoomId) => {
       if (snapshot.phase === 'idle' || activeClient !== undefined) return;
       activeClient = nextClient;
       if (nextRoomId !== undefined) activeRoomId = nextRoomId;
-      if (activeOriginApiUrl === undefined && nextOriginApiUrl !== undefined) {
-        activeOriginApiUrl = nextOriginApiUrl;
-      }
       if (!hasExplicitRateBudget && nextClient.rateBudget) {
         rateBudget = nextClient.rateBudget;
       }
@@ -965,7 +965,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       }
     },
     hasClient: () => activeClient !== undefined,
-    getOriginApiUrl: () => activeOriginApiUrl,
+    getTarget: () => target,
     getJournalId: () => checkpointer.getJournalId(),
     clearError: () => {
       if (snapshot.phase === 'idle' && snapshot.errorMessage !== undefined) {

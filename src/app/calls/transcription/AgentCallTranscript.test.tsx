@@ -54,9 +54,14 @@ vi.mock('./api', async (importOriginal) => ({
     speech = server.other;
   },
 }));
-vi.mock('../../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => ({ apiUrl: server.apiUrl, pending: false }),
-}));
+vi.mock('../../computer/useRoomMindroomServer', async () => {
+  const { directMindroomTransport } = await import('../../computer/mindroomTransport');
+  return {
+    useRoomMindroomServer: () => ({
+      transport: directMindroomTransport(mx as never, server.apiUrl),
+    }),
+  };
+});
 const mx = vi.hoisted(() => ({ getSafeUserId: () => '@ann:example.org' }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 

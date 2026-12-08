@@ -8,6 +8,7 @@ import type { AgentServer } from '../app/computer/agentServer';
 import { clientSessions } from '../app/computer/clientSessions';
 import { ClientConfigProvider } from '../app/config/useClientConfig';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
+import { serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
   MindroomServerError,
@@ -158,6 +159,21 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('serverAt uses the configured HTTP loopback origin directly from an HTTPS web page', async () => {
+  const origin = 'http://127.0.0.1:8765';
+  vi.stubGlobal('location', { protocol: 'https:' });
+  const answers = fakeFetch();
+  const { result } = renderHook(() => serverAt(mx, origin), { wrapper: signedIn(origin) });
+  const path = '/api/plugins/notes/hello';
+  await expect(result.current.request(path)).resolves.toEqual({});
+  expect(answers.signInOrigins()).toEqual([origin]);
+  expect(answers.routes()).toEqual([`${origin}${path}`]);
+  expect(answers.bearers()).toEqual(['Bearer session-1']);
+  expect(openId.requestToken).toHaveBeenCalledExactlyOnceWith(mx, origin, {
+    requireBinding: false,
+  });
 });
 
 describe('useMindroomServer', () => {
@@ -419,6 +435,13 @@ describe('MindroomServer.send', () => {
     expect((await send('/api/plugins/notes/rooms/x/gone', { method: 'DELETE' })).status).toBe(404);
     expect(answers.last()?.init.method).toBe('DELETE');
     expect(answers.bearers()).toEqual(['Bearer session-1', 'Bearer session-1']);
+  });
+
+  it('resolves relative plugin paths against the direct origin', async () => {
+    const answers = fakeFetch();
+    const server = published();
+    await expect(server.send('api/plugins/example/hello')).resolves.toMatchObject({ status: 200 });
+    expect(answers.routes()).toEqual([`${server.origin}/api/plugins/example/hello`]);
   });
 
   it('signs in again after a 401 and resolves with the answer it sends once more', async () => {

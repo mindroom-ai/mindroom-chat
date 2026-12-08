@@ -2,6 +2,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
+import { ClientSessions } from '../../computer/clientSessions';
+import { MindroomTransport } from '../../computer/mindroomTransport';
+import { lazyMatrixHttpCarrier } from '../../matrix/lazyMatrixHttpCarrier';
+import {
+  setup as setupMatrixHttp,
+  roomId as matrixRoomId,
+  agent as matrixAgent,
+  deviceId,
+} from '../../matrix/matrixHttpTransport.testHarness';
+import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agentProfilePath, useAgentProfile } from './useAgentProfile';
 
 const server = vi.hoisted((): { apiUrl: string | undefined; pending: boolean } => ({
@@ -11,12 +21,22 @@ const server = vi.hoisted((): { apiUrl: string | undefined; pending: boolean } =
 const send = vi.hoisted(() => vi.fn<(path: string, init: RequestInit) => Promise<Response>>());
 
 const client = vi.hoisted(() => ({}));
-const useAgentMindroomServer = vi.hoisted(() => vi.fn((..._args: unknown[]) => server));
+const useAgentMindroomServer = vi.hoisted(() => {
+  const routes = new Map<
+    string,
+    Pick<MindroomTransport, 'key' | 'send' | 'withResponse'> | { key: string; send: typeof send }
+  >();
+  return vi.fn((..._args: unknown[]) => {
+    const key = server.apiUrl;
+    const transport = key ? (routes.get(key) ?? { key, send }) : undefined;
+    if (transport) routes.set(transport.key, transport);
+    return { ...server, transport };
+  });
+});
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('../../computer/useAgentMindroomServer', () => ({
   useAgentMindroomServer,
 }));
-vi.mock('../../computer/clientSessions', () => ({ clientSessions: () => ({ send }) }));
 
 const AGENT = '@mindroom_helper:x';
 const PROFILE = {
@@ -97,6 +117,100 @@ describe('useAgentProfile', () => {
     });
     expect(signals[1]!.aborted).toBe(true);
     expect(stalled.result.current.status).toBe('none');
+  });
+
+  it('stops loading when a direct profile body stalls after the headers', async () => {
+    vi.useFakeTimers();
+    const apiUrl = 'https://mindroom.example';
+    const fetchProfile = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith('/api/client-sessions')
+        ? Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+        : new Response(new ReadableStream({}))
+    );
+    const sessions = new ClientSessions({
+      apiUrl,
+      getOpenIdToken: async () => ({
+        access_token: 'fixture',
+        token_type: 'Bearer',
+        matrix_server_name: 'example.org',
+        expires_in: 60,
+      }),
+      request: fetchProfile,
+    });
+    const transport = new MindroomTransport(apiUrl, apiUrl, sessions);
+    useAgentMindroomServer.mockReturnValue({ apiUrl, pending: false, transport });
+    try {
+      const { result } = open();
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(fetchProfile).toHaveBeenCalledTimes(2);
+      expect(result.current.status).toBe('loading');
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(result.current.status).toBe('none');
+    } finally {
+      useAgentMindroomServer.mockReset();
+    }
+  });
+
+  it('uses authenticated cold Matrix discovery after a direct timeout', async () => {
+    vi.useFakeTimers();
+    const apiUrl = 'https://mindroom.example';
+    const fetchProfile = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/api/client-sessions'))
+        return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+      });
+    });
+    const sessions = new ClientSessions({
+      apiUrl,
+      request: fetchProfile,
+      getOpenIdToken: async () => ({
+        access_token: 'fixture',
+        token_type: 'Bearer',
+        matrix_server_name: 'example.org',
+        expires_in: 60,
+      }),
+    });
+    const peer = setupMatrixHttp();
+    peer.onHttp.mockImplementation((request) =>
+      peer.reply(request, {
+        ...P4_RESPONSE,
+        body_b64: btoa(JSON.stringify(PROFILE)),
+      })
+    );
+    const transport = new MindroomTransport(
+      apiUrl,
+      apiUrl,
+      sessions,
+      lazyMatrixHttpCarrier(peer.mx, {
+        scope: 'agent',
+        roomId: matrixRoomId,
+        agentUserId: matrixAgent,
+        hintedDeviceId: deviceId,
+      })
+    );
+    useAgentMindroomServer.mockReturnValue({ apiUrl, pending: false, transport });
+    try {
+      const { result } = renderHook(() =>
+        useAgentProfile({ ...room, roomId: matrixRoomId } as Room, matrixAgent)
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(7_999));
+      expect(result.current.status).toBe('loading');
+      expect(peer.onHello).not.toHaveBeenCalled();
+      expect(fetchProfile.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+        await vi.dynamicImportSettled();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.status).toBe('ready');
+      expect(peer.onHello).toHaveBeenCalledTimes(1);
+      expect(peer.onHttp).toHaveBeenCalledTimes(1);
+      expect(fetchProfile.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+    } finally {
+      transport.dispose();
+      useAgentMindroomServer.mockReset();
+    }
   });
 
   it('hides the profile at once when either side leaves or the server is no longer trusted', async () => {

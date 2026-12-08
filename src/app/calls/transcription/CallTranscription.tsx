@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { clientSessions } from '../../computer/clientSessions';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useActiveCall, useCallState } from '../callStore';
 import type { RoomCall } from '../RoomCall';
@@ -21,7 +20,7 @@ function RoomCallTranscription({ call }: { call: RoomCall }) {
   const server = useRoomMindroomServer(mx, roomId);
   const state = useCallState(call);
   const connected = state.phase === 'connected' || state.phase === 'reconnecting';
-  const apiUrl = connected ? server.apiUrl : undefined;
+  const transport = connected ? server.transport : undefined;
   // A muted microphone sends nothing.
   const track = state.microphone ? state.microphoneTrack : undefined;
   // Pause or Resume pressed here pauses capture at once, until MindRoom answered every request:
@@ -33,7 +32,7 @@ function RoomCallTranscription({ call }: { call: RoomCall }) {
   latest.current = { track, requestPending };
 
   useEffect(() => {
-    if (!apiUrl) return undefined;
+    if (!transport) return undefined;
     let current = true;
     let transcriber: CallTranscriber | undefined;
     /** This call's Pause and Resume requests MindRoom has not answered yet. */
@@ -45,7 +44,7 @@ function RoomCallTranscription({ call }: { call: RoomCall }) {
         if (!current) return;
         transcriber = new Transcriber({
           roomId,
-          sessions: clientSessions(mx, apiUrl),
+          sessions: transport,
           onStatus: (status) => {
             if (!current) return;
             store.set(callTranscriptionAtom, status === 'off' ? undefined : { roomId, status });
@@ -89,7 +88,7 @@ function RoomCallTranscription({ call }: { call: RoomCall }) {
       store.set(liveTranscriptAtom, undefined);
       store.set(pauseRequestAtom, undefined);
     };
-  }, [apiUrl, call, mx, roomId, store]);
+  }, [transport, call, roomId, store]);
 
   useEffect(() => {
     transcriberRef.current?.setMicrophone(track);

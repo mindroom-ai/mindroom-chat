@@ -174,7 +174,12 @@ export const useComposerAiEdit = ({
     ReactEditor.focus(editor);
     show({ kind: 'rewriting' });
     try {
-      const result = await rewrite(server.key.sessions, job.request, signal);
+      const result = await rewrite(
+        server.key.sessions,
+        job.request,
+        signal,
+        server.status.targetKey
+      );
       if (signal.aborted || !stillOwnsBatch()) return;
       if (job.batch) editor.undo();
       // Slate flushes onChange later: undo the old result and save the new tree synchronously.
@@ -191,7 +196,7 @@ export const useComposerAiEdit = ({
     } catch (error) {
       if (signal.aborted) return;
       const shouldRevalidate =
-        error instanceof MindroomServerError && [403, 404, 503].includes(error.status);
+        error instanceof MindroomServerError && [0, 403, 404, 503].includes(error.status);
       show({
         kind: 'error',
         problem: 'rewriteError',

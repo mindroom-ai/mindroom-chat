@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionError, HTTPError, type IOpenIDToken } from 'matrix-js-sdk';
 import { ClientSessions } from '../../computer/clientSessions';
+import { pollLiveCall } from './liveCallPoll';
+import { MindroomTransport } from '../../computer/mindroomTransport';
+import { matrixPeerKey, responseTargetKeys } from '../../lib/mindroomHttp';
 import {
   TranscriptionApiError,
   TranscriptionClient,
@@ -222,6 +225,7 @@ describe('TranscriptionClient sessions', () => {
 describe('TranscriptionClient routes', () => {
   it('joins the room the call is in, and leaves the call by its id', async () => {
     const server = fakeServer();
+    server.route.mockImplementationOnce(() => json({ call: CALL }));
     const { api } = client(server);
 
     await api.join(ROOM_ID);
@@ -252,6 +256,69 @@ describe('TranscriptionClient routes', () => {
     expect(server.calls()).toHaveLength(2);
   });
 
+  it('keeps the Matrix call on its elected agent after the direct backend recovers', async () => {
+    const server = fakeServer();
+    server.route.mockImplementationOnce(() => {
+      throw new Error('direct target is offline');
+    });
+    const directCall = { ...CALL, id: 'distinct-direct-call' };
+    server.route.mockImplementation(() => json({ call: directCall, lines: [], names: {} }));
+    const sessions = new ClientSessions({
+      apiUrl: API_URL,
+      getOpenIdToken: async () => TOKEN,
+      request: server.request,
+    });
+    const targetKey = matrixPeerKey(ROOM_ID, '@mindroom_code:example.org');
+    const sendNow = vi.fn(async () => undefined);
+    const send = vi.fn(async (path: string, _init: RequestInit) => {
+      const response = path.endsWith('/speech')
+        ? json({ line: LINE })
+        : json({ call: CALL, lines: [], names: {} });
+      responseTargetKeys.set(response, targetKey);
+      return response;
+    });
+    const transport = new MindroomTransport(API_URL, API_URL, sessions, {
+      hasPeer: true,
+      send,
+      sendNow,
+    });
+    const api = new TranscriptionClient(transport);
+    try {
+      await api.live(ROOM_ID);
+      const call = await api.join(ROOM_ID);
+      expect(call.id).toBe(CALL.id);
+
+      vi.setSystemTime(NOW + 31_000);
+      // A separate client can reach and join the now-healthy direct backend.
+      const other = new TranscriptionClient(transport);
+      expect((await other.join(ROOM_ID)).id).toBe(directCall.id);
+      await other.leaveNow(directCall.id);
+      expect(server.calls().at(-1)?.init.keepalive).toBe(true);
+
+      expect((await api.join(ROOM_ID)).id).toBe(call.id);
+      expect((await api.live(ROOM_ID)).call?.id).toBe(call.id);
+      await api.speech(call.id, { wav: new Blob(['audio']), startedAt: new Date(NOW) });
+      await api.pause(call.id, true);
+      await api.leave(call.id);
+      await api.leaveNow(call.id);
+      expect(
+        send.mock.calls.slice(2).map(([path, init]) => [path.split('/').at(-1), init])
+      ).toEqual(
+        ['call', 'call', 'speech', 'pause', 'leave'].map((route) => [
+          route,
+          expect.objectContaining({ targetKey }),
+        ])
+      );
+      expect(server.calls()).toHaveLength(3);
+      expect(sendNow).toHaveBeenCalledExactlyOnceWith(
+        `/api/call-transcripts/v1/calls/${CALL.id}/leave`,
+        { method: 'POST', targetKey }
+      );
+    } finally {
+      transport.dispose();
+    }
+  });
+
   it('sends a stretch as a multipart WAV file with when it started', async () => {
     const server = fakeServer();
     server.route.mockImplementation(() => json({ line: LINE }));
@@ -273,6 +340,7 @@ describe('TranscriptionClient routes', () => {
 
   it('cancels each route with the signal it was given', async () => {
     const server = fakeServer();
+    server.route.mockImplementationOnce(() => json({ call: CALL }));
     const { api } = client(server);
     const { signal } = new AbortController();
 
@@ -289,6 +357,48 @@ describe('TranscriptionClient routes', () => {
       signal,
       signal,
     ]);
+  });
+
+  it('fails over and backs off direct when the live response stalls after its headers', async () => {
+    const server = fakeServer();
+    server.route
+      .mockImplementationOnce(() => new Response(new ReadableStream({})))
+      .mockImplementation(() => json({ call: CALL, lines: [], names: {} }));
+    const sessions = new ClientSessions({
+      apiUrl: API_URL,
+      getOpenIdToken: async () => TOKEN,
+      request: server.request,
+    });
+    const send = vi.fn(async () => json({ call: CALL, lines: [], names: {} }));
+    const transport = new MindroomTransport(API_URL, API_URL, sessions, { send });
+    const caller = new AbortController();
+    const onLive = vi.fn(() => {
+      if (send.mock.calls.length === 2) caller.abort();
+    });
+    const onFailure = vi.fn();
+    const finished = pollLiveCall(
+      new TranscriptionClient(transport),
+      ROOM_ID,
+      2_000,
+      caller.signal,
+      onLive,
+      onFailure
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onLive).toHaveBeenCalledTimes(1);
+      expect(onFailure).not.toHaveBeenCalled();
+      expect(caller.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(onLive).toHaveBeenCalledTimes(2);
+      expect(server.calls()).toHaveLength(1);
+    } finally {
+      caller.abort();
+      await finished;
+      transport.dispose();
+    }
   });
 
   it('pauses and resumes the call, and reads the live call after a line', async () => {

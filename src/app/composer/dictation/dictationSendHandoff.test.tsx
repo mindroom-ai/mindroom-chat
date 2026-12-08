@@ -180,7 +180,7 @@ const makeMockSession = (
     discard: vi.fn(async () => setSnap({ phase: 'idle' })),
     attachClient: vi.fn(),
     hasClient: vi.fn(() => true),
-    getOriginApiUrl: vi.fn(() => undefined),
+    getTarget: vi.fn(() => undefined),
     getJournalId: vi.fn(() => journalId),
     clearError: vi.fn(() => setSnap({ errorMessage: undefined })),
   };

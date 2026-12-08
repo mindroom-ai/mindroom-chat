@@ -1,5 +1,11 @@
 import { useEffect, useMemo } from 'react';
-import { queryOptions, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useQueries,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
 import {
   ClientEvent,
   MatrixEventEvent,
@@ -12,6 +18,7 @@ import {
   type Room,
   type RoomState,
 } from 'matrix-js-sdk';
+import { directMindroomTransport, type MindroomTransport } from '../computer/mindroomTransport';
 import { useRoomMindroomServerMap } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from '../matrix/protocol/activeRunsContract';
@@ -21,7 +28,7 @@ import {
   REACTIVE_TRIGGER_ID_KEY,
   EXTERNAL_TRIGGER_ID_KEY,
 } from '../matrix/protocol/triggerWake';
-import { fetchClientTriggers, type RoomTrigger } from './roomTriggersApi';
+import { fetchClientTriggers, fetchRoomTriggers, type RoomTrigger } from './roomTriggersApi';
 
 const CLIENT_TRIGGERS = 'client-triggers';
 const ROOM_TRIGGERS = 'room-triggers';
@@ -39,6 +46,10 @@ const triggerScope = (mx: MatrixClient) => {
 export const roomTriggersQueryKey = (mx: MatrixClient, apiUrl: string, roomId: string) =>
   [ROOM_TRIGGERS, apiUrl, triggerScope(mx), roomId] as const;
 
+// Background discovery can wait its turn. A room dialog must never join that queued query.
+export const sidebarRoomTriggersQueryKey = (mx: MatrixClient, key: string, roomId: string) =>
+  [...roomTriggersQueryKey(mx, key, roomId), 'sidebar'] as const;
+
 export const triggerCacheOptions = {
   staleTime: 30_000,
   gcTime: 10 * 60_000,
@@ -47,29 +58,50 @@ export const triggerCacheOptions = {
 const unsupported = new Set<string>();
 export const isClientTriggersUnsupported = (apiUrl: string) => unsupported.has(apiUrl);
 
-export const clientTriggersOptions = (mx: MatrixClient, apiUrl: string) =>
-  queryOptions({
+// The direct origin has already passed room routing and transport eligibility checks.
+export const clientTriggerServer = (mx: MatrixClient, transport?: MindroomTransport) =>
+  directMindroomTransport(mx, transport?.directOrigin);
+
+export const clientTriggersOptions = (mx: MatrixClient, transport?: MindroomTransport) => {
+  const key = transport?.key ?? '';
+  return queryOptions({
     ...triggerCacheOptions,
-    queryKey: [CLIENT_TRIGGERS, apiUrl, triggerScope(mx)] as const,
+    queryKey: [CLIENT_TRIGGERS, key, triggerScope(mx)] as const,
     queryFn: async ({ signal }) => {
-      if (unsupported.has(apiUrl)) return 'unsupported' as const;
-      const result = await fetchClientTriggers(mx, apiUrl, signal);
-      if (result === 'unsupported') unsupported.add(apiUrl);
+      if (!transport || unsupported.has(key)) return 'unsupported' as const;
+      const result = await fetchClientTriggers(transport, signal);
+      if (result === 'unsupported') unsupported.add(key);
       return result;
     },
   });
+};
 
 export const invalidateTriggerQueries = (
   queryClient: QueryClient,
   mx: MatrixClient,
-  apiUrl?: string
-) =>
-  queryClient.invalidateQueries({
-    predicate: ({ queryKey: [kind, url, scope] }) =>
-      (kind === CLIENT_TRIGGERS || kind === ROOM_TRIGGERS) &&
-      scope === triggerScope(mx) &&
-      (apiUrl === undefined || url === apiUrl),
-  });
+  { keys = [], dialogQueryKey }: { keys?: readonly string[]; dialogQueryKey?: QueryKey } = {}
+) => {
+  const scope = triggerScope(mx);
+  const invalidate = (include: (key: QueryKey) => boolean) =>
+    queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => {
+        const [kind, url, owner] = queryKey;
+        return (
+          (kind === CLIENT_TRIGGERS || kind === ROOM_TRIGGERS) &&
+          owner === scope &&
+          (keys.length === 0 || (typeof url === 'string' && keys.includes(url))) &&
+          include(queryKey)
+        );
+      },
+    });
+  if (!dialogQueryKey) return invalidate(() => true);
+
+  const usedByDialog = (key: QueryKey) =>
+    key.length === dialogQueryKey.length && key.every((part, i) => part === dialogQueryKey[i]);
+  // Invalidate shared caches, but don't leave the mutation pending on a paced sidebar query.
+  void invalidate((key) => !usedByDialog(key));
+  return invalidate(usedByDialog);
+};
 
 const isTriggerWake = (event: MatrixEvent): boolean => {
   const type = event.getType();
@@ -176,6 +208,17 @@ export const useTriggerInvalidation = (mx: MatrixClient, enabled: boolean) => {
   }, [enabled, mx, queryClient]);
 };
 
+// Aggregate data can be stale after failure, or temporarily absent on a pending retry.
+export const clientTriggersFailed = ({
+  isError,
+  errorUpdatedAt,
+  data,
+}: {
+  isError: boolean;
+  errorUpdatedAt: number;
+  data: unknown;
+}) => isError || (errorUpdatedAt > 0 && data === undefined);
+
 const EMPTY_TRIGGERS: ReadonlyMap<string, readonly RoomTrigger[]> = new Map();
 
 /** Watch each room's routed server, never trusting a response's room attribution on its own. */
@@ -184,21 +227,52 @@ export const useAllRoomTriggers = (
 ): ReadonlyMap<string, readonly RoomTrigger[]> => {
   const mx = useMatrixClient();
   const routes = useRoomMindroomServerMap(mx, enabled);
-  const urls = useMemo(() => [...new Set(routes.values())], [routes]);
+  const servers = useMemo(() => {
+    const byRoom = new Map(
+      [...routes].map(([roomId, route]) => [roomId, clientTriggerServer(mx, route)])
+    );
+    const direct = [...new Set(byRoom.values())].filter((server) => server !== undefined);
+    return { byRoom, direct };
+  }, [mx, routes]);
   useTriggerInvalidation(mx, enabled);
-  const data = useQueries({
-    queries: urls.map((url) => ({ ...clientTriggersOptions(mx, url), enabled })),
+  const directResults = useQueries({
+    queries: servers.direct.map((server) => ({ ...clientTriggersOptions(mx, server), enabled })),
+    combine: (results) =>
+      results.map((result) => ({
+        data: result.data,
+        failed: clientTriggersFailed(result) || result.data === null,
+      })),
+  });
+  const byServer = useMemo(
+    () => new Map(servers.direct.map((server, i) => [server, directResults[i]])),
+    [servers, directResults]
+  );
+  const matrixRooms = useMemo(() => [...routes].filter(([, route]) => route.hasMatrix), [routes]);
+  const matrixRows = useQueries({
+    queries: matrixRooms.map(([roomId, route]) => {
+      const direct = servers.byRoom.get(roomId);
+      const result = direct && byServer.get(direct);
+      return {
+        ...triggerCacheOptions,
+        queryKey: sidebarRoomTriggersQueryKey(mx, route.key, roomId),
+        enabled: enabled && (!direct || result?.failed === true),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),
+      };
+    }),
     combine: (results) => results.map((result) => result.data),
   });
   return useMemo(() => {
-    if (urls.length === 0) return EMPTY_TRIGGERS;
-    const byUrl = new Map(urls.map((url, i) => [url, data[i]]));
+    const fallback = new Map(matrixRooms.map(([roomId], i) => [roomId, matrixRows[i]]));
     const triggers = new Map<string, readonly RoomTrigger[]>();
-    for (const [roomId, url] of routes) {
-      const rooms = byUrl.get(url);
-      const rows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
+    for (const [roomId, direct] of servers.byRoom) {
+      const directResult = direct && byServer.get(direct);
+      const rooms = directResult?.data;
+      const directRows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
+      const rows =
+        !direct || directResult?.failed ? (fallback.get(roomId)?.rows ?? directRows) : directRows;
       if (rows?.length) triggers.set(roomId, rows);
     }
     return triggers.size ? triggers : EMPTY_TRIGGERS;
-  }, [urls, data, routes]);
+  }, [byServer, servers, matrixRooms, matrixRows]);
 };

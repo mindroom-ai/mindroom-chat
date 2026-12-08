@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { clientSessions } from '../../computer/clientSessions';
+import { directMindroomTransport } from '../../computer/mindroomTransport';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -15,14 +15,15 @@ export const useComposerAiServer = (roomId: string) => {
   const room = useRoomMindroomServer(mx, roomId);
   const computers = useComputerApiUrls();
   // Instance fallback is for rooms without an agent, never an agent room without a usable route.
-  const url =
-    room.pending || room.unavailable
+  const sessions =
+    room.pending || (room.unavailable && !room.transport)
       ? undefined
-      : (room.apiUrl ?? (room.hasAgent ? undefined : computers.urls[0]));
-  const scope = room.apiUrl ? roomId : undefined;
+      : (room.transport ??
+        (room.hasAgent ? undefined : directMindroomTransport(mx, computers.urls[0])));
+  const scope = room.transport ? roomId : undefined;
   const key = useMemo(
-    () => (url ? { sessions: clientSessions(mx, url), roomId: scope } : undefined),
-    [mx, scope, url]
+    () => (sessions ? { sessions, roomId: scope } : undefined),
+    [sessions, scope]
   );
   const [result, setResult] = useState<{
     key: NonNullable<typeof key>;

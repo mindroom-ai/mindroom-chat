@@ -1,6 +1,16 @@
-import { calculateRetryBackoff, HTTPError, MatrixClient, safeGetRetryAfterMs } from 'matrix-js-sdk';
+import {
+  calculateRetryBackoff,
+  ClientPrefix,
+  ConnectionError,
+  HTTPError,
+  Method,
+  parseErrorResponse,
+  safeGetRetryAfterMs,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import type { ToDeviceMessage } from 'matrix-js-sdk/lib/models/ToDeviceMessage';
+import { isMindroomAbort, noAnswer, untilAborted } from '../lib/mindroomRequestError';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { ModelRuntime, signedModelDevices } from './runtimeDeviceTrust';
 
@@ -25,6 +35,57 @@ export const sendEncryptedToDeviceChunk = (
   return mx.sendToDevice('m.room.encrypted', messages, txnId);
 };
 
+/** Send an RPC without redirects or the SDK's refresh wait and automatic 401 replay. */
+export const sendEncryptedToDeviceOnce = (
+  mx: MatrixClient,
+  { userId, deviceId, payload }: ToDeviceMessage,
+  txnId: string,
+  signal: AbortSignal
+): Promise<unknown> => {
+  // Fail preflight before the caller marks the send as potentially dispatched.
+  signal.throwIfAborted();
+  const accessToken = mx.getAccessToken();
+  if (!accessToken) throw noAnswer('No Matrix access token is available.');
+  const url = mx.http.getUrl(
+    `/sendToDevice/m.room.encrypted/${encodeURIComponent(txnId)}`,
+    undefined,
+    ClientPrefix.V3
+  );
+  return (async () => {
+    let response: Response;
+    try {
+      // WebKit can ignore fetch's signal, including during body reads.
+      response = await untilAborted(
+        mx.http.fetch(url, {
+          redirect: 'error',
+          method: Method.Put,
+          signal,
+          mode: 'cors',
+          referrer: '',
+          referrerPolicy: 'no-referrer',
+          cache: 'no-store',
+          credentials: 'omit',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ messages: { [userId]: { [deviceId]: payload } } }),
+        }),
+        signal
+      );
+    } catch (error) {
+      if (isMindroomAbort(error)) throw error;
+      signal.throwIfAborted();
+      throw new ConnectionError('fetch failed', error instanceof Error ? error : undefined);
+    }
+    signal.throwIfAborted();
+    if (!response.ok)
+      throw parseErrorResponse(response, await untilAborted(response.text(), signal));
+    return untilAborted(response.json(), signal);
+  })();
+};
+
 // The SDK gives up after step 4. Keep its last delay if the caller's deadline allows more retries.
 const MAX_SDK_BACKOFF_STEP = 4;
 export const toDeviceRetryBackoff = (error: Error, attempt: number): number =>
@@ -40,6 +101,11 @@ export const toDeviceRateLimitDelay = (error: unknown, attempt = 1): number | un
   return delay > 0 ? Math.min(delay, 2 ** 31 - 1) : undefined;
 };
 
+type SendPolicy = {
+  isEligible?: (userId: string) => boolean;
+  admitRecipients?: (count: number) => number;
+};
+
 const encryptAndSendDevices = async (
   mx: MatrixClient,
   crypto: CryptoApi,
@@ -47,7 +113,8 @@ const encryptAndSendDevices = async (
   devices: ModelRuntime[],
   content: Record<string, unknown>,
   signal: AbortSignal,
-  onDelivered: () => void
+  onDelivered: () => void,
+  { isEligible, admitRecipients }: SendPolicy
 ): Promise<Set<string>> => {
   const ready: ToDeviceMessage[] = [];
   const sent = new Set<string>();
@@ -57,7 +124,14 @@ const encryptAndSendDevices = async (
     await Promise.resolve();
     let rateLimitAttempt = 0;
     while (ready.length && !signal.aborted) {
-      const chunk = ready.splice(0, MAX_BATCH_SIZE);
+      const eligible = ready
+        .splice(0, MAX_BATCH_SIZE)
+        .filter(({ userId }) => !isEligible || isEligible(userId));
+      // Count each recipient, not each Matrix send. An encrypted batch can address many bots.
+      const chunk = admitRecipients
+        ? eligible.slice(0, admitRecipients(eligible.length))
+        : eligible;
+      if (!chunk.length) continue;
       try {
         await sendEncryptedToDeviceChunk(mx, chunk);
         rateLimitAttempt = 0;
@@ -110,7 +184,8 @@ const sendBatch = async (
   content: Record<string, unknown>,
   signal: AbortSignal,
   onDelivered: () => void,
-  retrySignal = signal
+  retrySignal = signal,
+  policy: SendPolicy = {}
 ): Promise<void> => {
   const crypto = mx.getCrypto();
   if (crypto === undefined) return;
@@ -123,7 +198,11 @@ const sendBatch = async (
     try {
       const current = await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
       if (roundSignal.aborted) return;
-      remaining = remaining.filter((d) => current.some((known) => known.id === d.id));
+      remaining = remaining.filter(
+        (d) =>
+          (!policy.isEligible || policy.isEligible(d.userId)) &&
+          current.some((known) => known.id === d.id)
+      );
       if (!remaining.length) return;
       const sent = await encryptAndSendDevices(
         mx,
@@ -132,7 +211,8 @@ const sendBatch = async (
         remaining,
         content,
         roundSignal,
-        onDelivered
+        onDelivered,
+        policy
       );
       remaining = remaining.filter((device) => !sent.has(recipientKey(device)));
     } catch {
@@ -155,7 +235,8 @@ export const sendEncryptedToDeviceRequest = async (
   signal: AbortSignal,
   answered: (runtimeId: string) => boolean,
   retrySignal?: AbortSignal,
-  onDelivered?: () => void
+  onDelivered?: () => void,
+  policy?: SendPolicy
 ): Promise<boolean> => {
   if (signal.aborted) return false;
   const retries = retrySignal ?? signal;
@@ -165,14 +246,14 @@ export const sendEncryptedToDeviceRequest = async (
     delivered = true;
     onDelivered?.();
   };
-  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries);
+  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries, policy);
   for (const delay of [2000, 3000]) {
     if (retries.aborted || devices.every((device) => answered(device.id))) break;
     await abortableDelay(delay, retries);
     if (retries.aborted) break;
     const unanswered = devices.filter((device) => !answered(device.id));
     if (!unanswered.length) break;
-    await sendBatch(mx, eventType, unanswered, content, retries, markDelivered);
+    await sendBatch(mx, eventType, unanswered, content, retries, markDelivered, retries, policy);
   }
   return delivered;
 };

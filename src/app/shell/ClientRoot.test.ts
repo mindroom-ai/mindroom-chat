@@ -11,6 +11,9 @@ import { SpecVersions } from './SpecVersions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useClientConfig } from '../config/useClientConfig';
 import { StoredSession } from '../matrix/session/sessions';
+import { mindroomTransport } from '../computer/mindroomTransport';
+import { CallTranscriber } from '../calls/transcription/callTranscriber';
+import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
 import { initClient } from '../account/lifecycle/initMatrix';
 import {
   clearAllCacheAndReload,
@@ -79,6 +82,11 @@ vi.mock('../account/lifecycle/sessionLifecycle', () => ({
   removeCurrentClientSessionAndReload: vi.fn().mockResolvedValue(undefined),
   removeSessionAndReload: vi.fn().mockResolvedValue(undefined),
 }));
+const matrixCall = vi.hoisted(() => ({ send: vi.fn(), sendNow: vi.fn(), dispose: vi.fn() }));
+vi.mock('../matrix/lazyMatrixHttpCarrier', () => ({
+  lazyMatrixHttpCarrier: () => ({ ...matrixCall }),
+}));
+
 vi.mock('../matrix/client/clientSyncPolicy', () => ({
   startClient: vi.fn(),
 }));
@@ -314,6 +322,123 @@ describe('ClientRoot', () => {
     expect(clientB.stopClient).not.toHaveBeenCalled();
     expect(vi.mocked(clearSecretStorageKeys)).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['joined', 'pending'] as const)(
+    'flushes a %s call before disposing the outgoing client on account switch',
+    async (joinState) => {
+      const clientA = createMockClient({ cachedRooms: 1 });
+      const clientB = createMockClient({ cachedRooms: 1 });
+      const nextClientA = createMockClient({ cachedRooms: 1 });
+      const alice: StoredSession = {
+        sessionId: 'session-a',
+        baseUrl: 'https://example.com',
+        userId: '@alice:example.com',
+        deviceId: 'DEVICE_A',
+        accessToken: 'token-a',
+        lastUsedAt: 1,
+      };
+      const bob: StoredSession = {
+        ...alice,
+        sessionId: 'session-b',
+        userId: '@bob:example.com',
+        deviceId: 'DEVICE_B',
+      };
+      currentSession = alice;
+      vi.mocked(useActiveSession).mockImplementation(() => currentSession);
+      vi.mocked(initClient)
+        .mockResolvedValueOnce(clientA as never)
+        .mockResolvedValueOnce(clientB as never)
+        .mockResolvedValueOnce(nextClientA as never);
+      vi.mocked(startClient).mockResolvedValue(undefined);
+      const roomId = '!call:example.com';
+      const targetKey = matrixPeerKey(roomId, '@mindroom_code:example.com');
+      let finishJoin!: () => void;
+      const pendingJoin = new Promise<void>((resolve) => {
+        finishJoin = resolve;
+      });
+      matrixCall.send.mockImplementation(async (path: string, init?: RequestInit) => {
+        const response =
+          init?.method === 'POST' && path.endsWith('/call')
+            ? Response.json({ call: { id: 'call-1' } })
+            : Response.json({ call: null, lines: [], names: {} });
+        if (joinState === 'pending' && init?.method === 'POST' && path.endsWith('/call'))
+          await pendingJoin;
+        responseTargetKeys.set(response, targetKey);
+        return response;
+      });
+      let finishLeave!: () => void;
+      matrixCall.sendNow.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishLeave = resolve;
+        })
+      );
+      const onStatus = vi.fn();
+      function JoinedCall() {
+        React.useEffect(() => {
+          if (currentSession !== alice || vi.mocked(initClient).mock.calls.length !== 1)
+            return undefined;
+          const sessions = mindroomTransport(clientA as never, {
+            matrix: { scope: 'room', roomId },
+          });
+          const call = new CallTranscriber({
+            roomId,
+            sessions,
+            onStatus,
+            onUpdate: () => undefined,
+          });
+          call.start();
+          return () => {
+            void call.end();
+          };
+        }, []);
+        return null;
+      }
+      const root = () => renderClientRoot(React.createElement(JoinedCall));
+      await act(async () => {
+        renderer = create(root());
+      });
+      if (joinState === 'joined') expect(onStatus).toHaveBeenCalledWith('transcribing', 'call-1');
+      else expect(onStatus).not.toHaveBeenCalled();
+      expect(matrixCall.send).toHaveBeenCalledWith(
+        expect.stringMatching(/\/call$/),
+        expect.objectContaining({ method: 'POST' })
+      );
+
+      currentSession = bob;
+      await act(async () => {
+        renderer?.update(root());
+      });
+      if (joinState === 'pending') {
+        expect(matrixCall.sendNow).not.toHaveBeenCalled();
+        expect(clientA.stopClient).not.toHaveBeenCalled();
+        await act(async () => {
+          finishJoin();
+        });
+        expect(onStatus).not.toHaveBeenCalled();
+      }
+      expect(matrixCall.sendNow).toHaveBeenCalledExactlyOnceWith(
+        '/api/call-transcripts/v1/calls/call-1/leave',
+        { method: 'POST', targetKey }
+      );
+      expect(initClient).toHaveBeenCalledTimes(2);
+      expect(matrixCall.dispose).not.toHaveBeenCalled();
+      expect(clientA.stopClient).not.toHaveBeenCalled();
+
+      // Switching straight back must not open Alice's store while her old client is still live.
+      currentSession = alice;
+      await act(async () => {
+        renderer?.update(root());
+      });
+      expect(initClient).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        finishLeave();
+      });
+      expect(matrixCall.dispose).toHaveBeenCalledTimes(1);
+      expect(clientA.stopClient).toHaveBeenCalledTimes(1);
+      expect(initClient).toHaveBeenCalledTimes(3);
+      expect(initClient).toHaveBeenLastCalledWith(alice, undefined);
+    }
+  );
 
   it('unmounts the old account shell in the same render that switches sessions', async () => {
     const clientA = createMockClient({ cachedRooms: 1 });

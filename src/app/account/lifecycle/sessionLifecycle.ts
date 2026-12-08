@@ -33,6 +33,7 @@ import { getCanvasStateDbName } from '../../messages/canvas/canvasStateStore';
 import { getCanvasIndexDbName } from '../../canvas/canvasIndexStore';
 import { forgetAccountInPlugins } from '../../plugins/forgetAccountInPlugins';
 import { revokeClientSessions } from '../../computer/clientSessions';
+import { flushMindroomBeforeRevoke } from '../../computer/mindroomTransportLifecycle';
 import { clearFetchedAvatars } from '../../avatars/avatarMedia';
 import { clearCaptureJournal } from '../../composer/capture/captureJournal';
 import {
@@ -223,6 +224,7 @@ export const removeCurrentClientSessionAndReload = async (
   nextHref?: string
 ): Promise<void> => {
   const session = getMatrixClientSessionCleanupContext(mx, candidate);
+  await flushMindroomBeforeRevoke(mx);
   stopClientRuntime(mx);
   // MindRoom would otherwise accept the page's sessions until they run out.
   await revokeClientSessions(mx);
@@ -287,7 +289,10 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
   const appBasePath = getAppBasePath();
 
   try {
-    if (mx) stopClientRuntime(mx);
+    if (mx) {
+      await flushMindroomBeforeRevoke(mx);
+      stopClientRuntime(mx);
+    }
   } catch {
     // ignore stop errors and continue clearing the rest of the app state
   }
@@ -348,6 +353,7 @@ export const logoutClient = async (mx: MatrixClient): Promise<void> => {
   const activeSession = getActiveSession();
   // A logout that cannot pass Cloudflare Access leaves this device and its pusher.
   await renewExpiredCloudflareAccess(mx.getHomeserverUrl());
+  await flushMindroomBeforeRevoke(mx);
   stopClientRuntime(mx);
   try {
     await mx.logout(true);
