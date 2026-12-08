@@ -2,6 +2,8 @@ import { MatrixEvent, Room } from 'matrix-js-sdk';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matrix/thread';
 import { isVisibleThreadReplyEvent, isVisibleThreadReplyEventType } from './threadUtils';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
+import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
 
@@ -9,6 +11,12 @@ import {
   isSilentScheduledContent,
   isSilentScheduledEvent,
 } from '../../matrix/protocol/silentScheduleRun';
+
+const isStreamingEdit = (edit: MatrixEvent): boolean => {
+  if (!isUnreadableYet(edit)) return isAiRunStreaming(edit.getContent());
+  // After a failed decryption, getContent() is the SDK's error placeholder, not the wire status.
+  return canReadAgentWireMetadata(edit.getSender()) && isAiRunStreaming(edit.getWireContent());
+};
 
 // An agent's reply counts from when it was sent, not from each edit while it streams.
 export const getThreadEditActivityTs = (
@@ -18,7 +26,7 @@ export const getThreadEditActivityTs = (
   edit &&
   (!target || edit.getSender() === target.getSender()) &&
   !isSilentScheduledEvent(edit) &&
-  !isAiRunStreaming(edit.getContent())
+  !isStreamingEdit(edit)
     ? edit.getTs()
     : undefined;
 

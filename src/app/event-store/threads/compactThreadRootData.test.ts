@@ -1,5 +1,8 @@
 import { createClient, Direction, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { installEventContentGuard, trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import {
   buildCompactZeroReplyRootData,
   buildCompactThreadRootData,
@@ -10,6 +13,13 @@ import {
   mergeCompactThreadRootData,
   pickPreferredThreadRootPreviewText,
 } from './compactThreadRootData';
+
+const AGENT_SENDER = '@mindroom_bot:example.org';
+
+beforeAll(() => {
+  trustAgentsOfViewer('@viewer:example.org');
+  installEventContentGuard();
+});
 
 const makeEvent = (
   eventId: string,
@@ -978,7 +988,7 @@ describe('buildCompactThreadRootData', () => {
     (_label, bundled, metadata, ts, sender) => {
       const message = {
         type: 'm.room.message',
-        sender: '@bot:mindroom.chat',
+        sender: AGENT_SENDER,
       };
       const edit = {
         ...message,
@@ -1011,6 +1021,55 @@ describe('buildCompactThreadRootData', () => {
           threadId: '$root',
           cachedPage: { events: bundled ? [reply] : [reply, edit] },
           mapper: (event) => new MatrixEvent(event),
+        })
+      ).toBe(ts);
+    }
+  );
+
+  it.each<[string, string, string, number]>([
+    ['streaming agent edit', AGENT_SENDER, 'streaming', 2],
+    ['completed agent edit', AGENT_SENDER, 'completed', 50],
+    ['user edit with spoofed status', '@alice:example.org', 'streaming', 50],
+  ])(
+    'uses the correct cached activity timestamp after decryption fails for a %s',
+    async (_label, sender, status, ts) => {
+      const reply = {
+        event_id: '$reply',
+        type: 'm.room.message',
+        sender,
+        origin_server_ts: 2,
+        content: {
+          body: 'Starting reply',
+          msgtype: 'm.text',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      };
+      const edit = new MatrixEvent({
+        event_id: '$edit',
+        type: 'm.room.encrypted',
+        sender,
+        origin_server_ts: 50,
+        content: {
+          algorithm: 'm.megolm.v1.aes-sha2',
+          ciphertext: 'opaque',
+          'io.mindroom.stream_status': status,
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        },
+      });
+      await edit.attemptDecryption({
+        decryptEvent: vi
+          .fn()
+          .mockRejectedValue(
+            new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+          ),
+      } as never);
+      expect(edit.getContent().msgtype).toBe('m.bad.encrypted');
+
+      expect(
+        getCompactCachedThreadActivityTs({
+          threadId: '$root',
+          cachedPage: { events: [reply, edit.event] },
+          mapper: (raw) => (raw === edit.event ? edit : new MatrixEvent(raw)),
         })
       ).toBe(ts);
     }
