@@ -229,17 +229,17 @@ globalStyle(`${Panel} > [data-panel-expand-ghost] > [data-panel-expand-ghost-bad
   textOverflow: 'ellipsis',
 });
 
-// Dim the conversation sibling beside a charging end-side panel inside a flat page (e.g.
-// RoomView's thread column inside <Page>). Scoped to `PageSurface` with direct-child `:has(> ...)`
-// so mutations inside message rows never re-evaluate the selector across the document.
-globalStyle(`${PageSurface}:has(> ${Panel}[data-side='end']) > :not(${Panel})`, {
+// Dim the conversation beside a charging end-side panel inside a page. Blink shares one `:has()`
+// invalidation set document-wide. Use the sibling's positive attribute: `> :not(.Panel)` has no
+// positive class, ID or attribute and sets `whole_subtree_invalid`.
+globalStyle(`${PageSurface} > [data-page-panel-sibling]`, {
   transition: 'opacity 140ms ease',
   '@media': {
     '(prefers-reduced-motion: reduce)': { transition: 'none' },
   },
 });
 globalStyle(
-  `${PageSurface}:has(> ${Panel}[data-side='end'][data-expand-charging]) > :not(${Panel})`,
+  `${PageSurface}:has(> ${Panel}[data-side='end'][data-expand-charging]) > [data-page-panel-sibling]`,
   { opacity: 0.55 }
 );
 

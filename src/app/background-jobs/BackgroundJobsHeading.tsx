@@ -68,8 +68,8 @@ export function BackgroundJobsTitle({
               {'· '}
             </span>
           )}
-          <IconAlertCircle size="1em" stroke={1.8} aria-hidden />
-          <span>
+          <IconAlertCircle className={css.SummaryWaitingIcon} size="1em" stroke={1.8} aria-hidden />
+          <span className={css.SummaryWaitingText}>
             {t(
               summary.waitingKind === 'approval'
                 ? 'mindroomUi.backgroundJobs.needApproval'
