@@ -4,6 +4,7 @@ import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 const { space, radii, borderWidth, fontWeight } = config;
 const reducedMotion = '(prefers-reduced-motion: reduce)';
+const forcedColors = '(forced-colors: active)';
 const hairline = `${borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 75%, ${color.Surface.Container})`;
 const small = toRem(11.5);
 // Keep small, muted text readable even on lower-contrast tinted palettes.
@@ -194,14 +195,28 @@ export const Progress = style({
   blockSize: toRem(3),
   borderRadius: radii.Pill,
   overflow: 'hidden',
-  backgroundColor: color.Surface.ContainerLine,
+  // Keep a visible track without dropping any fill below 3:1 contrast across palettes.
+  backgroundColor: `color-mix(in srgb, ${color.Surface.ContainerLine} 50%, ${color.Surface.Container})`,
+  '@media': {
+    [forcedColors]: {
+      forcedColorAdjust: 'none',
+      backgroundColor: 'Canvas',
+      outline: `${borderWidth.B300} solid CanvasText`,
+    },
+  },
 });
-export const ProgressSegment = styleVariants({
-  completed: { backgroundColor: color.Success.Main },
-  failed: { backgroundColor: color.Critical.Main },
-  running: { backgroundColor: color.Primary.Main },
-  waiting: { backgroundColor: color.Warning.Main },
-});
+export const ProgressSegment = styleVariants(
+  {
+    completed: color.Success.Main,
+    failed: color.Critical.Main,
+    running: color.Primary.Main,
+    waiting: color.Warning.Main,
+  },
+  (backgroundColor) => ({
+    backgroundColor,
+    '@media': { [forcedColors]: { backgroundColor: 'Highlight' } },
+  })
+);
 export const ErrorLine = style({
   paddingInline: space.S200,
   paddingBlock: space.S100,
@@ -262,11 +277,12 @@ export const ShelfCount = style({
   fontWeight: fontWeight.W600,
   fontVariantNumeric: 'tabular-nums',
 });
-export const ShelfSender = style({ ...headerRow, flex: `1 1 ${toRem(48)}`, gap: toRem(6) });
-export const ShelfSummary = style({
+export const ShelfSender = style({ ...headerRow, alignItems: 'baseline', gap: toRem(6) });
+export const ShelfText = style({
   ...mutedNumbers,
   ...muted,
   display: 'block',
+  minInlineSize: 0,
   whiteSpace: 'normal',
   overflowWrap: 'anywhere',
 });

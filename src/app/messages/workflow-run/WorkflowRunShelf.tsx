@@ -2,7 +2,7 @@ import { Activity, type ReactNode, useId, useRef, useState } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
-import { ownDirectionLine } from '../../ui/directional';
+import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualExpansionState';
 import { WorkflowRunCard } from './WorkflowRunCard';
@@ -75,13 +75,13 @@ export function WorkflowRunShelf({
                 <span className={css.Muted} aria-hidden="true">
                   ·
                 </span>
-                <span className={css.Subtitle} title={senderName} {...ownDirectionLine}>
+                <span className={css.ShelfText} title={senderName} {...ownDirectionBlock}>
                   {senderName}
                 </span>
               </span>
             )}
           </span>
-          <span className={css.ShelfSummary} {...ownDirectionLine}>
+          <span className={css.ShelfText} {...ownDirectionLine}>
             {workflowRunShelfLine(summary, t, language)}
           </span>
         </span>

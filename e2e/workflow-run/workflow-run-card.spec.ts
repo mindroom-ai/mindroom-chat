@@ -139,6 +139,9 @@ test('keeps crowded live headers and a 12-run German shelf readable at phone wid
   expect
     .soft(countBox.x + countBox.width, 'shelf count ends before the status pill')
     .toBeLessThanOrEqual(statusBox.x);
+  const sender = shelf.getByTitle('Sample Automation Agent', { exact: true });
+  await expect(sender).toBeVisible();
+  expect.soft(await sender.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
   const live = page.locator('[data-workflow-run-status="running"]');
   for (const text of ['Audit the sample module', 'audit-module', 'Versuch 2', 'Großer Lauf']) {
@@ -159,6 +162,14 @@ test('keeps crowded live headers and a 12-run German shelf readable at phone wid
     path: testInfo.outputPath('workflow-run-crowded-phone.png'),
     fullPage: true,
   });
+
+  await page.emulateMedia({ forcedColors: 'active' });
+  const progress = live.getByRole('progressbar');
+  await expect(progress).toHaveCSS('outline-style', 'solid');
+  const trackColor = await progress.evaluate((el) => getComputedStyle(el).backgroundColor);
+  for (const segment of await segments.all()) {
+    await expect(segment).not.toHaveCSS('background-color', trackColor);
+  }
 });
 
 test('keeps a dark Arabic workflow shelf and open phases within the phone viewport', async ({
