@@ -25,7 +25,6 @@ import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
 import {
-  isSilentScheduledContent,
   isSilentScheduledEvent,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
@@ -168,10 +167,8 @@ const touchesOpenThread = (
  */
 const EMPTY_MAP = new Map<never, never>();
 
-const needsAuditDecryption = (event: MatrixEvent) =>
-  isSilentScheduledContent(event.getWireContent?.()) &&
-  event.isEncrypted() &&
-  !event.getClearContent();
+const needsAuditDecryption = (event: MatrixEvent, room: Room) =>
+  isSilentScheduledEvent(event, room) && event.isEncrypted() && !event.getClearContent();
 
 export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const {
@@ -276,7 +273,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       return;
     }
     // A new top-level message shows as a thread card at once in the compact view.
-    if (isZeroReplyStandaloneThreadRootEvent(event)) repaint();
+    if (isZeroReplyStandaloneThreadRootEvent(event, undefined, room)) repaint();
   };
 
   const paintThreadArrival = (event: MatrixEvent, openThreadId: string) => {
@@ -425,7 +422,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
 
   useRoomLocalEchoRefresh(room, (event, { initial }) => {
-    if (isSilentScheduledEvent(event)) return;
+    if (isSilentScheduledEvent(event, room)) return;
     repaint();
     // A message the reader sends in the room shows at once, wherever they were in it: its first
     // report, before its row renders, takes the view there (`onOwnSend`), and the New Messages
@@ -478,7 +475,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const pendingAuditRows = useRef(new WeakMap<MatrixEvent, 'tail' | 'backfill' | 'initial'>());
   const initialAuditScan = useRef<Room>(undefined);
   const requestAuditDecryption = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
-    if (!needsAuditDecryption(event) || pendingAuditRows.current.get(event) === 'initial') return;
+    if (!needsAuditDecryption(event, room) || pendingAuditRows.current.get(event) === 'initial') return;
     if (takeInAtTail) pendingAuditRows.current.set(event, 'tail');
     void mx.decryptEventIfNeeded(event).catch(() => undefined);
   });
@@ -524,7 +521,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     const placements = pendingAuditRows.current;
     const batch = roomTimelines
       .flatMap((part) => part.getEvents())
-      .filter((event) => needsAuditDecryption(event) && !placements.has(event));
+      .filter((event) => needsAuditDecryption(event, room) && !placements.has(event));
     if (!batch.length) return undefined;
     batch.forEach((event) => placements.set(event, 'initial'));
     let cancelled = false;
@@ -548,7 +545,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   }, [atLiveEndRef, mx, paintAudits, room, roomTimelines, threadId]);
 
   useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
-    if (isSilentScheduledEvent(event)) {
+    if (isSilentScheduledEvent(event, room)) {
       if (!threadId) {
         const inRoom = !timeline || timeline.getTimelineSet() === room.getUnfilteredTimelineSet();
         const atTail = inRoom && liveEvent && !toStartOfTimeline;

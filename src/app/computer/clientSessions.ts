@@ -100,8 +100,12 @@ export class ClientSessions {
   }
 
   private async fetch(url: string, init: RequestInit): Promise<Response> {
+    if (init.signal?.aborted) throw cancelled();
     try {
-      return await this.request(url, { ...init, credentials: 'omit', cache: 'no-store' });
+      return await untilAborted(
+        this.request(url, { ...init, credentials: 'omit', cache: 'no-store' }),
+        init.signal ?? undefined
+      );
     } catch (error) {
       if (init.signal?.aborted || isMindroomAbort(error)) throw cancelled();
       throw noAnswer('MindRoom could not be reached.');
@@ -133,8 +137,10 @@ export class ClientSessions {
       body: JSON.stringify({ openid_token: openIdToken }),
       signal,
     });
-    const body = (await response.json().catch(() => undefined)) as
-      { session_token?: unknown; expires_at?: unknown } | undefined;
+    const body = (await untilAborted(response.json(), signal).catch((error: unknown) => {
+      if (response.ok && isMindroomAbort(error)) throw error;
+      return undefined;
+    })) as { session_token?: unknown; expires_at?: unknown } | undefined;
     if (!response.ok) {
       throw new MindroomServerError(
         `MindRoom refused the sign-in (${response.status}).`,

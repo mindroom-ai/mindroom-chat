@@ -321,6 +321,48 @@ describe('ClientSessions.revoke', () => {
 });
 
 describe('ClientSessions.send', () => {
+  it('aborts an in-flight POST even if fetch ignores the signal', async () => {
+    const server = fakeServer();
+    const store = sessions(server);
+    await store.token();
+    server.request.mockImplementationOnce(() => new Promise(() => undefined));
+
+    const controller = new AbortController();
+    const rejected = vi.fn<(error: unknown) => void>();
+    void store.send('/api/plugins', { method: 'POST', signal: controller.signal }).catch(rejected);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.request).toHaveBeenCalledTimes(2);
+    expect(rejected).not.toHaveBeenCalled();
+
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'AbortError', outcomeUnknown: true })
+    );
+  });
+
+  it('times out a stalled sign-in body and signs in again on the next send', async () => {
+    const server = fakeServer();
+    const store = sessions(server);
+    server.request.mockResolvedValueOnce(new Response(new ReadableStream()));
+
+    const rejected = vi.fn<(error: unknown) => void>();
+    void store.send('/api/plugins').catch(rejected);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(rejected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 0, message: 'MindRoom sign-in timed out.' })
+    );
+
+    await expect(store.send('/api/plugins')).resolves.toMatchObject({ ok: true });
+    expect(server.request.mock.calls.map(([url]) => url)).toEqual([
+      `${API_URL}/api/client-sessions`,
+      `${API_URL}/api/client-sessions`,
+      `${API_URL}/api/plugins`,
+    ]);
+  });
+
   it('signs in again after a 401 and sends once more, and answers with a second 401', async () => {
     const server = fakeServer();
     server.route.mockImplementation(() => json({ detail: 'expired' }, 401));

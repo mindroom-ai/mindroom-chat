@@ -62,7 +62,7 @@ export const resolveThreadSummaryInfo = ({
 }: ResolveThreadSummaryInfoOptions): ThreadSummaryInfo | undefined =>
   pickLatestThreadSummaryInfo(
     ...getThreadSummaryInfosFromEventSources(
-      thread?.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent)
+      thread?.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent, thread.room)
         ? [thread.replyToEvent]
         : undefined
     ),
@@ -263,7 +263,7 @@ export const resolveThreadPresentationSnapshot = ({
     (!cachedFallback?.previewText ||
       (cachedReplyTs !== undefined && bundledRevisionTs > cachedReplyTs)) &&
     bundledReply &&
-    isVisibleThreadReplyEvent(bundledReply) &&
+    isVisibleThreadReplyEvent(bundledReply, room) &&
     (!loadedPreviewEvent ||
       (bundledReply.getId() === loadedPreviewEvent.getId()
         ? bundledRevisionTs >

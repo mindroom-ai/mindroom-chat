@@ -10,7 +10,6 @@ import {
   useRouteError,
 } from 'react-router-dom';
 import type { ClientConfig } from '../config/useClientConfig';
-import { ConnectPage } from '../local-mindroom/ConnectPage';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { decodeRouteParam, getSpaceLobbyPath } from '../routes/pathUtils';
@@ -158,6 +157,10 @@ const Room = fromModule(
 // The quick capture widget runs no Matrix client, so it loads on its own, outside ClientRoot.
 type QuickCaptureModule = typeof import('../quick-capture/QuickCapturePage');
 let quickCaptureModule: QuickCaptureModule | undefined;
+// Only the local-device pairing route needs its page on a cold start.
+const ConnectPage = lazy(() =>
+  import('../local-mindroom/ConnectPage').then((page) => ({ default: page.ConnectPage }))
+);
 const QuickCapturePage = fromModule(
   () => quickCaptureModule,
   () =>
@@ -264,7 +267,15 @@ export const createRouter = (clientConfig: ClientConfig) => {
       <Route path={ROOT_PATH} element={<RootRedirect />} />
       <Route
         path={CONNECT_PATH}
-        element={localMindroomOffered ? <ConnectPage /> : <Navigate to={ROOT_PATH} replace />}
+        element={
+          localMindroomOffered ? (
+            <Suspense fallback={null}>
+              <ConnectPage />
+            </Suspense>
+          ) : (
+            <Navigate to={ROOT_PATH} replace />
+          )
+        }
       />
       {/* The widget a signed-in app serves over a BroadcastChannel; signed out, it says so. Its
           own route, or it would open as a space named "quick-capture" behind sign-in. */}

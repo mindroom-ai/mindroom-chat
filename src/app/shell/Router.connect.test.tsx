@@ -44,10 +44,10 @@ afterEach(() => {
 describe('the /connect pairing page', () => {
   it.each(PAIRING_LINKS)('opens by default and with showMindRoom true (%s)', async (url) => {
     expect(await open(url, {})).toMatch(/^\/connect\/?$/);
-    expect(screen.getByText('pairing page')).toBeTruthy();
+    expect(await screen.findByText('pairing page')).toBeTruthy();
     cleanup();
     expect(await open(url, { sidebar: { showMindRoom: true } })).toMatch(/^\/connect\/?$/);
-    expect(screen.getByText('pairing page')).toBeTruthy();
+    expect(await screen.findByText('pairing page')).toBeTruthy();
   });
 
   it.each(PAIRING_LINKS)(

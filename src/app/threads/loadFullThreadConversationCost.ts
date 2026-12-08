@@ -189,6 +189,7 @@ const rememberCost = (args: CacheArgs, shutdown: AbortSignal, entry: CacheEntry)
 const hasAmounts = (run: AiRunInfo) =>
   run.costUsd !== undefined ||
   run.subagentsCostUsd !== undefined ||
+  run.workflowsCostUsd !== undefined ||
   Object.keys(getAiRunTokenCounts(run)).length > 0;
 
 export const watchConversationCost = (

@@ -92,11 +92,11 @@ export const isVisibleThreadTextMessageEventType = (eventType: string | undefine
 export const isVisibleThreadReplyEventType = (eventType: string | undefined): boolean =>
   !!eventType && VISIBLE_THREAD_REPLY_EVENT_TYPES.has(eventType);
 
-export const isVisibleThreadReplyEvent = (event: VisibleThreadEventLike): boolean => {
+export const isVisibleThreadReplyEvent = (event: VisibleThreadEventLike, room?: Room): boolean => {
   const eventId = event.getId();
   const { threadRootId } = event;
   if (!eventId || !threadRootId || eventId === threadRootId) return false;
-  if (!isThreadRelation(event) || isSilentScheduledEvent(event)) return false;
+  if (!isThreadRelation(event) || isSilentScheduledEvent(event, room)) return false;
   if (event.isRedacted?.() || event.isRedaction?.()) return false;
 
   return isVisibleThreadReplyEventType(event.getType?.());
@@ -146,7 +146,7 @@ export const getPreferredVisibleThreadReplyEvents = (
     : thread?.timeline?.length
       ? thread.timeline
       : (thread?.events ?? thread?.timeline ?? []);
-  return replyEvents.filter(isVisibleThreadReplyEvent);
+  return replyEvents.filter((event) => isVisibleThreadReplyEvent(event, thread?.room));
 };
 
 export const hasLoadedThreadReplyEvents = (
@@ -268,7 +268,8 @@ export const buildThreadReplyCountMap = (events: ThreadEventLike[]): Map<string,
 };
 
 export const buildVisibleThreadReplyCountMap = (
-  events: VisibleThreadEventLike[]
+  events: VisibleThreadEventLike[],
+  room?: Room
 ): Map<string, number> => {
   const seenEventIds = new Set<string>();
   const counts = new Map<string, number>();
@@ -281,7 +282,7 @@ export const buildVisibleThreadReplyCountMap = (
     }
     seenEventIds.add(eventId);
 
-    if (!isVisibleThreadReplyEvent(event)) return;
+    if (!isVisibleThreadReplyEvent(event, room)) return;
 
     counts.set(threadRootId, (counts.get(threadRootId) ?? 0) + 1);
   });
@@ -291,7 +292,8 @@ export const buildVisibleThreadReplyCountMap = (
 
 export const buildVisibleThreadParticipantMap = (
   events: VisibleThreadEventLike[],
-  maxParticipants = 3
+  maxParticipants = 3,
+  room?: Room
 ): Map<string, string[]> => {
   const seenEventIds = new Set<string>();
   const participants = new Map<string, string[]>();
@@ -305,7 +307,7 @@ export const buildVisibleThreadParticipantMap = (
     }
     seenEventIds.add(eventId);
 
-    if (!isVisibleThreadReplyEvent(event)) return;
+    if (!isVisibleThreadReplyEvent(event, room)) return;
 
     const senderId = getThreadParticipantSenderId(event);
     if (!senderId) return;

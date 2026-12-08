@@ -32,7 +32,7 @@ import { subscribeCacheStoreRevocation } from '../cache/db/cacheStoreDb';
 import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
-import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
+import { isZeroReplyStandaloneThreadRootCandidate } from './compactThreadRootData';
 import { isVisibleThreadTextMessageEventType } from './threadUtils';
 import type { SyncEngine } from '../engine/types';
 import { createThreadListRetry } from './threadListRetry';
@@ -89,14 +89,18 @@ export const subscribeRoomStandaloneRoots = (room: Room, listener: Listener) => 
   subscriptions.add(listener);
   return () => subscriptions.delete(listener);
 };
-export const hasNoKnownReplies = (thread: Thread | null | undefined, event: MatrixEvent): boolean =>
+export const hasNoKnownReplies = (
+  room: Room,
+  thread: Thread | null | undefined,
+  event: MatrixEvent
+): boolean =>
   !thread?.length &&
   !thread?.replyToEvent &&
   !hasBundledThreadReplies(event.getUnsigned()) &&
-  isZeroReplyStandaloneThreadRootEvent(event);
+  isZeroReplyStandaloneThreadRootCandidate(event, undefined, room);
 
 const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) =>
-  !isKnownRedactedEventId(room, id) && hasNoKnownReplies(room.getThread(id), event);
+  !isKnownRedactedEventId(room, id) && hasNoKnownReplies(room, room.getThread(id), event);
 
 export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
   const catalog = catalogs.get(room);
@@ -219,6 +223,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     const result = await loadCachedStandaloneRootsForRoom({
       sessionId,
       roomId,
+      room,
       before,
       signal,
       maxRoots: before ? PAGE_SIZE : Math.max(MAX_STANDALONE_ROOTS, catalog.cachedIds.size),
@@ -322,7 +327,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
         (raw) =>
           (isConfirmedRoomRawEvent(raw, roomId) &&
             (catalog.rootIds.has(raw.event_id) || isTombstone(raw))) ||
-          isRawStandaloneRootCandidate(raw, roomId)
+          isRawStandaloneRootCandidate(raw, roomId, room)
       )
     );
     if (!current()) return;
@@ -385,7 +390,7 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
     changed(room, catalog);
   };
   const onThreadDelete = (thread: Thread) => {
-    if (!isZeroReplyStandaloneThreadRootEvent(thread.rootEvent)) return;
+    if (!isZeroReplyStandaloneThreadRootCandidate(thread.rootEvent, undefined, room)) return;
     catalog.deletedRoots.add(thread.id);
     catalog.rootIds.add(thread.id);
     changed(room, catalog);

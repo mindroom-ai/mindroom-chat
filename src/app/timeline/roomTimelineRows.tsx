@@ -706,7 +706,8 @@ export const renderTimelineTiles = (p: {
     let position = (p.windowStart ?? 0) + index;
     while (position >= 0) {
       const entry = p.roomRowEntries?.[position];
-      if (!entry || !isSilentScheduledEvent(entry.event)) return entry?.absoluteIndex;
+      if (!entry || !isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
+        return entry?.absoluteIndex;
       // The negative index seeds the fold walk from above the window. Unlike an in-window
       // audit, a fold above it must be looked past to find the previous unread position.
       if (index >= 0) return undefined;

@@ -13,6 +13,9 @@ import { createDictationRateBudget, type DictationRateBudget } from './dictation
 export { readRetryAfterMs } from '../../lib/mindroomHttp';
 
 const API_PATH = '/api/dictation/v1';
+// mindroom/api/dictation.py: _BODY_READ_TIMEOUT_SECONDS (15 s) +
+// _TRANSCRIBE_TIMEOUT_SECONDS (25 s) + 5 s transport headroom.
+export const DICTATION_TRANSCRIBE_TIMEOUT_MS = 45_000;
 export const DICTATION_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
 const TRANSIENT_CACHE_TTL_MS = 30 * 1000;
 
@@ -118,6 +121,7 @@ export class DictationClient {
       method: 'POST',
       body: form,
       signal,
+      timeoutMs: DICTATION_TRANSCRIBE_TIMEOUT_MS,
     });
   }
 }

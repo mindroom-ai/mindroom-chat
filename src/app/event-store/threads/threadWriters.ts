@@ -54,8 +54,11 @@ const publish = (entry: RoomThreadWriters) => {
 };
 
 /** The distinct senders of `rootId`'s replies among `events`, newest first. */
-export const collectThreadWriterIds = (events: readonly MatrixEvent[], rootId: string): string[] =>
-  buildVisibleThreadParticipantMap([...events], Infinity).get(rootId) ?? [];
+export const collectThreadWriterIds = (
+  events: readonly MatrixEvent[],
+  rootId: string,
+  room?: Room
+): string[] => buildVisibleThreadParticipantMap([...events], Infinity, room).get(rootId) ?? [];
 
 /**
  * Counts `rootId`'s replies by wire type. When SDK events are available, use their redaction

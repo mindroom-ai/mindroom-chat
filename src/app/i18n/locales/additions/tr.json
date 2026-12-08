@@ -1610,7 +1610,9 @@
         "calculating": "Hesaplanıyor…",
         "someSpendUnknown": "{{replies}} · bazı harcamalar bilinmiyor",
         "retryHistory": "Yeniden dene",
+        "direct": "Doğrudan maliyet",
         "subagents": "Alt ajanlar",
+        "workflows": "İş akışları",
         "writtenToCache": "Önbelleğe yazılan",
         "notCached": "Önbellekte değil",
         "conversation": "Konuşma"

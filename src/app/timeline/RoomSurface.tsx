@@ -497,7 +497,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       recordThreadWriters(
         o.room,
         o.rootId,
-        collectThreadWriterIds(o.events, o.rootId),
+        collectThreadWriterIds(o.events, o.rootId, o.room),
         o.relationSnapshotComplete === true
       );
       applyThreadOverviewRelationEvents(o);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppErrorBoundary } from './AppErrorBoundary';
@@ -53,9 +53,7 @@ describe('route errors', () => {
         <RouterProvider router={router} />
       </AppErrorBoundary>
     );
-    await act(async () => undefined);
-
-    expect(screen.getByRole('alert').textContent).toContain('Something went wrong.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong.');
     expect(screen.getByText(/the pairing page broke/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
     expect(screen.queryByText('Unexpected Application Error!')).toBeNull();

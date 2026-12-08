@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../../matrix/protocol/routerBinding';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   buildCachedOverviewCoverage,
@@ -68,6 +71,25 @@ const makeRoom = (events: MatrixEvent[] = []): Room =>
       },
     }),
   }) as unknown as Room;
+
+const makeRosteredRoom = () => {
+  const roomId = '!room:example.org';
+  const viewer = '@reader:example.org';
+  const router = '@router:example.org';
+  const agent = '@alice:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room(roomId, mx, viewer);
+  const state = (type: string, stateKey: string, content: object, sender = router) =>
+    new MatrixEvent({ type, room_id: roomId, sender, state_key: stateKey, content });
+  room.currentState.setStateEvents([
+    state('m.room.create', '', { room_version: '11' }),
+    state('m.room.power_levels', '', { users: { [router]: 100 } }),
+    state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
+    state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [agent] }),
+    state('m.room.member', agent, { membership: 'join' }, agent),
+  ]);
+  return room;
+};
 
 const mapRawCachedEvent = (rawEvent: IEvent): MatrixEvent => {
   const raw = rawEvent as RawCachedEvent;
@@ -342,6 +364,33 @@ describe('resolveCachedOverviewUpdate', () => {
     ).toBeNull();
   });
 
+  it.each([
+    ['streaming', { 'io.mindroom.stream_status': 'streaming' }, undefined, true],
+    ['silent scheduled', { 'io.mindroom.silent_scheduled': true }, undefined, true],
+    ['ordinary marked', { 'io.mindroom.silent_scheduled': true }, 200, false],
+  ] as const)('uses the correct activity for a cached %s edit', (_label, metadata, ts, rostered) => {
+    const originalEdit = cachedEditedRootPage.events[0]!;
+    const edit = {
+      ...originalEdit,
+      content: { ...originalEdit.content, ...metadata },
+    };
+    const currentRecord = makeRecord();
+    currentRecord.status.isStreaming = true;
+    const update = resolveCachedOverviewUpdate({
+      rootId: '$thread-root',
+      room: rostered ? makeRosteredRoom() : makeRoom(),
+      mapper: (event) => new MatrixEvent(event),
+      cachedPage: { ...cachedEditedRootPage, events: [edit] },
+      currentRecord,
+      showCompactRoomView: true,
+      compactCachedThreadRootBodyMap: new Map(),
+      compactThreadRootBodyMap: new Map(),
+    });
+
+    expect(update).toMatchObject({ nextCacheCoverage: { newestTs: 200 } });
+    expect(update?.nextActivityTs).toBe(ts);
+  });
+
   it('projects freshly fetched relation events directly into overview metadata', () => {
     const threadRootId = '$thread-root';
     const rootEvent = makeEvent(threadRootId, { isThreadRoot: true, ts: 10 });
@@ -394,5 +443,79 @@ describe('resolveCachedOverviewUpdate', () => {
         tailLoaded: true,
       },
     });
+  });
+
+  it.each([
+    ['streaming edit', 'm.room.message', 'm.replace', { 'io.mindroom.stream_status': 'streaming' }],
+    ['silent reply', 'm.room.message', 'm.thread', { 'io.mindroom.silent_scheduled': true }],
+    ['silent edit', 'm.room.message', 'm.replace', { 'io.mindroom.silent_scheduled': true }],
+    ['reaction', 'm.reaction', 'm.annotation', {}],
+  ])(
+    'keeps fetched %s in cache coverage but not activity or reply metadata',
+    (_label, type, rel_type, metadata) => {
+      const rootId = '$thread-root';
+      const reply = makeEvent('$older-reply', {
+        relation: { rel_type: 'm.thread', event_id: rootId },
+        threadRootId: rootId,
+        ts: 90,
+      });
+      const extraEvent = makeEvent('$fetched-event', {
+        type,
+        relation: { rel_type, event_id: rel_type === 'm.thread' ? rootId : reply.getId() },
+        threadRootId: rootId,
+        ts: 200,
+        content: { body: 'Not activity', msgtype: 'm.text', ...metadata },
+      });
+      const update = resolveFetchedRelationOverviewUpdate({
+        rootId,
+        room: makeRosteredRoom(),
+        events: [reply, extraEvent],
+        currentRecord: makeRecord(),
+        beforeToken: 'older',
+      });
+
+      expect(update).toMatchObject({
+        nextCacheCoverage: { eventCount: 2, oldestTs: 90, newestTs: 200, backwardToken: 'older' },
+      });
+      expect(update?.nextActivityTs).toBeUndefined();
+      expect(update?.nextReplyPreviewText).toBeUndefined();
+      expect(update?.nextLastSenderId).toBeUndefined();
+    }
+  );
+
+  it.each([
+    ['streaming', undefined],
+    ['completed', 200],
+  ])('reads fetched reply activity with a %s replacement without changing it', (status, ts) => {
+    const rootId = '$thread-root';
+    const message = { type: 'm.room.message', sender: '@agent:example.org' };
+    const reply = new MatrixEvent({
+      ...message,
+      event_id: '$reply',
+      origin_server_ts: 90,
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } },
+    });
+    const edit = new MatrixEvent({
+      ...message,
+      event_id: '$edit',
+      origin_server_ts: 200,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { body: 'Edited reply', msgtype: 'm.text' },
+        'io.mindroom.stream_status': status,
+      },
+    });
+    reply.makeReplaced(edit);
+
+    const update = resolveFetchedRelationOverviewUpdate({
+      rootId,
+      room: makeRoom([reply]),
+      events: [reply],
+      currentRecord: makeRecord(),
+    });
+
+    expect(update?.nextActivityTs).toBe(ts);
+    expect(update?.nextCacheCoverage).toMatchObject({ eventCount: 1, newestTs: 90 });
+    expect(reply.replacingEvent()).toBe(edit);
   });
 });

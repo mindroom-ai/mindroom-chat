@@ -164,7 +164,7 @@ const unansweredRoots = (
         !eventId ||
         known.has(eventId) ||
         event.getSender() !== userId ||
-        !isZeroReplyStandaloneThreadRootEvent(event, now)
+        !isZeroReplyStandaloneThreadRootEvent(event, now, room)
       ) {
         return [];
       }

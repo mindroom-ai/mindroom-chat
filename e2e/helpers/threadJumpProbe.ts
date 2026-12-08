@@ -40,6 +40,10 @@ export type ProbeReport = {
   maxRowJumpPx: number;
   maxBottomGapJumpPx: number;
   maxReversalPx: number;
+  trackedRowFrames: number;
+  maxTrackedRowReversalPx: number;
+  maxBackwardScrollToPx: number;
+  maxScrollToOvershootPx: number;
   maxUnexplainedPx: number;
   maxSpreadPx: number;
   maxAnchorDriftPx: number;
@@ -110,6 +114,10 @@ export const installThreadJumpProbe = () => {
     maxRowJumpPx: 0,
     maxBottomGapJumpPx: 0,
     maxReversalPx: 0,
+    trackedRowFrames: 0,
+    maxTrackedRowReversalPx: 0,
+    maxBackwardScrollToPx: 0,
+    maxScrollToOvershootPx: 0,
     maxUnexplainedPx: 0,
     maxSpreadPx: 0,
     maxAnchorDriftPx: 0,
@@ -228,6 +236,10 @@ export const installThreadJumpProbe = () => {
         maxRowJumpPx: Math.round(this.maxRowJumpPx),
         maxBottomGapJumpPx: Math.round(this.maxBottomGapJumpPx),
         maxReversalPx: Math.round(this.maxReversalPx),
+        trackedRowFrames: this.trackedRowFrames,
+        maxTrackedRowReversalPx: Math.round(this.maxTrackedRowReversalPx),
+        maxBackwardScrollToPx: Math.round(this.maxBackwardScrollToPx),
+        maxScrollToOvershootPx: Math.round(this.maxScrollToOvershootPx),
         maxUnexplainedPx: Math.round(this.maxUnexplainedPx),
         maxSpreadPx: Math.round(this.maxSpreadPx),
         maxAnchorDriftPx: Math.round(this.maxAnchorDriftPx),
@@ -247,6 +259,16 @@ export const installThreadJumpProbe = () => {
     const from = probe.scroller.scrollTop;
     if (probe.mode === 'scrollUp' && from <= 1) probe.burstClamped = true;
     const delta = value - from;
+    if (api === 'scrollTo') {
+      // Inspect writes individually: an anchor correction and its reversal can share a frame.
+      if (probe.mode === 'scrollUp') {
+        probe.maxBackwardScrollToPx = Math.max(probe.maxBackwardScrollToPx, -delta);
+      }
+      if (probe.mode === 'open') {
+        const max = probe.scroller.scrollHeight - probe.scroller.clientHeight;
+        probe.maxScrollToOvershootPx = Math.max(probe.maxScrollToOvershootPx, value - max);
+      }
+    }
     probe.writeDelta += delta;
     const msSinceWheel = Math.round(performance.now() - probe.lastWheelAt);
     const caller = (new Error().stack || '')
@@ -331,12 +353,12 @@ export const installThreadJumpProbe = () => {
         const mounted = new Map<string, number>();
         const carried: { before: number; px: number }[] = [];
         const allRows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-item]'));
-        if (probe.throughMessageId) {
-          // Growth legitimately moves following rows. Only price motion through the growing row.
-          const end = allRows.findIndex((row) => row.dataset.messageId === probe.throughMessageId);
-          if (end >= 0) allRows.length = end + 1;
-        }
-        allRows.forEach((el) => {
+        // Growth legitimately moves following rows. Only price motion through the growing row.
+        const trackedIndex = probe.throughMessageId
+          ? allRows.findIndex((row) => row.dataset.messageId === probe.throughMessageId)
+          : -1;
+        if (trackedIndex >= 0) allRows.length = trackedIndex + 1;
+        allRows.forEach((el, index) => {
           const rect = el.getBoundingClientRect();
           const id =
             el.dataset.eventId || el.dataset.messageId || el.getAttribute('data-index') || '';
@@ -348,6 +370,15 @@ export const installThreadJumpProbe = () => {
           const snap: RowSnap = { top: rect.top, h: rect.height };
           current.set(id, snap);
           const prev = probe.prevRows.get(id);
+          if (index === trackedIndex) {
+            probe.trackedRowFrames += 1;
+            if (prev) {
+              probe.maxTrackedRowReversalPx = Math.max(
+                probe.maxTrackedRowReversalPx,
+                prev.top - snap.top
+              );
+            }
+          }
           if (!prev) return;
           const shown = Math.min(rect.bottom, view.bottom) - Math.max(rect.top, view.top);
           if (shown > 8 && prev.top < view.bottom - 8 && prev.top + prev.h > view.top + 8) {

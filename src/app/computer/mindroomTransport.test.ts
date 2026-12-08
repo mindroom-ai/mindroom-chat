@@ -332,6 +332,24 @@ it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503',
   expect(target).not.toHaveBeenCalled();
 });
 
+it('preserves a 401 sign-in refusal with a stalled body without sending the POST', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn, target, send } = fake();
+  signIn.mockResolvedValueOnce(new Response(new ReadableStream(), { status: 401 }));
+
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport.send(PATH, { method: 'POST' }).catch(rejected);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send).not.toHaveBeenCalled();
+  expect(target).not.toHaveBeenCalled();
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'MindroomServerError', status: 401 })
+  );
+});
+
 it('propagates a target 503 without replaying the mutation over Matrix', async () => {
   const { transport, target, send } = fake();
   target.mockResolvedValueOnce(Response.json({ error: 'busy' }, { status: 503 }));
@@ -341,6 +359,23 @@ it('propagates a target 503 without replaying the mutation over Matrix', async (
     body: { error: 'busy' },
   });
   expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('times out a direct POST whose fetch ignores abort without replaying it over Matrix', async () => {
+  vi.useFakeTimers();
+  const { transport, target, send } = fake();
+  target.mockImplementationOnce(() => new Promise(() => undefined));
+
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport.request(PATH, { method: 'POST', timeoutMs: 8_000 }).catch(rejected);
+  await vi.advanceTimersByTimeAsync(7_999);
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'MindroomServerError', status: 0, outcomeUnknown: true })
+  );
   expect(send).not.toHaveBeenCalled();
 });
 

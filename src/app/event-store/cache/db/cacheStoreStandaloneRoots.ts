@@ -1,8 +1,8 @@
-import type { IEvent } from 'matrix-js-sdk';
+import type { IEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
-import { isSilentScheduledContent } from '../../../matrix/protocol/silentScheduleRun';
+import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentScheduleRun';
 import { openCacheStore } from './cacheStoreDb';
 import { runScopedCursor, yieldMacrotask } from './cacheStoreEvents';
 import { hasUnsavedRoomCacheGap } from './cacheStoreGap';
@@ -34,7 +34,8 @@ export const isConfirmedRoomRawEvent = (
 /** Shared by the room-scope cursor and the filtered history reader, before SDK mapping. */
 export const isRawStandaloneRootCandidate = (
   raw: Partial<IEvent>,
-  roomId: string
+  roomId: string,
+  room?: Room
 ): raw is Partial<IEvent> & Pick<IEvent, 'event_id'> => {
   const relation = raw.content?.['m.relates_to']?.rel_type;
   const replacement = getSameSenderBundledEdit(raw)?.content?.['m.new_content'];
@@ -45,7 +46,7 @@ export const isRawStandaloneRootCandidate = (
     !content[CALL_ROW_KEY];
   return (
     ((raw.type === 'm.room.message' && !unmarkedNotice) || raw.type === 'm.room.encrypted') &&
-    !isSilentScheduledContent(raw.content) &&
+    !isSilentScheduledRawEvent(raw, room) &&
     !raw.unsigned?.redacted_because &&
     !hasBundledThreadReplies(raw.unsigned) &&
     relation !== 'm.thread' &&
@@ -59,12 +60,14 @@ export const MAX_STANDALONE_ROOTS = 2_000;
 export const loadCachedStandaloneRootsForRoom = async ({
   sessionId,
   roomId,
+  room,
   maxRoots = MAX_STANDALONE_ROOTS,
   before,
   signal,
 }: {
   sessionId: string;
   roomId: string;
+  room?: Room;
   maxRoots?: number;
   before?: CursorAnchor | undefined;
   signal?: AbortSignal;
@@ -85,7 +88,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
     });
     if (signal?.aborted) return undefined;
     hasGap = !!page.meta?.tailDiscontinuity;
-    const candidates = page.events.filter((raw) => isRawStandaloneRootCandidate(raw, roomId));
+    const candidates = page.events.filter((raw) => isRawStandaloneRootCandidate(raw, roomId, room));
     const available = maxRoots - events.length;
     events.push(...candidates.slice(0, available));
     const pageTail = page.events.at(-1);

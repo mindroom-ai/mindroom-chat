@@ -475,11 +475,36 @@ describe('getAiRunInfo reply cost', () => {
     });
   });
 
-  it('drops both costs for a sender whose cost does not count', () => {
-    const info = getAiRunInfo(withRun({ cost: { usd: '0.0125', subagents_usd: '0.375' } }))!;
+  it('parses workflow cost separately from reply and subagent costs', () => {
+    expect(
+      getAiRunInfo(
+        withRun({ cost: { usd: '0.0125', subagents_usd: '0.375', workflows_usd: '0.01' } })
+      )
+    ).toMatchObject({ costUsd: 0.0125, subagentsCostUsd: 0.375, workflowsCostUsd: 0.01 });
+    expect(getAiRunInfo(withRun({ cost: { workflows_usd: 2 } }))?.workflowsCostUsd).toBe(2);
+    expect(getAiRunInfo(withRun({ cost: { workflows_usd: '0' } }))?.workflowsCostUsd).toBe(0);
+  });
+
+  it('ignores absent or invalid workflow costs without losing the reply cost', () => {
+    [undefined, 'abc', '-1', '', '1e309', -1, Infinity, {}, null].forEach((workflows_usd) => {
+      const info = getAiRunInfo(withRun({ cost: { usd: '0.0125', workflows_usd } }));
+      expect(info?.workflowsCostUsd).toBeUndefined();
+      expect(info?.costUsd).toBe(0.0125);
+    });
+  });
+
+  it('drops all costs and the unknown flag for a sender whose cost does not count', () => {
+    const info = getAiRunInfo(
+      withRun({
+        cost: { usd: '0.0125', subagents_usd: '0.375', workflows_usd: '0.01' },
+        cost_unknown: true,
+      })
+    )!;
     const untrusted = withoutAiRunCost(info);
     expect(untrusted.costUsd).toBeUndefined();
     expect(untrusted.subagentsCostUsd).toBeUndefined();
+    expect(untrusted.workflowsCostUsd).toBeUndefined();
+    expect(untrusted.costUnknown).toBeUndefined();
     expect(untrusted.status).toBe('completed');
   });
 

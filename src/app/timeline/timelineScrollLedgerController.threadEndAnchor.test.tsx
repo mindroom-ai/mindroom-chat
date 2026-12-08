@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   readVirtualizerHoldOffset,
@@ -16,6 +15,13 @@ import { useThreadBackPaginationController } from './threadBackPaginationControl
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import {
+  appendMeasuredRow,
+  scrollGeometry,
+  scrollInternals,
+  stubUserAgent,
+  visualTopOf,
+} from './test-utils/virtualizerScrollFixture';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 
 const ROW_HEIGHT = 100;
@@ -28,24 +34,13 @@ const IPHONE_UA =
 const DESKTOP_CHROME_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-const visualTopOf = (
-  v: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'],
-  el: HTMLElement,
-  index: number
-) => v.getVirtualItems().find((item) => item.index === index)!.start - el.scrollTop;
+const STUB_KEYS = ['$root', '$latest'];
+const PAGE_ONE = Array.from({ length: 29 }, (_, i) => `$page-1-${i}`);
 
 const dragTouchTo = (el: HTMLElement, top: number) => {
   el.dispatchEvent(new Event('touchstart'));
   el.scrollTop = top;
   el.dispatchEvent(new Event('scroll'));
-};
-
-const appendMeasuredRow = (el: HTMLElement, index: number, height: number) => {
-  const node = document.createElement('div');
-  node.dataset.index = String(index);
-  Object.defineProperty(node, 'offsetHeight', { value: height, configurable: true });
-  el.appendChild(node);
-  return node;
 };
 
 const setRect = (element: HTMLElement, top: number, height: number) => {
@@ -81,16 +76,6 @@ const mountShrunkNewestTile = (
     { index: newestIndex, top: newestIndex * ROW_HEIGHT, height: shrunkHeight },
   ]);
 
-const stubUserAgent = (userAgent: string, platform: string, maxTouchPoints: number) => {
-  Object.defineProperty(navigator, 'userAgent', { value: userAgent, configurable: true });
-  Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
-  Object.defineProperty(navigator, 'maxTouchPoints', {
-    value: maxTouchPoints,
-    configurable: true,
-  });
-  _resetIOSDetectionForTests();
-};
-
 const noTargets: ThreadTargetCommands = {
   getPending: () => undefined,
   queue: () => undefined,
@@ -114,7 +99,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     document.body.replaceChildren();
   });
 
-  const mountThread = async (initialScrollTop?: number, opensAtLatest = false) => {
+  const mountThread = async (
+    initialScrollTop?: number,
+    opensAtLatest = false,
+    coldStub = false
+  ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
@@ -125,25 +114,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     let renderedListHeight = 0;
     let nextRefCommit: (() => void) | undefined;
 
-    const scrollElement = document.createElement('div');
+    const {
+      element: scrollElement,
+      scrollTo,
+      writes,
+    } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX, VIEWPORT_HEIGHT);
     scrollElement.scrollTop = initialScrollTop ?? 0;
-    Object.defineProperties(scrollElement, {
-      clientWidth: { value: 390, configurable: true },
-      clientHeight: { value: VIEWPORT_HEIGHT, configurable: true },
-      offsetWidth: { value: 390, configurable: true },
-      offsetHeight: { value: VIEWPORT_HEIGHT, configurable: true },
-      scrollHeight: {
-        get: () => HEADER_PX + renderedListHeight + COMPOSER_PX,
-        configurable: true,
-      },
-    });
-    scrollElement.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
-      if (typeof options === 'object' && options.top !== undefined) {
-        const max = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
-        scrollElement.scrollTop = Math.min(Math.max(0, options.top), max);
-      }
-    });
-    document.body.appendChild(scrollElement);
 
     const root = createRoot(scrollElement);
     dispose = () => {
@@ -152,7 +128,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     };
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
-    const initialKeys = Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
+    const initialKeys = coldStub
+      ? STUB_KEYS
+      : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
     function ThreadHarness({
@@ -183,6 +161,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         roomId: '!room:example.org',
         threadId: '$thread-1',
         opensAtLatest,
+        anchorSkipLeading: coldStub ? 1 : 0,
       });
       mounted.virtualizer = controller.virtualizer;
       renderedListHeight = controller.virtualizer.getTotalSize();
@@ -286,13 +265,15 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       scrollElement.scrollTop = initialScrollTop;
       scrollElement.dispatchEvent(new Event('scroll'));
       render(initialKeys, false);
-    } else {
+    } else if (!coldStub) {
       scrollElement.dispatchEvent(new Event('scroll'));
       render(initialKeys, false);
     }
 
     return {
       scrollElement,
+      scrollTo,
+      writes,
       pins,
       initialKeys,
       firstRows,
@@ -310,6 +291,30 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     return mountedThread;
   };
+
+  it.each([false, true])(
+    'opens an underfilled cold stub (reader takeover: %s)',
+    async (takeover) => {
+      const { scrollElement, getVirtualizer, render, scrollTo, writes } = await mountThread(
+        undefined,
+        false,
+        true
+      );
+      const v = getVirtualizer();
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      expect(scrollInternals(v)._trailing).toBe(0);
+      if (takeover) scrollElement.dispatchEvent(new Event('pointerdown'));
+      scrollTo.mockClear();
+
+      render(['$root', ...PAGE_ONE, '$latest']);
+
+      const bottom = HEADER_PX + 31 * ROW_HEIGHT + COMPOSER_PX - VIEWPORT_HEIGHT;
+      expect([...new Set(writes())]).toEqual(takeover ? [] : [bottom]);
+      expect(scrollElement.scrollTop).toBe(takeover ? 0 : bottom);
+      expect(v.scrollOffset ?? Infinity).toBeLessThanOrEqual(bottom);
+      expect(scrollInternals(v)._clampedAdjustment).toBeNull();
+    }
+  );
 
   it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {
     const { firstRows, initialKeys } = await mountThread(undefined, true);
@@ -543,6 +548,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     scrollElement.dispatchEvent(new Event('touchstart'));
     v.resizeItem(4, ROW_HEIGHT + 50);
     expect(readVirtualizerHoldOffset(v)).toBe(50);
+    scrollElement.dispatchEvent(new Event('scroll')); // Stationary echo in held layout coordinates.
+    expect(scrollInternals(v)._clampedAdjustment).toEqual({
+      target: maxAtBottom + 100,
+      maxAtWrite: maxAtBottom + 50,
+    });
     scrollElement.dispatchEvent(new Event('touchend'));
     vi.advanceTimersByTime(150);
     expect(readVirtualizerHoldOffset(v)).toBe(0);
@@ -597,6 +607,25 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     getVirtualizer().resizeItem(10, ROW_HEIGHT + 80);
 
     expect(scrollElement.scrollTop).toBe(980);
+  });
+
+  it('does not compensate a growing row below the fold after an unseen clamp departure', async () => {
+    const { scrollElement, scrollTo, writes, getVirtualizer } = await mountThread(REAL_BOTTOM);
+    const v = getVirtualizer();
+    const onChange = v.options.onChange;
+    v.options.onChange = () => undefined; // Leave the old DOM sizer in place for this write.
+    v.resizeItem(0, ROW_HEIGHT + 50);
+    v.options.onChange = onChange;
+    expect(scrollInternals(v)._clampedAdjustment).toEqual({
+      target: REAL_BOTTOM + 50,
+      maxAtWrite: REAL_BOTTOM,
+    });
+    scrollTo.mockClear();
+    const top = v.measurementsCache[45]!.start - 10;
+    scrollElement.scrollTop = top;
+    v.resizeItem(45, ROW_HEIGHT + 80);
+    expect(writes()).toEqual([]);
+    expect(scrollElement.scrollTop).toBe(top);
   });
 
   it('preserves pendingScrollAnchor delta when reconciling an unseen live move before _willUpdate', async () => {

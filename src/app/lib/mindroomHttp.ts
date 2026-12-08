@@ -1,4 +1,5 @@
 import { abortDeadline } from './combineAbortSignals';
+import { isMindroomRead } from './isMindroomRead';
 import {
   cancelled,
   isMindroomAbort,
@@ -6,7 +7,7 @@ import {
   untilAborted,
 } from './mindroomRequestError';
 
-export { isMindroomRead } from './isMindroomRead';
+export { isMindroomRead };
 
 export type MindroomCarrierKind = 'direct' | 'matrix';
 export type MindroomRequestInit = RequestInit & {
@@ -94,11 +95,23 @@ export const readMindroomResponse = async <T>(
   const { timeoutMs } = init;
   if (timeoutMs === undefined || !Number.isFinite(timeoutMs))
     return route.send(path, init).then(consume);
-  const { signal, stop } = abortDeadline(timeoutMs, init.signal);
+  const { signal, expired, stop } = abortDeadline(timeoutMs, init.signal);
+  let response: Response | undefined;
   try {
-    const response = await route.send(path, { ...init, signal });
+    response = await route.send(path, { ...init, signal });
     if (signal.aborted) throw cancelled();
     return await untilAborted(Promise.resolve(consume(response)), signal);
+  } catch (error) {
+    if (!expired() || init.signal?.aborted) throw error;
+    if (response && !response.ok) {
+      throw new MindroomServerError(
+        `MindRoom answered ${response.status} to ${path}.`,
+        response.status
+      );
+    }
+    throw new MindroomServerError('MindRoom request timed out.', 0, undefined, {
+      outcomeUnknown: !isMindroomRead(init.method),
+    });
   } finally {
     stop();
   }

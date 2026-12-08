@@ -129,11 +129,14 @@ const longAgentAnswer = (turn: number) => {
   };
 };
 
-type FixtureWorld = {
+type FixtureThread = { roomId: string; longThreadRootId: string };
+const COLD_REPLIES = 47;
+const COLD_PAGE_SIZE = 30;
+
+type FixtureWorld = FixtureThread & {
   reader: DisposableUser;
   agent: DisposableUser;
-  roomId: string;
-  longThreadRootId: string;
+  cold: FixtureThread & { latestId: string; anchorId: string };
   editTargets: string[];
   previewEventId: string;
 };
@@ -211,7 +214,34 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
       model: 'test',
     },
   });
-  return { reader, agent, roomId, longThreadRootId, editTargets, previewEventId };
+  const coldRoom = await createPrivateRoom(DISPOSABLE_HOMESERVER, reader.accessToken, {
+    name: `Cold Thread ${tag}`,
+    invite: [agent.userId],
+  });
+  await joinRoom(DISPOSABLE_HOMESERVER, agent.accessToken, coldRoom);
+  const coldRoot = await send(reader, coldRoom, 'm.room.message', {
+    msgtype: 'm.text',
+    body: 'Uncached scroll position',
+  });
+  let latestId = coldRoot;
+  let anchorId = coldRoot;
+  for (let reply = 1; reply <= COLD_REPLIES; reply += 1) {
+    latestId = await send(reply % 2 ? reader : agent, coldRoom, 'm.room.message', {
+      msgtype: 'm.text',
+      body: `Note ${reply} while reviewing the timeline.`,
+      ...inThread(coldRoot, latestId),
+    });
+    if (reply === COLD_REPLIES - 5) anchorId = latestId;
+  }
+  return {
+    reader,
+    agent,
+    roomId,
+    longThreadRootId,
+    editTargets,
+    previewEventId,
+    cold: { roomId: coldRoom, longThreadRootId: coldRoot, latestId, anchorId },
+  };
 };
 
 const routeQuietly = (page: Page, pattern: string, handler: (route: Route) => Promise<void>) =>
@@ -228,13 +258,17 @@ const holdResponse = () => {
   const promise = new Promise<void>((resolve) => {
     release = resolve;
   });
-  return { promise, release };
+  let markReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+  return { promise, release, ready, markReady };
 };
 
 const openAndRun = async (
   setup: Setup,
   baseURL: string | undefined,
-  fixture: FixtureWorld,
+  fixture: Pick<FixtureWorld, 'reader' | 'roomId'>,
   body: (page: Page) => Promise<void>,
   beforeLogin?: (page: Page) => Promise<void>
 ) => {
@@ -309,7 +343,7 @@ test.describe('thread timeline jumps reproducers', () => {
     });
   };
 
-  const gotoThreadCard = async (page: Page, fixture: FixtureWorld) => {
+  const gotoThreadCard = async (page: Page, fixture: FixtureThread) => {
     await page.goto(`/home/${encodeURIComponent(fixture.roomId)}`);
     const card = page.locator(
       `[data-compact-room-view="true"] [data-thread-root-id="${fixture.longThreadRootId}"]`
@@ -359,6 +393,139 @@ test.describe('thread timeline jumps reproducers', () => {
       await route.fulfill({ response, body });
     });
   };
+
+  for (const setup of [...SCROLL_SETUPS, { engine: 'webkit', viewport: 'phone' } as const]) {
+    test(`${setup.engine} ${setup.viewport}: small upward scroll stays anchored across cold Page 2`, async ({
+      baseURL,
+    }, info) => {
+      const { reader, cold } = requireFixture(setup);
+      const first = holdResponse();
+      const older = holdResponse();
+      const pages = new Map<string | null, number>();
+      await openAndRun(
+        setup,
+        baseURL,
+        { reader, roomId: cold.roomId },
+        async (page) => {
+          try {
+            const card = await gotoThreadCard(page, cold);
+            await clearProbeCacheStore(page);
+            const rows = page.locator(THREAD_ROWS);
+            const scroller = page.locator('[data-thread-header-scroller]').filter({ has: rows });
+            const bottomGap = () =>
+              scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+            await card.click();
+            await expect(rows).toHaveAttribute('data-thread-count', '2');
+            expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+
+            await startProbe(page, 'open');
+            first.release();
+            await expect(rows).toHaveAttribute('data-thread-count', String(COLD_PAGE_SIZE + 1));
+            await expect.poll(bottomGap).toBeLessThanOrEqual(2);
+            const opening = await stopProbe(page);
+            const anchor = rows.locator(`[data-message-id="${cold.anchorId}"]`);
+            await expect(anchor).toBeInViewport();
+            const anchorY = async () => (await anchor.boundingBox())!.y;
+            await test.step('Wait for Page 2 to be ready to fulfill', () => older.ready, {
+              timeout: 30_000,
+            });
+            await startProbe(page, 'scrollUp', cold.anchorId);
+            if (setup.viewport === 'desktop') {
+              const center = await getProbeScrollerCenter(page);
+              await page.mouse.move(center.x, center.y);
+            }
+            await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+            const before = await anchorY();
+            // Land Page 2 just after the first notch, without giving it credit for the next one.
+            const notchPx = 20;
+            const notch = (touch: 'touchstart' | 'touchend') =>
+              setup.viewport === 'phone'
+                ? driveTouchScroll(page, notchPx, touch)
+                : page.mouse.wheel(0, -notchPx);
+            await notch('touchstart');
+            await expect.poll(anchorY, { intervals: [10] }).toBeCloseTo(before + notchPx, -1);
+            older.release();
+            await expect(rows, 'Page 2 commits before the second notch').toHaveAttribute(
+              'data-thread-count',
+              String(COLD_REPLIES + 1)
+            );
+            await expect.poll(anchorY).toBeCloseTo(before + notchPx, -1);
+            await notch('touchend');
+            await expect.poll(anchorY).toBeCloseTo(before + 2 * notchPx, -1);
+            await wait(200); // Include the wheel or touch hold flush.
+            const report = await stopProbe(page);
+            await info.attach('cold-scroll-motion', {
+              body: JSON.stringify(report),
+              contentType: 'application/json',
+            });
+            expect(pages.get(null)).toBe(COLD_PAGE_SIZE);
+            expect(
+              [...pages].filter(([cursor]) => cursor !== null).map(([, count]) => count)
+            ).toContain(COLD_REPLIES - COLD_PAGE_SIZE);
+            expect(opening.maxScrollToOvershootPx).toBeLessThanOrEqual(2);
+            // Allow small measurement corrections, not a reversal of the prepend's scroll write.
+            expect(report.maxBackwardScrollToPx).toBeLessThanOrEqual(notchPx);
+            expect(report.minVisibleCount).toBeGreaterThan(0);
+            expect(report.lostPlaceFrames).toBe(0);
+            expect(report.maxReversalPx).toBeLessThanOrEqual(2);
+            expect(report.trackedRowFrames).toBe(report.visibleFrames);
+            expect(report.maxTrackedRowReversalPx).toBeLessThanOrEqual(2);
+            expect(report.maxUnexplainedPx).toBeLessThanOrEqual(4);
+            expect(await anchorY()).toBeCloseTo(before + 2 * notchPx, -1);
+          } finally {
+            first.release();
+            older.release();
+          }
+        },
+        async (page) => {
+          await routeQuietly(page, '**/_matrix/client/*/rooms/*/messages**', (route) =>
+            route.fulfill({ json: { chunk: [], start: '', end: '' } })
+          );
+          await routeQuietly(page, '**/sync?**', async (route) => {
+            if (new URL(route.request().url()).searchParams.has('since')) return route.continue();
+            const response = await route.fetch();
+            const json = (await response.json()) as {
+              rooms?: {
+                join?: Record<
+                  string,
+                  { timeline?: { events: { event_id: string; type: string }[] } }
+                >;
+              };
+            };
+            const timeline = json.rooms?.join?.[cold.roomId]?.timeline;
+            if (timeline)
+              timeline.events = timeline.events.filter(
+                (event) =>
+                  event.type !== 'm.room.message' ||
+                  event.event_id === cold.longThreadRootId ||
+                  event.event_id === cold.latestId
+              );
+            await route.fulfill({ response, json });
+          });
+          await routeQuietly(page, '**/relations/**', async (route) => {
+            const url = new URL(route.request().url());
+            const relation = decodeURIComponent(url.pathname).split('/relations/')[1];
+            if (
+              relation !== cold.longThreadRootId &&
+              relation !== `${cold.longThreadRootId}/m.thread`
+            ) {
+              await route.continue();
+              return;
+            }
+            const cursor = url.searchParams.get('from');
+            url.searchParams.set('limit', String(COLD_PAGE_SIZE));
+            const response = await route.fetch({ url: url.toString() });
+            const json = (await response.json()) as { chunk: unknown[] };
+            const gate = cursor === null ? first : older;
+            gate.markReady();
+            await gate.promise;
+            pages.set(cursor, json.chunk.length);
+            await route.fulfill({ response, json });
+          });
+        }
+      );
+    });
+  }
 
   OPEN_SETUPS.forEach((setup, index) => {
     test(`${setup.engine} ${setup.viewport}: edits above a scrolled-up reader keep rows anchored`, async ({

@@ -1567,7 +1567,9 @@
         "calculating": "Menghitung…",
         "someSpendUnknown": "{{replies}} · sebagian biaya tidak diketahui",
         "retryHistory": "Coba lagi",
+        "direct": "Biaya langsung",
         "subagents": "Subagen",
+        "workflows": "Alur kerja",
         "writtenToCache": "Ditulis ke cache",
         "notCached": "Tidak di-cache",
         "conversation": "Percakapan"
