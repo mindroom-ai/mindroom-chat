@@ -2,7 +2,9 @@
 import { act, startTransition, Suspense, useLayoutEffect, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readMediaMemory } from '../../diagnostics/mediaMemory';
 import type { DesktopBridge } from '../../lib/desktopBridge';
+import { CANVAS_MEDIA_MESSAGE } from './canvasDocument';
 import { CANVAS_FRAME_READY, useCanvasFrame } from './canvasFrame';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,9 +30,9 @@ const setDesktop = (enabled: boolean): void => {
   Object.defineProperty(window, 'mindroomDesktop', { configurable: true, value: bridge });
 };
 
-const stubFrameWindow = (frame: HTMLIFrameElement) => {
+const stubFrameWindow = (frame: HTMLIFrameElement, inner?: Window) => {
   const postMessage = vi.fn();
-  const win = { postMessage } as unknown as Window;
+  const win = { postMessage, frames: inner ? [inner] : [] } as unknown as Window;
   Object.defineProperty(frame, 'contentWindow', { configurable: true, value: win });
   return { win, postMessage };
 };
@@ -106,6 +108,52 @@ describe('useCanvasFrame', () => {
     harness.render({ doc: '<p>v2</p>', onLoad });
     expect(harness.result()).toEqual({ srcDoc: '<p>v2</p>', onLoad, generation: 0 });
     expect(harness.frame()).toBe(first);
+  });
+
+  it.each(['srcDoc', 'desktop'])('updates and clears canvas memory in %s frames', (mode) => {
+    setDesktop(mode === 'desktop');
+    const onLoad = vi.fn();
+    const harness = renderHarness({ doc: '<p>v1</p>', onLoad });
+    const frame = harness.frame();
+    const inner = {} as Window;
+    const { win } = stubFrameWindow(frame, inner);
+    const report = (source: Window, canvases = 2, origin = 'null') => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source,
+          origin,
+          data: {
+            type: CANVAS_MEDIA_MESSAGE,
+            version: 1,
+            canvases,
+            canvasPixels: canvases * 512 * 512,
+          },
+        })
+      );
+    };
+
+    report(win);
+    report(inner, 2, 'https://example.org');
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+    report(inner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
+    report(inner, 1);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
+
+    harness.render({ doc: '<p>v2</p>', onLoad });
+    const current = harness.frame();
+    // Check that stale reports were deleted, not just pruned because an iframe was detached.
+    if (current !== frame) container.append(frame);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+    if (current !== frame) frame.remove();
+    const currentInner = {} as Window;
+    stubFrameWindow(current, currentInner);
+    report(currentInner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
+
+    act(() => root.render(null));
+    container.append(current);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
   });
 
   it('uses /canvas-frame.html in the desktop app, posts once after opaque ready, and counts loads per frame', () => {

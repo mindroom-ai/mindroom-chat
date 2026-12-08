@@ -15,7 +15,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
 import { RenderMessageContent } from '../content/RenderMessageContent';
-import { MarkPop, optionPulse } from './QuestionCard.css';
+import { MarkPop, OptionFace, OptionSlot, optionPulse } from './QuestionCard.css';
 
 const answerQuestion = vi.hoisted(() => vi.fn());
 vi.mock('../reactions/answerQuestion', () => ({ answerQuestion }));
@@ -159,7 +159,9 @@ describe('QuestionCard', () => {
     let fail: (error: Error) => void = () => undefined;
     answerQuestion.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
     render(questionContent(QUESTION_HTML));
-    act(() => buttons()[1]?.click());
+    const slot = buttons()[1]?.querySelector<HTMLElement>(`:scope > .${OptionSlot}`);
+    expect(slot?.querySelector(`:scope > .${OptionFace}`)?.textContent).toBe('🟢Green');
+    act(() => slot?.click());
     expect(answerQuestion).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ roomId: ROOM_ID }),
@@ -268,11 +270,18 @@ describe('QuestionCard', () => {
       expect(box.style.width).toBe('336px');
       expect(green.hasAttribute('data-question-pulse')).toBe(true);
       expect(red.style.opacity).toBe('0.35');
+      expect(red.style.height).toBe('32px');
 
       act(() => {
         vi.advanceTimersByTime(220);
       });
       for (const row of [red, yellow]) {
+        expect(row.style.overflow).toBe('hidden');
+        const properties = Array.from(
+          row.style.transition.matchAll(/\b([a-z-]+) \d+ms/g),
+          (m) => m[1]
+        );
+        expect(properties).toEqual(['height', 'opacity']);
         expect(row.style.height).toBe('0px');
         expect(row.style.opacity).toBe('0');
       }

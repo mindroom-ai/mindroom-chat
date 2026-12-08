@@ -1,5 +1,7 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { setFrameCanvasMemory } from '../../diagnostics/mediaMemory';
 import { isDesktopApp } from '../../lib/nativeShell';
+import { CANVAS_MEDIA_MESSAGE, canvasFrameWindow, readCanvasMedia } from './canvasDocument';
 
 export const CANVAS_FRAME_SRC = '/canvas-frame.html';
 export const CANVAS_FRAME_READY = 'canvas-frame-ready';
@@ -18,15 +20,32 @@ export const useCanvasFrame = (
   const onLoadRef = useRef(onLoad);
   const writtenRef = useRef(new WeakSet<MessageEventSource>());
   const loadedRef = useRef(new WeakSet<HTMLIFrameElement>());
+  const mediaFrame = useRef<HTMLIFrameElement>(null);
+  const clearMedia = useCallback(() => {
+    if (mediaFrame.current) setFrameCanvasMemory(mediaFrame.current, null);
+    mediaFrame.current = null;
+  }, []);
 
   useLayoutEffect(() => {
     onLoadRef.current = onLoad;
+    // Reloads can replace the iframe without changing the document.
+    if (mediaFrame.current !== frame.current) clearMedia();
   });
 
   useLayoutEffect(() => {
-    if (!desktop) return undefined;
     const onMessage = (event: MessageEvent) => {
-      const win = frame.current?.contentWindow;
+      const el = frame.current;
+      if (!el) return;
+      if (event.data?.type === CANVAS_MEDIA_MESSAGE) {
+        const usage = readCanvasMedia(event, canvasFrameWindow(el) ?? null);
+        if (usage) {
+          mediaFrame.current = el;
+          setFrameCanvasMemory(el, usage);
+        }
+        return;
+      }
+      if (!desktop) return;
+      const win = el.contentWindow;
       if (
         !win ||
         event.source !== win ||
@@ -39,8 +58,11 @@ export const useCanvasFrame = (
       win.postMessage(doc, '*');
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [desktop, doc, frame]);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearMedia();
+    };
+  }, [clearMedia, desktop, doc, frame]);
 
   const counted = useCallback(() => {
     const el = frame.current;

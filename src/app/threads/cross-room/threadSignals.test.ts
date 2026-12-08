@@ -1,3 +1,6 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import {
   ClientEvent,
   createClient,
@@ -165,6 +168,47 @@ describe('readThreadSignals', () => {
       senderId: BOB,
       preview: { kind: 'text', text: 'Leave at 7:45 AM' },
     });
+  });
+
+  it('lets the room, thread and replies be collected while their signals are kept', async () => {
+    setFlagsFromString('--expose_gc');
+    const gc = runInNewContext('gc') as () => void;
+    const read = async () => {
+      const older = event({ id: '$older', ts: 2000 });
+      const lastOther = event({ id: '$other', ts: 3000 });
+      const last = event({ id: '$mine', ts: 4000, sender: ME });
+      const { room, thread } = await setup(ME, [older, lastOther, last]);
+      return {
+        signals: readThreadSignals(room, ROOT, ME, NOW),
+        refs: {
+          room: new WeakRef(room),
+          thread: new WeakRef(thread),
+          older: new WeakRef(older),
+          lastOther: new WeakRef(lastOther),
+          last: new WeakRef(last),
+        },
+      };
+    };
+    const { signals, refs } = await read();
+    // The spies in setup otherwise hold the client (and its room) independently of the signals.
+    vi.restoreAllMocks();
+    // WeakRef targets survive the turn in which the refs were created or read.
+    await nextTurn();
+    gc();
+    const retained = Object.entries(refs)
+      .filter(([, ref]) => ref.deref() !== undefined)
+      .map(([name]) => name);
+    expect.soft(retained).toEqual([]);
+    expect(signals.lastReply?.eventId).toBe('$mine');
+    expect(signals.lastOtherReply?.eventId).toBe('$other');
+    expect(signals.lastReply?.event).toEqual({
+      eventId: '$mine',
+      roomId: ROOM_ID,
+      type: 'm.room.message',
+      sender: ME,
+      content: expect.objectContaining({ body: '$mine' }),
+    });
+    expect(signals.lastOtherReply?.event?.sender).toBe(BOB);
   });
 
   it('never counts title notices, agent notices, undecryptable or redacted events', async () => {

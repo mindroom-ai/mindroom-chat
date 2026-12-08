@@ -10,6 +10,8 @@
  * it needs a reload.
  */
 
+export type CanvasMediaUsage = { canvases: number; canvasPixels: number };
+
 const BYTES_PER_MB = 1024 * 1024;
 
 const toMb = (bytes: number): number => Math.round((bytes / BYTES_PER_MB) * 10) / 10;
@@ -18,6 +20,7 @@ const wasmMemories: WeakRef<WebAssembly.Memory>[] = [];
 // The same memory can be exported under several names or by several instances.
 let seenMemories = new WeakSet<WebAssembly.Memory>();
 const objectUrlBytes = new Map<string, number>();
+const frameCanvasMemory = new Map<HTMLIFrameElement, CanvasMediaUsage>();
 let uninstallHooks: (() => void) | undefined;
 // Bumped by each uninstall: a load or a kept wrapper of an older installation records nothing.
 let generation = 0;
@@ -150,10 +153,18 @@ export const readWasmMemoryMb = (): number | undefined => {
   return live > 0 ? toMb(bytes) : undefined;
 };
 
+export const setFrameCanvasMemory = (
+  frame: HTMLIFrameElement,
+  usage: CanvasMediaUsage | null
+): void => {
+  if (usage) frameCanvasMemory.set(frame, usage);
+  else frameCanvasMemory.delete(frame);
+};
+
 /**
  * The `memory.media` counters. Decoded image and canvas sizes are estimates at 4 bytes a pixel,
- * from the elements in the document only: an image still decoded after it left the DOM, or a
- * canvas never attached, is not seen.
+ * from the elements in the document and canvas totals reported by sandboxed canvas frames.
+ * An image still decoded after it left the DOM, or a canvas never attached, is not seen.
  */
 export const readMediaMemory = () => {
   let blobBytes = 0;
@@ -175,6 +186,14 @@ export const readMediaMemory = () => {
   for (let index = 0; index < canvases.length; index += 1) {
     canvasPixels += canvases[index]!.width * canvases[index]!.height;
   }
+  let canvasCount = canvases.length;
+  for (const [frame, usage] of frameCanvasMemory) {
+    if (!frame.isConnected) frameCanvasMemory.delete(frame);
+    else {
+      canvasCount += usage.canvases;
+      canvasPixels += usage.canvasPixels;
+    }
+  }
   return {
     object_urls: objectUrlBytes.size,
     object_url_mb: toMb(blobBytes),
@@ -182,7 +201,7 @@ export const readMediaMemory = () => {
     image_decoded_mb: toMb(imagePixels * 4),
     media_elements:
       document.getElementsByTagName('video').length + document.getElementsByTagName('audio').length,
-    canvases: canvases.length,
+    canvases: canvasCount,
     canvas_mb: toMb(canvasPixels * 4),
   };
 };

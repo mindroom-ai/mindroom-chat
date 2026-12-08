@@ -88,6 +88,7 @@ const MATRIX_ENDPOINTS = [
   ['media_thumbnail', /^\/media\/thumbnail\/[^/]+\/[^/]+\/?$/],
   ['event', /^\/rooms\/[^/]+\/(?:event|context)\/[^/]+\/?$/],
   ['room_state', /^\/rooms\/[^/]+\/state(?:\/[^/]+(?:\/[^/]*)?)?\/?$/],
+  ['send', /^\/rooms\/[^/]+\/send\/[^/]+\/[^/]+\/?$/],
   ['messages', /^\/rooms\/[^/]+\/messages\/?$/],
   ['relations', /^\/rooms\/[^/]+\/relations(?:\/[^/]+){1,3}\/?$/],
   ['sync', /^\/sync\/?$/],

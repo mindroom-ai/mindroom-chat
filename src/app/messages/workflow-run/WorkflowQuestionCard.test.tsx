@@ -16,6 +16,7 @@ import {
   type WorkflowRunQuestion,
 } from '../../matrix/protocol/workflowRunContent';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
+import { OptionFace, OptionSlot } from '../question/QuestionCard.css';
 import { WorkflowQuestionCard } from './WorkflowQuestionCard';
 
 const ROOM_ID = '!room:example.org';
@@ -97,8 +98,11 @@ describe('WorkflowQuestionCard', () => {
       </MatrixClientProvider>
     );
 
+    const yes = screen.getByRole('button', { name: 'Yes' });
+    const slot = yes.querySelector<HTMLElement>(`:scope > .${OptionSlot}`)!;
+    expect(slot.querySelector(`:scope > .${OptionFace}`)?.textContent).toBe('Yes');
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+      fireEvent.click(slot);
     });
     expect(sendEvent).toHaveBeenCalledWith(
       ROOM_ID,

@@ -149,9 +149,18 @@ export function WorkflowQuestionCard({
                   disabled={disabled}
                   onClick={() => void submitAnswer({ option })}
                 >
-                  <Text as="span" size="T400" className={questionCss.Label} {...ownDirectionLine}>
-                    {option}
-                  </Text>
+                  <span className={questionCss.OptionSlot}>
+                    <span className={questionCss.OptionFace}>
+                      <Text
+                        as="span"
+                        size="T400"
+                        className={questionCss.Label}
+                        {...ownDirectionLine}
+                      >
+                        {option}
+                      </Text>
+                    </span>
+                  </span>
                 </button>
               ))}
             </div>

@@ -225,6 +225,23 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
   };
 };
 
+const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
+  const eventId = event.getId();
+  const sender = event.getSender() ?? '';
+  const type = event.getType();
+  const ts = event.getTs();
+  return {
+    eventId: eventId ?? '',
+    senderId: sender,
+    ts,
+    preview: previewOf(content),
+    // Only presentation code needs this projection. Keep SDK objects out of the getter.
+    get event(): PluginEvent {
+      return { eventId, roomId, type, sender, content };
+    },
+  };
+};
+
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string) => {
   const thread = room.getThread(rootId);
@@ -451,20 +468,13 @@ export const readThreadSignals = (
       .filter(({ event }) => !isAgent(event.getSender()))
       .map(({ event, editTs, finish }) => finish?.getTs() ?? editTs ?? event.getTs())
   );
-  const toReply = ({ event, content }: Shown): ThreadReply => ({
-    eventId: event.getId() ?? '',
-    senderId: event.getSender() ?? '',
-    ts: event.getTs(),
-    preview: previewOf(content),
-    // Only presentation code that requests plugin previews needs this projection. The SDK
-    // reads the same signals without importing the registry (which imports the SDK).
-    get event() {
-      return threadMessagePluginEvent(room, event, content);
-    },
-  });
-  const lastReply = newest ? toReply(newest) : undefined;
+  const lastReply = newest ? toReply(room.roomId, newest) : undefined;
   const lastOtherReply =
-    newestOther === newest ? lastReply : newestOther ? toReply(newestOther) : undefined;
+    newestOther === newest
+      ? lastReply
+      : newestOther
+        ? toReply(room.roomId, newestOther)
+        : undefined;
 
   // Keep the cached cleanup signal fresh without changing the viewer's waiting deadline.
   const waitingApproval =

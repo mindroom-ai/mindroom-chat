@@ -102,60 +102,79 @@ export const QuestionAnswered = style({
 export const Options = style({
   display: 'flex',
   flexDirection: 'column',
-  marginBlockStart: toRem(4),
+  marginBlockStart: toRem(7),
+  marginBlockEnd: toRem(-3),
 });
 
-/** One option: a compact row with its emoji, label and, once chosen, who chose it. */
+/** The whole slot is clickable, including half of the spacing on either side of the pill. */
 export const Option = style({
+  display: 'block',
+  boxSizing: 'border-box',
+  width: '100%',
+  margin: 0,
+  padding: 0,
+  border: 0,
+  backgroundColor: 'transparent',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'start',
+  cursor: 'pointer',
+  selectors: {
+    '&:focus-visible': { outline: 'none' },
+    '&:disabled': { cursor: 'default' },
+  },
+});
+
+export const OptionSlot = style({ display: 'block', paddingBlock: toRem(3) });
+
+export const optionPulse = keyframes({
+  '0%': { transform: 'scale(1)' },
+  '50%': { transform: 'scale(1.03)' },
+  '100%': { transform: 'scale(1)' },
+});
+const optionGlow = keyframes({
+  '50%': { boxShadow: `0 0 0 3px color-mix(in srgb, ${color.Primary.Main} 35%, transparent)` },
+});
+const questionPulse = '[data-question-pulse="true"]';
+const pulseTiming = '260ms ease-out';
+
+export const OptionChosen = style({
+  selectors: { [`&${questionPulse}`]: { animation: `${optionPulse} ${pulseTiming}` } },
+  '@media': { [reducedMotion]: { selectors: { [`&${questionPulse}`]: { animation: 'none' } } } },
+});
+
+/** The pill with its emoji, label and, once chosen, who chose it. */
+export const OptionFace = style({
   display: 'flex',
   alignItems: 'center',
   gap: toRem(8),
   boxSizing: 'border-box',
   width: '100%',
-  // A margin rather than the list's gap, so a row that folds away takes its space with it.
-  marginBlockStart: toRem(6),
   paddingBlock: toRem(6),
   paddingInline: toRem(10),
   border: `${config.borderWidth.B300} solid transparent`,
   borderRadius: toRem(8),
   backgroundColor: color.Surface.Container,
   color: color.Surface.OnContainer,
-  font: 'inherit',
   lineHeight: 1.4,
-  textAlign: 'start',
-  cursor: 'pointer',
-  overflow: 'hidden',
   transition: 'background-color .25s, border-color .25s, opacity .25s',
   selectors: {
-    '&:hover:not(:disabled), &:focus-visible': {
+    [`${Option}:hover:not(:disabled) &`]: { borderColor: accentLine },
+    [`${Option}:focus-visible &`]: {
       borderColor: accentLine,
-    },
-    '&:focus-visible': {
       outline: `${toRem(2)} solid ${color.Primary.Main}`,
       outlineOffset: toRem(2),
     },
-    '&:disabled': { cursor: 'default' },
-  },
-});
-
-export const optionPulse = keyframes({
-  '0%': { transform: 'scale(1)' },
-  '50%': {
-    transform: 'scale(1.03)',
-    boxShadow: `0 0 0 3px color-mix(in srgb, ${color.Primary.Main} 35%, transparent)`,
-  },
-  '100%': { transform: 'scale(1)' },
-});
-const pulsingOption = '&[data-question-pulse="true"]';
-
-export const OptionChosen = style({
-  '@media': { [reducedMotion]: { selectors: { [pulsingOption]: { animation: 'none' } } } },
-  selectors: {
-    [pulsingOption]: { animation: `${optionPulse} 260ms ease-out` },
-    '&&': {
+    [`${OptionChosen} &`]: {
       borderColor: accentLine,
       backgroundColor: color.Primary.Container,
       color: color.Primary.OnContainer,
+    },
+    [`${OptionChosen}${questionPulse} &`]: { animation: `${optionGlow} ${pulseTiming}` },
+  },
+  '@media': {
+    [reducedMotion]: {
+      selectors: { [`${OptionChosen}${questionPulse} &`]: { animation: 'none' } },
     },
   },
 });
