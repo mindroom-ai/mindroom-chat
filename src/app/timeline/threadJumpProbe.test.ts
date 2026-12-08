@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type ProbeReport, installThreadJumpProbe } from '../../../e2e/helpers/threadJumpProbe';
 
 type ProbeHandle = {
-  start: (mode: 'open' | 'scrollUp', stallMs?: number) => void;
+  start: (mode: 'open' | 'scrollUp', throughMessageId?: string) => void;
   stop: () => ProbeReport;
 };
 
@@ -155,6 +155,27 @@ describe('threadJumpProbe scrollUp burst checks', () => {
     expect(report.maxReversalPx).toBe(80);
     expect(report.maxUnexplainedPx).toBe(180);
     expect(report.jumps.some((j) => j.reasons.includes('burstDrift(-80px)'))).toBe(true);
+  });
+
+  it('detects a tracked reply reversing even when the median row stays in place', () => {
+    row.dataset.messageId = '$tracked';
+    const stationary = row.cloneNode() as HTMLDivElement;
+    stationary.dataset.eventId = '$stationary';
+    stationary.dataset.messageId = '$stationary';
+    stationary.getBoundingClientRect = () => ({ top: 50, bottom: 150, height: 100 }) as DOMRect;
+    inner.prepend(stationary);
+
+    probe().start('scrollUp', '$tracked');
+    stepFrame();
+    rowTop -= 9;
+    stepFrame();
+    rowTop += 9;
+    stepFrame();
+
+    const report = probe().stop();
+    expect(report.trackedRowFrames).toBe(3);
+    expect(report.maxReversalPx).toBe(0);
+    expect(report.maxTrackedRowReversalPx).toBe(9);
   });
 
   it('flags a delayed row jump on a stationary frame instead of crediting earlier wheel input', () => {
