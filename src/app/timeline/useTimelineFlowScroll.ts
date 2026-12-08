@@ -31,7 +31,8 @@ const READER_EVENTS = [
   'pointerdown',
   STATUS_BAR_SCROLL_TOP_EVENT,
 ];
-const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+const TOWARD_LATEST_KEYS = ['ArrowDown', 'PageDown', 'End', ' '];
+const SCROLL_KEYS = new Set(['ArrowUp', 'PageUp', 'Home', ...TOWARD_LATEST_KEYS]);
 const endOffset = (el: HTMLElement) => Math.max(0, el.scrollHeight - el.clientHeight);
 
 /** The thread pane's only writer. A saved anchor is the last pre-layout, readable position. */
@@ -323,8 +324,14 @@ export function useTimelineFlowScroll(options: {
             )
           )
             return;
+          // Native scroll animations may not move by the first frame. An input requesting
+          // older rows must release follow even when it initially appears stationary.
           const mayStayAtEnd =
-            event.type === 'touchstart' || event.type === 'wheel' || event.type === 'keydown';
+            event.type === 'touchstart' ||
+            (event instanceof WheelEvent && event.deltaY >= 0) ||
+            (event instanceof KeyboardEvent &&
+              TOWARD_LATEST_KEYS.includes(event.key) &&
+              !(event.key === ' ' && event.shiftKey));
           cancel(intent.kind === 'follow' && mayStayAtEnd);
           latest.current.onReader();
         };

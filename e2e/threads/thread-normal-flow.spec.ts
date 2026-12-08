@@ -254,6 +254,40 @@ test('keeps the live end above growing composer padding without moving a history
   }
 });
 
+test.describe('desktop scroll input', () => {
+  test.use({ isMobile: false, hasTouch: false, viewport: { width: 1040, height: 800 } });
+
+  for (const input of ['PageUp', 'wheel up']) {
+    test(`${input} leaves the live end after native scrolling settles`, async ({ page }) => {
+      const mock = await mockThread();
+      try {
+        await openThread(page, mock.baseUrl);
+        const scroller = page.locator('[data-thread-header-scroller]');
+        await scroller.focus();
+        await expect(scroller).toBeFocused();
+        if (input === 'wheel up') await scroller.hover();
+        await page.evaluate(settleFlow);
+        const gap = () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+        await expect.poll(gap).toBeLessThanOrEqual(1);
+        await scroller.evaluate((el) => {
+          el.addEventListener('scrollend', () => el.setAttribute('data-test-scroll-settled', ''), {
+            once: true,
+          });
+        });
+
+        if (input === 'PageUp') await page.keyboard.press('PageUp');
+        else await page.mouse.wheel(0, -240);
+
+        await expect(scroller).toHaveAttribute('data-test-scroll-settled', '');
+        await page.evaluate(settleFlow);
+        expect(await gap()).toBeGreaterThan(80);
+      } finally {
+        await mock.close();
+      }
+    });
+  }
+});
+
 test('a mouse click on a row control anchors it before it expands at latest', async ({ page }) => {
   const mock = await mockThread();
   try {

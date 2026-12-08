@@ -211,14 +211,38 @@ it.each(['width reflow', 'edit backfill'])('preserves a jump target near latest 
   expect(f.pane.scrollTop).toBe(830);
 });
 
-it.each(['wheel', 'touchstart', 'End'])('keeps following growth after %s at the end', (kind) => {
+it.each([
+  ['wheel down', () => new WheelEvent('wheel', { deltaY: 40 })],
+  ['touchstart', () => new Event('touchstart')],
+  ['End', () => new KeyboardEvent('keydown', { key: 'End' })],
+  ['Space', () => new KeyboardEvent('keydown', { key: ' ' })],
+])('keeps following growth after %s at the end', (_input, event) => {
   const f = fixture(true);
-  const event = kind === 'End' ? new KeyboardEvent('keydown', { key: kind }) : new Event(kind);
-  void act(() => f.pane.dispatchEvent(event));
+  void act(() => f.pane.dispatchEvent(event()));
   f.runFrame();
   f.heights.set(f.tail, 520);
   f.report();
   expect(f.pane.scrollTop).toBe(790);
+});
+
+it.each([
+  ['wheel up', () => new WheelEvent('wheel', { deltaY: -40 })],
+  ...['PageUp', 'ArrowUp', 'Home'].map((key) =>
+    [key, () => new KeyboardEvent('keydown', { key })] as const
+  ),
+  ['Shift+Space', () => new KeyboardEvent('keydown', { key: ' ', shiftKey: true })],
+])('lets %s leave the end even when native scrolling starts late', (_input, event) => {
+  const f = fixture(true);
+  void act(() => f.pane.dispatchEvent(event()));
+  f.runFrame();
+  expect(f.pane.scrollTop).toBe(670);
+
+  f.nativeScroll(630);
+  void act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.runFrame();
+  f.heights.set(f.tail, 520);
+  f.report();
+  expect(f.pane.scrollTop).toBe(630);
 });
 
 it('resumes follow if the tail grew before a stationary gesture settled', () => {
