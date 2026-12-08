@@ -10,7 +10,6 @@ import React, {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { WorkflowRunShelf } from '../../messages/workflow-run/WorkflowRunShelf';
 import { workflowRunCardUpdatedAt } from '../../messages/workflow-run/workflowRunLabels';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { useTranslation } from 'react-i18next';
@@ -66,11 +65,9 @@ import {
   getEditedEvent,
   getEventReactions,
   getLatestMessageContent,
-  getMemberDisplayName,
   getPendingEdits,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
-import { getMxIdLocalPart } from '../../matrix/matrix';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
@@ -119,6 +116,7 @@ import { clearBulkExpansionOverrides } from '../../messages/manualExpansionState
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
+import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 
 /**
  * The settings below come from the user's preferences; `hideActivity` keeps read receipts
@@ -1088,38 +1086,17 @@ export const useTimelineMessageFeature = ({
         renderedEventsRef.current?.push(event);
         return renderMessageRow(row, data);
       }
-      for (const { event: member, eventId: memberId } of shelf.members) {
-        const prefix = forkPrefixThreadId(member, memberId, data.forkPrefixEventIds);
-        const memberRoom = rowEventRoom(client, room, member, prefix);
-        const set = rowEditTimelineSet(memberRoom, prefix, row.timelineSet);
-        renderedEventsRef.current?.push(member, ...getPendingEdits(memberId, member, set));
-      }
-      const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
-      const sender = shelf.members[0].record.sender;
-      return (
-        <MessageAside key={eventId} data-message-item={row.index} spaced>
-          <WorkflowRunShelf
-            group={shelf}
-            roomId={room.roomId}
-            threadId={prefixThreadId ?? threadId}
-            readOnly={prefixThreadId !== undefined}
-            senderName={getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender}
-            renderMember={({ event: member, eventId: memberId }, receipt, visible) =>
-              renderMessageRow(
-                {
-                  ...row,
-                  event: member,
-                  eventId: memberId,
-                  collapse: true,
-                  previousEventId: undefined,
-                },
-                data,
-                { receipt, showEventId: visible }
-              )
-            }
-          />
-        </MessageAside>
-      );
+      return renderWorkflowRunShelfRow({
+        row,
+        group: shelf,
+        room,
+        client,
+        threadId,
+        forkPrefixEventIds: data.forkPrefixEventIds,
+        renderedEvents: renderedEventsRef.current,
+        renderMember: (memberRow, receipt, visible) =>
+          renderMessageRow(memberRow, data, { receipt, showEventId: visible }),
+      });
     },
     [client, deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room, threadId]
   );

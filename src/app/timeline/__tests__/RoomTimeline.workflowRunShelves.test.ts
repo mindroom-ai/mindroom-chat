@@ -59,6 +59,7 @@ const openTimeline = async ({
   withReaction = false,
   withReply = false,
   find = false,
+  runCount = 2,
 }: {
   thread?: boolean;
   target?: string;
@@ -67,20 +68,22 @@ const openTimeline = async ({
   withReaction?: boolean;
   withReply?: boolean;
   find?: boolean;
+  runCount?: number;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
   const root = makeEvent(threadId, { ts: START, isThreadRoot: thread });
   const rows = [
     root,
-    ...[1, 2].map((index) =>
-      makeEvent(`$run${index}`, {
+    ...Array.from({ length: runCount }, (_, i) => {
+      const index = i + 1;
+      return makeEvent(`$run${index}`, {
         sender: timelineAgent,
         ts: START + index * 1000 + (index === 2 && differentDay ? 86_400_000 : 0),
         content: workflowContent(index),
         threadRootId: thread ? threadId : undefined,
-      })
-    ),
+      });
+    }),
   ];
   if (withReply)
     rows.push(
@@ -197,13 +200,13 @@ it.each([
 });
 
 it.each([false, true])(
-  'reveals the later shelf member through Find (thread=%s)',
+  'keeps the last workflow result visible after closing Find (thread=%s)',
   async (thread) => {
     // This timeline renderer has no DOM; open Find through its registered shortcut handler.
     vi.stubGlobal('HTMLElement', class {});
     Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
     const { TimelineViewport } = await import('../TimelineViewport');
-    await openTimeline({ thread, find: true });
+    await openTimeline({ thread, find: true, runCount: 4 });
     expect(drawn()).toEqual([threadId, '$run1']);
     const find = () =>
       renderer!.root.findByType(TimelineViewport).props.find as ReturnType<typeof useTimelineFind>;
@@ -211,14 +214,17 @@ it.each([false, true])(
     act(() => {
       expect(target?.handlers.open()).toBe(true);
     });
+    act(() => find().bar.onQueryChange('Example workflow 4'));
+    expect(find().revealRequest?.eventId).toBe('$run4');
     act(() => find().bar.onQueryChange('Example workflow 2'));
     expect(find().bar.matchCount).toBe(1);
     expect(find().revealRequest?.eventId).toBe('$run2');
-    expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+    expect(drawn()).toEqual([threadId, '$run1', '$run2', '$run3', '$run4']);
     expect(shelves()).toHaveLength(0);
 
     act(() => find().bar.onClose());
-    expect(drawn()).toEqual([threadId, '$run1']);
+    // The last result stays standalone; the other consecutive runs can group again.
+    expect(drawn()).toEqual([threadId, '$run1', '$run2', '$run3']);
     expect(shelves()).toHaveLength(1);
   }
 );

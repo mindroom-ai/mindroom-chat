@@ -113,6 +113,8 @@ export function RoomRowsTimeline({
   const suppressFocusPaginationRef = useRef(false);
   const [decryptRevision, repaintDecrypted] = useReducer((v: number) => v + 1, 0);
   const [findSearching, setFindSearching] = useState(false);
+  // Keep the last Find result standalone when grouping resumes.
+  const [findResultId, setFindResultId] = useState<string>();
   const [, forceRender] = useReducer((v: number) => v + 1, 0);
   const threadRecordMapRef = useLatestRef(threadIndex.threadRecordMap);
   const firstRoomTimelineRef = useLatestRef(state.timeline.linkedTimelines[0]);
@@ -282,7 +284,9 @@ export function RoomRowsTimeline({
         viewerId,
         timelineSetFor: timelineSetForRow,
         isHidden: isHiddenBeforeFolding,
-        pinnedIds: membershipPinnedIds,
+        pinnedIds: findResultId
+          ? new Set([...membershipPinnedIds, findResultId])
+          : membershipPinnedIds,
         forksByPoint: feature.forksByPoint,
         hasThreadReplies: (id: string) =>
           !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
@@ -303,6 +307,7 @@ export function RoomRowsTimeline({
       timelineSetForRow,
       isHiddenBeforeFolding,
       membershipPinnedIds,
+      findResultId,
       feature.forksByPoint,
       showThreadRepliesInRoom,
       threadIndex.threadRecordMap,
@@ -723,6 +728,7 @@ export function RoomRowsTimeline({
     encrypted: !!room.hasEncryptionStateEvent?.(),
     onDecrypted: repaintDecrypted,
     onSearchActivity: setFindSearching,
+    onRevealEvent: setFindResultId,
     scrollToEvent: (id) => {
       const index = roomRows.findIndex((event) => event.getId() === id);
       return index >= 0 && scrollToItem(index, { align: 'center' });

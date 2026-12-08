@@ -157,6 +157,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const onPrependBegin = useCallback(() => cancelThreadScrollRef.current?.(), []);
 
   const [findSearching, setFindSearching] = useState(false);
+  // Keep the last Find result standalone when grouping resumes.
+  const [findResultId, setFindResultId] = useState<string>();
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
   const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
@@ -601,7 +603,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         events: threadEvents,
         viewerId,
         timelineSetFor: timelineSetForRow,
-        pinnedIds: pinnedRowIds,
+        pinnedIds: findResultId ? new Set([...pinnedRowIds, findResultId]) : pinnedRowIds,
         forkPrefixEventIds,
         forkStartId,
         forksByPoint,
@@ -618,6 +620,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       viewerId,
       timelineSetForRow,
       pinnedRowIds,
+      findResultId,
       forkPrefixEventIds,
       forkStartId,
       forksByPoint,
@@ -1068,7 +1071,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ),
     onDecrypted: forceDataRender,
     onSearchActivity: setFindSearching,
-    onRevealEvent: turnFolds.openForEvent,
+    onRevealEvent: (id) => {
+      setFindResultId(id);
+      turnFolds.openForEvent(id);
+    },
     scrollToEvent: (id) => {
       cancelThreadBottomSettle();
       return scrollThreadEventIntoView(id);
