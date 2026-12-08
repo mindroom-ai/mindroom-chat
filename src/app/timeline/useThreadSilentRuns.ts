@@ -14,8 +14,8 @@ import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFe
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
-  isSilentScheduledContent,
   isSilentScheduledEvent,
+  isSilentScheduledRawEvent,
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
@@ -215,10 +215,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         if (signal.aborted) return;
         const events = page.chunk
           .filter(
-            ({ event_id: id, type, content }) =>
-              !deleted.has(id) &&
-              !byId.has(id) &&
-              (type === SILENT_SCHEDULE_RUN_EVENT_TYPE || isSilentScheduledContent(content))
+            (raw) =>
+              !deleted.has(raw.event_id) &&
+              !byId.has(raw.event_id) &&
+              isSilentScheduledRawEvent(raw)
           )
           .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());

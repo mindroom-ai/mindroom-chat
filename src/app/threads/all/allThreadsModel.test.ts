@@ -1,5 +1,6 @@
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
+import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
@@ -23,18 +24,19 @@ import { makeFakeRoom } from './test-utils/fakeRoom';
 it('does not turn an undecrypted room audit into a zero-reply thread in All Threads', () => {
   const roomId = '!garden:example.org';
   const sender = '@sample:example.org';
-  const encrypted = (id: string, flag: string) =>
+  trustAgentsOfViewer(sender);
+  const encrypted = (id: string, flag: string, from = sender) =>
     new MatrixEvent({
       event_id: id,
       room_id: roomId,
-      sender,
+      sender: from,
       origin_server_ts: Date.now(),
       type: 'm.room.encrypted',
       content: { ciphertext: 'sample', [flag]: true },
     });
   const room = makeFakeRoom(roomId, 'Garden', {
     timelineEvents: [
-      encrypted('$silent-audit', 'io.mindroom.silent_scheduled'),
+      encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
       encrypted('$quiet-message', 'io.mindroom.suppress_push'),
     ],
   });

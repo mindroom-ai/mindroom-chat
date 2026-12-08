@@ -6,8 +6,8 @@ import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
 
 import {
-  isSilentScheduledContent,
   isSilentScheduledEvent,
+  isSilentScheduledRawEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 
 const getEventActivityTs = (mEvent: MatrixEvent | null | undefined): number | undefined => {
@@ -34,7 +34,7 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
   const latestEvent: unknown =
     rootEvent?.getUnsigned()?.['m.relations']?.['m.thread']?.latest_event;
 
-  if (!isRecord(latestEvent) || isSilentScheduledContent(latestEvent.content)) return undefined;
+  if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent)) return undefined;
   if (
     !isVisibleThreadReplyEventType(
       typeof latestEvent.type === 'string' ? latestEvent.type : undefined
@@ -49,7 +49,7 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =
     latestEdit &&
-    !isSilentScheduledContent(latestEdit.content) &&
+    !isSilentScheduledRawEvent(latestEdit) &&
     !isAiRunStreaming(latestEdit.content ?? {})
       ? getPositiveTs(latestEdit.origin_server_ts)
       : undefined;

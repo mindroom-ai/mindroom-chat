@@ -44,6 +44,7 @@ import {
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import {
@@ -107,6 +108,7 @@ const reference = (eventId = ROOT) => ({
 const cipher = (id: string, offset: number, extras = {}) =>
   event(id, offset, 'm.room.encrypted', { ...silent, ciphertext: 'placeholder', ...extras });
 const fixture = () => {
+  trustAgentsOfViewer(ME);
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME, store: new MemoryStore() });
   const room = new Room(ROOM, mx, ME);
   mx.store.storeRoom(room);
@@ -341,6 +343,57 @@ describe('silent scheduled audits', () => {
     live.push(event('$ordinary-quiet', 50, 'm.room.encrypted', quiet));
     expect(roomHaveUnread(mx, room)).toBe(true);
     expect(getRoomActivityTimestamp(room)).toBe(now + 50);
+    bundle['m.relations']['m.thread'].latest_event = {
+      ...encrypted.event,
+      sender: '@member:example.org',
+    };
+    expect(getThreadLastActivityTs(room, ROOT)).toBe(now + 40);
+  });
+
+  it.each([
+    ['plaintext', '@member:example.org'],
+    ['wire', '@member:example.org'],
+    ['wire', '@mindroom_fixture:elsewhere.org'],
+    ['clear', '@member:example.org'],
+  ])(
+    'keeps a message with a %s silent marker from %s visible and unread',
+    async (layer, sender) => {
+      const { mx, room, live } = fixture();
+      const content = { ...silent, msgtype: 'm.text', body: 'Sample message' };
+      const raw = { ...event('$message', 10, 'm.room.message', content).event, sender };
+      const message = new MatrixEvent(
+        layer === 'plaintext'
+          ? raw
+          : {
+              ...raw,
+              type: 'm.room.encrypted',
+              content:
+                layer === 'wire'
+                  ? { ...silent, ciphertext: 'placeholder' }
+                  : { ciphertext: 'placeholder' },
+            }
+      );
+      if (layer === 'clear') {
+        await message.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: { ...raw, sender: '@mindroom_fixture:example.org' },
+          }),
+        } as never);
+      }
+      live.push(message);
+      expect(roomHaveUnread(mx, room)).toBe(true);
+      expect(isRenderableEvent(message, room, undefined, new Set(), false, false, false)).toBe(
+        true
+      );
+    }
+  );
+
+  it('leaves membership visibility to the reader’s settings even for a marked agent event', () => {
+    const { room } = fixture();
+    const join = event('$join', 10, 'm.room.member', { ...silent, membership: 'join' });
+    const member = new MatrixEvent({ ...join.event, state_key: join.getSender() });
+    expect(isRenderableEvent(member, room, undefined, new Set(), false, false, false)).toBe(true);
+    expect(isRenderableEvent(member, room, undefined, new Set(), false, true, false)).toBe(false);
   });
 
   it('requests decryption for a room audit hidden behind a newer message on first open and for a live audit', async () => {

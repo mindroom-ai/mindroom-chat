@@ -25,7 +25,6 @@ import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
 import {
-  isSilentScheduledContent,
   isSilentScheduledEvent,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
@@ -169,9 +168,7 @@ const touchesOpenThread = (
 const EMPTY_MAP = new Map<never, never>();
 
 const needsAuditDecryption = (event: MatrixEvent) =>
-  isSilentScheduledContent(event.getWireContent?.()) &&
-  event.isEncrypted() &&
-  !event.getClearContent();
+  isSilentScheduledEvent(event) && event.isEncrypted() && !event.getClearContent();
 
 export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const {

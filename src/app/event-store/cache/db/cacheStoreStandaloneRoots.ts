@@ -2,7 +2,7 @@ import type { IEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../../lib/isRecord';
 import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
-import { isSilentScheduledContent } from '../../../matrix/protocol/silentScheduleRun';
+import { isSilentScheduledRawEvent } from '../../../matrix/protocol/silentScheduleRun';
 import { openCacheStore } from './cacheStoreDb';
 import { runScopedCursor, yieldMacrotask } from './cacheStoreEvents';
 import { hasUnsavedRoomCacheGap } from './cacheStoreGap';
@@ -45,7 +45,7 @@ export const isRawStandaloneRootCandidate = (
     !content[CALL_ROW_KEY];
   return (
     ((raw.type === 'm.room.message' && !unmarkedNotice) || raw.type === 'm.room.encrypted') &&
-    !isSilentScheduledContent(raw.content) &&
+    !isSilentScheduledRawEvent(raw) &&
     !raw.unsigned?.redacted_because &&
     !hasBundledThreadReplies(raw.unsigned) &&
     relation !== 'm.thread' &&
