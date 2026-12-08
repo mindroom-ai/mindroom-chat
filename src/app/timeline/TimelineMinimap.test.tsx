@@ -14,6 +14,7 @@ import {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const ITEMS = [
@@ -38,6 +39,35 @@ const mockRailRect = (rail: HTMLElement) => {
 };
 
 const selectionBlocked = () => document.documentElement.hasAttribute('data-drag-no-select');
+
+const mockAnimationFrames = () => {
+  const queue: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => queue.push(callback));
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  return () => {
+    while (queue.length > 0) queue.shift()!(0);
+  };
+};
+
+function InViewHarness({ items }: { items: readonly TimelineMinimapItem[] }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [stripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  useTimelineMinimapInView(scrollRef, contentRef, items, stripMap, true);
+  return (
+    <>
+      <div ref={scrollRef} data-testid="scroll-root">
+        <div ref={contentRef}>
+          {items.map((item) => (
+            <div key={item.id} data-message-id={item.id} />
+          ))}
+        </div>
+        <div data-held-end-spacer="" />
+      </div>
+      <TimelineMinimap items={items} stripMap={stripMap} onSelect={vi.fn()} />
+    </>
+  );
+}
 
 describe('TimelineMinimap', () => {
   it('jumps on a plain Space or Enter, never on a chord, which it still cancels, or a key another listener took', () => {
@@ -421,41 +451,11 @@ describe('TimelineMinimap', () => {
   });
 
   it('lights up the bucketed slot when a member item is in view and clears it when scrolled away', () => {
-    const rafQueue: FrameRequestCallback[] = [];
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      rafQueue.push(callback);
-      return rafQueue.length;
-    });
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
-    const flushRaf = () => {
-      while (rafQueue.length > 0) {
-        rafQueue.shift()!(0);
-      }
-    };
-
+    const flushRaf = mockAnimationFrames();
     const items = makeItems(200);
     let scrollOffset = 10000;
 
-    function InViewHarness() {
-      const scrollRef = useRef<HTMLDivElement>(null);
-      const contentRef = useRef<HTMLDivElement>(null);
-      const [stripMap] = useState(() => new Map<string, HTMLSpanElement>());
-      useTimelineMinimapInView(scrollRef, contentRef, items, stripMap, true);
-      return (
-        <>
-          <div ref={scrollRef} data-testid="scroll-root">
-            <div ref={contentRef}>
-              {items.map((item) => (
-                <div key={item.id} data-message-id={item.id} />
-              ))}
-            </div>
-          </div>
-          <TimelineMinimap items={items} stripMap={stripMap} onSelect={vi.fn()} />
-        </>
-      );
-    }
-
-    const { container } = render(<InViewHarness />);
+    const { container } = render(<InViewHarness items={items} />);
     const scrollRoot = screen.getByTestId('scroll-root');
     scrollRoot.getBoundingClientRect = () =>
       ({ top: 0, bottom: 100, left: 0, right: 400, width: 400, height: 100 }) as DOMRect;
@@ -485,6 +485,74 @@ describe('TimelineMinimap', () => {
     flushRaf();
     expect(strips[midSlot]?.dataset.inView).toBe('false');
     expect(strips[lastSlot]?.dataset.inView).toBe('true');
+  });
+
+  it('refreshes stripe visibility as a leading spacer is inserted, resized, replaced, or removed', async () => {
+    const flushRaf = mockAnimationFrames();
+    const observed = new Set<Element>();
+    let resizeObserved: ((target: Element) => void) | undefined;
+    class TestResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeObserved = (target) => {
+          if (observed.has(target)) callback([], this);
+        };
+      }
+
+      observe(target: Element) {
+        observed.add(target);
+      }
+
+      unobserve(target: Element) {
+        observed.delete(target);
+      }
+
+      disconnect() {
+        observed.clear();
+      }
+    }
+    vi.stubGlobal('ResizeObserver', TestResizeObserver);
+
+    const { container } = render(<InViewHarness items={ITEMS} />);
+    const scrollRoot = screen.getByTestId('scroll-root');
+    const content = scrollRoot.firstElementChild!;
+    const stripe = container.querySelector('[data-minimap-strip]')!;
+    scrollRoot.getBoundingClientRect = () => new DOMRect(0, 0, 400, 100);
+    Array.from(content.children).forEach((row, index) => {
+      row.getBoundingClientRect = () => {
+        const leading = content.previousElementSibling;
+        const inset = leading instanceof HTMLElement ? Number.parseFloat(leading.style.height) : 0;
+        return new DOMRect(0, inset + index * 100, 400, 100);
+      };
+    });
+    flushRaf();
+    expect(stripe.getAttribute('data-in-view')).toBe('true');
+
+    const spacer = document.createElement('div');
+    spacer.style.height = '120px';
+    content.before(spacer);
+    await Promise.resolve(); // Deliver the child-list mutation before the next frame.
+    flushRaf();
+    expect(stripe.getAttribute('data-in-view')).toBe('false');
+    expect(observed).toEqual(new Set([scrollRoot, spacer, content]));
+
+    spacer.style.height = '40px';
+    resizeObserved?.(spacer);
+    flushRaf();
+    expect(stripe.getAttribute('data-in-view')).toBe('true');
+
+    const header = document.createElement('div');
+    header.style.height = '120px';
+    spacer.replaceWith(header);
+    await Promise.resolve();
+    flushRaf();
+    expect(stripe.getAttribute('data-in-view')).toBe('false');
+    expect(observed).toEqual(new Set([scrollRoot, header, content]));
+
+    header.remove();
+    await Promise.resolve();
+    flushRaf();
+    expect(stripe.getAttribute('data-in-view')).toBe('true');
+    expect(observed).toEqual(new Set([scrollRoot, content]));
   });
 
   it('activates the exact stripe under the pointer for every stripe center at 45 turns', () => {

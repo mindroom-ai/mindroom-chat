@@ -522,6 +522,41 @@ test.describe('thread-open held-list growth flicker', () => {
     });
   });
 
+  test('desktop minimap clears a stripe pushed out of view by banner growth', async ({
+    browser,
+    baseURL,
+  }) => {
+    test.skip(!world, `No homeserver at ${HOMESERVER}`);
+    await withOpenThread(browser, baseURL, world!, DESKTOP, async (page) => {
+      const rows = page.locator('[data-thread-count]');
+      const scroller = rows.locator('xpath=../..');
+      await scroller.hover();
+      await page.mouse.wheel(0, -10000);
+      await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+      await waitFrames(page, 4);
+
+      const displacedRow = rows.locator('[data-index="2"]');
+      const stripes = page.getByTestId('timeline-minimap').locator('[data-minimap-strip]');
+      await expect(stripes).toHaveCount(REPLY_COUNT + 1);
+      const stripe = stripes.nth(2);
+      await expect(displacedRow).toBeInViewport();
+      await expect(stripe).toHaveAttribute('data-in-view', 'true');
+
+      await scroller.evaluate((el) => {
+        el.addEventListener('scroll', () => (el.dataset.e2eScrolled = 'true'), { once: true });
+      });
+      // Grow the banner without changing the timeline events or the rows' own sizes.
+      await scroller.locator('[data-thread-context-banner]').evaluate((banner) => {
+        banner.style.minHeight = `${banner.getBoundingClientRect().height + 900}px`;
+      });
+
+      await expect(displacedRow).not.toBeInViewport();
+      await expect(stripe).toHaveAttribute('data-in-view', 'false');
+      await expect(scroller).not.toHaveAttribute('data-e2e-scrolled', 'true');
+      expect(await scroller.evaluate((el) => el.scrollTop)).toBe(0);
+    });
+  });
+
   test('Chromium phone: held row growth stays flicker-free', async ({ browser, baseURL }) => {
     test.skip(!world, `No homeserver at ${HOMESERVER}`);
     await withOpenThread(browser, baseURL, world!, PHONE, assertSmallGrowth);
