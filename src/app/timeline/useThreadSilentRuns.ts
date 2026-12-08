@@ -148,7 +148,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         !event.isRedacted() &&
         !deleted.has(id) &&
         !requested.has(event) &&
-        silentRunWireReference(event) === threadId
+        silentRunWireReference(event, room) === threadId
       ) {
         requested.add(event);
         const target = track(event, id);
@@ -218,7 +218,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
             (raw) =>
               !deleted.has(raw.event_id) &&
               !byId.has(raw.event_id) &&
-              isSilentScheduledRawEvent(raw)
+              isSilentScheduledRawEvent(raw, room)
           )
           .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());
@@ -298,9 +298,10 @@ export const projectThreadSilentRuns = (
   runs: MatrixEvent[],
   rootId: string,
   forkEnd: MatrixEvent | undefined,
-  ignored: ReadonlySet<string>
+  ignored: ReadonlySet<string>,
+  room: Room
 ) => {
-  const ordinary = rows.filter((event) => !isSilentScheduledEvent(event));
+  const ordinary = rows.filter((event) => !isSilentScheduledEvent(event, room));
   const rootAt = ordinary.findIndex((event) => event.getId() === rootId);
   const auditEvents = runs.filter(
     (event) =>

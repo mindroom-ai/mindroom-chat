@@ -40,7 +40,7 @@ const KNOWN_EVENT_TYPES = new Set<string>([
 
 export const isRenderableEvent = (
   mEvent: MatrixEvent,
-  _room: Room,
+  room: Room,
   threadId: string | undefined,
   ignoredUsersSet: Set<string>,
   showHiddenEvents: boolean,
@@ -59,7 +59,7 @@ export const isRenderableEvent = (
   // Thread audits have their own reference history, not normal reply or Classic-room rows.
   if (type === SILENT_SCHEDULE_RUN_EVENT_TYPE)
     return !threadId && silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent);
-  if (isSilentScheduledEvent(mEvent)) return false;
+  if (isSilentScheduledEvent(mEvent, room)) return false;
   if (mEvent.isRedacted() && !showHiddenEvents) return false;
   if (reactionOrEditEvent(mEvent)) return false;
   if (mEvent.isRedaction()) return false;
@@ -158,7 +158,7 @@ export const isVisibleThreadRootEvent = (
     !!room.getThread(eventId) ||
     threadResolutionMap.has(eventId) ||
     (threadReplyCountMap?.get(eventId) ?? 0) > 0 ||
-    isZeroReplyStandaloneThreadRootEvent(event)
+    isZeroReplyStandaloneThreadRootEvent(event, undefined, room)
   );
 };
 

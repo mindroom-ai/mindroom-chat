@@ -170,11 +170,11 @@ const countContext = (
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (!event || event.getId() === threadId || isSilentScheduledEvent(event)) continue;
+    if (!event || event.getId() === threadId || isSilentScheduledEvent(event, room)) continue;
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
-      if (edit && !isSilentScheduledEvent(edit) && edit.getTs() > readTs)
+      if (edit && !isSilentScheduledEvent(edit, room) && edit.getTs() > readTs)
         add(counts, finishedReplyActions(mx, room, event, edit));
     }
     // A reply started before readTs can finish after a later event (such as a provisional thread
@@ -219,12 +219,17 @@ const ownJoinTsOf = (room: Room, userId: string): number => {
 };
 
 /** The newest event of the user's own in a context, which reads the context; not its root. */
-const ownLastTsIn = (events: readonly MatrixEvent[], userId: string, threadId?: string): number => {
+const ownLastTsIn = (
+  room: Room,
+  events: readonly MatrixEvent[],
+  userId: string,
+  threadId?: string
+): number => {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (
       event?.getSender() === userId &&
-      !isSilentScheduledEvent(event) &&
+      !isSilentScheduledEvent(event, room) &&
       !event.isState() &&
       event.getId() !== threadId
     ) {
@@ -250,7 +255,7 @@ const recount = (mx: MatrixClient, room: Room): void => {
       room,
       context,
       userId,
-      Math.max(ownJoinTs, ownLastTsIn(events, userId, threadId))
+      Math.max(ownJoinTs, ownLastTsIn(room, events, userId, threadId))
     );
     const local = countContext(mx, room, events, threadId, readTs, userId);
     const fromServer = serverCountsOf(

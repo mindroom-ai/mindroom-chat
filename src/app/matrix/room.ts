@@ -745,9 +745,9 @@ const UNREAD_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
 ]);
 
 // What counts towards a room's unread dot: messages in the main timeline by someone else.
-const isUnreadWorthy = (mEvent: MatrixEvent): boolean =>
+const isUnreadWorthy = (mEvent: MatrixEvent, room: Room): boolean =>
   UNREAD_EVENT_TYPES.has(mEvent.getType()) &&
-  !isSilentScheduledEvent(mEvent) &&
+  !isSilentScheduledEvent(mEvent, room) &&
   mEvent.getStateKey() === undefined &&
   !mEvent.isRedacted() &&
   relationType(mEvent) !== RelationType.Thread &&
@@ -770,7 +770,7 @@ export const roomHaveUnread = (client: MatrixClient, room: Room): boolean => {
     const event = timeline[index];
     if (!event) continue;
     if (readUpToId && event.getId() === readUpToId) return false;
-    if (!isUnreadWorthy(event)) continue;
+    if (!isUnreadWorthy(event, room)) continue;
     if (event.getSender() === selfId) return false;
     readTs ??= getMainTimelineReadTs(room, selfId);
     // The timeline is in order, so everything older was read too.
@@ -803,7 +803,7 @@ export const isMainUnreadCountRead = (mx: MatrixClient, room: Room): boolean => 
     const event = timeline[index];
     if (!event) continue;
     if (event.getId() === readUpToId || event.getTs() <= readTs) break;
-    if (!isUnreadWorthy(event)) continue;
+    if (!isUnreadWorthy(event, room)) continue;
     if (event.getSender() === selfId) break;
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return false;
     if (mx.getPushActionsForEvent?.(event)?.notify) read += 1;
@@ -845,7 +845,7 @@ export const getThreadRootReadAction = (
     if (!event || event.getId() === root.getId()) continue;
     // The timeline is in order, so everything older was read too.
     if (event.getId() === readUpToId || event.getTs() <= readTs) return 'receipt';
-    if (!isUnreadWorthy(event)) continue;
+    if (!isUnreadWorthy(event, room)) continue;
     if (event.getSender() === selfId) return 'receipt';
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return 'seen';
   }

@@ -10,15 +10,18 @@ import {
   isSilentScheduledRawEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 
-const getEventActivityTs = (mEvent: MatrixEvent | null | undefined): number | undefined => {
-  if (!mEvent || isSilentScheduledEvent(mEvent)) return undefined;
+const getEventActivityTs = (
+  mEvent: MatrixEvent | null | undefined,
+  room: Room
+): number | undefined => {
+  if (!mEvent || isSilentScheduledEvent(mEvent, room)) return undefined;
 
   const replacingEvent = mEvent.replacingEvent();
   // An agent's reply streams in as edits, several a second. Until the stream ends the reply counts
   // from when it was sent, so the cards of streaming threads do not trade places at every edit.
   const replacingTs =
     replacingEvent &&
-    !isSilentScheduledEvent(replacingEvent) &&
+    !isSilentScheduledEvent(replacingEvent, room) &&
     replacingEvent.getSender() === mEvent.getSender() &&
     !isAiRunStreaming(replacingEvent.getContent())
       ? replacingEvent.getTs()
@@ -30,11 +33,14 @@ const getEventActivityTs = (mEvent: MatrixEvent | null | undefined): number | un
 const getPositiveTs = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 
-const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): number | undefined => {
+const getBundledThreadLatestEventTs = (
+  rootEvent: MatrixEvent | undefined,
+  room: Room
+): number | undefined => {
   const latestEvent: unknown =
     rootEvent?.getUnsigned()?.['m.relations']?.['m.thread']?.latest_event;
 
-  if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent)) return undefined;
+  if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent, room)) return undefined;
   if (
     !isVisibleThreadReplyEventType(
       typeof latestEvent.type === 'string' ? latestEvent.type : undefined
@@ -49,7 +55,7 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =
     latestEdit &&
-    !isSilentScheduledRawEvent(latestEdit) &&
+    !isSilentScheduledRawEvent(latestEdit, room) &&
     !isAiRunStreaming(latestEdit.content ?? {})
       ? getPositiveTs(latestEdit.origin_server_ts)
       : undefined;
@@ -74,13 +80,13 @@ export const getThreadLastActivityTs = (
   ].filter((mEvent): mEvent is MatrixEvent => !!mEvent && isVisibleThreadReplyEvent(mEvent));
   const trackedEvents = [...replies, rootEvent];
   const liveActivityTs = trackedEvents
-    .map((mEvent) => getEventActivityTs(mEvent))
+    .map((mEvent) => getEventActivityTs(mEvent, room))
     .reduce<number | undefined>((latestTs, candidateTs) => {
       if (candidateTs === undefined) return latestTs;
       if (latestTs === undefined) return candidateTs;
       return candidateTs > latestTs ? candidateTs : latestTs;
     }, undefined);
-  const bundledActivityTs = getBundledThreadLatestEventTs(rootEvent);
+  const bundledActivityTs = getBundledThreadLatestEventTs(rootEvent, room);
   if (liveActivityTs === undefined) return bundledActivityTs;
   if (bundledActivityTs === undefined) return liveActivityTs;
   return Math.max(liveActivityTs, bundledActivityTs);

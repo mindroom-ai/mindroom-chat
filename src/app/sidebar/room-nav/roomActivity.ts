@@ -20,22 +20,25 @@ const validTs = (ts: unknown): number =>
   typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : 0;
 
 /** Whether `event` is a real, unredacted message event that counts toward room activity. */
-const isActivityMessageEvent = (event: MatrixEvent | null | undefined): boolean => {
+const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Room): boolean => {
   if (!event) return false;
   if (event.getStateKey?.() !== undefined) return false;
   const type = event.getType?.();
-  if (!type || !getTimelineMessageKind(type) || isSilentScheduledEvent(event)) return false;
+  if (!type || !getTimelineMessageKind(type) || isSilentScheduledEvent(event, room)) return false;
   if (event.isRedacted?.()) return false;
   if (reactionOrEditEvent(event)) return false;
   if (isHiddenReferenceEvent(event)) return false;
   return true;
 };
 
-const latestActivityMessageTs = (events: readonly MatrixEvent[] | undefined): number => {
+const latestActivityMessageTs = (
+  events: readonly MatrixEvent[] | undefined,
+  room: Room
+): number => {
   if (!events) return 0;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
-    if (!event || !isActivityMessageEvent(event)) continue;
+    if (!event || !isActivityMessageEvent(event, room)) continue;
     const ts = validTs(event.getTs?.());
     if (ts > 0) return ts;
   }
@@ -52,14 +55,14 @@ const latestActivityMessageTs = (events: readonly MatrixEvent[] | undefined): nu
 export const getRoomActivityTimestamp = (room: Room | null | undefined): number => {
   if (!room) return 0;
   const mainEvents = room.getLiveTimeline?.()?.getEvents?.();
-  let maxTs = latestActivityMessageTs(mainEvents);
+  let maxTs = latestActivityMessageTs(mainEvents, room);
 
   const threads = room.getThreads?.();
   if (threads) {
     for (const thread of threads) {
-      maxTs = Math.max(maxTs, latestActivityMessageTs(thread.events ?? thread.timeline));
+      maxTs = Math.max(maxTs, latestActivityMessageTs(thread.events ?? thread.timeline, room));
       const reply = thread.replyToEvent;
-      if (reply && isActivityMessageEvent(reply)) {
+      if (reply && isActivityMessageEvent(reply, room)) {
         maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
       }
     }
@@ -181,7 +184,7 @@ export const useRoomActivityListener = (
       data
     ) => {
       if (!room || toStartOfTimeline || !data.liveEvent) return;
-      if (!isActivityMessageEvent(event)) return;
+      if (!isActivityMessageEvent(event, room)) return;
       refreshTrackedRoom(room.roomId);
     };
 
@@ -191,9 +194,9 @@ export const useRoomActivityListener = (
 
     const onDecrypted: MatrixEventHandlerMap[MatrixEventEvent.Decrypted] = (event) => {
       const roomId = event?.getRoomId?.();
-      if (!roomId || isSilentScheduledEvent(event) || !isTrackedRoom(roomId)) return;
+      if (!roomId || !isTrackedRoom(roomId)) return;
       const room = client.getRoom(roomId);
-      if (!room) return;
+      if (!room || isSilentScheduledEvent(event, room)) return;
       const eventTs = validTs(event.getTs?.());
       if (eventTs > 0 && eventTs < getRoomActivityTimestamp(room)) return;
       refreshTrackedRoom(roomId);

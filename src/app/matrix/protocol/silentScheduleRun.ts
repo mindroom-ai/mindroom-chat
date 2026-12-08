@@ -1,5 +1,6 @@
-import { EventType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
+import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { roomTrustedAgents } from './agentRoomState';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 import { isTrustedAgentSender } from './untrustedContent';
 
@@ -17,25 +18,42 @@ const isScheduleCarrier = (type: unknown): boolean =>
   type === SILENT_SCHEDULE_TRIGGER_EVENT_TYPE ||
   type === 'io.mindroom.route';
 
-export const isSilentScheduledRawEvent = (event: {
-  type?: unknown;
-  sender?: unknown;
-  state_key?: unknown;
-  content?: unknown;
-}): boolean =>
+// Room history endpoints can omit room_id; use the room the caller read it from.
+const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolean =>
+  isTrustedAgentSender(sender) ||
+  (typeof sender === 'string' &&
+    !!room &&
+    (roomId === undefined || roomId === room.roomId) &&
+    roomTrustedAgents(room).has(sender));
+
+export const isSilentScheduledRawEvent = (
+  event: {
+    type?: unknown;
+    sender?: unknown;
+    state_key?: unknown;
+    content?: unknown;
+    room_id?: unknown;
+  },
+  room?: Room
+): boolean =>
   event.state_key === undefined &&
   (event.type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
     (isScheduleCarrier(event.type) &&
       hasSilentMarker(event.content) &&
-      isTrustedAgentSender(event.sender)));
+      isScheduleSender(event.sender, event.room_id, room)));
 
-export const isSilentScheduledEvent = (event: {
-  getType?: () => string | undefined;
-  getSender?: () => string | undefined;
-  getStateKey?: () => string | undefined;
-  getWireContent?: () => unknown;
-  getContent?: () => unknown;
-}): boolean => {
+export const isSilentScheduledEvent = (
+  event: {
+    getType?: () => string | undefined;
+    getSender?: () => string | undefined;
+    getStateKey?: () => string | undefined;
+    getWireContent?: () => unknown;
+    getContent?: () => unknown;
+    getRoomId?: () => string | undefined;
+    getThread?: () => { room: Room } | undefined;
+  },
+  room?: Room
+): boolean => {
   if (event.getStateKey?.() !== undefined) return false;
   const type = event.getType?.();
   // Use the Matrix envelope's sender for both layers, never a sender claimed in the payload.
@@ -43,7 +61,11 @@ export const isSilentScheduledEvent = (event: {
     type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
     (isScheduleCarrier(type) &&
       (hasSilentMarker(event.getWireContent?.()) || hasSilentMarker(event.getContent?.())) &&
-      isTrustedAgentSender(event.getSender?.()))
+      isScheduleSender(
+        event.getSender?.(),
+        event.getRoomId?.(),
+        room ?? event.getThread?.()?.room
+      ))
   );
 };
 
@@ -54,8 +76,8 @@ const referenceRoot = (relation: unknown): string | undefined =>
       : ''
     : undefined;
 
-export const silentRunWireReference = (event: MatrixEvent): string | undefined =>
-  isSilentScheduledRawEvent(event.event)
+export const silentRunWireReference = (event: MatrixEvent, room: Room): string | undefined =>
+  isSilentScheduledRawEvent(event.event, room)
     ? referenceRoot(event.getWireContent()['m.relates_to'])
     : undefined;
 

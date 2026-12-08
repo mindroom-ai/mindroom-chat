@@ -78,12 +78,13 @@ const isEditRelationEvent = (event: MatrixEvent | undefined): boolean =>
 
 export const isZeroReplyStandaloneThreadRootEvent = (
   event: MatrixEvent | undefined,
-  now = Date.now()
+  now = Date.now(),
+  room?: Room
 ): boolean => {
   const eventId = event?.getId();
   if (!event || !eventId) return false;
   if (!isVisibleThreadTextMessageEventType(event.getType())) return false;
-  if (isSilentScheduledEvent(event)) return false;
+  if (isSilentScheduledEvent(event, room)) return false;
   if (isUnmarkedNotice(event)) return false;
   if (typeof event.isRedacted === 'function' && event.isRedacted()) return false;
   if (event.threadRootId && event.threadRootId !== eventId) return false;
