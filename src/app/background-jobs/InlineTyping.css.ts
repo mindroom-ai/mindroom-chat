@@ -60,10 +60,3 @@ export const Trigger = style([
 ]);
 
 export const Name = style(truncate);
-
-export const CompactTitle = style({
-  ...truncate,
-  display: 'none',
-  fontWeight: config.fontWeight.W600,
-  '@container': { [compactJumpArea]: { display: 'block' } },
-});

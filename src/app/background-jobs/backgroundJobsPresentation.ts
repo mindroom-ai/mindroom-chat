@@ -55,8 +55,8 @@ export type BackgroundJobsBarModel = {
   title: string;
   // The listed bar's title line: how many jobs run, or ran.
   heading: string;
-  // Split inventory counts, also used on the compact title line when services are live.
-  serviceHeading?: string;
+  // Narrow bars keep both inventory counts without the long job label or the truncation note.
+  serviceInventory?: { compactHeading: string; mixed: boolean };
   // The action's copy describes what the cancel can reach, not just the visible inventory.
   stopAll: { label: string; failure: string };
   // Sub-agents first, each child right under its parent, then tools; oldest first in each.
@@ -274,15 +274,22 @@ export const presentBackgroundJobs = (
     passive + jobs.filter((job) => job.service && job.status === 'awaiting_approval').length;
   const mayStopServices = serviceCount > 0 || mayHaveUnlistedServices;
   let serviceHeading: string | undefined;
+  let serviceInventory: BackgroundJobsBarModel['serviceInventory'];
   if (passive > 0) {
     const services = t('mindroomUi.backgroundJobs.serviceCount', { count: passive });
-    serviceHeading =
-      total > passive
-        ? t('mindroomUi.backgroundJobs.jobsAndServices', {
-            jobs: t('mindroomUi.backgroundJobs.jobTotal', { count: total - passive }),
-            services,
-          })
-        : services;
+    const work = total - passive;
+    const mixed = work > 0;
+    const splitCount = (jobs: string) =>
+      t('mindroomUi.backgroundJobs.jobsAndServices', { jobs, services });
+    serviceInventory = {
+      mixed,
+      compactHeading: mixed
+        ? splitCount(t('mindroomUi.backgroundJobs.compactCount', { count: work }))
+        : services,
+    };
+    serviceHeading = mixed
+      ? splitCount(t('mindroomUi.backgroundJobs.jobTotal', { count: work }))
+      : services;
   }
   const inventoryHeading =
     serviceHeading && total > jobs.length
@@ -309,7 +316,7 @@ export const presentBackgroundJobs = (
           : 'mindroomUi.backgroundJobs.stopAllFailed'
       ),
     },
-    ...(serviceHeading ? { serviceHeading } : {}),
+    ...(serviceInventory ? { serviceInventory } : {}),
   };
   if (several) {
     let title: string;

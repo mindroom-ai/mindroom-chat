@@ -60,6 +60,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Toggle: 'Toggle',
   TitleIcon: 'TitleIcon',
   Title: 'Title',
+  CompactTitle: 'CompactTitle',
   Chevron: 'Chevron',
   Jobs: 'Jobs',
   JobList: 'JobList',
@@ -86,6 +87,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   PillText: 'PillText',
   PillIcon: 'PillIcon',
   WithThreads: 'WithThreads',
+  WithServiceInventory: 'WithServiceInventory',
   Num: 'Num',
   Stat: 'Stat',
   Actions: 'Actions',
@@ -111,7 +113,6 @@ vi.mock('./InlineTyping.css', () => ({
   Trigger: 'Trigger',
   Name: 'Name',
   VisuallyHidden: 'VisuallyHidden',
-  CompactTitle: 'CompactTitle',
 }));
 const reviewDialog = vi.hoisted(() => ({
   lastProps: undefined as

@@ -371,6 +371,7 @@ function BackgroundJobsBarActive({
           className={classNames(
             css.Bar,
             expanded && glassDenseOverBackdrop,
+            model.serviceInventory && css.WithServiceInventory,
             // A row's Thread button needs its slot in every row, so the buttons line up.
             model.items.some((item) => item.threadId !== null && item.threadId !== threadId) &&
               css.WithThreads,
@@ -477,10 +478,13 @@ function BackgroundJobsBarActive({
                       type="button"
                       className={css.StopAll}
                       aria-label={stopAllCopy.label}
+                      title={stopAllCopy.label}
                       onClick={stopAll}
                     >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      <span>{stopAllCopy.label}</span>
+                      <span className={model.serviceInventory?.mixed ? css.StopLabel : undefined}>
+                        {stopAllCopy.label}
+                      </span>
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}

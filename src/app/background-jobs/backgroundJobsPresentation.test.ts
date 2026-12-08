@@ -52,10 +52,16 @@ describe('presentBackgroundJobs', () => {
 
   it('splits services from work in the heading, including unlisted room inventory', () => {
     const jobs = [job('job_1'), job('job_2', { service: true })];
-    expect(presentBackgroundJobs(jobs, none, t)?.heading).toBe('1 background job and 1 service');
+    expect(presentBackgroundJobs(jobs, none, t)).toMatchObject({
+      heading: '1 background job and 1 service',
+      serviceInventory: { compactHeading: '1 job and 1 service', mixed: true },
+    });
     expect(
-      presentBackgroundJobs(jobs, none, t, 6, undefined, true, { passiveTotal: 4 })?.heading
-    ).toBe('2 background jobs and 4 services (showing 2)');
+      presentBackgroundJobs(jobs, none, t, 6, undefined, true, { passiveTotal: 4 })
+    ).toMatchObject({
+      heading: '2 background jobs and 4 services (showing 2)',
+      serviceInventory: { compactHeading: '2 jobs and 4 services', mixed: true },
+    });
   });
 
   it('defaults an awaiting job from an older backend to approval', () => {

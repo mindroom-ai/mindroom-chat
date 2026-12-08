@@ -89,6 +89,7 @@ export const Bar = style([
 ]);
 
 export const WithThreads = style({ vars: { [actionSlots]: '2' } });
+export const WithServiceInventory = style({});
 
 // Listed, the bar spans the dock's whole line (DockBars, in RoomOverlay.css, holds it), over the
 // typing strip beside it, which keeps its place, so the dock keeps its rows whatever changes while
@@ -544,7 +545,8 @@ export const StopAll = style([
   },
 ]);
 
-// A single job's "Stop task" beside its icon; on a phone the icon and its tooltip stay.
+// On a phone, leave the icon and its tooltip for Stop task and for Stop all when the mixed
+// inventory heading already names both jobs and services.
 export const StopLabel = style(hiddenOnPhone);
 
 // "Stopping…" in Stop's place: a spinner in its slot, its words for screen readers.
@@ -585,9 +587,23 @@ globalStyle(`${Status} > ${InlineTyping}:not([data-typing-count])`, {
   '@container': { [compactJumpArea]: { maxInlineSize: '40%' } },
 });
 const inlineStatus = `${Status}:has(> ${InlineTyping})`;
+export const CompactTitle = style({
+  ...truncate,
+  display: 'none',
+  fontWeight: config.fontWeight.W600,
+});
 // The toggle takes its name from the heading that is shown.
 globalStyle(`${inlineStatus} ${Title}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
+});
+globalStyle(`${inlineStatus} ${CompactTitle}`, {
+  '@container': { [compactJumpArea]: { display: 'block' } },
+});
+globalStyle(`${WithServiceInventory} ${Title}, ${WithServiceInventory} ${Stack}`, hiddenOnPhone);
+globalStyle(`${WithServiceInventory} ${CompactTitle}`, {
+  '@container': {
+    [phone]: { display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  },
 });
 globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > span`, {
   '@container': { [compactJumpArea]: { display: 'none' } },

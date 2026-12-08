@@ -4,14 +4,13 @@ import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { JobLogo } from './BackgroundJobRow';
 import type { BackgroundJobsBarModel } from './backgroundJobsPresentation';
-import { CompactTitle } from './InlineTyping.css';
 import * as css from './BackgroundJobsBar.css';
 
 /** The most sub-agent logos several jobs' title stacks. */
 const STACKED_LOGOS = 4;
 
 /**
- * A full heading and counts, with a shorter heading beside inline typing.
+ * A full heading and counts, with a shorter heading for service inventories or beside inline typing.
  * After the title come the first sub-agents' logos, what runs, and what waits.
  */
 export function BackgroundJobsTitle({
@@ -31,6 +30,12 @@ export function BackgroundJobsTitle({
     summary.subagents > 0 && t('mindroomUi.subagents.nested', { count: summary.subagents }),
     summary.tools > 0 && t('mindroomUi.backgroundJobs.tools', { count: summary.tools }),
   ].filter((part): part is string => !!part);
+  const compactHeading =
+    model.serviceInventory?.compactHeading ??
+    (compactCount !== undefined &&
+      (finished
+        ? model.heading
+        : t('mindroomUi.backgroundJobs.compactCount', { count: compactCount })));
   return (
     <>
       <span className={css.TitleIcon}>
@@ -39,14 +44,7 @@ export function BackgroundJobsTitle({
       <Text as="span" size="T200" truncate title={model.heading} className={css.Title}>
         {model.heading}
       </Text>
-      {compactCount !== undefined && (
-        <span className={CompactTitle}>
-          {finished
-            ? model.heading
-            : (model.serviceHeading ??
-              t('mindroomUi.backgroundJobs.compactCount', { count: compactCount }))}
-        </span>
-      )}
+      {compactHeading && <span className={css.CompactTitle}>{compactHeading}</span>}
       {logos.length > 0 && (
         <span className={css.Stack} aria-hidden>
           {logos.map((item) => (
