@@ -196,6 +196,24 @@ it('P3: probes the addressed agent and can read the built-in plugin list', async
 });
 
 it.each([
+  ['PATCH', '/api/plugins/demo/items'],
+  ['GET', '/api/github/status'],
+  ['POST', '/api/github/request'],
+])('dispatches %s %s over Matrix HTTP', async (method, path) => {
+  const t = setup();
+  await expect(t.carrier.send(`${path}?a=1`, { method })).resolves.toMatchObject({ status: 200 });
+  expect(t.requests).toMatchObject([{ method, path, query: 'a=1' }]);
+});
+
+it('rejects integrity-checked requests without sending to Matrix', async () => {
+  const t = setup();
+  await expect(
+    t.carrier.send('/api/plugins/demo/items', { integrity: 'sha256-...' })
+  ).rejects.toMatchObject({ status: 400 });
+  expect(t.send).not.toHaveBeenCalled();
+});
+
+it.each([
   ['DELETE', 204],
   ['GET', 205],
   ['GET', 304],
@@ -425,8 +443,11 @@ it.each([
 it.each([
   ['POST', '/api/rooms/%21r%3Aex/secret-requests/id'],
   ['PUT', '/api/github/token'],
-  ['POST', '/api/github/request'],
-  ['GET', '/api/plugins/example/hello'],
+  ['DELETE', '/api/github/token'],
+  ['GET', '/api/github/request'],
+  ['POST', '/api/github/status'],
+  ['POST', '/api/plugins'],
+  ['GET', '/api/plugins//items'],
   ['POST', '/api/client-sessions'],
   ['GET', '/v1/desktop/owned-agents'],
   ['POST', '/api/computers/sessions'],
@@ -438,6 +459,7 @@ it.each([
   if (path.startsWith('/api/')) expect((await t.carrier.send(path, { method })).status).toBe(404);
   else await expect(t.carrier.send(path, { method })).rejects.toMatchObject({ status: 400 });
   expect(t.send).not.toHaveBeenCalled();
+  expect(t.requests).toEqual([]);
 });
 
 it('N13: a foreign or non-concrete sender cannot satisfy either frontend waiter', async () => {

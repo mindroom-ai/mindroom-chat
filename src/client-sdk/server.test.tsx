@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
-import { ConnectionError, type IOpenIDToken, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import {
+  ConnectionError,
+  KnownMembership,
+  type IOpenIDToken,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptionClient } from '../app/calls/transcription/api';
 import type { AgentServer } from '../app/computer/agentServer';
 import { clientSessions } from '../app/computer/clientSessions';
+import { disposeMindroomTransports } from '../app/computer/mindroomTransportLifecycle';
 import { ClientConfigProvider } from '../app/config/useClientConfig';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
+import { setup as setupMatrixHttp } from '../app/matrix/matrixHttpTransport.testHarness';
 import { serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
@@ -107,6 +115,16 @@ const getUserId = () => '@ann:example.org';
 const newAccount = () =>
   ({ getRoom: () => null, getUserId, getSafeUserId: getUserId }) as unknown as MatrixClient;
 
+const joinedAgentRoom = () => {
+  const matrix = setupMatrixHttp(AGENT.userId);
+  mx = matrix.mx;
+  const room = mx.getRoom(ROOM_ID)!;
+  room.getMyMembership = () => KnownMembership.Join;
+  room.membersLoaded = () => true;
+  vi.mocked(mx.getRoom).mockReturnValue(room);
+  return matrix;
+};
+
 // The room's published server is trusted (`mindroom.computers.trustedApiUrls`), so it counts beside a
 // configured one.
 const signedIn = (deploymentUrl?: string) =>
@@ -157,6 +175,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  disposeMindroomTransports(mx);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -231,23 +251,84 @@ describe('useMindroomServer', () => {
 });
 
 describe('useMindroomServerStatus', () => {
+  it('shares hybrid failover between stable server and HTTP adapters, without moving token routes', async () => {
+    const matrix = joinedAgentRoom();
+    const answers = fakeFetch();
+    const { result, rerender } = renderHook(() => useMindroomServerStatus(ROOM_ID), {
+      wrapper: signedIn(DEPLOYMENT),
+    });
+    const { server: found, http, pending } = result.current;
+    expect(pending).toBe(false);
+    if (!found || !http) throw new Error('expected both hybrid adapters');
+    expect(found.origin).toBe(DEPLOYMENT);
+    expect(server(DEPLOYMENT)).toBe(found);
+    rerender();
+    expect(result.current.server).toBe(found);
+    expect(result.current.http).toBe(http);
+
+    const path = '/api/plugins/demo/items';
+    answers.route.mockImplementationOnce(() => {
+      throw new TypeError('direct connection lost');
+    });
+    await expect(found.request(`${path}?a=1`)).resolves.toEqual({ name: 'code' });
+    await expect(http.send('/api/github/request', { method: 'POST' })).resolves.toMatchObject({
+      status: 200,
+    });
+    await expect(found.send('/api/github/token', { method: 'PUT' })).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(answers.routes()).toEqual([
+      `${DEPLOYMENT}${path}?a=1`,
+      `${DEPLOYMENT}/api/github/token`,
+    ]);
+    expect(matrix.requests).toMatchObject([
+      { method: 'GET', path, query: 'a=1' },
+      { method: 'POST', path: '/api/github/request' },
+    ]);
+  });
+
+  it('exposes stable HTTP without a server in a joined Matrix-only room after pending settles', async () => {
+    const matrix = joinedAgentRoom();
+    const answer = bindingAnswer();
+    const { result, rerender } = renderHook(() => useMindroomServerStatus(ROOM_ID), {
+      wrapper: signedIn(),
+    });
+    expect(result.current).toEqual({ server: undefined, http: undefined, pending: true });
+    await answer(false);
+
+    const { http, server: found, pending } = result.current;
+    expect(found).toBeUndefined();
+    expect(pending).toBe(false);
+    expect(http?.key).toBe('matrix-peer:!room%3Aexample.org');
+    rerender();
+    expect(result.current.http).toBe(http);
+    await expect(http?.request('/api/plugins/demo/items')).resolves.toEqual({ name: 'code' });
+    await expect(http?.send('/api/github/status')).resolves.toMatchObject({ status: 200 });
+    expect(matrix.requests).toMatchObject([
+      { method: 'GET', path: '/api/plugins/demo/items' },
+      { method: 'GET', path: '/api/github/status' },
+    ]);
+  });
+
   /**
    * Each status the hook gives, from a plugin that requests as soon as it has a server, and a
    * switch of that plugin to another room.
    */
   const statuses = (deploymentUrl?: string) => {
     const seen: { origin?: string; pending: boolean }[] = [];
-    const { rerender } = renderHook(
+    const { rerender, result } = renderHook(
       ({ roomId }) => {
-        const { server: found, pending } = useMindroomServerStatus(roomId);
+        const status = useMindroomServerStatus(roomId);
+        const { server: found, pending } = status;
         seen.push({ origin: found?.origin, pending });
         useEffect(() => {
           found?.request('/api/plugins/notes/hello').catch(() => undefined);
         }, [found]);
+        return status;
       },
       { wrapper: signedIn(deploymentUrl), initialProps: { roomId: ROOM_ID } }
     );
-    return { seen, showRoom: (roomId: string) => rerender({ roomId }) };
+    return { seen, result, showRoom: (roomId: string) => rerender({ roomId }) };
   };
 
   const rooms = new Map<string, Pick<Room, 'membersLoaded' | 'loadMembersIfNeeded'>>();
@@ -342,17 +423,17 @@ describe('useMindroomServerStatus', () => {
       DEPLOYMENT,
     ],
   ])(
-    'is no server, and not pending, once both are in, %s',
+    'has neither server nor HTTP, and is not pending, once both are in, %s',
     async (_name, members, publishedUrl, deploymentUrl) => {
       const answer = bindingAnswer();
       state.members = members;
       state.published = publishedUrl;
-      const { seen } = statuses(deploymentUrl);
+      const { seen, result } = statuses(deploymentUrl);
       expect(seen.at(-1)).toEqual({ origin: undefined, pending: true });
 
       await answer(true);
 
-      expect(seen.at(-1)).toEqual({ origin: undefined, pending: false });
+      expect(result.current).toEqual({ server: undefined, http: undefined, pending: false });
     }
   );
 });

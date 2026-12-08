@@ -1,5 +1,6 @@
 import { isMindroomRead } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
+import { isHttpMethod } from './isMatrixHttpRoute';
 import {
   parseRequestHeaders,
   parseResponseHeaders,
@@ -29,8 +30,7 @@ const MAX_TIMEOUT_MS = 75_000;
 export const HELLO_TIMEOUT_MS = 6000;
 export const MXC_IO_MAX_TIMEOUT_MS = 30_000;
 
-const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
-export const isHttpMethod = (method: string) => METHODS.includes(method);
+export { isHttpMethod };
 
 export const ERROR_CODES = {
   unsupported_version: [0, false],
