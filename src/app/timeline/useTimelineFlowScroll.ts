@@ -12,6 +12,7 @@ import {
   type FlowAnchor,
 } from './flowScrollAnchor';
 import { isNearLatestEnd } from './roomTimelineScroll';
+import { hasActiveTimelineTouch } from './scrollQuiescence';
 import type { TimelineScrollPort } from './timelineScrollPort';
 
 type Placement = NonNullable<Parameters<TimelineScrollPort['revealKey']>[1]>;
@@ -96,7 +97,11 @@ export function useTimelineFlowScroll(options: {
       const active = current();
       if (!active) return;
       const { el, inner } = active;
-      intent = { kind: 'anchor', anchor: captureFlowAnchor(el, inner, element), explicit };
+      intent = {
+        kind: 'anchor',
+        anchor: captureFlowAnchor(el, inner, element, hasActiveTimelineTouch()),
+        explicit,
+      };
       lastTop = el.scrollTop;
     };
     const publish = (el: HTMLElement) => {

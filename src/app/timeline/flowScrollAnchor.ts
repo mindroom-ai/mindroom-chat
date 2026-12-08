@@ -1,4 +1,4 @@
-import { readScrollPadding } from '../ui/styles/threadHeaderInset';
+import { readScrollPadding, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 
 export const COLLAPSED_MESSAGE_SELECTOR = '[data-expanded="false"]';
 export const FLOW_ROW_ATTRIBUTE = 'data-flow-row';
@@ -66,11 +66,14 @@ export function firstFlowRowPast(rows: HTMLElement, line: number): number {
 export function captureFlowAnchor(
   scroller: HTMLElement,
   rows: HTMLElement,
-  clicked?: Element | null
+  clicked: Element | undefined,
+  dragging: boolean
 ): FlowAnchor | undefined {
   const view = scroller.getBoundingClientRect();
   const padding = readScrollPadding(scroller);
-  const line = view.top + padding.top;
+  // During a drag the painted header, not its transparent bottom gap, covers the rows.
+  const inset = dragging ? readVisibleTopInset(scroller) : padding.top;
+  const line = view.top + inset;
   let row = clicked?.closest(`[${FLOW_ROW_ATTRIBUTE}]`);
   let block = row?.parentElement === rows ? clicked : undefined;
   if (!block) {
@@ -80,10 +83,16 @@ export function captureFlowAnchor(
     const box = row.getBoundingClientRect();
     if (box.top < line - 1) {
       const next = rows.children[index + 1];
-      if (next && next.getBoundingClientRect().top < (line + view.bottom - padding.bottom) / 2) {
+      // Keep the row the reader is dragging into view, even if only a sliver has emerged.
+      // Anchoring its successor would scroll backward if a preview grows inside the row.
+      if (
+        !dragging &&
+        next &&
+        next.getBoundingClientRect().top < (line + view.bottom - padding.bottom) / 2
+      ) {
         row = next;
       } else {
-        block = findVisibleBlockInRow(row, scroller, padding.top)?.element;
+        block = findVisibleBlockInRow(row, scroller, inset)?.element;
       }
     }
   }
