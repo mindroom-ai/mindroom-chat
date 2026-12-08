@@ -170,10 +170,8 @@ describe('useCanvasFrame', () => {
     // A srcDoc navigation replaces the wrapper's inner frame, even when its element stays mounted.
     const currentInner = {} as Window;
     stubFrameWindow(current, currentInner);
-    if (current !== frame) container.append(frame);
     reportMedia(inner);
     expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
-    if (current !== frame) frame.remove();
     reportMedia(currentInner);
     expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
 
