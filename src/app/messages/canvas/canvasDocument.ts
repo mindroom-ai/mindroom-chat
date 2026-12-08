@@ -2,7 +2,6 @@ import type { CanvasMediaUsage } from '../../diagnostics/mediaMemory';
 import { CANVAS_LIBRARY_NAMES, canvasLibraries } from './canvasLibraries';
 import { canvasThemeCss, FALLBACK_CANVAS_THEMES, type CanvasTheme } from './canvasTheme';
 
-export type { CanvasMediaUsage };
 export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';

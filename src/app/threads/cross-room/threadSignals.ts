@@ -157,12 +157,12 @@ const newestReply = (replies: Shown[]): Shown | undefined =>
 
 /** A thread's message as the timeline gives it to a plugin's message renderer: its newest edit. */
 const threadMessagePluginEvent = (
-  room: Room,
+  roomId: string,
   event: MatrixEvent,
   content: Readonly<Record<string, unknown>>
 ): PluginEvent => ({
   eventId: event.getId(),
-  roomId: room.roomId,
+  roomId,
   type: event.getType(),
   sender: event.getSender() ?? '',
   content,
@@ -182,7 +182,8 @@ export const threadRootPluginEvent = (
   }
   const thread = room.getThread(entry.threadRootId);
   const root = thread?.rootEvent ?? room.findEventById(entry.threadRootId);
-  return root ? threadMessagePluginEvent(room, root, shownOf(root, thread).content) : undefined;
+  if (!root) return undefined;
+  return threadMessagePluginEvent(room.roomId, root, shownOf(root, thread).content);
 };
 
 const countsAsNews = (
@@ -226,18 +227,15 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
 };
 
 const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
-  const eventId = event.getId();
-  const sender = event.getSender() ?? '';
-  const type = event.getType();
-  const ts = event.getTs();
+  const pluginEvent = threadMessagePluginEvent(roomId, event, content);
   return {
-    eventId: eventId ?? '',
-    senderId: sender,
-    ts,
+    eventId: pluginEvent.eventId ?? '',
+    senderId: pluginEvent.sender,
+    ts: event.getTs(),
     preview: previewOf(content),
-    // Only presentation code needs this projection. Keep SDK objects out of the getter.
+    // Return a fresh copy without retaining the SDK event.
     get event(): PluginEvent {
-      return { eventId, roomId, type, sender, content };
+      return { ...pluginEvent };
     },
   };
 };

@@ -1102,13 +1102,18 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       { opened: true }
     );
 
-    expect(readThreadSignals(room, ROOT, ME, NOW).lastReply?.event).toEqual({
+    const { lastReply } = readThreadSignals(room, ROOT, ME, NOW);
+    const pluginEvent = lastReply?.event;
+    expect(pluginEvent).toEqual({
       eventId: '$r',
       roomId: ROOM_ID,
       type: 'm.room.message',
       sender: AGENT,
       content: { msgtype: 'm.text', body: 'Hello', ...card },
     });
+    const nextPluginEvent = lastReply?.event;
+    expect(nextPluginEvent).not.toBe(pluginEvent);
+    expect(nextPluginEvent?.content).toBe(pluginEvent?.content);
   });
 
   it('keeps the MindRoom metadata an edit carries beside m.new_content, as the timeline does', async () => {
