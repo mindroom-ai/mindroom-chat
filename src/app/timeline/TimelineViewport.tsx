@@ -465,6 +465,7 @@ export type TimelineViewportProps = {
   filterBar?: ReactNode;
   find?: ReturnType<typeof useTimelineFind>;
   unreadActions?: ReactNode;
+  stickyTop?: ReactNode;
   contentTop?: ReactNode;
   contentBottom?: ReactNode;
   topSentinel?: ReactNode;
@@ -518,6 +519,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
   }, []);
   useEffect(() => () => notifyTimelineRowsChanged(), []);
   const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
+  const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
   const reveal = useMemo(
@@ -576,17 +578,31 @@ export function TimelineViewport(p: TimelineViewportProps) {
         ref={scroll.attachScroll}
         tabIndex={p.tiles.threadId || find ? -1 : undefined}
         className={overlay.Scroll}
+        style={hasStickyTop ? { display: 'flex', flexDirection: 'column' } : undefined}
         visibility="Hover"
         size="300"
       >
         {latestAtTop && latestEndAnchor}
+        {/* Keep the sticky containing block spanning the held-end spacer, not just contentRef. */}
+        {hasStickyTop && (
+          <>
+            <div aria-hidden style={{ height: overlay.topInset, flexShrink: 0 }} />
+            {p.stickyTop}
+          </>
+        )}
         <Box
           ref={scroll.contentRef}
           direction="Column"
           justifyContent={p.justifyContent}
           style={{
-            minHeight: '100%',
-            paddingTop: overlay.topInset,
+            ...(hasStickyTop
+              ? {
+                  // Fill short threads without letting the held spacer take space from contentRef.
+                  flex: '0 0 auto',
+                  minHeight: `calc(100% - ${overlay.controlsTopInset})`,
+                  paddingTop: 0,
+                }
+              : { minHeight: '100%', paddingTop: overlay.topInset }),
             paddingBottom: `calc(${overlay.footerInset} + ${config.space.S400})`,
           }}
         >

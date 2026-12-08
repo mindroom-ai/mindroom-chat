@@ -8,12 +8,14 @@ import type { OpenRoomEventHandler } from './roomEventOpenController';
 type RoomTimelineMinimapOptions = {
   threadEvents: readonly MatrixEvent[];
   scrollRef: RefObject<HTMLElement | null>;
+  contentRef: RefObject<HTMLElement | null>;
   handleOpenEvent: OpenRoomEventHandler;
 };
 
 export const useRoomTimelineMinimap = ({
   threadEvents,
   scrollRef,
+  contentRef,
   handleOpenEvent,
 }: RoomTimelineMinimapOptions) => {
   const { t } = useTranslation();
@@ -37,7 +39,7 @@ export const useRoomTimelineMinimap = ({
     () => (minimapEnabled ? deriveTimelineMinimapItems(threadEvents, t) : []),
     [minimapEnabled, threadEvents, t]
   );
-  useTimelineMinimapInView(scrollRef, minimapItems, minimapStripMap, minimapEnabled);
+  useTimelineMinimapInView(scrollRef, contentRef, minimapItems, minimapStripMap, minimapEnabled);
   const handleMinimapSelect = useCallback(
     (item: TimelineMinimapItem) => {
       void handleOpenEvent(item.id, false);

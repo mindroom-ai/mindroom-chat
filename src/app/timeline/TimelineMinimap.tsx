@@ -35,10 +35,11 @@ const resolveStripClass = (distance: number | null): string => {
 /**
  * Keeps each stripe's `data-in-view` flag in sync with the scroll viewport
  * without re-rendering: stripes register DOM nodes in `stripMap` and this
- * hook mutates their dataset on scroll frames.
+ * hook mutates their dataset after scrolls and layout changes.
  */
 export const useTimelineMinimapInView = (
   scrollRef: RefObject<HTMLElement | null>,
+  contentRef: RefObject<HTMLElement | null>,
   items: readonly TimelineMinimapItem[],
   stripMap: Map<string, HTMLSpanElement>,
   enabled: boolean
@@ -90,20 +91,43 @@ export const useTimelineMinimapInView = (
 
     schedule();
     scrollElement.addEventListener('scroll', schedule, { passive: true });
-    // Layout can shift without a scroll event (window resize, collapsibles
-    // expanding, media loading), so track container and content size too.
-    let resizeObserver: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(schedule);
-      resizeObserver.observe(scrollElement);
-      if (scrollElement.firstElementChild) resizeObserver.observe(scrollElement.firstElementChild);
-    }
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    let observed = new Set<Element>();
+    const syncObserved = () => {
+      if (!resizeObserver) return;
+      const content = contentRef.current;
+      const next = new Set<Element>([scrollElement]);
+      if (content) next.add(content);
+      // Leading siblings can move the rows without resizing the scroller or content.
+      for (const child of scrollElement.children) {
+        next.add(child);
+        if (child === content) break;
+      }
+      for (const element of observed) {
+        if (!next.has(element)) resizeObserver.unobserve(element);
+      }
+      for (const element of next) {
+        if (!observed.has(element)) resizeObserver.observe(element);
+      }
+      observed = next;
+    };
+    syncObserved();
+    const mutationObserver =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(() => {
+            syncObserved();
+            schedule();
+          });
+    mutationObserver?.observe(scrollElement, { childList: true });
     return () => {
       scrollElement.removeEventListener('scroll', schedule);
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [scrollRef, items, stripMap, enabled]);
+  }, [scrollRef, contentRef, items, stripMap, enabled]);
 };
 
 type TimelineMinimapProps = {

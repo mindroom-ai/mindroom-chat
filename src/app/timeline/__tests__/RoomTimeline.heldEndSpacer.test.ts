@@ -79,6 +79,14 @@ type CommitSnapshot = {
   spacerAriaHidden: unknown;
   spacerCountInsideContent: number;
   scrollChildRoles: string[];
+  threadHeaderParent?: 'scroll' | 'content' | 'other';
+  rowsParentIsContent: boolean;
+};
+
+const hostParent = (node: ReactTestInstance) => {
+  let parent = node.parent;
+  while (parent && typeof parent.type !== 'string') parent = parent.parent;
+  return parent;
 };
 
 const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot => {
@@ -87,8 +95,10 @@ const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot
     (node) => node.type === 'div' && node.props['data-timeline-rows'] !== undefined
   );
   const content = renderer.root.find(
-    (node) => node.type === 'div' && node.props.style?.minHeight === '100%'
+    (node) => node.type === 'div' && node.props.direction === 'Column' && node.props.justifyContent
   );
+  const [header] = scroll.findAllByProps({ 'data-thread-header': '' });
+  const headerParent = header && hostParent(header);
   const directChildren = scroll.children.filter(
     (child): child is ReactTestInstance => typeof child !== 'string'
   );
@@ -111,6 +121,10 @@ const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot
       (node) => node.props['data-held-end-spacer'] !== undefined
     ).length,
     scrollChildRoles,
+    threadHeaderParent:
+      header &&
+      (headerParent === scroll ? 'scroll' : headerParent === content ? 'content' : 'other'),
+    rowsParentIsContent: hostParent(inner) === content,
   };
 };
 
@@ -167,8 +181,8 @@ const makeNodeMock = (
     if (element.type === scrollType) return scrollElement;
     const props = element.props as Record<string, unknown> | undefined;
     if (props?.['data-timeline-rows'] !== undefined) return innerElement;
-    const style = props?.style as { minHeight?: string } | undefined;
-    if (element.type === 'div' && style?.minHeight === '100%') return contentElement;
+    if (element.type === 'div' && props?.direction === 'Column' && props.justifyContent)
+      return contentElement;
     return null;
   };
 };
@@ -236,12 +250,16 @@ const stubPaddingStyle = (paddingTop: string, paddingBottom: string) =>
 importBeforeTests(() => import('../RoomTimeline'));
 
 describe('RoomTimeline held-list end spacer', () => {
-  it('renders growth spacer outside contentRef before latestEndAnchor and clears', async () => {
+  it('keeps the sticky header and growth spacer outside the observed rows content during held commits', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     const { room, rootId } = setupThread('$harbor-growth');
     const styleSpy = stubPaddingStyle('0px', '40px');
-    const element = React.createElement(Harness, { room, threadId: rootId });
+    const element = React.createElement(Harness, {
+      room,
+      threadId: rootId,
+      extraProps: { threadHeader: React.createElement('section', null, 'Harbor log') },
+    });
     let renderer: ReturnType<typeof create> | undefined;
 
     try {
@@ -266,6 +284,8 @@ describe('RoomTimeline held-list end spacer', () => {
         spacerAriaHidden: true,
         spacerCountInsideContent: 0,
         scrollChildRoles: ['content', 'spacer', 'endAnchor'],
+        threadHeaderParent: 'scroll',
+        rowsParentIsContent: true,
       });
       expect(commits[1]).toMatchObject({
         innerHeight: 500,
