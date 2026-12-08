@@ -133,19 +133,22 @@ const readCanvas = (value: unknown): ChatUiCanvas | undefined => {
   return document ? { title, document, ...readPresentation(value) } : undefined;
 };
 
-/**
- * The title of the canvas a notice shows. The notice's body is the fallback for other Matrix
- * clients ("Open it in MindRoom Chat"), so Chat names the canvas by its title instead.
- */
-export const readCanvasNoticeTitle = (content: Record<string, unknown>): string | undefined => {
+const readCanvasNoticeData = (content: Record<string, unknown>) => {
   const data = content[CHAT_UI_ACTION_KEY];
   return content.msgtype === 'm.notice' &&
     record(data) &&
     data.version === 1 &&
     data.action === 'show_canvas'
-    ? readCanvas(data.canvas)?.title
+    ? data
     : undefined;
 };
+
+/**
+ * The title of the canvas a notice shows. The notice's body is the fallback for other Matrix
+ * clients ("Open it in MindRoom Chat"), so Chat names the canvas by its title instead.
+ */
+export const readCanvasNoticeTitle = (content: Record<string, unknown>): string | undefined =>
+  readCanvas(readCanvasNoticeData(content)?.canvas)?.title;
 
 const AUTHORITY_FIELDS = [
   'version',
@@ -189,16 +192,38 @@ export const readCanvasEdit = (
 };
 
 const readLatestCanvas = (
-  event: MatrixEvent,
   eventId: string,
   sender: string,
-  original: Record<string, unknown>
+  original: Record<string, unknown>,
+  edit: MatrixEvent | null | undefined
 ): LatestCanvas | undefined => {
-  const originalCanvas = readCanvas(original.canvas);
-  const fallback = originalCanvas
-    ? { canvas: originalCanvas, revisionEventId: eventId }
-    : undefined;
-  return readCanvasEdit(event.replacingEvent(), sender, original) ?? fallback;
+  const updated = readCanvasEdit(edit, sender, original);
+  if (updated) return updated;
+  const canvas = readCanvas(original.canvas);
+  return canvas ? { canvas, revisionEventId: eventId } : undefined;
+};
+
+/** The canvas a message notice shows, without the viewer's open or auto-run permissions. */
+export const readCanvasNoticeRevision = (
+  event: MatrixEvent,
+  edit: MatrixEvent | undefined
+): LatestCanvas | undefined => {
+  const eventId = event.getId();
+  const sender = event.getSender();
+  if (
+    !eventId?.startsWith('$') ||
+    !sender ||
+    event.getType() !== 'm.room.message' ||
+    event.getRelation()?.rel_type === 'm.replace' ||
+    event.isRedacted() ||
+    event.status
+  )
+    return undefined;
+  const original = readCanvasNoticeData(event.getOriginalContent());
+  if (!original) return undefined;
+  const editedContent = edit?.getContent<Record<string, unknown>>()['m.new_content'];
+  if (record(editedContent) && editedContent.msgtype !== 'm.notice') return undefined;
+  return readLatestCanvas(eventId, sender, original, edit);
 };
 
 /**
@@ -291,7 +316,7 @@ export const readChatUiAction = (
     return { ...target, action: 'open_panel', panel: 'members' };
   }
   if (data.action === 'show_canvas') {
-    const latest = readLatestCanvas(event, eventId, sender, data);
+    const latest = readLatestCanvas(eventId, sender, data, event.replacingEvent());
     if (!latest) return undefined;
     const shared = data.share_state === true ? { shareState: true as const } : {};
     const inline = data.inline === true ? { inline: true as const } : {};

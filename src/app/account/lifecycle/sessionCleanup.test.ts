@@ -7,6 +7,8 @@ import {
 } from '../../computer/computerServiceSettings';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../../composer/roomInputDrafts';
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
+import { clearCanvasPageCache } from '../../messages/canvas/useCanvasPage';
+import { clearInlineCanvasHeightCache } from '../../messages/canvas/inlineCanvasHeightCache';
 import { clearAttachmentRepositoryMemory } from '../../event-store/cache/attachmentRepository';
 import { clearIOSPushState } from '../../notifications/push/iosPush';
 import { clearRecentThreadsStore } from '../../event-store/threads/recentThreads';
@@ -53,6 +55,11 @@ import {
 
 vi.mock('../../matrix/protocol/longText', () => ({
   clearLongTextHydrationCache: vi.fn(),
+}));
+
+vi.mock('../../messages/canvas/useCanvasPage', () => ({ clearCanvasPageCache: vi.fn() }));
+vi.mock('../../messages/canvas/inlineCanvasHeightCache', () => ({
+  clearInlineCanvasHeightCache: vi.fn(),
 }));
 
 vi.mock('../../event-store/cache/attachmentRepository', () => ({
@@ -392,6 +399,8 @@ describe('MindRoom session cleanup', () => {
     expect(vi.mocked(clearThreadSummarySharedState)).toHaveBeenCalledWith('session-a');
     expect(vi.mocked(clearIOSPushState)).toHaveBeenCalledWith('session-a');
     expect(vi.mocked(clearLongTextHydrationCache)).toHaveBeenCalledTimes(1);
+    expect(clearCanvasPageCache).toHaveBeenCalledTimes(1);
+    expect(clearInlineCanvasHeightCache).toHaveBeenCalledTimes(1);
     expect(vi.mocked(clearAttachmentRepositoryMemory)).toHaveBeenCalledTimes(1);
   });
 

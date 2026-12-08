@@ -5,22 +5,36 @@ import { resolveComputerApiUrl } from './api';
 /** Each MindRoom agent's server in a room, as state keyed by the agent's own user ID. */
 export const MINDROOM_SERVER_EVENT = 'io.mindroom.server';
 
+export type MatrixHttpHint = { v: 1; deviceId?: string };
+
 export type AgentServer = {
   agentUserId: string;
-  apiUrl: string;
-  computer: boolean;
+  apiUrl?: string;
+  computer?: boolean;
+  matrixHttp?: MatrixHttpHint;
   ts: number;
 };
 
 /** Read one agent's server from state `agentRoomState` already checked the agent published about itself. */
 export const parseAgentServer = (event: MatrixEvent): AgentServer | undefined => {
-  const { api_origin: origin, computer } = event.getContent();
+  const { api_origin: origin, computer, matrix_http } = event.getContent();
   const apiUrl = typeof origin === 'string' ? resolveComputerApiUrl(origin) : undefined;
-  if (!apiUrl) return undefined;
+  const name: unknown = matrix_http?.device_id;
+  const matrixHttp: MatrixHttpHint | undefined =
+    matrix_http?.v === 1
+      ? {
+          v: 1,
+          ...(typeof name === 'string' && name.length && name.length <= 255
+            ? { deviceId: name }
+            : {}),
+        }
+      : undefined;
+  if (!apiUrl && !matrixHttp) return undefined;
   return {
     agentUserId: event.getSender()!,
     apiUrl,
-    computer: computer === true,
+    ...(typeof computer === 'boolean' ? { computer } : {}),
+    ...(matrixHttp ? { matrixHttp } : {}),
     ts: event.getTs(),
   };
 };
@@ -45,7 +59,7 @@ export const isLoopbackOrigin = (origin: string): boolean => {
 
 /** Each distinct server origin, newest first. */
 export const distinctServerUrls = (servers: AgentServer[]): string[] => [
-  ...new Set([...servers].sort((a, b) => b.ts - a.ts).map((server) => server.apiUrl)),
+  ...new Set([...servers].sort((a, b) => b.ts - a.ts).flatMap((server) => server.apiUrl ?? [])),
 ];
 
 /**
@@ -73,13 +87,16 @@ let warnedUnchecked = false;
 export const trustedServers = (
   servers: AgentServer[],
   trusted: Set<string> | undefined
-): AgentServer[] => {
-  if (trusted) return servers.filter((server) => trusted.has(server.apiUrl));
-  if (servers.length > 0 && !warnedUnchecked) {
+): (AgentServer & { apiUrl: string })[] => {
+  const direct = servers.filter(
+    (server): server is AgentServer & { apiUrl: string } => !!server.apiUrl
+  );
+  if (trusted) return direct.filter((server) => trusted.has(server.apiUrl));
+  if (direct.length > 0 && !warnedUnchecked) {
     warnedUnchecked = true;
     console.warn(
       'MindRoom servers that agents publish are used unchecked: config.json sets no usable mindroom.computers.apiUrl and no mindroom.computers.trustedApiUrls.'
     );
   }
-  return servers;
+  return direct;
 };

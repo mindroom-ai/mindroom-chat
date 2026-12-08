@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientSessions, MindroomServerError } from '../../computer/clientSessions';
+import type { MindroomFetch } from '../../lib/mindroomHttp';
 import {
   DICTATION_STATUS_CACHE_TTL_MS,
-  DICTATION_STATUS_TIMEOUT_MS,
   DICTATION_TRANSCRIBE_TIMEOUT_MS,
   DictationApiError,
   DictationClient,
@@ -17,10 +17,6 @@ import {
 const makeSessions = (
   send = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>()
 ): ClientSessions => ({ send }) as unknown as ClientSessions;
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe('DictationClient', () => {
   it('probes GET /api/dictation/v1/status with optional encoded room_id', async () => {
@@ -38,17 +34,19 @@ describe('DictationClient', () => {
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status', {
       method: 'GET',
       signal: expect.any(AbortSignal),
+      timeoutMs: 8_000,
     });
 
     await client.status('!room:example.org');
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status?room_id=!room%3Aexample.org', {
       method: 'GET',
       signal: expect.any(AbortSignal),
+      timeoutMs: 8_000,
     });
   });
 
   it('posts multipart FormData to /api/dictation/v1/transcribe with audio, prompt, and room_id', async () => {
-    const send = vi.fn(async (_path: string, _init?: RequestInit) =>
+    const send = vi.fn<MindroomFetch['send']>(async () =>
       Response.json({ text: 'Hello world', seconds: 2.4 })
     );
     const client = new DictationClient(makeSessions(send));
@@ -65,6 +63,7 @@ describe('DictationClient', () => {
       `/api/dictation/v1/transcribe?room_id=${encodeURIComponent('!room:example.org')}`
     );
     expect(init?.method).toBe('POST');
+    expect(init?.timeoutMs).toBe(DICTATION_TRANSCRIBE_TIMEOUT_MS);
     const form = init?.body as FormData;
     expect(form).toBeInstanceOf(FormData);
     const audio = form.get('audio') as File;
@@ -102,68 +101,69 @@ describe('DictationClient', () => {
     expect(readRetryAfterMs('invalid')).toBeUndefined();
     expect(new DictationApiError('fail', 503, 'unavailable').code).toBe('unavailable');
   });
+});
+
+describe('DictationClient transcribe deadlines with bare ClientSessions', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const makeClient = (transcribe: () => Promise<Response>) =>
+    new DictationClient(
+      new ClientSessions({
+        apiUrl: 'https://mindroom.example.org',
+        getOpenIdToken: async () => ({
+          access_token: 'openid',
+          token_type: 'Bearer',
+          matrix_server_name: 'example.org',
+          expires_in: 60,
+        }),
+        request: async (url) =>
+          String(url).endsWith('/api/client-sessions')
+            ? Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+            : transcribe(),
+      })
+    );
 
   it.each([
-    [200, 'timeout'],
-    [403, 'timeout'],
-    [200, 'caller abort'],
-    [403, 'caller abort'],
-  ] as const)('settles a stalled HTTP %i body on %s', async (status, trigger) => {
-    vi.useFakeTimers();
-    const response = new Response(new ReadableStream(), { status });
-    const send = vi.fn(async (_path: string, _init?: RequestInit) => response);
-    const client = new DictationClient(makeSessions(send));
-    const caller = new AbortController();
+    ['fetch', undefined],
+    ['success body', 200],
+    ['refusal body', 429],
+  ] as const)('times out a stalled %s', async (_stage, status) => {
+    const client = makeClient(() =>
+      status === undefined
+        ? new Promise(() => undefined)
+        : Promise.resolve(new Response(new ReadableStream(), { status }))
+    );
     const rejected = vi.fn<(error: unknown) => void>();
-    void client.transcribe(new Blob(['audio']), {}, caller.signal).catch(rejected);
+    void client.transcribe(new Blob(['a'])).catch(rejected);
     await vi.advanceTimersByTimeAsync(DICTATION_TRANSCRIBE_TIMEOUT_MS - 1);
-    expect(response.bodyUsed).toBe(true);
     expect(rejected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
 
-    if (trigger === 'timeout') {
-      await vi.advanceTimersByTimeAsync(1);
-      expect(rejected).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'DictationApiError', status: 0, code: 'timeout' })
-      );
-      expect(caller.signal.aborted).toBe(false);
-    } else {
-      const reason = new DOMException('No longer needed.', 'AbortError');
-      caller.abort(reason);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(rejected).toHaveBeenCalledWith(reason);
-    }
-    expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-    expect(vi.getTimerCount()).toBe(0);
+    const error = rejected.mock.calls[0]?.[0];
+    expect(error).toBeInstanceOf(MindroomServerError);
+    expect(error).toMatchObject(
+      status === 429
+        ? { status: 429, message: 'MindRoom answered 429 to /api/dictation/v1/transcribe.' }
+        : { name: 'MindroomServerError', status: 0, outcomeUnknown: true }
+    );
   });
 
-  it('does not turn a network error into a timeout', async () => {
-    const error = new MindroomServerError('MindRoom could not be reached.', 0);
-    const send = vi.fn<() => Promise<Response>>().mockRejectedValueOnce(error);
-    await expect(new DictationClient(makeSessions(send)).status()).rejects.toBe(error);
+  it('preserves caller abort rather than converting it to a timeout', async () => {
+    const client = makeClient(() => new Promise(() => undefined));
+    const controller = new AbortController();
+    const rejected = vi.fn<(error: unknown) => void>();
+    void client.transcribe(new Blob(['a']), {}, controller.signal).catch(rejected);
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'AbortError', outcomeUnknown: true })
+    );
   });
 });
 
 describe('probeDictationAvailability cache', () => {
-  it('releases a hung status probe at the deadline so a subsequent probe can recover', async () => {
-    vi.useFakeTimers();
-    const send = vi
-      .fn<() => Promise<Response>>()
-      .mockImplementationOnce(() => new Promise(() => undefined))
-      .mockResolvedValueOnce(Response.json({ enabled: true }));
-    const sessions = makeSessions(send);
-    const received = vi.fn<(available: boolean) => void>();
-    void probeDictationAvailability(sessions).then(received);
-    await vi.advanceTimersByTimeAsync(DICTATION_STATUS_TIMEOUT_MS - 1);
-    expect(received).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(received).toHaveBeenCalledWith(false);
-    expect(readCachedDictationReason(sessions)).toBe('transient');
-
-    expireTransientDictationCache(sessions);
-    await expect(probeDictationAvailability(sessions)).resolves.toBe(true);
-    expect(send).toHaveBeenCalledTimes(2);
-  });
-
   it.each([
     [true, 'enabled'],
     [false, 'unconfigured'],

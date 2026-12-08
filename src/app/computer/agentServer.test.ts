@@ -36,7 +36,7 @@ describe('MindRoom server state', () => {
     expect(
       parseAgentServer(serverEvent({ api_origin: 'https://mind.example.org', computer: 'yes' }))
         ?.computer
-    ).toBe(false);
+    ).toBeUndefined();
   });
 
   it.each([
@@ -151,8 +151,8 @@ describe('trusted MindRoom servers', () => {
     expect(fresh.trustedServers([], undefined)).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
     const servers = [server('https://other.example.org')];
-    expect(fresh.trustedServers(servers, undefined)).toBe(servers);
-    expect(fresh.trustedServers(servers, undefined)).toBe(servers);
+    expect(fresh.trustedServers(servers, undefined)).toEqual(servers);
+    expect(fresh.trustedServers(servers, undefined)).toEqual(servers);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });

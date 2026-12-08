@@ -2,8 +2,13 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { clientSessions } from '../../computer/clientSessions';
+import { mindroomTransport } from '../../computer/mindroomTransport';
 import { putSession } from '../../matrix/session/sessions';
-import { removeCurrentClientSessionAndReload } from './sessionLifecycle';
+import {
+  clearAllCacheAndReload,
+  logoutClient,
+  removeCurrentClientSessionAndReload,
+} from './sessionLifecycle';
 
 // What happened, in order: each request (`<method> <url> <bearer>`), a call's leave and the reload.
 const steps = vi.hoisted(() => [] as string[]);
@@ -77,3 +82,40 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
     'reload',
   ]);
 });
+
+it.each(['logout', 'remove', 'clear cache'] as const)(
+  'flushes transport leaves before stopping sync or logging out (%s)',
+  async (teardown) => {
+    const alice = putSession({
+      baseUrl: 'https://matrix.example.org',
+      userId: ALICE,
+      deviceId: 'DEVICE',
+      accessToken: 'token',
+    });
+    const mx = {
+      getHomeserverUrl: () => 'https://matrix.example.org',
+      getSafeUserId: () => ALICE,
+      getUserId: () => ALICE,
+      getDeviceId: () => alice.deviceId,
+      stopClient: () => {
+        steps.push('stop');
+      },
+      logout: async () => {
+        steps.push('logout');
+      },
+      clearStores: () => Promise.resolve(),
+    } as unknown as MatrixClient;
+    mindroomTransport(mx, { directOrigin: 'https://mindroom.example.org' }).beforeRevoke(
+      async () => {
+        await Promise.resolve();
+        steps.push('leave');
+      }
+    );
+    if (teardown === 'logout') await logoutClient(mx);
+    else if (teardown === 'remove') await removeCurrentClientSessionAndReload(mx, alice);
+    else await clearAllCacheAndReload(mx);
+    expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);
+    if (teardown === 'logout') expect(steps[2]).toBe('logout');
+    expect(steps.filter((step) => step === 'leave')).toHaveLength(1);
+  }
+);

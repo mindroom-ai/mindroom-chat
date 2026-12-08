@@ -6,6 +6,14 @@ import { createEditor, Transforms, type Descendant } from 'slate';
 import { withHistory } from 'slate-history';
 import { Editable, ReactEditor, Slate, withReact } from 'slate-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ClientSessions, MindroomServerError } from '../../computer/clientSessions';
+import { MindroomTransport } from '../../computer/mindroomTransport';
+import {
+  matrixPeerKey,
+  responseTargetKeys,
+  type MindroomFetch,
+  type MindroomRequestInit,
+} from '../../lib/mindroomHttp';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { toPlainText } from '../../editor/output';
 import { BlockType } from '../../editor/types';
@@ -20,19 +28,25 @@ import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAi
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
 
+const WRITER = 'https://writer.example.org';
 const { send, capture, mockSessions } = vi.hoisted(() => {
   const send = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>();
   return {
     send,
     capture: vi.fn<DictationCaptureFactory>(),
-    mockSessions: new Map<string, { send: typeof send }>(),
+    mockSessions: new Map<string, MindroomFetch>(),
   };
 });
 let fallback = false;
 let noRoomRoute: 'unavailable' | 'untrusted' | undefined;
+const transportFor = (url: string) => {
+  const transport = mockSessions.get(url) ?? { send };
+  mockSessions.set(url, transport);
+  return transport;
+};
 vi.mock('../../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({
-    apiUrl: fallback || noRoomRoute ? undefined : 'https://writer.example.org',
+    transport: fallback || noRoomRoute ? undefined : transportFor(WRITER),
     hasAgent: !fallback,
     unavailable: noRoomRoute === 'unavailable',
     pending: false,
@@ -41,17 +55,10 @@ vi.mock('../../computer/useRoomMindroomServer', () => ({
 vi.mock('../../computer/useComputerApiUrl', () => ({
   useComputerApiUrls: () => ({ urls: ['https://instance.example.org'] }),
 }));
-vi.mock('../../computer/clientSessions', async (actual) => {
-  const mx = await actual<typeof import('../../computer/clientSessions')>();
-  return {
-    ...mx,
-    clientSessions: (_mx: unknown, url: string) => {
-      const sessions = mockSessions.get(url) ?? { send };
-      mockSessions.set(url, sessions);
-      return sessions;
-    },
-  };
-});
+vi.mock('../../computer/mindroomTransport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../computer/mindroomTransport')>()),
+  directMindroomTransport: (_mx: unknown, url: string) => transportFor(url),
+}));
 vi.mock('../dictation/dictationAudioCapture', () => ({
   createDefaultDictationCaptureFactory: () => capture,
 }));
@@ -217,6 +224,66 @@ const body = (nth = 0): unknown => {
   const call = send.mock.calls.filter(([path]) => path.endsWith('/rewrite'))[nth];
   return JSON.parse(String(call?.[1]?.body));
 };
+
+it('sends one rewrite to the Matrix agent that answered while direct was stalled', async () => {
+  vi.useFakeTimers();
+  const direct = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/api/client-sessions') {
+      return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+    }
+    if (init?.method === 'POST') throw new TypeError('Direct endpoint is still unreachable');
+    return new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+    });
+  });
+  const sessions = new ClientSessions({
+    apiUrl: WRITER,
+    request: direct,
+    getOpenIdToken: async () => ({
+      access_token: 'test',
+      token_type: 'Bearer',
+      matrix_server_name: 'example.org',
+      expires_in: 60,
+    }),
+  });
+  let statusTarget: string | undefined;
+  const matrix = vi.fn<(path: string, init?: MindroomRequestInit) => Promise<Response>>(
+    async (path) => {
+      const url = new URL(path, WRITER);
+      if (url.pathname.endsWith('/rewrite')) return answer('A clearer sentence.');
+      const response = Response.json({ ...enabled, targetKey: 'ignored-wire-field' });
+      statusTarget = matrixPeerKey(
+        url.searchParams.get('room_id')!,
+        '@mindroom_writer:example.org'
+      );
+      responseTargetKeys.set(response, statusTarget);
+      return response;
+    }
+  );
+  const transport = new MindroomTransport(WRITER, WRITER, sessions, {
+    advertised: true,
+    send: matrix,
+  });
+  mockSessions.set(WRITER, transport);
+  try {
+    const { content } = await mount();
+    expect(find('AI edit')).toBeUndefined();
+    await act(async () => vi.advanceTimersByTimeAsync(4_000));
+    await click('AI edit');
+    await click('Run');
+    expect(matrix.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([
+      ['/api/composer/v1/rewrite', expect.objectContaining({ targetKey: statusTarget })],
+    ]);
+    expect(direct.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      '/api/client-sessions',
+      '/api/composer/v1/status',
+    ]);
+    expect(content()).toBe('A clearer sentence.');
+  } finally {
+    transport.dispose();
+  }
+});
 
 it('fixes a docked selection, diffs it, retries the original, and undoes losslessly', async () => {
   const { content, select, editable } = await mount();
@@ -661,6 +728,7 @@ it('hides stale availability while a failed status revalidation retries, but pre
 });
 
 it.each([
+  [0, true],
   [503, true],
   [503, false],
   [403, false],
@@ -673,10 +741,17 @@ it.each([
       .mockImplementationOnce(() => Response.json(enabled))
       .mockImplementation(() => Response.json({ ...enabled, enabled: stillEnabled }));
     const { content, editor } = await mount({ statusProbe });
-    send.mockResolvedValueOnce(new Response(null, { status }));
+    if (status === 0) {
+      send.mockRejectedValueOnce(
+        new MindroomServerError('Lost rewrite answer', 0, undefined, { outcomeUnknown: true })
+      );
+    } else {
+      send.mockResolvedValueOnce(new Response(null, { status }));
+    }
     await click('AI edit');
     await click('Run');
     expect(statusProbe).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls.filter(([path]) => path.endsWith('/rewrite'))).toHaveLength(1);
     expect(content()).toBe('A rough sentence.');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       'AI couldn’t edit the text'

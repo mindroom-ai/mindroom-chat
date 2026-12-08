@@ -22,7 +22,6 @@ import {
 } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { callStartingAtom, isCallLive, useInCall } from '../../calls/callStore';
-import { resolveComputerApiUrl } from '../../computer/api';
 import { computerOwnsKeyboardEvent, computerOwnsKeyboardFocus } from '../../computer/computerFocus';
 import { restoreEditorContent } from '../../editor/utils';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
@@ -76,6 +75,7 @@ import type {
   DictationSessionOptions,
   DictationTranscriber,
 } from './dictationSession';
+import { matchesDictationTarget } from './dictationTarget';
 import { insertDictatedText } from './insertDictatedText';
 import {
   createNativeIOSDictationTranscriber,
@@ -153,19 +153,6 @@ type SessionSelectionRef = {
 const keepTextFocus = (event: MouseEvent) => event.preventDefault();
 
 const mountedComposers = new Set<DictationComposerEntry>();
-
-const matchesOriginApiUrl = (
-  sessionOriginApiUrl: string | undefined,
-  composerApiUrl: string | undefined
-): boolean => {
-  if (sessionOriginApiUrl === undefined) return true;
-  if (composerApiUrl === NATIVE_IOS_DICTATION_ORIGIN) return sessionOriginApiUrl === composerApiUrl;
-  if (composerApiUrl === undefined) return false;
-  const normalizedOrigin = resolveComputerApiUrl(sessionOriginApiUrl);
-  return (
-    normalizedOrigin !== undefined && normalizedOrigin === resolveComputerApiUrl(composerApiUrl)
-  );
-};
 
 const nativeMicrophoneBusy = (store: ReturnType<typeof createStore>): boolean =>
   shouldUseNativeIOSMicrophone() && isCallLive(store);
@@ -264,20 +251,30 @@ export const useRoomInputDictation = ({
   const mx = useOptionalMatrixClient();
   const userId = mx?.getUserId() ?? undefined;
   const sessionId = getDictationSessionId(mx);
-  const { available, confirmed, temporarilyUnavailable, mode, nativeLocale, apiUrl, sessions } =
-    useDictationServer(roomId);
+  const {
+    available,
+    confirmed,
+    temporarilyUnavailable,
+    mode,
+    nativeLocale,
+    originTargetKey,
+    sessions,
+  } = useDictationServer(roomId);
   const provider = useMemo(() => {
     if (!confirmed) return undefined;
     if (mode === 'native-ios') {
       return {
         createClient: () => createNativeIOSDictationTranscriber(nativeLocale),
-        originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
+        target: { key: NATIVE_IOS_DICTATION_ORIGIN, roomId },
         warmSpeech: () => void prepareNativeIOSSpeech(nativeLocale).catch(() => undefined),
       };
     }
-    if (!sessions) return undefined;
-    return { createClient: () => new DictationClient(sessions), originApiUrl: apiUrl };
-  }, [apiUrl, confirmed, mode, nativeLocale, sessions]);
+    if (!sessions || !originTargetKey) return undefined;
+    return {
+      createClient: () => new DictationClient(sessions),
+      target: { key: originTargetKey, roomId },
+    };
+  }, [confirmed, mode, nativeLocale, originTargetKey, roomId, sessions]);
   const detachedSends = useAtomValue(detachedDictationSendsAtom);
   const detachedEntry = detachedSends.get(sendKey);
   const liveCapture = useAtomValue(liveCaptureAtom);
@@ -404,9 +401,9 @@ export const useRoomInputDictation = ({
       if (
         session &&
         !session.hasClient() &&
-        matchesOriginApiUrl(session.getOriginApiUrl(), provider.originApiUrl)
+        matchesDictationTarget(session.getTarget(), provider.target)
       ) {
-        session.attachClient(provider.createClient(), roomId, provider.originApiUrl);
+        session.attachClient(provider.createClient(), roomId);
       }
     };
     bindMatchingSession(liveSession);
@@ -489,7 +486,7 @@ export const useRoomInputDictation = ({
       const startPromise = startLiveDictation(store, {
         client: provider.createClient(),
         roomId,
-        originApiUrl: provider.originApiUrl,
+        target: provider.target,
         sessionId,
         createSession: callbacksRef.current.createSession,
       });

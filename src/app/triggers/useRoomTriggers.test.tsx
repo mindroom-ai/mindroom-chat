@@ -15,6 +15,8 @@ import {
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { EXTERNAL_TRIGGER_ID_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clientSessions } from '../computer/clientSessions';
+import { MindroomTransport } from '../computer/mindroomTransport';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
 import {
@@ -29,7 +31,7 @@ type SendFn = (path: string, init?: RequestInit) => Promise<Response>;
 const mocks = vi.hoisted(
   (): {
     send: ReturnType<typeof vi.fn<SendFn>>;
-    server: { apiUrl: string | undefined; pending: boolean };
+    server: { apiUrl: string | undefined; pending: boolean; transport?: MindroomTransport };
   } => ({
     send: vi.fn<SendFn>(),
     server: { apiUrl: 'https://mindroom.example.org', pending: false },
@@ -37,9 +39,17 @@ const mocks = vi.hoisted(
 );
 
 vi.mock('../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => mocks.server,
+  useRoomMindroomServer: () => ({
+    ...mocks.server,
+    transport:
+      mocks.server.transport ??
+      (mocks.server.apiUrl
+        ? { key: mocks.server.apiUrl, directOrigin: mocks.server.apiUrl, send: mocks.send }
+        : undefined),
+  }),
 }));
-vi.mock('../computer/clientSessions', () => ({
+vi.mock('../computer/clientSessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: () => ({ send: mocks.send }),
 }));
 
@@ -356,6 +366,39 @@ describe('useRoomTriggers', () => {
     ]);
   });
 
+  it.each(['network error', 'non-OK HTTP'])(
+    'tries the direct room endpoint on a hybrid route after an aggregate %s',
+    async (failure) => {
+      const apiUrl = 'https://hybrid-room-triggers.example.org';
+      const matrixSend = vi.fn(async () => new Response(null, { status: 404 }));
+      const transport = new MindroomTransport('hybrid-room', apiUrl, clientSessions(mx, apiUrl), {
+        send: matrixSend,
+      });
+      mocks.server = { apiUrl, pending: false, transport };
+      const roomPath = `/api/rooms/${encodeURIComponent(ROOM_ID)}/triggers`;
+      mocks.send.mockImplementation(async (path) => {
+        if (path === roomPath) return Response.json({ triggers: [makeRow('direct-room')] });
+        if (failure === 'network error') throw new TypeError('Failed to fetch');
+        return new Response(null, { status: 500 });
+      });
+      try {
+        const { result } = renderHook(() => useRoomTriggers(makeRoom(ROOM_ID)), {
+          wrapper: makeWrapper(new QueryClient()),
+        });
+        await waitFor(() =>
+          expect(result.current.triggers.map((row) => row.triggerId)).toEqual(['direct-room'])
+        );
+        expect(mocks.send.mock.calls.map(([path]) => path)).toEqual([
+          '/api/client/triggers',
+          roomPath,
+        ]);
+        expect(matrixSend).not.toHaveBeenCalled();
+      } finally {
+        transport.dispose();
+      }
+    }
+  );
+
   it('falls back after a transport error without disabling the shared query', async () => {
     const apiUrl = 'https://cross-origin.example.org';
     mocks.server = { apiUrl, pending: false };
@@ -394,9 +437,11 @@ describe('useRoomTriggers', () => {
       throw new TypeError('Failed to fetch');
     });
     act(() => {
-      void invalidateTriggerQueries(queryClient, mx, apiUrl);
+      void invalidateTriggerQueries(queryClient, mx, { keys: [apiUrl] });
     });
-    expect(queryClient.getQueryState(clientTriggersOptions(mx, apiUrl).queryKey)).toMatchObject({
+    expect(
+      queryClient.getQueryState(clientTriggersOptions(mx, { key: apiUrl } as never).queryKey)
+    ).toMatchObject({
       status: 'pending',
       fetchStatus: 'fetching',
     });

@@ -11,13 +11,13 @@ import {
   TAIL_SEQ_OFFSET,
   type RecoveredDictationJournal,
 } from '../capture/captureJournal';
-import type { ClientSessions } from '../../computer/clientSessions';
+import { ClientSessions } from '../../computer/clientSessions';
 import {
   NativeIOSAudioError,
   shouldUseNativeIOSMicrophone,
   startNativeIOSDictationCapture,
 } from '../../native/nativeAudio';
-import { DictationApiError, DictationClient } from './api';
+import { DICTATION_TRANSCRIBE_TIMEOUT_MS, DictationApiError, DictationClient } from './api';
 import { createDictationRateBudget } from './dictationRefinement';
 import {
   DICTATION_FRAME_MS,
@@ -714,60 +714,55 @@ describe('createDictationSession', () => {
     return { rig, session };
   };
 
-  it.each(['primary', 'merged'])('does not re-upload a %s timeout during Finish', async (stage) => {
-    let rejectUpload!: (error: Error) => void;
-    const upload = new Promise<{ text: string; seconds: number }>((_resolve, reject) => {
-      rejectUpload = reject;
+  it('settles Finish after one hung upload and only retries it on request', async () => {
+    vi.useFakeTimers();
+    const transcribe = vi
+      .fn<() => Promise<Response>>()
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValueOnce(Response.json({ text: 'Recovered speech.', seconds: 1 }));
+    const sessions = new ClientSessions({
+      apiUrl: 'https://mindroom.example.org',
+      getOpenIdToken: async () => ({
+        access_token: 'openid',
+        token_type: 'Bearer',
+        matrix_server_name: 'example.org',
+        expires_in: 60,
+      }),
+      request: async (url) =>
+        String(url).endsWith('/api/client-sessions')
+          ? Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+          : transcribe(),
     });
-    const ok = { text: 'Recovered speech.', seconds: 1 };
-    const transcribe = vi.fn<DictationTranscriber['transcribe']>().mockResolvedValue(ok);
-    if (stage === 'merged') transcribe.mockResolvedValueOnce(ok);
-    transcribe.mockReturnValueOnce(upload);
-    const { rig, session } = await startTestSession(transcribe);
+    const rig = createFakeCaptureRig();
+    const session = createDictationSession({
+      client: new DictationClient(sessions),
+      captureFactory: rig.captureFactory,
+      loadVad: async () => makeVad(),
+    });
     try {
-      pushSpeechAndPause(rig.pushFrame);
-      await flushMicrotasks(25);
-      expect(transcribe).toHaveBeenCalledOnce();
+      expect(await session.start()).toBe(true);
+      await flushMicrotasks();
       for (let i = 0; i < 4; i += 1) rig.pushFrame(makeFrame(0.3));
       const finish = session.finish();
-      await flushMicrotasks(25);
-      expect(transcribe).toHaveBeenCalledTimes(stage === 'primary' ? 1 : 2);
-      rejectUpload(new DictationApiError('Dictation request timed out.', 0, 'timeout'));
+      await vi.advanceTimersByTimeAsync(DICTATION_TRANSCRIBE_TIMEOUT_MS - 1);
+      expect(transcribe).toHaveBeenCalledTimes(1);
+      expect(session.getSnapshot().phase).toBe('finishing');
 
+      await vi.advanceTimersByTimeAsync(1);
+      expect(session.getSnapshot()).toMatchObject({ phase: 'failed', failedSegments: 1 });
       await expect(finish).resolves.toMatchObject({
         status: 'failed',
-        failedSegments: 1,
-        errorMessage: 'Dictation request timed out.',
+        errorMessage: 'MindRoom request timed out.',
       });
-      expect(session.getSnapshot()).toMatchObject({
-        phase: 'failed',
-        hasVoiceAudio: true,
-        hasPartialText: true,
+      expect(transcribe).toHaveBeenCalledTimes(1);
+      await expect(session.retryFailed()).resolves.toMatchObject({
+        status: 'completed',
+        text: 'Recovered speech.',
       });
       expect(transcribe).toHaveBeenCalledTimes(2);
-      await expect(session.retryFailed()).resolves.toMatchObject({ status: 'completed' });
-      expect(transcribe).toHaveBeenCalledTimes(3);
     } finally {
       session.reset();
-    }
-  });
-
-  it('still retries a segment that timed out before Finish was pressed', async () => {
-    const timeout = new DictationApiError('Dictation request timed out.', 0, 'timeout');
-    const transcribe = vi
-      .fn<DictationTranscriber['transcribe']>()
-      .mockRejectedValueOnce(timeout)
-      .mockRejectedValueOnce(timeout)
-      .mockResolvedValueOnce({ text: 'Recovered speech.', seconds: 1 });
-    const { rig, session } = await startTestSession(transcribe, { sleep: async () => undefined });
-    try {
-      pushSpeechAndPause(rig.pushFrame);
-      await flushMicrotasks(25);
-      expect(session.getSnapshot()).toMatchObject({ phase: 'recording', failedSegments: 1 });
-      await expect(session.finish()).resolves.toMatchObject({ status: 'completed' });
-      expect(transcribe).toHaveBeenCalledTimes(3);
-    } finally {
-      session.reset();
+      vi.useRealTimers();
     }
   });
 
@@ -1402,7 +1397,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     const session = createDictationSession({
       client: { transcribe: vi.fn(async () => ({ text: 'Never called', seconds: 1 })) },
       roomId: '!room:example.org',
-      originApiUrl: 'https://dictation.example',
+      target: { key: 'https://dictation.example', roomId: '!room:example.org' },
       journal,
       now: () => clock,
       // Keep VAD unresolved so frames stay buffered without cutting a segment.
@@ -1454,7 +1449,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     const session = createDictationSession({
       client: { transcribe },
       roomId: '!room:example.org',
-      originApiUrl: 'https://dictation.example',
+      target: { key: 'https://dictation.example', roomId: '!room:example.org' },
       journal,
       now: () => clock,
       loadVad: async () => makeVad(),
@@ -1521,7 +1516,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
       recovered: {
         startedAt: 1_000,
         elapsedMs: 12_000,
-        originApiUrl: 'https://dictation.example',
+        target: { key: 'https://dictation.example', roomId: '!room:example.org' },
         records: [
           {
             segment: {

@@ -1,7 +1,16 @@
 import { ConnectionError, HTTPError, type IOpenIDToken, type MatrixClient } from 'matrix-js-sdk';
+import {
+  cancelled,
+  isMindroomAbort,
+  MindroomServerError,
+  noAnswer,
+  untilAborted,
+} from '../lib/mindroomRequestError';
+import { isMindroomRead } from '../lib/mindroomHttp';
 import { getClientConfig } from '../config/useClientConfig';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
+import { disposeMindroomTransports } from './mindroomTransportLifecycle';
 import { resolveComputerApiUrl } from './api';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 
@@ -16,46 +25,6 @@ const LAST_REQUESTS_WAIT_MS = 3_000;
 const SESSION_PROTOCOL = 'mindroom-session';
 /** A websocket closes with this code once its session ends. */
 const SESSION_ENDED = 4401;
-
-/**
- * A request to a MindRoom server that it refused (`status`, with its parsed `body`), or that got no
- * answer (status 0).
- */
-export class MindroomServerError extends Error {
-  readonly status: number;
-
-  readonly body?: unknown;
-
-  constructor(message: string, status: number, body?: unknown) {
-    super(message);
-    this.name = 'MindroomServerError';
-    this.status = status;
-    this.body = body;
-  }
-}
-
-const noAnswer = (message: string) => new MindroomServerError(message, 0);
-const cancelled = () => noAnswer('MindRoom request cancelled.');
-
-/** Rejects as soon as `signal` aborts, for steps that cannot be cancelled themselves. */
-export const untilAborted = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
-  if (!signal) return promise;
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(cancelled());
-    if (signal.aborted) onAbort();
-    else signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      }
-    );
-  });
-};
 
 /**
  * A homeserver that could not be asked, or failed (also with a proxy's page that is not JSON), may
@@ -137,8 +106,8 @@ export class ClientSessions {
         this.request(url, { ...init, credentials: 'omit', cache: 'no-store' }),
         init.signal ?? undefined
       );
-    } catch {
-      if (init.signal?.aborted) throw cancelled();
+    } catch (error) {
+      if (init.signal?.aborted || isMindroomAbort(error)) throw cancelled();
       throw noAnswer('MindRoom could not be reached.');
     }
   }
@@ -148,13 +117,15 @@ export class ClientSessions {
     const timer = setTimeout(() => timeout.abort(), SIGN_IN_TIMEOUT_MS);
     try {
       return await this.exchange(timeout.signal);
+    } catch (error) {
+      if (isMindroomAbort(error)) throw noAnswer('MindRoom sign-in timed out.');
+      throw error;
     } finally {
       clearTimeout(timer);
     }
   }
 
   private async exchange(signal: AbortSignal): Promise<ClientSession> {
-    if (signal.aborted) throw cancelled();
     const openIdToken = await untilAborted(this.getOpenIdToken(), signal).catch(
       (error: unknown) => {
         throw tokenError(error);
@@ -166,8 +137,10 @@ export class ClientSessions {
       body: JSON.stringify({ openid_token: openIdToken }),
       signal,
     });
-    const body = (await untilAborted(response.json().catch(() => undefined), signal)) as
-      { session_token?: unknown; expires_at?: unknown } | undefined;
+    const body = (await untilAborted(response.json(), signal).catch((error: unknown) => {
+      if (isMindroomAbort(error)) throw error;
+      return undefined;
+    })) as { session_token?: unknown; expires_at?: unknown } | undefined;
     if (!response.ok) {
       throw new MindroomServerError(
         `MindRoom refused the sign-in (${response.status}).`,
@@ -218,11 +191,30 @@ export class ClientSessions {
    * there is no answer or the sign-in fails, and with a `TypeError` before sending anything when
    * `path` leads to another origin.
    */
-  async send(path: string, init: RequestInit = {}): Promise<Response> {
+  async send(
+    path: string,
+    init: RequestInit = {},
+    onSignInFailure?: () => void
+  ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
-      const session = await this.currentSession(init.signal ?? undefined);
-      const response = await this.fetch(url, { ...init, headers: bearer(init, session) });
+      if (init.signal?.aborted) throw cancelled();
+      let session: ClientSession;
+      try {
+        session = await this.currentSession(init.signal ?? undefined);
+      } catch (error) {
+        // After any target dispatch the transport must not choose another carrier for a mutation.
+        if (attempt === 0) onSignInFailure?.();
+        throw error;
+      }
+      if (init.signal?.aborted) throw cancelled();
+      let response: Response;
+      try {
+        response = await this.fetch(url, { ...init, headers: bearer(init, session) });
+      } catch (error) {
+        if (isMindroomAbort(error) && !isMindroomRead(init.method ?? 'GET')) throw cancelled(true);
+        throw error;
+      }
       if (response.status !== 401 || attempt > 0) return response;
       this.forget(session);
     }
@@ -253,7 +245,11 @@ export class ClientSessions {
    * run out, nothing is sent, as there is no time to sign in.
    */
   sendNow(path: string, init: RequestInit, session = this.session): Promise<void> {
-    if (!session || session.expiresAt <= Date.now()) return Promise.resolve();
+    return this.trySendNow(path, init, session) ?? Promise.resolve();
+  }
+
+  trySendNow(path: string, init: RequestInit, session = this.session): Promise<void> | undefined {
+    if (!session || session.expiresAt <= Date.now()) return undefined;
     const headers = bearer(init, session);
     return this.fetch(this.url(path).href, { ...init, keepalive: true, headers }).then(
       () => undefined,
@@ -359,5 +355,8 @@ export const clientSessions = (mx: MatrixClient, apiUrl: string): ClientSessions
 
 /** Ends every client session the account holds, as at sign-out. */
 export const revokeClientSessions = async (mx: MatrixClient): Promise<void> => {
+  disposeMindroomTransports(mx);
   await Promise.all([...(shared.get(mx)?.values() ?? [])].map((sessions) => sessions.revoke()));
 };
+
+export { isMindroomAbort, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';

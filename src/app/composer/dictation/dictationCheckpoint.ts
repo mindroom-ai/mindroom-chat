@@ -27,6 +27,7 @@ import {
   SILENCE_RMS_FLOOR,
   type DictationSegment,
 } from './dictationSegmenter';
+import { dictationJournalTargetFields, type DictationTarget } from './dictationTarget';
 import { loadSileroVad, type SileroVadInstance } from './sileroVad';
 
 /** Flush delta PCM tail chunks roughly once per second (~10 * 96 ms = 960 ms). */
@@ -49,8 +50,7 @@ export type RecoveredDictationRecord = {
 export type RecoveredDictationState = {
   startedAt: number;
   elapsedMs: number;
-  originApiUrl?: string;
-  originRoomId?: string;
+  target?: DictationTarget;
   records: RecoveredDictationRecord[];
   groups: RefinementGroup[];
   initialSegmentIndex: number;
@@ -61,8 +61,7 @@ export type SerializableDictationState = {
   startedAt: number;
   elapsedMs: number;
   consumedThroughFramePos?: number;
-  originApiUrl?: string;
-  originRoomId?: string;
+  target?: DictationTarget;
   records: readonly (Pick<RefinementSegmentRecord, 'segment' | 'status' | 'text'> & {
     error?: string;
     retryable: boolean;
@@ -111,8 +110,7 @@ export const serializeDictationMeta = (
   ...(state.consumedThroughFramePos !== undefined
     ? { consumedThroughFramePos: state.consumedThroughFramePos }
     : {}),
-  ...(state.originApiUrl !== undefined ? { originApiUrl: state.originApiUrl } : {}),
-  ...(state.originRoomId !== undefined ? { originRoomId: state.originRoomId } : {}),
+  ...dictationJournalTargetFields(state.target),
   segments: state.records.map((record) => ({
     ...record.segment,
     status: record.status === 'uploading' ? 'queued' : record.status,

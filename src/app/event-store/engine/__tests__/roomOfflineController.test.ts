@@ -683,6 +683,36 @@ it.each(['recovered', 'failed'] as const)(
   }
 );
 
+it('prefetches an uploaded canvas on an automatic room visit', async () => {
+  const canvas = {
+    ...raw('$canvas'),
+    content: {
+      msgtype: 'm.notice',
+      body: 'Open canvas',
+      'io.mindroom.ui_action': {
+        version: 1,
+        action: 'show_canvas',
+        canvas: {
+          title: 'Report',
+          document: { url: 'mxc://test/report', mimetype: 'text/html', size: 13 },
+        },
+      },
+    },
+  };
+  const fetch = vi.fn(async () => new Response('<p>Report</p>'));
+  vi.stubGlobal('fetch', fetch);
+  const engine = fixture(vi.fn().mockResolvedValue({ chunk: [canvas] })).make();
+  engine.noteRoomFocused(roomId);
+  await vi.waitFor(() =>
+    expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+      status: 'ready',
+      saved: 1,
+      missing: 0,
+    })
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
 it.each([10 * 1024 * 1024, undefined])(
   'skips ineligible media jobs on automatic visits and downloads on request (size: %s)',
   async (size) => {

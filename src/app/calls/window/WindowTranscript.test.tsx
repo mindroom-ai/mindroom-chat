@@ -30,9 +30,15 @@ const ROOM_ID = '!room:example.org';
 
 /** Each time something reads the live call on its own, which the window never does. */
 const polls = vi.hoisted(() => ({ count: 0 }));
-vi.mock('../../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => ({ apiUrl: 'https://mindroom.example.org' }),
-}));
+vi.mock('../../computer/useRoomMindroomServer', async () => {
+  const { directMindroomTransport } = await import('../../computer/mindroomTransport');
+  const client = {};
+  return {
+    useRoomMindroomServer: () => ({
+      transport: directMindroomTransport(client as never, 'https://mindroom.example.org'),
+    }),
+  };
+});
 vi.mock('../transcription/liveCallPoll', () => ({
   pollLiveCall: () => {
     polls.count += 1;

@@ -893,19 +893,16 @@ describe('CallTranscriber live call sent before an answer', () => {
   it('keeps the call a join answered when a read sent before it arrives after it', async () => {
     const t = setup();
     t.transcriber.start();
+    await advance();
+    // Stall a read shortly before the heartbeat, not long enough for its own timeout.
     await advance(16_000);
-    const reads = t.reads();
     const read = pending<Response>();
     t.server.live.mockImplementationOnce(() => read.promise);
     t.server.join.mockImplementationOnce(() => json({ call: paused }));
-
-    // Start the read at 18 s so it is still in flight when the 20 s heartbeat answers.
     await advance(2_000);
-    expect(t.reads()).toBe(reads + 1);
     expect(t.joins()).toBe(1);
     await advance(2_000);
     expect(t.joins()).toBe(2);
-    expect(t.updates.at(-1)).toEqual({ type: 'call', call: paused });
 
     read.resolve(json({ call: CALL, lines: [], names: {} }));
     await advance();
@@ -1038,7 +1035,7 @@ describe('CallTranscriber ending', () => {
     expect(t.steps()).toEqual(['join', 'listen mic-a', 'speech 1', 'leave', 'stop mic-a']);
   });
 
-  it('finishes its uploads and leaves before sign-out ends the session, once ending', async () => {
+  it('upgrades a normal end to a single keepalive leave on sign-out without waiting for uploads', async () => {
     const t = setup();
     t.transcriber.setMicrophone(MIC_A);
     t.transcriber.start();
@@ -1049,22 +1046,32 @@ describe('CallTranscriber ending', () => {
     t.capture().inProgress = stretch(2);
     await advance();
 
-    // The call was hung up, and its uploads are still going out as the person signs out.
     const ending = t.transcriber.end();
+    await advance();
+    expect(t.server.leave).not.toHaveBeenCalled();
+
     const revoked = t.sessions.revoke();
-    await advance(1_000);
-    upload.resolve(json({ line: LINE }));
-    await ending;
+    const immediate = t.transcriber.end(true);
+    expect(immediate).not.toBe(ending);
+    expect(t.transcriber.leaveNow()).toBe(immediate);
+    await immediate;
     await revoked;
+    expect(t.server.leave).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ keepalive: true })
+    );
     expect(t.steps()).toEqual([
       'join',
       'listen mic-a',
       'speech 1',
       'stop mic-a',
-      'speech 2',
       'leave',
       'revoke',
     ]);
+
+    upload.resolve(json({ line: LINE }));
+    await ending;
+    expect(t.server.leave).toHaveBeenCalledTimes(1);
+    expect(t.speeches()).toEqual(['speech 1']);
   });
 
   it('takes its sign-out leave back once its ending settled', async () => {

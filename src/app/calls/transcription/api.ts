@@ -1,4 +1,12 @@
-import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
+import {
+  responseTargetKeys,
+  readMindroomJson,
+  readMindroomRefusal,
+  readMindroomResponse,
+  type MindroomFetch,
+  type MindroomRequestInit,
+} from '../../lib/mindroomHttp';
 import type { SpeechStretch } from './speechCapture';
 
 const API_PATH = '/api/call-transcripts/v1';
@@ -66,78 +74,102 @@ export const isNotTranscribed = (error: unknown): boolean =>
 export const isUnavailable = (error: unknown): boolean =>
   error instanceof MindroomServerError && (error.status === 0 || error.status >= 500);
 
-/** `Retry-After` in milliseconds from now: delay seconds or an HTTP date. */
-const readRetryAfter = (value: string | null): number | undefined => {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-  const date = Date.parse(trimmed);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
-};
-
 const refusal = async (response: Response): Promise<TranscriptionApiError> => {
-  let message = `Call transcripts request failed (${response.status}).`;
-  let code: RefusalCode | undefined;
-  try {
-    const body = (await response.json()) as { error?: unknown; detail?: unknown; code?: unknown };
-    const text = body.error ?? body.detail;
-    if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
-    if (typeof body.code === 'string') code = body.code as RefusalCode;
-  } catch {
-    // Not JSON: the status says enough.
-  }
+  const { message, code, retryAfterMs } = await readMindroomRefusal(
+    response,
+    `Call transcripts request failed (${response.status}).`
+  );
   return new TranscriptionApiError(
     message,
     response.status,
-    code,
-    readRetryAfter(response.headers.get('Retry-After'))
+    code as RefusalCode | undefined,
+    retryAfterMs
   );
 };
 
 /** MindRoom's call transcript routes for the signed-in person, sent with their client session. */
-export class TranscriptionClient {
-  private readonly sessions: ClientSessions;
+export type TranscriptionRoutes = MindroomFetch & {
+  sendNow(path: string, init: MindroomRequestInit): Promise<void>;
+};
 
-  constructor(sessions: ClientSessions) {
+export class TranscriptionClient {
+  private readonly sessions: TranscriptionRoutes;
+
+  private joinedTarget?: string;
+
+  constructor(sessions: TranscriptionRoutes) {
     this.sessions = sessions;
   }
 
   /** Sends a call route with the session for its JSON. */
-  private async sendJson<T>(path: string, init: RequestInit): Promise<T> {
-    const response = await this.sessions.send(`${API_PATH}${path}`, init);
-    if (!response.ok) throw await refusal(response);
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
-    }
+  private sendJson<T>(
+    path: string,
+    init: MindroomRequestInit,
+    onAnswer?: (response: Response) => void
+  ): Promise<T> {
+    return readMindroomResponse(
+      this.sessions,
+      `${API_PATH}${path}`,
+      this.onJoinedTarget(init),
+      async (response) => {
+        if (!response.ok) throw await refusal(response);
+        try {
+          const body = (await readMindroomJson(response)) as T;
+          onAnswer?.(response);
+          return body;
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
+        }
+      }
+    );
+  }
+
+  private onJoinedTarget(init: MindroomRequestInit): MindroomRequestInit {
+    return this.joinedTarget ? { ...init, targetKey: this.joinedTarget } : init;
   }
 
   /**
    * Puts this person in the room's live call, starting one if there is none; sent again while in
    * it, it is the heartbeat.
    */
-  async join(roomId: string, signal?: AbortSignal): Promise<TranscriptCall> {
+  async join(roomId: string, signal?: AbortSignal, timeoutMs?: number): Promise<TranscriptCall> {
+    let target: string | undefined;
     const { call } = await this.sendJson<{ call: TranscriptCall }>(
       `/rooms/${encodeURIComponent(roomId)}/call`,
-      { method: 'POST', signal }
+      { method: 'POST', signal, timeoutMs },
+      (response) => {
+        target = responseTargetKeys.get(response);
+      }
     );
+    if (!call?.id) throw new TranscriptionApiError('MindRoom did not return a call ID.', 0);
+    this.joinedTarget ??= target;
     return call;
   }
 
-  async leave(callId: string, signal?: AbortSignal): Promise<void> {
-    await this.sendJson(`/calls/${encodeURIComponent(callId)}/leave`, { method: 'POST', signal });
-  }
-
-  /** Leaves at once with the session held, as the page goes or signs out (`sendNow`). */
-  leaveNow(callId: string): Promise<void> {
-    return this.sessions.sendNow(`${API_PATH}/calls/${encodeURIComponent(callId)}/leave`, {
+  async leave(callId: string, signal?: AbortSignal, timeoutMs?: number): Promise<void> {
+    await this.sendJson(`/calls/${encodeURIComponent(callId)}/leave`, {
       method: 'POST',
+      signal,
+      timeoutMs,
     });
   }
 
+  /** Leaves on the target that accepted the join, with keepalive for a direct session. */
+  leaveNow(callId: string): Promise<void> {
+    return this.sessions.sendNow(
+      `${API_PATH}/calls/${encodeURIComponent(callId)}/leave`,
+      this.onJoinedTarget({ method: 'POST' })
+    );
+  }
+
   /** Pauses or resumes transcription of the call for everyone in it. */
-  async pause(callId: string, paused: boolean, signal?: AbortSignal): Promise<TranscriptCall> {
+  async pause(
+    callId: string,
+    paused: boolean,
+    signal?: AbortSignal,
+    timeoutMs?: number
+  ): Promise<TranscriptCall> {
     const { call } = await this.sendJson<{ call: TranscriptCall }>(
       `/calls/${encodeURIComponent(callId)}/pause`,
       {
@@ -145,6 +177,7 @@ export class TranscriptionClient {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paused }),
         signal,
+        timeoutMs,
       }
     );
     return call;
@@ -170,11 +203,17 @@ export class TranscriptionClient {
   }
 
   /** The room's live call, with its lines after the line `after` (all of them without it). */
-  live(roomId: string, after?: string, signal?: AbortSignal): Promise<LiveCall> {
+  live(
+    roomId: string,
+    after?: string,
+    signal?: AbortSignal,
+    timeoutMs?: number
+  ): Promise<LiveCall> {
     const query = after === undefined ? '' : `?after=${encodeURIComponent(after)}`;
     return this.sendJson<LiveCall>(`/rooms/${encodeURIComponent(roomId)}/call${query}`, {
       method: 'GET',
       signal,
+      timeoutMs,
     });
   }
 }

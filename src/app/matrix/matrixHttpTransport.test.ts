@@ -1,0 +1,550 @@
+import { ClientEvent, MatrixEvent, Method, Room } from 'matrix-js-sdk';
+import { expect, it, vi } from 'vitest';
+import { roomTrustedAgents } from './protocol/agentRoomState';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from './protocol/routerBinding';
+import { responseTargetKeys } from '../lib/mindroomHttp';
+import {
+  P2_RESPONSE,
+  P3_REQUEST,
+  P4_REQUEST,
+  P4_RESPONSE,
+  P5_REQUEST,
+  P6_MXC,
+  P7_LOCATION,
+  P7_NULL,
+} from './matrixHttp.testFixtures';
+import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
+import {
+  HTTP_HELLO_RESPONSE_TYPE,
+  HTTP_REQUEST_TYPE,
+  HTTP_RESPONSE_TYPE,
+} from './matrixHttpProtocol';
+import {
+  setup,
+  agent,
+  deviceId,
+  roomId,
+  staleEpoch,
+  getPath,
+} from './matrixHttpTransport.testHarness';
+
+it('P2/P4: discovers without state and binds the response to its actual Matrix room and agent', async () => {
+  const t = setup();
+  const response = await t.carrier.send(getPath);
+  expect(await response.json()).toEqual({ name: 'code' });
+  expect(responseTargetKeys.get(response)).toBe(
+    'matrix-peer:!room1%3Aexample.org:%40mindroom_code%3Aexample.org'
+  );
+  expect(t.hellos).toEqual([
+    { v: 1, request_id: expect.any(String), scope: 'room', room_id: roomId },
+  ]);
+  expect(t.requests[0]).toMatchObject({
+    v: 1,
+    method: 'GET',
+    path: P4_REQUEST.path,
+    query: P4_REQUEST.query,
+    headers: P4_REQUEST.headers,
+  });
+});
+
+it('runs discovery and RPC without AbortSignal.any and releases the caller listener', async () => {
+  const native = AbortSignal.any;
+  AbortSignal.any = undefined as unknown as typeof native;
+  try {
+    const t = setup();
+    const { signal } = new AbortController();
+    const add = vi.spyOn(signal, 'addEventListener');
+    const remove = vi.spyOn(signal, 'removeEventListener');
+    expect((await t.carrier.send(getPath, { signal })).status).toBe(200);
+    expect(remove).toHaveBeenCalledWith('abort', add.mock.calls[0]?.[1]);
+  } finally {
+    AbortSignal.any = native;
+  }
+});
+
+it('paces background discoveries across rooms without spending their hello deadline in line', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const rooms = Array.from({ length: 18 }, (_, i) => t.carrierFor(`!background${i}:example.org`));
+  const pending = rooms.map((carrier) => carrier.send(getPath, { background: true }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(t.hellos).toHaveLength(3);
+  const foreground = t.carrier.send(getPath);
+  await vi.advanceTimersByTimeAsync(0);
+  expect((await foreground).status).toBe(200);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(rooms.map(() => 200));
+  expect(t.hellos).toHaveLength(19);
+  await rooms[0]?.send(getPath, { background: true });
+  expect(t.hellos).toHaveLength(19);
+});
+
+it('charges every hello recipient against the background account budget', async () => {
+  vi.useFakeTimers();
+  const devices = [deviceId, ...Array.from({ length: 7 }, (_, i) => `OTHER${i}`)];
+  const t = setup(agent, true, devices);
+  const pending = [t.carrier, t.carrierFor('!b:example.org'), t.carrierFor('!c:example.org')].map(
+    (carrier) => carrier.send(getPath, { background: true })
+  );
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(t.helloRecipientCounts).toEqual([8, 4]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.helloRecipientCounts).toEqual([8, 4, 8]);
+  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual([200, 200, 200]);
+});
+
+it('reaches a background steward outside the first admitted batch', async () => {
+  vi.useFakeTimers();
+  const steward = 'STEWARD';
+  const devices = [deviceId, ...Array.from({ length: 11 }, (_, i) => `OTHER${i}`), steward];
+  const t = setup(agent, true, devices);
+  t.onHello.mockImplementation((request, recipients) => {
+    if (recipients.includes(steward)) {
+      t.emit(
+        HTTP_HELLO_RESPONSE_TYPE,
+        { ...P2_RESPONSE, request_id: request.request_id },
+        agent,
+        steward
+      );
+    }
+  });
+  t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
+  const result = t.carrier.send(getPath, { background: true });
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(t.helloRecipientCounts).toEqual([12]);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toMatchObject({ status: 200 });
+  expect(t.helloRecipientCounts).toEqual([12, 1]);
+  expect(t.onHttp).toHaveBeenCalledWith(expect.anything(), steward);
+});
+
+it.each(['timeout', 'hint'] as const)(
+  'rediscovers a replacement signed device after %s without replaying a mutation',
+  async (reason) => {
+    vi.useFakeTimers();
+    const replacement = 'NEW_DEVICE';
+    const t = setup(agent, true, [deviceId, replacement]);
+    const leave = '/api/call-transcripts/v1/calls/call-1/leave';
+    const first = t.carrier.send(getPath);
+    await vi.advanceTimersByTimeAsync(0);
+    await first;
+    t.onHello.mockImplementation((request, recipients) => {
+      if (recipients.includes(replacement))
+        t.emit(
+          HTTP_HELLO_RESPONSE_TYPE,
+          { ...P2_RESPONSE, request_id: request.request_id },
+          agent,
+          replacement
+        );
+    });
+    t.onHttp.mockImplementation((request, recipient) => {
+      if (recipient === replacement) t.reply(request, P4_RESPONSE, recipient);
+    });
+
+    if (reason === 'timeout') {
+      const rejected = expect(
+        t.carrier.send(leave, { method: 'POST', timeoutMs: 1_000 })
+      ).rejects.toMatchObject({ outcomeUnknown: true });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejected;
+      expect(t.onHttp.mock.calls.map(([, recipient]) => recipient)).toEqual([deviceId, deviceId]);
+    } else {
+      t.carrier.update({ scope: 'room', roomId, hintedDeviceIds: new Map([[agent, replacement]]) });
+    }
+    const refreshed = t.carrier.send(getPath);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(refreshed).resolves.toMatchObject({ status: 200 });
+    expect(t.onHttp).toHaveBeenLastCalledWith(expect.anything(), replacement);
+    expect(t.hellos).toHaveLength(2);
+  }
+);
+
+it('keeps an authenticated call target agent-scoped when its election has to be refreshed', async () => {
+  const t = setup();
+  const joined = await t.carrier.send(getPath);
+  const targetKey = responseTargetKeys.get(joined);
+  expect(targetKey).toBeDefined();
+  const path = '/api/call-transcripts/v1/calls/call-1/leave';
+  await t.carrier.send(path, { method: 'POST', targetKey });
+  expect(t.hellos).toHaveLength(1);
+  t.restart();
+  t.onHttp.mockImplementationOnce((request) =>
+    t.reply(request, {
+      v: 1,
+      error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true },
+    })
+  );
+  await expect(t.carrier.send(path, { method: 'POST', targetKey })).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(t.carrier.send(path, { method: 'POST', targetKey })).resolves.toMatchObject({
+    status: 200,
+  });
+  expect(t.hellos.map(({ scope }) => scope)).toEqual(['room', 'agent']);
+});
+
+it('P3: probes the addressed agent and can read the built-in plugin list', async () => {
+  const t = setup();
+  const carrier = t.carrierFor(roomId, agent);
+  expect((await carrier.send('/api/plugins')).status).toBe(200);
+  expect(t.hellos).toEqual([{ ...P3_REQUEST, request_id: expect.any(String) }]);
+  expect(t.requests).toHaveLength(1);
+  expect(t.requests[0]).toMatchObject({ method: 'GET', path: '/api/plugins' });
+});
+
+it.each([
+  ['DELETE', 204],
+  ['GET', 205],
+  ['GET', 304],
+  ['HEAD', 200],
+  ['GET', 302],
+] as const)('P7: returns %s %s without body or redirect following', async (method, status) => {
+  const t = setup();
+  t.onHttp.mockImplementation((request) =>
+    t.reply(request, { ...(status === 302 ? P7_LOCATION : P7_NULL), status })
+  );
+  const response = await t.carrier.send(getPath, { method });
+  expect(response.status).toBe(status);
+  expect(response.body).toBeNull();
+  expect(response.headers.get('location')).toBe(
+    status === 302 ? P7_LOCATION.headers.location : null
+  );
+  expect(t.requests).toHaveLength(1);
+});
+
+it('P8: keeps 24 KiB inline, switches after the UTF-8 envelope cap and after the raw byte cap', async () => {
+  vi.stubGlobal('window', globalThis);
+  const t = setup();
+  const upload = vi.spyOn(t.mx, 'uploadContent').mockResolvedValue({ content_uri: P6_MXC.url });
+  const body = new Uint8Array(24576);
+  await t.carrier.send(P5_REQUEST.path, { method: 'POST', body });
+  expect(t.requests[0]?.body_b64).toBe(encodeBase64(body));
+  const path = `/api/rooms/${'x'.repeat(2048 - '/api/rooms//triggers'.length)}/triggers`;
+  const query = 'q'.repeat(4096);
+  const headers = { 'content-type': 'a'.repeat(4096), accept: 'b'.repeat(4078) };
+  await t.carrier.send(`${path}?${query}`, { method: 'POST', body, headers });
+  const { body_mxc, ...envelope } = t.requests[1]!;
+  expect(envelopeBytes({ ...envelope, body_b64: encodeBase64(body) })).toBeGreaterThan(40960);
+  expect(body_mxc).toMatchObject({ v: 'v2', size: 24576 });
+  expect(envelopeBytes(t.requests[1])).toBeLessThanOrEqual(40960);
+  await t.carrier.send(P4_REQUEST.path.replace('/profile', '/workspace/file'), {
+    method: 'PUT',
+    body: new Uint8Array(24577),
+  });
+  expect(t.requests[2]?.body_mxc).toMatchObject({ v: 'v2', size: 24577 });
+  expect(upload).toHaveBeenCalledTimes(2);
+});
+
+it.each(['GET', 'HEAD', 'POST', 'PUT', 'DELETE'])(
+  'N8: refreshes stale hello, replaying only reads (%s)',
+  async (method) => {
+    const t = setup();
+    await t.carrier.send(getPath);
+    t.restart();
+    t.onHttp
+      .mockImplementationOnce((request) =>
+        t.reply(request, {
+          v: 1,
+          error: {
+            code: 'epoch_mismatch',
+            message: 'Server restarted; refresh hello before retrying.',
+            retryable: true,
+            retry_after_ms: 1000,
+          },
+        })
+      )
+      .mockImplementation((request) => t.reply(request, { v: 1, status: 204, headers: {} }));
+    const sent = t.carrier.send(getPath, { method });
+    if (method === 'GET' || method === 'HEAD') {
+      await expect(sent).resolves.toMatchObject({ status: 204 });
+      expect(t.hellos).toHaveLength(2);
+      expect(t.requests).toHaveLength(3);
+    } else {
+      await expect(sent).rejects.toMatchObject({ status: 409, outcomeUnknown: false });
+      expect(t.requests).toHaveLength(2);
+      await t.carrier.send(getPath);
+      expect(t.hellos).toHaveLength(2);
+    }
+    expect(t.requests[1]?.epoch).toBe(P2_RESPONSE.epoch);
+    expect(t.requests[2]?.epoch).toBe(staleEpoch);
+  }
+);
+
+it('never blindly retransmits a write when no served response comes back', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.onHttp.mockImplementation(() => undefined);
+  const sent = t.carrier.send(P5_REQUEST.path, { method: 'POST', timeoutMs: 7000 });
+  const rejected = expect(sent).rejects.toMatchObject({ status: 0, outcomeUnknown: true });
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(t.send).toHaveBeenCalledTimes(1); // one hello
+  expect(t.put).toHaveBeenCalledTimes(1);
+  expect(
+    t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
+  ).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1100);
+  await rejected;
+  expect(t.put).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [
+    'retry_after_ms',
+    () => Response.json({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, { status: 429 }),
+  ],
+  [
+    'Retry-After',
+    () => new Response('rate limited', { status: 429, headers: { 'Retry-After': '1' } }),
+  ],
+] as const)(
+  'pre-acceptance 429 honors %s and retries only the same ciphertext and transaction ID',
+  async (_hint, response) => {
+    vi.useFakeTimers();
+    const t = setup();
+    await t.carrier.send(getPath);
+    t.put.mockResolvedValueOnce(response());
+    const sent = t.carrier.send(P5_REQUEST.path, { method: 'POST' });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(t.put).toHaveBeenCalledTimes(2); // initial GET and the rate-limited POST
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(sent).resolves.toMatchObject({ status: 200 });
+    expect(t.put).toHaveBeenCalledTimes(3);
+    expect(t.put.mock.calls[1]).toEqual(t.put.mock.calls[2]);
+    expect(
+      t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
+    ).toHaveLength(2);
+  }
+);
+
+it('does not resend a mutation after fetch rejects a redirect', async () => {
+  const t = setup();
+  t.put.mockRejectedValueOnce(new TypeError('unexpected redirect'));
+  await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+    status: 0,
+    outcomeUnknown: true,
+  });
+  expect(t.put).toHaveBeenCalledTimes(1);
+});
+
+it('does not retry the PUT or refresh the token after a homeserver 401', async () => {
+  const tokenRefreshFunction = vi.fn(async () => ({ accessToken: 'refreshed' }));
+  const t = setup(agent, true, [deviceId], { refreshToken: 'refresh', tokenRefreshFunction });
+  await t.carrier.send(getPath);
+  t.put.mockRestore();
+  t.send.mockRestore();
+  const fetch = vi
+    .spyOn(t.mx.http, 'fetch')
+    .mockResolvedValueOnce(Response.json({ errcode: 'M_UNKNOWN_TOKEN' }, { status: 401 }))
+    .mockResolvedValue(Response.json({}));
+  await expect(t.carrier.send(getPath)).rejects.toMatchObject({ httpStatus: 401 });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    expect.any(URL),
+    expect.objectContaining({
+      method: 'PUT',
+      headers: expect.objectContaining({ Authorization: 'Bearer matrix-token' }),
+    })
+  );
+  expect(new URL(fetch.mock.calls[0]![0]).pathname).toMatch(
+    /^\/_matrix\/client\/v3\/sendToDevice\/m\.room\.encrypted\//
+  );
+  expect(tokenRefreshFunction).not.toHaveBeenCalled();
+});
+
+it('aborts the mutation PUT without waiting for a concurrent SDK token refresh', async () => {
+  let finishRefresh!: (tokens: { accessToken: string }) => void;
+  const refreshed = new Promise<{ accessToken: string }>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const tokenRefreshFunction = vi.fn(() => refreshed);
+  const t = setup(agent, true, [deviceId], { refreshToken: 'refresh', tokenRefreshFunction });
+  await t.carrier.send(getPath);
+  t.put.mockRestore();
+  t.send.mockRestore();
+  const rpc = vi.fn<typeof t.mx.http.fetch>(() => new Promise(() => undefined));
+  const refreshRequest = vi
+    .spyOn(t.mx.http, 'fetch')
+    .mockImplementation((url, init) =>
+      init?.method === 'PUT' ? rpc(url, init) : Promise.resolve(Response.json({}))
+    )
+    .mockResolvedValueOnce(Response.json({ errcode: 'M_UNKNOWN_TOKEN' }, { status: 401 }));
+  const other = t.mx.http.authedRequest(Method.Get, '/account/whoami');
+  await vi.waitFor(() => expect(tokenRefreshFunction).toHaveBeenCalledTimes(1));
+
+  const caller = new AbortController();
+  const sent = expect(
+    t.carrier.send(P5_REQUEST.path, { method: 'POST', signal: caller.signal })
+  ).rejects.toMatchObject({ name: 'AbortError', outcomeUnknown: true });
+  try {
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+  } finally {
+    caller.abort();
+    finishRefresh({ accessToken: 'refreshed' });
+    await other;
+  }
+  await sent;
+  expect(rpc.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(refreshRequest).toHaveBeenCalledTimes(3); // unrelated GET, RPC PUT, refreshed GET
+});
+
+it('does not dispatch an RPC without an access token', async () => {
+  const t = setup();
+  await t.carrier.send(getPath);
+  vi.spyOn(t.mx, 'getAccessToken').mockReturnValue(null);
+  await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+    message: 'No Matrix access token is available.',
+    status: 0,
+    outcomeUnknown: undefined,
+  });
+  expect(t.put).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['timeout', 0],
+  ['body_too_large', 413],
+  ['mxc_upload_failed', 502],
+  ['internal_error', 500],
+] as const)('reports %s after a mutation without retrying', async (code, status) => {
+  const t = setup();
+  t.onHttp.mockImplementation((req) =>
+    t.reply(req, {
+      v: 1,
+      error: { code, message: code, retryable: code !== 'timeout' && code !== 'body_too_large' },
+    })
+  );
+  await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+    status,
+    outcomeUnknown: true,
+  });
+  expect(t.requests).toHaveLength(1);
+});
+
+it.each([
+  ['POST', '/api/rooms/%21r%3Aex/secret-requests/id'],
+  ['PUT', '/api/github/token'],
+  ['POST', '/api/github/request'],
+  ['GET', '/api/plugins/example/hello'],
+  ['POST', '/api/client-sessions'],
+  ['GET', '/v1/desktop/owned-agents'],
+  ['POST', '/api/computers/sessions'],
+  ['POST', '/api/config/load'],
+  ['GET', '/api/health'],
+  ['POST', '/api/dictation/v1/refine'],
+])('N12: does not transport excluded %s %s', async (method, path) => {
+  const t = setup();
+  if (path.startsWith('/api/')) expect((await t.carrier.send(path, { method })).status).toBe(404);
+  else await expect(t.carrier.send(path, { method })).rejects.toMatchObject({ status: 400 });
+  expect(t.send).not.toHaveBeenCalled();
+});
+
+it('N13: a foreign or non-concrete sender cannot satisfy either frontend waiter', async () => {
+  const t = setup();
+  const impostors = ['@alice:other.org', 'alice'];
+  t.onHello.mockImplementation((req) => {
+    const hello = { ...P2_RESPONSE, request_id: req.request_id };
+    for (const sender of impostors) t.emit(HTTP_HELLO_RESPONSE_TYPE, hello, sender);
+    t.emit(HTTP_HELLO_RESPONSE_TYPE, hello, agent, null);
+    t.emit(HTTP_HELLO_RESPONSE_TYPE, hello);
+  });
+  t.onHttp.mockImplementation((req) => {
+    const response = { ...P4_RESPONSE, request_id: req.request_id, status: 201 };
+    for (const sender of impostors) t.emit(HTTP_RESPONSE_TYPE, response, sender);
+    t.emit(HTTP_RESPONSE_TYPE, response, agent, null);
+    t.emit(HTTP_RESPONSE_TYPE, response, agent, 'other-device');
+    t.emit(HTTP_RESPONSE_TYPE, response, agent, deviceId, 'wrong-key');
+    t.reply(req);
+  });
+  expect((await t.carrier.send(getPath)).status).toBe(200);
+});
+
+it.each([
+  ['@mindroom_code:other.org', true],
+  [agent, false],
+  [agent, null],
+] as const)('N14: fails closed for untrusted %s (owner-signed: %s)', async (id, signed) => {
+  const t = setup(id, signed);
+  await expect(t.carrier.send(getPath)).rejects.toMatchObject({ status: 0 });
+  expect(t.encryptToDeviceMessages).not.toHaveBeenCalled();
+  expect(t.send).not.toHaveBeenCalled();
+});
+
+it.each(['@custom_bot:example.org', '@mindroom_code:other.org'])(
+  'N14: a real creator-bound roster does not grant Matrix HTTP trust to %s',
+  async (candidate) => {
+    const t = setup(candidate);
+    const viewer = t.mx.getSafeUserId();
+    const creator = '@creator:other.org';
+    const room = new Room(roomId, t.mx, viewer);
+    const state = (
+      type: string,
+      stateKey: string,
+      sender: string,
+      content: Record<string, unknown>
+    ) => new MatrixEvent({ type, room_id: roomId, state_key: stateKey, sender, content });
+    room.currentState.setStateEvents([
+      state('m.room.create', '', creator, { room_version: '12' }),
+      state('m.room.power_levels', '', creator, { state_default: 50, users_default: 0 }),
+      ...[viewer, creator, candidate].map((id) =>
+        state('m.room.member', id, id, { membership: 'join' })
+      ),
+      state(MINDROOM_ROUTER_STATE_EVENT, '', creator, { user_id: creator }),
+      state(MINDROOM_ACCOUNTS_STATE_EVENT, creator, creator, { accounts: [candidate] }),
+    ]);
+    vi.mocked(t.mx.getRoom).mockReturnValue(room);
+    expect(roomTrustedAgents(room)).toContain(candidate);
+    await expect(t.carrier.send(getPath)).rejects.toMatchObject({ status: 0 });
+    expect(t.encryptToDeviceMessages).not.toHaveBeenCalled();
+    expect(t.send).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['membership', 'curve key'])(
+  'rechecks %s before dispatching to a cached peer',
+  async (change) => {
+    const t = setup();
+    await t.carrier.send(getPath);
+    if (change === 'membership') t.members.delete(agent);
+    else t.rotate();
+    await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+      status: 0,
+    });
+    expect(t.requests).toHaveLength(1);
+  }
+);
+
+it('shares four FIFO slots across rooms and removes an aborted waiter without transmitting', async () => {
+  const t = setup();
+  const second = t.carrierFor('!other:example.org');
+  t.onHttp.mockImplementation(() => undefined);
+  const inFlight = [0, 1, 2, 3].map((i) => t.carrier.send(`${getPath}&i=${i}`));
+  await vi.waitFor(() => expect(t.requests).toHaveLength(4));
+  expect(t.hellos).toHaveLength(1); // Single-flight room election.
+  const stop = new AbortController();
+  const aborted = expect(
+    second.send(`${getPath}&i=4`, { signal: stop.signal })
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  const fifth = second.send(`${getPath}&i=5`);
+  const sixth = t.carrier.send(`${getPath}&i=6`);
+  await vi.waitFor(() => expect(t.hellos).toHaveLength(2));
+  expect(t.requests).toHaveLength(4);
+  stop.abort();
+  await aborted;
+  t.reply(t.requests[0]!);
+  await vi.waitFor(() => expect(t.requests).toHaveLength(5));
+  // The first surviving waiter is queued first for whichever election has already settled.
+  expect(t.requests[4]?.query).not.toContain('i=4');
+  t.reply(t.requests[1]!);
+  await vi.waitFor(() => expect(t.requests).toHaveLength(6));
+  expect(
+    t.requests
+      .slice(4)
+      .map((req) => req.query)
+      .sort()
+  ).toEqual([`${P4_REQUEST.query}&i=5`, `${P4_REQUEST.query}&i=6`]);
+  for (const request of t.requests.slice(2)) t.reply(request);
+  await Promise.all([...inFlight, fifth, sixth]);
+  expect(t.mx.listenerCount(ClientEvent.ReceivedToDeviceMessage)).toBe(0);
+});

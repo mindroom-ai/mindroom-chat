@@ -3,8 +3,10 @@ import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
-import { trustedServerOrigins, trustedServers } from './agentServer';
+import { isLoopbackOrigin, trustedServerOrigins, trustedServers } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { directMindroomTransport, mindroomTransport } from './mindroomTransport';
 import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 
 /**
@@ -42,22 +44,48 @@ export const useAgentMindroomServer = (
   const preference = useAtomValue(
     useMemo(() => getComputerServicePreferenceAtom(userId), [userId])
   );
-  const publishedServer = useRoomAgentServers(mx.getRoom(roomId)).find(
+  const room = mx.getRoom(roomId);
+  const publishedServer = useRoomAgentServers(room).find(
     (server) => server.agentUserId === agentUserId
   );
   // An unusable deployment value counts as unset, as it does in Settings.
   const configured = resolveComputerApiUrl(computers?.apiUrl);
   const personal = preference ? resolveComputerApiUrl(preference) : undefined;
   let apiUrl = configured ?? personal;
-  if (binding === true && publishedServer) {
+  if (binding === true && publishedServer?.apiUrl) {
     const trusted = trustedServerOrigins(computers);
     const published = publishedServer.apiUrl;
     if (trust === 'room' && trusted === undefined) {
       apiUrl = trustedServers([publishedServer], undefined)[0]?.apiUrl;
     } else {
-      const chosen = trusted ?? new Set<string>();
-      apiUrl = chosen.has(published) || published === personal ? published : undefined;
+      apiUrl = trusted?.has(published) || published === personal ? published : undefined;
     }
   }
-  return { apiUrl, pending: binding === undefined };
+  const matrix =
+    trust === 'room' &&
+    isMindroomAgentUserIdForViewer(agentUserId, userId) &&
+    room?.getMyMembership?.() === 'join' &&
+    room.getMember(agentUserId)?.membership === 'join';
+  return {
+    // Secret-bearing requests use a chosen direct origin: HTTPS or loopback HTTP only.
+    apiUrl:
+      trust === 'chosen' && apiUrl?.startsWith('http:') && !isLoopbackOrigin(apiUrl)
+        ? undefined
+        : apiUrl,
+    transport: matrix
+      ? mindroomTransport(mx, {
+          directOrigin: apiUrl,
+          matrix: {
+            scope: 'agent',
+            roomId,
+            agentUserId,
+            hintedDeviceId: publishedServer?.matrixHttp?.deviceId,
+            advertised: publishedServer?.matrixHttp !== undefined,
+          },
+        })
+      : trust === 'room'
+        ? directMindroomTransport(mx, apiUrl)
+        : undefined,
+    pending: binding === undefined,
+  };
 };

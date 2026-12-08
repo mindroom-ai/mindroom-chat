@@ -1,6 +1,6 @@
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
-  isBackgroundImageAttachment,
+  isBackgroundMediaAttachment,
   type BackgroundAttachmentTier,
   collectEventAttachments,
 } from '../../matrix/protocol/eventAttachments';
@@ -83,7 +83,7 @@ export const createBackgroundPrefetchSweep = ({
   const visitedThisRound = new Set<string>();
   const attempted: Record<BackgroundAttachmentTier, Map<string, Set<string>>> = {
     essential: new Map(),
-    images: new Map(),
+    media: new Map(),
   };
   let activeSpaceId: string | undefined;
   let pendingBodies: { room: Room; events: MatrixEvent[] } | undefined;
@@ -195,7 +195,7 @@ export const createBackgroundPrefetchSweep = ({
     const textComplete = new Set<string>();
     const checked: Record<BackgroundAttachmentTier, Set<string>> = {
       essential: new Set(),
-      images: new Set(),
+      media: new Set(),
     };
     const attempt = async (room: Room, work: () => Promise<boolean>) => {
       try {
@@ -326,7 +326,7 @@ export const createBackgroundPrefetchSweep = ({
       }
 
       // Retry durable bodies (including from previous sweeps) before downloading optional media.
-      if ((await scanMissing(ranked, 'essential')) || (await scanMissing(ranked, 'images')))
+      if ((await scanMissing(ranked, 'essential')) || (await scanMissing(ranked, 'media')))
         continue;
       return;
     }
@@ -362,27 +362,27 @@ export const createBackgroundPrefetchSweep = ({
       activeSpaceId = spaceId;
       kick();
     },
-    observeLiveImages: (roomId: string, events: MatrixEvent[]) => {
+    observeLiveMedia: (roomId: string, events: MatrixEvent[]) => {
       const { connected, unmetered } = connection.getSnapshot();
       if (!isRunning() || !connected || !unmetered) return;
       const ids = collectEventAttachments(events)
-        .filter((owner) => owner.attachments.some(isBackgroundImageAttachment))
+        .filter((owner) => owner.attachments.some(isBackgroundMediaAttachment))
         .map((owner) => owner.eventId);
       if (!ids.length) return;
       const room = mx.getRoom(roomId);
       if (!room || !roomAllowed(room, true)) return;
       // An in-flight scan must not mark the newer event revision as already attempted.
-      const attemptedIds = attempted.images.get(roomId);
+      const attemptedIds = attempted.media.get(roomId);
       if (attemptedIds) {
         const remaining = new Set(attemptedIds);
         ids.forEach((id) => remaining.delete(id));
-        attempted.images.set(roomId, remaining);
+        attempted.media.set(roomId, remaining);
       }
       kick();
     },
     resetSweepRetries: () => {
       attempted.essential.clear();
-      attempted.images.clear();
+      attempted.media.clear();
       failed.clear();
     },
   };

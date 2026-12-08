@@ -26,14 +26,18 @@ import {
   collectEventAttachments,
   AUTO_MEDIA_MAX_BYTES,
   BACKGROUND_IMAGE_MAX_BYTES,
-  isBackgroundImageAttachment,
+  isBackgroundMediaAttachment,
   type BackgroundAttachmentTier,
   type EventAttachment,
   ESSENTIAL_BODY_MAX_BYTES,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
+import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
+
+export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent };
 
 export type CachedAttachmentSource = {
+  tier?: EventAttachment['tier'];
   owner?: EventAttachmentOwner;
   mxcUri: string;
   encryptedFile?: IEncryptedFile;
@@ -261,6 +265,9 @@ export const downloadCachedAttachment = async (
     ) {
       throw new Error('Invalid long-text body JSON');
     }
+    if (source.tier === 'canvas' && !(await consumerBlob.text()).trim()) {
+      throw new Error('Empty canvas document');
+    }
     const metadata = raw.cached
       ? await getCachedAttachmentMetadata(sessionId, source.mxcUri)
       : undefined;
@@ -331,7 +338,7 @@ export const clearAttachmentRepositoryMemory = (): void => {
 
 export type PrefetchEventAttachmentsOptions = {
   includeAllMedia?: boolean;
-  tier?: BackgroundAttachmentTier;
+  tier?: BackgroundAttachmentTier | 'message-content';
   skipEvictionCheck?: boolean;
   /** Returning false ends the batch without checking the remaining attachments. */
   canDownload?: () => Promise<boolean>;
@@ -345,10 +352,11 @@ export const getAttachmentDownloadMaxBytes = (
   attachment: EventAttachment,
   { tier, includeAllMedia }: Pick<PrefetchEventAttachmentsOptions, 'tier' | 'includeAllMedia'>
 ): number | undefined | false => {
-  if (tier === 'images')
-    return isBackgroundImageAttachment(attachment) ? BACKGROUND_IMAGE_MAX_BYTES : false;
+  if (attachment.tier === 'canvas') return tier === 'essential' ? false : MAX_CANVAS_DOCUMENT_BYTES;
+  if (tier === 'media')
+    return isBackgroundMediaAttachment(attachment) ? BACKGROUND_IMAGE_MAX_BYTES : false;
   if (attachment.essential) return ESSENTIAL_BODY_MAX_BYTES;
-  if (tier === 'essential' || !(attachment.autoDownload || includeAllMedia)) return false;
+  if (tier || !(attachment.autoDownload || includeAllMedia)) return false;
   return includeAllMedia ? undefined : AUTO_MEDIA_MAX_BYTES;
 };
 
@@ -402,25 +410,28 @@ export const prefetchEventAttachments = async (
 /** Each owner validates the shared raw payload before claiming readable coverage. */
 export const hydrateCachedLongText = async (
   mx: MatrixClient,
-  source: LongTextSource
+  source: LongTextSource,
+  signal?: AbortSignal
 ): Promise<Record<string, unknown>> => {
   const owner = source.owner;
   const sessionId = getSessionId(mx);
   const writeLease = captureCacheStoreWriteLease(sessionId, owner?.roomId);
-  const isCurrent = () => isCacheStoreWriteLeaseCurrent(writeLease);
+  const isCurrent = () => !signal?.aborted && isCacheStoreWriteLeaseCurrent(writeLease);
   const load = async (nextSource: LongTextSource) => {
     const blob = await downloadCachedAttachment(
       mx,
       { ...nextSource, mimeType: 'application/json' },
-      { ...owner, essential: true, maxBytes: ESSENTIAL_BODY_MAX_BYTES, writeLease }
+      { ...owner, essential: true, maxBytes: ESSENTIAL_BODY_MAX_BYTES, writeLease, signal }
     );
     return blob.text();
   };
-  if (!owner) return hydrateLongTextSource(source, load, mx, isCurrent);
+  // A cancellable caller owns its download before joining shared parsing.
+  if (!owner && !signal) return hydrateLongTextSource(source, load, mx, isCurrent);
   const cached = getCachedLongTextContent(source, mx);
   if (
     cached &&
-    hasCachedReference(await getCachedAttachmentMetadata(sessionId, source.mxcUri), owner)
+    (!owner ||
+      hasCachedReference(await getCachedAttachmentMetadata(sessionId, source.mxcUri), owner))
   )
     return isCurrent() ? cached : source.previewContent;
   try {

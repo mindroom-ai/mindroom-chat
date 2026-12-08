@@ -1,0 +1,446 @@
+// @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
+import { createClient } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
+import { readMindroomJson } from '../lib/mindroomHttp';
+import { closeClient } from '../matrix/client/closeClient';
+import { ClientSessions } from './clientSessions';
+import { isDirectOriginEligible, MindroomTransport, mindroomTransport } from './mindroomTransport';
+import { mindroomTransports } from './mindroomTransportLifecycle';
+
+const ORIGIN = 'https://mindroom.example';
+const PATH = '/api/plugins';
+const fake = (hybrid = true, hasPeer = true, advertised = false) => {
+  const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
+    Response.json({ plugins: [] })
+  );
+  const signIn = vi.fn<() => Promise<Response>>(async () =>
+    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+  );
+  const request = vi.fn<typeof fetch>((url, init) =>
+    String(url).endsWith('/api/client-sessions') ? signIn() : target(init)
+  );
+  const sessions = new ClientSessions({
+    apiUrl: ORIGIN,
+    getOpenIdToken: async () => ({
+      access_token: 'openid',
+      token_type: 'Bearer',
+      matrix_server_name: 'example.org',
+      expires_in: 60,
+    }),
+    request,
+  });
+  const send = vi.fn(async () => new Response('matrix'));
+  const matrix = { hasPeer, advertised, send };
+  const transport = new MindroomTransport(ORIGIN, ORIGIN, sessions, hybrid ? matrix : undefined);
+  disposals.add(transport);
+  return { signIn, target, request, send, matrix, transport };
+};
+
+const disposals = new Set<MindroomTransport>();
+afterEach(() => {
+  disposals.forEach((transport) => transport.dispose());
+  disposals.clear();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('allows HTTP loopback origins on HTTPS web pages but not HTTP LAN origins', () => {
+  vi.stubGlobal('location', { protocol: 'https:' });
+  expect(isDirectOriginEligible('http://127.0.0.1:8765')).toBe(true);
+  expect(isDirectOriginEligible('http://localhost:8765')).toBe(true);
+  expect(isDirectOriginEligible('http://[::1]:8765')).toBe(true);
+  expect(isDirectOriginEligible('http://192.168.1.50:8765')).toBe(false);
+  expect(isDirectOriginEligible(ORIGIN)).toBe(true);
+});
+
+it('rejects both HTTP and HTTPS loopback origins on native platforms', () => {
+  vi.stubGlobal('location', { protocol: 'https:' });
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  expect(isDirectOriginEligible('http://127.0.0.1:8765')).toBe(false);
+  expect(isDirectOriginEligible('https://127.0.0.1')).toBe(false);
+});
+
+it('does not cache or install carriers and listeners for a closed Matrix client', async () => {
+  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
+  closeClient(mx);
+  const listen = vi.spyOn(window, 'addEventListener');
+  const target = {
+    directOrigin: ORIGIN,
+    matrix: { scope: 'room' as const, roomId: '!room:matrix.example' },
+  };
+  const transport = mindroomTransport(mx, target);
+  expect(transport.hasMatrix).toBe(false);
+  await expect(transport.send(PATH)).rejects.toMatchObject({ status: 0 });
+  expect(mindroomTransport(mx, target)).not.toBe(transport);
+  expect(mindroomTransports.has(mx)).toBe(false);
+  expect(listen.mock.calls.filter(([event]) => event === 'online')).toHaveLength(0);
+});
+
+it('uses a legacy direct server without probing it', async () => {
+  const { transport, request, send } = fake();
+  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    `${ORIGIN}/api/client-sessions`,
+    `${ORIGIN}${PATH}`,
+  ]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('allows a five-second direct response its full budget while Matrix is speculative', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake(true, false);
+  target.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(Response.json({ carrier: 'direct' })), 5_000);
+      })
+  );
+  const result = transport.request(PATH, { timeoutMs: 8_000 });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).resolves.toEqual({ carrier: 'direct' });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'recovers direct after failed Matrix discovery (previous peer: %s)',
+  async (hasPeer) => {
+    const { target, send, transport } = fake(true, hasPeer);
+    target.mockRejectedValueOnce(new TypeError('server restarting'));
+    send.mockRejectedValue(new MatrixHttpDiscoveryError());
+    await expect(transport.send(PATH)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+    await expect(transport.request(PATH, { method: 'POST' })).resolves.toEqual({ plugins: [] });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(target).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('keeps slow direct reads viable when Matrix refuses the route, even after hello is cached', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send, matrix } = fake(true, false, true);
+  send.mockImplementation(async () => {
+    matrix.hasPeer = true; // An authenticated hello does not guarantee access to this resource.
+    return new Response(null, { status: 403 });
+  });
+  target.mockImplementation(
+    (init) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(Response.json({ from: 'direct' })), 5_000);
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(init.signal!.reason);
+          },
+          { once: true }
+        );
+      })
+  );
+  for (let count = 1; count <= 2; count += 1) {
+    const pending = transport.request(PATH, { timeoutMs: 8_000 });
+    void pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toEqual({ from: 'direct' });
+    expect(send).toHaveBeenCalledTimes(count);
+  }
+});
+
+it('uses the same backup read if direct fails while the backup is pending', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake(true, false, true);
+  target.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new TypeError('direct connection lost')), 5_000);
+      })
+  );
+  send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(Response.json({ from: 'matrix' })), 2_000);
+      })
+  );
+  const pending = transport.request(PATH, { timeoutMs: 8_000 });
+  await vi.advanceTimersByTimeAsync(6_000);
+  await expect(pending).resolves.toEqual({ from: 'matrix' });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('tries cold Matrix discovery for the next independent mutation without replaying the first', async () => {
+  const { signIn, target, transport, send } = fake(true, false);
+  await transport.send(PATH); // Hold a valid direct bearer, without needing to discover Matrix.
+  target.mockRejectedValueOnce(new TypeError('lost the direct reply'));
+  await expect(transport.send(PATH, { method: 'POST', body: 'first' })).rejects.toMatchObject({
+    outcomeUnknown: true,
+  });
+  expect(send).not.toHaveBeenCalled();
+
+  const second = { method: 'PATCH', body: 'second' };
+  expect(await (await transport.send(PATH, second)).text()).toBe('matrix');
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, second);
+  expect(target).toHaveBeenCalledTimes(2);
+  expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+it('tries direct if Matrix discovery fails before dispatch during direct backoff', async () => {
+  const { target, send, transport } = fake();
+  target.mockRejectedValueOnce(new TypeError('server restarting'));
+  await transport.send(PATH);
+  send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
+  await expect(transport.request(PATH, { method: 'PATCH' })).resolves.toEqual({ plugins: [] });
+  expect(target.mock.lastCall?.[0]?.method).toBe('PATCH');
+  expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('backs off 30s, 60s, 120s, then at most 300s, and resets online', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn } = fake();
+  signIn.mockRejectedValue(new Error('offline'));
+  for (const [i, wait] of [30_000, 60_000, 120_000, 300_000, 300_000].entries()) {
+    await transport.send(PATH);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    await transport.send(PATH);
+    expect(signIn).toHaveBeenCalledTimes(i + 1);
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  await transport.send(PATH);
+  expect(signIn).toHaveBeenCalledTimes(6);
+  window.dispatchEvent(new Event('online'));
+  await transport.send(PATH);
+  expect(signIn).toHaveBeenCalledTimes(7);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await transport.send(PATH);
+  expect(signIn).toHaveBeenCalledTimes(8);
+});
+
+it.each(['GET', 'POST'])(
+  'fails over %s after a refused sign-in, before target dispatch',
+  async (method) => {
+    const { transport, signIn, target, send } = fake();
+    signIn.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await (await transport.send(PATH, { method })).text()).toBe('matrix');
+    expect(target).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method });
+  }
+);
+
+it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503', async (method) => {
+  vi.useFakeTimers();
+  const { transport, signIn, target, send } = fake();
+  signIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  expect(await (await transport.send(PATH, { method })).text()).toBe('matrix');
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method });
+
+  expect(await (await transport.send(PATH)).text()).toBe('matrix');
+  expect(signIn).toHaveBeenCalledTimes(1);
+  expect(target).not.toHaveBeenCalled();
+});
+
+it('propagates a target 503 without replaying the mutation over Matrix', async () => {
+  const { transport, target, send } = fake();
+  target.mockResolvedValueOnce(Response.json({ error: 'busy' }, { status: 503 }));
+  await expect(transport.request(PATH, { method: 'POST' })).rejects.toMatchObject({
+    name: 'MindroomServerError',
+    status: 503,
+    body: { error: 'busy' },
+  });
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('times out a direct POST whose fetch ignores abort without replaying it over Matrix', async () => {
+  vi.useFakeTimers();
+  const { transport, target, send } = fake();
+  target.mockImplementationOnce(() => new Promise(() => undefined));
+
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport.request(PATH, { method: 'POST', timeoutMs: 8_000 }).catch(rejected);
+  await vi.advanceTimersByTimeAsync(7_999);
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: 'MindroomServerError', status: 0, outcomeUnknown: true })
+  );
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])(
+  'does not replay an ambiguous %s',
+  async (method) => {
+    const { transport, target, send } = fake();
+    target.mockRejectedValueOnce(new TypeError('lost response'));
+    const pending = transport.send(PATH, { method });
+    if (method === 'GET' || method === 'HEAD') {
+      expect(await (await pending).text()).toBe('matrix');
+    } else {
+      await expect(pending).rejects.toMatchObject({ status: 0, outcomeUnknown: true });
+      expect(send).not.toHaveBeenCalled();
+    }
+    expect(target).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('propagates AbortError without Matrix failover or backoff', async () => {
+  const { transport, target, send } = fake();
+  target.mockRejectedValueOnce(new DOMException('aborted', 'AbortError'));
+  await expect(transport.send(PATH)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(send).not.toHaveBeenCalled();
+  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('checks the direct bearer after a pre-open socket close even during direct backoff', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    'WebSocket',
+    class extends EventTarget {
+      constructor(
+        _url: URL,
+        readonly protocols: string[]
+      ) {
+        super();
+      }
+    }
+  );
+  const { transport, target, signIn, send, request } = fake();
+  const path = '/api/plugins/notes/live';
+  const first = await transport.openSocket(path);
+
+  target.mockRejectedValueOnce(new TypeError('direct connection lost'));
+  expect(await (await transport.send(PATH)).text()).toBe('matrix');
+  first.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+  send.mockClear();
+  request.mockClear();
+  target.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  signIn.mockResolvedValueOnce(
+    Response.json({ session_token: 'renewed', expires_at: Date.now() / 1000 + 3600 })
+  );
+
+  const next = await transport.openSocket(path);
+
+  expect(send).not.toHaveBeenCalled();
+  const [url, init] = request.mock.calls[0] ?? [];
+  expect(url).toBe(`${ORIGIN}${PATH}`);
+  expect(init?.method ?? 'GET').toBe('GET');
+  expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session');
+  expect(next).toMatchObject({ protocols: ['mindroom-session', 'mindroom-session.renewed'] });
+});
+
+it('rejects cross-origin paths and Matrix-only token and websocket requests', async () => {
+  const send = vi.fn();
+  const transport = new MindroomTransport('matrix-peer:room', undefined, undefined, {
+    send,
+  });
+  await expect(transport.send('//evil.example/api/plugins')).rejects.toThrow(TypeError);
+  expect(send).not.toHaveBeenCalled();
+  await expect(transport.token()).rejects.toMatchObject({ status: 0 });
+  await expect(transport.openSocket(PATH)).rejects.toMatchObject({ status: 0 });
+});
+
+it('cancels the stalled direct read when the Matrix backup succeeds, without cancelling the caller', async () => {
+  vi.useFakeTimers();
+  const { target, request, transport, send } = fake();
+  target.mockResolvedValueOnce(new Response(new ReadableStream({})));
+  const caller = new AbortController();
+  const init = { timeoutMs: 8_000, signal: caller.signal };
+  const pending = transport.withResponse(PATH, init, (response) => response.text());
+  await vi.advanceTimersByTimeAsync(4_000);
+  await expect(pending).resolves.toBe('matrix');
+  expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+  expect(caller.signal.aborted).toBe(false);
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, {
+    ...init,
+    signal: expect.any(AbortSignal),
+  });
+  // A speculative success does not affect which backend another resource uses.
+  await transport.send(PATH, init);
+  expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('does not replay a mutation whose direct dispatch timed out', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake();
+  target.mockImplementationOnce(
+    ({ signal } = {}) =>
+      new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+  );
+  const settled = expect(
+    transport.withResponse(PATH, { method: 'POST', timeoutMs: 8_000 }, (res) => res.text())
+  ).rejects.toMatchObject({ name: 'MindroomServerError', status: 0, outcomeUnknown: true });
+  await vi.advanceTimersByTimeAsync(8_000);
+  await settled;
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('preserves caller abort after raw direct response headers without backoff or failover', async () => {
+  const { target, transport, send } = fake();
+  target.mockImplementationOnce(
+    async (init) =>
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            init?.signal?.addEventListener('abort', () => stream.error(init.signal!.reason), {
+              once: true,
+            });
+          },
+        })
+      )
+  );
+  const caller = new AbortController();
+  const response = await transport.send(PATH, { signal: caller.signal });
+  expect(target.mock.calls[0]?.[0]?.signal).toBe(caller.signal);
+  const body = response.text();
+  caller.abort();
+  await expect(body).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(send).not.toHaveBeenCalled();
+});
+
+const brokenBody = (status = 200) =>
+  new Response(
+    new ReadableStream({
+      pull(stream) {
+        stream.error(new TypeError('connection reset'));
+      },
+    }),
+    { status }
+  );
+
+it('fails over a buffered read when the direct body connection drops', async () => {
+  const { target, transport, send } = fake();
+  target.mockResolvedValueOnce(brokenBody());
+  send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
+  await expect(
+    transport.withResponse(PATH, { timeoutMs: 8_000 }, readMindroomJson)
+  ).resolves.toEqual({ carrier: 'matrix' });
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('reports an unknown mutation outcome when a successful direct response body drops', async () => {
+  const { target, transport, send } = fake();
+  target.mockResolvedValueOnce(brokenBody());
+  await expect(transport.request(PATH, { method: 'POST' })).rejects.toMatchObject({
+    status: 0,
+    outcomeUnknown: true,
+  });
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('does not fail over a refusal with an unreadable body, invalid JSON, or a validation error', async () => {
+  const { target, transport, send } = fake();
+  target.mockResolvedValueOnce(brokenBody(403)).mockResolvedValueOnce(new Response('{'));
+  await expect(transport.request(PATH)).rejects.toMatchObject({ status: 403 });
+  await expect(transport.request(PATH)).rejects.toThrow('without JSON');
+  await expect(
+    transport.withResponse(PATH, {}, () => {
+      throw new TypeError('invalid response fields');
+    })
+  ).rejects.toThrow('invalid response fields');
+  expect(send).not.toHaveBeenCalled();
+});

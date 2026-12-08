@@ -3,26 +3,32 @@ import type { ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import type { AgentServer } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { disposeMindroomTransports } from './mindroomTransportLifecycle';
 import { useAgentMindroomServer } from './useAgentMindroomServer';
 
-const VIEWER = '@alice:one.example';
+const VIEWER = '@alice:example.org';
 const AGENT = '@mindroom_helper:example.org';
 const OTHER_AGENT = '@mindroom_other:example.org';
 const PUBLISHED = 'https://published.example.org';
 const OTHER_PUBLISHED = 'https://other-agent.example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const PERSONAL = 'https://personal.example.org';
+const LOOPBACK = 'http://127.0.0.1:8765';
 
 const state = vi.hoisted((): { bindsTokens: boolean | undefined; servers: AgentServer[] } => ({
   bindsTokens: true,
   servers: [],
 }));
 
-const ROOM = vi.hoisted(() => ({ roomId: '!room:example.org' }));
+const ROOM = vi.hoisted(() => ({
+  roomId: '!room:example.org',
+  getMyMembership: () => 'join',
+  getMember: (userId: string) => (userId === AGENT ? { membership: 'join' } : null),
+}));
 
 vi.mock('./useAgentServers', () => ({
   useOpenIdBindingState: () =>
@@ -38,7 +44,17 @@ const publishedServer = (agentUserId: string, apiUrl: string, ts = 1): AgentServ
   ts,
 });
 
+const advertisedServer = (apiUrl?: string): AgentServer => ({
+  agentUserId: AGENT,
+  apiUrl,
+  matrixHttp: { v: 1 },
+  ts: 1,
+});
+
 type ComputersConfig = { apiUrl?: string; trustedApiUrls?: string[] };
+
+const clients: MatrixClient[] = [];
+afterEach(() => clients.splice(0).forEach(disposeMindroomTransports));
 
 const resolve = (
   computers?: ComputersConfig,
@@ -56,6 +72,7 @@ const resolve = (
     getUserId: () => VIEWER,
     getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
   } as unknown as MatrixClient;
+  clients.push(mx);
   return renderHook(
     () => useAgentMindroomServer(mx, ROOM.roomId, AGENT, trust ? { trust } : undefined),
     { wrapper }
@@ -78,13 +95,13 @@ describe('useAgentMindroomServer', () => {
           publishedServer(OTHER_AGENT, OTHER_PUBLISHED, 2),
           publishedServer(AGENT, PUBLISHED, 1),
         ];
-        expect(resolve({ apiUrl: '' }, preference, 'room')).toEqual({
+        expect(resolve({ apiUrl: '' }, preference, 'room')).toMatchObject({
           apiUrl: PUBLISHED,
           pending: false,
         });
 
         state.servers = [publishedServer(OTHER_AGENT, OTHER_PUBLISHED, 2)];
-        expect(resolve({ apiUrl: '' }, preference, 'room')).toEqual({
+        expect(resolve({ apiUrl: '' }, preference, 'room')).toMatchObject({
           apiUrl: undefined,
           pending: false,
         });
@@ -94,13 +111,15 @@ describe('useAgentMindroomServer', () => {
 
     it('honours a configured trust list and personal override without configured fallback', () => {
       state.servers = [publishedServer(AGENT, DEPLOYMENT)];
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
       });
 
       state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: DEPLOYMENT, trustedApiUrls: [PUBLISHED] }, null, 'room')).toEqual({
+      expect(
+        resolve({ apiUrl: DEPLOYMENT, trustedApiUrls: [PUBLISHED] }, null, 'room')
+      ).toMatchObject({
         apiUrl: PUBLISHED,
         pending: false,
       });
@@ -109,7 +128,7 @@ describe('useAgentMindroomServer', () => {
       expect(resolve({ trustedApiUrls: [] }, PUBLISHED, 'room').apiUrl).toBe(PUBLISHED);
 
       // Untrusted published servers return undefined instead of falling back to configured.
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });
@@ -121,39 +140,54 @@ describe('useAgentMindroomServer', () => {
 
     it('falls back to configured or personal when unpublished or tokens are unbound', () => {
       state.servers = [publishedServer(OTHER_AGENT, OTHER_PUBLISHED)];
-      expect(resolve({ apiUrl: DEPLOYMENT }, PERSONAL, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, PERSONAL, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toMatchObject({
         apiUrl: PERSONAL,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, '', 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, '', 'room')).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });
 
       state.servers = [publishedServer(AGENT, PUBLISHED)];
       state.bindsTokens = false;
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
+        transport: {
+          directOrigin: DEPLOYMENT,
+          hasMatrix: true,
+        },
       });
-      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toMatchObject({
         apiUrl: PERSONAL,
         pending: false,
+        transport: {
+          directOrigin: PERSONAL,
+          hasMatrix: true,
+        },
+      });
+      expect(resolve({ trustedApiUrls: [PUBLISHED] }, null, 'room')).toMatchObject({
+        apiUrl: undefined,
+        transport: {
+          directOrigin: undefined,
+          hasMatrix: true,
+        },
       });
     });
 
     it('reports pending while the homeserver answer on binding tokens is still out', () => {
       state.bindsTokens = undefined;
       state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, null, 'room')).toMatchObject({
         apiUrl: undefined,
         pending: true,
       });
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: true,
       });
@@ -161,26 +195,49 @@ describe('useAgentMindroomServer', () => {
   });
 
   describe("default trust ('chosen')", () => {
-    it('rejects unchecked published servers when neither apiUrl nor trustedApiUrls is set', () => {
-      state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, null)).toEqual({
-        apiUrl: undefined,
-        pending: false,
-      });
-      expect(resolve({ apiUrl: '' }, '')).toEqual({
-        apiUrl: undefined,
-        pending: false,
-      });
+    it.each([PUBLISHED, LOOPBACK, 'http://localhost:8765', 'http://[::1]:8765'])(
+      'uses the published origin %s directly once saved, even when Matrix HTTP is advertised',
+      (origin) => {
+        state.servers = [advertisedServer(origin)];
+        expect(resolve({ apiUrl: '' }, origin)).toMatchObject({
+          apiUrl: origin,
+          transport: undefined,
+          pending: false,
+        });
+      }
+    );
+
+    it.each(['http://published.example.org', 'http://192.168.1.50:8765', 'http://[fd12::1]:8765'])(
+      'rejects non-loopback HTTP even when configured or explicitly trusted: %s',
+      (origin) => {
+        expect(resolve({ apiUrl: origin }, null, 'chosen')).toMatchObject({
+          apiUrl: undefined,
+          transport: undefined,
+        });
+        state.servers = [advertisedServer(origin)];
+        expect(resolve({ trustedApiUrls: [origin] }, origin, 'chosen')).toMatchObject({
+          apiUrl: undefined,
+          transport: undefined,
+        });
+      }
+    );
+
+    it.each([PUBLISHED, LOOPBACK])('rejects the unchosen published origin %s', (origin) => {
+      state.servers = [advertisedServer(origin)];
+      for (const preference of [null, '', PERSONAL]) {
+        expect(resolve({ apiUrl: '' }, preference)).toMatchObject({
+          apiUrl: undefined,
+          transport: undefined,
+          pending: false,
+        });
+      }
     });
 
-    it('allows a published server that matches the personal preference', () => {
-      state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, PUBLISHED)).toEqual({
-        apiUrl: PUBLISHED,
-        pending: false,
-      });
-      expect(resolve({ apiUrl: '' }, PERSONAL)).toEqual({
+    it('does not offer Matrix HTTP when the agent advertises no direct origin', () => {
+      state.servers = [advertisedServer()];
+      expect(resolve()).toMatchObject({
         apiUrl: undefined,
+        transport: undefined,
         pending: false,
       });
     });

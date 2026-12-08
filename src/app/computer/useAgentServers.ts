@@ -27,9 +27,12 @@ import {
 
 // In the native apps a published localhost server is the phone itself, never the agent's MindRoom.
 const selectRoomServers = (events: MatrixEvent[]): AgentServer[] =>
-  selectAgentServers(events).filter(
-    (server) => !(Capacitor.isNativePlatform() && isLoopbackOrigin(server.apiUrl))
-  );
+  selectAgentServers(events).flatMap((server) => {
+    if (Capacitor.isNativePlatform() && server.apiUrl && isLoopbackOrigin(server.apiUrl)) {
+      return server.matrixHttp ? [{ ...server, apiUrl: undefined }] : [];
+    }
+    return [server];
+  });
 
 export const roomAgentServers = (room: Room): AgentServer[] =>
   selectRoomServers(agentRoomState(room, MINDROOM_SERVER_EVENT));

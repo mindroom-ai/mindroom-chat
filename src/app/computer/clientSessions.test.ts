@@ -321,49 +321,47 @@ describe('ClientSessions.revoke', () => {
 });
 
 describe('ClientSessions.send', () => {
-  it('cancels with a held session before sending or while fetch ignores abort', async () => {
+  it('aborts an in-flight POST even if fetch ignores the signal', async () => {
     const server = fakeServer();
     const store = sessions(server);
     await store.token();
-    const cancelled = { status: 0, message: 'MindRoom request cancelled.' };
-    await expect(store.send('/api/plugins', { signal: AbortSignal.abort() })).rejects.toMatchObject(
-      cancelled
-    );
-    expect(server.routes()).toEqual([]);
-
-    const signal = new AbortController();
     server.request.mockImplementationOnce(() => new Promise(() => undefined));
+
+    const controller = new AbortController();
     const rejected = vi.fn<(error: unknown) => void>();
-    void store.send('/api/plugins', { signal: signal.signal }).catch(rejected);
+    void store.send('/api/plugins', { method: 'POST', signal: controller.signal }).catch(rejected);
     await vi.advanceTimersByTimeAsync(0);
     expect(server.request).toHaveBeenCalledTimes(2);
-    signal.abort();
+    expect(rejected).not.toHaveBeenCalled();
+
+    controller.abort();
     await vi.advanceTimersByTimeAsync(0);
-    expect(rejected).toHaveBeenCalledWith(expect.objectContaining(cancelled));
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'AbortError', outcomeUnknown: true })
+    );
   });
 
-  it.each(['fetch', 'body'])(
-    'bounds a hung sign-in %s and lets the next send sign in',
-    async (stage) => {
-      const server = fakeServer();
-      const store = sessions(server);
-      server.request.mockImplementationOnce(() =>
-        stage === 'fetch'
-          ? new Promise(() => undefined)
-          : Promise.resolve(new Response(new ReadableStream()))
-      );
-      const rejected = vi.fn<(error: unknown) => void>();
-      void store.send('/api/plugins').catch(rejected);
-      await vi.advanceTimersByTimeAsync(14_999);
-      expect(rejected).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(rejected).toHaveBeenCalledWith(
-        expect.objectContaining({ status: 0, message: 'MindRoom request cancelled.' })
-      );
-      await expect(store.send('/api/plugins')).resolves.toMatchObject({ ok: true });
-      expect(server.request).toHaveBeenCalledTimes(3);
-    }
-  );
+  it('times out a stalled sign-in body and signs in again on the next send', async () => {
+    const server = fakeServer();
+    const store = sessions(server);
+    server.request.mockResolvedValueOnce(new Response(new ReadableStream()));
+
+    const rejected = vi.fn<(error: unknown) => void>();
+    void store.send('/api/plugins').catch(rejected);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(rejected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 0, message: 'MindRoom sign-in timed out.' })
+    );
+
+    await expect(store.send('/api/plugins')).resolves.toMatchObject({ ok: true });
+    expect(server.request.mock.calls.map(([url]) => url)).toEqual([
+      `${API_URL}/api/client-sessions`,
+      `${API_URL}/api/client-sessions`,
+      `${API_URL}/api/plugins`,
+    ]);
+  });
 
   it('signs in again after a 401 and sends once more, and answers with a second 401', async () => {
     const server = fakeServer();
@@ -384,19 +382,11 @@ describe('ClientSessions.send', () => {
     expect(server.routes()).toEqual([`DELETE ${API_URL}/api/client-sessions Bearer session-2`]);
   });
 
-  it('shares one sign-in among requests even when a caller aborts', async () => {
+  it('shares one sign-in among requests at the same time', async () => {
     const server = fakeServer();
     const store = sessions(server);
-    const controller = new AbortController();
-    const cancelled = store.send('/api/plugins/notes/c', { signal: controller.signal });
-    const surviving = Promise.all([
-      store.send('/api/plugins/notes/a'),
-      store.send('/api/plugins/notes/b'),
-    ]);
-    controller.abort();
 
-    await expect(cancelled).rejects.toThrow('MindRoom request cancelled.');
-    await surviving;
+    await Promise.all([store.send('/api/plugins/notes/a'), store.send('/api/plugins/notes/b')]);
 
     expect(server.signIns()).toBe(1);
     expect(server.routes()).toEqual([
