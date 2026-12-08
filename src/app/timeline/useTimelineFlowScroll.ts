@@ -256,7 +256,7 @@ export function useTimelineFlowScroll(options: {
     return {
       port,
       restore,
-      // The sticky header changes its spacer outside React; preserve the pre-change geometry.
+      // Capture the reader's position at rest before prepending older rows.
       beforeLayout: () => {
         if (current() && intent.kind === 'anchor' && !intent.explicit) snapshot();
       },
@@ -328,15 +328,27 @@ export function useTimelineFlowScroll(options: {
           const clicked = clickedAnchorTarget(event.target);
           if (clicked && rows?.contains(clicked)) snapshot(clicked);
         };
+        let tabKey: KeyboardEvent | undefined;
+        let tabFrame = 0;
+        const onTab = (event: KeyboardEvent) => {
+          if (event.key !== 'Tab') return;
+          tabKey = event;
+          if (!tabFrame)
+            tabFrame = requestAnimationFrame(() => {
+              tabKey = undefined;
+              tabFrame = 0;
+            });
+        };
         const onFocusIn = (event: FocusEvent) => {
+          // Tab and Shift+Tab can start outside the pane. In-app focus restores using
+          // preventScroll (such as closing Find) must not cancel a jump anchor.
+          if (!tabKey || tabKey.defaultPrevented) return;
           const active = stillCurrent() && current();
           const focused = event.target;
-          if (!active || !(focused instanceof Element) || !active.inner.contains(focused))
-            return;
+          if (!active || !(focused instanceof Element) || !active.inner.contains(focused)) return;
           const { top, bottom } = readableScrollBounds(el);
           const rect = focused.getBoundingClientRect();
-          // Tab and Shift+Tab can start outside the pane. Yield when focus needs (or has
-          // already caused) a browser scroll, not on an ordinary click in the readable area.
+          // Yield when the focus move needs (or has already caused) a browser scroll.
           if (el.scrollTop === lastTop && rect.top >= top && rect.bottom <= bottom) return;
           cancel();
           latest.current.onReader();
@@ -353,6 +365,7 @@ export function useTimelineFlowScroll(options: {
         el.addEventListener('scrollend', finishMotion);
         el.addEventListener('click', onClick, true);
         el.addEventListener('focusin', onFocusIn);
+        el.ownerDocument.addEventListener('keydown', onTab, true);
         READER_EVENTS.forEach((type) =>
           el.addEventListener(type, onReader, { capture: true, passive: true })
         );
@@ -361,6 +374,8 @@ export function useTimelineFlowScroll(options: {
           unregisterDisclosure();
           clearFrame();
           clearMotion();
+          if (tabFrame) cancelAnimationFrame(tabFrame);
+          el.ownerDocument.removeEventListener('keydown', onTab, true);
           el.removeEventListener('scroll', onScroll);
           el.removeEventListener('scrollend', finishMotion);
           el.removeEventListener('click', onClick, true);

@@ -145,6 +145,17 @@ it('does not relinquish latest on a native scroll before resize notification', (
   expect(f.pane.scrollTop).toBe(870);
 });
 
+it('does not treat a programmatic focus restore as reader scrolling', () => {
+  const f = fixture(true);
+  const older = f.above.appendChild(document.createElement('button'));
+  older.getBoundingClientRect = () => f.above.getBoundingClientRect();
+  act(() => older.focus({ preventScroll: true }));
+  f.heights.set(f.tail, 500);
+  f.report();
+  expect(f.onReader).not.toHaveBeenCalled();
+  expect(f.pane.scrollTop).toBe(770);
+});
+
 it('returns a near-latest reader to the end when the pane narrows', () => {
   const f = fixture(true);
   void act(() => f.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })));

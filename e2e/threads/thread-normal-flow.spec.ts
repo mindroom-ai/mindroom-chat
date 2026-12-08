@@ -145,7 +145,9 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
 const openThread = async (page: Page, baseUrl: string) => {
   const setup = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
   await page.addLocatorHandler(setup, () => setup.getByRole('button', { name: 'Not now' }).click());
-  await page.addLocatorHandler(page.locator('[data-tour-offer-action="dismiss"]'), (l) => l.click());
+  await page.addLocatorHandler(page.locator('[data-tour-offer-action="dismiss"]'), (l) =>
+    l.click()
+  );
   const sid = `${baseUrl}|${USER}`;
   const session = {
     sessionId: sid,
@@ -166,17 +168,20 @@ const openThread = async (page: Page, baseUrl: string) => {
   });
 };
 
-test('phone thread renders rich rows in chronological flow and compensates only visible drift @webkit', async ({
-  page,
-}) => {
-  test.setTimeout(90_000);
-  const mock = await startMockMatrixServer(buildCalibrationEvents(), {
+const mockThread = () =>
+  startMockMatrixServer(buildCalibrationEvents(), {
     roomId: ROOM,
     roomName: 'Calibration Room',
     userId: USER,
     otherUserId: AGENT,
     otherDisplayName: 'Agent',
   });
+
+test('phone thread renders rich rows in chronological flow and compensates only visible drift @webkit', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const mock = await mockThread();
 
   try {
     await openThread(page, mock.baseUrl);
@@ -237,12 +242,7 @@ for (const { key, beforeIndex } of [
   { key: 'Shift+Tab', beforeIndex: 3 },
 ]) {
   test(`${key} lets the browser reveal a focused row while following latest`, async ({ page }) => {
-    const mock = await startMockMatrixServer(buildCalibrationEvents(), {
-      roomId: ROOM,
-      roomName: 'Calibration Room',
-      userId: USER,
-      otherUserId: AGENT,
-    });
+    const mock = await mockThread();
     try {
       await openThread(page, mock.baseUrl);
       const rows = page.locator('[data-thread-count]');
