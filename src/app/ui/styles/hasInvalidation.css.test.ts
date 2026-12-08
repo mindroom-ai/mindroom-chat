@@ -1,31 +1,41 @@
 import { mockAdapter, removeAdapter, setAdapter } from '@vanilla-extract/css/adapter';
 import { transformCss } from '@vanilla-extract/css/transformCss';
-import { isTraversal, parse, SelectorType, stringify, type Selector } from 'css-what';
-import { parse as parseStylesheet } from 'postcss';
+import {
+  isTraversal,
+  parse,
+  SelectorType,
+  stringify,
+  type PseudoSelector,
+  type Selector,
+} from 'css-what';
+import { parse as parseStylesheet, type Rule } from 'postcss';
 import { expect, it, vi } from 'vitest';
 
 const HAS = /:has\(/i;
 const subjectStart = (tokens: Selector[]) => tokens.findLastIndex(isTraversal) + 1;
+const isAlternativeList = (name: string) => name === 'is' || name === 'where';
+const isNthChild = (name: string) => name === 'nth-child' || name === 'nth-last-child';
 
-function containsHas(token: Selector): boolean {
-  if (token.type !== SelectorType.Pseudo) return false;
-  if (token.name === 'has') return true;
-  if (Array.isArray(token.data)) return token.data.some((s) => s.some(containsHas));
+function selectorBranches(token: PseudoSelector): Selector[][] {
+  if (Array.isArray(token.data)) return token.data;
   // The parser leaves `:nth-child(... of <selector-list>)` arguments as raw strings.
-  if (token.name !== 'nth-child' && token.name !== 'nth-last-child') return false;
+  if (!isNthChild(token.name)) return [];
   const ofSelectors = token.data?.match(/\s+of\s+(.+)/is)?.[1];
-  return (
-    !!ofSelectors && HAS.test(ofSelectors) && parse(ofSelectors).some((s) => s.some(containsHas))
-  );
+  return ofSelectors && HAS.test(ofSelectors) ? parse(ofSelectors) : [];
 }
 
+const containsHas = (token: Selector): boolean =>
+  token.type === SelectorType.Pseudo &&
+  (token.name === 'has' || selectorBranches(token).some((branch) => branch.some(containsHas)));
+
 // The parser represents classes and IDs as attributes too. Ignore negative selectors and other
-// pseudos. :is() can only supply a feature if every alternative anchors its own subject.
+// pseudos. :is() and :where() only supply a feature if every alternative anchors its subject.
 const isPositive = (token: Selector): boolean =>
   token.type === SelectorType.Attribute ||
   (token.type === SelectorType.Pseudo &&
-    token.name === 'is' &&
+    isAlternativeList(token.name) &&
     Array.isArray(token.data) &&
+    token.data.length > 0 &&
     token.data.every((s) => s.slice(subjectStart(s)).some(isPositive)));
 
 const isDocumentRoot = (token: Selector) =>
@@ -34,19 +44,47 @@ const isDocumentRoot = (token: Selector) =>
     /^(html|body)$/i.test(token.name)) ||
   (token.type === SelectorType.Pseudo && token.name === 'root');
 
+function needsAnchor(tokens: Selector[], ignoreInnerAnchors = false): boolean {
+  const start = subjectStart(tokens);
+  const subject = tokens.slice(start);
+  if (!ignoreInnerAnchors && subject.some((token) => isPositive(token) || isDocumentRoot(token))) {
+    return false;
+  }
+  if (tokens.slice(0, start).some(containsHas)) return true;
+
+  return subject.some((token) => {
+    if (token.type !== SelectorType.Pseudo) return false;
+    const alternative = isAlternativeList(token.name);
+    if (!alternative && token.name !== 'not' && !isNthChild(token.name)) return false;
+    // Only positive alternatives can supply their own anchor. An anchor inside a negation or
+    // an `of` filter does not satisfy the guard for their outer subject.
+    return selectorBranches(token).some((branch) =>
+      needsAnchor(branch, ignoreInnerAnchors || !alternative)
+    );
+  });
+}
+
 function invalidSubjects(selectors: string): string[] {
   if (!HAS.test(selectors)) return [];
   return parse(selectors)
-    .filter((tokens) => {
-      const start = subjectStart(tokens);
-      const subject = tokens.slice(start);
-      return (
-        tokens.slice(0, start).some(containsHas) &&
-        !subject.some(isPositive) &&
-        !subject.some(isDocumentRoot)
-      );
-    })
+    .filter((tokens) => needsAnchor(tokens))
     .map((tokens) => stringify([tokens]));
+}
+
+// Only replace nesting selectors, not ampersands in strings, comments, or escapes.
+const NESTING = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*.*?\*\/|\\.|&/gs;
+
+function resolvedSelectors(rule: Rule): string[] {
+  let parent = rule.parent;
+  while (parent?.type === 'atrule') parent = parent.parent;
+  if (parent?.type !== 'rule') return rule.selectors;
+
+  return resolvedSelectors(parent).flatMap((scope) =>
+    rule.selectors.map((selector) => {
+      const expanded = selector.replace(NESTING, (token) => (token === '&' ? scope : token));
+      return expanded === selector ? `${scope} ${selector}` : expanded;
+    })
+  );
 }
 
 function cssViolations(source: string, file: string): string[] {
@@ -55,8 +93,10 @@ function cssViolations(source: string, file: string): string[] {
   sheet.walkAtRules(/(?:^|-)keyframes$/i, (rule) => {
     rule.remove();
   });
-  sheet.walkRules(({ selector }) => {
-    for (const invalid of invalidSubjects(selector)) violations.push(`${file}: ${invalid}`);
+  sheet.walkRules((rule) => {
+    for (const selector of resolvedSelectors(rule)) {
+      for (const invalid of invalidSubjects(selector)) violations.push(`${file}: ${invalid}`);
+    }
   });
   return violations;
 }
@@ -66,6 +106,9 @@ it('rejects negation-only and bare tag subjects, including after a nested :has()
   expect(invalidSubjects(`.safe, ${invalid.join(', ')}, :has(.p) > .x`)).toEqual(invalid);
   expect(invalidSubjects(':has(.p) svg')).toEqual([':has(.p) svg']);
   expect(invalidSubjects(':has(.p) > :is(.x, span)')).toHaveLength(1);
+  expect(invalidSubjects(':has(.p) > :where(.x, span)')).toHaveLength(1);
+  // The parser rejects :is() before creating a token; an empty list must not supply an anchor.
+  expect(isPositive({ type: SelectorType.Pseudo, name: 'is', data: [] })).toBe(false);
   expect(invalidSubjects(':nth-child(2n of :has(.p)) > span')).toHaveLength(1);
 });
 
@@ -73,9 +116,48 @@ it('allows positive subjects, document roots, and :has() on the subject itself',
   expect(
     invalidSubjects(
       ':has(.p) > .x, :has(.p) [data-x="a, b > c"], :has(.p) ~ #x, .a:has(.b), ' +
-        'html:has(.p) body, :has(.p) > :is(.x, [data-x])'
+        'html:has(.p) body, :has(.p) > :is(.x, [data-x]), :has(.p) > :where(.x, #y)'
     )
   ).toEqual([]);
+});
+
+it('checks relational selectors inside subject pseudos unless the subject is anchored', () => {
+  const invalid = [
+    ':is(.a:has(.p) > :not(.x))',
+    ':where(.a:has(.p) > span)',
+    ':not(.a:has(.p) > :not(.x))',
+    ':not(.a:has(.p) > .x)',
+    ':where(:is(.a:has(.p) > span))',
+  ];
+  expect(invalidSubjects(invalid.join(', '))).toEqual(invalid);
+  expect(invalidSubjects(':nth-child(2n of .a:has(.p) > .x)')).toHaveLength(1);
+  expect(invalidSubjects(':nth-last-child(2n of :is(.a:has(.p) > .x))')).toHaveLength(1);
+  expect(
+    invalidSubjects(
+      ':is(.a:has(.p) > .x, .b), :is(.a:has(.p) > :not(.x)).safe, ' +
+        ':where(:is(.a:has(.p) > .x)), :not(.a:has(.p) > .x)#safe'
+    )
+  ).toEqual([]);
+});
+
+it('checks nested rules against every enclosing rule, across selector lists and at-rules', () => {
+  const css = `
+    .a:has(.p), .b {
+      & > :not(.x) { opacity: 0.5 }
+      @media (min-width: 1px) { & > span { color: red } }
+      > svg { color: red }
+      div { color: red }
+      & > .safe { opacity: 0.5 }
+      & > .middle { @layer demo { & > em { color: red } } }
+    }
+  `;
+  expect(cssViolations(css, 'nested.css')).toEqual([
+    'nested.css: .a:has(.p) > :not(.x)',
+    'nested.css: .a:has(.p) > span',
+    'nested.css: .a:has(.p) > svg',
+    'nested.css: .a:has(.p) div',
+    'nested.css: .a:has(.p) > .middle > em',
+  ]);
 });
 
 it('reads conditional rules and uses the expanded local class for &', () => {

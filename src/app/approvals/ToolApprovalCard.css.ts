@@ -19,7 +19,12 @@ export const Card = style([
 ]);
 
 // Keep the request time beside the metadata without changing the flow of the card's details.
-export const MetaRow = style({ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline' });
+export const MetaRow = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'baseline',
+  rowGap: 'inherit',
+});
 
 /** Relative request time, set off from the metadata before it by a dot. */
 export const MetaDot = style({
