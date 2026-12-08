@@ -1849,6 +1849,16 @@
       "checkingApproval": "正在檢查核准…"
     },
     "workflowRun": {
+      "phases_other": "{{count}}個階段",
+      "shelf": {
+        "count_other": "{{count}}個工作流程",
+        "allDone": "全部完成",
+        "doneCount_other": "{{count}}個已完成",
+        "interruptedCount_other": "{{count}}個已中斷",
+        "cancelledCount_other": "{{count}}個已取消",
+        "costAtLeast": "至少 {{spent}}",
+        "costUnknown": "費用不明"
+      },
       "title": "工作流程",
       "status": {
         "starting": "正在啟動",

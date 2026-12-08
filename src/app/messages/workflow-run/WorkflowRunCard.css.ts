@@ -1,5 +1,6 @@
-import { style, styleVariants } from '@vanilla-extract/css';
+import { keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 import { Card as BaseCard } from '../question/QuestionCard.css';
 
 const { space, radii, borderWidth } = config;
@@ -12,13 +13,20 @@ export const Row = style({
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
+  minInlineSize: 0,
   gap: space.S200,
 });
 export const Title = style({ fontWeight: 600, minInlineSize: 0, overflowWrap: 'anywhere' });
 
 export const Pill = style({
-  display: 'inline-flex',
-  alignItems: 'center',
+  display: 'inline-block',
+  maxInlineSize: '100%',
+  minInlineSize: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  boxSizing: 'border-box',
+  verticalAlign: 'middle',
   paddingInline: space.S200,
   paddingBlock: toRem(2),
   borderRadius: radii.Pill,
@@ -27,10 +35,10 @@ export const Pill = style({
   backgroundColor: color.Surface.Container,
   border: `${borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   color: color.Surface.OnContainer,
-  flexShrink: 0,
+  flexShrink: 1,
 });
 
-const tone = style([Pill, { border: 'none', fontWeight: 500 }]);
+const tone = style([Pill, { border: 'none', fontWeight: 500, flexShrink: 0 }]);
 export const StatusPill = styleVariants({
   starting: [tone, { backgroundColor: color.Surface.Container, color: color.Surface.OnContainer }],
   running: [tone, { backgroundColor: color.Primary.Container, color: color.Primary.OnContainer }],
@@ -67,6 +75,11 @@ const dot = style({
   blockSize: toRem(6),
   borderRadius: radii.Pill,
 });
+const pulse = keyframes({ '50%': { opacity: 0.35 } });
+export const Pulse = style({
+  animation: `${pulse} 1.6s infinite`,
+  '@media': { '(prefers-reduced-motion: reduce)': { animation: 'none' } },
+});
 export const LiveStatusDot = styleVariants({
   active: [dot, { backgroundColor: color.Primary.Main }],
   waiting: [dot, { backgroundColor: color.Warning.Main }],
@@ -81,3 +94,22 @@ export const ErrorLine = style({
   overflowWrap: 'anywhere',
 });
 export const FreeTextInput = style({ flex: '1 1 auto', minInlineSize: 0 });
+
+export const Surface = style([disclosure.Surface, { maxInlineSize: toRem(540) }]);
+export const Nested = style({ minInlineSize: 0, maxInlineSize: '100%' });
+export const ReceiptHeader = style({ display: 'flex', alignItems: 'center', minInlineSize: 0 });
+export const Toggle = style([disclosure.Header, { flex: 1, minInlineSize: 0 }]);
+export const GraphAction = style({ flexShrink: 0, marginInlineEnd: space.S200 });
+export const HeaderText = style({ flex: 1, minInlineSize: 0 });
+export const HeaderLine = style([disclosure.Label, { display: 'block' }]);
+export const Subtitle = style([HeaderLine, { fontWeight: 400 }]);
+export const InterruptedText = style({ color: color.Warning.Main });
+export const Body = style({ display: 'grid', minInlineSize: 0, gap: space.S200 });
+export const ShelfBody = style([disclosure.Body, { paddingInline: space.S100 }]);
+export const DotRow = style({ display: 'flex', alignItems: 'center', gap: space.S100 });
+export const FinishedDot = styleVariants({
+  completed: [dot, { backgroundColor: color.Success.Main }],
+  failed: [dot, { backgroundColor: color.Critical.Main }],
+  interrupted: [dot, { backgroundColor: color.Warning.Main }],
+  cancelled: [dot, { backgroundColor: color.SurfaceVariant.OnContainer }],
+});

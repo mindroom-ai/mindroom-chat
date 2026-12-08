@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Button, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -14,6 +14,8 @@ import { sendWorkflowRunResume } from '../../matrix/protocol/workflowRunContent'
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { useSentCancels } from '../../matrix/state/sentCancels';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
+import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
+import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 import type { WorkflowRunView } from '../live/workflowRunStore';
 import * as questionCss from '../question/QuestionCard.css';
 import {
@@ -236,6 +238,35 @@ export function WorkflowRunControls({
   );
 }
 
+type RunBadgesView = Pick<WorkflowRunView, 'name' | 'title' | 'status' | 'attempt' | 'large'>;
+
+export function WorkflowRunBadges({
+  view,
+  showRunBadges = true,
+}: {
+  view?: RunBadgesView;
+  showRunBadges?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {view?.name && view.title && view.name !== view.title && (
+        <span className={css.Pill} title={view.name} {...ownDirectionLine}>
+          {view.name}
+        </span>
+      )}
+      {showRunBadges && view && view.attempt > 1 && (
+        <span className={css.Pill}>
+          {t('mindroomUi.workflowRun.attempt', { number: view.attempt })}
+        </span>
+      )}
+      {showRunBadges && view?.large && (
+        <span className={css.Pill}>{t('mindroomUi.workflowRun.largeRun')}</span>
+      )}
+    </>
+  );
+}
+
 export function WorkflowRunTitleBadges({
   heading,
   view,
@@ -243,7 +274,7 @@ export function WorkflowRunTitleBadges({
   asHeading = false,
 }: {
   heading: string;
-  view?: Pick<WorkflowRunView, 'name' | 'title' | 'status' | 'attempt' | 'large'>;
+  view?: RunBadgesView;
   showRunBadges?: boolean;
   asHeading?: boolean;
 }) {
@@ -259,25 +290,36 @@ export function WorkflowRunTitleBadges({
           {heading}
         </Text>
       )}
-      {view?.name && view.title && view.name !== view.title && (
-        <span className={css.Pill} {...ownDirectionLine}>
-          {view.name}
-        </span>
-      )}
-      {showRunBadges && view && view.attempt > 1 && (
-        <span className={css.Pill}>
-          {t('mindroomUi.workflowRun.attempt', { number: view.attempt })}
-        </span>
-      )}
-      {showRunBadges && view?.large && (
-        <span className={css.Pill}>{t('mindroomUi.workflowRun.largeRun')}</span>
-      )}
+      <WorkflowRunBadges view={view} showRunBadges={showRunBadges} />
       {view && (
         <span className={css.StatusPill[view.status]}>
           {workflowRunStatusLabel(view.status, t)}
         </span>
       )}
     </>
+  );
+}
+
+export function WorkflowPhasesDisclosure({ phases }: { phases: readonly string[] }) {
+  const { t } = useTranslation();
+  const detailsRef = useDetailsRevealOnOpen();
+  if (!phases.length) return null;
+  return (
+    <details ref={detailsRef} className={disclosure.Surface}>
+      <summary className={disclosure.Header}>
+        {t('mindroomUi.workflowRun.phases', { count: phases.length })}
+        <Icon size="50" src={Icons.ChevronBottom} className={disclosure.Chevron} aria-hidden />
+      </summary>
+      <div className={disclosure.Body}>
+        <ul className={css.Phases}>
+          {phases.map((phase, index) => (
+            <li key={index} className={css.Pill} title={phase} {...ownDirectionLine}>
+              {phase}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
   );
 }
 
@@ -301,15 +343,25 @@ export function WorkflowRunDescription({
   );
 }
 
-export function WorkflowRunLiveStatus({ view, clamp }: { view: WorkflowRunView; clamp?: boolean }) {
+export function WorkflowRunLiveStatus({
+  view,
+  clamp,
+  hideDot,
+}: {
+  view: WorkflowRunView;
+  clamp?: boolean;
+  hideDot?: boolean;
+}) {
   const liveStatus = workflowRunLiveStatus(view);
   if (!liveStatus) return null;
   return (
     <div className={css.LiveStatus} data-workflow-live-status="true" {...ownDirectionBlock}>
-      <span
-        className={css.LiveStatusDot[view.status === 'waiting' ? 'waiting' : 'active']}
-        aria-hidden="true"
-      />
+      {!hideDot && (
+        <span
+          className={css.LiveStatusDot[view.status === 'waiting' ? 'waiting' : 'active']}
+          aria-hidden="true"
+        />
+      )}
       <Text as="span" size="T200" className={clamp ? css.ClampedSummaryText : css.SummaryText}>
         {liveStatus}
       </Text>
@@ -355,12 +407,12 @@ export function WorkflowRunMetrics({
         </Text>
       )}
       {costText && (
-        <Text as="span" size="T200" priority="300">
+        <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
           {costText}
         </Text>
       )}
       {elapsedText && (
-        <Text as="span" size="T200" priority="300">
+        <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
           {elapsedText}
         </Text>
       )}

@@ -1909,6 +1909,21 @@
       "checkingApproval": "অনুমোদন পরীক্ষা করা হচ্ছে…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} পর্যায়",
+      "phases_other": "{{count}} পর্যায়",
+      "shelf": {
+        "count_one": "{{count}} কর্মপ্রবাহ",
+        "count_other": "{{count}} কর্মপ্রবাহ",
+        "allDone": "সব সম্পন্ন",
+        "doneCount_one": "{{count}} সম্পন্ন",
+        "doneCount_other": "{{count}} সম্পন্ন",
+        "interruptedCount_one": "{{count}} বাধাপ্রাপ্ত",
+        "interruptedCount_other": "{{count}} বাধাপ্রাপ্ত",
+        "cancelledCount_one": "{{count}} বাতিল",
+        "cancelledCount_other": "{{count}} বাতিল",
+        "costAtLeast": "অন্তত {{spent}}",
+        "costUnknown": "খরচ অজানা"
+      },
       "title": "ওয়ার্কফ্লো",
       "status": {
         "starting": "শুরু হচ্ছে",

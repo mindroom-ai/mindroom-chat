@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EventEmitter } from 'events';
-import { createStore, Provider as JotaiProvider } from 'jotai';
+import { createStore, Provider as JotaiProvider, useAtomValue } from 'jotai';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
@@ -22,6 +22,13 @@ import type {
 import { getSubagentRunStore } from '../../src/app/messages/live/subagentRunStore';
 import { getWorkflowRunStore } from '../../src/app/messages/live/workflowRunStore';
 import { WorkflowRunCard } from '../../src/app/messages/workflow-run/WorkflowRunCard';
+import { WorkflowRunShelf } from '../../src/app/messages/workflow-run/WorkflowRunShelf';
+import { planWorkflowRunShelves } from '../../src/app/messages/workflow-run/workflowRunShelves';
+import { workflowEvent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
+import {
+  closeWorkflowRunPanel,
+  workflowRunPanelAtom,
+} from '../../src/app/navigation/workflowPanel';
 import { WorkflowQuestionCard } from '../../src/app/messages/workflow-run/WorkflowQuestionCard';
 import { BackgroundJobRow } from '../../src/app/background-jobs/BackgroundJobRow';
 import { WorkflowPanel } from '../../src/app/subagents/workflow/WorkflowPanel';
@@ -462,6 +469,8 @@ const cards: WorkflowRunCardData[] = [
     jobId: 'job-wf-done',
     requester: VIEWER,
     title: 'Review API contract changes',
+    name: 'SampleWorkflowName'.repeat(24),
+    graph: parseWorkflowRunGraph({})!,
     description: 'Compare the sample API contract with the previous release.',
     statusText: 'Writing the compatibility report.',
     status: 'completed',
@@ -482,7 +491,7 @@ const cards: WorkflowRunCardData[] = [
       projectedCostUsd: 1.24,
       costUnknown: false,
     },
-    phases: ['Scan', 'Verify'],
+    phases: ['SamplePhaseName'.repeat(24), 'Verify'],
     attempt: 2,
     startedAt: nowSec - 620,
     endedAt: nowSec - 120,
@@ -520,6 +529,19 @@ const cards: WorkflowRunCardData[] = [
     large: true,
   },
 ];
+
+const shelfEvents = [
+  workflowEvent(1),
+  workflowEvent(2, { status: 'failed', costUsd: null }),
+  workflowEvent(3, { status: 'cancelled' }),
+];
+const shelf = planWorkflowRunShelves({
+  roomId: ROOM_ID,
+  events: shelfEvents,
+  viewerId: VIEWER,
+  timelineSetFor: () => undefined,
+  isHidden: () => false,
+}).byAnchor.get('$run1')!;
 
 const questions: WorkflowRunQuestion[] = [
   {
@@ -560,6 +582,7 @@ const questions: WorkflowRunQuestion[] = [
 function Fixture() {
   const { mx, room, workflowEntry } = useMemo(() => createFixtureClient(), []);
   const store = useMemo(() => createStore(), []);
+  const openedGraph = useAtomValue(workflowRunPanelAtom, { store });
   const [closedNotice, setClosedNotice] = useState(false);
   const rtl = params.get('dir') === 'rtl' || params.get('lang') === 'ar';
   const surface = params.get('surface') ?? 'cards';
@@ -593,9 +616,17 @@ function Fixture() {
       <MatrixClientProvider value={mx}>
         <main
           dir={rtl ? 'rtl' : 'ltr'}
-          style={{ display: 'flex', flexDirection: 'column', gap: 20, padding: 20, maxWidth: 720 }}
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 20,
+            padding: 20,
+            maxWidth: 720,
+            blockSize: '100dvh',
+            overflowY: 'auto',
+          }}
         >
-          <section aria-label="Run cards">
+          <section aria-label="Run cards" style={{ display: 'grid', gap: 8 }}>
             {cards.map((card) => (
               <WorkflowRunCard
                 key={card.run}
@@ -605,7 +636,18 @@ function Fixture() {
                 sender={AGENT}
               />
             ))}
+            <WorkflowRunShelf group={shelf} roomId={ROOM_ID} threadId={THREAD_ID} />
           </section>
+          {openedGraph && (
+            <div style={{ display: 'flex', blockSize: 360, flexShrink: 0 }}>
+              <WorkflowPanel
+                room={room}
+                run={openedGraph.run}
+                threadId={THREAD_ID}
+                onClose={() => closeWorkflowRunPanel(store, ROOM_ID)}
+              />
+            </div>
+          )}
 
           <section
             aria-label="Question cards"

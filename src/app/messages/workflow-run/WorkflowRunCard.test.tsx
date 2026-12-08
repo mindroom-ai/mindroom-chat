@@ -62,6 +62,8 @@ const makeCard = (overrides: Partial<WorkflowRunCardData> = {}): WorkflowRunCard
   ...overrides,
 });
 
+const receiptToggle = () => screen.getByRole('button', { name: /Audit the sample module/ });
+
 const makeClient = ({
   userId = VIEWER,
   canCancel = true,
@@ -149,6 +151,13 @@ describe('WorkflowRunCard', () => {
         />
       </MatrixClientProvider>
     );
+    if (expected === undefined) {
+      const toggle = receiptToggle();
+      const panel = document.getElementById(toggle.getAttribute('aria-controls')!);
+      expect(panel?.hidden).toBe(true);
+      fireEvent.click(toggle);
+      expect(panel?.hidden).toBe(false);
+    }
     expect(screen.getByText(description)).toBeTruthy();
     expect(container.querySelector('[data-workflow-live-status]')?.textContent).toBe(expected);
   });
@@ -204,7 +213,7 @@ describe('WorkflowRunCard', () => {
         />
       </MatrixClientProvider>
     );
-    expect(screen.getByText('1 step done')).toBeTruthy();
+    expect(receiptToggle().textContent).toContain('1 step done');
     expect(screen.queryByText(/0 running|0 waiting/)).toBeNull();
   });
 
@@ -246,7 +255,9 @@ describe('WorkflowRunCard', () => {
       </MatrixClientProvider>
     );
 
-    expect(screen.getByText('Stopped at the cost limit ($1.00 of $1.00).')).toBeTruthy();
+    expect(receiptToggle().textContent).toContain('Stopped at the cost limit ($1.00 of $1.00).');
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    fireEvent.click(receiptToggle());
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     expect(sendEvent).toHaveBeenCalledWith(
       ROOM_ID,
@@ -308,7 +319,9 @@ describe('WorkflowRunCard', () => {
     );
 
     expect(screen.getByText('audit-module')).toBeTruthy();
-    expect(screen.getByText('RuntimeError: checks failed')).toBeTruthy();
+    expect(receiptToggle().textContent).toContain('RuntimeError: checks failed');
+    fireEvent.click(receiptToggle());
+    expect(screen.getAllByText('RuntimeError: checks failed')).toHaveLength(2);
     expect(screen.getByText('3 failed')).toBeTruthy();
   });
 
@@ -790,7 +803,13 @@ describe('WorkflowRunCard', () => {
     const primaryClass = screen.getByTestId('ref-primary').className;
     const secondaryClass = screen.getByTestId('ref-secondary').className;
     expect(primaryClass).not.toBe(secondaryClass);
-    expect(screen.getByRole('button', { name: 'Graph' }).className).toBe(primaryClass);
+    const graphButton = screen.getByRole('button', { name: 'Graph' });
+    const toggle = receiptToggle();
+    expect(graphButton.className).toContain(primaryClass);
+    expect(graphButton.parentElement).toBe(toggle.parentElement);
+    expect(toggle.querySelector('button')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
     expect(screen.getByRole('button', { name: 'Run again' }).className).toBe(secondaryClass);
 
     // 1st click enters confirmation and moves focus to Cancel; Cancel restores focus to Run again.
@@ -800,6 +819,12 @@ describe('WorkflowRunCard', () => {
     const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelBtn.className).toBe(secondaryClass);
     expect(document.activeElement).toBe(cancelBtn);
+
+    // Collapsing the receipt hides the actions without losing the pending confirmation.
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('button', { name: 'Confirm run again' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'Confirm run again' })).toBeTruthy();
 
     // Escape outside the confirmation container is not swallowed and leaves confirmation open.
     fireEvent.keyDown(screen.getByRole('button', { name: 'Graph' }), { key: 'Escape' });

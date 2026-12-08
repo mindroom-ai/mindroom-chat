@@ -1,0 +1,119 @@
+import { MatrixEvent } from 'matrix-js-sdk';
+import { describe, expect, it } from 'vitest';
+import { WORKFLOW_QUESTION_CONTENT_KEY } from '../../matrix/protocol/workflowRunContent';
+import {
+  AGENT,
+  ROOM,
+  START,
+  VIEWER,
+  runId,
+  workflowContent,
+  workflowEvent,
+} from './workflowRunEvents.test-utils';
+import { planWorkflowRunShelves } from './workflowRunShelves';
+
+const plan = (
+  events: MatrixEvent[],
+  options?: Partial<Parameters<typeof planWorkflowRunShelves>[0]>
+) =>
+  planWorkflowRunShelves({
+    roomId: ROOM,
+    events,
+    viewerId: VIEWER,
+    isHidden: () => false,
+    timelineSetFor: () => undefined,
+    ...options,
+  });
+
+const editOf = (content: Record<string, unknown>) =>
+  new MatrixEvent({
+    event_id: '$edit',
+    type: 'm.room.message',
+    sender: AGENT,
+    room_id: ROOM,
+    origin_server_ts: START + 5000,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$run2' },
+      'm.new_content': content,
+    },
+  });
+
+describe('planWorkflowRunShelves', () => {
+  it('uses the newest edit, ignoring its row and hidden and redacted events', () => {
+    const first = workflowEvent(1);
+    const second = workflowEvent(2, { status: 'waiting' });
+    const edit = editOf(workflowContent(2, 'interrupted', null));
+    second.makeReplaced(edit);
+    const redacted = workflowEvent(3, { sender: VIEWER });
+    redacted.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }), {
+      getUnfilteredTimelineSet: () => undefined,
+    } as never);
+    const result = plan([first, workflowEvent(4), redacted, second, edit], {
+      isHidden: (event) => event.getId() === '$run4',
+    });
+    expect([...result.hiddenEventIds]).toEqual(['$run2']);
+    const shelf = result.byAnchor.get('$run1')!;
+    expect(shelf.members.map(({ record }) => [record.card.run, record.receivedAt])).toEqual([
+      [runId(1), first.getTs()],
+      [runId(2), edit.getTs()],
+    ]);
+    expect(shelf.summary).toMatchObject({
+      status: 'interrupted',
+      completedSteps: 3,
+      costUsd: 0.5,
+      costUnknown: true,
+    });
+  });
+
+  it.each([
+    ['sender change', workflowEvent(2, { sender: '@mindroom_second:example.test' })],
+    ['non-agent sender', workflowEvent(2, { sender: VIEWER })],
+    ['live run', workflowEvent(2, { status: 'starting' })],
+    [
+      'workflow question',
+      new MatrixEvent({
+        type: 'm.room.message',
+        event_id: '$question',
+        sender: AGENT,
+        origin_server_ts: START + 2000,
+        content: {
+          msgtype: 'm.notice',
+          body: 'Choose a sample',
+          [WORKFLOW_QUESTION_CONTENT_KEY]: {
+            run: runId(2),
+            node: 'sample',
+            question_id: 'sample-question',
+            text: 'Choose a sample',
+            status: 'open',
+          },
+        },
+      }),
+    ],
+  ] as const)('does not group across a %s', (_label, middle) => {
+    expect(plan([workflowEvent(1), middle, workflowEvent(3)]).byAnchor.size).toBe(0);
+  });
+
+  it.each([
+    { pinnedIds: new Set(['$run2']) },
+    { forkPrefixEventIds: new Set(['$run1']) },
+    { forkStartId: '$run2' },
+    { shownForkPoint: '$run2' },
+    { forksByPoint: new Map([['$run2', []]]) },
+    { hasThreadReplies: (id: string) => id === '$run2' },
+    { readUptoAbsoluteIndex: 0, getAbsoluteIndex: (index: number) => index },
+  ])('keeps both events visible at boundary %#', (options) => {
+    expect(plan([workflowEvent(1), workflowEvent(2)], options).hiddenEventIds.size).toBe(0);
+  });
+
+  it('splits across midnight, but ignores the unread boundary in latest-first mode', () => {
+    const first = workflowEvent(1);
+    expect(plan([first, workflowEvent(2, { ts: START + 86_400_000 })]).byAnchor.size).toBe(0);
+    expect(
+      plan([first, workflowEvent(2)], {
+        readUptoAbsoluteIndex: 0,
+        getAbsoluteIndex: (index) => index,
+        latestAtTop: true,
+      }).byAnchor.size
+    ).toBe(1);
+  });
+});

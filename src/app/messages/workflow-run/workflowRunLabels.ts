@@ -1,3 +1,4 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import type { TFunction } from 'i18next';
 import { formatWorkDuration } from '../../lib/time';
 import {
@@ -10,6 +11,14 @@ import {
 } from '../../matrix/protocol/workflowFrame';
 import { formatCostUsd } from '../agent-run/aiRunDisplay';
 import type { WorkflowRunView } from '../live/workflowRunStore';
+
+export const workflowRunCardUpdatedAt = (
+  event?: MatrixEvent,
+  edit?: MatrixEvent
+): number | undefined => {
+  const ts = edit?.getTs() ?? event?.getTs();
+  return ts && ts > 0 ? ts : undefined;
+};
 
 const STATUS_KEYS = {
   starting: 'mindroomUi.workflowRun.status.starting',
@@ -118,4 +127,70 @@ export const formatWorkflowElapsed = (
 ): string | undefined => {
   const elapsed = workflowElapsedMs(startedAt, endedAt, liveNow);
   return elapsed === undefined ? undefined : formatWorkDuration(elapsed, language);
+};
+
+export const workflowRunReceiptLine = (view: WorkflowRunView, t: TFunction, language: string) => {
+  if ((view.status === 'failed' || view.status === 'interrupted') && view.error?.trim()) {
+    return { text: view.error.trim(), error: view.status };
+  }
+  const failed = view.counts.failed + view.counts.indeterminate;
+  return {
+    text: [
+      workflowRunCountsLine(view, t),
+      failed > 0 ? t('mindroomUi.workflowRun.failedCount', { count: failed }) : undefined,
+      workflowRunCostLine(view.usage, t, language),
+      formatWorkflowElapsed(view.startedAt, view.endedAt, null, language),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  };
+};
+
+export type FinishedWorkflowStatus = keyof typeof WORKFLOW_FINISHED_GLYPH;
+export const WORKFLOW_FINISHED_GLYPH = {
+  completed: '✓',
+  failed: '✕',
+  interrupted: '!',
+  cancelled: '–',
+} as const;
+
+export const isFinishedWorkflowStatus = (
+  status: WorkflowRunStatus
+): status is FinishedWorkflowStatus => !isLiveWorkflowRunStatus(status);
+
+export type WorkflowRunShelfSummary = {
+  status: FinishedWorkflowStatus;
+  completedSteps: number;
+  costUsd: number | undefined;
+  costUnknown: boolean;
+  counts: Record<FinishedWorkflowStatus, number>;
+};
+
+export const workflowRunShelfLine = (
+  summary: WorkflowRunShelfSummary,
+  t: TFunction,
+  language: string
+) => {
+  const { counts, completedSteps, costUsd, costUnknown } = summary;
+  const spent = costUsd === undefined ? undefined : formatCostUsd(costUsd, language);
+  const cost =
+    spent === undefined
+      ? t('mindroomUi.workflowRun.shelf.costUnknown')
+      : costUnknown
+        ? t('mindroomUi.workflowRun.shelf.costAtLeast', { spent })
+        : spent;
+  return [
+    t('mindroomUi.workflowRun.shelf.doneCount', { count: counts.completed }),
+    counts.failed ? t('mindroomUi.workflowRun.failedCount', { count: counts.failed }) : undefined,
+    counts.interrupted
+      ? t('mindroomUi.workflowRun.shelf.interruptedCount', { count: counts.interrupted })
+      : undefined,
+    counts.cancelled
+      ? t('mindroomUi.workflowRun.shelf.cancelledCount', { count: counts.cancelled })
+      : undefined,
+    t('mindroomUi.workflowRun.stepsDone', { count: completedSteps }),
+    cost,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 };
