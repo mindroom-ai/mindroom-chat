@@ -11,6 +11,7 @@ const fixture = (opensAtLatest = false) => {
   const heights = new Map<Element, number>();
   let top = 300;
   let width = 390;
+  let height = 180;
   let header = 0;
   let resize!: () => void;
   const onReader = vi.fn();
@@ -20,14 +21,19 @@ const fixture = (opensAtLatest = false) => {
   const scrollTo = vi.fn(({ top: position, behavior }: ScrollToOptions) => {
     if (behavior === 'instant' && position !== undefined) top = position;
   });
-  const bounds = () => new DOMRect(0, 0, width, 180);
+  const bounds = () => new DOMRect(0, 0, width, height);
   pane.getBoundingClientRect = bounds;
   pane.style.scrollPaddingTop = '30px';
   Object.defineProperties(pane, {
     scrollTop: { get: () => top, set: written },
     scrollTo: { value: scrollTo },
-    scrollHeight: { get: () => header + [...heights.values()].reduce((a, b) => a + b, 0) },
-    clientHeight: { value: 180 },
+    scrollHeight: {
+      get: () =>
+        header +
+        [...heights.values()].reduce((a, b) => a + b, 0) +
+        (Number.parseFloat(content.style.paddingBottom) || 0),
+    },
+    clientHeight: { get: () => height },
     clientWidth: { get: () => width },
   });
   vi.stubGlobal(
@@ -83,6 +89,7 @@ const fixture = (opensAtLatest = false) => {
   return {
     ...hook,
     pane,
+    content,
     above,
     reading,
     tail,
@@ -104,6 +111,9 @@ const fixture = (opensAtLatest = false) => {
     },
     resizeWidth: (value: number) => {
       width = value;
+    },
+    resizeHeight: (value: number) => {
+      height = value;
     },
     resizeHeader: (value: number) => {
       header = value;
@@ -184,6 +194,29 @@ it('interrupts a smooth follow when the reader scrolls backwards without pane in
   expect(f.pane.scrollTop).toBe(440);
 });
 
+it('interrupts an upward smooth reveal when the reader scrolls down without pane input', () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    expect(f.result.current.port.revealKey('$above', { behavior: 'smooth' })).toBe(true);
+    expect(f.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'smooth' });
+    f.scroll(150);
+    expect(f.onReader).not.toHaveBeenCalled();
+
+    f.scroll(200);
+    expect(f.onReader).toHaveBeenCalledOnce();
+    expect(f.scrollTo).toHaveBeenLastCalledWith({ top: 200, behavior: 'instant' });
+    act(() => {
+      f.pane.dispatchEvent(new Event('scrollend'));
+      vi.advanceTimersByTime(750);
+    });
+    f.runFrame();
+    expect(f.pane.scrollTop).toBe(200);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('reengages follow when the reader scrolls toward the live end and reaches it', () => {
   const f = fixture();
   f.scroll(669);
@@ -223,6 +256,30 @@ it('returns a near-latest reader to the end when the pane narrows', () => {
   expect(f.pane.scrollTop).toBe(870);
   expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
 });
+
+it.each([true, false])(
+  'shifts for composer and keyboard clearance only near latest, not for replies (near latest: %s)',
+  (nearLatest) => {
+    const f = fixture(true);
+    const readingTop = nearLatest ? 630 : 450;
+    void act(() => f.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })));
+    f.scroll(readingTop);
+    f.runFrame();
+    expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(nearLatest);
+
+    f.heights.set(f.tail, 425);
+    f.report();
+    expect(f.pane.scrollTop).toBe(readingTop);
+
+    f.content.style.paddingBottom = '60px';
+    f.report();
+    expect(f.pane.scrollTop).toBe(readingTop + (nearLatest ? 60 : 0));
+
+    f.resizeHeight(90);
+    f.report();
+    expect(f.pane.scrollTop).toBe(readingTop + (nearLatest ? 150 : 0));
+  }
+);
 
 it('preserves a clicked link near latest instead of pinning the end on reflow', () => {
   const f = fixture(true);

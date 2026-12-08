@@ -1,4 +1,4 @@
-import { CSSProperties, ReactNode, useCallback, useEffect, useState } from 'react';
+import { CSSProperties, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { Box, Button, Chip, Icon, Icons, Spinner, Text } from 'folds';
@@ -29,7 +29,7 @@ type VideoContentProps = {
   info?: IVideoInfo;
   encInfo?: EncryptedAttachmentInfo;
   owner?: EventAttachmentOwner;
-  /** Load the video right away instead of on a click. */
+  /** Load the video as it approaches the viewport instead of waiting for a click. */
   autoPlay?: boolean;
   /** Shown behind the Watch button and the spinner until the video is ready. */
   renderThumbnail?: () => ReactNode;
@@ -60,6 +60,10 @@ export function VideoContent({
   const { t } = useTranslation();
   const [playRequested, setPlayRequested] = useState(false);
   const [revealed, setRevealed] = useState(!markedAsSpoiler);
+  const preview = useRef<HTMLDivElement>(null);
+  const [nearViewport, setNearViewport] = useState(
+    () => typeof IntersectionObserver === 'undefined'
+  );
   const toUrl = useCallback(
     async (blob: Blob) =>
       URL.createObjectURL(new Blob([blob], { type: getBlobSafeMimeType(mimeType) })),
@@ -72,8 +76,26 @@ export function VideoContent({
   } = useAttachmentObjectUrl({ owner, url, mimeType, encInfo }, toUrl);
 
   useEffect(() => {
-    if (autoPlay && revealed) start();
-  }, [autoPlay, revealed, start]);
+    const element = preview.current;
+    if (!autoPlay || !revealed || nearViewport || src || !element) return undefined;
+    let root = element.parentElement;
+    while (root && !/^(auto|scroll|overlay)$/.test(getComputedStyle(root).overflowY)) {
+      root = root.parentElement;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        observer.disconnect();
+        setNearViewport(true);
+      },
+      { root, rootMargin: '1200px 0px' }
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [autoPlay, nearViewport, revealed, src]);
+  useEffect(() => {
+    if (autoPlay && revealed && nearViewport) start();
+  }, [autoPlay, nearViewport, revealed, start]);
 
   const blurHash = getInfoBlurHash(info);
 
@@ -91,6 +113,7 @@ export function VideoContent({
 
   return (
     <Box
+      ref={preview}
       alignItems="Center"
       justifyContent="Center"
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: '8rem' }}

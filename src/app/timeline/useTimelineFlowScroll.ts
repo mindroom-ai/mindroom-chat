@@ -58,22 +58,30 @@ export function useTimelineFlowScroll(options: {
     let lastWidth = 0;
     let lastHeight = 0;
     let lastScrollHeight = 0;
+    let lastInset = 0;
     let wasNearLatest = false;
     let frame = 0;
     let motion: ReturnType<typeof setTimeout> | undefined;
+    let motionDir = 0;
 
     const clearMotion = () => {
       clearTimeout(motion);
       motion = undefined;
+      motionDir = 0;
     };
     const clearFrame = () => {
       cancelAnimationFrame(frame);
       frame = 0;
     };
-    const noteGeometry = (el: HTMLElement) => {
+    const bottomInset = () => {
+      const content = contentRef.current;
+      return content ? Number.parseFloat(getComputedStyle(content).paddingBottom) || 0 : 0;
+    };
+    const noteGeometry = (el: HTMLElement, inset = bottomInset()) => {
       lastTop = el.scrollTop;
       lastHeight = el.clientHeight;
       lastScrollHeight = el.scrollHeight;
+      lastInset = inset;
     };
     const sameLayout = (el: HTMLElement) =>
       el.clientWidth === lastWidth &&
@@ -111,8 +119,8 @@ export function useTimelineFlowScroll(options: {
       intent = { kind: 'anchor', anchor: captureFlowAnchor(el, inner, element), explicit };
       noteGeometry(el);
     };
-    const publish = (el: HTMLElement) => {
-      noteGeometry(el);
+    const publish = (el: HTMLElement, inset?: number) => {
+      noteGeometry(el, inset);
       const nearLatest = isNearLatestEnd(el, false);
       // Keep the pre-reflow reading until restore has handled the width change.
       if (el.clientWidth === lastWidth)
@@ -126,6 +134,7 @@ export function useTimelineFlowScroll(options: {
       if (Math.abs(top - el.scrollTop) <= TOLERANCE) return false;
       if (!smooth) el.scrollTop = top;
       else {
+        motionDir = Math.sign(top - el.scrollTop);
         el.scrollTo({ top, behavior: 'smooth' });
         motion = setTimeout(() => {
           if (el === scrollRef.current) finishMotion();
@@ -138,11 +147,14 @@ export function useTimelineFlowScroll(options: {
       if (!active || motion !== undefined) return false;
       const { el, inner } = active;
       const width = el.clientWidth;
-      if (width !== lastWidth && intent.kind === 'anchor' && intent.anchor) {
+      const sameWidth = width === lastWidth;
+      if (!sameWidth && intent.kind === 'anchor' && intent.anchor) {
         clearFrame();
         if (wasNearLatest && !intent.explicit) intent = { kind: 'follow' };
       }
       lastWidth = width;
+      const nextInset = bottomInset();
+      const covered = nextInset - lastInset + (lastHeight - el.clientHeight);
       let moved = false;
       if (intent.kind === 'follow') {
         moved = write(el, endOffset(el), true, intent.smooth);
@@ -164,6 +176,10 @@ export function useTimelineFlowScroll(options: {
         }
         if (motion === undefined) snapshot(row);
         else intent.smooth = false;
+      } else if (sameWidth && covered > 0 && !intent.explicit && wasNearLatest) {
+        // Keep the newest reply clear of the composer or keyboard without resuming follow.
+        moved = write(el, el.scrollTop + covered, true);
+        snapshot();
       } else {
         const { anchor } = intent;
         const row = anchor && findFlowRow(inner, anchor.key);
@@ -172,7 +188,7 @@ export function useTimelineFlowScroll(options: {
           moved = write(el, el.scrollTop + residual, false);
         } else if (!frame) snapshot();
       }
-      publish(el);
+      publish(el, nextInset);
       return moved;
     };
     function finishMotion() {
@@ -279,16 +295,16 @@ export function useTimelineFlowScroll(options: {
           latest.current.onReader();
         };
         const onScroll = () => {
-          if (!stillCurrent() || !current() || intent.kind === 'reveal' || el.scrollTop === lastTop)
-            return;
+          if (!stillCurrent() || !current() || el.scrollTop === lastTop) return;
           const top = el.scrollTop;
           const unchanged = sameLayout(el);
           if (motion !== undefined) {
-            if (intent.kind === 'follow' && unchanged) {
-              if (top < lastTop - TOLERANCE) readerTakesOver();
-              else lastTop = top;
-            }
-          } else if (!unchanged) scheduleCapture();
+            if (unchanged && (top - lastTop) * motionDir < -TOLERANCE) readerTakesOver();
+            else lastTop = top;
+            return;
+          }
+          if (intent.kind === 'reveal') return;
+          if (!unchanged) scheduleCapture();
           else if (intent.kind === 'anchor') scheduleCapture(top > lastTop);
           else if (endOffset(el) - top > 1) readerTakesOver();
           else lastTop = top;

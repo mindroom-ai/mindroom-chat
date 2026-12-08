@@ -67,6 +67,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** Lets the download and the conversion to a URL run to the end. */
@@ -80,6 +81,54 @@ const finishDownload = async () => {
 };
 
 const attachment = { body: 'clip', url: 'mxc://example.org/clip' };
+
+it.each(['intersection', 'Watch'])(
+  'loads an offscreen auto-load video only after %s',
+  async (trigger) => {
+    const scrollport = { overflowY: 'auto', parentElement: null };
+    const wrapper = { overflowY: 'hidden', parentElement: scrollport };
+    const preview = { parentElement: wrapper };
+    vi.stubGlobal('getComputedStyle', (element: typeof scrollport | typeof wrapper) => ({
+      overflowY: element.overflowY,
+    }));
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    let notify!: IntersectionObserverCallback;
+    const observer = vi.fn(function Observer(callback: IntersectionObserverCallback) {
+      notify = callback;
+      return { observe, disconnect };
+    });
+    vi.stubGlobal('IntersectionObserver', observer);
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <VideoContent {...attachment} mimeType="video/mp4" autoPlay renderVideo={() => null} />,
+        { createNodeMock: () => preview }
+      );
+    });
+    const show = (isIntersecting: boolean) =>
+      act(() =>
+        notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+      );
+    expect(observer).toHaveBeenCalledWith(expect.any(Function), {
+      root: scrollport,
+      rootMargin: '1200px 0px',
+    });
+    expect(observe).toHaveBeenCalledWith(preview);
+    show(false);
+    expect(mocks.downloads).toHaveLength(0);
+
+    if (trigger === 'intersection') show(true);
+    else
+      act(() => {
+        renderer.root.findByType('button').props.onClick();
+      });
+    expect(mocks.downloads).toHaveLength(1);
+    await finishDownload();
+    expect(disconnect).toHaveBeenCalled();
+    act(() => renderer.unmount());
+  }
+);
 
 describe('object URLs of attachments that load while their row goes away', () => {
   it('are released when a video finishes loading after it unmounted', async () => {
