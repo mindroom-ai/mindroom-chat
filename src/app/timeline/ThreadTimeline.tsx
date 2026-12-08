@@ -139,9 +139,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const backController = useThreadBackPaginationController();
   const flowRowsRef = useRef<HTMLDivElement>(null);
-  const flowActionsRef = useRef<{ cancel: () => void; beforeLayout: () => void } | null>(null);
-  const onPrependBegin = useCallback(() => flowActionsRef.current?.cancel(), []);
-  const beforePrepend = useCallback(() => flowActionsRef.current?.beforeLayout(), []);
+  const beforePrependRef = useRef<(() => void) | null>(null);
+  const beforePrepend = useCallback(() => beforePrependRef.current?.(), []);
 
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
@@ -196,7 +195,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const prependViewport = useThreadPrependViewport({
     controller: backController,
     scrollRef,
-    onBegin: onPrependBegin,
+    onBegin: beforePrepend,
     beforePrepend,
   });
   const showThreadLoadOlder = useThreadLoadOlderMessages({
@@ -662,6 +661,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     contentRef: scroll.contentRef,
     rowsRef: flowRowsRef,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
+    isPrepending: backController.isActive,
     opensAtLatest,
     onReader,
     onAtLatest: (latest) => {
@@ -672,7 +672,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
   });
   const { port } = flow;
-  flowActionsRef.current = { cancel: port.cancel, beforeLayout: flow.beforeLayout };
+  beforePrependRef.current = flow.beforeLayout;
   const cancelThreadBottomSettle = useCallback(
     () => backController.suppressOpenBottomPin(),
     [backController]

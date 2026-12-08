@@ -5,7 +5,10 @@ import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { THREAD_LOAD_OLDER_KEY } from './roomTimelineRows';
 import { useTimelineFlowScroll } from './useTimelineFlowScroll';
 
-const fixture = (opensAtLatest = false, prepend?: { rootHeight: number; scrollTop: number }) => {
+const fixture = (
+  opensAtLatest = false,
+  prepend?: { rootHeight: number; scrollTop: number; isPrepending?: () => boolean }
+) => {
   const pane = document.body.appendChild(document.createElement('div'));
   const content = pane.appendChild(document.createElement('div'));
   const rows = content.appendChild(document.createElement('div'));
@@ -84,6 +87,7 @@ const fixture = (opensAtLatest = false, prepend?: { rootHeight: number; scrollTo
     contentRef: { current: content },
     rowsRef: { current: rows },
     anchorSkipLeading: prepend ? 2 : 0,
+    isPrepending: prepend?.isPrepending,
     opensAtLatest,
     onReader,
     onAtLatest: vi.fn(),
@@ -135,8 +139,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const prependOlderReplies = (f: ReturnType<typeof fixture>) => {
-  f.result.current.beforeLayout();
+const clickLoadOlder = (row: HTMLElement) => {
+  const button = row.appendChild(document.createElement('button'));
+  button.getBoundingClientRect = () => row.getBoundingClientRect();
+  act(() => button.click());
+};
+
+const renderOlderReplies = (f: ReturnType<typeof fixture>) => {
   for (let i = 0; i < 8; i += 1) f.tail.before(f.add(`$older-reply-${i}`, 100));
   f.rerender();
 };
@@ -150,13 +159,10 @@ it.each([
   'holds the first reply below a short root on prepend at $scrollTop (clicked: $clicked)',
   ({ scrollTop, clicked }) => {
     const f = fixture(false, { rootHeight: 100, scrollTop });
-    if (clicked) {
-      const button = f.above.appendChild(document.createElement('button'));
-      button.getBoundingClientRect = () => f.above.getBoundingClientRect();
-      act(() => button.click());
-    }
+    if (clicked) clickLoadOlder(f.above);
     expect(f.tail.getBoundingClientRect().top).toBe(140 - scrollTop);
-    prependOlderReplies(f);
+    f.result.current.beforeLayout();
+    renderOlderReplies(f);
     expect(f.pane.scrollTop).toBe(scrollTop + 800);
     expect(f.tail.getBoundingClientRect().top).toBe(140 - scrollTop);
   }
@@ -172,9 +178,39 @@ it.each([200, 300])(
     const before = 400 - scrollTop;
     expect(paragraph.getBoundingClientRect().top).toBe(before);
     expect(f.tail.getBoundingClientRect().top).toBeGreaterThan(f.pane.clientHeight);
-    prependOlderReplies(f);
+    f.result.current.beforeLayout();
+    renderOlderReplies(f);
     expect(f.pane.scrollTop).toBe(scrollTop);
     expect(paragraph.getBoundingClientRect().top).toBe(before);
+  }
+);
+
+it.each([false, true])(
+  'holds the first reply when the SDK prepends before scroll quiescence (in-flight scroll: %s)',
+  (inFlightScroll) => {
+    let pending = false;
+    const f = fixture(false, { rootHeight: 100, scrollTop: 0, isPrepending: () => pending });
+    clickLoadOlder(f.above);
+    pending = true;
+    f.result.current.beforeLayout(); // onBegin runs before starting network pagination.
+    if (inFlightScroll) {
+      f.scroll(6);
+      f.runFrame();
+      f.scroll(0);
+      f.runFrame();
+    }
+    const before = f.tail.getBoundingClientRect().top;
+    renderOlderReplies(f); // The SDK event renders before the quiescence callback runs.
+    expect(f.tail.getBoundingClientRect().top).toBe(before);
+    expect(f.pane.scrollTop).toBe(800);
+
+    f.result.current.beforeLayout(); // Scroll has now settled.
+    pending = false;
+    f.scroll(0);
+    f.runFrame();
+    f.heights.set(f.reading, 130);
+    f.report();
+    expect(f.pane.scrollTop).toBe(0); // Normal reading may anchor to the root again.
   }
 );
 

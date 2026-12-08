@@ -28,6 +28,7 @@ export const useThreadBackPaginationController = () => {
         return true;
       },
       owns: (request: ThreadPaginationRequest) => owner === request,
+      isActive: () => owner !== undefined,
       finish: (request: ThreadPaginationRequest) => {
         if (owner === request) owner = undefined;
       },

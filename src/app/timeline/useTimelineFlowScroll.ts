@@ -45,6 +45,7 @@ export function useTimelineFlowScroll(options: {
   contentRef: RefObject<HTMLElement | null>;
   rowsRef: RefObject<HTMLElement | null>;
   anchorSkipLeading?: number;
+  isPrepending?: () => boolean;
   opensAtLatest: boolean;
   onReader: () => void;
   onAtLatest: (latest: boolean) => void;
@@ -115,7 +116,9 @@ export function useTimelineFlowScroll(options: {
       intent = latest.current.opensAtLatest ? { kind: 'follow' } : { kind: 'anchor' };
       return pane;
     };
-    const snapshot = (element?: Element, explicit = !!element, skipLeading = 0) => {
+    const prependSkip = () =>
+      latest.current.isPrepending?.() ? (latest.current.anchorSkipLeading ?? 0) : 0;
+    const snapshot = (element?: Element, explicit = !!element, skipLeading = prependSkip()) => {
       const active = current();
       if (!active) return;
       const { el, inner } = active;
@@ -268,15 +271,20 @@ export function useTimelineFlowScroll(options: {
     return {
       port,
       restore,
-      // Capture the reader's position at rest before prepending older rows.
+      // Capture before SDK inserts can render, and again when pagination reaches scroll rest.
       beforeLayout: () => {
         const active = current();
-        if (!active || intent.kind !== 'anchor') return;
+        if (!active) return;
         const skipLeading = latest.current.anchorSkipLeading ?? 0;
-        const { anchor, explicit } = intent;
-        const row = explicit && anchor && skipLeading > 0 && findFlowRow(active.inner, anchor.key);
-        if (!explicit || (row && Array.from(active.inner.children).indexOf(row) < skipLeading))
-          snapshot(undefined, false, skipLeading);
+        if (intent.kind === 'anchor') {
+          clearFrame();
+          const { anchor, explicit } = intent;
+          if (explicit) {
+            const row = anchor && skipLeading > 0 && findFlowRow(active.inner, anchor.key);
+            if (!row || Array.from(active.inner.children).indexOf(row) >= skipLeading) return;
+          }
+        } else begin({ kind: 'anchor' });
+        snapshot(undefined, false, skipLeading);
       },
       beforeHeaderResize: () => {
         const active = current();
