@@ -104,8 +104,6 @@ const installTouchTracker = () => {
 };
 installTouchTracker();
 
-export const hasActiveTimelineTouch = (): boolean => windowActiveTouches > 0;
-
 export const waitForScrollQuiescence = (
   scrollElement: HTMLElement | null,
   { idleMs = SCROLL_QUIESCENCE_IDLE_MS, maxWaitMs = 2500 }: WaitForScrollQuiescenceOptions = {}
@@ -170,7 +168,7 @@ export const waitForScrollQuiescence = (
         }
         const sessionStillLive =
           scrollSessionLive && Date.now() - lastScrollEventAt < SCROLL_SESSION_STALE_MS;
-        if (!hasActiveTimelineTouch() && !sessionStillLive) {
+        if (windowActiveTouches === 0 && !sessionStillLive) {
           settle();
           return;
         }

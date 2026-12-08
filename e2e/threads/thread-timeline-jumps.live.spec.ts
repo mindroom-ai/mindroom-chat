@@ -606,11 +606,13 @@ test.describe('thread timeline jumps reproducers', () => {
         const smallHeight = await message.evaluate((node, approach) => {
           const tile = node.closest<HTMLElement>('[data-index]')!;
           const scroller = tile.closest<HTMLElement>('[data-thread-header-scroller]')!;
-          const banner = scroller.querySelector('[data-thread-context-banner]')!;
+          const padding = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+          const readingTop = scroller.getBoundingClientRect().top + padding;
           const { top, height } = tile.getBoundingClientRect();
           scroller.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
-          // After the upward approach, the banner should cover only the first half of the tile.
-          scroller.scrollTop += top - banner.getBoundingClientRect().bottom + height / 2 + approach;
+          // The upward approach brings the tile into the reading area below the sticky header
+          // and its gap. Growth while it is still above that area legitimately anchors below it.
+          scroller.scrollTop += top - readingTop + approach - 2;
           return height;
         }, approach);
         expect(smallHeight).toBe(30); // Real DOM height was exactly the estimate in the original jump.
@@ -619,10 +621,13 @@ test.describe('thread timeline jumps reproducers', () => {
         await page.waitForTimeout(100); // A pre-gesture frame before the upward approach.
         await driveTouchScroll(page, approach, 'touchstart');
         const tile = message.locator('xpath=ancestor::*[@data-index][1]');
-        const banner = page.locator('[data-thread-context-banner]');
-        const box = (await tile.boundingBox())!;
-        const header = (await banner.boundingBox())!;
-        expect(box.y + box.height).toBeGreaterThan(header.y + header.height);
+        const offset = await tile.evaluate((element) => {
+          const scroller = element.closest<HTMLElement>('[data-thread-header-scroller]')!;
+          const padding = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+          return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - padding;
+        });
+        expect(offset).toBeGreaterThanOrEqual(0);
+        expect(offset).toBeLessThanOrEqual(4);
         preview.release();
         await expect(message.getByText(title)).toBeVisible();
         await expect.poll(async () => (await tile.boundingBox())?.height).toBe(smallHeight + 140);

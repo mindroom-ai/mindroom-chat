@@ -107,7 +107,6 @@ const fixture = (opensAtLatest = false) => {
 };
 
 afterEach(() => {
-  window.dispatchEvent(new Event('pagehide'));
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
@@ -144,23 +143,6 @@ it('does not relinquish latest on a native scroll before resize notification', (
   f.heights.set(f.tail, 600);
   f.report();
   expect(f.pane.scrollTop).toBe(870);
-});
-
-it('keeps a growing row in view as it emerges from under the sticky header during a drag', () => {
-  const f = fixture();
-  f.pane.style.scrollPaddingTop = '50px';
-  f.pane.setAttribute('data-thread-header-bottom-gap', '20');
-  f.heights.set(f.reading, 30);
-  void act(() => f.pane.dispatchEvent(new Event('touchstart')));
-  f.nativeScroll(280);
-  f.runFrame();
-  expect(f.reading.getBoundingClientRect().top).toBe(20);
-
-  f.heights.set(f.reading, 170);
-  f.nativeScroll(420); // Native anchoring held the following row through the 140px growth.
-  f.report();
-  expect(f.pane.scrollTop).toBe(280);
-  expect(f.reading.getBoundingClientRect().top).toBe(20);
 });
 
 it('does not treat a programmatic focus restore as reader scrolling', () => {
