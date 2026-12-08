@@ -1,3 +1,4 @@
+import type { TimelineScrollPort } from '../timelineScrollPort';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import {
@@ -25,6 +26,7 @@ export function useFindViewport({
   active,
   revealRequest,
   scrollToEvent,
+  scrollPort,
 }: {
   paneId: string;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -35,6 +37,7 @@ export function useFindViewport({
   active: TimelineFindOccurrence | undefined;
   revealRequest: FindRevealRequest | undefined;
   scrollToEvent: (eventId: string) => boolean;
+  scrollPort?: TimelineScrollPort;
 }) {
   const [settledNonce, setSettledNonce] = useState(0);
   const settled = !revealRequest || revealRequest.nonce === settledNonce;
@@ -67,6 +70,7 @@ export function useFindViewport({
     let dirty = true;
     let activeRange: Range | null = null;
     let follow = searching && revealRequest !== undefined && !settledRef.current;
+    let generation: number | undefined;
     let frames = 0;
     let stableFrames = 0;
     let previousTop: number | undefined;
@@ -92,6 +96,11 @@ export function useFindViewport({
         if (follow) revealActiveRangeDetails(activeRange);
       }
       if (!follow || !revealRequest) return;
+      if (generation !== scrollPort?.readGeneration?.() || (scrollPort && !scrollPort.canWrite())) {
+        follow = false;
+        setSettledNonce(revealRequest.nonce);
+        return;
+      }
       frames += 1;
       // Let the virtualizer and far-row jump finish aligning the row before moving to a line.
       const rect = readActiveRangeRect(activeRange);
@@ -107,13 +116,17 @@ export function useFindViewport({
         scrollActiveRangeIntoView(
           activeRange,
           root,
-          barRect ? Math.max(12, barRect.bottom - viewportTop + 12) : undefined
+          barRect ? Math.max(12, barRect.bottom - viewportTop + 12) : undefined,
+          scrollPort?.revealBy
         );
         follow = false;
         setSettledNonce(revealRequest.nonce);
       } else schedule();
     };
-    if (follow && revealRequest) scrollToEventRef.current(revealRequest.eventId);
+    if (follow && revealRequest) {
+      scrollToEventRef.current(revealRequest.eventId);
+      generation = scrollPort?.readGeneration?.();
+    }
     const observer = new MutationObserver(invalidate);
     observer.observe(root, {
       childList: true,
@@ -136,6 +149,7 @@ export function useFindViewport({
     pattern,
     revealRequest,
     scrollRef,
+    scrollPort,
     scrollToEventRef,
     searching,
     settledRef,

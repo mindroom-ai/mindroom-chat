@@ -1,3 +1,4 @@
+import type { TimelineScrollPort } from '../timelineScrollPort';
 import {
   useCallback,
   useEffect,
@@ -44,6 +45,7 @@ type Options = {
   onDecrypted?: () => void;
   onSearchActivity?: (searching: boolean) => void;
   scrollToEvent: (eventId: string) => boolean;
+  scrollPort?: TimelineScrollPort;
   onRevealEvent?: (eventId: string) => void;
   older?: FindOlderHistory;
 };
@@ -210,6 +212,7 @@ export function useTimelineFind(options: Options) {
     scrollRef,
     revealRequest,
     scrollToEvent: options.scrollToEvent,
+    scrollPort: options.scrollPort,
   });
   const history = useFindOlderHistory(
     older,

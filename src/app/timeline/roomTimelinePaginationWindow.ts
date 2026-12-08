@@ -16,7 +16,9 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import type { Virtualizer } from '@tanstack/react-virtual';
+import type { RefObject } from 'react';
+import { firstFlowRowPast } from './flowScrollAnchor';
+import { readTopInset } from '../ui/styles/threadHeaderInset';
 import { useVirtualPaginator, type ItemRange } from './useVirtualPaginator';
 import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive';
 import {
@@ -398,11 +400,11 @@ export const useRetryAfterPageWithoutRows = (
  */
 export const useThreadAutoPaginateBack = ({
   scrollElement,
-  virtualizerRef,
+  rowsRef,
   ...state
 }: {
   scrollElement: HTMLElement | null;
-  virtualizerRef: MutableRefObject<Pick<Virtualizer<HTMLDivElement, Element>, 'getVirtualItems'>>;
+  rowsRef: RefObject<HTMLElement | null>;
   threadId: string | undefined;
   paginatingBack: boolean;
   showLoadOlder: boolean;
@@ -417,12 +419,13 @@ export const useThreadAutoPaginateBack = ({
     const checkTop = () => {
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
-      const firstEventItem = virtualizerRef.current
-        .getVirtualItems()
-        .find((item) => item.index >= offset);
+      const rows = rowsRef.current;
+      if (!rows || scrollElement.closest('[inert]') || !scrollElement.clientHeight) return;
+      const line = scrollElement.getBoundingClientRect().top + readTopInset(scrollElement);
+      const visibleIndex = firstFlowRowPast(rows, line);
       const shouldPaginate = shouldAutoPaginateThreadBack({
         threadId: current.threadId,
-        firstRenderedIndex: firstEventItem ? firstEventItem.index - offset : undefined,
+        firstRenderedIndex: rows.children.length ? Math.max(0, visibleIndex - offset) : undefined,
         paginatingBack: current.paginatingBack,
         showLoadOlder: current.showLoadOlder,
         hasUserScrollIntent: current.hasUserScrollIntent,
@@ -438,5 +441,5 @@ export const useThreadAutoPaginateBack = ({
     const events = ['scroll', 'wheel', 'touchmove'] as const;
     events.forEach((type) => scrollElement.addEventListener(type, checkTop, { passive: true }));
     return () => events.forEach((type) => scrollElement.removeEventListener(type, checkTop));
-  }, [autoPaginateRef, scrollElement, threadId, virtualizerRef]);
+  }, [autoPaginateRef, rowsRef, scrollElement, threadId]);
 };

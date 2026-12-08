@@ -159,8 +159,6 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         itemCount: keys.length,
         latestAtTop,
         roomId: '!room:example.org',
-        threadId: thread ? '$thread-root' : undefined,
-        pinThreadLeadingItem: thread && keys[0] === THREAD_LOAD_OLDER_KEY,
         anchorSkipLeading: latestAtTop
           ? 0
           : thread

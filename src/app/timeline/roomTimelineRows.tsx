@@ -631,7 +631,7 @@ type TimelineRowSlot = { key: VirtualItem['key']; index: number; size?: number }
 
 export function FlowTile({ slot, children }: { slot: TimelineRowSlot; children: ReactNode }) {
   return (
-    <div data-index={slot.index} data-flow-row={String(slot.key)}>
+    <div data-index={slot.index} data-flow-row={String(slot.key)} style={{ display: 'flow-root' }}>
       {children}
     </div>
   );

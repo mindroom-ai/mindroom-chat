@@ -19,6 +19,7 @@ import {
 import to from 'await-to-js';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import type { TimelineScrollPort } from './timelineScrollPort';
 import type { ScrollToElement, ScrollToItem } from './useVirtualPaginator';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import type {
@@ -116,6 +117,7 @@ export const useRoomEventOpenController = (opts: {
   prefetchDepthRef?: MutableRefObject<number>;
   scheduledStatusMap?: Map<string, ThreadScheduledStatus>;
   scrollRef: RefObject<HTMLElement | null>;
+  scrollPort?: TimelineScrollPort;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
   scrollToBottomRef: MutableRefObject<{ count: number; smooth: boolean }>;
   scrollToElement: ScrollToElement;
@@ -305,6 +307,10 @@ export const useRoomEventOpenController = (opts: {
       if (threadId) {
         const threadItemIndex = o.threadEventIndexMapRef?.current.get(evtId);
         if (typeof threadItemIndex === 'number') {
+          if (o.scrollPort && !o.scrollPort.canWrite()) {
+            onScroll?.(false);
+            return;
+          }
           o.cancelThreadBottomSettle?.();
           // Every jump supersedes any prior jump's retry chain, including mounted-target jumps.
           threadJumpGenerationRef.current += 1;
@@ -315,11 +321,19 @@ export const useRoomEventOpenController = (opts: {
             setFocusItem({ eventId: evtId, index: threadItemIndex, scrollTo: false, highlight });
           }
           if (target) {
-            o.scrollToElement(target, { behavior, align: 'center', stopInView });
+            (o.scrollPort?.scrollToElement ?? o.scrollToElement)(target, { behavior, align: 'center', stopInView });
             onScroll?.(true);
             return;
           }
-          // Under thread virtualization a loaded-but-distant row is unmounted; scroll its virtual
+          if (o.scrollPort) {
+            // A loaded flow row can be absent only while folded/hidden. Setting focus opens
+            // the fold; let the shared pending target land after React commits the row.
+            if (options?.updateFocus ?? true) {
+              o.threadTargets?.queue({ threadId, eventId: evtId, highlight, onScroll });
+            } else onScroll?.(false);
+            return;
+          }
+          // A loaded virtual row may not be mounted; scroll its virtual
           // index into view and retry until the row mounts and measures.
           if (o.scrollThreadEventIntoView?.(evtId)) {
             const generation = threadJumpGenerationRef.current;

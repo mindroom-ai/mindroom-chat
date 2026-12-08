@@ -127,6 +127,20 @@ const stickyActivityClearance = (toggle: HTMLElement, scroller: HTMLElement, ins
 
 const activeReveals = new WeakMap<HTMLElement, () => void>();
 
+type DisclosureScrollOwner = (schedule: () => void) => {
+  write: (delta: number) => void;
+  release: () => void;
+};
+const disclosureOwners = new WeakMap<HTMLElement, DisclosureScrollOwner>();
+
+/** A flow pane already observes its content and owns every scroll write. */
+export const registerDisclosureScrollOwner = (el: HTMLElement, owner: DisclosureScrollOwner) => {
+  disclosureOwners.set(el, owner);
+  return () => {
+    if (disclosureOwners.get(el) === owner) disclosureOwners.delete(el);
+  };
+};
+
 /** Whether a disclosure reveal session is currently active on `scroller`. */
 export const isDisclosureRevealActive = (scroller: HTMLElement): boolean =>
   activeReveals.has(scroller);
@@ -173,6 +187,7 @@ export const scheduleDisclosureReveal = ({
     animationTimer = undefined;
     settleTimer = undefined;
     observer?.disconnect();
+    owned?.release();
     CANCEL_EVENTS.forEach((name) => scroller.removeEventListener(name, cleanup));
     if (animatedElement && onAnimationDone) {
       animatedElement.removeEventListener('animationend', onAnimationDone);
@@ -210,7 +225,8 @@ export const scheduleDisclosureReveal = ({
     let clamped = false;
     if (delta > REVEAL_DELTA_THRESHOLD_PX) {
       const before = scroller.scrollTop;
-      scroller.scrollTop = before + delta;
+      if (owned) owned.write(delta);
+      else scroller.scrollTop = before + delta;
       clamped = delta - (scroller.scrollTop - before) > REVEAL_DELTA_THRESHOLD_PX;
     }
     if (waitingForAnimation) return;
@@ -222,7 +238,8 @@ export const scheduleDisclosureReveal = ({
     if (active && frameId === undefined) frameId = requestAnimationFrame(step);
   };
 
-  if (typeof ResizeObserver === 'function') {
+  const owned = disclosureOwners.get(scroller)?.(scheduleStep);
+  if (!owned && typeof ResizeObserver === 'function') {
     observer = new ResizeObserver(() => scheduleStep());
     const observed = new Set<Element>();
     for (const el of [

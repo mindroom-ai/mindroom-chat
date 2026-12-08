@@ -101,7 +101,8 @@ export const restoreTimelineBulkExpansionAnchor = (
  */
 export const useTimelineBulkExpansionAnchor = (
   baseline: boolean,
-  scrollRef: RefObject<HTMLDivElement | null>
+  scrollRef: RefObject<HTMLDivElement | null>,
+  enabled = true
 ): (() => void) => {
   const previousBaselineRef = useRef(baseline);
   const generationRef = useRef(0);
@@ -116,7 +117,7 @@ export const useTimelineBulkExpansionAnchor = (
   }, [scrollRef]);
 
   useLayoutEffect(() => {
-    if (previousBaselineRef.current === baseline) return;
+    if (!enabled || previousBaselineRef.current === baseline) return;
     previousBaselineRef.current = baseline;
     const scrollElement = scrollRef.current;
     if (!scrollElement) return;
@@ -124,11 +125,11 @@ export const useTimelineBulkExpansionAnchor = (
     generationRef.current += 1;
     const generation = generationRef.current;
     anchorRef.current = captureTimelineBulkExpansionAnchor(scrollElement, generation);
-  }, [baseline, scrollRef]);
+  }, [baseline, enabled, scrollRef]);
 
   useEffect(() => {
     const anchor = anchorRef.current;
-    if (!anchor || typeof requestAnimationFrame === 'undefined') return undefined;
+    if (!enabled || !anchor || typeof requestAnimationFrame === 'undefined') return undefined;
     const generation = anchor.generation;
     const scrollElement = scrollRef.current;
     let frame = 0;
@@ -158,7 +159,7 @@ export const useTimelineBulkExpansionAnchor = (
       scrollElement?.removeEventListener('touchstart', cancelForUserIntent);
       scrollElement?.removeEventListener('pointerdown', cancelForUserIntent);
     };
-  }, [baseline, restoreAnchor, scrollRef]);
+  }, [baseline, enabled, restoreAnchor, scrollRef]);
 
   return restoreAnchor;
 };

@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
+import { useTimelineFlowScroll } from './useTimelineFlowScroll';
+
+const fixture = (opensAtLatest = false) => {
+  const pane = document.body.appendChild(document.createElement('div'));
+  const content = pane.appendChild(document.createElement('div'));
+  const rows = content.appendChild(document.createElement('div'));
+  const heights = new Map<Element, number>();
+  let top = 300;
+  let width = 390;
+  let header = 0;
+  let resize!: () => void;
+  const onReader = vi.fn();
+  const written = vi.fn((value: number) => { top = value; });
+  const bounds = () => new DOMRect(0, 0, width, 180);
+  pane.getBoundingClientRect = bounds;
+  pane.style.scrollPaddingTop = '30px';
+  Object.defineProperties(pane, {
+    scrollTop: { get: () => top, set: written },
+    scrollHeight: { get: () => header + [...heights.values()].reduce((a, b) => a + b, 0) },
+    clientHeight: { value: 180 },
+    clientWidth: { get: () => width },
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const frames = new Map<number, FrameRequestCallback>();
+  let counter = 0;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++counter, cb); return counter; });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
+  const add = (key: string, height: number, prepend = false) => {
+    const row = document.createElement('div');
+    row.dataset.flowRow = key;
+    const message = row.appendChild(document.createElement('div'));
+    message.dataset.messageId = key;
+    message.getBoundingClientRect = () => row.getBoundingClientRect();
+    heights.set(row, height);
+    if (prepend) rows.prepend(row);
+    else rows.append(row);
+    row.getBoundingClientRect = () => {
+      let start = header - top;
+      for (let el = row.previousElementSibling; el; el = el.previousElementSibling) start += heights.get(el) ?? 0;
+      return new DOMRect(0, start, width, heights.get(row));
+    };
+    return row;
+  };
+  const above = add('$above', 300);
+  const reading = add('$reading', 150);
+  const tail = add('$tail', 400);
+  const opts = {
+    viewKey: '$thread', scrollRef: { current: pane }, scrollElement: pane,
+    contentRef: { current: content }, rowsRef: { current: rows },
+    opensAtLatest, onReader, onAtLatest: vi.fn(),
+  };
+  const hook = renderHook(() => useTimelineFlowScroll(opts));
+  return {
+    ...hook, pane, above, reading, tail, add, heights, written, onReader, opts,
+    report: () => act(resize),
+    nativeScroll: (position: number) => { top = position; },
+    resizeWidth: (value: number) => { width = value; },
+    resizeHeader: (value: number) => { header = value; },
+    runFrame: () => act(() => { const queued = [...frames.values()]; frames.clear(); queued.forEach((cb) => cb(0)); }),
+  };
+};
+
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+it.each([false, true])('holds the keyed row through prepend and resize (native anchoring: %s)', (native) => {
+  const f = fixture();
+  const before = f.reading.getBoundingClientRect().top;
+  f.add('$older', 120, true);
+  if (native) f.nativeScroll(420);
+  f.rerender();
+  expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
+  expect(f.written).toHaveBeenCalledTimes(native ? 0 : 1);
+  f.heights.set(f.above, 1100);
+  if (native) f.nativeScroll(1220);
+  f.report();
+  expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
+  expect(f.written).toHaveBeenCalledTimes(native ? 0 : 2);
+  f.written.mockClear();
+  f.heights.set(f.tail, 1200);
+  f.report();
+  expect(f.written).not.toHaveBeenCalled();
+});
+
+it('holds a clicked link through width changes and a sticky header resize', () => {
+  const f = fixture();
+  f.nativeScroll(325);
+  let paragraphOffset = 75;
+  const link = f.reading.appendChild(document.createElement('a'));
+  link.href = '#example';
+  link.getBoundingClientRect = () => new DOMRect(0, f.reading.getBoundingClientRect().top + paragraphOffset, 120, 20);
+  act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+  const before = link.getBoundingClientRect().top;
+  f.resizeWidth(265);
+  paragraphOffset += 85;
+  f.heights.set(f.reading, 250);
+  f.report();
+  expect(link.getBoundingClientRect().top).toBeCloseTo(before, 1);
+  f.result.current.beforeLayout();
+  const top = f.pane.scrollTop;
+  f.resizeHeader(60);
+  f.report();
+  expect(f.pane.scrollTop).toBe(top + 60);
+});
+
+it.each(['wheel', 'touchstart', 'keydown', 'pointerdown', STATUS_BAR_SCROLL_TOP_EVENT])(
+  'immediately drops follow and pending reveals on %s', (type) => {
+    const f = fixture(true);
+    expect(f.pane.scrollTop).toBe(670);
+    f.heights.set(f.tail, 500);
+    f.report();
+    expect(f.pane.scrollTop).toBe(770);
+    f.result.current.port.revealKey('$pending');
+    f.written.mockClear();
+    const event = type === 'keydown' ? new KeyboardEvent(type, { key: 'Home' }) : new Event(type);
+    act(() => f.pane.dispatchEvent(event));
+    f.add('$pending', 400, true);
+    f.report();
+    expect(f.written).not.toHaveBeenCalled();
+    expect(f.onReader).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('retains the reading position across resize but never writes into an inert or zero-size pane', () => {
+  const f = fixture();
+  const before = f.reading.getBoundingClientRect().top;
+  f.pane.setAttribute('inert', '');
+  f.heights.set(f.above, 550);
+  f.report();
+  expect(f.result.current.port.canWrite()).toBe(false);
+  f.pane.removeAttribute('inert');
+  f.resizeWidth(0);
+  f.report();
+  expect(f.written).not.toHaveBeenCalled();
+  f.resizeWidth(390);
+  f.report();
+  expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
+});
+
+it('reanchors to reader scroll once per frame and reveals within the sticky inset', () => {
+  const f = fixture();
+  f.nativeScroll(0);
+  act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.runFrame();
+  expect(f.result.current.port.revealKey('$reading')).toBe(true);
+  expect(f.reading.getBoundingClientRect().top).toBe(30);
+  expect(f.reading.getBoundingClientRect().bottom).toBe(180);
+});

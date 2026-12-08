@@ -165,7 +165,8 @@ const centerIfClipped = (start: number, end: number, min: number, max: number): 
 export function scrollActiveRangeIntoView(
   range: Range | null,
   scrollContainer: HTMLElement | null,
-  obscuredTop = 72
+  obscuredTop = 72,
+  revealBy?: (delta: number) => boolean
 ): boolean {
   if (!range || !scrollContainer) return false;
   revealActiveRangeDetails(range);
@@ -193,6 +194,7 @@ export function scrollActiveRangeIntoView(
   const { bottom } = bounds;
   const delta = centerIfClipped(rect.top, rect.bottom, top, bottom);
   const before = scrollContainer.scrollTop;
+  if (delta && revealBy) return revealBy(delta) || scrolledCode;
   if (delta) scrollContainer.scrollTop = Math.max(0, before + delta);
   return scrolledCode || scrollContainer.scrollTop !== before;
 }

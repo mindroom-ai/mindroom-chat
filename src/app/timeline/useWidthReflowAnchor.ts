@@ -1,3 +1,4 @@
+import { clickedAnchorTarget, elementOffset } from './flowScrollAnchor';
 import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactVirtualizer } from '@tanstack/react-virtual';
@@ -455,12 +456,12 @@ export const useWidthReflowAnchor = ({
     const onClick = (event: MouseEvent) => {
       const inner = virtualInnerRef.current;
       if (!(event.target instanceof Element) || !inner?.contains(event.target)) return;
-      const element = event.target.closest('a, button, [role="link"], [role="button"]');
+      const element = clickedAnchorTarget(event.target);
       const tile = element?.closest('[data-index]');
       if (!element || !tile || !inner.contains(tile)) return;
       const rowIndex = Number(tile.getAttribute('data-index'));
       const rowKey = virtualizerRef.current.options.getItemKey(rowIndex);
-      const viewportY = element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      const viewportY = elementOffset(element, scroll);
       clearClick();
       pendingClick.current = {
         element,

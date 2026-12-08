@@ -249,10 +249,12 @@ export const useTimelineImageSlides = (opts: {
  */
 export const useTimelineScrollSetup = ({
   latestAtTop = false,
+  flow = false,
   scrollRef: externalScrollRef,
   scrollToBottomRef: externalScrollToBottomRef,
 }: {
   latestAtTop?: boolean;
+  flow?: boolean;
   scrollRef?: MutableRefObject<HTMLDivElement | null>;
   scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
 } = {}) => {
@@ -269,7 +271,7 @@ export const useTimelineScrollSetup = ({
     scrollToBottomRef.current = { count, smooth: false, footerPinRequest: count };
   }, [latestAtTopRef, scrollToBottomRef]);
   const widthReflowRef = useRef<WidthReflowControl>({});
-  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
+  useFooterBottomPin(flow ? null : scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
   return {
     ...scroll,
     footerProbeRef,
@@ -346,22 +348,22 @@ export const timelineFocusBase = (
   env: TimelineEnvironment,
   room: Room,
   scroll: TimelineScrollSetup,
-  list: TimelineListLedger,
+  list: TimelineListLedger | undefined,
   feature: Pick<ReturnType<typeof useTimelineMessageFeature>, 'editingEventId'>
 ) => ({
-  readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
-  listHeightHeld: list.heldLayout.listHeightHeld,
-  pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  readMeasurementCorrectionPx: list?.ledger.readMeasurementCorrectionPx,
+  listHeightHeld: list?.heldLayout.listHeightHeld,
+  pendingListShrinkPx: list?.heldLayout.pendingListShrinkPx,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
   focusScrollResetToken: room.roomId,
   roomId: room.roomId,
   scrollRef: scroll.scrollRef,
-  onBottomPin: list.clearHoldOffset,
+  onBottomPin: list?.clearHoldOffset,
   scrollToBottomRef: scroll.scrollToBottomRef,
   shouldApplyThreadBottomPin: (count: number) =>
-    list.gesturePins.shouldApplyBottomPin(count) &&
+    (list?.gesturePins.shouldApplyBottomPin(count) ?? true) &&
     !(
       scroll.scrollToBottomRef.current.footerPinRequest === count &&
       scroll.widthReflowRef.current.ownsHeldOffset?.()

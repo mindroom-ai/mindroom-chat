@@ -52,8 +52,8 @@ export function ThreadTimelineHeader({
         scroll.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, String(gap));
       if (height !== undefined && next === height) return;
       const { scrollTop } = scroll;
-      header.style.height = `${next}px`;
       if (height !== undefined) onResize(next - height, scrollTop);
+      header.style.height = `${next}px`;
       height = next;
       scroll.style.scrollPaddingTop = `calc(${headerInset} + ${next}px)`;
       scroll.parentElement?.style.setProperty('--room-thread-header-height', `${next}px`);

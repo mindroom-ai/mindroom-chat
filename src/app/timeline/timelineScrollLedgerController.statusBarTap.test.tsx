@@ -45,7 +45,7 @@ describe('status-bar tap end-to-end with real virtualizer', () => {
     _resetIOSDetectionForTests();
   });
 
-  const mountDeepTimeline = async (threadId?: string) => {
+  const mountDeepTimeline = async () => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
@@ -90,7 +90,6 @@ describe('status-bar tap end-to-end with real virtualizer', () => {
         getScrollElement,
         itemCount: rows.length,
         roomId: '!room:example.org',
-        threadId,
       });
       mounted.virtualizer = controller.virtualizer;
       const virtualItems = controller.virtualizer.getVirtualItems();
@@ -129,13 +128,8 @@ describe('status-bar tap end-to-end with real virtualizer', () => {
     };
   };
 
-  for (const [label, threadId] of [
-    ['oldest-first room', undefined],
-    ['open thread', '$thread-1'],
-  ] as const) {
-    it(`discards held iOS flick _holdOffset on status-bar tap in ${label} so quiescence keeps scrollTop at 0`, async () => {
-      const { scrollElement, stepFrame, renderRows, getVirtualizer } =
-        await mountDeepTimeline(threadId);
+  it('discards held iOS flick _holdOffset on status-bar tap so quiescence keeps scrollTop at 0', async () => {
+    const { scrollElement, stepFrame, renderRows, getVirtualizer } = await mountDeepTimeline();
       const deepRow = scrollElement.querySelector('[data-row-index="100"]');
       expect(deepRow).not.toBeNull();
 
@@ -164,6 +158,5 @@ describe('status-bar tap end-to-end with real virtualizer', () => {
       expect(scrollElement.scrollTop).toBe(0);
       expect(getVirtualizer().scrollOffset).toBe(0);
       expect(scrollElement.querySelector('[data-row-index="0"]')).not.toBeNull();
-    });
-  }
+  });
 });

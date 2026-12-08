@@ -28,7 +28,6 @@ afterEach(() => {
 
 const mount = ({
   latestAtTop = false,
-  threadId,
   pinFooter = false,
   pinLiveEnd = false,
   initialTop = 0,
@@ -42,7 +41,6 @@ const mount = ({
   initialListTop = tallGrowth ? 0 : 25,
 }: {
   latestAtTop?: boolean;
-  threadId?: string;
   pinFooter?: boolean;
   pinLiveEnd?: boolean;
   initialTop?: number;
@@ -171,8 +169,7 @@ const mount = ({
       getScrollElement,
       itemCount: layout.itemCount,
       roomId: 'ferry-log',
-      threadId,
-      latestAtTop,
+          latestAtTop,
       anchorRoomRows: latestAtTop ? () => true : undefined,
       widthReflowRef,
     });
@@ -338,28 +335,6 @@ it.each(['two frames', 'content growth'] as const)(
   }
 );
 
-it.each([6, 40])(
-  'keeps the first row in view when the thread banner wraps taller at the start (%d rows)',
-  (itemCount) => {
-    const timeline = mount({ threadId: 'ferry-log', itemCount });
-    try {
-      timeline.layout.listTop = 80;
-      timeline.layout.extraHeight = 80;
-      timeline.ledger.holdThreadBannerResize(55, 0);
-      timeline.commit();
-      timeline.layout.width = 650;
-      timeline.commit();
-      timeline.layout.listTop = 112;
-      timeline.ledger.holdThreadBannerResize(32, 0);
-      flushSync(() => timeline.ledger.virtualizer.resizeItem(0, 220));
-      expect(timeline.scroll.scrollTop).toBe(0);
-      expect(timeline.ledger.virtualizer.scrollOffset).toBe(0);
-    } finally {
-      timeline.unmount();
-    }
-  }
-);
-
 it.each([false, true])(
   'does not promote history during width and height growth (footer=%s)',
   async (pinFooter) => {
@@ -439,8 +414,8 @@ it('follows the live end when a taller viewport clamps the old bottom to zero be
   }
 });
 
-it('follows the live end when a fitting thread starts scrolling during the panel commit', async () => {
-  const timeline = mount({ pinFooter: true, itemCount: 6, threadId: 'ferry-log' });
+it('follows the live end when a fitting timeline starts scrolling during the panel commit', async () => {
+  const timeline = mount({ pinFooter: true, itemCount: 6 });
   const { scroll, layout } = timeline;
   try {
     scroll.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -906,7 +881,7 @@ it.each([
 );
 
 it('includes the sticky thread header in the held live end after it sticks', async () => {
-  const timeline = mount({ threadId: 'harbor', initialTop: 3550, stickyHeaderHeight: 150 });
+  const timeline = mount({ initialTop: 3550, stickyHeaderHeight: 150 });
   const { layout, scroll, ledger, widthReflow } = timeline;
   const v = ledger.virtualizer;
   try {

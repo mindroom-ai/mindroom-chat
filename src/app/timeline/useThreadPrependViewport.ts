@@ -5,17 +5,18 @@ import { waitForScrollQuiescence } from './scrollQuiescence';
 
 /**
  * Backward requests hand the reader over from the opening pin and commit at
- * scroll rest. Upstream TanStack Virtual anchoring keeps the reader's rows in
- * place for every page that lands above them, so requests no longer capture an anchor.
+ * scroll rest. Capture the reading position after momentum ends, before the page commits.
  */
 export const useThreadPrependViewport = ({
   controller,
   scrollRef,
   onBegin,
+  beforePrepend,
 }: {
   controller: ThreadBackPaginationController;
   scrollRef: RefObject<HTMLDivElement | null>;
   onBegin?: () => void;
+  beforePrepend?: () => void;
 }): ThreadPrependViewportPort =>
   useMemo(
     () => ({
@@ -25,9 +26,11 @@ export const useThreadPrependViewport = ({
         return started;
       },
       waitForQuiescence: async (request) => {
-        if (controller.owns(request)) await waitForScrollQuiescence(scrollRef.current);
+        if (!controller.owns(request)) return;
+        await waitForScrollQuiescence(scrollRef.current);
+        if (controller.owns(request)) beforePrepend?.();
       },
       finish: (request) => controller.finish(request),
     }),
-    [controller, onBegin, scrollRef]
+    [beforePrepend, controller, onBegin, scrollRef]
   );

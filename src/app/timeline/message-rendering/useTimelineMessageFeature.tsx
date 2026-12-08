@@ -123,6 +123,7 @@ import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from '.
 type TimelineSettings = Pick<Settings, 'messageLayout' | 'messageSpacing' | 'hideActivity'>;
 
 type UseTimelineMessageFeatureOptions = TimelineSettings & {
+  flowOwned?: boolean;
   room: Room;
   /** In a cross-room fork draft, the destination room that "Fork from here" targets. */
   forkTargetRoom?: Room;
@@ -421,6 +422,7 @@ export const useTimelineMessageFeature = ({
   messageLayout,
   messageSpacing,
   expansionState,
+  flowOwned = false,
 }: UseTimelineMessageFeatureOptions) => {
   const client = useMatrixClient();
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
@@ -436,7 +438,7 @@ export const useTimelineMessageFeature = ({
     ids: liveExpansionIds,
     revision: liveExpansionRevision,
   } = liveExpansion;
-  const restoreExpansionAnchor = useTimelineBulkExpansionAnchor(expandAll, scrollRef);
+  const restoreExpansionAnchor = useTimelineBulkExpansionAnchor(expandAll, scrollRef, !flowOwned);
   const renderedEventsRef = useRef<MatrixEvent[]>([]);
   renderedEventsRef.current = [];
   const openRoomSettings = useOpenRoomSettings();

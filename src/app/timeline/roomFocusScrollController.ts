@@ -16,6 +16,7 @@ import {
   type ScrollToItem,
 } from './useVirtualPaginator';
 import { scrollToBottom } from '../lib/dom';
+import type { TimelineScrollPort } from './timelineScrollPort';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -84,6 +85,7 @@ export type RoomFocusScrollControllerOptions = {
   onBottomPin?: () => void;
   /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
   scrollThreadToEnd?: (smooth?: boolean) => void;
+  scrollPort?: TimelineScrollPort;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   scrollToElement: ScrollToElement;
@@ -450,6 +452,7 @@ const useThreadJumpTarget = (o: Options) => {
     const row = getEventElementById(o.scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
+      if (o.scrollPort && !o.scrollPort.canWrite()) return;
       scrollToElement(row, { align: 'center', behavior: 'instant', stopInView: true });
       threadTargets.complete(requestId, true);
       return;
@@ -465,6 +468,7 @@ const useThreadJumpTarget = (o: Options) => {
     cancelThreadBottomSettle,
     o.pendingThreadOpenTick,
     o.scrollRef,
+    o.scrollPort,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
@@ -524,6 +528,10 @@ const useBottomPinRequests = (o: Options) => {
     if (count === seenCountRef.current) return;
     seenCountRef.current = count;
     if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) return;
+    if (o.scrollPort) {
+      o.scrollPort.followLatest(smooth);
+      return;
+    }
     const scrollArea = o.scrollRef.current;
     if (!scrollArea) return;
     const latestAtTop = !!o.latestAtTopRef?.current;
@@ -563,13 +571,13 @@ type GestureListeners = {
  * room view they end the aiming at the unread marker.
  */
 const useReaderGestures = (
-  { cancelThreadOpenBottomPin, scrollRef, threadId }: Options,
+  { cancelThreadOpenBottomPin, scrollRef, threadId, scrollPort }: Options,
   endMarkerOpening: () => void
 ) => {
   const [listening] = useState<{ listeners?: GestureListeners }>({});
   // Checked after every commit: the scroll area can mount after its view (Compact has none).
   useEffect(() => {
-    const scrollArea = scrollRef.current;
+    const scrollArea = scrollPort ? null : scrollRef.current;
     const attached = listening.listeners;
     if (
       attached?.scrollArea === scrollArea &&

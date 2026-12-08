@@ -32,7 +32,6 @@ import {
   useRoomEventOpenController,
   useRoomEventRouteOpenController,
 } from './roomEventOpenController';
-import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
@@ -57,10 +56,7 @@ import { useThreadEditBackfillController } from '../threads/open/threadEditBackf
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
 import { useThreadSummaryTimeline } from '../threads/summary/useThreadSummaryTimeline';
 import type { ReadConversationCost } from '../event-store/threads/useThreadConversationCost';
-import {
-  useThreadApprovalRowMeasurements,
-  useThreadApprovalTimeline,
-} from '../approvals/useThreadApprovalTimeline';
+import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
@@ -70,28 +66,24 @@ import {
   inlineSecretRequestCardIds,
   useDrawnSecretRequestIds,
 } from '../messages/inlineSecretRequests';
-import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
-  isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
-import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag } from './roomTimelineViewScope';
-import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
+import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
+import { useTimelineFlowScroll } from './useTimelineFlowScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
-import { useThreadTurnFolds, useTurnBreakRowMeasurements } from './useThreadTurnFolds';
-import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
-import { columnWrapCharsForWidth } from './timelineRowEstimate';
+import { useThreadTurnFolds } from './useThreadTurnFolds';
+import { isTimelineRowHidden, pasteFileOwnsRow } from './roomTimelineRows';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
-import { canWriteScroll, readVirtualizerHoldOffset } from './timelineScrollLedgerController';
 import {
   focusReplyAboveTarget,
   ReplyAboveAction,
@@ -103,10 +95,8 @@ import {
   TimelineViewport,
   roomExpectsVoiceAnswer,
   timelineFocusBase,
-  timelineLiveEndBase,
   useTimelineEnvironment,
   useTimelineImageSlides,
-  useTimelineListLedger,
   useTimelineNavReceipts,
   useTimelineScrollSetup,
   useTrustedRoomAccounts,
@@ -133,7 +123,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
-  const { mx, alive, engine, sessionId, phone, navigateRoomThread, ignoredUsersSet, settings } =
+  const { mx, alive, engine, sessionId, navigateRoomThread, ignoredUsersSet, settings } =
     env;
   const viewKey = `${room.roomId}|${threadId}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
@@ -151,8 +141,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     route
   );
   const backController = useThreadBackPaginationController();
-  const cancelThreadScrollRef = useRef<(() => void) | undefined>(undefined);
-  const onPrependBegin = useCallback(() => cancelThreadScrollRef.current?.(), []);
+  const flowRowsRef = useRef<HTMLDivElement>(null);
+  const flowActionsRef = useRef<{ cancel: () => void; beforeLayout: () => void }>();
+  const onPrependBegin = useCallback(() => flowActionsRef.current?.cancel(), []);
+  const beforePrepend = useCallback(() => flowActionsRef.current?.beforeLayout(), []);
 
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
@@ -202,13 +194,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { tailLoaded: threadTailLoaded, hasMoreCachedBack: threadHasMoreCachedBack } =
     session.snapshot.history;
 
-  // Scroll setup installs useFooterBottomPin BEFORE useTimelineScrollLedgerController.
-  const scroll = useTimelineScrollSetup();
-  const { scrollRef, scrollElement, getScrollElement, scrollToBottomRef } = scroll;
+  const scroll = useTimelineScrollSetup({ flow: true });
+  const { scrollRef, scrollElement, scrollToBottomRef } = scroll;
   const prependViewport = useThreadPrependViewport({
     controller: backController,
     scrollRef,
     onBegin: onPrependBegin,
+    beforePrepend,
   });
   const showThreadLoadOlder = useThreadLoadOlderMessages({
     canPaginateThreadBack: threadState.canPaginateThreadBack,
@@ -218,7 +210,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTailLoaded,
   });
   const threadLeadingOffset = showThreadLoadOlder ? 1 : 0;
-  const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
   const openAtLatest = useThreadOpenedAtLatest(viewKey, session.snapshot.open.latestPending);
   const { startOpen: startOpenAtLatest, pinnedAtLatest } = openAtLatest;
@@ -302,6 +293,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     editor: props.editor,
     threadId,
     scrollRef,
+    flowOwned: true,
     showThreadRepliesInRoom: false,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
@@ -622,7 +614,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTailLoaded,
   });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
-  const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
     const extra = [
       voiceTranscripts.hiddenEventIds,
@@ -662,124 +653,43 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     secretRequestPlan.drawn.reconcile(staleCardIds);
   }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
 
-  const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
-  const coarsePointer =
-    phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
-  const { estimateSize, getItemKey } = useMemo(() => {
-    void rowDataRevision; // SDK events and relations can change in place.
-    return timelineRowSizing({
-      inlinePastesByCaption: pasteAttachments.byCaption,
-      threadId,
-      compactLayout: env.compactLayout,
-      threadEvents,
-      hasThreadLoadOlder: showThreadLoadOlder,
-      turnFolds: turnFolds.view,
-      silentRuns,
-      hiddenIds: threadHiddenIds,
-      wrapChars,
-      coarsePointer,
-      getRowTimelineSet: timelineSetForRow,
-      showToolCalls,
-      longTextCacheOwner: mx,
-      urlPreviewCacheOwner: feature.showUrlPreview ? mx : undefined,
-      matchMessageLink: feature.matchMessageLink,
-    });
-  }, [
-    coarsePointer,
-    env.compactLayout,
-    feature.matchMessageLink,
-    feature.showUrlPreview,
-    mx,
-    pasteAttachments.byCaption,
-    rowDataRevision,
-    timelineSetForRow,
-    showThreadLoadOlder,
-    showToolCalls,
-    silentRuns,
-    threadEvents,
-    threadHiddenIds,
-    threadId,
-    turnFolds.view,
-    wrapChars,
-  ]);
-  const list = useTimelineListLedger(scroll, {
-    estimateSize,
-    getItemKey,
-    itemCount,
-    latestAtTop: false,
-    roomId: room.roomId,
-    threadId,
-    opensAtLatest,
-    pinThreadLeadingItem: showThreadLoadOlder,
-    anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
-    canLoadOlder: showThreadLoadOlder,
-    startAligned: true,
-    forceRender: forceLayoutRender,
-    readerScrolledRef,
+  const gesturePins = useGestureBottomPins({
     backController,
-    onThreadTakeover: onPrependBegin,
+    scrollToBottomRef,
+    readerScrolledRef,
+    onFirstGesture: forceLayoutRender,
   });
-  const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset, gesturePins } = list;
-  cancelThreadScrollRef.current = () => virtualizerRef.current.cancelScroll();
-  useThreadApprovalRowMeasurements(
-    virtualizer,
-    threadEvents,
-    threadHiddenIds,
-    estimateSize,
-    threadLeadingOffset
-  );
-  useTurnBreakRowMeasurements(
-    virtualizer,
-    threadEvents,
-    turnFolds.view,
-    estimateSize,
-    threadLeadingOffset
-  );
-
-  const { scrollToElement, scrollThreadEventIntoView } = useTimelineRowJumps({
-    getScrollElement,
-    virtualizerRef,
-    threadEventIndexMapRef,
-    threadLeadingOffsetRef,
+  const onReader = useCallback(() => {
+    gesturePins.onThreadGesture();
+    const pending = session.targets.getPending();
+    if (pending) session.targets.complete(pending.requestId, false);
+  }, [gesturePins.onThreadGesture, session.targets]);
+  const flow = useTimelineFlowScroll({
+    viewKey: `${viewKey}|${eventId ?? ''}|${forkAt ?? ''}`,
+    scrollRef,
+    scrollElement,
+    contentRef: scroll.contentRef,
+    rowsRef: flowRowsRef,
+    opensAtLatest,
+    onReader,
+    onAtLatest: (latest) => setAtBottom(timelineAtLiveEnd && latest),
   });
+  const { port } = flow;
+  flowActionsRef.current = { cancel: port.cancel, beforeLayout: flow.beforeLayout };
   const cancelThreadBottomSettle = useCallback(
     () => backController.suppressOpenBottomPin(),
     [backController]
   );
-  const requestThreadOpenBottomPin = useCallback(
-    () => backController.requestOpenBottomPin(scrollToBottomRef),
-    [backController, scrollToBottomRef]
-  );
   const requestBottomPinAfterEdit = useCallback(() => {
-    const element = scrollRef.current;
-    if (!atLiveEndRef.current || !element) return;
-    // Use fresh DOM geometry (ISSUE-031). Opening pins can still be canceled before commit.
-    if (!backController.isOpenBottomPinSuppressed()) {
-      if (isScrollNearBottom(element)) requestThreadOpenBottomPin();
-    } else if (
-      element.scrollHeight - element.scrollTop - element.clientHeight <= 1 &&
-      readVirtualizerHoldOffset(virtualizerRef.current) === 0 &&
-      canWriteScroll(virtualizerRef.current)
-    ) {
-      scrollToBottomRef.current.count += 1;
-      scrollToBottomRef.current.smooth = false;
-    }
-  }, [
-    atLiveEndRef,
-    backController,
-    requestThreadOpenBottomPin,
-    scrollRef,
-    scrollToBottomRef,
-    virtualizerRef,
-  ]);
-  const scrollThreadToEnd = useCallback(
-    (smooth = false) => {
-      clearHoldOffset();
-      virtualizerRef.current.scrollToEnd({ behavior: smooth ? 'smooth' : 'auto' });
-    },
-    [clearHoldOffset, virtualizerRef]
+    if (!atLiveEndRef.current || !port.isAtLatest()) return;
+    scrollToBottomRef.current.count += 1;
+    scrollToBottomRef.current.smooth = false;
+  }, [atLiveEndRef, port, scrollToBottomRef]);
+  const scrollThreadEventIntoView = useCallback(
+    (id: string) => threadEventIndexMapRef.current.has(id) && port.revealKey(id),
+    [port, threadEventIndexMapRef]
   );
+  const { scrollToElement } = port;
 
   const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
     ...env.filters,
@@ -791,6 +701,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     navigateRoomThread,
     threadTargets: session.targets,
     room,
+    scrollPort: port,
     scrollRef,
     scrollThreadEventIntoView,
     scrollToBottomRef,
@@ -812,46 +723,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
   });
   useRoomFocusScrollController({
-    ...timelineFocusBase(env, room, scroll, list, feature),
+    ...timelineFocusBase(env, room, scroll, undefined, feature),
+    scrollPort: port,
+    shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
     cancelThreadBottomSettle,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
-    scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,
     setAtBottom,
     setFocusItem,
-    isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
-    requestThreadOpenBottomPin,
-    cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
     threadEventIndexMapRef,
     threadEventsLength: threadEvents.length,
     threadId,
     threadInitialRenderMode,
-    threadLatestOpenPending: openAtLatest.latestOpenPending,
-    threadOpenedAtLatest: openAtLatest.openedAtLatest,
-    threadUserScrolled,
     threadTimelineTick: session.snapshot.timelineRevision,
     timelineAtLiveEnd,
   });
-  const readerTookOver = useCallback(
-    () => readerScrolledRef.current.value || backController.isOpenBottomPinSuppressed(),
-    [readerScrolledRef, backController]
-  );
-  const hideOpeningThreadRows = useThreadOpeningReveal({
-    viewKey,
-    opensAtLatest: !eventId && !isLocalEchoEventId(threadId),
-    rows: threadEvents,
-    indexOffset: threadLeadingOffset,
-    scrollRef,
-    readerTookOver,
-    readerScrolled: threadUserScrolled,
-    scrollOffset: virtualizer.scrollOffset,
-    contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
-    viewportSize: virtualizer.scrollRect?.height,
-    rangeEnd: heldLayout.virtualItems.at(-1)?.index,
-  });
+  const hideOpeningThreadRows = openAtLatest.latestOpenPending && !threadUserScrolled;
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
       isTurnRowSkipped(event) || secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
@@ -862,7 +752,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     enabled: !hideOpeningThreadRows && !forkAt,
     viewerId,
     scrollElement,
-    list,
+    rowsRef: flowRowsRef,
     events: threadEvents,
     threadId,
     thread: threadState.thread ?? undefined,
@@ -884,13 +774,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
   });
 
-  const { handleJumpToLatestTap, handleOpenReply, isViewportAtBottomNow } = useTimelineNavReceipts(
+  const { handleJumpToLatestTap, handleOpenReply } = useTimelineNavReceipts(
     env,
     room,
     scroll,
     setFocusItem,
     {
-      clearHoldOffset,
+      clearHoldOffset: port.cancel,
       eventId: forkAt ? undefined : eventId,
       atBottom,
       atBottomRef,
@@ -1024,6 +914,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ),
     onDecrypted: forceDataRender,
     onRevealEvent: turnFolds.openForEvent,
+    scrollPort: port,
     scrollToEvent: (id) => {
       cancelThreadBottomSettle();
       return scrollThreadEventIntoView(id);
@@ -1039,7 +930,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   useThreadAutoPaginateBack({
     scrollElement,
-    virtualizerRef,
+    rowsRef: flowRowsRef,
     threadId,
     paginatingBack: threadPaginatingBack,
     showLoadOlder: showThreadLoadOlder,
@@ -1050,19 +941,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const minimap = useRoomTimelineMinimap({ threadEvents, scrollRef, handleOpenEvent });
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
-
-  useTimelineLiveEnd({
-    ...timelineLiveEndBase(mx, scroll, list),
-    roomId: room.roomId,
-    surface: threadUserScrolled ? 'thread' : undefined,
-    itemCount,
-    opensAtLatest: !eventId,
-    latestAtTop: false,
-    committedView: `${viewKey}|${viewMode}`,
-    focusItem,
-    isViewportAtBottomNow,
-    atLiveEndRef,
-  });
 
   const { parent: forkParent } = forkPrefix;
   const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
@@ -1138,7 +1016,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           {props.threadHeader && (
             <ThreadTimelineHeader
               gapAbove={props.threadHeaderGapAbove ?? false}
-              onResize={ledger.holdThreadBannerResize}
+              onResize={flow.beforeHeaderResize}
               scrollRef={scrollRef}
             >
               {props.threadHeader}
@@ -1151,7 +1029,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         </>
       }
       scroll={scroll}
-      list={list}
+      flowRowsRef={flowRowsRef}
       hideRows={hideOpeningThreadRows}
       threadCount={threadEvents.length}
       threadConversationCost={threadConversationCost}

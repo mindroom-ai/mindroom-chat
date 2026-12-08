@@ -16,7 +16,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
-import type { TimelineListLedger } from './TimelineViewport';
 import { threadReplyAboveCandidates, useThreadReplyAbove } from './useThreadReplyAbove';
 
 const VIEWER = '@reader:example.org';
@@ -65,22 +64,21 @@ const offscreenViewport = () => {
   scroller.style.scrollPaddingTop = '20px';
   scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
   inner.getBoundingClientRect = () => new DOMRect(0, -200, 200, 550);
-  const elementsCache = new Map<string, Element>();
-  const list = {
-    ledger: { virtualInnerRef: { current: inner } },
-    virtualizer: { elementsCache, measurementsCache: [undefined, { key: '$reply', end: 110 }] },
-  } as unknown as TimelineListLedger;
-  return { scroller, inner, elementsCache, list };
+  const tile = inner.appendChild(document.createElement('div'));
+  tile.dataset.flowRow = '$reply';
+  tile.getBoundingClientRect = () => new DOMRect(0, -120, 200, 30);
+  return { scroller, inner, rowsRef: { current: inner } };
 };
 
 const mountRow = (
-  { inner, elementsCache }: ReturnType<typeof offscreenViewport>,
+  { inner }: ReturnType<typeof offscreenViewport>,
   id: string,
   y: number,
   isBreak = false
 ) => {
   const tile = inner.appendChild(document.createElement('div'));
-  elementsCache.set(id, tile);
+  inner.querySelector(`[data-flow-row="${id}"]`)?.remove();
+  tile.dataset.flowRow = id;
   const row = isBreak ? tile : tile.appendChild(document.createElement('div'));
   if (!isBreak) row.dataset.messageId = id;
   row.getBoundingClientRect = () => new DOMRect(0, y, 200, 30);
@@ -100,7 +98,7 @@ const renderViewport = (
       enabled: true,
       viewerId: VIEWER,
       scrollElement: viewport.scroller,
-      list: viewport.list,
+      rowsRef: viewport.rowsRef,
       events,
       onVisibleFinish,
       ...overrides,
@@ -185,7 +183,7 @@ describe('a reply above newer rows', () => {
   it('suppresses receipts on or beyond the finish, but not on an older reply', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'error');
-    const { scroller, inner, elementsCache, list } = offscreenViewport();
+    const { scroller, inner, rowsRef } = offscreenViewport();
     const getReadReceiptForUserId = vi.fn<
       () => { eventId: string; data: { thread_id: string } } | undefined
     >(() => ({ eventId: '$finish', data: { thread_id: '$root' } }));
@@ -206,7 +204,7 @@ describe('a reply above newer rows', () => {
           viewerId: VIEWER,
           scrollElement: scroller,
           thread,
-          list,
+          rowsRef,
           events: [reply, mid],
           onVisibleFinish,
         }),
@@ -229,7 +227,8 @@ describe('a reply above newer rows', () => {
         .appendChild(document.createElement('div'))
         .appendChild(document.createElement('div'));
       row.dataset.messageId = '$reply';
-      elementsCache.set('$reply', row.parentElement!);
+      inner.querySelector('[data-flow-row]')?.remove();
+      row.parentElement!.dataset.flowRow = '$reply';
       row.getBoundingClientRect = () => new DOMRect(0, 0, 200, 20);
       act(() => {
         scroller.dispatchEvent(new Event('scroll'));
@@ -260,7 +259,7 @@ describe('a reply above newer rows', () => {
       getReadReceiptForUserId: () => undefined,
       events: [mid, later],
     } as unknown as Thread;
-    const { scroller, list } = offscreenViewport();
+    const { scroller, rowsRef } = offscreenViewport();
     const onVisibleFinish = vi.fn();
     const { result, unmount } = renderHook(() =>
       useThreadReplyAbove({
@@ -270,7 +269,7 @@ describe('a reply above newer rows', () => {
         viewerId,
         scrollElement: scroller,
         thread,
-        list,
+        rowsRef,
         events: [reply, mid],
         onVisibleFinish,
       })
@@ -513,16 +512,10 @@ describe('a reply above newer rows', () => {
     const scroller = document.body.appendChild(document.createElement('div'));
     const inner = scroller.appendChild(document.createElement('div'));
     const tile = inner.appendChild(document.createElement('div'));
-    const elementsCache = new Map([['$reply', tile]]);
+    tile.dataset.flowRow = '$reply';
     Object.defineProperty(scroller, 'clientHeight', { value: 300 });
     scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
-    const list = {
-      ledger: { virtualInnerRef: { current: inner } },
-      virtualizer: {
-        elementsCache,
-        measurementsCache: [],
-      },
-    } as unknown as TimelineListLedger;
+    const rowsRef = { current: inner };
     const onVisibleFinish = vi.fn();
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const { rerender, unmount } = renderHook(() =>
@@ -532,7 +525,7 @@ describe('a reply above newer rows', () => {
         enabled: true,
         viewerId: VIEWER,
         scrollElement: scroller,
-        list,
+        rowsRef,
         events: [reply],
         onVisibleFinish,
       })

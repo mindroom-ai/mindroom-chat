@@ -20,9 +20,9 @@ import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCount
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
-import type { TimelineListLedger } from './TimelineViewport';
+import type { RefObject } from 'react';
+import { findFlowRow } from './flowScrollAnchor';
 import { useReaderSees } from './useReaderSees';
-import { readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type Candidate = {
   replyId: string;
@@ -126,7 +126,7 @@ export const useThreadReplyAbove = ({
   enabled,
   viewerId,
   scrollElement,
-  list,
+  rowsRef,
   events,
   threadId,
   thread,
@@ -140,7 +140,7 @@ export const useThreadReplyAbove = ({
   enabled: boolean;
   viewerId?: string;
   scrollElement: HTMLDivElement | null;
-  list: TimelineListLedger;
+  rowsRef: RefObject<HTMLElement | null>;
   onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
   const readerSees = useReaderSees();
@@ -191,17 +191,11 @@ export const useThreadReplyAbove = ({
     return anchors;
   }, [folds]);
   const refresh = () => {
-    const inner = list.ledger.virtualInnerRef.current;
+    const inner = rowsRef.current;
     let next: Candidate | undefined;
-    if (scrollElement?.clientHeight && inner && candidates.length) {
+    if (scrollElement?.clientHeight && !scrollElement.closest('[inert]') && inner && candidates.length) {
       const { top, bottom } = readableScrollBounds(scrollElement);
-      const origin =
-        inner.getBoundingClientRect().top - readVirtualizerHoldOffset(list.virtualizer);
-      const { elementsCache, measurementsCache } = list.virtualizer;
-      const mountedTile = (id: string) => {
-        const tile = elementsCache.get(id);
-        return tile?.isConnected && inner.contains(tile) ? tile : undefined;
-      };
+      const mountedTile = (id: string) => findFlowRow(inner, id) ?? undefined;
       const replyBounds = (id: string, tile?: Element) =>
         (foldedAnchors.has(id) ? tile : getEventElementById(tile, id))?.getBoundingClientRect();
       const isVisible = (row: DOMRect | undefined) =>
@@ -261,11 +255,7 @@ export const useThreadReplyAbove = ({
             finishToRead = candidate;
           if (visible || viewedBefore || dismissed.has(finishId)) continue;
         }
-        const item = measurementsCache[candidate.index];
-        const end =
-          row?.bottom ??
-          mounted?.getBoundingClientRect().bottom ??
-          (item?.key === candidate.anchorId ? origin + item.end : Infinity);
+        const end = row?.bottom ?? mounted?.getBoundingClientRect().bottom ?? Infinity;
         if (end <= top) next ??= candidate;
       }
       // The SDK can emit Receipt without accepting its local echo. Record dispatch before sending.
@@ -281,7 +271,7 @@ export const useThreadReplyAbove = ({
     }
   };
   const refreshRef = useLatestRef(refresh);
-  // The virtual window may not re-render for small scrolls, but the readable edge still moves.
+  // Track visibility without rendering the whole thread on scroll.
   useLayoutEffect(() => {
     if (!scrollElement || !candidates.length) return undefined;
     const onScroll = () => refreshRef.current();

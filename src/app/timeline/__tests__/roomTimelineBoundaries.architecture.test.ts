@@ -10,6 +10,8 @@ const TIMELINE_SURFACE_FILES = [
   appFile('timeline/RoomRowsTimeline.tsx'),
   appFile('timeline/TimelineViewport.tsx'),
   appFile('timeline/timelineLiveEnd.ts'),
+  appFile('timeline/useTimelineFlowScroll.ts'),
+  appFile('timeline/flowScrollAnchor.ts'),
   appFile('timeline/timelineListShrink.ts'),
 ] as const;
 

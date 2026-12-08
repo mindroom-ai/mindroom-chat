@@ -102,7 +102,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     initialScrollTop = 1200,
     withRowJumps = false,
     latestAtTop = false,
-    thread = false,
     shortHistory = false,
     initialCanLoadOlder = false,
     list = { top: 0, width: 390 },
@@ -111,7 +110,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     initialScrollTop?: number;
     withRowJumps?: boolean;
     latestAtTop?: boolean;
-    thread?: boolean;
     shortHistory?: boolean;
     initialCanLoadOlder?: boolean;
     list?: { top: number; width: number };
@@ -166,7 +164,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     const mounted: {
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
       jumps?: ReturnType<typeof useTimelineRowJumps>;
-      holdBanner?: (delta: number, before: number) => void;
     } = {};
     const pins = { current: { count: 0, smooth: false } };
 
@@ -191,11 +188,9 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         latestAtTop,
         anchorRoomRows: latestAtTop ? () => true : undefined,
         roomId: '!room:example.org',
-        threadId: thread ? '$thread-root' : undefined,
         canLoadOlder,
       });
       mounted.virtualizer = controller.virtualizer;
-      mounted.holdBanner = controller.holdThreadBannerResize;
       totalHeight = controller.virtualizer.getTotalSize();
 
       const activeRangeRef = useRef({ start: 0, end: keys.length });
@@ -221,7 +216,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       if (withRowJumps) mounted.jumps = jumps;
 
       useTimelineLiveEnd({
-        surface: thread ? 'thread' : 'room',
+        surface: 'room',
         itemCount: keys.length,
         virtualizer: controller.virtualizer,
         opensAtLatest: false,
@@ -312,7 +307,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       render,
       getVirtualizer: () => mounted.virtualizer!,
       getJumps: () => mounted.jumps!,
-      resizeBanner: (delta: number, before: number) => mounted.holdBanner!(delta, before),
       getTileTop: (key: string) => {
         const el = scrollElement.querySelector<HTMLElement>(`[data-key="${key}"]`);
         return el ? Number.parseFloat(el.style.top) : undefined;
@@ -396,7 +390,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     'uses the painted fold ($listTop, $inset, $gap) only with committed geometry (width $width)',
     async ({ listTop, inset, gap, width, row, adjusts }) => {
       const { scrollElement, getVirtualizer, fireRowBatch } = await mountRoom({
-        thread: true,
         list: { top: listTop, width },
       });
       scrollElement.style.scrollPaddingTop = `${inset}px`;
@@ -407,32 +400,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       expect(scrollElement.scrollTop).toBe(adjusts ? 1340 : 1200);
     }
   );
-
-  it('banks only the unapplied banner shrink during a gesture and releases it without moving the reader', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    stubUserAgent(SAFARI_MAC_UA);
-    const list = { top: 150, width: 390 };
-    const { scrollElement, getVirtualizer, getTileTop, resizeBanner, render } = await mountRoom({
-      thread: true,
-      initialScrollTop: 322,
-      list,
-    });
-    const readerY = () => list.top + getTileTop('$ev-5')! - scrollElement.scrollTop;
-    const before = readerY();
-    scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -10 }));
-    list.top -= 22;
-    scrollElement.scrollTop = 310; // The browser has already applied 12px of the shrink.
-    const write = vi.spyOn(scrollElement, 'scrollTop', 'set');
-    resizeBanner(-22, 322);
-    expect(write).not.toHaveBeenCalled();
-    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(-10);
-    expect(readerY()).toBe(before);
-    vi.advanceTimersByTime(150);
-    render();
-    expect(scrollElement.scrollTop).toBe(300);
-    expect(readerY()).toBe(before);
-    write.mockRestore();
-  });
 
   it('does not write into iOS inertial scrolling when a thread gets a reply in newest-first view', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -497,32 +464,6 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       expect(getTileTop('$ev-8')! - scrollElement.scrollTop).toBeCloseTo(rowYBefore, 0);
     });
   }
-
-  it('shows the first reply when scrolling up to the start of an open fully-loaded thread', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    stubUserAgent(SAFARI_MAC_UA);
-    const { scrollElement, getTileTop, getVirtualizer, render } = await mountRoom({
-      thread: true,
-      shortHistory: true,
-      initialScrollTop: 6600,
-      initialKeys: Array.from({ length: 80 }, (_, i) => `$ev-${i}`),
-    });
-    for (let pos = 6360; pos >= 1200; pos -= 240) {
-      scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -240 }));
-      scrollElement.scrollTop = pos;
-      scrollElement.dispatchEvent(new Event('scroll'));
-      render();
-      await Promise.resolve();
-    }
-    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(-640);
-    scrollElement.scrollTop = 0;
-    scrollElement.dispatchEvent(new Event('scroll'));
-    render();
-    vi.advanceTimersByTime(2000);
-    render();
-    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
-    expect(getTileTop('$ev-0')).toBeLessThan(VIEWPORT_HEIGHT);
-  });
 
   it('does not write into desktop WebKit wheel scrolling when a thread gets a reply in newest-first view', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

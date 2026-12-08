@@ -9,4 +9,8 @@ export type TimelineScrollPort = {
   isAtLatest: () => boolean;
   cancel: () => void;
   canWrite: () => boolean;
+  /** Explicit line reveal after Find has measured its current range. */
+  revealBy?: (delta: number) => boolean;
+  /** A delayed reveal must not land after a newer request or a reader gesture. */
+  readGeneration?: () => number;
 };
