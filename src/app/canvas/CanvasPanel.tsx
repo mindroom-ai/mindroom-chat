@@ -261,6 +261,7 @@ export function CanvasPanel({
         <div className={css.FrameWrap} dir="ltr">
           <iframe
             key={`${frameKey}:${generation}`}
+            data-canvas-frame=""
             ref={frameRef}
             className={css.Frame}
             title={displayed.title}

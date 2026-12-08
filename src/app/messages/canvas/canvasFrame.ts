@@ -1,10 +1,30 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { setFrameCanvasMemory } from '../../diagnostics/mediaMemory';
+import {
+  canvasFrames,
+  canvasFrameWindow,
+  setFrameCanvasMemory,
+} from '../../diagnostics/mediaMemory';
 import { isDesktopApp } from '../../lib/nativeShell';
-import { CANVAS_MEDIA_MESSAGE, canvasFrameWindow, readCanvasMedia } from './canvasDocument';
+import { CANVAS_MEDIA_MESSAGE, readCanvasMedia } from './canvasDocument';
 
 export const CANVAS_FRAME_SRC = '/canvas-frame.html';
 export const CANVAS_FRAME_READY = 'canvas-frame-ready';
+
+const receiveCanvasMedia = (event: MessageEvent): void => {
+  if (event.origin !== 'null' || event.data?.type !== CANVAS_MEDIA_MESSAGE) return;
+  for (const frame of canvasFrames()) {
+    const usage = readCanvasMedia(event, canvasFrameWindow(frame) ?? null);
+    if (!usage) continue;
+    setFrameCanvasMemory(frame, usage);
+    return;
+  }
+};
+
+// A hidden canvas can still post changed totals after its React effects disconnect.
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', receiveCanvasMedia);
+  import.meta.hot?.dispose(() => window.removeEventListener('message', receiveCanvasMedia));
+}
 
 /** Chooses `srcDoc` on web/phone or `/canvas-frame.html` handshake in the desktop shell. */
 export const useCanvasFrame = (
@@ -20,27 +40,15 @@ export const useCanvasFrame = (
   const onLoadRef = useRef(onLoad);
   const writtenRef = useRef(new WeakSet<MessageEventSource>());
   const loadedRef = useRef(new WeakSet<HTMLIFrameElement>());
-  const committedDoc = useRef(doc);
 
   useLayoutEffect(() => {
     onLoadRef.current = onLoad;
-    const el = frame.current;
-    // A srcDoc update can keep the browsing context; an iframe replacement cannot.
-    if (el && committedDoc.current !== doc) setFrameCanvasMemory(el, null);
-    committedDoc.current = doc;
   });
 
   useLayoutEffect(() => {
+    if (!desktop) return undefined;
     const onMessage = (event: MessageEvent) => {
-      const el = frame.current;
-      if (!el) return;
-      if (event.data?.type === CANVAS_MEDIA_MESSAGE) {
-        const usage = readCanvasMedia(event, canvasFrameWindow(el) ?? null);
-        if (usage) setFrameCanvasMemory(el, usage);
-        return;
-      }
-      if (!desktop) return;
-      const win = el.contentWindow;
+      const win = frame.current?.contentWindow;
       if (
         !win ||
         event.source !== win ||

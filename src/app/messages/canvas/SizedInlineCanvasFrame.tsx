@@ -157,6 +157,7 @@ export function SizedInlineCanvasFrame({
       {ready ? (
         <iframe
           key={`${reloads}:${generation}`}
+          data-canvas-frame=""
           ref={frame}
           title={title}
           {...iframeProps}

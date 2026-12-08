@@ -44,7 +44,12 @@ const sendReady = (source: Window | null, origin = 'null', data: unknown = CANVA
   });
 };
 
-const reportMedia = (source: Window, canvases = 2, origin = 'null') => {
+const reportMedia = (
+  source: Window,
+  canvases = 2,
+  origin = 'null',
+  canvasPixels = canvases * 512 * 512
+) => {
   window.dispatchEvent(
     new MessageEvent('message', {
       source,
@@ -53,7 +58,7 @@ const reportMedia = (source: Window, canvases = 2, origin = 'null') => {
         type: CANVAS_MEDIA_MESSAGE,
         version: 1,
         canvases,
-        canvasPixels: canvases * 512 * 512,
+        canvasPixels,
       },
     })
   );
@@ -90,7 +95,15 @@ describe('useCanvasFrame', () => {
       const result = useCanvasFrame(doc, ref, onLoad);
       latestResult = result;
       const { generation, ...frameProps } = result;
-      return <iframe key={`${extraKey}:${generation}`} ref={ref} title="Canvas" {...frameProps} />;
+      return (
+        <iframe
+          key={`${extraKey}:${generation}`}
+          data-canvas-frame=""
+          ref={ref}
+          title="Canvas"
+          {...frameProps}
+        />
+      );
     }
     const render = (next = props, mode: 'visible' | 'hidden' = 'visible') => {
       act(() =>
@@ -139,9 +152,13 @@ describe('useCanvasFrame', () => {
     const frame = harness.frame();
     const inner = {} as Window;
     const { win } = stubFrameWindow(frame, inner);
+    const unrelated = container.appendChild(document.createElement('iframe'));
+    const unrelatedInner = {} as Window;
+    stubFrameWindow(unrelated, unrelatedInner);
 
     reportMedia(win);
     reportMedia(inner, 2, 'https://example.org');
+    reportMedia(unrelatedInner);
     expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
     reportMedia(inner);
     expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
@@ -150,18 +167,38 @@ describe('useCanvasFrame', () => {
 
     harness.render({ doc: '<p>v2</p>', onLoad });
     const current = harness.frame();
-    // A changed srcDoc must clear the old report even when the element stays mounted.
-    if (current !== frame) container.append(frame);
-    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
-    if (current !== frame) frame.remove();
+    // A srcDoc navigation replaces the wrapper's inner frame, even when its element stays mounted.
     const currentInner = {} as Window;
     stubFrameWindow(current, currentInner);
+    if (current !== frame) container.append(frame);
+    reportMedia(inner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+    if (current !== frame) frame.remove();
     reportMedia(currentInner);
     expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
 
     act(() => root.render(null));
     container.append(current);
     expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+  });
+
+  it('counts a backing size change reported while an Activity is hidden', () => {
+    const props = { doc: '<p>Canvas</p>', onLoad: vi.fn() };
+    const harness = renderHarness(props);
+    const frame = harness.frame();
+    const inner = {} as Window;
+    stubFrameWindow(frame, inner);
+    reportMedia(inner, 1);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
+
+    harness.render(props, 'hidden');
+    expect(frame.style.display).toBe('none');
+    reportMedia(inner, 1, 'null', 512 * 1024);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 2 });
+
+    harness.render(props);
+    expect(harness.frame()).toBe(frame);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 2 });
   });
 
   it('does not count a frame reinserted after unmounting a hidden Activity', () => {
@@ -190,7 +227,9 @@ describe('useCanvasFrame', () => {
       const ref = useRef<HTMLIFrameElement>(null);
       const { generation, ...frameProps } = useCanvasFrame('<p>same</p>', ref, () => undefined);
       if (block) throw gate;
-      return <iframe key={generation} ref={ref} title="Canvas" {...frameProps} />;
+      return (
+        <iframe key={generation} data-canvas-frame="" ref={ref} title="Canvas" {...frameProps} />
+      );
     }
     const render = (block: boolean) =>
       act(async () => {

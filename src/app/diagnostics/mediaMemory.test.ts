@@ -208,9 +208,15 @@ describe('media memory', () => {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 512;
-    const first = document.createElement('iframe');
-    const second = document.createElement('iframe');
-    document.body.append(canvas, first, second);
+    document.body.append(canvas);
+    const appendFrame = () => {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      frame.setAttribute('data-canvas-frame', '');
+      frame.contentDocument!.body.append(document.createElement('iframe'));
+      return frame;
+    };
+    const first = appendFrame();
+    const second = appendFrame();
     setFrameCanvasMemory(first, { canvases: 2, canvasPixels: 512 * 1024 });
     setFrameCanvasMemory(second, { canvases: 1, canvasPixels: 1024 * 1024 });
     expect(readMediaMemory()).toMatchObject({ canvases: 4, canvas_mb: 7 });

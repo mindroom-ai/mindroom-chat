@@ -3,6 +3,7 @@ import { CANVAS_LIBRARY_NAMES, canvasLibraries } from './canvasLibraries';
 import { canvasThemeCss, FALLBACK_CANVAS_THEMES, type CanvasTheme } from './canvasTheme';
 
 export type { CanvasMediaUsage };
+export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';
 export const CANVAS_ESCAPE_MESSAGE = 'mindroom.canvas.escaped';
@@ -594,13 +595,6 @@ export const buildCanvasDocument = (
     'document.body.append(frame);',
     '})();</script></body></html>',
   ].join('');
-
-/** The canvas frame inside the panel's wrapper frame, whose messages the panel accepts. */
-export const canvasFrameWindow = (panelFrame: HTMLIFrameElement | null): Window | undefined => {
-  const wrapper = panelFrame?.contentWindow;
-  // The wrapper is cross-origin, where reading a frame it does not hold yet throws.
-  return wrapper && wrapper.frames.length > 0 ? wrapper.frames[0] : undefined;
-};
 
 /** Hash a document so a changed canvas remounts its frame and drops stale script state. */
 export const canvasDocumentKey = (doc: string): string => {

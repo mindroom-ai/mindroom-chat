@@ -20,7 +20,7 @@ const wasmMemories: WeakRef<WebAssembly.Memory>[] = [];
 // The same memory can be exported under several names or by several instances.
 let seenMemories = new WeakSet<WebAssembly.Memory>();
 const objectUrlBytes = new Map<string, number>();
-// Removing an iframe destroys its browsing context, even if the element is kept and reinserted.
+// Replacing the canvas document replaces the wrapper's inner frame, even with the same wrapper.
 // Weak keys let reports survive effect replays without keeping detached frames alive.
 const frameCanvasMemory = new WeakMap<Window, CanvasMediaUsage>();
 let uninstallHooks: (() => void) | undefined;
@@ -155,11 +155,22 @@ export const readWasmMemoryMb = (): number | undefined => {
   return live > 0 ? toMb(bytes) : undefined;
 };
 
+/** Only host-owned canvas wrappers, including those in hidden Activities. */
+export const canvasFrames = () =>
+  document.querySelectorAll<HTMLIFrameElement>('iframe[data-canvas-frame]');
+
+/** The canvas page sits in the first child frame of its opaque wrapper. */
+export const canvasFrameWindow = (frame: HTMLIFrameElement | null): Window | undefined => {
+  const wrapper = frame?.contentWindow;
+  // The wrapper is cross-origin, where reading a frame it does not hold yet throws.
+  return wrapper && wrapper.frames.length > 0 ? wrapper.frames[0] : undefined;
+};
+
 export const setFrameCanvasMemory = (
   frame: HTMLIFrameElement,
   usage: CanvasMediaUsage | null
 ): void => {
-  const win = frame.contentWindow;
+  const win = canvasFrameWindow(frame);
   if (!win) return;
   if (usage) frameCanvasMemory.set(win, usage);
   else frameCanvasMemory.delete(win);
@@ -191,8 +202,8 @@ export const readMediaMemory = () => {
     canvasPixels += canvases[index]!.width * canvases[index]!.height;
   }
   let canvasCount = canvases.length;
-  for (const frame of document.getElementsByTagName('iframe')) {
-    const win = frame.contentWindow;
+  for (const frame of canvasFrames()) {
+    const win = canvasFrameWindow(frame);
     const usage = win && frameCanvasMemory.get(win);
     if (!usage) continue;
     canvasCount += usage.canvases;
