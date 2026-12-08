@@ -237,10 +237,18 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
     }
     return undefined;
   }, [panel, plan, roomId]);
+  const panelThreadId = panel?.threadId;
   useEffect(() => {
     if (!inspected) return;
     const { sender, card, receivedAt, threadId } = inspected;
-    store.showCard(roomId, sender, card, receivedAt, threadId);
-  }, [inspected, roomId, store]);
+    // The receipt supplies the active thread even when the root event itself has no thread ID.
+    store.showCard(
+      roomId,
+      sender,
+      card,
+      receivedAt,
+      panelThreadId === undefined ? threadId : panelThreadId
+    );
+  }, [inspected, panelThreadId, roomId, store]);
   return plan;
 };

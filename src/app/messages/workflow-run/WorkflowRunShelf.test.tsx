@@ -19,7 +19,7 @@ import {
   WORKFLOW_CONTROL_EVENT_TYPE,
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
-import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
+import { openWorkflowRunPanel, workflowRunPanelAtom } from '../../navigation/workflowPanel';
 import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import {
@@ -204,4 +204,57 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   expect(store.getView(ROOM, runId(1))).toBeUndefined();
   cleanup();
   store.clear();
+});
+
+it('keeps the thread ID when opening Graph from a shelved thread root', () => {
+  const content = workflowContent(1);
+  const root = new MatrixEvent({
+    ...workflowEvent(1).event,
+    unsigned: { 'm.relations': { 'm.thread': { count: 1 } } },
+    content: {
+      ...content,
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...content[WORKFLOW_RUN_CONTENT_KEY],
+        graph: { log: ['Sample workflow finished'] },
+      },
+    },
+  });
+  const threadId = root.getId()!;
+  const reply = workflowEvent(2);
+  const shelfRows = rows([
+    root,
+    new MatrixEvent({
+      ...reply.event,
+      content: {
+        ...reply.getContent(),
+        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+      },
+    }),
+  ]);
+  expect(root.isThreadRoot).toBe(true);
+  expect(root.threadRootId).toBeUndefined();
+  const mx = { getRoom: () => null } as unknown as MatrixClient;
+  const store = getWorkflowRunStore(mx);
+  const jotai = createStore();
+  function Shelf() {
+    const { byAnchor } = useWorkflowRunShelfPlan(shelfRows);
+    return <WorkflowRunShelf group={byAnchor.get(threadId)!} roomId={ROOM} threadId={threadId} />;
+  }
+  try {
+    render(
+      <Provider store={jotai}>
+        <MatrixClientProvider value={mx}>
+          <Shelf />
+        </MatrixClientProvider>
+      </Provider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /2 workflows/ }));
+    expect(store.getView(ROOM, runId(1))?.threadId).toBe(threadId);
+    fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+    expect(jotai.get(workflowRunPanelAtom)).toMatchObject({ run: runId(1), threadId });
+    expect(store.getView(ROOM, runId(1))?.threadId).toBe(threadId);
+  } finally {
+    cleanup();
+    store.clear();
+  }
 });
