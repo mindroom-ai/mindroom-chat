@@ -193,7 +193,12 @@ export const useThreadReplyAbove = ({
   const refresh = () => {
     const inner = rowsRef.current;
     let next: Candidate | undefined;
-    if (scrollElement?.clientHeight && !scrollElement.closest('[inert]') && inner && candidates.length) {
+    if (
+      scrollElement?.clientHeight &&
+      !scrollElement.closest('[inert]') &&
+      inner &&
+      candidates.length
+    ) {
       const { top, bottom } = readableScrollBounds(scrollElement);
       const mountedTile = (id: string) => findFlowRow(inner, id) ?? undefined;
       const replyBounds = (id: string, tile?: Element) =>
@@ -235,14 +240,20 @@ export const useThreadReplyAbove = ({
       const reading = !outOfSight && readerSees();
       let finishToRead: Extract<Candidate, { finish: MatrixEvent }> | undefined;
       for (const candidate of candidates) {
+        if (
+          candidate.kind !== 'streaming' &&
+          thread &&
+          viewerId &&
+          isThreadFinishRead(thread, viewerId, candidate.finish, state)
+        )
+          continue;
         const mounted = mountedTile(candidate.anchorId);
         const row = replyBounds(candidate.replyId, mounted);
         if (candidate.kind !== 'streaming') {
-          const { finish, finishId } = candidate;
+          const { finishId } = candidate;
           const visible = isVisible(row);
           const viewedBefore = viewed.has(finishId);
           if (!visible && !viewedBefore && !candidate.canNotify) continue;
-          if (thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) continue;
           if (reading && visible) viewed.add(finishId);
           if (
             reading &&

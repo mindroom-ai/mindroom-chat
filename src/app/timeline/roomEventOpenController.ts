@@ -321,7 +321,11 @@ export const useRoomEventOpenController = (opts: {
             setFocusItem({ eventId: evtId, index: threadItemIndex, scrollTo: false, highlight });
           }
           if (target) {
-            (o.scrollPort?.scrollToElement ?? o.scrollToElement)(target, { behavior, align: 'center', stopInView });
+            (o.scrollPort?.scrollToElement ?? o.scrollToElement)(target, {
+              behavior,
+              align: 'center',
+              stopInView,
+            });
             onScroll?.(true);
             return;
           }

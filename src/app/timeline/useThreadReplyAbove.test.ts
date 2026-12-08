@@ -401,24 +401,19 @@ describe('a reply above newer rows', () => {
     }
   );
 
-  it('applies held virtualizer offset only to an unmounted reply', () => {
+  it('uses the actual reply bounds just above or below the sticky top inset', () => {
     const viewport = offscreenViewport();
-    const { scroller, inner, list } = viewport;
-    inner.getBoundingClientRect = () => new DOMRect(0, -70, 200, 550);
-    document.body.append(scroller);
+    document.body.append(viewport.scroller);
+    mountRow(viewport, '$reply', -15);
     const { result, rerender, unmount } = renderViewport(viewport, [stream(), mid]);
     try {
-      expect(result.current.shown).toBeUndefined(); // Estimated end: 40, below the top inset (20).
-      Object.assign(list.virtualizer, { _holdOffset: 40 });
-      rerender();
       expect(result.current.shown).toMatchObject({ replyId: '$reply' });
-
-      mountRow(viewport, '$reply', 5); // The real end (35) already includes the held offset.
+      mountRow(viewport, '$reply', 5);
       rerender();
       expect(result.current.shown).toBeUndefined();
     } finally {
       unmount();
-      scroller.remove();
+      viewport.scroller.remove();
     }
   });
 

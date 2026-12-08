@@ -31,7 +31,7 @@ const paragraphs = (label: string, count: number) =>
 const paragraphHtml = (lines: string[]) => lines.map((line) => `<p>${line}</p>`).join('');
 const message = (id: string) => `[data-message-id="${id}"]`;
 const CASES = [
-  'unmeasured thread',
+  'long thread',
   'tall message',
   'checklist above wrapping paragraphs',
   'checklist below wrapping paragraphs',
@@ -71,7 +71,7 @@ const seed = async (scenario: Scenario) => {
     return first;
   };
   const history =
-    scenario === 'unmeasured thread' ||
+    scenario === 'long thread' ||
     scenario === 'Classic history' ||
     scenario === 'latest message';
   const oldest = history ? await fill('Survey entry', 35) : undefined;
@@ -348,7 +348,14 @@ const check = async (page: Page, engine: string, scenario: Scenario, origin?: st
     // In the block cases, the checklist starts just below the top reading line.
     await placeNearTop(scroller, selector, room.block ? 2 : scenario === 'tall message' ? 60 : 6);
   }
-  if (room.oldest) await expect(scroller.locator(message(room.oldest))).toHaveCount(0);
+  if (room.oldest) {
+    const oldest = scroller.locator(message(room.oldest));
+    if (classic) await expect(oldest).toHaveCount(0);
+    else {
+      await expect(oldest).toBeAttached();
+      await expect(oldest).not.toBeInViewport();
+    }
+  }
 
   const readLoops = () => page.evaluate(() => (window as ProbeWindow).resizeLoops ?? []);
   const loopsBefore = (await readLoops()).length;

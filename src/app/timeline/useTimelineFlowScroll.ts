@@ -18,11 +18,18 @@ type Placement = NonNullable<Parameters<TimelineScrollPort['revealKey']>[1]>;
 type Intent =
   | { kind: 'follow'; smooth?: boolean }
   | { kind: 'anchor'; anchor?: FlowAnchor }
-  | { kind: 'reveal'; key: string; placement: Placement; generation: number; smooth?: boolean }
-  | { kind: 'disclosure'; schedule: () => void; generation: number };
+  | ({ kind: 'reveal'; generation: number } & (
+      { key: string; placement: Placement; smooth?: boolean } | { schedule: () => void }
+    ));
 
 const TOLERANCE = 0.5;
-const READER_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown', STATUS_BAR_SCROLL_TOP_EVENT];
+const READER_EVENTS = [
+  'wheel',
+  'touchstart',
+  'keydown',
+  'pointerdown',
+  STATUS_BAR_SCROLL_TOP_EVENT,
+];
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 const endOffset = (el: HTMLElement) => Math.max(0, el.scrollHeight - el.clientHeight);
 
@@ -59,8 +66,17 @@ export function useTimelineFlowScroll(options: {
     const current = () => {
       const el = scrollRef.current;
       const inner = rowsRef.current;
-      if (!el || !inner || !el.isConnected || !el.contains(inner) || el.closest('[inert]') ||
-        !el.clientHeight || !el.clientWidth) return undefined;
+      if (
+        latest.current.viewKey !== viewKey ||
+        !el ||
+        !inner ||
+        !el.isConnected ||
+        !el.contains(inner) ||
+        el.closest('[inert]') ||
+        !el.clientHeight ||
+        !el.clientWidth
+      )
+        return undefined;
       if (pane !== el || rows !== inner) {
         clearFrame();
         clearMotion();
@@ -107,11 +123,14 @@ export function useTimelineFlowScroll(options: {
       if (intent.kind === 'follow') {
         moved = write(el, endOffset(el), true, intent.smooth);
         intent.smooth = false;
-      } else if (intent.kind === 'disclosure') {
-        intent.schedule();
       } else if (intent.kind === 'reveal') {
+        if (intent.generation !== generation) return false;
+        if ('schedule' in intent) {
+          intent.schedule();
+          return false;
+        }
         const row = target(el, inner, intent.key);
-        if (!row || intent.generation !== generation) return false;
+        if (!row) return false;
         const { top, bottom } = readableScrollBounds(el);
         const rect = row.getBoundingClientRect();
         const { align = 'center', offset = 0, stopInView } = intent.placement;
@@ -158,7 +177,14 @@ export function useTimelineFlowScroll(options: {
         const active = current();
         if (!active || active.el !== expected || motion !== undefined) return;
         const { el } = active;
-        if (allowFollow && el.scrollTop > 0 && endOffset(el) - el.scrollTop <= 1) intent = { kind: 'follow' };
+        // Native scroll adjustments can arrive before the resize notification. Only a
+        // reader gesture, not that transient offset, relinquishes an active follow.
+        if (intent.kind === 'follow') {
+          restore();
+          return;
+        }
+        if (allowFollow && el.scrollTop > 0 && endOffset(el) - el.scrollTop <= 1)
+          intent = { kind: 'follow' };
         else snapshot();
         publish(el);
       });
@@ -168,7 +194,13 @@ export function useTimelineFlowScroll(options: {
       if (!active) return false;
       cancel();
       clearFrame();
-      intent = { kind: 'reveal', key, placement, generation, smooth: placement.behavior === 'smooth' };
+      intent = {
+        kind: 'reveal',
+        key,
+        placement,
+        generation,
+        smooth: placement.behavior === 'smooth',
+      };
       return restore();
     };
     const port: TimelineScrollPort = {
@@ -218,7 +250,9 @@ export function useTimelineFlowScroll(options: {
         if (!active || intent.kind !== 'anchor') return;
         // A reader at the very start is looking at the header, not scrolling under it.
         if (active.el.scrollTop <= TOLERANCE) intent = { kind: 'anchor' };
-        else snapshot();
+        // A width reflow can resize the header too. Don't replace a pre-reflow anchor
+        // with post-reflow geometry simply because the header's observer was delivered first.
+        else if (!intent.anchor || frame) snapshot();
       },
       attach: (el: HTMLElement, content: HTMLElement) => {
         const stillCurrent = () => el === scrollRef.current && content === contentRef.current;
@@ -227,30 +261,50 @@ export function useTimelineFlowScroll(options: {
           if (active && stillCurrent()) {
             cancel();
             clearFrame();
-            intent = { kind: 'disclosure', schedule, generation };
+            intent = { kind: 'reveal', schedule, generation };
           }
-          const owns = () => stillCurrent() && current() && intent.kind === 'disclosure' && intent.schedule === schedule && intent.generation === generation;
+          const owns = () =>
+            stillCurrent() &&
+            current() &&
+            intent.kind === 'reveal' &&
+            'schedule' in intent &&
+            intent.schedule === schedule &&
+            intent.generation === generation;
           return {
             write: (delta) => {
               if (!owns()) return;
               write(el, el.scrollTop + delta, true);
               publish(el);
             },
-            release: () => { if (owns()) snapshot(); },
+            release: () => {
+              if (owns()) snapshot();
+            },
           };
         });
         const onScroll = () => {
           if (!stillCurrent() || !current() || motion !== undefined) return;
-          if (el.scrollTop !== lastTop) scheduleCapture(true);
+          if (intent.kind !== 'reveal' && el.scrollTop !== lastTop) scheduleCapture(true);
         };
         const onReader = (event: Event) => {
           if (!stillCurrent() || !current()) return;
-          if (event instanceof KeyboardEvent &&
-            (!SCROLL_KEYS.has(event.key) || event.defaultPrevented ||
-              (event.target instanceof Element && event.target.closest('textarea, input, select, [contenteditable="true"]')))) return;
-          // Mouse clicks in the rows may reflow a panel; only an actual scrollbar press scrolls.
-          if (event.type === 'pointerdown' &&
-            !(event.target instanceof Element && (event.target === el || event.target.closest('[role="scrollbar"]')))) return;
+          if (
+            event instanceof KeyboardEvent &&
+            (!SCROLL_KEYS.has(event.key) ||
+              event.defaultPrevented ||
+              (event.target instanceof Element &&
+                event.target.closest('textarea, input, select, [contenteditable="true"]')))
+          )
+            return;
+          // A click in the rows may reflow a panel; the scrollbar and minimap own reader drags.
+          if (
+            event.type === 'pointerdown' &&
+            !(
+              event.target instanceof Element &&
+              (event.target === el ||
+                event.target.closest('[role="scrollbar"], [data-testid="timeline-minimap"]'))
+            )
+          )
+            return;
           cancel();
           latest.current.onReader();
         };
@@ -259,15 +313,20 @@ export function useTimelineFlowScroll(options: {
           const clicked = clickedAnchorTarget(event.target);
           if (clicked && rows?.contains(clicked)) snapshot(clicked);
         };
-        const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
-          if (stillCurrent()) restore();
-        });
+        const observer =
+          typeof ResizeObserver === 'undefined'
+            ? undefined
+            : new ResizeObserver(() => {
+                if (stillCurrent()) restore();
+              });
         observer?.observe(el);
         observer?.observe(content);
         el.addEventListener('scroll', onScroll, { passive: true });
         el.addEventListener('scrollend', finishMotion);
         el.addEventListener('click', onClick, true);
-        READER_EVENTS.forEach((type) => el.addEventListener(type, onReader, { capture: true, passive: true }));
+        READER_EVENTS.forEach((type) =>
+          el.addEventListener(type, onReader, { capture: true, passive: true })
+        );
         return () => {
           observer?.disconnect();
           unregisterDisclosure();
@@ -284,7 +343,9 @@ export function useTimelineFlowScroll(options: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentRef, latest, rowsRef, scrollRef, viewKey]);
   // Reconcile the committed DOM before paint; the observer handles layout outside React.
-  useLayoutEffect(() => { owner.restore(); });
+  useLayoutEffect(() => {
+    owner.restore();
+  });
   const { scrollElement } = options;
   // The element is published by the viewport's ref; attach on the initial commit too.
   useLayoutEffect(() => {

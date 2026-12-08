@@ -420,7 +420,13 @@ export const useThreadAutoPaginateBack = ({
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
       const rows = rowsRef.current;
-      if (!rows || scrollElement.closest('[inert]') || !scrollElement.clientHeight) return;
+      if (
+        !rows ||
+        !scrollElement.isConnected ||
+        !scrollElement.clientHeight ||
+        scrollElement.closest('[inert]')
+      )
+        return;
       const line = scrollElement.getBoundingClientRect().top + readTopInset(scrollElement);
       const visibleIndex = firstFlowRowPast(rows, line);
       const shouldPaginate = shouldAutoPaginateThreadBack({

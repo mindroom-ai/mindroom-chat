@@ -637,9 +637,15 @@ export function FlowTile({ slot, children }: { slot: TimelineRowSlot; children: 
   );
 }
 
-export const flowThreadSlots = (events: readonly MatrixEvent[], leading: boolean): TimelineRowSlot[] => {
+export const flowThreadSlots = (
+  events: readonly MatrixEvent[],
+  leading: boolean
+): TimelineRowSlot[] => {
   const offset = Number(leading);
-  const slots = events.map((event, index) => ({ key: event.getId() ?? index, index: index + offset }));
+  const slots = events.map((event, index) => ({
+    key: event.getId() ?? index,
+    index: index + offset,
+  }));
   return leading ? [{ key: THREAD_LOAD_OLDER_KEY, index: 0 }, ...slots] : slots;
 };
 
@@ -767,7 +773,8 @@ export const projectTimelineRows = <Slot extends TimelineRowSlot>(p: {
     const id = event?.getId() ?? '';
     if (
       !event ||
-      (item.size === 0 && (reactionOrEditEvent(event) || turnFolds?.view.hiddenIds.has(id)))
+      ((p.flow || item.size === 0) &&
+        (reactionOrEditEvent(event) || turnFolds?.view.hiddenIds.has(id)))
     ) {
       return p.captureRowEvents?.run(item.key, () => null) ?? null;
     }
@@ -807,43 +814,50 @@ export const projectTimelineRows = <Slot extends TimelineRowSlot>(p: {
       p.forkingDivider !== undefined &&
       (p.forkingDivider.index === eventIndex ||
         !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
-    if (p.flow && !row && !turnBreak && !silentRunFold && !membershipFold) return null;
+    if (p.flow && !row && !turnBreak && !silentRunFold && !membershipFold) {
+      return p.captureRowEvents?.run(item.key, () => null) ?? null;
+    }
     return p.place(
       item,
-        <MemoizedTimelineRowContent
-          tileKey={item.key}
-          eventId={id}
-          roomRowIndex={threadId ? undefined : eventIndex}
-          row={row}
-          messageData={messageData}
-          renderEvent={p.renderEvent}
-          rowDataRevision={p.rowDataRevision}
-          captureRowEvents={p.captureRowEvents}
-          liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
-          unreadMarkerRef={unreadMarkerRef}
-          unreadDivider={context?.unreadDivider}
-          localDay={localDayKey}
-          dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
-          turnBreakFold={turnBreak?.fold}
-          turnBreakOpen={turnBreak?.open}
-          onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
-          silentRunFold={silentRunFold}
-          silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
-          membershipFold={membershipFold}
-          membershipFoldOpen={membershipFold ? fold?.open : undefined}
-          onToggleMembershipFold={membershipFold ? membershipFolds?.toggle : undefined}
-          forkDividerNode={p.forkDivider?.index === eventIndex ? p.forkDivider.node : undefined}
-          forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
-          forkDraftPrefixClassName={p.forkDraftPrefixClassName}
-        />
+      <MemoizedTimelineRowContent
+        tileKey={item.key}
+        eventId={id}
+        roomRowIndex={threadId ? undefined : eventIndex}
+        row={row}
+        messageData={messageData}
+        renderEvent={p.renderEvent}
+        rowDataRevision={p.rowDataRevision}
+        captureRowEvents={p.captureRowEvents}
+        liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
+        unreadMarkerRef={unreadMarkerRef}
+        unreadDivider={context?.unreadDivider}
+        localDay={localDayKey}
+        dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
+        turnBreakFold={turnBreak?.fold}
+        turnBreakOpen={turnBreak?.open}
+        onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
+        silentRunFold={silentRunFold}
+        silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
+        membershipFold={membershipFold}
+        membershipFoldOpen={membershipFold ? fold?.open : undefined}
+        onToggleMembershipFold={membershipFold ? membershipFolds?.toggle : undefined}
+        forkDividerNode={p.forkDivider?.index === eventIndex ? p.forkDivider.node : undefined}
+        forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
+        forkDraftPrefixClassName={p.forkDraftPrefixClassName}
+      />
     );
   };
   return p.slots.map(renderTile);
 };
 
-export const renderTimelineTiles = ({ virtualItems, measureElement, ...p }: Omit<
-  Parameters<typeof projectTimelineRows<VirtualItem>>[0], 'slots' | 'place' | 'flow'
-> & { virtualItems: VirtualItem[]; measureElement: (node: Element | null) => void }) =>
+export const renderTimelineTiles = ({
+  virtualItems,
+  measureElement,
+  ...p
+}: Omit<Parameters<typeof projectTimelineRows<VirtualItem>>[0], 'slots' | 'place' | 'flow'> & {
+  virtualItems: VirtualItem[];
+  measureElement: (node: Element | null) => void;
+}) =>
   projectTimelineRows({
     ...p,
     slots: virtualItems,

@@ -72,11 +72,8 @@ const openThread = async (
   return Object.assign(renderer!, { rerender });
 };
 
-/** The size the virtual list gives the tile of row `index`; a row's quote is its `reply`. */
-const sizeOfRow = (renderer: ReturnType<typeof create>, index: number) =>
-  renderer.root.find((node) => node.props['data-virtual-index'] === index).props[
-    'data-virtual-size'
-  ];
+const mountedSlot = (renderer: ReturnType<typeof create>, index: number) =>
+  renderer.root.findAll((node) => node.type === 'div' && node.props['data-index'] === index).length;
 
 describe('rows a plugin hides', () => {
   it("leaves a reply in a thread it hides without a row, and keeps the thread's root", async () => {
@@ -110,14 +107,14 @@ describe('rows a plugin hides', () => {
     }
   });
 
-  it('sizes a hidden row as nothing, and gives it its size again once the route opens it', async () => {
+  it('omits a hidden row and mounts it once the route opens it', async () => {
     pluginRowHiddenMock.test = (event) => event.content['org.example.relay'] === true;
     const renderer = await openThread();
     try {
-      expect(sizeOfRow(renderer, 2)).toBe(0);
+      expect(mountedSlot(renderer, 2)).toBe(0);
       await renderer.rerender({ eventId: '$relay' });
       expect(getRenderedEventIds(renderer)).toContain('$relay');
-      expect(sizeOfRow(renderer, 2)).toBeGreaterThan(0);
+      expect(mountedSlot(renderer, 2)).toBeGreaterThan(0);
     } finally {
       act(() => renderer.unmount());
     }
@@ -142,7 +139,7 @@ describe('rows a plugin hides', () => {
     const renderer = await openThread({}, [redacted]);
     try {
       expect(getRenderedEventIds(renderer)).toContain('$gone');
-      expect(sizeOfRow(renderer, 4)).toBeGreaterThan(0);
+      expect(mountedSlot(renderer, 4)).toBeGreaterThan(0);
     } finally {
       act(() => renderer.unmount());
     }

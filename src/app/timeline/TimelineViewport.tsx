@@ -94,7 +94,12 @@ import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
-import { FlowTile, flowThreadSlots, projectTimelineRows, renderTimelineTiles } from './roomTimelineRows';
+import {
+  FlowTile,
+  flowThreadSlots,
+  projectTimelineRows,
+  renderTimelineTiles,
+} from './roomTimelineRows';
 import type { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
@@ -271,7 +276,12 @@ export const useTimelineScrollSetup = ({
     scrollToBottomRef.current = { count, smooth: false, footerPinRequest: count };
   }, [latestAtTopRef, scrollToBottomRef]);
   const widthReflowRef = useRef<WidthReflowControl>({});
-  useFooterBottomPin(flow ? null : scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
+  useFooterBottomPin(
+    flow ? null : scroll.scrollElement,
+    footerProbeRef,
+    followLatestRows,
+    widthReflowRef
+  );
   return {
     ...scroll,
     footerProbeRef,
@@ -576,7 +586,11 @@ export function TimelineViewport(p: TimelineViewportProps) {
         ...tileProps,
         flow: true,
         slots: flowSlots,
-        place: (slot, children) => <FlowTile key={slot.key} slot={slot}>{children}</FlowTile>,
+        place: (slot, children) => (
+          <FlowTile key={slot.key} slot={slot}>
+            {children}
+          </FlowTile>
+        ),
       });
 
   return (

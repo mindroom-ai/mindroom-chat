@@ -168,8 +168,14 @@ const openTimeline = async (
     view === 'thread' ? `${roomUrl}?threadId=${encodeURIComponent(seeded.old)}` : roomUrl
   );
   await expect(row(page, seeded.reply)).toBeVisible({ timeout: 60_000 });
-  // The old message's row is far above: not mounted.
-  await expect(row(page, seeded.old)).toHaveCount(0);
+  const oldRow = row(page, seeded.old);
+  if (view === 'thread') {
+    await expect(oldRow).toBeAttached();
+    await expect(oldRow).not.toBeInViewport();
+  } else {
+    // The room is still virtualized; its distant row isn't mounted.
+    await expect(oldRow).toHaveCount(0);
+  }
 };
 
 type Form = 'desktop' | 'phone';
@@ -217,7 +223,7 @@ const minimapJump = async (page: Page, engine: string, form: Form, testInfo: Tes
   await expect(slider).toHaveAttribute('aria-valuemax', String(NOTE_COUNT + 1), {
     timeout: 30_000,
   });
-  await expect(row(page, seeded.old)).toHaveCount(0);
+  await expect(row(page, seeded.old)).not.toBeInViewport();
   await slider.focus();
   // Focus selects the first stripe, so move to the last one first: Home must move it back.
   await page.keyboard.press('End');

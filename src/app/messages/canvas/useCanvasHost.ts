@@ -140,8 +140,10 @@ export function useCanvasHost({
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const buildNow = useLatestRef(build);
   // Saving never rebuilds the page; every page shown, and every reload, starts from the latest saved state.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const initial = useMemo(() => ({ doc: buildNow.current(displayed) }), [buildNow, displayed, buildKey]);
+  const initial = useMemo(
+    () => ({ doc: buildNow.current(displayed), buildKey }),
+    [buildNow, displayed, buildKey]
+  );
   const [resumed, setResumed] = useState<{ initial: typeof initial; doc: string }>();
   const refreshDoc = useCallback(() => {
     setResumed({ initial, doc: buildNow.current(displayed) });
@@ -149,7 +151,7 @@ export function useCanvasHost({
   const doc = resumed?.initial === initial ? resumed.doc : initial.doc;
   // A suspension resumes the same host, unlike a revision change or wrapper escape.
   const docKey = useMemo(() => canvasDocumentKey(initial.doc), [initial]);
-  const frameKey = `${displayed.revisionEventId}:${docKey}:${buildKey}`;
+  const frameKey = `${displayed.revisionEventId}:${docKey}:${initial.buildKey}`;
   const [escapedFrame, setEscapedFrame] = useState<string>();
   const [staged, setStaged] = useState<Staged>();
   // Once sent, an answer belongs to the SDK and the timeline; the host only shows its status.

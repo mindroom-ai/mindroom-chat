@@ -186,9 +186,9 @@ describe('a forked thread', () => {
 
       // Each tile: its row's message and whether the divider sits above it.
       const tiles = renderer!.root
-        .findAll((node) => node.type === 'div' && node.props['data-virtual-index'] !== undefined)
+        .findAll((node) => node.type === 'div' && node.props['data-index'] !== undefined)
         .map((tile: ReactTestInstance) => [
-          tile.props['data-virtual-index'],
+          tile.props['data-index'],
           tile.findAll((node) => (node.type as unknown) === 'fork-divider').length,
         ]);
       expect(tiles).toEqual([
@@ -324,9 +324,9 @@ describe('a fork draft', () => {
       });
 
       const dividers = renderer!.root
-        .findAll((node) => node.type === 'div' && node.props['data-virtual-index'] !== undefined)
+        .findAll((node) => node.type === 'div' && node.props['data-index'] !== undefined)
         .map((tile: ReactTestInstance) => [
-          tile.props['data-virtual-index'],
+          tile.props['data-index'],
           tile
             .findAll((node) => (node.type as unknown) === 'fork-divider')
             .map((divider) => divider.props.variant),

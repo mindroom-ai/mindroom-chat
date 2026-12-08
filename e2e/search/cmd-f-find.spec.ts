@@ -186,6 +186,23 @@ test('thread Find loads older matches, navigates, reveals folded text and leaves
   const sibling = await say(alice, roomId, 'Deploy checklist');
   await say(bob, roomId, 'Can you review the rehearsal notes?', sibling);
 
+  // Keep room history and thread catch-up from warming the first match before Find opens.
+  await page.route('**/_matrix/client/*/rooms/*/messages**', (route) =>
+    route.fulfill({ json: { chunk: [], start: '', end: '' } })
+  );
+  let releaseOlder!: () => void;
+  const older = new Promise<void>((resolve) => {
+    releaseOlder = resolve;
+  });
+  await page.route(
+    (url) =>
+      decodeURIComponent(url.pathname).endsWith(`/relations/${root}`) &&
+      url.searchParams.has('from'),
+    async (route) => {
+      await older;
+      await route.continue();
+    }
+  );
   await openRoom(page, alice, roomId);
   const unread = card(page, sibling);
   await expect(unread).toHaveAttribute('data-thread-unread', 'true');
@@ -198,8 +215,10 @@ test('thread Find loads older matches, navigates, reveals folded text and leaves
   await composer(pane).focus();
   const bar = await openTimelineFind(page, pane);
   await findBox(bar).fill(QUERY);
-  // Opening the thread can prefetch older replies before Find requests the remaining pages.
-  // The final count and the jump back to the unmounted oldest row cover either timing.
+  // Both catch-up and Find can now load the held older page. The match count and geometry
+  // below require Find to include the newly loaded row and land on its matching line.
+  releaseOlder();
+  await expect(row(pane, oldest)).toBeAttached();
   await expect(bar.getByText('2 of 4', { exact: true })).toBeVisible();
   await expect.poll(() => highlightSize(page, ALL)).toBeGreaterThan(1);
   await expect.poll(() => highlightSize(page, ACTIVE)).toBe(1);

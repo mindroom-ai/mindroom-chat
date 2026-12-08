@@ -408,8 +408,6 @@ export function RoomRowsTimeline({
     itemCount,
     latestAtTop,
     roomId: room.roomId,
-    threadId: undefined,
-    pinThreadLeadingItem: false,
     anchorSkipLeading: roomLeadingOffset,
     canLoadOlder: !latestAtTop && showRoomBackSentinel,
     automaticFill: roomSurfaceShown ? { geometryReader: automaticFill.geometryReader } : undefined,

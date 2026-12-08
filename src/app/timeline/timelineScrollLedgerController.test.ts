@@ -1,6 +1,6 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createRoomAutomaticFill } from './roomAutomaticFill';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 

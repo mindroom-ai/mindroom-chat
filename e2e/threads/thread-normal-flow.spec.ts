@@ -1,11 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { startMockMatrixServer, type MatrixEventJson } from '../helpers/mockMatrixServer';
 
 const ROOM = '!calibration:localhost';
 const USER = '@e2e:localhost';
 const AGENT = '@mindroom_agent:localhost';
 const ROOT = '$cal_root';
-const PREMOUNT_IDS = ['$cal_prose', '$cal_report', '$cal_code40', '$cal_table', '$cal_question'];
+const RICH_IDS = ['$cal_prose', '$cal_report', '$cal_code40', '$cal_table', '$cal_question'];
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -142,66 +142,7 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
   return events;
 };
 
-const runVirtualizer = (page: Page, mode: 'read' | 'dragUp') =>
-  page.evaluate(async (op: 'read' | 'dragUp') => {
-    const inner = document.querySelector<HTMLElement>('[data-thread-count]');
-    const fKey = inner && Object.keys(inner).find((k) => k.startsWith('__reactFiber$'));
-    let f = fKey ? (inner as unknown as Record<string, any>)[fKey] : null;
-    while (f && !f.memoizedProps?.list?.virtualizer) f = f.return;
-    const v = f?.memoizedProps?.list?.virtualizer;
-    const scroller: HTMLElement | null = v?.scrollElement ?? null;
-    if (!inner || !v || !scroller) return null;
-
-    const measured: Record<number, number> = {};
-    const seenIds: Record<string, true> = {};
-    const sample = () => {
-      inner.querySelectorAll<HTMLElement>('[data-index]').forEach((el) => {
-        const h = el.getBoundingClientRect().height;
-        if (h > 0) measured[Number(el.dataset.index)] = h;
-      });
-      inner.querySelectorAll<HTMLElement>('[data-message-id]').forEach((el) => {
-        if (el.dataset.messageId) seenIds[el.dataset.messageId] = true;
-      });
-    };
-
-    sample();
-    const cache: Map<unknown, number> | undefined = v.itemSizeCache;
-    const estimates = Array.from({ length: Number(v.options.count) }, (_, i) => {
-      const k = v.options.getItemKey(i);
-      return [i, String(k), Number(v.options.estimateSize(i)), Boolean(cache?.has(k))] as const;
-    });
-    if (op === 'read') return { estimates, measured, seenIds };
-
-    let maxAbsHold = Math.abs(Number(v._holdOffset ?? 0));
-    let maxPosHold = Math.max(0, Number(v._holdOffset ?? 0));
-    let sawHeld = false;
-    scroller.dispatchEvent(new Event('touchstart', { bubbles: true }));
-    for (let step = 0; step < 55 && scroller.scrollTop > 0; step += 1) {
-      scroller.scrollTop = Math.max(0, scroller.scrollTop - 280);
-      scroller.dispatchEvent(new Event('scroll'));
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((r) => setTimeout(r, 80));
-      sample();
-      const hold = Number(v._holdOffset ?? 0);
-      if (!v._canWriteScroll?.()) sawHeld = true;
-      maxAbsHold = Math.max(maxAbsHold, Math.abs(hold));
-      maxPosHold = Math.max(maxPosHold, hold);
-    }
-    scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 350));
-    sample();
-    return {
-      estimates,
-      measured,
-      seenIds,
-      sawHeld,
-      maxAbsHold,
-      maxPosHold,
-      settledHold: Number(v._holdOffset ?? 0),
-    };
-  }, mode);
-
-test('phone thread row estimates calibrate against DOM tiles and bound upward holdOffset', async ({
+test('phone thread renders rich rows in chronological flow and compensates only visible drift @webkit', async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -239,34 +180,53 @@ test('phone thread row estimates calibrate against DOM tiles and bound upward ho
     await expect(page.getByText('Wave 10 verified: Service X ok.').first()).toBeVisible({
       timeout: 30_000,
     });
-    await page.waitForTimeout(400);
+    const rows = page.locator('[data-thread-count]');
+    await expect(rows.locator('[data-flow-row]').last()).toBeInViewport();
+    const geometry = await rows.evaluate((inner, richIds) => {
+      const tiles = Array.from(inner.querySelectorAll<HTMLElement>(':scope > [data-flow-row]'));
+      const boxes = tiles.map((tile) => tile.getBoundingClientRect());
+      return {
+        count: tiles.length,
+        natural: tiles.every((tile) => getComputedStyle(tile).position !== 'absolute'),
+        ordered: boxes.every((box, i) => i === 0 || box.top >= boxes[i - 1]!.bottom - 1),
+        rich: richIds.map((id) => {
+          const tile = tiles.find((row) => row.dataset.flowRow === id);
+          return tile?.getBoundingClientRect().height ?? 0;
+        }),
+      };
+    }, RICH_IDS);
+    expect(geometry.count).toBeGreaterThanOrEqual(26);
+    expect(geometry.natural).toBe(true);
+    expect(geometry.ordered).toBe(true);
+    geometry.rich.forEach((height) => expect(height).toBeGreaterThan(0));
 
-    const initial = await runVirtualizer(page, 'read');
-    expect(initial).not.toBeNull();
-    expect(
-      initial!.estimates.filter(([, , est, c]) => est > 0 && !c).length
-    ).toBeGreaterThanOrEqual(6);
-    const cachedByKey = new Map(initial!.estimates.map(([, k, , c]) => [k, c]));
-    expect(PREMOUNT_IDS.some((id) => cachedByKey.get(id) === false)).toBe(true);
-    await Promise.all(
-      PREMOUNT_IDS.map((id) => expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(0))
-    );
-
-    const drag = await runVirtualizer(page, 'dragUp');
-    expect(drag?.sawHeld).toBe(true);
-    expect(drag?.settledHold).toBe(0);
-    PREMOUNT_IDS.forEach((id) => expect(drag?.seenIds[id], `${id} mounted on scroll`).toBe(true));
-
-    const measured = { ...initial!.measured, ...drag!.measured };
-    const rows = initial!.estimates.filter(([i, , est]) => est > 0 || (measured[i] ?? 0) > 0);
-    expect(rows.length).toBeGreaterThanOrEqual(26);
-    rows.forEach(([i, key]) => expect(measured[i] ?? 0, `${key} measured`).toBeGreaterThan(0));
-
-    const estSum = rows.reduce((s, [, , est]) => s + est, 0);
-    const measSum = rows.reduce((s, [i]) => s + (measured[i] ?? 0), 0);
-    expect(Math.abs(estSum - measSum) / measSum).toBeLessThanOrEqual(0.15);
-    expect(drag!.maxAbsHold).toBeLessThan(350);
-    expect(drag!.maxPosHold).toBeLessThan(350);
+    const drift = await rows.evaluate(async (inner) => {
+      const tiles = Array.from(inner.querySelectorAll<HTMLElement>(':scope > [data-flow-row]'));
+      const scroller = inner.parentElement!.parentElement!;
+      const frames = async () => {
+        for (let i = 0; i < 3; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise(requestAnimationFrame);
+        }
+      };
+      const reader = tiles[Math.floor(tiles.length / 2)]!;
+      const el = tiles[0]!;
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+      const view = scroller.getBoundingClientRect();
+      const topInset = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+      scroller.scrollTop += reader.getBoundingClientRect().top - view.top - topInset - 5;
+      await frames();
+      const before = reader.getBoundingClientRect().top;
+      el.style.paddingBottom = '800px';
+      await frames();
+      const residual = reader.getBoundingClientRect().top - before;
+      const beforeTail = scroller.scrollTop;
+      tiles.at(-1)!.style.paddingBottom = '400px';
+      await frames();
+      return { residual, tailShift: scroller.scrollTop - beforeTail };
+    });
+    expect(Math.abs(drift.residual)).toBeLessThanOrEqual(1);
+    expect(drift.tailShift).toBe(0);
   } finally {
     await mock.close();
   }

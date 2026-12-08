@@ -95,26 +95,13 @@ const threadEvents = (): MatrixEventJson[] =>
     },
   }));
 
-type Pass = 'coldUp' | 'down' | 'warmUp';
+type Pass = 'up' | 'down';
 type ProbeWindow = Window & { previewResizeObserverLoops?: number };
-type VirtualizerProbe = {
-  scrollElement: HTMLElement | null;
-  options: { getItemKey: (index: number) => unknown; estimateSize: (index: number) => number };
-  itemSizeCache: Map<unknown, number>;
-  resizeItem: (index: number, size: number) => void;
-  _holdOffset: number;
-};
-
 const scrollPass = (page: Page, pass: Pass) =>
   page.evaluate(async (direction) => {
     const rows = document.querySelector<HTMLElement>('[data-thread-count]');
-    // Inspect only the virtualizer's measurements and held offset, as in the row calibration spec.
-    const key = rows && Object.keys(rows).find((name) => name.startsWith('__reactFiber$'));
-    let fiber = key ? (rows as unknown as Record<string, any>)[key] : null;
-    while (fiber && !fiber.memoizedProps?.list?.virtualizer) fiber = fiber.return;
-    const v = fiber?.memoizedProps?.list?.virtualizer as VirtualizerProbe | undefined;
-    const scroller = v?.scrollElement;
-    if (!rows || !v || !scroller) throw new Error('Thread virtualizer not mounted');
+    const scroller = rows?.closest<HTMLElement>('[data-thread-header-scroller]');
+    if (!rows || !scroller) throw new Error('Thread scroll pane not mounted');
 
     const maxTop = () => scroller.scrollHeight - scroller.clientHeight;
     const atEdge = (top: boolean) => Math.abs(scroller.scrollTop - (top ? 0 : maxTop())) <= 1;
@@ -136,10 +123,10 @@ const scrollPass = (page: Page, pass: Pass) =>
     const visibleTops = () => {
       const viewport = scroller.getBoundingClientRect();
       const tops = new Map<string, number>();
-      rows.querySelectorAll<HTMLElement>('[data-index]').forEach((row) => {
+      rows.querySelectorAll<HTMLElement>(':scope > [data-flow-row]').forEach((row) => {
         const rect = row.getBoundingClientRect();
         if (rect.bottom > viewport.top && rect.top < viewport.bottom) {
-          tops.set(row.dataset.index!, rect.top - viewport.top);
+          tops.set(row.dataset.flowRow!, rect.top - viewport.top);
         }
       });
       return tops;
@@ -155,56 +142,31 @@ const scrollPass = (page: Page, pass: Pass) =>
       if (Math.abs(drift) >= 20) visibleJumps.push({ step, drift });
     };
 
-    const shrinks: Array<{ index: number; delta: number }> = [];
-    const grows: typeof shrinks = [];
-    const { resizeItem } = v;
-    v.resizeItem = (index, size) => {
-      const previous =
-        v.itemSizeCache.get(v.options.getItemKey(index)) ?? v.options.estimateSize(index);
-      const delta = size - previous;
-      if (delta <= -100) shrinks.push({ index, delta });
-      if (delta >= 100) grows.push({ index, delta });
-      resizeItem.call(v, index, size);
-    };
-
-    let minNegHold = Math.min(0, v._holdOffset);
-    let maxAbsHold = Math.abs(v._holdOffset);
-    try {
-      scroller.dispatchEvent(new Event('touchstart', { bubbles: true }));
-      for (let step = 0; step < 65 && !atEdge(up); step += 1) {
-        const before = visibleTops();
-        const oldTop = scroller.scrollTop;
-        const nextTop = up ? Math.max(0, oldTop - 260) : Math.min(maxTop(), oldTop + 260);
-        moveTo(nextTop);
-        // Step faster than preview_url so fresh previews can arrive during the gesture.
-        // eslint-disable-next-line no-await-in-loop
-        await stepFrame();
-        recordDrift(before, nextTop - oldTop, step);
-        minNegHold = Math.min(minNegHold, v._holdOffset);
-        maxAbsHold = Math.max(maxAbsHold, Math.abs(v._holdOffset));
-      }
-      const reachedEdge = atEdge(up);
-      const beforeSettle = visibleTops();
-      scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      recordDrift(beforeSettle, 0, 'settle');
-      return {
-        startedAtEdge,
-        reachedEdge,
-        shrinks,
-        grows,
-        visibleJumps,
-        minNegHold,
-        maxAbsHold,
-        settledHold: v._holdOffset,
-        roLoops: roLoops() - loopsBefore,
-      };
-    } finally {
-      v.resizeItem = resizeItem;
+    scroller.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    for (let step = 0; step < 65 && !atEdge(up); step += 1) {
+      const before = visibleTops();
+      const oldTop = scroller.scrollTop;
+      const nextTop = up ? Math.max(0, oldTop - 260) : Math.min(maxTop(), oldTop + 260);
+      moveTo(nextTop);
+      // eslint-disable-next-line no-await-in-loop
+      await stepFrame();
+      recordDrift(before, nextTop - oldTop, step);
     }
+    const reachedEdge = atEdge(up);
+    const beforeSettle = visibleTops();
+    scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    recordDrift(beforeSettle, 0, 'settle');
+    return { startedAtEdge, reachedEdge, visibleJumps, roLoops: roLoops() - loopsBefore };
   }, pass);
 
 const checkPreviewScroll = async (page: Page) => {
+  // Hold an older preview so its real height arrives while the reader is away from latest.
+  let releaseOlder!: () => void;
+  const older = new Promise<void>((resolve) => {
+    releaseOlder = resolve;
+  });
+  const heldUrl = replyBody(1);
   const mock = await startMockMatrixServer(threadEvents(), {
     roomId: ROOM,
     roomName: 'Preview Scroll Room',
@@ -212,11 +174,15 @@ const checkPreviewScroll = async (page: Page) => {
       const target = url.searchParams.get('url');
       if (url.pathname.endsWith('/preview_url') && target) {
         const body = JSON.stringify(previews[new URL(target).hostname] ?? {});
-        setTimeout(() => {
-          if (res.destroyed) return;
-          res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
-          res.end(body);
-        }, PREVIEW_DELAY_MS);
+        const respond = () => {
+          setTimeout(() => {
+            if (res.destroyed) return;
+            res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+            res.end(body);
+          }, PREVIEW_DELAY_MS);
+        };
+        if (target === heldUrl) void older.then(respond);
+        else respond();
         return true;
       }
       if (!url.pathname.includes('/media/')) return false;
@@ -260,9 +226,31 @@ const checkPreviewScroll = async (page: Page) => {
     const photo = page.locator('[data-message-id="$p_21"] img[alt="Bend"]');
     await expect(photo).toHaveJSProperty('complete', true);
     await expect(photo).not.toHaveJSProperty('naturalWidth', 0);
-    await expect(page.locator('[data-message-id="$p_1"]')).toHaveCount(0);
+    const earliest = page.locator('[data-message-id="$p_1"]');
+    const reader = page.locator('[data-message-id="$p_15"]');
+    await expect(earliest).toBeAttached();
+    await expect(earliest).not.toBeInViewport();
+    const scroller = page.locator('[data-thread-header-scroller]');
+    const readGap = () =>
+      scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    await expect.poll(readGap).toBeLessThanOrEqual(1);
+    await scroller.dispatchEvent('touchstart');
+    await reader.scrollIntoViewIfNeeded();
+    await expect(reader).toBeInViewport();
+    const position = () => reader.evaluate((row) => row.getBoundingClientRect().top);
+    const before = await position();
+    const beforeHeight = await scroller.evaluate((el) => el.scrollHeight);
+    releaseOlder();
+    const earlierPhoto = earliest.getByRole('img', { name: 'Bend' });
+    await expect(earlierPhoto).toHaveJSProperty('complete', true);
+    await expect(earlierPhoto).not.toHaveJSProperty('naturalWidth', 0);
+    await expect.poll(() => scroller.evaluate((el) => el.scrollHeight)).toBeGreaterThan(beforeHeight);
+    await expect.poll(async () => Math.abs((await position()) - before)).toBeLessThanOrEqual(1);
+    await scroller.dispatchEvent('touchend');
+    await page.getByRole('button', { name: 'Jump to Latest' }).click();
+    await expect.poll(readGap).toBeLessThanOrEqual(1);
 
-    for (const pass of ['coldUp', 'down', 'warmUp'] as const) {
+    for (const pass of ['up', 'down'] as const) {
       // eslint-disable-next-line no-await-in-loop
       const stats = await scrollPass(page, pass);
       expect(stats, pass).toMatchObject({
@@ -270,12 +258,10 @@ const checkPreviewScroll = async (page: Page) => {
         reachedEdge: true,
         roLoops: 0,
         visibleJumps: [],
-        settledHold: 0,
-        shrinks: [],
-        ...(pass === 'coldUp' ? { minNegHold: 0 } : { grows: [], maxAbsHold: 0 }),
       });
     }
   } finally {
+    releaseOlder();
     await mock.close();
   }
 };

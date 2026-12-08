@@ -10,14 +10,14 @@ import {
 import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
 
 /**
- * Live behavior guards for the virtualized thread timeline (PR #44).
+ * Live behavior guards for the thread timeline.
  * Each test exercises a behavior that only manifests with real scroll
  * geometry and a real /sync stream:
  *  - open-at-latest lands the viewport at the newest reply
  *  - streaming edits must NOT yank a user who scrolled up back to the bottom
- *  - clicking a reply quote targeting a loaded-but-unmounted row scrolls to it
+ *  - clicking a reply quote targeting a distant loaded row scrolls to it
  *  - a thread has no expand-all toggle, and the room's does not unfold its replies
- *  - a manually expanded row stays expanded after a virtualized remount
+ *  - a manually expanded row stays expanded while the reader scrolls away and returns
  */
 
 const hasCredentials = !!process.env.E2E_USERNAME;
@@ -37,7 +37,7 @@ const seedThread = async (
 ): Promise<Seeded> => {
   const roomId = await createPrivateRoom(homeserver, accessToken, {
     name: `Virtualization behaviors ${Date.now()}`,
-    topic: 'Synthetic thread virtualization regression',
+    topic: 'Synthetic thread scroll regression',
   });
   const rootId = await sendRoomMessage(homeserver, accessToken, roomId, {
     msgtype: 'm.text',
@@ -105,11 +105,13 @@ const getScrollState = (page: Page) =>
         ? Math.max(...mountedRects.map((rect) => rect.bottom)) -
           Math.min(...mountedRects.map((rect) => rect.top))
         : 0,
-      tallestMountedRow: Math.max(0, ...mountedRects.map((rect) => rect.height)),
+      chronological: mountedRects.every(
+        (rect, i) => i === 0 || rect.top >= mountedRects[i - 1]!.bottom - 1
+      ),
     };
   });
 
-test.describe('virtualized thread behaviors', () => {
+test.describe('normal-flow thread behaviors', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(420_000);
 
@@ -127,13 +129,10 @@ test.describe('virtualized thread behaviors', () => {
 
     const state = await getScrollState(page);
     expect(state.scrollTop + state.clientHeight).toBeGreaterThan(state.scrollHeight - 48);
-    expect(state.mountedRows).toBeLessThan(REPLY_COUNT);
-    expect(state.mountedHeight).toBeGreaterThan(0);
-    // At the bottom, one viewport plus two screens of overscan stays mounted.
-    // Bound real geometry: a fixed row count penalizes short, dense messages.
-    expect(state.mountedHeight).toBeLessThanOrEqual(
-      state.clientHeight * 3 + state.tallestMountedRow * 2
-    );
+    expect(state.mountedRows).toBeGreaterThan(0);
+    expect(state.mountedHeight).toBeGreaterThan(state.clientHeight);
+    expect(state.mountedHeight).toBeLessThanOrEqual(state.scrollHeight);
+    expect(state.chronological).toBe(true);
     await expect(page.getByRole('button', { name: 'Jump to Latest' })).toHaveCount(0);
   });
 
@@ -147,7 +146,7 @@ test.describe('virtualized thread behaviors', () => {
     await openThread(page, seeded);
 
     // Real wheel input marks user scroll intent, then leaves the bottom zone.
-    const timeline = page.locator('[data-message-item]').first();
+    const timeline = page.locator('[data-thread-count]').locator('xpath=../..');
     await timeline.hover();
     for (let i = 0; i < 12; i += 1) {
       // eslint-disable-next-line no-await-in-loop
@@ -208,7 +207,7 @@ test.describe('virtualized thread behaviors', () => {
       await loginWithPassword(page, { homeserver, username, password });
       await openThread(page, seeded);
 
-      const timeline = page.locator('[data-message-item]').first();
+      const timeline = page.locator('[data-thread-count]').locator('xpath=../..');
       await timeline.hover();
       for (let i = 0; i < 12; i += 1) {
         // eslint-disable-next-line no-await-in-loop
@@ -298,13 +297,13 @@ test.describe('virtualized thread behaviors', () => {
 
     // Real wheel input, never touching the "Load Older Messages" chip.
     // Bounded walk: each iteration wheels up; auto-pagination must
-    // extend the window. Exit condition is the MINIMUM mounted reply
+    // extend the loaded history. Exit condition is the MINIMUM mounted reply
     // number rather than an exact-target mount: prepend anchor
     // restores can hop the viewport across any single row between
     // polls, but the minimum mounted number reaching the target depth
     // proves the loaded window extended ~160+ rows past the initial
     // batch — impossible without back-pagination.
-    const timeline = page.locator('[data-message-item]').first();
+    const timeline = page.locator('[data-thread-count]').locator('xpath=../..');
     await timeline.hover();
     const targetReplyNumber = 100;
     const minMountedReplyNumber = () =>
@@ -342,13 +341,11 @@ test.describe('virtualized thread behaviors', () => {
     expect(autoFires).toBeGreaterThanOrEqual(1);
   });
 
-  test('clicking a reply quote targeting a loaded-but-unmounted row scrolls to it', async ({
-    page,
-  }) => {
+  test('clicking a reply quote targeting a distant loaded row scrolls to it', async ({ page }) => {
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
     const session = await loginToMatrix(homeserver, username, password);
-    // Target a reply that is distant (far outside the mounted window) but
+    // Target a reply that is distant (outside the viewport) but
     // within the slice the thread-open pipeline actually loads. The oldest
     // ~30 replies of a large thread are not loaded by the current pipeline
     // (pre-existing loader gap, unrelated to virtualization).
@@ -424,7 +421,7 @@ test.describe('virtualized thread behaviors', () => {
     await expect(bulkToggle).toHaveCount(0);
   });
 
-  test('manual Show full message survives scrolling out of and back into the virtual window', async ({
+  test('manual Show full message survives scrolling out of and back into view', async ({
     page,
   }) => {
     const homeserver = getHomeserver();
@@ -448,24 +445,25 @@ test.describe('virtualized thread behaviors', () => {
     await openThread(page, seeded);
 
     const target = page.locator(`[data-message-id="${targetId}"]`);
-    await expect(target).toBeVisible({ timeout: 15_000 });
+    await expect(target).toBeInViewport({ timeout: 15_000 });
     await target.getByRole('button', { name: 'Show full message' }).click();
     await expect(target.locator('div[data-expanded="true"]')).toBeVisible();
 
-    const timeline = page.locator('[data-message-item]').first();
+    const timeline = page.locator('[data-thread-count]').locator('xpath=../..');
     await timeline.hover();
     for (let i = 0; i < 40; i += 1) {
       // eslint-disable-next-line no-await-in-loop
-      if ((await target.count()) === 0) break;
+      if ((await target.boundingBox())!.y >= (page.viewportSize()?.height ?? 0)) break;
       // eslint-disable-next-line no-await-in-loop
       await page.mouse.wheel(0, -1600);
       // eslint-disable-next-line no-await-in-loop
       await page.waitForTimeout(80);
     }
-    await expect(target).toHaveCount(0);
+    await expect(target).not.toBeInViewport();
+    await expect(target.locator('div[data-expanded="true"]')).toHaveCount(1);
 
     await page.getByRole('button', { name: 'Jump to Latest' }).click();
-    await expect(target).toBeVisible({ timeout: 15_000 });
+    await expect(target).toBeInViewport({ timeout: 15_000 });
     await expect(target.locator('div[data-expanded="true"]')).toBeVisible();
     await expect(target.getByRole('button', { name: 'Show less' })).toBeVisible();
   });
@@ -492,7 +490,7 @@ test.describe('virtualized thread behaviors', () => {
     await loginWithPassword(page, { homeserver, username, password });
     await openThread(page, seeded);
 
-    const timeline = page.locator('[data-message-item]').first();
+    const timeline = page.locator('[data-thread-count]').locator('xpath=../..');
     await timeline.hover();
     await page.mouse.wheel(0, -500);
 

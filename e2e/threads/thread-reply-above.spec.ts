@@ -53,7 +53,7 @@ const setup = async (page: Page) => {
     ...inThread,
     'io.mindroom.stream_status': 'streaming',
   });
-  // Put the streamed reply outside both the virtual window and Activity’s 40-reply window.
+  // Put the streamed reply above the pane and outside Activity’s 40-reply window.
   for (let i = 1; i <= 41; i += 1) {
     await send(
       reader.accessToken,
@@ -99,7 +99,8 @@ const setup = async (page: Page) => {
   const preview = card.locator('[data-compact-card-preview]');
   const midTurn = rows.getByText(MID_TURN, { exact: true });
   await expect(midTurn).toBeInViewport();
-  await expect(reply).toHaveCount(0); // Exercise the measurement of an unmounted row.
+  await expect(reply).toBeAttached();
+  await expect(reply).not.toBeInViewport();
   await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
   return {
     reply,
@@ -167,7 +168,7 @@ test('finds the finished reply above the latest thread row and updates the card'
   await receipt;
   await expectRead(page);
   await latest.click();
-  await expect(reply).toHaveCount(0);
+  await expect(reply).not.toBeInViewport();
   await expect(view).toHaveCount(0);
   const newer = 'A new release candidate is ready for a separate review.';
   await followUp(newer);
@@ -207,6 +208,6 @@ test('scrolling a finished reply into view marks it read and clears the pill', a
   await receipt;
   await expectRead(page);
   await page.getByRole('button', { name: 'Jump to Latest' }).click();
-  await expect(reply).toHaveCount(0);
+  await expect(reply).not.toBeInViewport();
   await expect(view).toHaveCount(0);
 });

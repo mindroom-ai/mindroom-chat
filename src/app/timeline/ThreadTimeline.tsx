@@ -67,9 +67,7 @@ import {
   useDrawnSecretRequestIds,
 } from '../messages/inlineSecretRequests';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
-import {
-  isTimelineAtLiveEnd,
-} from '../event-store/timeline/timelineScrollUtils';
+import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
@@ -123,8 +121,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
-  const { mx, alive, engine, sessionId, navigateRoomThread, ignoredUsersSet, settings } =
-    env;
+  const { mx, alive, engine, sessionId, navigateRoomThread, ignoredUsersSet, settings } = env;
   const viewKey = `${room.roomId}|${threadId}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
@@ -142,7 +139,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const backController = useThreadBackPaginationController();
   const flowRowsRef = useRef<HTMLDivElement>(null);
-  const flowActionsRef = useRef<{ cancel: () => void; beforeLayout: () => void }>();
+  const flowActionsRef = useRef<{ cancel: () => void; beforeLayout: () => void } | null>(null);
   const onPrependBegin = useCallback(() => flowActionsRef.current?.cancel(), []);
   const beforePrepend = useCallback(() => flowActionsRef.current?.beforeLayout(), []);
 
@@ -659,11 +656,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     readerScrolledRef,
     onFirstGesture: forceLayoutRender,
   });
+  const { onThreadGesture } = gesturePins;
   const onReader = useCallback(() => {
-    gesturePins.onThreadGesture();
+    onThreadGesture();
     const pending = session.targets.getPending();
     if (pending) session.targets.complete(pending.requestId, false);
-  }, [gesturePins.onThreadGesture, session.targets]);
+  }, [onThreadGesture, session.targets]);
   const flow = useTimelineFlowScroll({
     viewKey: `${viewKey}|${eventId ?? ''}|${forkAt ?? ''}`,
     scrollRef,
@@ -672,7 +670,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rowsRef: flowRowsRef,
     opensAtLatest,
     onReader,
-    onAtLatest: (latest) => setAtBottom(timelineAtLiveEnd && latest),
+    onAtLatest: (latest) => {
+      const next = timelineAtLiveEnd && latest;
+      // A layout reconciliation runs on every commit, including during route transitions.
+      // Do not schedule another sync update for a value React has already committed.
+      if (next !== atBottomRef.current) setAtBottom(next);
+    },
   });
   const { port } = flow;
   flowActionsRef.current = { cancel: port.cancel, beforeLayout: flow.beforeLayout };

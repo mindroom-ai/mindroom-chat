@@ -61,7 +61,7 @@ describe('ThreadTimelineHeader', () => {
 
   it('keeps its height until the next frame and reports each change before it', () => {
     const scrollRef = createRef<HTMLDivElement>();
-    // The header has its new height when the timeline holds the reader.
+    // The timeline captures the reading position before the header height changes.
     const onResize = vi.fn(
       () => (scrollRef.current!.firstElementChild as HTMLElement).style.height
     );
@@ -92,7 +92,7 @@ describe('ThreadTimelineHeader', () => {
 
     frame?.(0);
     expect(onResize).toHaveBeenCalledWith(22, 300);
-    expect(onResize).toHaveReturnedWith('102px');
+    expect(onResize).toHaveReturnedWith('80px');
     expect(header.style.height).toBe('102px');
     expect(scroll.style.scrollPaddingTop).toBe('calc(var(--room-header-height, 0px) + 102px)');
   });

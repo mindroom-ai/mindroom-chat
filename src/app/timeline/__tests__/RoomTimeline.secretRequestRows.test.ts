@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { act } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   create,
   createControlledRoomTimelineHarness,
@@ -10,7 +10,6 @@ import {
   makeRoom,
   messageContentMock,
   pluginRowHiddenMock,
-  roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -80,7 +79,7 @@ const openThread = async (
   threadRenderStateMock.threadEventIndexMapRef.current = new Map(
     events.map((event, index) => [event.getId(), index])
   );
-  roomTimelineVirtualizerState.virtualIndexes = events.map((_event, index) => index);
+
   line.wanted = false;
   messageContentMock.render = (eventId) =>
     eventId === '$reply' ? React.createElement(ReplyBody) : null;
@@ -100,10 +99,8 @@ const openThread = async (
 };
 
 /** The size the virtual list gives the tile of row `index`. */
-const sizeOfRow = (renderer: ReturnType<typeof create>, index: number) =>
-  renderer.root.find((node) => node.props['data-virtual-index'] === index).props[
-    'data-virtual-size'
-  ];
+const mountedSlot = (renderer: ReturnType<typeof create>, index: number) =>
+  renderer.root.findAll((node) => node.type === 'div' && node.props['data-index'] === index).length;
 const lines = (renderer: ReturnType<typeof create>) =>
   renderer.root.findAll((node) => node.type === ('mock-secret-line' as never)).length;
 const turnBreaks = (renderer: ReturnType<typeof create>) =>
@@ -115,84 +112,36 @@ describe("a done secret request card's row in an open thread", () => {
     try {
       // The plan lets the reply draw it, and the reply shows no line: the card is a row.
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$reply', '$card', '$after']);
-      expect(sizeOfRow(renderer, 2)).toBeGreaterThan(0);
+      expect(mountedSlot(renderer, 2)).toBeGreaterThan(0);
 
       act(() => line.show(true));
       expect(lines(renderer)).toBe(1);
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$reply', '$after']);
       await renderer.settle();
-      expect(sizeOfRow(renderer, 2)).toBe(0);
+      expect(mountedSlot(renderer, 2)).toBe(0);
 
       act(() => line.show(false));
       expect(lines(renderer)).toBe(0);
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$reply', '$card', '$after']);
       await renderer.settle();
-      expect(sizeOfRow(renderer, 2)).toBeGreaterThan(0);
+      expect(mountedSlot(renderer, 2)).toBeGreaterThan(0);
     } finally {
       act(() => renderer.unmount());
     }
   });
 
-  it('converges when shrinking the card puts its reply outside the virtual range', async () => {
+  it('restores the standalone card when a plugin hides its reply', async () => {
     const renderer = await openThread();
-    const withReply = [0, 1, 2, 3];
-    const withoutReply = [0, 2, 3];
-    const rangeChanges: number[] = [];
-    const errors = vi.spyOn(console, 'error');
-    try {
-      // At the buffer edge, a zero-height card evicts the reply and restoring its height brings
-      // it back. Trigger the range render in the same commit, as a virtualizer resize can do.
-      roomTimelineVirtualizerState.onResizeItem = (index, size) => {
-        if (index !== 2) return false;
-        const includesReply = roomTimelineVirtualizerState.virtualIndexes?.includes(1);
-        const replyInRange = size > 0;
-        if (includesReply === replyInRange) return false;
-        roomTimelineVirtualizerState.virtualIndexes = replyInRange ? withReply : withoutReply;
-        rangeChanges.push(size);
-        return true;
-      };
-
-      act(() => line.show(true));
-      expect(errors.mock.calls.flat().map(String).join('\n')).not.toMatch(
-        /maximum update depth exceeded|minified react error #185/i
-      );
-      expect(rangeChanges).toEqual([0]);
-      expect(getRenderedEventIds(renderer)).toEqual([threadId, '$after']);
-      expect(sizeOfRow(renderer, 2)).toBe(0);
-
-      roomTimelineVirtualizerState.virtualIndexes = withReply;
-      await renderer.settle();
-      expect(lines(renderer)).toBe(1);
-      roomTimelineVirtualizerState.virtualIndexes = withoutReply;
-      await renderer.settle();
-      expect(lines(renderer)).toBe(0);
-      expect(sizeOfRow(renderer, 2)).toBe(0);
-      expect(rangeChanges).toEqual([0]);
-    } finally {
-      errors.mockRestore();
-      act(() => renderer.unmount());
-    }
-  });
-
-  it('restores the card row when a plugin hides its evicted reply', async () => {
-    const renderer = await openThread();
-    const { test: previousHidden } = pluginRowHiddenMock;
-    const { virtualIndexes } = roomTimelineVirtualizerState;
+    const previousHidden = pluginRowHiddenMock.test;
     try {
       act(() => line.show(true));
       expect(lines(renderer)).toBe(1);
-
-      roomTimelineVirtualizerState.virtualIndexes = [0, 2, 3];
-      await renderer.settle();
-      expect(lines(renderer)).toBe(0);
-      expect(getRenderedEventIds(renderer)).toEqual([threadId, '$after']);
-
       pluginRowHiddenMock.test = (event) => event.eventId === '$reply';
       await renderer.settle();
+      expect(lines(renderer)).toBe(0);
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$card', '$after']);
     } finally {
       pluginRowHiddenMock.test = previousHidden;
-      roomTimelineVirtualizerState.virtualIndexes = virtualIndexes;
       act(() => renderer.unmount());
     }
   });
@@ -240,7 +189,7 @@ describe("a done secret request card's row in an open thread", () => {
 
       expect(lines(renderer)).toBe(1);
       expect(turnBreaks(renderer)).toBe(1);
-      expect(sizeOfRow(renderer, 3)).toBeGreaterThan(0);
+      expect(mountedSlot(renderer, 3)).toBeGreaterThan(0);
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$reply', '$next', '$answer']);
     } finally {
       act(() => renderer.unmount());

@@ -14,7 +14,9 @@ const fixture = (opensAtLatest = false) => {
   let header = 0;
   let resize!: () => void;
   const onReader = vi.fn();
-  const written = vi.fn((value: number) => { top = value; });
+  const written = vi.fn((value: number) => {
+    top = value;
+  });
   const bounds = () => new DOMRect(0, 0, width, 180);
   pane.getBoundingClientRect = bounds;
   pane.style.scrollPaddingTop = '30px';
@@ -24,15 +26,25 @@ const fixture = (opensAtLatest = false) => {
     clientHeight: { value: 180 },
     clientWidth: { get: () => width },
   });
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) { resize = callback; }
-    observe() {}
-    disconnect() {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
   const frames = new Map<number, FrameRequestCallback>();
   let counter = 0;
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++counter, cb); return counter; });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    frames.set(++counter, cb);
+    return counter;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    frames.delete(id);
+  });
   const add = (key: string, height: number, prepend = false) => {
     const row = document.createElement('div');
     row.dataset.flowRow = key;
@@ -44,7 +56,8 @@ const fixture = (opensAtLatest = false) => {
     else rows.append(row);
     row.getBoundingClientRect = () => {
       let start = header - top;
-      for (let el = row.previousElementSibling; el; el = el.previousElementSibling) start += heights.get(el) ?? 0;
+      for (let el = row.previousElementSibling; el; el = el.previousElementSibling)
+        start += heights.get(el) ?? 0;
       return new DOMRect(0, start, width, heights.get(row));
     };
     return row;
@@ -53,18 +66,43 @@ const fixture = (opensAtLatest = false) => {
   const reading = add('$reading', 150);
   const tail = add('$tail', 400);
   const opts = {
-    viewKey: '$thread', scrollRef: { current: pane }, scrollElement: pane,
-    contentRef: { current: content }, rowsRef: { current: rows },
-    opensAtLatest, onReader, onAtLatest: vi.fn(),
+    viewKey: '$thread',
+    scrollRef: { current: pane },
+    scrollElement: pane,
+    contentRef: { current: content },
+    rowsRef: { current: rows },
+    opensAtLatest,
+    onReader,
+    onAtLatest: vi.fn(),
   };
   const hook = renderHook(() => useTimelineFlowScroll(opts));
   return {
-    ...hook, pane, above, reading, tail, add, heights, written, onReader, opts,
+    ...hook,
+    pane,
+    above,
+    reading,
+    tail,
+    add,
+    heights,
+    written,
+    onReader,
+    opts,
     report: () => act(resize),
-    nativeScroll: (position: number) => { top = position; },
-    resizeWidth: (value: number) => { width = value; },
-    resizeHeader: (value: number) => { header = value; },
-    runFrame: () => act(() => { const queued = [...frames.values()]; frames.clear(); queued.forEach((cb) => cb(0)); }),
+    nativeScroll: (position: number) => {
+      top = position;
+    },
+    resizeWidth: (value: number) => {
+      width = value;
+    },
+    resizeHeader: (value: number) => {
+      header = value;
+    },
+    runFrame: () =>
+      act(() => {
+        const queued = [...frames.values()];
+        frames.clear();
+        queued.forEach((cb) => cb(0));
+      }),
   };
 };
 
@@ -73,23 +111,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each([false, true])('holds the keyed row through prepend and resize (native anchoring: %s)', (native) => {
-  const f = fixture();
-  const before = f.reading.getBoundingClientRect().top;
-  f.add('$older', 120, true);
-  if (native) f.nativeScroll(420);
-  f.rerender();
-  expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
-  expect(f.written).toHaveBeenCalledTimes(native ? 0 : 1);
-  f.heights.set(f.above, 1100);
-  if (native) f.nativeScroll(1220);
+it.each([false, true])(
+  'holds the keyed row through prepend and resize (native anchoring: %s)',
+  (native) => {
+    const f = fixture();
+    const before = f.reading.getBoundingClientRect().top;
+    f.add('$older', 120, true);
+    if (native) f.nativeScroll(420);
+    f.rerender();
+    expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
+    expect(f.written).toHaveBeenCalledTimes(native ? 0 : 1);
+    f.heights.set(f.above, 1100);
+    if (native) f.nativeScroll(1220);
+    f.report();
+    expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
+    expect(f.written).toHaveBeenCalledTimes(native ? 0 : 2);
+    f.written.mockClear();
+    f.heights.set(f.tail, 1200);
+    f.report();
+    expect(f.written).not.toHaveBeenCalled();
+  }
+);
+
+it('does not relinquish latest on a native scroll before resize notification', () => {
+  const f = fixture(true);
+  f.heights.set(f.tail, 500);
+  f.nativeScroll(640);
+  void act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.runFrame();
+  expect(f.pane.scrollTop).toBe(770);
+  f.heights.set(f.tail, 600);
   f.report();
-  expect(f.reading.getBoundingClientRect().top).toBeCloseTo(before, 1);
-  expect(f.written).toHaveBeenCalledTimes(native ? 0 : 2);
-  f.written.mockClear();
-  f.heights.set(f.tail, 1200);
-  f.report();
-  expect(f.written).not.toHaveBeenCalled();
+  expect(f.pane.scrollTop).toBe(870);
 });
 
 it('holds a clicked link through width changes and a sticky header resize', () => {
@@ -98,23 +151,26 @@ it('holds a clicked link through width changes and a sticky header resize', () =
   let paragraphOffset = 75;
   const link = f.reading.appendChild(document.createElement('a'));
   link.href = '#example';
-  link.getBoundingClientRect = () => new DOMRect(0, f.reading.getBoundingClientRect().top + paragraphOffset, 120, 20);
-  act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+  link.getBoundingClientRect = () =>
+    new DOMRect(0, f.reading.getBoundingClientRect().top + paragraphOffset, 120, 20);
+  void act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
   const before = link.getBoundingClientRect().top;
   f.resizeWidth(265);
   paragraphOffset += 85;
   f.heights.set(f.reading, 250);
   f.report();
   expect(link.getBoundingClientRect().top).toBeCloseTo(before, 1);
-  f.result.current.beforeLayout();
+  f.result.current.beforeHeaderResize();
   const top = f.pane.scrollTop;
   f.resizeHeader(60);
   f.report();
   expect(f.pane.scrollTop).toBe(top + 60);
+  expect(link.getBoundingClientRect().top).toBeCloseTo(before, 1);
 });
 
 it.each(['wheel', 'touchstart', 'keydown', 'pointerdown', STATUS_BAR_SCROLL_TOP_EVENT])(
-  'immediately drops follow and pending reveals on %s', (type) => {
+  'immediately drops follow and pending reveals on %s',
+  (type) => {
     const f = fixture(true);
     expect(f.pane.scrollTop).toBe(670);
     f.heights.set(f.tail, 500);
@@ -123,7 +179,7 @@ it.each(['wheel', 'touchstart', 'keydown', 'pointerdown', STATUS_BAR_SCROLL_TOP_
     f.result.current.port.revealKey('$pending');
     f.written.mockClear();
     const event = type === 'keydown' ? new KeyboardEvent(type, { key: 'Home' }) : new Event(type);
-    act(() => f.pane.dispatchEvent(event));
+    void act(() => f.pane.dispatchEvent(event));
     f.add('$pending', 400, true);
     f.report();
     expect(f.written).not.toHaveBeenCalled();
@@ -150,9 +206,25 @@ it('retains the reading position across resize but never writes into an inert or
 it('reanchors to reader scroll once per frame and reveals within the sticky inset', () => {
   const f = fixture();
   f.nativeScroll(0);
-  act(() => f.pane.dispatchEvent(new Event('scroll')));
+  void act(() => f.pane.dispatchEvent(new Event('scroll')));
   f.runFrame();
   expect(f.result.current.port.revealKey('$reading')).toBe(true);
   expect(f.reading.getBoundingClientRect().top).toBe(30);
   expect(f.reading.getBoundingClientRect().bottom).toBe(180);
+});
+
+it('drops a stale opening owner when the same scroller shows another thread', () => {
+  const f = fixture(true);
+  const old = f.result.current.port;
+  expect(f.pane.scrollTop).toBe(670);
+
+  f.opts.viewKey = '$different';
+  f.opts.opensAtLatest = false;
+  f.nativeScroll(300);
+  f.written.mockClear();
+  f.rerender();
+  old.followLatest();
+  expect(old.canWrite()).toBe(false);
+  expect(f.pane.scrollTop).toBe(300);
+  expect(f.written).not.toHaveBeenCalled();
 });

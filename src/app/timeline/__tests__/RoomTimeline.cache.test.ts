@@ -462,13 +462,13 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       }
     });
 
-    it('renders only the visible virtual slice of a large thread timeline', async () => {
+    it('mounts 1,000 loaded thread rows in chronological flow without a virtualizer', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const threadId = '$thread-root';
       const rootEvent = makeEvent(threadId, { isThreadRoot: true, ts: 0 });
       const threadEvents = [
         rootEvent,
-        ...Array.from({ length: 299 }, (_value, index) =>
+        ...Array.from({ length: 999 }, (_value, index) =>
           makeEvent(`$thread-reply-${index + 1}`, { threadRootId: threadId, ts: index + 1 })
         ),
       ];
@@ -493,8 +493,6 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
       let renderer: ReturnType<typeof create> | undefined;
 
-      roomTimelineVirtualizerState.virtualIndexes = [295, 296, 297, 298, 299];
-
       try {
         await act(async () => {
           renderer = create(
@@ -506,14 +504,8 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           await flushAsyncWork();
         });
 
-        expect(roomTimelineVirtualizerState.lastOptions?.count).toBe(300);
-        expect(getRenderedEventIds(renderer!)).toEqual([
-          '$thread-reply-295',
-          '$thread-reply-296',
-          '$thread-reply-297',
-          '$thread-reply-298',
-          '$thread-reply-299',
-        ]);
+        expect(roomTimelineVirtualizerState.lastOptions).toBeUndefined();
+        expect(getRenderedEventIds(renderer!)).toEqual(threadEvents.map((event) => event.getId()));
       } finally {
         renderer?.unmount();
       }
@@ -662,95 +654,6 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         reactionOrEditEventMock.mockImplementation(() => false);
         inSameDayMock.mockImplementation(() => true);
         timeDayMonthYearMock.mockImplementation(() => 'time');
-        renderer?.unmount();
-      }
-    });
-
-    it('makes no coarse re-anchor scroll for a Load Older prepend', async () => {
-      const { RoomTimeline } = await import('../RoomTimeline');
-      const threadId = '$prepend-thread-root';
-      const rootEvent = makeEvent(threadId, { isThreadRoot: true, ts: 0 });
-      const makeReply = (index: number) =>
-        makeEvent(`$te-${index}`, { threadRootId: threadId, ts: index + 1 });
-      const initialThreadEvents = [
-        rootEvent,
-        ...Array.from({ length: 300 }, (_value, index) => makeReply(index + 100)),
-      ];
-      const prependedThreadEvents = [
-        rootEvent,
-        ...Array.from({ length: 100 }, (_value, index) => makeReply(index)),
-        ...initialThreadEvents.slice(1),
-      ];
-      const threadTimeline = makeTimeline(initialThreadEvents, { backwardToken: 'tok-back' });
-      const threadTimelineSet = {
-        getLiveTimeline: () => threadTimeline,
-        getTimelines: () => [threadTimeline],
-        getTimelineForEvent: () => undefined,
-      };
-      const threadModel = {
-        initialize: () => undefined,
-        rootEvent,
-        events: initialThreadEvents,
-        getUnfilteredTimelineSet: () => threadTimelineSet,
-      };
-      const room = makeRoom({ liveEvents: [] });
-      room.getThread = (eventId: string) => (eventId === threadId ? threadModel : null);
-      const setThreadEvents = (events: ReturnType<typeof makeEvent>[]) => {
-        threadRenderStateMock.threadEvents = events;
-        threadRenderStateMock.threadEventIndexMapRef.current = new Map(
-          events.map((event, index) => [event.getId(), index])
-        );
-      };
-      setThreadEvents(initialThreadEvents);
-      roomTimelineVirtualizerState.firstVisibleKey = '$te-100';
-      const scrollElement = {
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        getBoundingClientRect: vi.fn(() => ({ top: 0, bottom: 600 })),
-        querySelector: vi.fn(() => undefined),
-        querySelectorAll: vi.fn(() => []),
-        scrollHeight: 4000,
-        clientHeight: 600,
-        scrollTop: 0,
-        scrollTo: vi.fn(),
-      };
-      let prependOnPaginate = false;
-      matrixClientMock.paginateEventTimeline.mockImplementation(async () => {
-        if (prependOnPaginate) {
-          prependOnPaginate = false;
-          setThreadEvents(prependedThreadEvents);
-        }
-        return false;
-      });
-      const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-      let renderer: ReturnType<typeof create> | undefined;
-
-      try {
-        await act(async () => {
-          renderer = create(
-            React.createElement(ControlledRoomTimeline, {
-              room,
-              threadId,
-            }),
-            {
-              createNodeMock: (element) => (element.type === scrollType ? scrollElement : null),
-            }
-          );
-          await flushAsyncWork();
-        });
-        roomTimelineVirtualizerState.getOffsetForIndexMock.mockClear();
-        scrollElement.scrollTo.mockClear();
-
-        const loadOlderChip = getClickableByText(renderer!, 'Load Older Messages');
-        await act(async () => {
-          prependOnPaginate = true;
-          loadOlderChip.props.onClick();
-          await flushAsyncWork(10);
-        });
-
-        expect(roomTimelineVirtualizerState.getOffsetForIndexMock).not.toHaveBeenCalled();
-        expect(scrollElement.scrollTo).not.toHaveBeenCalled();
-      } finally {
         renderer?.unmount();
       }
     });

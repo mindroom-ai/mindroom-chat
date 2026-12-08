@@ -11,7 +11,6 @@ import {
   makeRoom,
   makeTimeline,
   reactionOrEditEventMock,
-  roomTimelineVirtualizerState,
   threadRenderStateMock,
   timeDayMonthYearMock,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -58,7 +57,7 @@ describe('thread relation tiles', () => {
       threadRenderStateMock.threadEventIndexMapRef.current = new Map(
         events.map((event, index) => [event.getId(), index])
       );
-      roomTimelineVirtualizerState.virtualIndexes = [1, 2, 3, 4];
+
       reactionOrEditEventMock.mockImplementation((event) =>
         ['m.replace', 'm.annotation'].includes(
           (event as { getRelation: () => { rel_type?: string } }).getRelation()?.rel_type ?? ''
@@ -75,11 +74,11 @@ describe('thread relation tiles', () => {
           renderer = create(React.createElement(Harness, { room, threadId }));
           await flushAsyncWork();
         });
-        expect(getRenderedEventIds(renderer!)).toEqual(['$before', '$after']);
+        expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$before', '$after']);
         const tiles = renderer!.root.findAll(
-          (node) => node.type === 'div' && node.props['data-virtual-index'] !== undefined
+          (node) => node.type === 'div' && node.props['data-index'] !== undefined
         );
-        expect(tiles.map((node) => node.props['data-virtual-index'])).toEqual([1, 4]);
+        expect(tiles.map((node) => node.props['data-index'])).toEqual([0, 1, 4]);
         const after = renderer!.root.findAll(
           (node) => node.props['data-message-id'] === '$after'
         )[0]!;
@@ -91,42 +90,14 @@ describe('thread relation tiles', () => {
           ).toBeGreaterThan(0);
         }
 
-        // A previously encrypted tile may still have a nonzero measured size
-        // after decryption reveals its relation. Keep it mounted until the
-        // normal measurement path has corrected that stale height.
-        const sizes = roomTimelineVirtualizerState.lastInstance!.itemSizeCache as Map<
-          string,
-          number
-        >;
-        sizes.set('$edit', 80);
-        await act(async () => {
-          renderer!.update(React.createElement(Harness, { room, threadId }));
-          await flushAsyncWork();
-        });
-        expect(
-          renderer!.root.findAll(
-            (node) => node.type === 'div' && node.props['data-virtual-index'] === 2
-          )
-        ).toHaveLength(1);
-        sizes.set('$edit', 0);
-        await act(async () => {
-          renderer!.update(React.createElement(Harness, { room, threadId }));
-          await flushAsyncWork();
-        });
-        expect(
-          renderer!.root.findAll(
-            (node) => node.type === 'div' && node.props['data-virtual-index'] === 2
-          )
-        ).toHaveLength(0);
-
         // Mutable SDK events can become renderable again without changing
-        // object/array identity. A cached zero must not suppress their content.
+        // object/array identity. The DOM gains the row in chronological order.
         events[2]!.getRelation = () => undefined;
         await act(async () => {
           renderer!.update(React.createElement(Harness, { room, threadId }));
           await flushAsyncWork();
         });
-        expect(getRenderedEventIds(renderer!)).toEqual(['$before', '$edit', '$after']);
+        expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$before', '$edit', '$after']);
       } finally {
         renderer?.unmount();
         reactionOrEditEventMock.mockImplementation(() => false);

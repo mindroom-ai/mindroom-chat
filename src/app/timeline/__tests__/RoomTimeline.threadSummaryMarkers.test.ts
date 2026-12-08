@@ -11,7 +11,6 @@ import {
   makeRoom,
   makeTimeline,
   pluginRowHiddenMock,
-  roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -60,7 +59,6 @@ describe('thread summary markers', () => {
     threadRenderStateMock.threadEventIndexMapRef.current = new Map(
       events.map((event, index) => [event.getId(), index])
     );
-    roomTimelineVirtualizerState.virtualIndexes = [1, 2, 3, 4, 5];
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
     try {
@@ -69,7 +67,7 @@ describe('thread summary markers', () => {
         await flushAsyncWork();
       });
 
-      expect(getRenderedEventIds(renderer!)).toEqual(['$r1', '$s1', '$r2', '$s3']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$r1', '$s1', '$r2', '$s3']);
       // Whether the first counts as the thread's first depends on the session's
       // history state, which the planner's own tests cover.
       expect(
@@ -107,7 +105,6 @@ describe('thread summary markers', () => {
     threadRenderStateMock.threadEventIndexMapRef.current = new Map(
       events.map((event, index) => [event.getId(), index])
     );
-    roomTimelineVirtualizerState.virtualIndexes = [1, 2, 3];
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
     try {
@@ -115,13 +112,13 @@ describe('thread summary markers', () => {
         renderer = create(React.createElement(Harness, { room, threadId, eventId: '$s2' }));
         await flushAsyncWork();
       });
-      expect(getRenderedEventIds(renderer!)).toEqual(['$s1', '$r1', '$s2']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$s1', '$r1', '$s2']);
 
       await act(async () => {
         renderer!.update(React.createElement(Harness, { room, threadId }));
         await flushAsyncWork();
       });
-      expect(getRenderedEventIds(renderer!)).toEqual(['$s1', '$r1', '$s2']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$s1', '$r1', '$s2']);
     } finally {
       act(() => renderer?.unmount());
     }
@@ -166,7 +163,6 @@ describe('thread summary markers', () => {
     threadRenderStateMock.threadEventIndexMapRef.current = new Map(
       events.map((event, index) => [event.getId(), index])
     );
-    roomTimelineVirtualizerState.virtualIndexes = [1, 2, 3];
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
     try {
@@ -175,7 +171,7 @@ describe('thread summary markers', () => {
         await flushAsyncWork();
       });
 
-      expect(getRenderedEventIds(renderer!)).toEqual(['$s1', '$r1', '$s2']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$s1', '$r1', '$s2']);
       expect(
         renderer!.root
           .findAllByType(ThreadSummaryMarker)
@@ -224,7 +220,6 @@ describe('thread summary markers', () => {
     threadRenderStateMock.threadEventIndexMapRef.current = new Map(
       events.map((event, index) => [event.getId(), index])
     );
-    roomTimelineVirtualizerState.virtualIndexes = [1, 2, 3];
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     let renderer: ReturnType<typeof create> | undefined;
     try {
@@ -233,7 +228,7 @@ describe('thread summary markers', () => {
         await flushAsyncWork();
       });
 
-      expect(getRenderedEventIds(renderer!)).toEqual(['$r1', '$s1', '$review']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$r1', '$s1', '$review']);
       const runs = renderer!.root.findAll(
         (node) => node.type === 'div' && node.props['data-quiet-marker-run'] === 'true'
       );
@@ -272,7 +267,6 @@ describe('thread summary markers', () => {
       threadRenderStateMock.threadEventIndexMapRef.current = new Map(
         events.map((event, index) => [event.getId(), index])
       );
-      roomTimelineVirtualizerState.virtualIndexes = events.slice(1).map((_, index) => index + 1);
     };
     return { room, show };
   };
@@ -317,7 +311,7 @@ describe('thread summary markers', () => {
         renderer = create(React.createElement(Harness, { room, threadId }));
         await flushAsyncWork();
       });
-      expect(getRenderedEventIds(renderer!)).toEqual(['$s1', '$relay', '$s2']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$s1', '$relay', '$s2']);
 
       // The edit becomes readable without adding a timeline row or replacing the events array.
       Object.assign(relay, {
@@ -327,7 +321,7 @@ describe('thread summary markers', () => {
       act(() => {
         edit.emit(MatrixEventEvent.Decrypted, edit);
       });
-      expect(getRenderedEventIds(renderer!)).toEqual(['$s2']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$s2']);
     } finally {
       act(() => renderer?.unmount());
     }
@@ -401,7 +395,7 @@ describe('thread summary markers', () => {
         renderer = create(React.createElement(Harness, { room, threadId }));
         await flushAsyncWork();
       });
-      expect(getRenderedEventIds(renderer!)).toEqual(['$r1', '$s1', '$wake']);
+      expect(getRenderedEventIds(renderer!)).toEqual(['$root', '$r1', '$s1', '$wake']);
       expect(renderer!.root.findAllByType(SnoozeEndedMarker)).toHaveLength(1);
       expect(quietRuns(renderer!)).toEqual([]);
     } finally {
@@ -442,6 +436,7 @@ describe('thread summary markers', () => {
         await flushAsyncWork();
       });
       expect(getRenderedEventIds(renderer!)).toEqual([
+        '$root',
         '$r1',
         '$s1',
         '$review',

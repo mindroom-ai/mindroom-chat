@@ -530,27 +530,31 @@ export const useTimelineRowJumps = (o: {
     [jumped, threadEventIndexMapRef, threadLeadingOffsetRef, virtualizerRef]
   );
   const { latestAtTopRef } = o;
-  const port = useMemo<TimelineScrollPort>(() => ({
-    scrollToElement,
-    scrollToItem,
-    revealKey: (key, options) => {
-      const { getScrollElement, roomRowsRef } = rowsRef.current;
-      const row = getEventElementById(getScrollElement(), key);
-      if (row) return scrollToElement(row, options);
-      const index = roomRowsRef.current.findIndex((event) => event.getId() === key);
-      return index >= 0 && scrollToItem(index, options);
-    },
-    followLatest: (smooth) => {
-      const element = rowsRef.current.getScrollElement();
-      if (element) scrollToLatestEnd(element, !!latestAtTopRef?.current, smooth ? 'smooth' : 'instant');
-    },
-    isAtLatest: () => {
-      const element = rowsRef.current.getScrollElement();
-      return !!element && isNearLatestEnd(element, !!latestAtTopRef?.current);
-    },
-    cancel: jumped,
-    canWrite: () => canWriteScroll(virtualizerRef.current),
-  }), [jumped, latestAtTopRef, rowsRef, scrollToElement, scrollToItem, virtualizerRef]);
+  const port = useMemo<TimelineScrollPort>(
+    () => ({
+      scrollToElement,
+      scrollToItem,
+      revealKey: (key, options) => {
+        const { getScrollElement, roomRowsRef } = rowsRef.current;
+        const row = getEventElementById(getScrollElement(), key);
+        if (row) return scrollToElement(row, options);
+        const index = roomRowsRef.current.findIndex((event) => event.getId() === key);
+        return index >= 0 && scrollToItem(index, options);
+      },
+      followLatest: (smooth) => {
+        const element = rowsRef.current.getScrollElement();
+        if (element)
+          scrollToLatestEnd(element, !!latestAtTopRef?.current, smooth ? 'smooth' : 'instant');
+      },
+      isAtLatest: () => {
+        const element = rowsRef.current.getScrollElement();
+        return !!element && isNearLatestEnd(element, !!latestAtTopRef?.current);
+      },
+      cancel: jumped,
+      canWrite: () => canWriteScroll(virtualizerRef.current),
+    }),
+    [jumped, latestAtTopRef, rowsRef, scrollToElement, scrollToItem, virtualizerRef]
+  );
   return { port, scrollToElement, scrollToItem, scrollThreadEventIntoView };
 };
 

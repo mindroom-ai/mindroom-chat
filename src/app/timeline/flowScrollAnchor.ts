@@ -92,7 +92,10 @@ export function captureFlowAnchor(
   const path: Array<{ index: number; tag: string }> = [];
   for (let node = block; node && node !== row; node = node.parentElement) {
     if (!node.parentElement) return undefined;
-    path.unshift({ index: Array.prototype.indexOf.call(node.parentElement.children, node) as number, tag: node.tagName });
+    path.unshift({
+      index: Array.from(node.parentElement.children).indexOf(node),
+      tag: node.tagName,
+    });
   }
   return {
     key,

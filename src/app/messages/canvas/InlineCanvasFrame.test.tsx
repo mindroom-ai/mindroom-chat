@@ -145,7 +145,9 @@ const observeVisibility = () => {
   return {
     observer,
     show: (isIntersecting: boolean) =>
-      act(() => notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)),
+      act(() =>
+        notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+      ),
   };
 };
 const buttonNamed = (name: string) =>

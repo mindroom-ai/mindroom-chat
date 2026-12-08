@@ -83,6 +83,15 @@ export function useFindViewport({
     };
     const reconcile = () => {
       frame = 0;
+      if (
+        follow &&
+        revealRequest &&
+        scrollPort &&
+        (!scrollPort.canWrite() || generation !== scrollPort.readGeneration?.())
+      ) {
+        follow = false;
+        setSettledNonce(revealRequest.nonce);
+      }
       if (dirty) {
         dirty = false;
         const ranges = collectPaneFindRanges(
@@ -96,11 +105,6 @@ export function useFindViewport({
         if (follow) revealActiveRangeDetails(activeRange);
       }
       if (!follow || !revealRequest) return;
-      if (generation !== scrollPort?.readGeneration?.() || (scrollPort && !scrollPort.canWrite())) {
-        follow = false;
-        setSettledNonce(revealRequest.nonce);
-        return;
-      }
       frames += 1;
       // Let the virtualizer and far-row jump finish aligning the row before moving to a line.
       const rect = readActiveRangeRect(activeRange);

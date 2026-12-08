@@ -43,7 +43,6 @@ import {
   roomThreadListThreadsMock,
   roomTimelineVirtualizerState,
   scrollType,
-  threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 
 const originalResizeObserver = globalThis.ResizeObserver;
@@ -173,21 +172,10 @@ const makeNodeMock = (
   };
 };
 
-const setupThread = (rootId: string, replyCount = 4) => {
-  const root = makeEvent(rootId, { isThreadRoot: true, ts: 1 });
-  const events = [
-    root,
-    ...Array.from({ length: replyCount }, (_value, index) =>
-      makeEvent(`${rootId}-reply-${index}`, { threadRootId: rootId, ts: index + 2 })
-    ),
-  ];
-  const room = makeRoom({ liveEvents: [root] });
-  threadRenderStateMock.threadEvents = events;
-  threadRenderStateMock.threadEventIndexMapRef.current = new Map(
-    events.map((event, index) => [event.getId(), index])
-  );
-  return { room, rootId };
-};
+const setupRoom = (id: string) =>
+  makeRoom({
+    liveEvents: Array.from({ length: 5 }, (_, i) => makeEvent(`${id}-${i}`, { ts: i + 1 })),
+  });
 
 const runHeldUpdate = async (
   renderer: ReturnType<typeof create>,
@@ -239,9 +227,9 @@ describe('RoomTimeline held-list end spacer', () => {
   it('renders growth spacer outside contentRef before latestEndAnchor and clears', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const { room, rootId } = setupThread('$harbor-growth');
+    const room = setupRoom('$harbor-growth');
     const styleSpy = stubPaddingStyle('0px', '40px');
-    const element = React.createElement(Harness, { room, threadId: rootId });
+    const element = React.createElement(Harness, { room });
     let renderer: ReturnType<typeof create> | undefined;
 
     try {
@@ -283,30 +271,13 @@ describe('RoomTimeline held-list end spacer', () => {
     }
   });
 
-  it('subtracts minHeight slack in short threads and bottom-aligned rooms', async () => {
+  it('subtracts minHeight slack in bottom-aligned rooms', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const { room, rootId } = setupThread('$harbor-slack', 2);
     const styleSpy = stubPaddingStyle('60px', '60px');
     let renderer: ReturnType<typeof create> | undefined;
 
     try {
-      // Start-aligned thread: content 800, inner bottom 540, paddingBottom 60 => 200 px slack.
-      const threadEl = React.createElement(Harness, { room, threadId: rootId });
-      renderer = await mountTimeline(
-        threadEl,
-        makeNodeMock({ top: 0, bottom: 800 }, { top: 40, bottom: 540 })
-      );
-      expect((await runHeldUpdate(renderer, threadEl, 650))[0]).toMatchObject({
-        innerHeight: 500,
-        spacerHeight: undefined,
-      });
-      expect((await runHeldUpdate(renderer, threadEl, 760))[0]).toMatchObject({
-        innerHeight: 500,
-        spacerHeight: 60,
-      });
-      act(() => renderer?.unmount());
-
       // Bottom-aligned room: inner top 220, content top 0, paddingTop 60 => 160 px slack.
       const roomOnly = makeRoom({ liveEvents: [makeEvent('$harbor-room-1', { ts: 1 })] });
       const roomEl = React.createElement(Harness, { room: roomOnly });
@@ -327,10 +298,10 @@ describe('RoomTimeline held-list end spacer', () => {
   it('renders no spacer on shrink, holdOffset !== 0, or latestAtTop', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const { room, rootId } = setupThread('$harbor-guards');
+    const room = setupRoom('$harbor-guards');
     const createNodeMock = makeNodeMock({ top: 0, bottom: 540 }, { top: 0, bottom: 500 });
     const styleSpy = stubPaddingStyle('0px', '40px');
-    const threadEl = React.createElement(Harness, { room, threadId: rootId });
+    const threadEl = React.createElement(Harness, { room });
     let renderer: ReturnType<typeof create> | undefined;
 
     try {

@@ -69,7 +69,7 @@ const replyContent = (index: number, rootId: string): Record<string, unknown> =>
   const body =
     index % 3 === 1
       ? `Message ${index}: noted, moving on to the next item.`
-      : `Message ${index}: a longer note that wraps over a couple of lines so the rows have different heights in the virtualized list, as people write in a busy incident thread.`;
+      : `Message ${index}: a longer note that wraps over a couple of lines so the rows have different heights in the timeline, as people write in a busy incident thread.`;
   return { msgtype: 'm.text', body, 'm.relates_to': relation };
 };
 
@@ -167,6 +167,8 @@ const readFrames = (page: Page) =>
  * height follows its rows one render later), which is not the jump this spec is about.
  */
 const expectNoFrameAwayFromNewest = (frames: Frame[], label: string) => {
+  const rootOnly = frames.filter((frame) => frame.rows === 1 && frame.rootShown);
+  expect(rootOnly, `${label}: frames that flash only the root`).toEqual([]);
   const withReplies = frames.filter((frame) => frame.rows > 1);
   expect(withReplies.length, `${label}: frames with replies`).toBeGreaterThan(0);
   const away = withReplies.filter((frame) => !frame.newestShown);
