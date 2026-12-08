@@ -97,6 +97,26 @@ describe('end-anchored virtualizer clamp lifecycle', () => {
     expect(internals._trailing).toBe(100);
   });
 
+  it('retries a clamped measurement after the live viewport shrinks ahead of ResizeObserver', () => {
+    const { element, viewport, v, internals, commitLayout, writes } = mountCore(
+      TALL_KEYS.slice(0, 5)
+    );
+    v.options.scrollEndThreshold = 0;
+    viewport.height = 500;
+    expect(v.scrollRect?.height).toBe(VIEWPORT_HEIGHT);
+
+    v.measureElement(appendMeasuredRow(element, 0, ROW_HEIGHT + 90));
+    expect(writes()).toEqual([90]);
+    expect(element.scrollTop).toBe(0);
+    expect(internals._clampedAdjustment).toEqual({ target: 90, maxAtWrite: 0 });
+
+    commitLayout();
+    v._willUpdate();
+    expect(writes()).toEqual([90, 90]);
+    expect(element.scrollTop).toBe(90);
+    expect(internals._clampedAdjustment).toBeNull();
+  });
+
   it('still skips the stable root at the top of a tall list', () => {
     const { element, v, options, commitLayout, writes } = mountCore(TALL_KEYS, 1);
     v.setOptions(options(['$root', '$older', ...TALL_KEYS.slice(1)]));

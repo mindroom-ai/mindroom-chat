@@ -1,5 +1,5 @@
 diff --git a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
-index 6bc0dd8d8..2f3233289 100644
+index 6bc0dd8d8..8f87a8064 100644
 --- a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 +++ b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 @@ -233,7 +233,8 @@ class Virtualizer {
@@ -355,7 +355,7 @@ index 6bc0dd8d8..2f3233289 100644
      this._elementMaxScrollOffset = () => {
        const el = this.scrollElement;
        if (el === null) return null;
-@@ -1327,15 +1458,25 @@ class Virtualizer {
+@@ -1327,15 +1458,26 @@ class Virtualizer {
          })
        );
      };
@@ -368,7 +368,8 @@ index 6bc0dd8d8..2f3233289 100644
        const maxAtWrite = elementMax + this._holdOffset;
 -      return target > maxAtWrite + 0.5 ? { target, maxAtWrite } : null;
 +      if (target <= maxAtWrite + 0.5) return target;
-+      const viewport = this.getSize();
++      const liveViewport = this._elementAxisSize();
++      const viewport = liveViewport !== null && liveViewport > 0 ? liveViewport : this.getSize();
 +      if (viewport > 0) {
 +        const liveTrailing = elementMax > 0 && Number.isFinite(this._drawnListEnd) ? Math.max(0, elementMax + viewport - this._drawnListEnd) : 0;
 +        const layoutMax = Math.max(0, this._getLayoutTotalSize() + this.options.scrollMargin + Math.max(this._trailing, liveTrailing) - viewport);
@@ -386,7 +387,7 @@ index 6bc0dd8d8..2f3233289 100644
          0
        );
      };
-@@ -1499,6 +1640,10 @@ class Virtualizer {
+@@ -1499,6 +1641,10 @@ class Virtualizer {
          target: offset + (adjustments ?? 0),
          smooth: behavior === "smooth"
        };
@@ -397,7 +398,7 @@ index 6bc0dd8d8..2f3233289 100644
        this.pendingWrite = write;
        this.options.scrollToFn(
          offset - this._holdOffset,
-@@ -1554,18 +1699,20 @@ class Virtualizer {
+@@ -1554,18 +1700,20 @@ class Virtualizer {
      this._followOffsetTarget(delta);
      if (!this._canWriteScroll()) {
        this._holdOffset += delta;
@@ -448,7 +449,7 @@ index 0fb67334d..40e87c1b4 100644
      useScrollendEvent?: boolean;
      enabled?: boolean;
 diff --git a/node_modules/@tanstack/virtual-core/dist/esm/index.js b/node_modules/@tanstack/virtual-core/dist/esm/index.js
-index e4c578b7f..b1675cc81 100644
+index e4c578b7f..34e204736 100644
 --- a/node_modules/@tanstack/virtual-core/dist/esm/index.js
 +++ b/node_modules/@tanstack/virtual-core/dist/esm/index.js
 @@ -232,7 +232,8 @@ class Virtualizer {
@@ -804,7 +805,7 @@ index e4c578b7f..b1675cc81 100644
      this._elementMaxScrollOffset = () => {
        const el = this.scrollElement;
        if (el === null) return null;
-@@ -1326,15 +1457,25 @@ class Virtualizer {
+@@ -1326,15 +1457,26 @@ class Virtualizer {
          })
        );
      };
@@ -817,7 +818,8 @@ index e4c578b7f..b1675cc81 100644
        const maxAtWrite = elementMax + this._holdOffset;
 -      return target > maxAtWrite + 0.5 ? { target, maxAtWrite } : null;
 +      if (target <= maxAtWrite + 0.5) return target;
-+      const viewport = this.getSize();
++      const liveViewport = this._elementAxisSize();
++      const viewport = liveViewport !== null && liveViewport > 0 ? liveViewport : this.getSize();
 +      if (viewport > 0) {
 +        const liveTrailing = elementMax > 0 && Number.isFinite(this._drawnListEnd) ? Math.max(0, elementMax + viewport - this._drawnListEnd) : 0;
 +        const layoutMax = Math.max(0, this._getLayoutTotalSize() + this.options.scrollMargin + Math.max(this._trailing, liveTrailing) - viewport);
@@ -835,7 +837,7 @@ index e4c578b7f..b1675cc81 100644
          0
        );
      };
-@@ -1498,6 +1639,10 @@ class Virtualizer {
+@@ -1498,6 +1640,10 @@ class Virtualizer {
          target: offset + (adjustments ?? 0),
          smooth: behavior === "smooth"
        };
@@ -846,7 +848,7 @@ index e4c578b7f..b1675cc81 100644
        this.pendingWrite = write;
        this.options.scrollToFn(
          offset - this._holdOffset,
-@@ -1553,18 +1698,20 @@ class Virtualizer {
+@@ -1553,18 +1699,20 @@ class Virtualizer {
      this._followOffsetTarget(delta);
      if (!this._canWriteScroll()) {
        this._holdOffset += delta;

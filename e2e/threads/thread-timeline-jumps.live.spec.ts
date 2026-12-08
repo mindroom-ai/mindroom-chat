@@ -258,7 +258,11 @@ const holdResponse = () => {
   const promise = new Promise<void>((resolve) => {
     release = resolve;
   });
-  return { promise, release };
+  let markReady!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+  return { promise, release, ready, markReady };
 };
 
 const openAndRun = async (
@@ -422,6 +426,9 @@ test.describe('thread timeline jumps reproducers', () => {
             const anchor = rows.locator(`[data-message-id="${cold.anchorId}"]`);
             await expect(anchor).toBeInViewport();
             const anchorY = async () => (await anchor.boundingBox())!.y;
+            await test.step('Wait for Page 2 to be ready to fulfill', () => older.ready, {
+              timeout: 30_000,
+            });
             await startProbe(page, 'scrollUp', cold.anchorId);
             if (setup.viewport === 'desktop') {
               const center = await getProbeScrollerCenter(page);
@@ -436,9 +443,12 @@ test.describe('thread timeline jumps reproducers', () => {
                 ? driveTouchScroll(page, notchPx, touch)
                 : page.mouse.wheel(0, -notchPx);
             await notch('touchstart');
-            await expect.poll(anchorY).toBeCloseTo(before + notchPx, -1);
+            await expect.poll(anchorY, { intervals: [10] }).toBeCloseTo(before + notchPx, -1);
             older.release();
-            await expect(rows).toHaveAttribute('data-thread-count', String(COLD_REPLIES + 1));
+            await expect(rows, 'Page 2 commits before the second notch').toHaveAttribute(
+              'data-thread-count',
+              String(COLD_REPLIES + 1)
+            );
             await expect.poll(anchorY).toBeCloseTo(before + notchPx, -1);
             await notch('touchend');
             await expect.poll(anchorY).toBeCloseTo(before + 2 * notchPx, -1);
@@ -506,7 +516,9 @@ test.describe('thread timeline jumps reproducers', () => {
             url.searchParams.set('limit', String(COLD_PAGE_SIZE));
             const response = await route.fetch({ url: url.toString() });
             const json = (await response.json()) as { chunk: unknown[] };
-            await (cursor === null ? first : older).promise;
+            const gate = cursor === null ? first : older;
+            gate.markReady();
+            await gate.promise;
             pages.set(cursor, json.chunk.length);
             await route.fulfill({ response, json });
           });
