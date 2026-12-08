@@ -63,11 +63,13 @@ export function useTimelineFlowScroll(options: {
     let frame = 0;
     let motion: ReturnType<typeof setTimeout> | undefined;
     let motionDir = 0;
+    let motionTarget = 0;
 
     const clearMotion = () => {
       clearTimeout(motion);
       motion = undefined;
       motionDir = 0;
+      motionTarget = 0;
     };
     const clearFrame = () => {
       cancelAnimationFrame(frame);
@@ -135,6 +137,7 @@ export function useTimelineFlowScroll(options: {
       if (!smooth) el.scrollTop = top;
       else {
         motionDir = Math.sign(top - el.scrollTop);
+        motionTarget = top;
         el.scrollTo({ top, behavior: 'smooth' });
         motion = setTimeout(() => {
           if (el === scrollRef.current) finishMotion();
@@ -294,6 +297,12 @@ export function useTimelineFlowScroll(options: {
           cancel();
           latest.current.onReader();
         };
+        const onScrollEnd = () => {
+          if (motion === undefined) return;
+          const stoppedEarly = Math.abs(el.scrollTop - motionTarget) > 2;
+          if (stoppedEarly && stillCurrent() && current() && sameLayout(el)) readerTakesOver();
+          else finishMotion();
+        };
         const onScroll = () => {
           if (!stillCurrent() || !current() || el.scrollTop === lastTop) return;
           const top = el.scrollTop;
@@ -374,7 +383,7 @@ export function useTimelineFlowScroll(options: {
         const { signal } = listeners;
         const capture = { capture: true, signal };
         el.addEventListener('scroll', onScroll, { passive: true, signal });
-        el.addEventListener('scrollend', finishMotion, { signal });
+        el.addEventListener('scrollend', onScrollEnd, { signal });
         el.addEventListener('click', onClick, capture);
         el.addEventListener('focusin', onFocusIn, { signal });
         el.ownerDocument.addEventListener('keydown', onTab, capture);

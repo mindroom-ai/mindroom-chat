@@ -217,6 +217,23 @@ it('interrupts an upward smooth reveal when the reader scrolls down without pane
   }
 });
 
+it.each(['reveal', 'follow'])('releases smooth %s on scrollend short of its target', (kind) => {
+  const f = fixture();
+  if (kind === 'reveal') f.result.current.port.revealKey('$above', { behavior: 'smooth' });
+  else f.result.current.port.followLatest(true);
+  const target = kind === 'reveal' ? 0 : 670;
+  const stoppedAt = kind === 'reveal' ? 150 : 480;
+  expect(f.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: target, behavior: 'smooth' });
+
+  // An iframe wheel can end the animation without pane input or a reversal.
+  f.scroll(stoppedAt);
+  expect(f.onReader).not.toHaveBeenCalled();
+  void act(() => f.pane.dispatchEvent(new Event('scrollend')));
+  expect(f.onReader).toHaveBeenCalledOnce();
+  f.runFrame();
+  expect(f.pane.scrollTop).toBe(stoppedAt);
+});
+
 it('reengages follow when the reader scrolls toward the live end and reaches it', () => {
   const f = fixture();
   f.scroll(669);
