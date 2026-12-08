@@ -189,7 +189,13 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/mindroom-backend
         run: |
           unset VIRTUAL_ENV
-          uv run --frozen --no-dev --project mindroom-backend python -m tests.matrix_http_routes_contract --output /tmp/matrix-http-routes.json
+          if [[ -f mindroom-backend/tests/matrix_http_routes_contract.py ]]; then
+            exporter=(-m tests.matrix_http_routes_contract)
+          else
+            # Older backend refs still need a live route check, not a skip or a snapshot.
+            exporter=(scripts/export-matrix-http-routes.py)
+          fi
+          uv run --frozen --no-dev --project mindroom-backend python "${exporter[@]}" --output /tmp/matrix-http-routes.json
 
       - name: Backend contract unit tests
         if: matrix.shard == 4
