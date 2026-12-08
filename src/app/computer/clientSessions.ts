@@ -6,7 +6,7 @@ import {
   noAnswer,
   untilAborted,
 } from '../lib/mindroomRequestError';
-import { isMindroomRead } from '../lib/mindroomHttp';
+import { isMindroomRead } from '../lib/isMindroomRead';
 import { getClientConfig } from '../config/useClientConfig';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
