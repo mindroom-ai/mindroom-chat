@@ -6,7 +6,7 @@ import {
   untilAborted,
 } from './mindroomRequestError';
 
-export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
+export { isMindroomRead } from './isMindroomRead';
 
 export type MindroomCarrierKind = 'direct' | 'matrix';
 export type MindroomRequestInit = RequestInit & {

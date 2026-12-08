@@ -7,7 +7,7 @@ import {
 } from '../../computer/computerServiceSettings';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../../composer/roomInputDrafts';
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
-import { clearCanvasPageCache } from '../../messages/canvas/useCanvasPage';
+import { clearCanvasPageCache } from '../../messages/canvas/canvasPageCache';
 import { clearInlineCanvasHeightCache } from '../../messages/canvas/inlineCanvasHeightCache';
 import { clearAttachmentRepositoryMemory } from '../../event-store/cache/attachmentRepository';
 import { clearIOSPushState } from '../../notifications/push/iosPush';
@@ -57,7 +57,7 @@ vi.mock('../../matrix/protocol/longText', () => ({
   clearLongTextHydrationCache: vi.fn(),
 }));
 
-vi.mock('../../messages/canvas/useCanvasPage', () => ({ clearCanvasPageCache: vi.fn() }));
+vi.mock('../../messages/canvas/canvasPageCache', () => ({ clearCanvasPageCache: vi.fn() }));
 vi.mock('../../messages/canvas/inlineCanvasHeightCache', () => ({
   clearInlineCanvasHeightCache: vi.fn(),
 }));
