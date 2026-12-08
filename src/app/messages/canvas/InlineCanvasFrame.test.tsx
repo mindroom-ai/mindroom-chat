@@ -132,6 +132,22 @@ const post = (data: unknown, source = canvasFrameWindow(frame()), origin = 'null
   act(() => {
     window.dispatchEvent(new MessageEvent('message', { data, source, origin }));
   });
+const observeVisibility = () => {
+  let notify: IntersectionObserverCallback;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  const observer = vi.fn(function Observer(callback: IntersectionObserverCallback) {
+    notify = callback;
+    return { observe, disconnect };
+  });
+  vi.stubGlobal('IntersectionObserver', observer);
+  container.style.overflowY = 'auto';
+  return {
+    observer,
+    show: (isIntersecting: boolean) =>
+      act(() => notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)),
+  };
+};
 const buttonNamed = (name: string) =>
   [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === name);
 beforeEach(() => {
@@ -152,6 +168,7 @@ afterEach(() => {
   container.remove();
   store.set(settingsAtom, { ...store.get(settingsAtom), pageZoom: PAGE_ZOOM_DEFAULT });
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('InlineCanvasFrame', () => {
@@ -819,6 +836,59 @@ describe('InlineCanvasFrame as a host', () => {
     act(() => root.render(<></>));
     render();
     expect(pageSource()).toContain('{\\"step\\":3}');
+  });
+
+  it('suspends only a sized, unlocked, unfocused frame and resumes from current saved state', async () => {
+    const io = observeVisibility();
+    render();
+    const first = frame();
+    const box = first.parentElement!;
+    expect(io.observer).toHaveBeenCalledWith(expect.any(Function), {
+      root: container,
+      rootMargin: '1200px 0px',
+    });
+    io.show(false);
+    expect(frame()).toBe(first);
+    io.show(true);
+    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+    act(() => first.focus());
+    expect(document.activeElement).toBe(first);
+    io.show(false);
+    expect(frame()).toBe(first);
+    io.show(true);
+    container.tabIndex = -1;
+    act(() => container.focus());
+    expect(document.activeElement).toBe(container);
+    post(submit(true));
+    await later(CANVAS_SEND_ARM_DELAY_MS);
+    io.show(false);
+    expect(frame()).toBe(first);
+    save('{"step":3}', true);
+    act(() => discardButton()!.click());
+    expect(frame()).toBeNull();
+    expect(box.style.height).toBe('500px');
+    io.show(true);
+    expect(frame()).not.toBe(first);
+    expect(frame().parentElement).toBe(box);
+    expect(box.style.height).toBe('500px');
+    expect(pageSource()).toContain('{\\"step\\":3}');
+  });
+
+  it('keeps the escape budget across suspension', () => {
+    const io = observeVisibility();
+    render();
+    const escape = () => post({ type: 'mindroom.canvas.escaped' }, frame().contentWindow!);
+    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+    escape();
+    escape();
+    escape();
+    io.show(false);
+    expect(frame()).toBeNull();
+    io.show(true);
+    expect(frame()).not.toBeNull();
+    escape();
+    expect(frame()).toBeNull();
+    expect(buttonNamed('Reload panel')).toBeDefined();
   });
 
   it('waits for the saved state before it starts the page', () => {

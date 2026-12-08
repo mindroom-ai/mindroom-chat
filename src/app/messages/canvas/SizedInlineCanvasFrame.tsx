@@ -42,6 +42,8 @@ export function SizedInlineCanvasFrame({
   raw,
   frameRef,
   onRestart,
+  onResume,
+  suspendDisabled,
 }: {
   heightKey: string;
   doc?: string;
@@ -54,6 +56,8 @@ export function SizedInlineCanvasFrame({
   frameRef?: RefObject<HTMLIFrameElement | null>;
   /** The page escaped and starts again; its host builds it again from what it saved since. */
   onRestart?: () => void;
+  onResume?: () => void;
+  suspendDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [pageZoom] = useSetting(settingsAtom, 'pageZoom');
@@ -110,6 +114,46 @@ export function SizedInlineCanvasFrame({
   // window as the page fills and the rest scrolls inside it. A themed page's frame fits its content.
   const preview = raw || width !== undefined;
   const stopped = reloads > MAX_ESCAPE_RELOADS;
+  const [offscreen, setOffscreen] = useState(false);
+  const [suspended, setSuspended] = useState(false);
+  useEffect(() => {
+    const element = box.current;
+    if (stopped || !element || typeof IntersectionObserver === 'undefined') return undefined;
+    let root = element.parentElement;
+    while (root && !/^(auto|scroll|overlay)$/.test(getComputedStyle(root).overflowY)) {
+      root = root.parentElement;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry) setOffscreen(!entry.isIntersecting);
+      },
+      { root, rootMargin: '1200px 0px' }
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [stopped]);
+  useLayoutEffect(() => {
+    if (!offscreen || suspendDisabled) {
+      if (suspended) {
+        onResume?.();
+        setSuspended(false);
+      }
+      return undefined;
+    }
+    if (suspended || stopped || !ready || reported === undefined) return undefined;
+    const suspend = () => {
+      if (frame.current === document.activeElement || document.fullscreenElement) return;
+      setSuspended(true);
+    };
+    suspend();
+    // If the frame was in use when it crossed the IO boundary, reconsider once it isn't.
+    document.addEventListener('focusin', suspend);
+    document.addEventListener('fullscreenchange', suspend);
+    return () => {
+      document.removeEventListener('focusin', suspend);
+      document.removeEventListener('fullscreenchange', suspend);
+    };
+  }, [frame, offscreen, onResume, ready, reported, stopped, suspendDisabled, suspended]);
   useLayoutEffect(() => {
     const element = box.current;
     if (!preview || stopped || !element) return undefined;
@@ -154,7 +198,7 @@ export function SizedInlineCanvasFrame({
         ready || reported !== undefined ? { height: shown * scale, overflow: 'hidden' } : undefined
       }
     >
-      {ready ? (
+      {ready && !suspended ? (
         <iframe
           key={`${reloads}:${generation}`}
           ref={frame}

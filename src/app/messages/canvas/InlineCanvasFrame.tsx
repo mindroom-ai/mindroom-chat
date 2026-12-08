@@ -222,6 +222,8 @@ function InteractiveInlineCanvas({
             displayed.raw
           )}
           frameRef={host.frameRef}
+          suspendDisabled={host.locked}
+          onResume={host.refreshDoc}
           onRestart={() => setRestarts((count) => count + 1)}
           doc={displayed.status ? undefined : host.doc}
           title={displayed.title}
