@@ -9,6 +9,7 @@ import {
   VIEWER,
   runId,
   workflowContent,
+  workflowEdit,
   workflowEvent,
 } from './workflowRunEvents.test-utils';
 import { planWorkflowRunShelves } from './workflowRunShelves';
@@ -26,24 +27,14 @@ const plan = (
     ...options,
   });
 
-const editOf = (content: Record<string, unknown>) =>
-  new MatrixEvent({
-    event_id: '$edit',
-    type: 'm.room.message',
-    sender: AGENT,
-    room_id: ROOM,
-    origin_server_ts: START + 5000,
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$run2' },
-      'm.new_content': content,
-    },
-  });
-
 describe('planWorkflowRunShelves', () => {
   it('uses the newest edit, ignoring its row and hidden and redacted events', () => {
     const first = workflowEvent(1);
     const second = workflowEvent(2, { status: 'waiting' });
-    const edit = editOf(workflowContent(2, 'interrupted', null));
+    const edit = workflowEdit('$run2', workflowContent(2, 'interrupted', null), {
+      eventId: '$edit',
+      ts: START + 5000,
+    });
     second.makeReplaced(edit);
     const redacted = workflowEvent(3, { sender: VIEWER });
     redacted.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }), {

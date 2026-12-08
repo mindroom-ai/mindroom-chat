@@ -59,3 +59,20 @@ export const workflowEvent = (
     },
   });
 };
+
+export const workflowEdit = (
+  target: string,
+  content: Record<string, unknown>,
+  options: { eventId: string; ts: number }
+) =>
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: ROOM,
+    sender: AGENT,
+    event_id: options.eventId,
+    origin_server_ts: options.ts,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: target },
+      'm.new_content': content,
+    },
+  });

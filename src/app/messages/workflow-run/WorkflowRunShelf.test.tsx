@@ -30,6 +30,7 @@ import {
   VIEWER,
   runId,
   workflowContent,
+  workflowEdit,
   workflowEvent,
 } from './workflowRunEvents.test-utils';
 import { WorkflowRunShelf } from './WorkflowRunShelf';
@@ -184,23 +185,17 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   expect(showCard).not.toHaveBeenCalled();
 
   const content = workflowContent(2, 'completed');
-  const edit = new MatrixEvent({
-    type: 'm.room.message',
-    event_id: '$edit-run2',
-    room_id: ROOM,
-    sender: AGENT,
-    origin_server_ts: START + 4000,
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$run2' },
-      'm.new_content': {
-        ...content,
-        [WORKFLOW_RUN_CONTENT_KEY]: {
-          ...content[WORKFLOW_RUN_CONTENT_KEY],
-          graph: { log: ['Sample workflow finished'] },
-        },
+  const edit = workflowEdit(
+    '$run2',
+    {
+      ...content,
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...content[WORKFLOW_RUN_CONTENT_KEY],
+        graph: { log: ['Sample workflow finished'] },
       },
     },
-  });
+    { eventId: '$edit-run2', ts: START + 4000 }
+  );
   second.makeReplaced(edit);
   rerender(rows([first, second, edit]));
   expect([...result.current.hiddenEventIds]).toEqual(['$run2']);
@@ -271,16 +266,9 @@ it('keeps a run standalone when a plugin renderer matches its latest edit', () =
   const first = workflowEvent(1);
   const second = workflowEvent(2);
   const content = { ...workflowContent(2), body: 'Example plugin notice' };
-  const edit = new MatrixEvent({
-    room_id: ROOM,
-    event_id: '$sample-edit',
-    sender: AGENT,
-    type: 'm.room.message',
-    origin_server_ts: START + 3000,
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: second.getId() },
-      'm.new_content': content,
-    },
+  const edit = workflowEdit(second.getId()!, content, {
+    eventId: '$sample-edit',
+    ts: START + 3000,
   });
   const match = vi.spyOn(messageRenderers, 'pickRenderer').mockImplementation((_config, event) =>
     event?.content.body === content.body

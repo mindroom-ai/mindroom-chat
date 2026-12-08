@@ -15,6 +15,7 @@ import {
   selectWorkflowRun,
   type WorkflowCardRecord,
   type WorkflowRunEntry,
+  type WorkflowRunView,
 } from '../live/workflowRunStore';
 import { withWarmupActivity } from '../live/useLiveReplyContent';
 import {
@@ -153,19 +154,27 @@ const groupFinishedRuns = (
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
   for (const segment of segments) {
-    let members: ShelfMember[] = [];
-    let counts: WorkflowRunShelfSummary['counts'] = {
-      completed: 0,
-      failed: 0,
-      interrupted: 0,
-      cancelled: 0,
-    };
-    let completedSteps = 0;
-    let costMicros: number | undefined;
-    let costUnknown = false;
+    let finished: { member: ShelfMember; run: WorkflowRunView }[] = [];
     const flush = () => {
-      const [anchor, second, ...rest] = members;
+      const [anchor, second, ...rest] = finished.map(({ member }) => member);
       if (anchor && second) {
+        const counts = { completed: 0, failed: 0, interrupted: 0, cancelled: 0 };
+        let completedSteps = 0;
+        let costMicros: number | undefined;
+        let costUnknown = false;
+        for (const { member, run } of finished) {
+          counts[member.status] += 1;
+          completedSteps += run.counts.completed;
+          if (run.usage.costUsd !== undefined) {
+            const micros = run.usage.costUsd * MICROS_PER_USD;
+            const rounded = Math.round(micros);
+            // Keep wire-format costs exact without rounding a finer-grained live cost up.
+            costMicros =
+              (costMicros ?? 0) +
+              (rounded / MICROS_PER_USD === run.usage.costUsd ? rounded : micros);
+          }
+          if (run.usage.costUsd === undefined || run.usage.costUnknown) costUnknown = true;
+        }
         const status = counts.failed
           ? 'failed'
           : counts.interrupted
@@ -183,31 +192,17 @@ const groupFinishedRuns = (
             costUnknown,
           },
         });
-        members.slice(1).forEach(({ eventId }) => hiddenEventIds.add(eventId));
+        [second, ...rest].forEach(({ eventId }) => hiddenEventIds.add(eventId));
       }
-      members = [];
-      counts = { completed: 0, failed: 0, interrupted: 0, cancelled: 0 };
-      completedSteps = 0;
-      costMicros = undefined;
-      costUnknown = false;
+      finished = [];
     };
     for (const candidate of segment) {
-      const { status, counts: runCounts, usage } = effectiveRun(candidate, getLive);
-      if (!isFinishedWorkflowStatus(status)) {
+      const run = effectiveRun(candidate, getLive);
+      if (!isFinishedWorkflowStatus(run.status)) {
         flush();
         continue;
       }
-      members.push({ ...candidate, status });
-      counts[status] += 1;
-      completedSteps += runCounts.completed;
-      if (usage.costUsd !== undefined) {
-        const micros = usage.costUsd * MICROS_PER_USD;
-        const rounded = Math.round(micros);
-        // Keep wire-format costs exact without rounding a finer-grained live cost up.
-        costMicros =
-          (costMicros ?? 0) + (rounded / MICROS_PER_USD === usage.costUsd ? rounded : micros);
-      }
-      if (usage.costUsd === undefined || usage.costUnknown) costUnknown = true;
+      finished.push({ member: { ...candidate, status: run.status }, run });
     }
     flush();
   }
