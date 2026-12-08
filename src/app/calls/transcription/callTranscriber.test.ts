@@ -249,6 +249,9 @@ afterEach(async () => {
 });
 
 describe('CallTranscriber joining', () => {
+  const tooMany = (seconds: string) => () =>
+    json({ error: 'Slow down.', code: 'too-many-requests' }, 429, { 'Retry-After': seconds });
+
   it('joins at once, checks in every 20 seconds, and reads the live call once answered', async () => {
     const t = setup();
     t.transcriber.start();
@@ -318,8 +321,6 @@ describe('CallTranscriber joining', () => {
 
   it('retries a join refused as too many after Retry-After, silently', async () => {
     const t = setup();
-    const tooMany = (seconds: string) => () =>
-      json({ error: 'Slow down.', code: 'too-many-requests' }, 429, { 'Retry-After': seconds });
     t.server.join.mockImplementationOnce(tooMany('5'));
     t.transcriber.setMicrophone(MIC_A);
     t.transcriber.start();
@@ -346,14 +347,20 @@ describe('CallTranscriber joining', () => {
   it('does not check in again while the last check-in is still on its way', async () => {
     const t = setup();
     const slow = pending<Response>();
-    t.server.join.mockImplementationOnce(() => slow.promise);
+    t.server.join.mockImplementationOnce(tooMany('10')).mockImplementationOnce(() => slow.promise);
     t.transcriber.start();
-    await advance(20_000);
-    expect(t.joins()).toBe(1);
+
+    // The retry starts at 10 s, so it has not timed out when the 20 s heartbeat fires.
+    await advance(10_000);
+    expect(t.joins()).toBe(2);
+    await advance(10_000);
+    expect(t.joins()).toBe(2);
 
     slow.resolve(json({ call: CALL }));
+    await advance();
+    expect(t.statuses).toEqual(['transcribing']);
     await advance(20_000);
-    expect(t.joins()).toBe(2);
+    expect(t.joins()).toBe(3);
   });
 });
 
@@ -886,14 +893,19 @@ describe('CallTranscriber live call sent before an answer', () => {
   it('keeps the call a join answered when a read sent before it arrives after it', async () => {
     const t = setup();
     t.transcriber.start();
-    await advance();
+    await advance(16_000);
+    const reads = t.reads();
     const read = pending<Response>();
     t.server.live.mockImplementationOnce(() => read.promise);
     t.server.join.mockImplementationOnce(() => json({ call: paused }));
-    await advance(18_000);
+
+    // Start the read at 18 s so it is still in flight when the 20 s heartbeat answers.
+    await advance(2_000);
+    expect(t.reads()).toBe(reads + 1);
     expect(t.joins()).toBe(1);
     await advance(2_000);
     expect(t.joins()).toBe(2);
+    expect(t.updates.at(-1)).toEqual({ type: 'call', call: paused });
 
     read.resolve(json({ call: CALL, lines: [], names: {} }));
     await advance();
