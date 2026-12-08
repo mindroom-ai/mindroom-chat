@@ -596,7 +596,12 @@ export function TimelineViewport(p: TimelineViewportProps) {
           justifyContent={p.justifyContent}
           style={{
             ...(hasStickyTop
-              ? { flex: '1 0 auto', paddingTop: 0 }
+              ? {
+                  // Fill short threads without letting the held spacer take space from contentRef.
+                  flex: '0 0 auto',
+                  minHeight: `calc(100% - ${overlay.controlsTopInset})`,
+                  paddingTop: 0,
+                }
               : { minHeight: '100%', paddingTop: overlay.topInset }),
             paddingBottom: `calc(${overlay.footerInset} + ${config.space.S400})`,
           }}

@@ -80,7 +80,7 @@ type CommitSnapshot = {
   spacerCountInsideContent: number;
   scrollChildRoles: string[];
   threadHeaderParent?: 'scroll' | 'content' | 'other';
-  contentContainsRows: boolean;
+  rowsParentIsContent: boolean;
 };
 
 const hostParent = (node: ReactTestInstance) => {
@@ -124,7 +124,7 @@ const readCommitSnapshot = (renderer: ReturnType<typeof create>): CommitSnapshot
     threadHeaderParent:
       header &&
       (headerParent === scroll ? 'scroll' : headerParent === content ? 'content' : 'other'),
-    contentContainsRows: content.findAllByProps({ 'data-timeline-rows': '' }).includes(inner),
+    rowsParentIsContent: hostParent(inner) === content,
   };
 };
 
@@ -285,7 +285,7 @@ describe('RoomTimeline held-list end spacer', () => {
         spacerCountInsideContent: 0,
         scrollChildRoles: ['content', 'spacer', 'endAnchor'],
         threadHeaderParent: 'scroll',
-        contentContainsRows: true,
+        rowsParentIsContent: true,
       });
       expect(commits[1]).toMatchObject({
         innerHeight: 500,

@@ -41,6 +41,8 @@ type Sample = {
   postCommit: boolean;
   held: boolean;
   sticky: StickyRects;
+  contentHeight: number;
+  scrollRange: number;
   newestBottom: number;
   scrollTop: number;
   gapAfterTarget: number | null;
@@ -50,6 +52,7 @@ type GrowthResult = {
   headerInset: number;
   baselineSticky: StickyRects;
   baselineNewestBottom: number;
+  baselineContentHeight: number;
   baselineScrollTop: number;
   baselineScrollHeight: number;
   targetGrowthPx: number;
@@ -123,12 +126,13 @@ const waitFrames = (page: Page, count: number) =>
 
 const mutateAndSampleGrowth = (
   page: Page,
-  options: { kind: 'above-viewport' | 'in-view'; deltaPx: number; frames: number }
+  options: { kind: 'above-viewport' | 'in-view' | 'short-thread'; deltaPx: number; frames: number }
 ): Promise<GrowthResult> =>
   page.evaluate(({ kind, deltaPx, frames }) => {
     const rows = document.querySelector<HTMLElement>('[data-thread-count]');
-    const scroller = rows?.parentElement?.parentElement;
-    if (!rows || !scroller) throw new Error('Thread scroller not found');
+    const content = rows?.parentElement;
+    const scroller = content?.parentElement;
+    if (!rows || !content || !scroller) throw new Error('Thread scroller not found');
     const tiles = Array.from(rows.querySelectorAll<HTMLElement>(':scope > [data-index]'))
       .filter((tile) => tile.offsetHeight > 0)
       .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
@@ -141,6 +145,7 @@ const mutateAndSampleGrowth = (
     const candidates = tiles.filter((tile) => {
       const index = Number(tile.dataset.index);
       if (index >= newestIndex || tile.querySelector('[data-e2e-growth]')) return false;
+      if (kind === 'short-thread') return true;
       const rect = tile.getBoundingClientRect();
       const start = Number.parseFloat(tile.style.top);
       return kind === 'above-viewport'
@@ -174,6 +179,7 @@ const mutateAndSampleGrowth = (
     const viewportHeight = scroller.clientHeight;
     const baselineSticky = readSticky();
     const baselineNewestBottom = newestTile.getBoundingClientRect().bottom;
+    const baselineContentHeight = content.getBoundingClientRect().height;
     const baselineScrollTop = scroller.scrollTop;
     const baselineScrollHeight = scroller.scrollHeight;
     const baselineTargetHeight = target.getBoundingClientRect().height;
@@ -185,6 +191,8 @@ const mutateAndSampleGrowth = (
         postCommit: sawCommit,
         held: !!scroller.querySelector(':scope > [data-held-end-spacer]'),
         sticky: readSticky(),
+        contentHeight: content.getBoundingClientRect().height,
+        scrollRange: scroller.scrollHeight - scroller.clientHeight,
         newestBottom: newestTile.getBoundingClientRect().bottom,
         scrollTop: scroller.scrollTop,
         gapAfterTarget: nextTile
@@ -221,6 +229,7 @@ const mutateAndSampleGrowth = (
             headerInset,
             baselineSticky,
             baselineNewestBottom,
+            baselineContentHeight,
             baselineScrollTop,
             baselineScrollHeight,
             targetGrowthPx: target.getBoundingClientRect().height - baselineTargetHeight,
@@ -291,6 +300,32 @@ const assertLargeGrowth = async (page: Page) => {
   expect(banner.minTop).toBeGreaterThanOrEqual(result.headerInset);
 };
 
+const assertShortGrowth = async (page: Page, pageErrors: string[]) => {
+  const result = await mutateAndSampleGrowth(page, {
+    kind: 'short-thread',
+    deltaPx: 1100,
+    frames: 8,
+  });
+  const held = result.samples.filter((sample) => sample.held);
+  const finalRange = result.finalScrollHeight - result.viewportHeight;
+  expect(result.baselineScrollHeight).toBe(result.viewportHeight);
+  expect(result.targetGrowthPx).toBeGreaterThan(result.viewportHeight);
+  expect(finalRange).toBeGreaterThan(0);
+  expect(held.length).toBeGreaterThan(0);
+  expect(result.samples.at(-1)?.held).toBe(false);
+
+  const maxRangeError = Math.max(
+    ...held.map((sample) => Math.abs(sample.scrollRange - finalRange))
+  );
+  expect
+    .soft(maxRangeError, `held scroll range must match the settled ${finalRange}px`)
+    .toBeLessThanOrEqual(1);
+  expect
+    .soft([...new Set(held.map((sample) => sample.contentHeight))], 'held content heights (px)')
+    .toEqual([result.baselineContentHeight]);
+  expect(await readLoopErrors(page, pageErrors)).toEqual([]);
+};
+
 const run = async (
   browser: Browser,
   baseURL: string | undefined,
@@ -357,14 +392,18 @@ const run = async (
 
     if (largeGrowthViewport) {
       await assertLargeGrowth(page);
-      await openThread(page, world.roomId, world.shortRootId);
-      const rows = page.locator('[data-thread-count="2"]');
-      await expect(rows.getByText('All clear at the berth')).toBeInViewport();
-      await expect(page.locator('[data-thread-context-banner]')).toBeInViewport();
-      await expect
-        .poll(() => rows.locator('xpath=../..').evaluate((el) => el.scrollHeight - el.clientHeight))
-        .toBe(0);
-      expect(await readLoopErrors(page, pageErrors)).toEqual([]);
+      await test.step('a fitting thread exposes overflow during held growth without resizing content', async () => {
+        await openThread(page, world.roomId, world.shortRootId);
+        const rows = page.locator('[data-thread-count="2"]');
+        await expect(rows.getByText('All clear at the berth')).toBeInViewport();
+        await expect(page.locator('[data-thread-context-banner]')).toBeInViewport();
+        await expect
+          .poll(() =>
+            rows.locator('xpath=../..').evaluate((el) => el.scrollHeight - el.clientHeight)
+          )
+          .toBe(0);
+        await assertShortGrowth(page, pageErrors);
+      });
       return;
     }
 

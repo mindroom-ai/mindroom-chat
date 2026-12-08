@@ -834,7 +834,8 @@ vi.mock('../CollapsibleMessage', async () => {
   const ReactImport = await import('react');
 
   return {
-    CollapsibleMessageStateProvider: passthrough,
+    // The real provider adds context, not a DOM parent for the rows.
+    CollapsibleMessageStateProvider: ({ children }: { children: React.ReactNode }) => children,
     CollapsibleMessage: ({
       children,
       collapseMode = 'default',
