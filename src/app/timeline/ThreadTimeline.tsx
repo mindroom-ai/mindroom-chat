@@ -1133,22 +1133,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       env={env}
       containerStyle={threadViewStyle}
       justifyContent="Start"
+      stickyTop={
+        props.threadHeader && (
+          <ThreadTimelineHeader
+            gapAbove={props.threadHeaderGapAbove ?? false}
+            onResize={ledger.holdThreadBannerResize}
+            scrollRef={scrollRef}
+          >
+            {props.threadHeader}
+          </ThreadTimelineHeader>
+        )
+      }
       contentTop={
-        <>
-          {props.threadHeader && (
-            <ThreadTimelineHeader
-              gapAbove={props.threadHeaderGapAbove ?? false}
-              onResize={ledger.holdThreadBannerResize}
-              scrollRef={scrollRef}
-            >
-              {props.threadHeader}
-            </ThreadTimelineHeader>
-          )}
-          <ThreadLoadingLines
-            loadError={session.snapshot.open.loadError}
-            loading={threadEvents.length === 0 && threadInitialRenderMode === 'loading'}
-          />
-        </>
+        <ThreadLoadingLines
+          loadError={session.snapshot.open.loadError}
+          loading={threadEvents.length === 0 && threadInitialRenderMode === 'loading'}
+        />
       }
       scroll={scroll}
       list={list}

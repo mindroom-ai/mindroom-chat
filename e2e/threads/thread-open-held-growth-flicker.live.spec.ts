@@ -30,17 +30,25 @@ const PHONE: BrowserContextOptions = {
   hasTouch: true,
   isMobile: true,
 };
+const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } };
 
 test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
-type World = { reader: DisposableUser; roomId: string; rootId: string };
+type World = { reader: DisposableUser; roomId: string; rootId: string; shortRootId: string };
+type VerticalRect = { top: number; bottom: number };
+type StickyRects = Record<'header' | 'banner', VerticalRect | null>;
 type Sample = {
   postCommit: boolean;
+  held: boolean;
+  sticky: StickyRects;
   newestBottom: number;
   scrollTop: number;
   gapAfterTarget: number | null;
 };
 type GrowthResult = {
+  viewportHeight: number;
+  headerInset: number;
+  baselineSticky: StickyRects;
   baselineNewestBottom: number;
   baselineScrollTop: number;
   baselineScrollHeight: number;
@@ -74,7 +82,21 @@ const seed = async (): Promise<World> => {
       },
     });
   }
-  return { reader, roomId, rootId };
+  const shortRootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Short harbor thread',
+  });
+  await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'All clear at the berth',
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: shortRootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: shortRootId },
+    },
+  });
+  return { reader, roomId, rootId, shortRootId };
 };
 
 const readLoopErrors = async (page: Page, pageErrors: string[]): Promise<string[]> => {
@@ -136,6 +158,21 @@ const mutateAndSampleGrowth = (
       `:scope > [data-index="${Number(target.dataset.index) + 1}"]`
     );
 
+    const readRect = (selector: string): VerticalRect | null => {
+      const element = scroller.querySelector<HTMLElement>(selector);
+      if (!element || getComputedStyle(element).visibility !== 'visible') return null;
+      const { top, bottom } = element.getBoundingClientRect();
+      return { top, bottom };
+    };
+    const readSticky = (): StickyRects => ({
+      header: readRect('[data-thread-header]'),
+      banner: readRect('[data-thread-context-banner]'),
+    });
+    const header = scroller.querySelector<HTMLElement>('[data-thread-header]');
+    if (!header) throw new Error('Thread sticky header not found');
+    const headerInset = scrollerRect.top + Number.parseFloat(getComputedStyle(header).top);
+    const viewportHeight = scroller.clientHeight;
+    const baselineSticky = readSticky();
     const baselineNewestBottom = newestTile.getBoundingClientRect().bottom;
     const baselineScrollTop = scroller.scrollTop;
     const baselineScrollHeight = scroller.scrollHeight;
@@ -146,6 +183,8 @@ const mutateAndSampleGrowth = (
     const record = () => {
       samples.push({
         postCommit: sawCommit,
+        held: !!scroller.querySelector(':scope > [data-held-end-spacer]'),
+        sticky: readSticky(),
         newestBottom: newestTile.getBoundingClientRect().bottom,
         scrollTop: scroller.scrollTop,
         gapAfterTarget: nextTile
@@ -158,6 +197,7 @@ const mutateAndSampleGrowth = (
       record();
     });
     observer.observe(rows, { attributes: true, attributeFilter: ['style'], subtree: true });
+    observer.observe(scroller, { childList: true });
 
     return new Promise<GrowthResult>((resolve) => {
       requestAnimationFrame(() => {
@@ -177,6 +217,9 @@ const mutateAndSampleGrowth = (
           }
           observer.disconnect();
           resolve({
+            viewportHeight,
+            headerInset,
+            baselineSticky,
             baselineNewestBottom,
             baselineScrollTop,
             baselineScrollHeight,
@@ -197,8 +240,68 @@ const mutateAndSampleGrowth = (
     });
   }, options);
 
-const run = async (browser: Browser, baseURL: string | undefined, world: World) => {
-  const context = await browser.newContext({ ...PHONE, baseURL, locale: 'en-US' });
+const openThread = (page: Page, roomId: string, threadId: string) =>
+  page.evaluate(
+    (route) => {
+      window.history.pushState(null, '', route);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    },
+    `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(threadId)}`
+  );
+
+const assertLargeGrowth = async (page: Page) => {
+  const result = await mutateAndSampleGrowth(page, {
+    kind: 'above-viewport',
+    deltaPx: 1100,
+    frames: 8,
+  });
+  expect(result.targetGrowthPx).toBeGreaterThan(result.viewportHeight);
+  expect(result.samples.some((sample) => sample.held)).toBe(true);
+  expect(result.samples.at(-1)?.held).toBe(false);
+  expect(result.finalBottomGap).toBeLessThanOrEqual(2);
+  expect(
+    Math.max(
+      ...result.samples.map((sample) => Math.abs(sample.newestBottom - result.baselineNewestBottom))
+    ),
+    'newest reply displacement (px)'
+  ).toBeLessThanOrEqual(2);
+  const maxDisplacement = (key: keyof StickyRects) => {
+    const before = result.baselineSticky[key];
+    const rects = result.samples.map((sample) => sample.sticky[key]);
+    if (!before || rects.some((rect) => !rect || rect.bottom <= rect.top))
+      throw new Error(`Sticky ${key} disappeared`);
+    return {
+      displacement: Math.max(
+        ...rects.map((rect) =>
+          Math.max(Math.abs(rect!.top - before.top), Math.abs(rect!.bottom - before.bottom))
+        )
+      ),
+      minTop: Math.min(...rects.map((rect) => rect!.top)),
+      minBottom: Math.min(...rects.map((rect) => rect!.bottom)),
+      finalTop: rects.at(-1)?.top,
+    };
+  };
+  const header = maxDisplacement('header');
+  const banner = maxDisplacement('banner');
+  expect(
+    { header: header.displacement, banner: banner.displacement },
+    `Sticky rects (inset ${result.headerInset}px): ${JSON.stringify({ header, banner })}`
+  ).toEqual({ header: 0, banner: 0 });
+  expect(header.minTop).toBeGreaterThanOrEqual(result.headerInset);
+  expect(banner.minTop).toBeGreaterThanOrEqual(result.headerInset);
+};
+
+const run = async (
+  browser: Browser,
+  baseURL: string | undefined,
+  world: World,
+  largeGrowthViewport?: BrowserContextOptions
+) => {
+  const context = await browser.newContext({
+    ...(largeGrowthViewport ?? PHONE),
+    baseURL,
+    locale: 'en-US',
+  });
   try {
     await context.addInitScript(() => {
       const loops: string[] = [];
@@ -216,13 +319,7 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
       username: world.reader.username,
       password: PASSWORD,
     });
-    await page.evaluate(
-      (route) => {
-        window.history.pushState(null, '', route);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      },
-      `/home/${encodeURIComponent(world.roomId)}?threadId=${encodeURIComponent(world.rootId)}`
-    );
+    await openThread(page, world.roomId, world.rootId);
     await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText(`Harbor log entry ${REPLY_COUNT}`, { exact: false })).toBeVisible({
       timeout: 60_000,
@@ -257,6 +354,19 @@ const run = async (browser: Browser, baseURL: string | undefined, world: World) 
         { timeout: 30_000 }
       )
       .toBe(true);
+
+    if (largeGrowthViewport) {
+      await assertLargeGrowth(page);
+      await openThread(page, world.roomId, world.shortRootId);
+      const rows = page.locator('[data-thread-count="2"]');
+      await expect(rows.getByText('All clear at the berth')).toBeInViewport();
+      await expect(page.locator('[data-thread-context-banner]')).toBeInViewport();
+      await expect
+        .poll(() => rows.locator('xpath=../..').evaluate((el) => el.scrollHeight - el.clientHeight))
+        .toBe(0);
+      expect(await readLoopErrors(page, pageErrors)).toEqual([]);
+      return;
+    }
 
     const loopsBeforeGrowth = (await readLoopErrors(page, pageErrors)).length;
 
@@ -351,4 +461,30 @@ test.describe('thread-open held-list growth flicker', () => {
       await browser.close();
     }
   });
+
+  for (const [device, viewport] of [
+    ['desktop', DESKTOP],
+    ['phone', PHONE],
+  ] as const) {
+    test(`Chromium ${device}: sticky banner stays put during large held growth`, async ({
+      browser,
+      baseURL,
+    }) => {
+      test.skip(!world, `No homeserver at ${HOMESERVER}`);
+      await run(browser, baseURL, world!, viewport);
+    });
+
+    test(`WebKit ${device}: sticky banner stays put during large held growth`, async ({
+      baseURL,
+    }) => {
+      test.skip(!world, `No homeserver at ${HOMESERVER}`);
+      test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+      const browser = await launchWebKit();
+      try {
+        await run(browser, baseURL, world!, viewport);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
 });
