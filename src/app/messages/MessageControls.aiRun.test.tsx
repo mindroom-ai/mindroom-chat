@@ -15,12 +15,8 @@ vi.mock('../ui/ModalLayer', () => ({
   ModalLayer: ({ open, children }: { open: boolean; children?: React.ReactNode }) =>
     open ? <div data-modal="">{children}</div> : null,
 }));
-vi.mock('./reply/ReplyDetails', () => ({ ReplyDetails: () => null }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@viewer:example.org' }),
-}));
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('../ui/MenuEntry', () => ({
   MenuEntry: (props: Record<string, unknown>) => <div data-menu-entry="" {...props} />,
@@ -41,6 +37,43 @@ const render = (info: AiRunInfo | undefined) => (
 );
 
 describe('AiRunControls', () => {
+  it('shows a lower bound from the stream status without thread history', () => {
+    const content = {
+      msgtype: 'm.text',
+      body: 'Stopped.',
+      'io.mindroom.stream_status': 'cancelled',
+      'io.mindroom.ai_run': { version: 1, cost: { workflows_usd: '0.255' } },
+    };
+    const event = new MatrixEvent({
+      type: 'm.room.message',
+      sender: '@mindroom_code:example.org',
+      content,
+    });
+    function Probe() {
+      const { aiRunInfo } = useMessageControls(content, false, event);
+      return (
+        <AiRunControls info={aiRunInfo} content={content}>
+          {(controls) => (
+            <button type="button" onClick={controls?.openDetails}>
+              Open
+            </button>
+          )}
+        </AiRunControls>
+      );
+    }
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<Probe />);
+    });
+    act(() => {
+      renderer.root.findByType('button').props.onClick();
+    });
+
+    const card = renderer.root.findByProps({ 'aria-label': 'Cost' });
+    expect(card.findAllByType('span').map((span) => span.props.children)).toContain('≥ $0.25');
+    renderer.unmount();
+  });
+
   it('keeps the row and its state when the run details arrive with a later edit', () => {
     let renderer!: ReactTestRenderer;
     act(() => {

@@ -122,12 +122,14 @@ export const replyCountLabel = (t: TFunction, count: number, historyComplete?: b
 export function ReplyCostCard({
   info,
   eventId,
+  costUnknown,
   threadCost,
   loading,
   retry,
 }: {
   info: AiRunInfo;
   eventId?: string;
+  costUnknown?: boolean;
   threadCost?: ThreadConversationCost;
   loading: boolean;
   retry?: ReactNode;
@@ -149,7 +151,7 @@ export function ReplyCostCard({
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
   const replyCostUnknown = Boolean(
-    threadCost?.replies[index]?.costUnknown || unknownRunAmounts(info, {}).cost
+    costUnknown || threadCost?.replies[index]?.costUnknown || unknownRunAmounts(info, {}).cost
   );
   const historyComplete = threadCost?.historyComplete === true;
   const conversationCost =

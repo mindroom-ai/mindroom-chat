@@ -1,4 +1,4 @@
-import React, { ReactNode, useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -237,7 +237,15 @@ const STATUS_LABEL_KEYS = {
  * What a MindRoom reply ran on, what it and the conversation cost, and what it used.
  * Keep any new rendered section in sync with `hasRenderableAiRunDetails` in `../agent-run/aiRunDisplay.ts`.
  */
-export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: string }) {
+export function ReplyDetails({
+  info,
+  eventId,
+  costUnknown,
+}: {
+  info: AiRunInfo;
+  eventId?: string;
+  costUnknown?: boolean;
+}) {
   const { t } = useTranslation();
   const showCost =
     info.costUsd !== undefined ||
@@ -288,6 +296,7 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
         <ReplyCostCard
           info={info}
           eventId={eventId}
+          costUnknown={costUnknown}
           threadCost={threadCost}
           loading={loading}
           retry={retry}
