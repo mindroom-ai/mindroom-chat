@@ -34,11 +34,16 @@ export const Row = style({
 });
 const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 const headerRow = { display: 'flex', alignItems: 'center', minInlineSize: 0, gap: space.S200 };
-export const LiveHeader = style({ ...headerRow, justifyContent: 'space-between' });
-export const LiveIdentity = style(headerRow);
+export const LiveHeader = style({
+  ...headerRow,
+  alignItems: 'flex-start',
+  justifyContent: 'space-between',
+});
+export const LiveIdentity = style({ ...headerRow, flex: 1, flexWrap: 'wrap', rowGap: space.S100 });
+export const LiveHeadline = style({ ...headerRow, maxInlineSize: '100%' });
 export const Title = style({
-  ...ellipsis,
   minInlineSize: 0,
+  overflowWrap: 'anywhere',
   fontSize: toRem(13),
   fontWeight: fontWeight.W600,
 });
@@ -194,7 +199,7 @@ export const Progress = style({
 export const ProgressSegment = styleVariants({
   completed: { backgroundColor: color.Success.Main },
   failed: { backgroundColor: color.Critical.Main },
-  running: [Pulse, { backgroundColor: color.Primary.Main }],
+  running: { backgroundColor: color.Primary.Main },
   waiting: { backgroundColor: color.Warning.Main },
 });
 export const ErrorLine = style({
@@ -216,6 +221,7 @@ export const ShelfToggle = style([
   {
     paddingBlock: toRem(9),
     borderRadius: radii.R400,
+    overflow: 'hidden',
     selectors: {
       '&[aria-expanded="true"]': { borderEndStartRadius: 0, borderEndEndRadius: 0 },
     },
@@ -248,12 +254,15 @@ export const InterruptedText = style({
   fontWeight: fontWeight.W500,
   opacity: 1,
 });
-export const ShelfTop = style({ ...headerRow, columnGap: toRem(6) });
+export const ShelfTop = style({ ...headerRow, flexWrap: 'wrap', gap: `${toRem(2)} ${toRem(6)}` });
 export const ShelfCount = style({
+  minInlineSize: 0,
+  overflowWrap: 'anywhere',
   fontSize: toRem(13),
   fontWeight: fontWeight.W600,
-  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
 });
+export const ShelfSender = style({ ...headerRow, flex: `1 1 ${toRem(48)}`, gap: toRem(6) });
 export const ShelfSummary = style({
   ...mutedNumbers,
   ...muted,
@@ -274,10 +283,16 @@ export const ShelfItem = style({
   overflow: 'visible',
   selectors: { '& + &': { borderBlockStart: hairline } },
 });
-export const DotRow = style({ ...headerRow, flex: 'none', gap: toRem(3) });
+export const DotRow = style({ ...headerRow, flex: 'none', maxInlineSize: '100%', gap: toRem(3) });
 export const MoreDots = style([
   Pill,
-  { fontSize: toRem(10), lineHeight: 1.2, paddingInline: toRem(4), paddingBlock: 0 },
+  {
+    fontSize: toRem(10),
+    fontVariantNumeric: 'tabular-nums',
+    lineHeight: 1.2,
+    paddingInline: toRem(4),
+    paddingBlock: 0,
+  },
 ]);
 export const FinishedDot = styleVariants({
   completed: [dot, { backgroundColor: color.Success.Main }],

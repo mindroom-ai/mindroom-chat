@@ -71,14 +71,14 @@ export function WorkflowRunShelf({
               {t('mindroomUi.workflowRun.shelf.count', { count: members.length })}
             </span>
             {senderName && (
-              <>
+              <span className={css.ShelfSender}>
                 <span className={css.Muted} aria-hidden="true">
                   ·
                 </span>
                 <span className={css.Subtitle} title={senderName} {...ownDirectionLine}>
                   {senderName}
                 </span>
-              </>
+              </span>
             )}
           </span>
           <span className={css.ShelfSummary} {...ownDirectionLine}>

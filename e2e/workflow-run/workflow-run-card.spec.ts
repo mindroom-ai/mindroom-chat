@@ -120,6 +120,47 @@ test.describe('workflow run cards fixture', () => {
   }
 });
 
+test('keeps crowded live headers and a 12-run German shelf readable at phone width', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=de&layout=stress');
+
+  const shelf = page.getByRole('button', { name: /12 Workflows/ });
+  const count = shelf.getByText('12 Workflows', { exact: true });
+  const status = shelf.getByText('Alle abgeschlossen', { exact: true });
+  await expect(status).toBeVisible();
+  await expect(shelf.getByText('+4', { exact: true })).toBeVisible();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  const countBox = (await count.boundingBox())!;
+  const statusBox = (await status.boundingBox())!;
+  expect
+    .soft(countBox.x + countBox.width, 'shelf count ends before the status pill')
+    .toBeLessThanOrEqual(statusBox.x);
+
+  const live = page.locator('[data-workflow-run-status="running"]');
+  for (const text of ['Audit the sample module', 'audit-module', 'Versuch 2', 'Großer Lauf']) {
+    const label = live.getByText(text, { exact: true });
+    await expect(label).toBeVisible();
+    expect
+      .soft(
+        await label.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        `${text} is not clipped`
+      )
+      .toBe(true);
+  }
+  const segments = live.locator('[data-workflow-run-progress] > span');
+  await expect(segments).toHaveCount(2);
+  await expect.soft(segments.nth(1)).toHaveCSS('animation-name', 'none');
+  await expectNoOverflow(page);
+  await page.screenshot({
+    path: testInfo.outputPath('workflow-run-crowded-phone.png'),
+    fullPage: true,
+  });
+});
+
 test('keeps a dark Arabic workflow shelf and open phases within the phone viewport', async ({
   page,
 }, testInfo) => {

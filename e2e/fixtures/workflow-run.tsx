@@ -34,6 +34,7 @@ import { BackgroundJobRow } from '../../src/app/background-jobs/BackgroundJobRow
 import { WorkflowPanel } from '../../src/app/subagents/workflow/WorkflowPanel';
 
 const params = new URLSearchParams(location.search);
+const stressLayout = params.get('layout') === 'stress';
 applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
 
 const ROOM_ID = '!fixture-wf:example.test';
@@ -150,10 +151,10 @@ const createFixtureClient = () => {
         statusText:
           'Checking session and token changes against the compatibility checklist. Next, compare the sample exports, confirm the migration examples still work, and summarize changes for the release readiness.',
         status: 'running',
-        attempt: 1,
+        attempt: stressLayout ? 2 : 1,
         startedAt: nowSec - 95,
         endedAt: null,
-        large: false,
+        large: stressLayout,
         counts: {
           queued: 4,
           running: 8,
@@ -530,11 +531,13 @@ const cards: WorkflowRunCardData[] = [
   },
 ];
 
-const shelfEvents = [
-  workflowEvent(1),
-  workflowEvent(2, { status: 'failed', costUsd: null }),
-  workflowEvent(3, { status: 'cancelled' }),
-];
+const shelfEvents = stressLayout
+  ? Array.from({ length: 12 }, (_, i) => workflowEvent(i + 1))
+  : [
+      workflowEvent(1),
+      workflowEvent(2, { status: 'failed', costUsd: null }),
+      workflowEvent(3, { status: 'cancelled' }),
+    ];
 const shelf = planWorkflowRunShelves({
   roomId: ROOM_ID,
   events: shelfEvents,
@@ -620,7 +623,9 @@ function Fixture() {
             display: 'flex',
             flexDirection: 'column',
             gap: 20,
-            padding: 20,
+            paddingBlock: 20,
+            // Reserve more room for the message gutter on the narrow timeline fixture.
+            paddingInline: stressLayout ? 40 : 20,
             maxWidth: 720,
             blockSize: '100dvh',
             overflowY: 'auto',
@@ -636,7 +641,12 @@ function Fixture() {
                 sender={AGENT}
               />
             ))}
-            <WorkflowRunShelf group={shelf} roomId={ROOM_ID} threadId={THREAD_ID} />
+            <WorkflowRunShelf
+              group={shelf}
+              roomId={ROOM_ID}
+              threadId={THREAD_ID}
+              senderName={stressLayout ? 'Sample Automation Agent' : undefined}
+            />
           </section>
           {openedGraph && (
             <div style={{ display: 'flex', blockSize: 360, flexShrink: 0 }}>

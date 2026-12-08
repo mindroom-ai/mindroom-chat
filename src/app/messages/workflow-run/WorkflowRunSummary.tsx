@@ -252,8 +252,8 @@ type RunBadgesView = Pick<WorkflowRunView, 'name' | 'title' | 'status' | 'attemp
 const workflowSlug = (view?: RunBadgesView) =>
   view?.title && view.name !== view.title ? view.name : undefined;
 
-export const hasWorkflowRunBadges = (view?: RunBadgesView, showRunBadges = true): boolean =>
-  !!(workflowSlug(view) || (showRunBadges && view && (view.attempt > 1 || view.large)));
+export const hasWorkflowRunBadges = (view: RunBadgesView): boolean =>
+  Boolean(workflowSlug(view)) || view.attempt > 1 || view.large;
 
 export function WorkflowRunBadges({
   view,
@@ -307,16 +307,18 @@ export function WorkflowRunTitleBadges({
         </>
       ) : (
         <div className={css.LiveIdentity}>
-          <span
-            className={
-              view?.status === 'waiting'
-                ? css.LiveStatusDot.waiting
-                : `${css.LiveStatusDot.active} ${css.Pulse}`
-            }
-            aria-hidden="true"
-          />
-          <span className={css.Title} title={heading} {...ownDirectionLine}>
-            {heading}
+          <span className={css.LiveHeadline}>
+            <span
+              className={
+                view?.status === 'waiting'
+                  ? css.LiveStatusDot.waiting
+                  : `${css.LiveStatusDot.active} ${css.Pulse}`
+              }
+              aria-hidden="true"
+            />
+            <span className={css.Title} title={heading} {...ownDirectionBlock}>
+              {heading}
+            </span>
           </span>
           {badges}
         </div>
