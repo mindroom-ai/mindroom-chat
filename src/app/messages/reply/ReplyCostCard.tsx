@@ -1,7 +1,10 @@
 import React, { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
+import {
+  unknownRunAmounts,
+  type ThreadConversationCost,
+} from '../../event-store/threads/threadConversationCost';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { MICROS_PER_USD, sumAiRunCostMicros, type AiRunInfo } from '../../matrix/protocol/aiRun';
 import { formatCostUsd, formatConversationCostUsd } from '../agent-run/aiRunDisplay';
@@ -145,6 +148,9 @@ export function ReplyCostCard({
   const throughReply = eventId ? threadCost?.byEventId.get(eventId) : undefined;
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
+  const replyCostUnknown = Boolean(
+    threadCost?.replies[index]?.costUnknown || unknownRunAmounts(info, {}).cost
+  );
   const historyComplete = threadCost?.historyComplete === true;
   const conversationCost =
     throughReply &&
@@ -164,7 +170,7 @@ export function ReplyCostCard({
         <div className={css.CostFigure}>
           <span className={css.CostLabel}>{replyLabel}</span>
           <span className={css.CostValue}>
-            {formatConversationCostUsd(replyCost, !info.costUnknown, t, language)}
+            {formatConversationCostUsd(replyCost, !replyCostUnknown, t, language)}
           </span>
           {parts.length > 1 &&
             parts.map(({ field, label, usd }) => (

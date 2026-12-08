@@ -206,6 +206,25 @@ describe('ReplyDetails', () => {
     expect(costCard()?.textContent).toContain('3 loaded replies');
   });
 
+  it('shows a lower bound for a stopped workflow-priced reply before and after history loads', () => {
+    const { events, cost } = costThread([
+      { status: 'cancelled', cost: { workflows_usd: '0.255' } },
+      { status: 'completed', cost: { usd: '0.255' } },
+    ]);
+    const stopped = getAiRunInfo(events[0]!.getContent())!;
+    const completed = getAiRunInfo(events[1]!.getContent())!;
+
+    render(stopped, '$r1');
+    expect(replyCostFigure()?.textContent).toBe('Workflows≥ $0.25');
+
+    render(stopped, '$r1', cost);
+    expect(replyCostFigure()?.textContent).toBe('Workflows≥ $0.25');
+    expect(bars().map((bar) => bar.textContent)).toEqual(['Reply 1: ≥ $0.25', 'Reply 2: $0.26']);
+
+    render(completed, '$r2', cost);
+    expect(replyCostFigure()?.textContent).toBe('This reply$0.26');
+  });
+
   it('keeps exact numbering when all replies are loaded but spend is unknown', () => {
     render(reply, '$r2', thread([0.12, 0.006], true, [], true));
     expect(costCard()?.textContent).toContain('≥ $0.12');

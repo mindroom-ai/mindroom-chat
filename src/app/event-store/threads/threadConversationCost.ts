@@ -154,7 +154,7 @@ export const summarizeThreadConversationCost = (
     replies.push({
       eventId,
       usd: replyMicros / MICROS_PER_USD,
-      ...(run?.costUnknown === true ? { costUnknown: true } : {}),
+      ...(unknown.cost ? { costUnknown: true } : {}),
     });
     byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
   });

@@ -449,25 +449,36 @@ describe('summarizeThreadConversationCost', () => {
     });
   });
 
-  it.each(['cancelled', 'error', 'interrupted'])(
-    "is a lower bound when a reply ended %s with only its subagents' cost",
-    (status) => {
+  it.each([
+    ['cancelled', 'workflows_usd'],
+    ['error', 'subagents_usd'],
+    ['interrupted', 'subagents_usd'],
+  ])(
+    'marks a %s reply with only %s as partial but keeps the next reply exact',
+    (status, costKey) => {
       const cost = summarizeThreadConversationCost(
         [
           message('$r1', AGENT, '0.01'),
           message('$r2', AGENT, undefined, {
-            'io.mindroom.ai_run': { version: 1, status, cost: { subagents_usd: '0.5' } },
+            'io.mindroom.ai_run': { version: 1, status, cost: { [costKey]: '0.255' } },
           }),
+          message('$r3', AGENT, '0.20'),
         ],
         { historyComplete: true, isTrustedSender }
       );
 
       expect(cost?.complete).toBe(false);
       expect(cost?.byEventId.get('$r2')).toEqual({
-        usd: 0.51,
+        usd: 0.265,
         replyCount: 2,
         hasUnknownCost: true,
       });
+      expect(cost?.byEventId.get('$r3')?.hasUnknownCost).toBe(true);
+      expect(cost?.replies).toEqual([
+        { eventId: '$r1', usd: 0.01 },
+        { eventId: '$r2', usd: 0.255, costUnknown: true },
+        { eventId: '$r3', usd: 0.2 },
+      ]);
     }
   );
 
