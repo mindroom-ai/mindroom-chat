@@ -64,10 +64,6 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     return this.peer !== undefined;
   }
 
-  get mxcSidecar() {
-    return this.peer?.hello.capabilities.mxc ?? false;
-  }
-
   update(target: MatrixHttpTargetSpec) {
     if (this.peer && this.hintChanged(this.target, target, this.peer)) this.peer = undefined;
     this.target = target;

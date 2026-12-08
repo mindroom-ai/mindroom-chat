@@ -11,7 +11,6 @@ export const serverAt = (mx: MatrixClient, apiUrl: string): MindroomServer => {
   const transport = mindroomTransport(mx, { directOrigin: apiUrl });
   const server: MindroomServer = knownServers.get(transport) ?? {
     origin: apiUrl,
-    capabilities: transport.capabilities,
     request: <T>(path: string, init?: RequestInit) => transport.request<T>(path, init),
     send: (path, init) => transport.send(path, init),
     openSocket: (path) => transport.openSocket(path),

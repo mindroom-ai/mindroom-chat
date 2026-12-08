@@ -6,14 +6,6 @@ import {
   untilAborted,
 } from './mindroomRequestError';
 
-export type MindroomTransportCapabilities = {
-  http: boolean;
-  directHttp: boolean;
-  websockets: boolean;
-  directToken: boolean;
-  mxcSidecar: boolean;
-  activeCarrier: 'direct' | 'matrix' | 'unknown';
-};
 export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
 
 export type MindroomCarrierKind = 'direct' | 'matrix';
@@ -27,7 +19,6 @@ export type MindroomRequestInit = RequestInit & {
   background?: boolean;
 };
 export type MindroomCarrier = {
-  readonly mxcSidecar?: boolean;
   readonly hasPeer?: boolean;
   readonly advertised?: boolean;
   update?(target: MatrixHttpTargetSpec): void;

@@ -166,7 +166,6 @@ it('serverAt uses the configured HTTP loopback origin directly from an HTTPS web
   vi.stubGlobal('location', { protocol: 'https:' });
   const answers = fakeFetch();
   const { result } = renderHook(() => serverAt(mx, origin), { wrapper: signedIn(origin) });
-  expect(result.current.capabilities).toMatchObject({ http: true, activeCarrier: 'direct' });
   const path = '/api/plugins/notes/hello';
   await expect(result.current.request(path)).resolves.toEqual({});
   expect(answers.signInOrigins()).toEqual([origin]);

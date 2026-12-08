@@ -161,7 +161,6 @@ describe('useAgentMindroomServer', () => {
         transport: {
           directOrigin: DEPLOYMENT,
           hasMatrix: true,
-          capabilities: { http: true, directHttp: true },
         },
       });
       expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toMatchObject({
@@ -170,7 +169,6 @@ describe('useAgentMindroomServer', () => {
         transport: {
           directOrigin: PERSONAL,
           hasMatrix: true,
-          capabilities: { http: true, directHttp: true },
         },
       });
       expect(resolve({ trustedApiUrls: [PUBLISHED] }, null, 'room')).toMatchObject({
@@ -178,7 +176,6 @@ describe('useAgentMindroomServer', () => {
         transport: {
           directOrigin: undefined,
           hasMatrix: true,
-          capabilities: { http: true, directHttp: false },
         },
       });
     });

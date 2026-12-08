@@ -14,9 +14,6 @@ export const lazyMatrixHttpCarrier = (mx: MatrixClient, initialTarget: MatrixHtt
     get hasPeer() {
       return carrier?.hasPeer ?? false;
     },
-    get mxcSidecar() {
-      return carrier?.mxcSidecar ?? false;
-    },
     async send(path, init) {
       const { MatrixHttpCarrier: Carrier } = await import('./matrixHttpTransport');
       if (closed) throw cancelled();

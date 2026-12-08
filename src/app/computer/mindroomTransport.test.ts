@@ -73,7 +73,6 @@ it('does not cache or install carriers and listeners for a closed Matrix client'
   };
   const transport = mindroomTransport(mx, target);
   expect(transport.hasMatrix).toBe(false);
-  expect(transport.capabilities.http).toBe(false);
   await expect(transport.send(PATH)).rejects.toMatchObject({ status: 0 });
   expect(mindroomTransport(mx, target)).not.toBe(transport);
   expect(mindroomTransports.has(mx)).toBe(false);
@@ -81,13 +80,13 @@ it('does not cache or install carriers and listeners for a closed Matrix client'
 });
 
 it('uses a legacy direct server without probing it', async () => {
-  const { transport, request } = fake();
+  const { transport, request, send } = fake();
   await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     `${ORIGIN}/api/client-sessions`,
     `${ORIGIN}${PATH}`,
   ]);
-  expect(transport.capabilities.activeCarrier).toBe('direct');
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('allows a five-second direct response its full budget while Matrix is speculative', async () => {
@@ -274,6 +273,43 @@ it('propagates AbortError without Matrix failover or backoff', async () => {
   expect(send).not.toHaveBeenCalled();
   await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
   expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('checks the direct bearer after a pre-open socket close even during direct backoff', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    'WebSocket',
+    class extends EventTarget {
+      constructor(
+        _url: URL,
+        readonly protocols: string[]
+      ) {
+        super();
+      }
+    }
+  );
+  const { transport, target, signIn, send, request } = fake();
+  const path = '/api/plugins/notes/live';
+  const first = await transport.openSocket(path);
+
+  target.mockRejectedValueOnce(new TypeError('direct connection lost'));
+  expect(await (await transport.send(PATH)).text()).toBe('matrix');
+  first.dispatchEvent(new CloseEvent('close', { code: 1006 }));
+  send.mockClear();
+  request.mockClear();
+  target.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  signIn.mockResolvedValueOnce(
+    Response.json({ session_token: 'renewed', expires_at: Date.now() / 1000 + 3600 })
+  );
+
+  const next = await transport.openSocket(path);
+
+  expect(send).not.toHaveBeenCalled();
+  const [url, init] = request.mock.calls[0] ?? [];
+  expect(url).toBe(`${ORIGIN}${PATH}`);
+  expect(init?.method ?? 'GET').toBe('GET');
+  expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session');
+  expect(next).toMatchObject({ protocols: ['mindroom-session', 'mindroom-session.renewed'] });
 });
 
 it('rejects cross-origin paths and Matrix-only token and websocket requests', async () => {

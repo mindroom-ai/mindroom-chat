@@ -152,12 +152,10 @@ describe('useRoomMindroomServer', () => {
     expect(server(null, DEPLOYMENT, [PUBLISHED]).transport).toMatchObject({
       directOrigin: DEPLOYMENT,
       hasMatrix: true,
-      capabilities: { http: true, directHttp: true },
     });
     expect(server(null, undefined, [PUBLISHED]).transport).toMatchObject({
       directOrigin: undefined,
       hasMatrix: true,
-      capabilities: { http: true, directHttp: false },
     });
   });
 

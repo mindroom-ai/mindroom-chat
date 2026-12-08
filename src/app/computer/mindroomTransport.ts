@@ -26,7 +26,6 @@ import {
   type MatrixHttpTargetSpec,
   type MindroomCarrier,
   type MindroomRequestInit,
-  type MindroomTransportCapabilities,
 } from '../lib/mindroomHttp';
 
 import { disposeMindroomTransports, mindroomTransports } from './mindroomTransportLifecycle';
@@ -91,8 +90,6 @@ const readWithBackup = async <T>(
 };
 
 export class MindroomTransport {
-  readonly capabilities: MindroomTransportCapabilities;
-
   private backoff = 0;
 
   private retryAt = 0;
@@ -107,14 +104,6 @@ export class MindroomTransport {
     private readonly direct?: ClientSessions,
     private readonly matrix?: MindroomCarrier
   ) {
-    this.capabilities = {
-      http: !!(direct || matrix),
-      directHttp: !!direct,
-      websockets: !!direct,
-      directToken: !!direct,
-      mxcSidecar: false,
-      activeCarrier: direct && !matrix ? 'direct' : 'unknown',
-    };
     if (direct && matrix) globalThis.window?.addEventListener('online', this.resetBackoff);
   }
 
@@ -162,12 +151,8 @@ export class MindroomTransport {
       validateMindroomPath(path);
       return this.matrix.send(path, signal === init.signal ? init : { ...init, signal });
     };
-    const consumeMatrix = async (response: Response, signal?: AbortSignal | null) => {
-      const value = await untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
-      this.capabilities.activeCarrier = 'matrix';
-      this.capabilities.mxcSidecar = this.matrix?.mxcSidecar ?? false;
-      return value;
-    };
+    const consumeMatrix = (response: Response, signal?: AbortSignal | null) =>
+      untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
     if (this.direct && carrier !== 'matrix' && !backedOff) {
       const direct = this.direct;
       const read = isMindroomRead(init.method);
@@ -239,7 +224,6 @@ export class MindroomTransport {
       if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
       const result = await untilAborted(Promise.resolve(consume(response)), attemptSignal);
       this.resetBackoff();
-      this.capabilities.activeCarrier = 'direct';
       return result;
     } catch (error) {
       const expired = deadline?.expired() ?? false;
@@ -321,7 +305,7 @@ export class MindroomTransport {
 
   async openSocket(path: string): Promise<WebSocket> {
     if (!this.direct || this.disposed) throw noDirect();
-    return this.direct.openSocket(path, () => this.send('/api/plugins'));
+    return this.direct.openSocket(path);
   }
 
   beforeRevoke(fn: () => Promise<unknown>): () => void {
