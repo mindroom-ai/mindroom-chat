@@ -10,6 +10,8 @@
  * it needs a reload.
  */
 
+export type CanvasMediaUsage = { canvases: number; canvasPixels: number };
+
 const BYTES_PER_MB = 1024 * 1024;
 
 const toMb = (bytes: number): number => Math.round((bytes / BYTES_PER_MB) * 10) / 10;
@@ -18,6 +20,9 @@ const wasmMemories: WeakRef<WebAssembly.Memory>[] = [];
 // The same memory can be exported under several names or by several instances.
 let seenMemories = new WeakSet<WebAssembly.Memory>();
 const objectUrlBytes = new Map<string, number>();
+// Replacing the canvas document replaces the wrapper's inner frame, even with the same wrapper.
+// Weak keys let reports survive effect replays without keeping detached frames alive.
+const frameCanvasMemory = new WeakMap<Window, CanvasMediaUsage>();
 let uninstallHooks: (() => void) | undefined;
 // Bumped by each uninstall: a load or a kept wrapper of an older installation records nothing.
 let generation = 0;
@@ -150,10 +155,31 @@ export const readWasmMemoryMb = (): number | undefined => {
   return live > 0 ? toMb(bytes) : undefined;
 };
 
+/** Only host-owned canvas wrappers, including those in hidden Activities. */
+export const canvasFrames = () =>
+  document.querySelectorAll<HTMLIFrameElement>('iframe[data-canvas-frame]');
+
+/** The canvas page sits in the first child frame of its opaque wrapper. */
+export const canvasFrameWindow = (frame: HTMLIFrameElement | null): Window | undefined => {
+  const wrapper = frame?.contentWindow;
+  // The wrapper is cross-origin, where reading a frame it does not hold yet throws.
+  return wrapper && wrapper.frames.length > 0 ? wrapper.frames[0] : undefined;
+};
+
+export const setFrameCanvasMemory = (
+  frame: HTMLIFrameElement,
+  usage: CanvasMediaUsage | null
+): void => {
+  const win = canvasFrameWindow(frame);
+  if (!win) return;
+  if (usage) frameCanvasMemory.set(win, usage);
+  else frameCanvasMemory.delete(win);
+};
+
 /**
  * The `memory.media` counters. Decoded image and canvas sizes are estimates at 4 bytes a pixel,
- * from the elements in the document only: an image still decoded after it left the DOM, or a
- * canvas never attached, is not seen.
+ * from the elements in the document and canvas totals reported by sandboxed canvas frames.
+ * An image still decoded after it left the DOM, or a canvas never attached, is not seen.
  */
 export const readMediaMemory = () => {
   let blobBytes = 0;
@@ -175,6 +201,14 @@ export const readMediaMemory = () => {
   for (let index = 0; index < canvases.length; index += 1) {
     canvasPixels += canvases[index]!.width * canvases[index]!.height;
   }
+  let canvasCount = canvases.length;
+  for (const frame of canvasFrames()) {
+    const win = canvasFrameWindow(frame);
+    const usage = win && frameCanvasMemory.get(win);
+    if (!usage) continue;
+    canvasCount += usage.canvases;
+    canvasPixels += usage.canvasPixels;
+  }
   return {
     object_urls: objectUrlBytes.size,
     object_url_mb: toMb(blobBytes),
@@ -182,7 +216,7 @@ export const readMediaMemory = () => {
     image_decoded_mb: toMb(imagePixels * 4),
     media_elements:
       document.getElementsByTagName('video').length + document.getElementsByTagName('audio').length,
-    canvases: canvases.length,
+    canvases: canvasCount,
     canvas_mb: toMb(canvasPixels * 4),
   };
 };

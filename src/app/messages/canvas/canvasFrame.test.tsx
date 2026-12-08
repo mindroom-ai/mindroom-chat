@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act, startTransition, Suspense, useLayoutEffect, useRef } from 'react';
+import { Activity, act, startTransition, Suspense, useLayoutEffect, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readMediaMemory } from '../../diagnostics/mediaMemory';
 import type { DesktopBridge } from '../../lib/desktopBridge';
+import { CANVAS_MEDIA_MESSAGE } from './canvasDocument';
 import { CANVAS_FRAME_READY, useCanvasFrame } from './canvasFrame';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,10 +30,11 @@ const setDesktop = (enabled: boolean): void => {
   Object.defineProperty(window, 'mindroomDesktop', { configurable: true, value: bridge });
 };
 
-const stubFrameWindow = (frame: HTMLIFrameElement) => {
+const stubFrameWindow = (frame: HTMLIFrameElement, inner?: Window) => {
+  const win = frame.contentWindow!;
   const postMessage = vi.fn();
-  const win = { postMessage } as unknown as Window;
-  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: win });
+  win.postMessage = postMessage;
+  if (inner) Object.defineProperty(win, 'frames', { configurable: true, value: [inner] });
   return { win, postMessage };
 };
 
@@ -39,6 +42,26 @@ const sendReady = (source: Window | null, origin = 'null', data: unknown = CANVA
   act(() => {
     window.dispatchEvent(new MessageEvent('message', { source, origin, data }));
   });
+};
+
+const reportMedia = (
+  source: Window,
+  canvases = 2,
+  origin = 'null',
+  canvasPixels = canvases * 512 * 512
+) => {
+  window.dispatchEvent(
+    new MessageEvent('message', {
+      source,
+      origin,
+      data: {
+        type: CANVAS_MEDIA_MESSAGE,
+        version: 1,
+        canvases,
+        canvasPixels,
+      },
+    })
+  );
 };
 
 describe('useCanvasFrame', () => {
@@ -72,16 +95,30 @@ describe('useCanvasFrame', () => {
       const result = useCanvasFrame(doc, ref, onLoad);
       latestResult = result;
       const { generation, ...frameProps } = result;
-      return <iframe key={`${extraKey}:${generation}`} ref={ref} title="Canvas" {...frameProps} />;
+      return (
+        <iframe
+          key={`${extraKey}:${generation}`}
+          data-canvas-frame=""
+          ref={ref}
+          title="Canvas"
+          {...frameProps}
+        />
+      );
     }
-    const render = (next = props) => {
-      act(() => root.render(<Harness {...next} />));
+    const render = (next = props, mode: 'visible' | 'hidden' = 'visible') => {
+      act(() =>
+        root.render(
+          <Activity mode={mode}>
+            <Harness {...next} />
+          </Activity>
+        )
+      );
     };
     render(props);
     return {
       render,
       result: () => latestResult!,
-      frame: () => container.querySelector('iframe')!,
+      frame: () => container.querySelector<HTMLIFrameElement>('iframe[data-canvas-frame]')!,
     };
   };
 
@@ -106,6 +143,114 @@ describe('useCanvasFrame', () => {
     harness.render({ doc: '<p>v2</p>', onLoad });
     expect(harness.result()).toEqual({ srcDoc: '<p>v2</p>', onLoad, generation: 0 });
     expect(harness.frame()).toBe(first);
+  });
+
+  it.each(['srcDoc', 'desktop'])('updates and clears canvas memory in %s frames', (mode) => {
+    setDesktop(mode === 'desktop');
+    const onLoad = vi.fn();
+    const harness = renderHarness({ doc: '<p>v1</p>', onLoad });
+    const frame = harness.frame();
+    const inner = {} as Window;
+    const { win } = stubFrameWindow(frame, inner);
+    const unrelated = container.appendChild(document.createElement('iframe'));
+    const unrelatedInner = {} as Window;
+    stubFrameWindow(unrelated, unrelatedInner);
+
+    reportMedia(win);
+    reportMedia(inner, 2, 'https://example.org');
+    reportMedia(unrelatedInner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+    reportMedia(inner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
+    reportMedia(inner, 1);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
+
+    harness.render({ doc: '<p>v2</p>', onLoad });
+    const current = harness.frame();
+    // A srcDoc navigation replaces the wrapper's inner frame, even when its element stays mounted.
+    const currentInner = {} as Window;
+    stubFrameWindow(current, currentInner);
+    reportMedia(inner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+    reportMedia(currentInner);
+    expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 2 });
+
+    act(() => root.render(null));
+    container.append(current);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+  });
+
+  it('counts a backing size change reported while an Activity is hidden', () => {
+    const props = { doc: '<p>Canvas</p>', onLoad: vi.fn() };
+    const harness = renderHarness(props);
+    const frame = harness.frame();
+    const inner = {} as Window;
+    stubFrameWindow(frame, inner);
+    reportMedia(inner, 1);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
+
+    harness.render(props, 'hidden');
+    expect(frame.style.display).toBe('none');
+    reportMedia(inner, 1, 'null', 512 * 1024);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 2 });
+
+    harness.render(props);
+    expect(harness.frame()).toBe(frame);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 2 });
+  });
+
+  it('does not count a frame reinserted after unmounting a hidden Activity', () => {
+    const props = { doc: '<p>Canvas</p>', onLoad: vi.fn() };
+    const harness = renderHarness(props);
+    const frame = harness.frame();
+    const inner = {} as Window;
+    const { win } = stubFrameWindow(frame, inner);
+    reportMedia(inner, 1);
+
+    harness.render(props, 'hidden');
+    expect(frame.isConnected).toBe(true);
+    expect(frame.style.display).toBe('none');
+    act(() => root.render(null));
+    expect(frame.isConnected).toBe(false);
+
+    // Reinsert before sampling so a disconnected-frame sweep cannot hide a stale report.
+    container.append(frame);
+    expect(frame.contentWindow).not.toBe(win);
+    expect(readMediaMemory()).toMatchObject({ canvases: 0, canvas_mb: 0 });
+  });
+
+  it('keeps canvas memory when effects reconnect without replacing the iframe', async () => {
+    const gate = new Promise<never>(() => {});
+    function Scene({ block }: { block: boolean }) {
+      const ref = useRef<HTMLIFrameElement>(null);
+      const { generation, ...frameProps } = useCanvasFrame('<p>same</p>', ref, () => undefined);
+      if (block) throw gate;
+      return (
+        <iframe key={generation} data-canvas-frame="" ref={ref} title="Canvas" {...frameProps} />
+      );
+    }
+    const render = (block: boolean) =>
+      act(async () => {
+        root.render(
+          <Suspense fallback={<p>Loading</p>}>
+            <Scene block={block} />
+          </Suspense>
+        );
+      });
+    await render(false);
+    const frame = container.querySelector('iframe')!;
+    const inner = {} as Window;
+    stubFrameWindow(frame, inner);
+    reportMedia(inner, 1);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
+
+    // Suspense disconnects the layout effects without removing the iframe.
+    await render(true);
+    expect(container.textContent).toBe('Loading');
+    await render(false);
+    expect(container.textContent).toBe('');
+    expect(container.querySelector('iframe')).toBe(frame);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
   });
 
   it('uses /canvas-frame.html in the desktop app, posts once after opaque ready, and counts loads per frame', () => {

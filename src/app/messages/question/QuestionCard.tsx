@@ -64,10 +64,6 @@ const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEv
 const FOLDED = Object.entries({
   height: '0px',
   opacity: '0',
-  'margin-block-start': '0px',
-  'padding-block-start': '0px',
-  'padding-block-end': '0px',
-  'border-width': '0px',
 });
 const FOLD_TRANSITION = transition(
   FOLDED.map(([property]) => property),
@@ -108,11 +104,7 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
       setFolding(false);
       return undefined;
     }
-    const starts = others.map((row) => {
-      const height = `${row.offsetHeight}px`;
-      const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
-      return { height, marginBlockStart, paddingBlockStart, paddingBlockEnd };
-    });
+    const starts = others.map((row) => `${row.offsetHeight}px`);
     let live = true;
     const finish = () => {
       if (live) setFolding(false);
@@ -134,10 +126,12 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
       return stopPulse;
     }
     card.style.width = `${openWidth.current ?? width}px`;
-    others.forEach((row, i) =>
-      Object.assign(row.style, starts[i], { transition: 'none', opacity: '1' })
-    );
-    others.forEach((row) => void getComputedStyle(row).opacity);
+    others.forEach(({ style }, i) => {
+      style.overflow = 'hidden';
+      style.height = starts[i]!;
+      style.opacity = '1';
+    });
+    void card.offsetHeight;
     others.forEach(({ style }) => {
       style.transition = 'opacity 180ms linear';
       style.opacity = '0.35';
@@ -165,6 +159,7 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
       detach.forEach((stop) => stop());
       card.style.width = '';
       others.forEach(({ style }) => {
+        style.overflow = '';
         style.transition = '';
         FOLDED.forEach(([property]) => style.removeProperty(property));
       });
@@ -299,22 +294,26 @@ export function QuestionCard({
               disabled={answer ? !chosen : !canAnswer || pending}
               onClick={() => (answer ? setPeek((shown) => !shown) : choose(option.key))}
             >
-              <span className={css.Emoji} aria-hidden>
-                {option.key}
-              </span>
-              <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
-                {option.label}
-              </Text>
-              {chosen && (
-                <span className={css.Chosen}>
-                  <Icon size="50" src={Icons.Check} />
-                  <span className={css.ChosenText}>
-                    {answererName
-                      ? t('mindroomUi.messages.questionCard.nameChose', { name: answererName })
-                      : t('mindroomUi.messages.questionCard.youChose')}
+              <span className={css.OptionSlot}>
+                <span className={css.OptionFace}>
+                  <span className={css.Emoji} aria-hidden>
+                    {option.key}
                   </span>
+                  <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
+                    {option.label}
+                  </Text>
+                  {chosen && (
+                    <span className={css.Chosen}>
+                      <Icon size="50" src={Icons.Check} />
+                      <span className={css.ChosenText}>
+                        {answererName
+                          ? t('mindroomUi.messages.questionCard.nameChose', { name: answererName })
+                          : t('mindroomUi.messages.questionCard.youChose')}
+                      </span>
+                    </span>
+                  )}
                 </span>
-              )}
+              </span>
             </button>
           );
         })}

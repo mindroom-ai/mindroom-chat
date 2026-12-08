@@ -157,12 +157,12 @@ const newestReply = (replies: Shown[]): Shown | undefined =>
 
 /** A thread's message as the timeline gives it to a plugin's message renderer: its newest edit. */
 const threadMessagePluginEvent = (
-  room: Room,
+  roomId: string,
   event: MatrixEvent,
   content: Readonly<Record<string, unknown>>
 ): PluginEvent => ({
   eventId: event.getId(),
-  roomId: room.roomId,
+  roomId,
   type: event.getType(),
   sender: event.getSender() ?? '',
   content,
@@ -182,7 +182,8 @@ export const threadRootPluginEvent = (
   }
   const thread = room.getThread(entry.threadRootId);
   const root = thread?.rootEvent ?? room.findEventById(entry.threadRootId);
-  return root ? threadMessagePluginEvent(room, root, shownOf(root, thread).content) : undefined;
+  if (!root) return undefined;
+  return threadMessagePluginEvent(room.roomId, root, shownOf(root, thread).content);
 };
 
 const countsAsNews = (
@@ -222,6 +223,20 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
     kind: 'text',
     text: text.slice(0, PREVIEW_LENGTH),
     ...(localization ? { localization } : {}),
+  };
+};
+
+const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
+  const pluginEvent = threadMessagePluginEvent(roomId, event, content);
+  return {
+    eventId: pluginEvent.eventId ?? '',
+    senderId: pluginEvent.sender,
+    ts: event.getTs(),
+    preview: previewOf(content),
+    // Return a fresh copy without retaining the SDK event.
+    get event(): PluginEvent {
+      return { ...pluginEvent };
+    },
   };
 };
 
@@ -451,20 +466,13 @@ export const readThreadSignals = (
       .filter(({ event }) => !isAgent(event.getSender()))
       .map(({ event, editTs, finish }) => finish?.getTs() ?? editTs ?? event.getTs())
   );
-  const toReply = ({ event, content }: Shown): ThreadReply => ({
-    eventId: event.getId() ?? '',
-    senderId: event.getSender() ?? '',
-    ts: event.getTs(),
-    preview: previewOf(content),
-    // Only presentation code that requests plugin previews needs this projection. The SDK
-    // reads the same signals without importing the registry (which imports the SDK).
-    get event() {
-      return threadMessagePluginEvent(room, event, content);
-    },
-  });
-  const lastReply = newest ? toReply(newest) : undefined;
+  const lastReply = newest ? toReply(room.roomId, newest) : undefined;
   const lastOtherReply =
-    newestOther === newest ? lastReply : newestOther ? toReply(newestOther) : undefined;
+    newestOther === newest
+      ? lastReply
+      : newestOther
+        ? toReply(room.roomId, newestOther)
+        : undefined;
 
   // Keep the cached cleanup signal fresh without changing the viewer's waiting deadline.
   const waitingApproval =

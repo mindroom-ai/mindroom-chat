@@ -674,6 +674,23 @@ describe('opt-in deep diagnostic trace', () => {
     });
   });
 
+  it.each(['m.reaction/txn1', 'm.room.message/txn2/?fixture=1'])(
+    'records a PUT to %s as a Matrix send',
+    async (route) => {
+      await setDeepTraceEnabled(true, storage);
+      const request = new Request(
+        `https://matrix.example.org/_matrix/client/v3/rooms/!room:example.org/send/${route}`,
+        { method: 'PUT' }
+      );
+      const baseFetch = vi.fn().mockResolvedValue(new Response('{}'));
+      await traceDeepDiagnosticFetch(baseFetch, request);
+
+      const { events } = await readDeepTraceSnapshot();
+      const sent = events.filter(({ name }) => name === 'network.matrix.client.put.complete');
+      expect(sent).toMatchObject([{ data: { endpoint_kind: 'send', status: 200 } }]);
+    }
+  );
+
   it('allowlists Matrix and cache operation strings in persisted diagnostics', async () => {
     await setDeepTraceEnabled(true, storage);
     recordDeepTraceEvent('network.matrix.client.get.complete', {

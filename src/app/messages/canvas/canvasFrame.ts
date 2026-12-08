@@ -1,8 +1,30 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  canvasFrames,
+  canvasFrameWindow,
+  setFrameCanvasMemory,
+} from '../../diagnostics/mediaMemory';
 import { isDesktopApp } from '../../lib/nativeShell';
+import { CANVAS_MEDIA_MESSAGE, readCanvasMedia } from './canvasDocument';
 
 export const CANVAS_FRAME_SRC = '/canvas-frame.html';
 export const CANVAS_FRAME_READY = 'canvas-frame-ready';
+
+const receiveCanvasMedia = (event: MessageEvent): void => {
+  if (event.origin !== 'null' || event.data?.type !== CANVAS_MEDIA_MESSAGE) return;
+  for (const frame of canvasFrames()) {
+    const usage = readCanvasMedia(event, canvasFrameWindow(frame) ?? null);
+    if (!usage) continue;
+    setFrameCanvasMemory(frame, usage);
+    return;
+  }
+};
+
+// A hidden canvas can still post changed totals after its React effects disconnect.
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', receiveCanvasMedia);
+  import.meta.hot?.dispose(() => window.removeEventListener('message', receiveCanvasMedia));
+}
 
 /** Chooses `srcDoc` on web/phone or `/canvas-frame.html` handshake in the desktop shell. */
 export const useCanvasFrame = (

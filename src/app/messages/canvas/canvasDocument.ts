@@ -1,11 +1,15 @@
+import type { CanvasMediaUsage } from '../../diagnostics/mediaMemory';
 import { CANVAS_LIBRARY_NAMES, canvasLibraries } from './canvasLibraries';
 import { canvasThemeCss, FALLBACK_CANVAS_THEMES, type CanvasTheme } from './canvasTheme';
+
+export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';
 export const CANVAS_ESCAPE_MESSAGE = 'mindroom.canvas.escaped';
 export const CANVAS_ERROR_MESSAGE = 'mindroom.canvas.error';
 export const CANVAS_STATE_MESSAGE = 'mindroom.canvas.state';
 export const CANVAS_SIZE_MESSAGE = 'mindroom.canvas.size';
+export const CANVAS_MEDIA_MESSAGE = 'mindroom.canvas.media';
 
 /** Only the opaque page inside this host may resize its frame. */
 export const readCanvasSize = (
@@ -28,6 +32,35 @@ export const readCanvasSize = (
   )
     return undefined;
   return data.height;
+};
+
+const isMediaCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Accept canvas totals only from the host's own opaque inner frame. */
+export const readCanvasMedia = (
+  event: MessageEvent,
+  frame: Window | null
+): CanvasMediaUsage | null => {
+  if (!frame || event.source !== frame || event.origin !== 'null') return null;
+  const data: unknown = event.data;
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !('type' in data) ||
+    data.type !== CANVAS_MEDIA_MESSAGE ||
+    !('version' in data) ||
+    data.version !== 1 ||
+    !('canvases' in data) ||
+    !isMediaCount(data.canvases) ||
+    !('canvasPixels' in data) ||
+    !isMediaCount(data.canvasPixels)
+  )
+    return null;
+  return {
+    canvases: Math.min(Number.MAX_SAFE_INTEGER, Math.floor(data.canvases)),
+    canvasPixels: Math.min(Number.MAX_SAFE_INTEGER, Math.floor(data.canvasPixels)),
+  };
 };
 
 export const clampInlineCanvasHeight = (height: number): number =>
@@ -304,6 +337,38 @@ const sizeScript = `
   addEventListener('load', reportSize);
 `;
 
+/** Canvas backing sizes are not visible across the sandbox boundary. */
+const mediaScript = `
+  let mediaQueued = false;
+  let lastCanvases, lastCanvasPixels;
+  const dimension = (value) => Math.max(0, Math.floor(Number(value) || 0));
+  const queueMedia = () => {
+    if (mediaQueued || typeof requestAnimationFrame !== 'function') return;
+    mediaQueued = true;
+    requestAnimationFrame(() => {
+      mediaQueued = false;
+      const list = document.querySelectorAll('canvas');
+      const canvases = list.length;
+      let canvasPixels = 0;
+      list.forEach((canvas) => { canvasPixels += dimension(canvas.width) * dimension(canvas.height); });
+      if (canvases === lastCanvases && canvasPixels === lastCanvasPixels) return;
+      lastCanvases = canvases;
+      lastCanvasPixels = canvasPixels;
+      // Skip the wrapper, as size reports do, so Chat can verify the source is this canvas frame.
+      parent.parent.postMessage({ type: '${CANVAS_MEDIA_MESSAGE}', version: 1, canvases, canvasPixels }, '*');
+    });
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    // Raw pages can replace their body. Keep observing the new canvases too.
+    new MutationObserver(queueMedia).observe(document, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['width', 'height'],
+    });
+    if (document.body && typeof ResizeObserver !== 'undefined') new ResizeObserver(queueMedia).observe(document.body);
+    queueMedia();
+  });
+  addEventListener('load', queueMedia);
+`;
+
 // Runs before any agent script. Forms are captured here because the sandbox
 // cannot submit them anywhere; everything else calls window.mindroom.submit,
 // which only offers a snapshot to the host. The host decides whether to send it.
@@ -322,7 +387,7 @@ const bridgeScript = (
     try { delete window[name]; } catch (error) {}
     try { Object.defineProperty(window, name, { value: undefined, configurable: false }); } catch (error) {}
   });
-${inline ? sizeScript : ''}  const post = (data, options) => {
+${inline ? sizeScript : ''}${mediaScript}  const post = (data, options) => {
     const label = options && typeof options.label === 'string' ? options.label : undefined;
     // Submissions go through the host-owned wrapper frame, which attests user activation.
     parent.postMessage({ type: '${CANVAS_SUBMIT_MESSAGE}', version: 1, data, label }, '*');
@@ -529,13 +594,6 @@ export const buildCanvasDocument = (
     'document.body.append(frame);',
     '})();</script></body></html>',
   ].join('');
-
-/** The canvas frame inside the panel's wrapper frame, whose messages the panel accepts. */
-export const canvasFrameWindow = (panelFrame: HTMLIFrameElement | null): Window | undefined => {
-  const wrapper = panelFrame?.contentWindow;
-  // The wrapper is cross-origin, where reading a frame it does not hold yet throws.
-  return wrapper && wrapper.frames.length > 0 ? wrapper.frames[0] : undefined;
-};
 
 /** Hash a document so a changed canvas remounts its frame and drops stale script state. */
 export const canvasDocumentKey = (doc: string): string => {

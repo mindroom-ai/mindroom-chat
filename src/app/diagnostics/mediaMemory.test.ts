@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installMemoryHooks, readMediaMemory, readWasmMemoryMb } from './mediaMemory';
+import {
+  installMemoryHooks,
+  readMediaMemory,
+  readWasmMemoryMb,
+  setFrameCanvasMemory,
+} from './mediaMemory';
 
 // A module that exports one memory of 16 pages (1 MiB).
 const WASM_WITH_MEMORY = new Uint8Array([
@@ -196,5 +201,31 @@ describe('media memory', () => {
       canvas_mb: 2,
       media_elements: 2,
     });
+  });
+
+  it('sums connected frame reports with document canvases without memory hooks', () => {
+    uninstall();
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    document.body.append(canvas);
+    const appendFrame = () => {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      frame.setAttribute('data-canvas-frame', '');
+      frame.contentDocument!.body.append(document.createElement('iframe'));
+      return frame;
+    };
+    const first = appendFrame();
+    const second = appendFrame();
+    setFrameCanvasMemory(first, { canvases: 2, canvasPixels: 512 * 1024 });
+    setFrameCanvasMemory(second, { canvases: 1, canvasPixels: 1024 * 1024 });
+    expect(readMediaMemory()).toMatchObject({ canvases: 4, canvas_mb: 7 });
+
+    setFrameCanvasMemory(first, null);
+    expect(readMediaMemory()).toMatchObject({ canvases: 2, canvas_mb: 5 });
+    second.remove();
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
+    document.body.append(second);
+    expect(readMediaMemory()).toMatchObject({ canvases: 1, canvas_mb: 1 });
   });
 });

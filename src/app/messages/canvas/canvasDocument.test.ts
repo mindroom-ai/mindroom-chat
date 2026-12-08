@@ -2,6 +2,8 @@ import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CANVAS_SIZE_MESSAGE,
+  CANVAS_MEDIA_MESSAGE,
+  readCanvasMedia,
   readCanvasSize,
   clampInlineCanvasHeight,
   inlineCanvasWindowHeight,
@@ -875,6 +877,100 @@ describe('canvasFrameWindow', () => {
     });
     const panelFrame = { contentWindow: { frames } } as unknown as HTMLIFrameElement;
     expect(canvasFrameWindow(panelFrame)).toBeUndefined();
+  });
+});
+
+describe('canvas media reports', () => {
+  const frame = {} as Window;
+  const payload = { type: CANVAS_MEDIA_MESSAGE, version: 1, canvases: 2, canvasPixels: 4096 };
+  const message = (data: unknown = payload, overrides: Partial<MessageEvent> = {}) =>
+    ({ source: frame, origin: 'null', data, ...overrides }) as MessageEvent;
+
+  it('reads finite non-negative totals only from its opaque frame and bounds them to integers', () => {
+    expect(readCanvasMedia(message(), frame)).toEqual({ canvases: 2, canvasPixels: 4096 });
+    expect(
+      readCanvasMedia(message({ ...payload, canvases: 1.9, canvasPixels: 1e24 }), frame)
+    ).toEqual({ canvases: 1, canvasPixels: Number.MAX_SAFE_INTEGER });
+    expect(readCanvasMedia(message(), null)).toBeNull();
+    expect(readCanvasMedia(message(payload, { origin: 'https://example.org' }), frame)).toBeNull();
+    expect(readCanvasMedia(message(payload, { source: {} as Window }), frame)).toBeNull();
+    for (const data of [
+      null,
+      'media',
+      { ...payload, version: 2 },
+      { ...payload, type: CANVAS_SIZE_MESSAGE },
+    ]) {
+      expect(readCanvasMedia(message(data), frame)).toBeNull();
+    }
+    for (const bad of [-1, NaN, Infinity, '1', undefined]) {
+      expect(readCanvasMedia(message({ ...payload, canvases: bad }), frame)).toBeNull();
+      expect(readCanvasMedia(message({ ...payload, canvasPixels: bad }), frame)).toBeNull();
+    }
+  });
+
+  it.each([true, false])(
+    'includes the media reporter in the wrapped page (inline: %s)',
+    (inline) => {
+      expect(buildCanvasDocument('', 'light', undefined, '', false, {}, { inline })).toContain(
+        `type: '${CANVAS_MEDIA_MESSAGE}'`
+      );
+    }
+  );
+
+  it('coalesces canvas changes and only reports changed totals to the host', async () => {
+    const postMessage = vi.fn();
+    const frames: FrameRequestCallback[] = [];
+    const { window } = new JSDOM(
+      buildCanvasPage('<canvas width="16" height="8"></canvas>', 'light'),
+      {
+        runScripts: 'dangerously',
+        beforeParse(win) {
+          Object.defineProperty(win, 'parent', { value: { parent: { postMessage } } });
+          win.requestAnimationFrame = (callback) => frames.push(callback);
+        },
+      }
+    );
+    const report = () => {
+      expect(frames).toHaveLength(1);
+      frames.shift()!(0);
+    };
+    try {
+      await new Promise<void>((resolve) => window.addEventListener('load', () => resolve()));
+      report();
+
+      const canvas = window.document.querySelector('canvas')!;
+      canvas.width = 32;
+      canvas.height = 16;
+      await Promise.resolve();
+      report();
+
+      window.document.body.append(canvas.cloneNode());
+      await Promise.resolve();
+      report();
+
+      window.dispatchEvent(new window.Event('load'));
+      report();
+
+      const body = window.document.createElement('body');
+      body.append(canvas.cloneNode());
+      window.document.body.replaceWith(body);
+      await Promise.resolve();
+      report();
+
+      body.replaceChildren();
+      await Promise.resolve();
+      report();
+
+      expect(postMessage.mock.calls).toEqual([
+        [{ ...payload, canvases: 1, canvasPixels: 128 }, '*'],
+        [{ ...payload, canvases: 1, canvasPixels: 512 }, '*'],
+        [{ ...payload, canvases: 2, canvasPixels: 1024 }, '*'],
+        [{ ...payload, canvases: 1, canvasPixels: 512 }, '*'],
+        [{ ...payload, canvases: 0, canvasPixels: 0 }, '*'],
+      ]);
+    } finally {
+      window.close();
+    }
   });
 });
 
