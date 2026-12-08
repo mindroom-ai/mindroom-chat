@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mockAdapter, removeAdapter, setAdapter } from '@vanilla-extract/css/adapter';
 import { transformCss } from '@vanilla-extract/css/transformCss';
 import {
@@ -8,7 +11,7 @@ import {
   type PseudoSelector,
   type Selector,
 } from 'css-what';
-import { parse as parseStylesheet, type Rule } from 'postcss';
+import { list, parse as parseStylesheet, type Rule } from 'postcss';
 import { expect, it, vi } from 'vitest';
 
 const HAS = /:has\(/i;
@@ -28,31 +31,44 @@ const containsHas = (token: Selector): boolean =>
   token.type === SelectorType.Pseudo &&
   (token.name === 'has' || selectorBranches(token).some((branch) => branch.some(containsHas)));
 
-// The parser represents classes and IDs as attributes too. Ignore negative selectors and other
-// pseudos. :is() and :where() only supply a feature if every alternative anchors its subject.
-const isPositive = (token: Selector): boolean =>
-  token.type === SelectorType.Attribute ||
-  (token.type === SelectorType.Pseudo &&
-    isAlternativeList(token.name) &&
-    Array.isArray(token.data) &&
-    token.data.length > 0 &&
-    token.data.every((s) => s.slice(subjectStart(s)).some(isPositive)));
-
 const isDocumentRoot = (token: Selector) =>
   (token.type === SelectorType.Tag &&
     token.namespace === null &&
     /^(html|body)$/i.test(token.name)) ||
   (token.type === SelectorType.Pseudo && token.name === 'root');
 
+function subjectIsAnchored(subject: Selector[]): boolean {
+  // First-letter and first-line force whole-subtree invalidation, even with a class. The parser
+  // treats their legacy single-colon forms as pseudo-classes.
+  if (
+    subject.some(
+      (token) =>
+        (token.type === SelectorType.PseudoElement || token.type === SelectorType.Pseudo) &&
+        /^(first-letter|first-line)$/i.test(token.name)
+    )
+  ) {
+    return false;
+  }
+  // The parser represents classes and IDs as attributes too. Without a direct anchor, Blink can
+  // keep a tag feature instead of narrowing to the classes in an :is() or :where() list.
+  if (subject.some((token) => token.type === SelectorType.Attribute || isDocumentRoot(token))) {
+    return true;
+  }
+  if (subject.some((token) => token.type === SelectorType.Tag)) return false;
+  return subject.some(
+    (token) =>
+      token.type === SelectorType.Pseudo &&
+      isAlternativeList(token.name) &&
+      Array.isArray(token.data) &&
+      token.data.length > 0 &&
+      token.data.every((branch) => subjectIsAnchored(branch.slice(subjectStart(branch))))
+  );
+}
+
 function needsAnchor(tokens: Selector[]): boolean {
   const start = subjectStart(tokens);
   const subject = tokens.slice(start);
-  if (
-    tokens.slice(0, start).some(containsHas) &&
-    !subject.some((token) => isPositive(token) || isDocumentRoot(token))
-  ) {
-    return true;
-  }
+  if (tokens.slice(0, start).some(containsHas) && !subjectIsAnchored(subject)) return true;
   // Blink collects invalidation features for each selector-list branch independently.
   return subject.some(
     (token) =>
@@ -69,21 +85,67 @@ function invalidSubjects(selectors: string): string[] {
     .map((tokens) => stringify([tokens]));
 }
 
-// Only replace nesting selectors, not ampersands in strings, comments, or escapes.
-const NESTING = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*.*?\*\/|\\.|&/gs;
+// Ignore tokens in strings, comments, and escapes when expanding nesting and reading @scope.
+const LITERAL = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*.*?\*\/|\\./.source;
+const NESTING = new RegExp(String.raw`${LITERAL}|&|(?<!:):scope(?![\w\\\u0080-\uFFFF-])`, 'gis');
+const SCOPE_PARENS = new RegExp(`${LITERAL}|[()]`, 'gs');
+
+function scopeLists(params: string): string[] {
+  const selectors: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (const match of params.matchAll(SCOPE_PARENS)) {
+    if (match[0] === '(') {
+      if (depth++ === 0) start = match.index + 1;
+    } else if (match[0] === ')' && --depth === 0) {
+      const selector = params.slice(start, match.index).trim();
+      if (selector) selectors.push(selector);
+    }
+  }
+  return selectors;
+}
+
+type SelectorContext = { nesting?: string; scope?: string };
+
+function expandSelector(selectors: string, { nesting, scope }: SelectorContext): string {
+  if (!nesting) return selectors;
+  return list
+    .comma(selectors)
+    .map((selector) => {
+      const expanded = selector.replace(NESTING, (token) => {
+        if (token === '&') return nesting;
+        return token.toLowerCase() === ':scope' && scope ? scope : token;
+      });
+      return expanded === selector ? `${nesting} ${selector}` : expanded;
+    })
+    .join(', ');
+}
+
+function enclosingContexts(parent: Rule['parent']): SelectorContext[] {
+  if (parent?.type !== 'rule' && parent?.type !== 'atrule') return [{}];
+  const outer = enclosingContexts(parent.parent);
+  if (parent.type === 'rule') {
+    // Each `&` independently matches the whole parent selector list.
+    return outer.map((context) => ({
+      ...context,
+      nesting: `:is(${expandSelector(parent.selector, context)})`,
+    }));
+  }
+  if (parent.name.toLowerCase() !== 'scope') return outer;
+  const selectors = scopeLists(parent.params);
+  if (!selectors.length) return outer;
+  // Either the scope root or its limit can contribute invalidation features.
+  return outer.flatMap((context) =>
+    selectors.map((selector) => {
+      const scope = `:is(${expandSelector(selector, context)})`;
+      return { nesting: scope, scope };
+    })
+  );
+}
 
 function resolvedSelector(rule: Rule): string {
-  let parent = rule.parent;
-  while (parent?.type === 'atrule') parent = parent.parent;
-  if (parent?.type !== 'rule') return rule.selector;
-
-  // Each `&` matches the whole parent selector list, independently of any other `&`.
-  const scope = `:is(${resolvedSelector(parent)})`;
-  return rule.selectors
-    .map((selector) => {
-      const expanded = selector.replace(NESTING, (token) => (token === '&' ? scope : token));
-      return expanded === selector ? `${scope} ${selector}` : expanded;
-    })
+  return enclosingContexts(rule.parent)
+    .map((context) => expandSelector(rule.selector, context))
     .join(', ');
 }
 
@@ -108,7 +170,7 @@ it('rejects negation-only and bare tag subjects, including after a nested :has()
   expect(invalidSubjects(':has(.p) > :is(.x, span)')).toHaveLength(1);
   expect(invalidSubjects(':has(.p) > :where(.x, span)')).toHaveLength(1);
   // The parser rejects :is() before creating a token; an empty list must not supply an anchor.
-  expect(isPositive({ type: SelectorType.Pseudo, name: 'is', data: [] })).toBe(false);
+  expect(subjectIsAnchored([{ type: SelectorType.Pseudo, name: 'is', data: [] }])).toBe(false);
   expect(invalidSubjects(':nth-child(2n of :has(.p)) > span')).toHaveLength(1);
 });
 
@@ -119,6 +181,21 @@ it('allows positive subjects, document roots, and :has() on the subject itself',
         'html:has(.p) body, :has(.p) > :is(.x, [data-x]), :has(.p) > :where(.x, #y)'
     )
   ).toEqual([]);
+});
+
+it('rejects subjects Blink widens despite alternatives or a direct class', () => {
+  const invalid = [
+    '.else:has(.x) > span:is(.warning, .error)',
+    '.else:has(.x) > .label::first-letter',
+    '.else:has(.x) > .label::first-line',
+    '.else:has(.x) > .label:first-line',
+  ];
+  const valid = [
+    '.else:has(.x) > :is(.warning, .error)',
+    '.else:has(.x) > span.safe',
+    '.else:has(.x) > .label::before',
+  ];
+  expect(invalidSubjects([...invalid, ...valid].join(', '))).toEqual(invalid);
 });
 
 it('checks the subject of each selector-list branch independently of the outer subject', () => {
@@ -167,6 +244,31 @@ it('resolves repeated & against the parent selector list independently', () => {
   expect(cssViolations('.a:has(.p), .b { & > .safe { opacity: .5 } }', 'nested.css')).toEqual([]);
 });
 
+it('checks scope roots and limits, including when the nested rule uses :scope', () => {
+  const css = `
+    @scope (.else:has(.x)) { span { color: red } }
+    @scope (.root) to (.else:has(.x)) { svg { color: red } }
+    @scope (.else:has(.x)) { :scope > span { color: red } }
+    @scope (.else:has(.x)) { .safe { color: red } }
+  `;
+  expect(cssViolations(css, 'scoped.css')).toEqual([
+    'scoped.css: :is(.else:has(.x)) span',
+    'scoped.css: :is(.else:has(.x)) svg',
+    'scoped.css: :is(.else:has(.x)) > span',
+  ]);
+});
+
+it('reads balanced scope lists and combines them with outer rules and scopes', () => {
+  const css = `
+    .outer:has(.x) {
+      @scope ([data-start=")"] /* ( */) {
+        @media print { @scope (.inner) { & > span { color: red } } }
+      }
+    }
+  `;
+  expect(cssViolations(css, 'scoped.css')).toHaveLength(1);
+});
+
 it('reads conditional rules and uses the expanded local class for &', () => {
   const css = transformCss({
     localClassNames: ['local'],
@@ -187,10 +289,8 @@ it('reads conditional rules and uses the expanded local class for &', () => {
 
 it('keeps broad subjects out of the shared :has() invalidation set', async () => {
   const styles = import.meta.glob('/src/**/*.css.ts');
-  const staticStyles = import.meta.glob<string>('/src/**/*.css', {
-    query: '?raw',
-    import: 'default',
-  });
+  const staticFiles = Object.keys(import.meta.glob('/src/**/*.css'));
+  const rootDir = fileURLToPath(new URL('../../../../', import.meta.url));
   type TransformOptions = Parameters<typeof transformCss>[0];
   const localClassNames: TransformOptions['localClassNames'] = [];
   const composedClassLists: TransformOptions['composedClassLists'] = [];
@@ -206,8 +306,7 @@ it('keeps broad subjects out of the shared :has() invalidation set', async () =>
     registerComposition: (composition) => composedClassLists.push(composition),
     appendCss(css) {
       if (css.type !== 'local' && css.type !== 'global' && css.type !== 'selector') return;
-      const hasLocalSelector = css.type === 'local' && HAS.test(JSON.stringify(css.rule));
-      if (!HAS.test(css.selector) && !hasLocalSelector) return;
+      if (!HAS.test(css.selector) && !HAS.test(JSON.stringify(css.rule))) return;
       // Vitest gives all styles one file scope. The stack identifies the actual author even if
       // a dependency is evaluated during another stylesheet's import.
       const file =
@@ -231,12 +330,17 @@ it('keeps broad subjects out of the shared :has() invalidation set', async () =>
   const violations = [...rulesByFile].flatMap(([file, cssObjs]) =>
     cssViolations(transformCss({ localClassNames, composedClassLists, cssObjs }).join('\n'), file)
   );
-  for (const [file, load] of Object.entries(staticStyles)) {
-    violations.push(...cssViolations(await load(), file.slice(1)));
+  // Vitest can replace stylesheet imports with empty strings, including ?raw imports.
+  expect(staticFiles).toContain('/src/index.css');
+  for (const file of staticFiles) {
+    const relativePath = file.slice(1);
+    const source = readFileSync(resolve(rootDir, relativePath), 'utf8');
+    expect(source.trim().length, file).toBeGreaterThan(0);
+    violations.push(...cssViolations(source, relativePath));
   }
   expect(
     violations,
     'Blink shares one :has() invalidation set across the document. ' +
-      'Give the rightmost compound a positive class, ID, or attribute to avoid broad style recalculation.'
+      'Use a narrow class, ID, or attribute subject and avoid ::first-letter and ::first-line.'
   ).toEqual([]);
 }, 60_000);

@@ -1,6 +1,7 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { glassSurface } from '../ui/styles/Glass.css';
+import { SectionBody, SectionMeta } from './ThreadApprovals.css';
 
 /**
  * An `io.mindroom.tool_approval` request rendered in the timeline: the same glass card as
@@ -18,14 +19,6 @@ export const Card = style([
   },
 ]);
 
-// Keep the request time beside the metadata without changing the flow of the card's details.
-export const MetaRow = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'baseline',
-  rowGap: 'inherit',
-});
-
 /** Relative request time, set off from the metadata before it by a dot. */
 export const MetaDot = style({
   opacity: 0.7,
@@ -36,6 +29,15 @@ export const MetaDot = style({
     },
   },
 });
+
+// The card's details stack in a column; when a request time is present, it continues the
+// metadata's line while every other detail still takes a full line.
+export const DetailsWithTime = style({
+  selectors: {
+    [`${SectionBody}&`]: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 0 },
+  },
+});
+globalStyle(`${DetailsWithTime} > :not(${SectionMeta}):not(${MetaDot})`, { flexBasis: '100%' });
 
 /** Explains what a timed auto-approval would cover. */
 export const Scope = style({
