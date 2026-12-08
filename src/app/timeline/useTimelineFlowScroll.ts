@@ -15,10 +15,11 @@ import { isNearLatestEnd } from './roomTimelineScroll';
 import type { TimelineScrollPort } from './timelineScrollPort';
 
 type Placement = NonNullable<Parameters<TimelineScrollPort['revealKey']>[1]>;
+type Pane = { el: HTMLElement; inner: HTMLElement };
 type Intent =
   | { kind: 'follow'; smooth?: boolean }
   | { kind: 'anchor'; anchor?: FlowAnchor; explicit?: boolean }
-  | ({ kind: 'reveal'; generation: number } & (
+  | ({ kind: 'reveal' } & (
       { key: string; placement: Placement; smooth?: boolean } | { schedule: () => void }
     ));
 
@@ -26,13 +27,13 @@ const TOLERANCE = 0.5;
 const READER_EVENTS = [
   'wheel',
   'touchstart',
-  'touchmove',
   'keydown',
   'pointerdown',
   STATUS_BAR_SCROLL_TOP_EVENT,
 ];
-const TOWARD_LATEST_KEYS = ['ArrowDown', 'PageDown', 'End', ' '];
-const SCROLL_KEYS = new Set(['ArrowUp', 'PageUp', 'Home', ...TOWARD_LATEST_KEYS]);
+const HISTORY_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
+const TEXT_INPUT = 'textarea, input, select, [contenteditable="true"]';
+const SCROLL_CONTROL = '[role="scrollbar"], [data-testid="timeline-minimap"]';
 const endOffset = (el: HTMLElement) => Math.max(0, el.scrollHeight - el.clientHeight);
 
 /** The thread pane's only writer. A saved anchor is the last pre-layout, readable position. */
@@ -49,12 +50,13 @@ export function useTimelineFlowScroll(options: {
   const { scrollRef, contentRef, rowsRef, viewKey } = options;
   const latest = useLatestRef(options);
   const owner = useMemo(() => {
-    let pane: HTMLElement | null = null;
-    let rows: HTMLElement | null = null;
+    let pane: Pane | undefined;
     let intent: Intent;
     let generation = 0;
     let lastTop = 0;
     let lastWidth = 0;
+    let lastHeight = 0;
+    let lastScrollHeight = 0;
     let wasNearLatest = false;
     let frame = 0;
     let motion: ReturnType<typeof setTimeout> | undefined;
@@ -64,9 +66,18 @@ export function useTimelineFlowScroll(options: {
       motion = undefined;
     };
     const clearFrame = () => {
-      if (frame) cancelAnimationFrame(frame);
+      cancelAnimationFrame(frame);
       frame = 0;
     };
+    const noteGeometry = (el: HTMLElement) => {
+      lastTop = el.scrollTop;
+      lastHeight = el.clientHeight;
+      lastScrollHeight = el.scrollHeight;
+    };
+    const sameLayout = (el: HTMLElement) =>
+      el.clientWidth === lastWidth &&
+      el.clientHeight === lastHeight &&
+      el.scrollHeight === lastScrollHeight;
     const current = () => {
       const el = scrollRef.current;
       const inner = rowsRef.current;
@@ -81,28 +92,26 @@ export function useTimelineFlowScroll(options: {
         !el.clientWidth
       )
         return undefined;
-      if (pane !== el || rows !== inner) {
-        clearFrame();
-        clearMotion();
-        pane = el;
-        rows = inner;
-        generation += 1;
-        lastTop = el.scrollTop;
-        lastWidth = el.clientWidth;
-        wasNearLatest = false;
-        intent = latest.current.opensAtLatest ? { kind: 'follow' } : { kind: 'anchor' };
-      }
-      return { el, inner };
+      if (pane?.el === el && pane.inner === inner) return pane;
+      clearFrame();
+      clearMotion();
+      pane = { el, inner };
+      generation += 1;
+      noteGeometry(el);
+      lastWidth = el.clientWidth;
+      wasNearLatest = false;
+      intent = latest.current.opensAtLatest ? { kind: 'follow' } : { kind: 'anchor' };
+      return pane;
     };
     const snapshot = (element?: Element, explicit = !!element) => {
       const active = current();
       if (!active) return;
       const { el, inner } = active;
       intent = { kind: 'anchor', anchor: captureFlowAnchor(el, inner, element), explicit };
-      lastTop = el.scrollTop;
+      noteGeometry(el);
     };
     const publish = (el: HTMLElement) => {
-      lastTop = el.scrollTop;
+      noteGeometry(el);
       const nearLatest = isNearLatestEnd(el, false);
       // Keep the pre-reflow reading until restore has handled the width change.
       if (el.clientWidth === lastWidth)
@@ -123,30 +132,26 @@ export function useTimelineFlowScroll(options: {
       }
       return true;
     };
-    const target = (el: HTMLElement, inner: HTMLElement, key: string) =>
-      getEventElementById(findFlowRow(inner, key) ?? el, key);
     const restore = (): boolean => {
       const active = current();
       if (!active || motion !== undefined) return false;
       const { el, inner } = active;
-      if (el.clientWidth !== lastWidth) {
-        lastWidth = el.clientWidth;
-        if (intent.kind === 'anchor' && intent.anchor) {
-          clearFrame();
-          if (wasNearLatest && !intent.explicit) intent = { kind: 'follow' };
-        }
+      const width = el.clientWidth;
+      if (width !== lastWidth && intent.kind === 'anchor' && intent.anchor) {
+        clearFrame();
+        if (wasNearLatest && !intent.explicit) intent = { kind: 'follow' };
       }
+      lastWidth = width;
       let moved = false;
       if (intent.kind === 'follow') {
         moved = write(el, endOffset(el), true, intent.smooth);
         intent.smooth = false;
       } else if (intent.kind === 'reveal') {
-        if (intent.generation !== generation) return false;
         if ('schedule' in intent) {
           intent.schedule();
           return false;
         }
-        const row = target(el, inner, intent.key);
+        const row = getEventElementById(findFlowRow(inner, intent.key) ?? el, intent.key);
         if (!row) return false;
         const { top, bottom } = readableScrollBounds(el);
         const rect = row.getBoundingClientRect();
@@ -174,56 +179,44 @@ export function useTimelineFlowScroll(options: {
       clearMotion();
       restore();
     }
-    const cancel = (allowFollow = false) => {
+    // Start a new request, invalidating delayed work from the previous intent.
+    const begin = (next: Intent) => {
       const active = current();
-      if (!active) return;
+      if (!active || (next.kind === 'follow' && intent.kind === 'follow' && motion !== undefined))
+        return undefined;
       const { el } = active;
       if (motion !== undefined) el.scrollTo({ top: el.scrollTop, behavior: 'instant' });
       clearMotion();
       clearFrame();
       generation += 1;
-      intent = { kind: 'anchor' };
-      // Let the gesture's default scroll run before picking a new reading position.
-      scheduleCapture(allowFollow, allowFollow ? el.scrollTop : undefined);
+      intent = next;
+      return active;
     };
-    const scheduleCapture = (allowFollow: boolean, beforeGesture?: number) => {
+    const cancel = () => {
+      if (begin({ kind: 'anchor' })) scheduleCapture();
+    };
+    const scheduleCapture = (reengageFollow = false) => {
       clearFrame();
       const expected = pane;
       frame = requestAnimationFrame(() => {
         frame = 0;
         const active = current();
-        if (!active || active.el !== expected || motion !== undefined) return;
+        if (!active || active !== expected || motion !== undefined) return;
         const { el } = active;
-        // Native scroll adjustments can arrive before the resize notification. Only a
-        // reader gesture, not that transient offset, relinquishes an active follow.
-        if (intent.kind === 'follow' || el.clientWidth !== lastWidth) {
-          restore();
-          return;
-        }
-        // The tail can grow before a tap's frame settles, without the reader having moved.
-        if (allowFollow && (endOffset(el) - el.scrollTop <= 1 || el.scrollTop === beforeGesture)) {
+        // A browser clamp or anchor adjustment can arrive before the resize notification.
+        if (intent.kind === 'follow' || !sameLayout(el)) restore();
+        else if (reengageFollow && endOffset(el) - el.scrollTop <= 1) {
           intent = { kind: 'follow' };
           restore();
-          return;
+        } else {
+          snapshot();
+          publish(el);
         }
-        snapshot();
-        publish(el);
       });
     };
-    const revealKey: TimelineScrollPort['revealKey'] = (key, placement = {}) => {
-      const active = current();
-      if (!active) return false;
-      cancel();
-      clearFrame();
-      intent = {
-        kind: 'reveal',
-        key,
-        placement,
-        generation,
-        smooth: placement.behavior === 'smooth',
-      };
-      return restore();
-    };
+    const revealKey: TimelineScrollPort['revealKey'] = (key, placement = {}) =>
+      !!begin({ kind: 'reveal', key, placement, smooth: placement.behavior === 'smooth' }) &&
+      restore();
     const port: TimelineScrollPort = {
       revealKey,
       scrollToElement: (element, placement) => {
@@ -232,23 +225,15 @@ export function useTimelineFlowScroll(options: {
         return !!key && !!active?.inner.contains(element) && revealKey(key, placement);
       },
       followLatest: (smooth) => {
-        const active = current();
-        if (!active) return;
-        if (intent.kind === 'follow' && motion !== undefined) return;
-        cancel();
-        clearFrame();
-        intent = { kind: 'follow', smooth };
-        restore();
+        if (begin({ kind: 'follow', smooth })) restore();
       },
       cancel,
       canWrite: () => current() !== undefined,
       readGeneration: () => generation,
       revealBy: (delta) => {
-        const active = current();
+        const active = begin({ kind: 'anchor' });
         if (!active) return false;
         const { el } = active;
-        cancel();
-        clearFrame();
         const moved = write(el, el.scrollTop + delta, true);
         snapshot(undefined, true);
         publish(el);
@@ -274,19 +259,9 @@ export function useTimelineFlowScroll(options: {
       attach: (el: HTMLElement, content: HTMLElement) => {
         const stillCurrent = () => el === scrollRef.current && content === contentRef.current;
         const unregisterDisclosure = registerDisclosureScrollOwner(el, (schedule) => {
-          const active = current();
-          if (active && stillCurrent()) {
-            cancel();
-            clearFrame();
-            intent = { kind: 'reveal', schedule, generation };
-          }
-          const owns = () =>
-            stillCurrent() &&
-            current() &&
-            intent.kind === 'reveal' &&
-            'schedule' in intent &&
-            intent.schedule === schedule &&
-            intent.generation === generation;
+          const reveal = { kind: 'reveal', schedule } as const;
+          if (stillCurrent()) begin(reveal);
+          const owns = () => stillCurrent() && current() && intent === reveal;
           return {
             write: (delta) => {
               if (!owns()) return;
@@ -298,50 +273,47 @@ export function useTimelineFlowScroll(options: {
             },
           };
         });
+        const readerTakesOver = () => {
+          cancel();
+          latest.current.onReader();
+        };
         const onScroll = () => {
-          if (!stillCurrent() || !current() || motion !== undefined) return;
-          if (intent.kind !== 'reveal' && el.scrollTop !== lastTop) scheduleCapture(true);
+          if (!stillCurrent() || !current() || intent.kind === 'reveal' || el.scrollTop === lastTop)
+            return;
+          const top = el.scrollTop;
+          const unchanged = sameLayout(el);
+          if (motion !== undefined) {
+            if (intent.kind === 'follow' && unchanged) {
+              if (top < lastTop - TOLERANCE) readerTakesOver();
+              else lastTop = top;
+            }
+          } else if (!unchanged) scheduleCapture();
+          else if (intent.kind === 'anchor') scheduleCapture(top > lastTop);
+          else if (endOffset(el) - top > 1) readerTakesOver();
+          else lastTop = top;
         };
         const onReader = (event: Event) => {
           if (!stillCurrent() || !current()) return;
-          // A tap may have resumed follow before the finger starts to drag.
-          if (event.type === 'touchmove' && intent.kind !== 'follow') return;
-          if (
-            event instanceof KeyboardEvent &&
-            (!SCROLL_KEYS.has(event.key) ||
-              event.defaultPrevented ||
-              (event.target instanceof Element &&
-                event.target.closest('textarea, input, select, [contenteditable="true"]')))
-          )
+          const key = event instanceof KeyboardEvent ? event : undefined;
+          const target = event.target instanceof Element ? event.target : null;
+          if (key && (key.key === 'Tab' || key.defaultPrevented || target?.closest(TEXT_INPUT)))
             return;
           // A click in the rows may reflow a panel; the scrollbar and minimap own reader drags.
-          if (
-            event.type === 'pointerdown' &&
-            !(
-              event.target instanceof Element &&
-              (event.target === el ||
-                event.target.closest('[role="scrollbar"], [data-testid="timeline-minimap"]'))
-            )
-          )
+          if (event.type === 'pointerdown' && target !== el && !target?.closest(SCROLL_CONTROL))
             return;
-          // Native scroll animations may not move by the first frame. An input requesting
-          // older rows must release follow even when it initially appears stationary.
-          const mayStayAtEnd =
-            event.type === 'touchstart' ||
-            (event instanceof WheelEvent && event.deltaY >= 0) ||
-            (event instanceof KeyboardEvent &&
-              TOWARD_LATEST_KEYS.includes(event.key) &&
-              !(event.key === ' ' && event.shiftKey));
-          cancel(intent.kind === 'follow' && mayStayAtEnd);
-          latest.current.onReader();
+          // Reserve early cancellation for input that may leave the end before its first scroll.
+          const towardHistory =
+            event.type === STATUS_BAR_SCROLL_TOP_EVENT ||
+            event.type === 'pointerdown' ||
+            (event instanceof WheelEvent && event.deltaY < 0) ||
+            (key && (HISTORY_KEYS.has(key.key) || (key.key === ' ' && key.shiftKey)));
+          if (intent.kind === 'follow' && motion === undefined && !towardHistory) return;
+          readerTakesOver();
         };
         const onClick = (event: MouseEvent) => {
-          const active = stillCurrent() && current();
-          if (!active) return;
           const clicked = clickedAnchorTarget(event.target);
-          if (!clicked || !active.inner.contains(clicked)) return;
-          cancel();
-          clearFrame();
+          if (!clicked || !stillCurrent() || !rowsRef.current?.contains(clicked)) return;
+          if (!begin({ kind: 'anchor' })) return;
           snapshot(clicked);
           latest.current.onReader();
         };
@@ -367,8 +339,7 @@ export function useTimelineFlowScroll(options: {
           const rect = focused.getBoundingClientRect();
           // Yield when the focus move needs (or has already caused) a browser scroll.
           if (el.scrollTop === lastTop && rect.top >= top && rect.bottom <= bottom) return;
-          cancel();
-          latest.current.onReader();
+          readerTakesOver();
         };
         const observer =
           typeof ResizeObserver === 'undefined'
@@ -379,26 +350,23 @@ export function useTimelineFlowScroll(options: {
         observer?.observe(el);
         // The floating composer's inset changes padding, not the content box.
         observer?.observe(content, { box: 'border-box' });
-        el.addEventListener('scroll', onScroll, { passive: true });
-        el.addEventListener('scrollend', finishMotion);
-        el.addEventListener('click', onClick, true);
-        el.addEventListener('focusin', onFocusIn);
-        el.ownerDocument.addEventListener('keydown', onTab, true);
-        READER_EVENTS.forEach((type) =>
-          el.addEventListener(type, onReader, { capture: true, passive: true })
-        );
+        const listeners = new AbortController();
+        const { signal } = listeners;
+        const capture = { capture: true, signal };
+        el.addEventListener('scroll', onScroll, { passive: true, signal });
+        el.addEventListener('scrollend', finishMotion, { signal });
+        el.addEventListener('click', onClick, capture);
+        el.addEventListener('focusin', onFocusIn, { signal });
+        el.ownerDocument.addEventListener('keydown', onTab, capture);
+        const reader = { ...capture, passive: true };
+        READER_EVENTS.forEach((type) => el.addEventListener(type, onReader, reader));
         return () => {
+          listeners.abort();
           observer?.disconnect();
           unregisterDisclosure();
           clearFrame();
           clearMotion();
-          if (tabFrame) cancelAnimationFrame(tabFrame);
-          el.ownerDocument.removeEventListener('keydown', onTab, true);
-          el.removeEventListener('scroll', onScroll);
-          el.removeEventListener('scrollend', finishMotion);
-          el.removeEventListener('click', onClick, true);
-          el.removeEventListener('focusin', onFocusIn);
-          READER_EVENTS.forEach((type) => el.removeEventListener(type, onReader, true));
+          cancelAnimationFrame(tabFrame);
         };
       },
     };
@@ -406,16 +374,13 @@ export function useTimelineFlowScroll(options: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentRef, latest, rowsRef, scrollRef, viewKey]);
   // Reconcile the committed DOM before paint; the observer handles layout outside React.
-  useLayoutEffect(() => {
-    owner.restore();
-  });
+  useLayoutEffect(() => void owner.restore());
   const { scrollElement } = options;
   // The element is published by the viewport's ref; attach on the initial commit too.
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const content = contentRef.current;
-    if (scroll && content) return owner.attach(scroll, content);
-    return undefined;
+    return scroll && content ? owner.attach(scroll, content) : undefined;
   }, [contentRef, owner, scrollElement, scrollRef]);
   return owner;
 }

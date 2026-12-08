@@ -57,10 +57,10 @@ const options = {
 const stream = () => event('$reply', 100, { 'io.mindroom.stream_status': 'streaming' });
 const mid = event('$mid', 110);
 
-const offscreenViewport = () => {
+const offscreenViewport = (height = () => 300) => {
   const scroller = document.createElement('div');
   const inner = scroller.appendChild(document.createElement('div'));
-  Object.defineProperty(scroller, 'clientHeight', { value: 300 });
+  Object.defineProperty(scroller, 'clientHeight', { get: height });
   scroller.style.scrollPaddingTop = '20px';
   scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
   inner.getBoundingClientRect = () => new DOMRect(0, -200, 200, 550);
@@ -415,6 +415,51 @@ describe('a reply above newer rows', () => {
       unmount();
       viewport.scroller.remove();
     }
+  });
+
+  it('reads a completed reply exposed by viewport height growth without scrolling', () => {
+    let height = 300;
+    const viewport = offscreenViewport(() => height);
+    const { scroller, inner } = viewport;
+    // The pane grows upward from a fixed bottom edge, exposing the reply above the old inset.
+    scroller.getBoundingClientRect = () => new DOMRect(0, 300 - height, 200, height);
+    document.body.append(scroller);
+    mountRow(viewport, '$reply', -50);
+    mountRow(viewport, '$mid', 100);
+    const reply = stream();
+    edit(reply, '$finish', 120, 'completed');
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    let resize!: () => void;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe = observe;
+        disconnect = disconnect;
+      }
+    );
+    const { result, onVisibleFinish, unmount } = renderViewport(viewport, [reply, mid]);
+    try {
+      expect(result.current.shown).toMatchObject({ finishId: '$finish' });
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      expect(observe.mock.calls).toEqual([[scroller], [inner]]);
+
+      height = 400;
+      act(resize);
+      expect(scroller.scrollTop).toBe(0);
+      expect(result.current.shown).toBeUndefined();
+      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+    } finally {
+      unmount();
+      focus.mockRestore();
+      vi.unstubAllGlobals();
+      scroller.remove();
+    }
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it.each(['mounted off-screen', 'unmounted'])(

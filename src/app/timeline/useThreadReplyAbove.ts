@@ -282,13 +282,21 @@ export const useThreadReplyAbove = ({
     }
   };
   const refreshRef = useLatestRef(refresh);
-  // Track visibility without rendering the whole thread on scroll.
+  // Track visibility on native scroll and resize without a thread render.
   useLayoutEffect(() => {
     if (!scrollElement || !candidates.length) return undefined;
-    const onScroll = () => refreshRef.current();
-    scrollElement.addEventListener('scroll', onScroll, { passive: true });
-    return () => scrollElement.removeEventListener('scroll', onScroll);
-  }, [scrollElement, candidates.length, refreshRef]);
+    const refreshVisibility = () => refreshRef.current();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(refreshVisibility);
+    observer?.observe(scrollElement);
+    const rows = rowsRef.current;
+    if (rows && rows !== scrollElement) observer?.observe(rows);
+    scrollElement.addEventListener('scroll', refreshVisibility, { passive: true });
+    return () => {
+      observer?.disconnect();
+      scrollElement.removeEventListener('scroll', refreshVisibility);
+    };
+  }, [scrollElement, candidates.length, refreshRef, rowsRef]);
   const room = thread?.room;
   useLayoutEffect(() => {
     if (!room || !viewerId) return undefined;

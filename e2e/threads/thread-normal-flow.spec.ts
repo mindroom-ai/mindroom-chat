@@ -181,7 +181,9 @@ const mockThread = () =>
 const settleFlow = () =>
   new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
-test('shows available SDK rows while a cold thread bootstrap is still pending', async ({ page }) => {
+test('shows available SDK rows while a cold thread bootstrap is still pending', async ({
+  page,
+}) => {
   const events = buildCalibrationEvents();
   const newest = events.at(-1)!;
   const root = {
@@ -267,7 +269,8 @@ test.describe('desktop scroll input', () => {
         await expect(scroller).toBeFocused();
         if (input === 'wheel up') await scroller.hover();
         await page.evaluate(settleFlow);
-        const gap = () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+        const gap = () =>
+          scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
         await expect.poll(gap).toBeLessThanOrEqual(1);
         await scroller.evaluate((el) => {
           el.addEventListener('scrollend', () => el.setAttribute('data-test-scroll-settled', ''), {
@@ -286,6 +289,59 @@ test.describe('desktop scroll input', () => {
       }
     });
   }
+
+  test('wheel over an inline frame leaves the live end and holds through tail growth', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Exercises Chromium iframe scroll chaining');
+    const mock = await mockThread();
+    try {
+      await openThread(page, mock.baseUrl);
+      const scroller = page.locator('[data-thread-header-scroller]');
+      const tail = scroller.locator('[data-flow-row="$cal_tail_a_10"]');
+      await tail.evaluate((el) => {
+        const frame = document.createElement('iframe');
+        frame.title = 'Inline canvas wheel target';
+        frame.srcdoc = '<p>Inline canvas</p>';
+        frame.style.cssText = 'display:block; width:240px; height:72px; border:0';
+        el.prepend(frame);
+      });
+      const frame = tail.locator('iframe');
+      await expect(frame.contentFrame().getByText('Inline canvas')).toBeVisible();
+      await frame.hover();
+      await page.evaluate(settleFlow);
+      const gap = () => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await scroller.evaluate((el) => {
+        el.addEventListener('wheel', () => el.setAttribute('data-test-pane-wheel', ''), {
+          once: true,
+        });
+        el.addEventListener('scrollend', () => el.setAttribute('data-test-scroll-settled', ''), {
+          once: true,
+        });
+      });
+
+      await page.mouse.wheel(0, -240);
+      await expect(scroller).toHaveAttribute('data-test-scroll-settled', '');
+      await page.evaluate(settleFlow);
+      await expect(scroller).not.toHaveAttribute('data-test-pane-wheel', '');
+      const readingGap = await gap();
+      expect(readingGap).toBeGreaterThan(80);
+
+      const readingTop = await scroller.evaluate((el) => el.scrollTop);
+      await tail.evaluate((el) => {
+        el.style.paddingBottom = '280px';
+      });
+      await page.evaluate(settleFlow);
+      expect(await gap()).toBeGreaterThan(readingGap + 250);
+      expect(
+        Math.abs((await scroller.evaluate((el) => el.scrollTop)) - readingTop)
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      await mock.close();
+    }
+  });
 });
 
 test('a mouse click on a row control anchors it before it expands at latest', async ({ page }) => {

@@ -17,11 +17,15 @@ const fixture = (opensAtLatest = false) => {
   const written = vi.fn((value: number) => {
     top = value;
   });
+  const scrollTo = vi.fn(({ top: position, behavior }: ScrollToOptions) => {
+    if (behavior === 'instant' && position !== undefined) top = position;
+  });
   const bounds = () => new DOMRect(0, 0, width, 180);
   pane.getBoundingClientRect = bounds;
   pane.style.scrollPaddingTop = '30px';
   Object.defineProperties(pane, {
     scrollTop: { get: () => top, set: written },
+    scrollTo: { value: scrollTo },
     scrollHeight: { get: () => header + [...heights.values()].reduce((a, b) => a + b, 0) },
     clientHeight: { value: 180 },
     clientWidth: { get: () => width },
@@ -85,11 +89,18 @@ const fixture = (opensAtLatest = false) => {
     add,
     heights,
     written,
+    scrollTo,
     onReader,
     opts,
     report: () => act(resize),
     nativeScroll: (position: number) => {
       top = position;
+    },
+    scroll: (position: number) => {
+      top = position;
+      act(() => {
+        pane.dispatchEvent(new Event('scroll'));
+      });
     },
     resizeWidth: (value: number) => {
       width = value;
@@ -145,6 +156,43 @@ it('does not relinquish latest on a native scroll before resize notification', (
   expect(f.pane.scrollTop).toBe(870);
 });
 
+it('releases follow when the pane scrolls without receiving the input, as with iframe chaining', () => {
+  const f = fixture(true);
+  f.scroll(490);
+  expect(f.onReader).toHaveBeenCalledOnce();
+  f.runFrame();
+  expect(f.pane.scrollTop).toBe(490);
+  f.heights.set(f.tail, 620);
+  f.report();
+  expect(f.pane.scrollTop).toBe(490);
+});
+
+it('interrupts a smooth follow when the reader scrolls backwards without pane input', () => {
+  const f = fixture();
+  f.result.current.port.followLatest(true);
+  expect(f.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 670, behavior: 'smooth' });
+  f.scroll(480); // The smooth follow has moved forward.
+  expect(f.onReader).not.toHaveBeenCalled();
+
+  f.scroll(440); // A native scroll then moves against it, but not past the original offset.
+  expect(f.onReader).toHaveBeenCalledOnce();
+  expect(f.scrollTo).toHaveBeenLastCalledWith({ top: 440, behavior: 'instant' });
+  void act(() => f.pane.dispatchEvent(new Event('scrollend')));
+  f.runFrame();
+  f.heights.set(f.tail, 620);
+  f.report();
+  expect(f.pane.scrollTop).toBe(440);
+});
+
+it('reengages follow when the reader scrolls toward the live end and reaches it', () => {
+  const f = fixture();
+  f.scroll(669);
+  f.runFrame();
+  f.heights.set(f.tail, 520);
+  f.report();
+  expect(f.pane.scrollTop).toBe(790);
+});
+
 it('does not treat a programmatic focus restore as reader scrolling', () => {
   const f = fixture(true);
   const older = f.above.appendChild(document.createElement('button'));
@@ -196,32 +244,38 @@ it('preserves a clicked link near latest instead of pinning the end on reflow', 
   expect(f.pane.scrollTop).toBe(710);
 });
 
-it.each(['width reflow', 'edit backfill'])('preserves a jump target near latest through %s', (change) => {
-  const f = fixture(true);
-  const target = f.add('$late', 80);
-  expect(f.result.current.port.revealKey('$late', { align: 'start', offset: 90 })).toBe(true);
-  const before = target.getBoundingClientRect().top;
-  expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
+it.each(['width reflow', 'edit backfill'])(
+  'preserves a jump target near latest through %s',
+  (change) => {
+    const f = fixture(true);
+    const target = f.add('$late', 80);
+    expect(f.result.current.port.revealKey('$late', { align: 'start', offset: 90 })).toBe(true);
+    const before = target.getBoundingClientRect().top;
+    expect(f.opts.onAtLatest).toHaveBeenLastCalledWith(true);
 
-  if (change === 'width reflow') f.resizeWidth(265);
-  f.heights.set(f.tail, 500);
-  f.heights.set(target, 180);
-  f.rerender();
-  expect(target.getBoundingClientRect().top).toBe(before);
-  expect(f.pane.scrollTop).toBe(830);
-});
+    if (change === 'width reflow') f.resizeWidth(265);
+    f.heights.set(f.tail, 500);
+    f.heights.set(target, 180);
+    f.rerender();
+    expect(target.getBoundingClientRect().top).toBe(before);
+    expect(f.pane.scrollTop).toBe(830);
+  }
+);
 
 it.each([
   ['wheel down', () => new WheelEvent('wheel', { deltaY: 40 })],
   ['touchstart', () => new Event('touchstart')],
   ['End', () => new KeyboardEvent('keydown', { key: 'End' })],
   ['Space', () => new KeyboardEvent('keydown', { key: ' ' })],
+  ['ArrowDown', () => new KeyboardEvent('keydown', { key: 'ArrowDown' })],
+  ['PageDown', () => new KeyboardEvent('keydown', { key: 'PageDown' })],
 ])('keeps following growth after %s at the end', (_input, event) => {
   const f = fixture(true);
   void act(() => f.pane.dispatchEvent(event()));
   f.runFrame();
   f.heights.set(f.tail, 520);
   f.report();
+  expect(f.onReader).not.toHaveBeenCalled();
   expect(f.pane.scrollTop).toBe(790);
 });
 
@@ -232,7 +286,10 @@ it.each(['PageUp', 'ArrowUp', 'Home', 'Shift+Space', 'wheel up'])(
     const event =
       key === 'wheel up'
         ? new WheelEvent('wheel', { deltaY: -40 })
-        : new KeyboardEvent('keydown', key === 'Shift+Space' ? { key: ' ', shiftKey: true } : { key });
+        : new KeyboardEvent(
+            'keydown',
+            key === 'Shift+Space' ? { key: ' ', shiftKey: true } : { key }
+          );
     void act(() => f.pane.dispatchEvent(event));
     f.runFrame();
     expect(f.pane.scrollTop).toBe(670);
@@ -246,12 +303,12 @@ it.each(['PageUp', 'ArrowUp', 'Home', 'Shift+Space', 'wheel up'])(
   }
 );
 
-it('resumes follow if the tail grew before a stationary gesture settled', () => {
+it('keeps following immediately if the tail grows during a stationary touch', () => {
   const f = fixture(true);
   void act(() => f.pane.dispatchEvent(new Event('touchstart')));
   f.heights.set(f.tail, 520);
   f.report();
-  expect(f.pane.scrollTop).toBe(670);
+  expect(f.pane.scrollTop).toBe(790);
   f.runFrame();
   expect(f.pane.scrollTop).toBe(790);
 });
@@ -272,9 +329,7 @@ it('hands a drag to the reader even if they paused at the end after touching dow
   const f = fixture(true);
   void act(() => f.pane.dispatchEvent(new Event('touchstart')));
   f.runFrame();
-  void act(() => f.pane.dispatchEvent(new Event('touchmove')));
-  f.nativeScroll(610);
-  void act(() => f.pane.dispatchEvent(new Event('scroll')));
+  f.scroll(610);
   f.runFrame();
   f.heights.set(f.tail, 520);
   f.report();
