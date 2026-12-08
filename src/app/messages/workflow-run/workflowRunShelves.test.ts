@@ -27,8 +27,15 @@ const plan = (
     ...options,
   });
 
+const redact = (event: MatrixEvent) => {
+  event.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }), {
+    getUnfilteredTimelineSet: () => undefined,
+  } as never);
+  return event;
+};
+
 describe('planWorkflowRunShelves', () => {
-  it('uses the newest edit, ignoring its row and hidden and redacted events', () => {
+  it('uses the newest edit, ignoring its row and hidden events including a redacted message', () => {
     const first = workflowEvent(1);
     const second = workflowEvent(2, { status: 'waiting' });
     const edit = workflowEdit('$run2', workflowContent(2, 'interrupted', null), {
@@ -36,12 +43,9 @@ describe('planWorkflowRunShelves', () => {
       ts: START + 5000,
     });
     second.makeReplaced(edit);
-    const redacted = workflowEvent(3, { sender: VIEWER });
-    redacted.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }), {
-      getUnfilteredTimelineSet: () => undefined,
-    } as never);
+    const redacted = redact(workflowEvent(3));
     const result = plan([first, workflowEvent(4), redacted, second, edit], {
-      isHidden: (event) => event.getId() === '$run4',
+      isHidden: (event) => event === redacted || event.getId() === '$run4',
     });
     expect([...result.hiddenEventIds]).toEqual(['$run2']);
     const shelf = result.byAnchor.get('$run1')!;
@@ -55,6 +59,18 @@ describe('planWorkflowRunShelves', () => {
       costUsd: 0.5,
       costUnknown: true,
     });
+  });
+
+  it('keeps shelves on either side of a visible redacted message', () => {
+    const result = plan([
+      workflowEvent(1),
+      workflowEvent(2),
+      redact(workflowEvent(3)),
+      workflowEvent(4),
+      workflowEvent(5),
+    ]);
+    expect([...result.byAnchor.keys()]).toEqual(['$run1', '$run4']);
+    expect([...result.hiddenEventIds]).toEqual(['$run2', '$run5']);
   });
 
   it('sums known costs exactly before reporting a partial total', () => {

@@ -1,4 +1,4 @@
-import { Activity, type ReactNode, useId, useRef, useState } from 'react';
+import { Activity, type ReactNode, useId, useMemo, useRef, useState } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -34,9 +34,11 @@ export function WorkflowRunShelf({
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const { members, summary } = group;
-  const [open, setOpen] = usePersistedDisclosure(
-    `${DISCLOSURE_KEY_PREFIX}workflow-shelf:${members[0].eventId}`
+  const disclosureKeys = useMemo(
+    () => members.map(({ eventId }) => `${DISCLOSURE_KEY_PREFIX}workflow-shelf:${eventId}`),
+    [members]
   );
+  const [open, setOpen] = usePersistedDisclosure(disclosureKeys);
   const [opened, setOpened] = useState(false);
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);

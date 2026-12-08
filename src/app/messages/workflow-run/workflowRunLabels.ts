@@ -98,8 +98,12 @@ export const workflowRunCostLine = (
   language = 'en'
 ): string | undefined => {
   if (usage.costUsd === undefined) return undefined;
+  if (usage.costUnknown) {
+    return t('mindroomUi.workflowRun.costAtLeast', {
+      spent: formatLowerBoundCostUsd(usage.costUsd, language),
+    });
+  }
   const spent = formatCostUsd(usage.costUsd, language);
-  if (usage.costUnknown) return t('mindroomUi.workflowRun.costAtLeast', { spent });
   if (usage.projectedCostUsd !== undefined && usage.projectedCostUsd > usage.costUsd + 1e-6) {
     return t('mindroomUi.workflowRun.cost', {
       spent,

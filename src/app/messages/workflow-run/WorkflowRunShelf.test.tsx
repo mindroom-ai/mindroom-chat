@@ -102,6 +102,35 @@ it('shows bounded status dots and partial cost without registering any collapsed
   store.clear();
 });
 
+it('keeps a shelf open when an older run becomes its anchor, and clears it on close', () => {
+  const events = [workflowEvent(1), workflowEvent(2), workflowEvent(3)];
+  const initial = planWorkflowRunShelves(rows(events.slice(1))).byAnchor.get('$run2')!;
+  const prepended = planWorkflowRunShelves(rows(events)).byAnchor.get('$run1')!;
+  const mx = { getRoom: () => null } as unknown as MatrixClient;
+  const disclosureState = new Map<string, boolean>();
+  const shelf = (group: typeof initial) => (
+    <MatrixClientProvider value={mx}>
+      <ManualExpansionStateContext value={disclosureState}>
+        <WorkflowRunShelf key={group.members[0].eventId} group={group} roomId={ROOM} />
+      </ManualExpansionStateContext>
+    </MatrixClientProvider>
+  );
+  const { rerender } = render(shelf(initial));
+  fireEvent.click(screen.getByRole('button', { name: /2 workflows/ }));
+
+  rerender(shelf(prepended));
+  const toggle = screen.getByRole('button', { name: /3 workflows/ });
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(toggle);
+
+  rerender(shelf(initial));
+  expect(screen.getByRole('button', { name: /2 workflows/ }).getAttribute('aria-expanded')).toBe(
+    'false'
+  );
+  cleanup();
+  getWorkflowRunStore(mx).clear();
+});
+
 it('keeps confirmation and a pending Resume when the shelf is closed and reopened', async () => {
   vi.useFakeTimers();
   const group = planWorkflowRunShelves(

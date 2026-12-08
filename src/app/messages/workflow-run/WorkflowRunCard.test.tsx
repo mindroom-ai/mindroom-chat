@@ -255,6 +255,24 @@ describe('WorkflowRunCard', () => {
     expect(screen.queryByText(/0 running|0 waiting/)).toBeNull();
   });
 
+  it.each(['running', 'completed'] as const)('rounds a lower-bound cost down when %s', (status) => {
+    const { mx } = makeClient();
+    const card = makeCard({ status });
+    render(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard
+          card={{ ...card, usage: { ...card.usage, costUsd: 0.509, costUnknown: true } }}
+          roomId={ROOM_ID}
+        />
+      </MatrixClientProvider>
+    );
+    if (status === 'completed') {
+      expect(receiptToggle().textContent).toContain('at least $0.50 so far');
+    } else {
+      expect(screen.getByText('at least $0.50 so far', { exact: true })).toBeTruthy();
+    }
+  });
+
   it('stops through the job cancel event and reads Stopping', async () => {
     const sendEvent = vi.fn(async () => ({ event_id: '$cancel-1' }));
     const { mx } = makeClient({ sendEvent });

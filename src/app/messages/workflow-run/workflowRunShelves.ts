@@ -75,7 +75,7 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
       eventId === rows.shownForkPoint ||
       rows.forksByPoint?.has(eventId);
     if (forkBoundary) flush();
-    if (event.isRedacted() || isRowlessTimelineEvent(event) || rows.isHidden(event)) return;
+    if (isRowlessTimelineEvent(event) || rows.isHidden(event)) return;
     const absoluteIndex = rows.getAbsoluteIndex?.(index);
     if (
       !rows.latestAtTop &&
@@ -91,6 +91,7 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
     const sender = event.getSender();
     const prefix = rows.forkPrefixEventIds?.has(eventId);
     if (
+      event.isRedacted() ||
       forkBoundary ||
       rows.pinnedIds?.has(eventId) ||
       rows.hasThreadReplies?.(eventId) ||
