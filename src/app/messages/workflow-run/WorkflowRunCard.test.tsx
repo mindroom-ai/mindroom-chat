@@ -164,7 +164,7 @@ describe('WorkflowRunCard', () => {
       expect(container.querySelector('[data-workflow-run-progress]')).toBeNull();
   });
 
-  it('shows the live step distribution, leaving queued space and not double-counting cached steps', () => {
+  it('shows and announces live progress including queued steps but not double-counting cached steps', () => {
     const { mx } = makeClient();
     const counts = {
       queued: 6,
@@ -175,16 +175,29 @@ describe('WorkflowRunCard', () => {
       waiting: 1,
       cached: 5,
     };
-    const { container } = render(
+    const card = makeCard({ counts });
+    const { rerender } = render(
       <MatrixClientProvider value={mx}>
-        <WorkflowRunCard card={makeCard({ counts })} roomId={ROOM_ID} />
+        <WorkflowRunCard card={card} roomId={ROOM_ID} />
       </MatrixClientProvider>
     );
-    const progress = container.querySelector('[data-workflow-run-progress]');
-    expect(progress?.getAttribute('aria-hidden')).toBe('true');
-    expect(Array.from(progress!.querySelectorAll('span'), (part) => part.style.inlineSize)).toEqual(
-      ['40%', '15%', '10%', '5%']
+    const progress = screen.getByRole('progressbar', { name: 'Audit the sample module' });
+    expect(progress.getAttribute('aria-valuemin')).toBe('0');
+    expect(progress.getAttribute('aria-valuemax')).toBe('20');
+    expect(progress.getAttribute('aria-valuenow')).toBe('8');
+    expect(progress.getAttribute('aria-valuetext')).toBe('8/20 steps');
+    const segments = Array.from(progress.querySelectorAll('span'));
+    expect(segments.map((part) => part.style.inlineSize)).toEqual(['40%', '15%', '10%', '5%']);
+    expect(segments.every((part) => part.getAttribute('aria-hidden') === 'true')).toBe(true);
+
+    rerender(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard card={{ ...card, counts: { ...counts, queued: 86 } }} roomId={ROOM_ID} />
+      </MatrixClientProvider>
     );
+    expect(progress.getAttribute('aria-valuemax')).toBe('100');
+    expect(progress.getAttribute('aria-valuenow')).toBe('8');
+    expect(progress.getAttribute('aria-valuetext')).toBe('8/100 steps');
   });
 
   it('prefers the live run over the card it was posted with', () => {

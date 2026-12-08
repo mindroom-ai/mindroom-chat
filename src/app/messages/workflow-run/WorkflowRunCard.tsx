@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import { Button, Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { localDigits } from '../../lib/localDigits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../../matrix/hooks/useRoom';
 import type { WorkflowRunCounts } from '../../matrix/protocol/workflowFrame';
@@ -32,13 +33,27 @@ import {
 } from './WorkflowRunSummary';
 import * as css from './WorkflowRunCard.css';
 
-function WorkflowRunProgress({ counts }: { counts: WorkflowRunCounts }) {
+function WorkflowRunProgress({ counts, heading }: { counts: WorkflowRunCounts; heading: string }) {
+  const { t } = useTranslation();
+  const language = useAppLanguageCode();
   const { completed, failed, indeterminate, running, waiting, queued } = counts;
   const total = completed + failed + indeterminate + running + waiting + queued;
   if (total <= 0) return null;
   const segments = { completed, failed: failed + indeterminate, running, waiting };
   return (
-    <div className={css.Progress} data-workflow-run-progress="" aria-hidden="true">
+    <div
+      className={css.Progress}
+      data-workflow-run-progress=""
+      role="progressbar"
+      aria-label={heading}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={completed}
+      aria-valuetext={t('mindroomUi.workflowRun.group.steps', {
+        count: total,
+        progress: localDigits(`${completed}/${total}`, language),
+      })}
+    >
       {(Object.keys(segments) as (keyof typeof segments)[]).map((status) => {
         const percent = Math.max(0, Math.min(100, (segments[status] / total) * 100));
         return percent > 0 ? (
@@ -46,6 +61,7 @@ function WorkflowRunProgress({ counts }: { counts: WorkflowRunCounts }) {
             key={status}
             className={css.ProgressSegment[status]}
             style={{ inlineSize: `${percent}%` }}
+            aria-hidden="true"
           />
         ) : null;
       })}
@@ -217,7 +233,7 @@ export function WorkflowRunCard({
           </div>
           <WorkflowRunDescription description={view.description} clamp />
           <WorkflowRunLiveStatus view={view} clamp hideDot />
-          <WorkflowRunProgress counts={view.counts} />
+          <WorkflowRunProgress counts={view.counts} heading={heading} />
           {phaseDisclosure}
           {footer}
         </>

@@ -312,7 +312,7 @@ export const Metric = style({
 });
 export const Muted = style(muted);
 export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);
-export const ActionError = style({ flexBasis: '100%' });
+export const ActionError = style({ flexBasis: '100%', overflowWrap: 'anywhere' });
 globalStyle(`${GraphAction}:enabled, ${Actions} button`, {
   blockSize: 'auto',
   minBlockSize: toRem(26),
