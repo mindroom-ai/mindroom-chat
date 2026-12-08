@@ -11,13 +11,13 @@ import {
   TAIL_SEQ_OFFSET,
   type RecoveredDictationJournal,
 } from '../capture/captureJournal';
-import type { ClientSessions } from '../../computer/clientSessions';
+import { ClientSessions } from '../../computer/clientSessions';
 import {
   NativeIOSAudioError,
   shouldUseNativeIOSMicrophone,
   startNativeIOSDictationCapture,
 } from '../../native/nativeAudio';
-import { DictationApiError, DictationClient } from './api';
+import { DICTATION_TRANSCRIBE_TIMEOUT_MS, DictationApiError, DictationClient } from './api';
 import { createDictationRateBudget } from './dictationRefinement';
 import {
   DICTATION_FRAME_MS,
@@ -713,6 +713,58 @@ describe('createDictationSession', () => {
     await flushMicrotasks();
     return { rig, session };
   };
+
+  it('settles Finish after one hung upload and only retries it on request', async () => {
+    vi.useFakeTimers();
+    const transcribe = vi
+      .fn<() => Promise<Response>>()
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValueOnce(Response.json({ text: 'Recovered speech.', seconds: 1 }));
+    const sessions = new ClientSessions({
+      apiUrl: 'https://mindroom.example.org',
+      getOpenIdToken: async () => ({
+        access_token: 'openid',
+        token_type: 'Bearer',
+        matrix_server_name: 'example.org',
+        expires_in: 60,
+      }),
+      request: async (url) =>
+        String(url).endsWith('/api/client-sessions')
+          ? Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+          : transcribe(),
+    });
+    const rig = createFakeCaptureRig();
+    const session = createDictationSession({
+      client: new DictationClient(sessions),
+      captureFactory: rig.captureFactory,
+      loadVad: async () => makeVad(),
+    });
+    try {
+      expect(await session.start()).toBe(true);
+      await flushMicrotasks();
+      for (let i = 0; i < 4; i += 1) rig.pushFrame(makeFrame(0.3));
+      const finish = session.finish();
+      await vi.advanceTimersByTimeAsync(DICTATION_TRANSCRIBE_TIMEOUT_MS - 1);
+      expect(transcribe).toHaveBeenCalledTimes(1);
+      expect(session.getSnapshot().phase).toBe('finishing');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(session.getSnapshot()).toMatchObject({ phase: 'failed', failedSegments: 1 });
+      await expect(finish).resolves.toMatchObject({
+        status: 'failed',
+        errorMessage: 'MindRoom request timed out.',
+      });
+      expect(transcribe).toHaveBeenCalledTimes(1);
+      await expect(session.retryFailed()).resolves.toMatchObject({
+        status: 'completed',
+        text: 'Recovered speech.',
+      });
+      expect(transcribe).toHaveBeenCalledTimes(2);
+    } finally {
+      session.reset();
+      vi.useRealTimers();
+    }
+  });
 
   it('coalesces slow-speaker pauses live with capped silence and locks on 8 s idle silence and Finish with zero extra uploads', async () => {
     const calls: Array<{ size: number; prompt?: string }> = [];
