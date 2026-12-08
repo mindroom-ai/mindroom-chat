@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
+import {
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+  settlePendingThreadTags,
+} from '../tags/threadTagPending';
+import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
 import {
   type CompactFocusRequest,
   isCompactFocusRequestOpen,
@@ -39,6 +47,7 @@ const state = vi.hoisted(() => ({
   unreachable: false,
   canResolve: false,
   resolvedId: undefined as string | undefined,
+  setResolved: vi.fn(),
 }));
 vi.mock('../../matrix/client/homeserverReachability', () => ({
   useHomeserverUnreachable: () => state.unreachable,
@@ -87,7 +96,7 @@ vi.mock('./compactThreadCardViewModel', () => ({
 vi.mock('../tags/useRoomThreadTags', () => ({
   useToggleThreadResolution: () => ({
     canToggle: state.canResolve,
-    setResolved: vi.fn(),
+    setResolved: state.setResolved,
     updatingThreadRootIds: new Set(),
     error: undefined,
   }),
@@ -105,7 +114,13 @@ vi.mock('../useInitializeShownThread', () => ({ useInitializeShownThread: () => 
 vi.mock('./useThreadRootLiveCallRow', () => ({ useThreadRootLiveCallRow: () => undefined }));
 vi.mock('./ThreadCardBadges', () => ({ ThreadCardBadges: () => null }));
 vi.mock('../../ui/InsetScrollbar', () => ({ InsetScrollbar: () => null }));
-vi.mock('../ThreadActionsMenu', () => ({ ThreadActionsMenu: () => null }));
+vi.mock('../ThreadActionsMenu', () => ({
+  ThreadActionsMenu: ({ onClose }: ThreadActionsMenuProps) => (
+    <button type="button" onClick={() => onClose()}>
+      Close menu
+    </button>
+  ),
+}));
 vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
 vi.mock('./ThreadCardDetails', () => ({ ThreadCardDetails: () => null }));
 vi.mock('react-i18next', () => ({
@@ -156,6 +171,7 @@ beforeEach(() => {
   state.pinned = [];
   state.canResolve = false;
   state.resolvedId = undefined;
+  state.setResolved.mockReset();
   state.enabled = [];
   state.needsYouActivityTs = undefined;
   state.sections = [
@@ -168,10 +184,285 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
   localStorage.clear();
+});
+
+describe('Compact order while scanning with the mouse', () => {
+  const ids = ['$a', '$b', '$c'];
+  const mouse = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+  const list = () => document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
+  const move = () => fireEvent.pointerMove(list(), mouse);
+  const rest = (ms = scrollFallback.MOUSE_REST_HOLD_MS) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  const regroup = () => {
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$c', '$b'] },
+      { id: 'done', rootIds: ['$a'] },
+    ];
+  };
+
+  it('moves the thread I resolved into folded Done without letting background cards catch up', () => {
+    vi.useFakeTimers();
+    state.sections = [{ id: 'needsYou', rootIds: ids }];
+    state.canResolve = true;
+    state.setResolved.mockImplementation(() =>
+      setPendingThreadTag(ROOM_ID, '$a', 'resolved', null)
+    );
+    const { rerender } = render(view(ids));
+    move();
+    const resolve = list().querySelector(
+      '[data-scroll-anchor="$a"] [data-compact-thread-resolve]'
+    )!;
+    fireEvent.pointerDown(resolve, mouse);
+    regroup();
+    rerender(view(ids));
+    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '$c']);
+
+    fireEvent.pointerUp(resolve, mouse);
+    fireEvent.click(resolve);
+    expect(state.setResolved).toHaveBeenCalledWith('$a', true);
+    expect(rows()).toEqual(['#needsYou 2', '$b', '$c', '#done 1']);
+    rest(600);
+    move();
+    rest(600);
+    expect(list().hasAttribute('data-order-held')).toBe(true);
+    expect(rows()).toEqual(['#needsYou 2', '$b', '$c', '#done 1']);
+    rest();
+    expect(rows()).toEqual(['#needsYou 2', '$c', '$b', '#done 1']);
+  });
+
+  it('reorders the scheduled thread I unsnoozed within Later while keeping untouched cards held', () => {
+    vi.useFakeTimers();
+    state.sections = undefined;
+    const draw = (snoozedUntilTs: number | undefined, replyTs: number) => {
+      const entries = [
+        { threadRootId: '$a', lastActivityTs: NOW - 20 },
+        { threadRootId: '$b', lastActivityTs: replyTs },
+        { threadRootId: '$scheduled', nextScheduledTs: NOW + 10, snoozedUntilTs },
+        { threadRootId: '$other-scheduled', nextScheduledTs: NOW + 20 },
+      ].map((entry) =>
+        makeSpaceThreadEntry({
+          roomId: ROOM_ID,
+          scheduledTaskCount: entry.nextScheduledTs === undefined ? 0 : 1,
+          ...entry,
+        })
+      );
+      const records = new Map(
+        entries.map(({ threadRootId, threadRecord }) => [threadRootId, threadRecord])
+      );
+      return view([...records.keys()], true, room, undefined, false, false, records);
+    };
+    const { rerender } = render(draw(NOW + 90, NOW - 30));
+    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '#later 2', '$other-scheduled', '$scheduled']);
+
+    move();
+    act(() => setPendingThreadTag(ROOM_ID, '$scheduled', 'snoozed', null));
+    rerender(draw(undefined, NOW - 10));
+    expect(list().hasAttribute('data-order-held')).toBe(true);
+    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '#later 2', '$scheduled', '$other-scheduled']);
+    rest();
+    expect(rows()).toEqual(['#needsYou 2', '$b', '$a', '#later 2', '$scheduled', '$other-scheduled']);
+  });
+
+  it('holds a menu mutation until dismissal, then bypasses while the mouse is still moving', async () => {
+    state.sections = [{ id: 'needsYou', rootIds: ids }];
+    const { rerender } = render(view(ids));
+    fireEvent.click(screen.getAllByRole('button', { name: 'threadActions.more' })[0]!);
+    const dismiss = await screen.findByRole('button', { name: 'Close menu' });
+    expect(list().hasAttribute('data-order-held')).toBe(true);
+    act(() => setPendingThreadTag(ROOM_ID, '$a', 'resolved', null));
+    regroup();
+    rerender(view(ids));
+    move();
+    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '$c']);
+    fireEvent.click(dismiss);
+    expect(list().hasAttribute('data-order-held')).toBe(true);
+    expect(rows()).toEqual(['#needsYou 2', '$b', '$c', '#done 1']);
+  });
+
+  it('does not bypass on an older tag echo or on a local update in another room', () => {
+    vi.useFakeTimers();
+    setPendingThreadTag(ROOM_ID, '$a', 'resolved', null);
+    const { rerender } = render(view(ids, false));
+    move();
+    act(() => {
+      settlePendingThreadTags(ROOM_ID, '$a', { tags: {} });
+      setPendingThreadTag('!other:example.org', '$c', 'resolved', null);
+    });
+    rerender(view(['$c', '$b', '$a'], false));
+    expect(rows()).toEqual(ids);
+    rest();
+    expect(rows()).toEqual(['$c', '$b', '$a']);
+  });
+
+  it('starts flat from live order and discards prior bypass IDs when the filter changes', () => {
+    const { rerender } = render(view(ids, false, room, 'old'));
+    move();
+    act(() => setPendingThreadTag(ROOM_ID, '$a', 'resolved', null));
+    const filtered = ['$c', '$b', '$a'];
+    rerender(view(filtered, false, room, 'new'));
+    expect(rows()).toEqual(filtered);
+    rerender(view(ids, false, room, 'new'));
+    expect(rows()).toEqual(filtered);
+  });
+
+  const pinRoom = (initialPins: string[] = []) => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const activeRoom = new Room(ROOM_ID, mx, ME);
+    const sync = (type: EventType, content: object) => {
+      activeRoom.currentState.setStateEvents([
+        new MatrixEvent({
+          type,
+          event_id: `$${type}`,
+          room_id: ROOM_ID,
+          state_key: '',
+          sender: ME,
+          content,
+        }),
+      ]);
+    };
+    sync(EventType.RoomCreate, { room_version: '11', creator: ME });
+    let serverPins: string[] = [];
+    const readPins = vi.spyOn(mx, 'getStateEvent').mockImplementation(async () => ({
+      pinned: serverPins,
+    }));
+    const put = vi.spyOn(mx, 'sendStateEvent').mockImplementation(async (_room, _type, content) => {
+      serverPins = (content as { pinned: string[] }).pinned;
+      return { event_id: '$pins-state' };
+    });
+    const syncPins = (pinned: string[]) => {
+      serverPins = pinned;
+      sync(EventType.RoomPinnedEvents, { pinned });
+    };
+    syncPins(initialPins);
+    state.pinned = getRoomPinnedEventIds(activeRoom);
+    return { mx, activeRoom, readPins, put, syncPins };
+  };
+
+  it('holds remote pin placement, but shows local pin, unpin and rollback in the displayed order', async () => {
+    vi.useFakeTimers();
+    const fallback = vi.spyOn(scrollFallback, 'useCompactScrollFallback');
+    const { mx, activeRoom, readPins, put, syncPins } = pinRoom();
+    const draw = () => view([...ids], false, activeRoom);
+    const { rerender } = render(draw());
+    const check = (expected: string[]) => {
+      state.pinned = getRoomPinnedEventIds(activeRoom);
+      rerender(draw());
+      expect(list().hasAttribute('data-order-held')).toBe(true);
+      expect(rows()).toEqual(expected);
+      expect(fallback.mock.lastCall?.[0]).toEqual(expected);
+    };
+    try {
+      move();
+      syncPins(['$c']);
+      check(ids);
+      expect(screen.getByRole('button', { name: 'threadNav.unpin' })).toBeTruthy();
+      await act(async () => setRoomEventPinned(mx, activeRoom, '$b', true));
+      check(['$b', '$a', '$c']);
+      rest();
+      move();
+      await act(async () => setRoomEventPinned(mx, activeRoom, '$b', false));
+      check(['$c', '$a', '$b']);
+
+      let rejectWrite!: (error: Error) => void;
+      put.mockReturnValueOnce(
+        new Promise<never>((_resolve, reject) => {
+          rejectWrite = reject;
+        })
+      );
+      let pin!: Promise<void>;
+      await act(async () => {
+        pin = setRoomEventPinned(mx, activeRoom, '$b', true);
+      });
+      check(['$b', '$c', '$a']);
+      // Start a new hold so rollback must bypass on its own.
+      rest();
+      move();
+      readPins.mockClear();
+      await act(async () => {
+        rejectWrite(new Error('Write rejected'));
+        await expect(pin).rejects.toThrow('Write rejected');
+      });
+      expect(readPins).toHaveBeenCalledExactlyOnceWith(ROOM_ID, EventType.RoomPinnedEvents, '');
+      check(['$c', '$a', '$b']);
+    } finally {
+      fallback.mockRestore();
+    }
+  });
+
+  it('keeps List order held when another thread gets a reply after a local unpin', async () => {
+    vi.useFakeTimers();
+    const { mx, activeRoom } = pinRoom(['$b']);
+    const { rerender } = render(view(ids, false, activeRoom));
+    expect(rows()).toEqual(['$b', '$a', '$c']);
+    move();
+    await act(async () => setRoomEventPinned(mx, activeRoom, '$b', false));
+    state.pinned = getRoomPinnedEventIds(activeRoom);
+    rerender(view(ids, false, activeRoom));
+    expect(rows()).toEqual(ids);
+
+    move();
+    const live = ['$c', '$a', '$b'];
+    rerender(view(live, false, activeRoom));
+    expect(rows()).toEqual(ids);
+    rest();
+    expect(rows()).toEqual(live);
+  });
+
+  it('applies a Needs you pin after release and applies its rollback during the same hover', async () => {
+    vi.useFakeTimers();
+    const { mx, activeRoom, put, syncPins } = pinRoom();
+    state.sections = [{ id: 'needsYou', rootIds: ids }];
+    const { rerender } = render(view(ids, true, activeRoom));
+    const draw = (live: string[]) => {
+      state.pinned = getRoomPinnedEventIds(activeRoom);
+      state.sections = [{ id: 'needsYou', rootIds: live }];
+      rerender(view(ids, true, activeRoom));
+    };
+    move();
+    fireEvent.pointerDown(list(), mouse);
+    let rejectWrite!: (error: Error) => void;
+    put.mockReturnValueOnce(
+      new Promise<never>((_resolve, reject) => {
+        rejectWrite = reject;
+      })
+    );
+    let pin!: Promise<void>;
+    await act(async () => {
+      pin = setRoomEventPinned(mx, activeRoom, '$b', true);
+    });
+    draw(['$b', '$a', '$c']);
+    expect(rows()).toEqual(['#needsYou 3', ...ids]);
+    fireEvent.pointerUp(list(), mouse);
+    fireEvent.click(list());
+    expect(rows()).toEqual(['#needsYou 3', '$b', '$a', '$c']);
+
+    move();
+    draw(['$b', '$c', '$a']);
+    expect(rows()).toEqual(['#needsYou 3', '$b', '$a', '$c']);
+    await act(async () => {
+      rejectWrite(new Error('Write rejected'));
+      await expect(pin).rejects.toThrow('Write rejected');
+    });
+    draw(['$c', '$a', '$b']);
+    expect(list().hasAttribute('data-order-held')).toBe(true);
+    expect(rows()).toEqual(['#needsYou 3', '$a', '$c', '$b']);
+
+    rest();
+    expect(rows()).toEqual(['#needsYou 3', '$c', '$a', '$b']);
+    move();
+    syncPins(['$b']);
+    draw(['$b', '$c', '$a']);
+    expect(rows()).toEqual(['#needsYou 3', '$c', '$a', '$b']);
+    rest();
+    expect(rows()).toEqual(['#needsYou 3', '$b', '$c', '$a']);
+  });
 });
 
 describe('Compact workflow time bands', () => {
@@ -1270,7 +1561,7 @@ describe('Compact order when the view switches under the pointer', () => {
     const nextRoom = { roomId: '!next:example.org', myUserId: ME } as unknown as Room;
     const nextIds = ['$d', '$c'];
     rerender(view(nextIds, false, nextRoom));
-    expect(fallback.mock.lastCall?.[0]).toBe(nextIds);
+    expect(fallback.mock.lastCall?.[0]).toEqual(nextIds);
     expect(rows()).toEqual(['$d', '$c']);
     rerender(view(['$c', '$d'], false, nextRoom));
     expect(rows()).toEqual(['$d', '$c']);
