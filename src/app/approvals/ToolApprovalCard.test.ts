@@ -116,6 +116,7 @@ vi.mock('./ApprovalArgumentFields.css', () => ({
 
 vi.mock('./ToolApprovalCard.css.ts', () => ({
   Card: 'Card',
+  MetaRow: 'MetaRow',
   MetaDot: 'MetaDot',
   Scope: 'Scope',
 }));

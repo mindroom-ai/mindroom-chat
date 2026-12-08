@@ -92,6 +92,8 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Summary: 'Summary',
   SummarySeparator: 'SummarySeparator',
   SummaryWaiting: 'SummaryWaiting',
+  SummaryWaitingIcon: 'SummaryWaitingIcon',
+  SummaryWaitingText: 'SummaryWaitingText',
   Elapsed: 'Elapsed',
   Alert: 'Alert',
   ToolName: 'ToolName',
@@ -1148,7 +1150,8 @@ it('heads the sub-agents and the tools only when both are listed, and sums them 
   );
   const waiting = container.querySelector('.SummaryWaiting');
   expect(waiting?.querySelector('.SummarySeparator[aria-hidden="true"]')?.textContent).toBe('· ');
-  expect(waiting?.querySelector('span:not([aria-hidden])')?.textContent).toBe(
+  expect(waiting?.querySelector('svg.SummaryWaitingIcon[aria-hidden="true"]')).toBeTruthy();
+  expect(waiting?.querySelector('.SummaryWaitingText')?.textContent).toBe(
     tr('mindroomUi.backgroundJobs.needApproval', { count: 1 })
   );
 

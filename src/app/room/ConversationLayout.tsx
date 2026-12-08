@@ -334,6 +334,7 @@ export function ConversationLayout({
         <div
           ref={areaRef}
           className={css.RoomArea}
+          data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}
         >
           {shownHeader && (

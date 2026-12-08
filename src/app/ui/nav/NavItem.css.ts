@@ -176,12 +176,9 @@ export const NavItemOptionsReveal = style([
  * row gap (S200) + NavItemContent end padding (S200) while clearing the 28px options button.
  */
 const OPTIONS_WIDTH = `calc(${toRem(24)} + ${config.space.S200})`;
-globalStyle(
-  `${NavItemRow}:has(> ${NavItemOptionsReveal}[data-shown=true]) > :not(${NavItemOptionsReveal})`,
-  {
-    paddingInlineEnd: OPTIONS_WIDTH,
-  }
-);
+globalStyle(`${NavItemRow}:has(> ${NavItemOptionsReveal}[data-shown=true]) > ${NavAction}`, {
+  paddingInlineEnd: OPTIONS_WIDTH,
+});
 
 export const NavCategory = style([DefaultReset, { position: 'relative' }]);
 

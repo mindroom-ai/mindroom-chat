@@ -185,12 +185,14 @@ function StandaloneToolApprovalCard({
         )}
       />
       <div className={sectionCss.SectionBody}>
-        <ApprovalMeta approval={approval} room={room} viewerId={currentUserId} />
-        {requestedRelative && (
-          <Text size="T200" className={css.MetaDot}>
-            {requestedRelative}
-          </Text>
-        )}
+        <div className={css.MetaRow}>
+          <ApprovalMeta approval={approval} room={room} viewerId={currentUserId} />
+          {requestedRelative && (
+            <Text size="T200" className={css.MetaDot}>
+              {requestedRelative}
+            </Text>
+          )}
+        </div>
 
         {canUseTimedApproval && (
           <Box className={css.Scope} direction="Column" gap="100">
