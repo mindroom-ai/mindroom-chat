@@ -60,6 +60,12 @@ export const roomBoundRoster = (
   return { boundUserId, roster: boundRoomRoster(boundUserId, rosterEvent) };
 };
 
+/** The current trusted binding can vouch for a historical sender even after they leave. */
+export const isRoomBoundAgent = (room: Room, userId: string): boolean => {
+  const bound = roomBoundRoster(room);
+  return !!bound && (bound.boundUserId === userId || bound.roster.has(userId));
+};
+
 /**
  * Joined accounts vouched for by the room's trusted `io.mindroom.router` binding and its
  * `io.mindroom.accounts` roster (enables custom `matrix_username` agents without `mindroom_`).

@@ -1,6 +1,6 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { roomTrustedAgents } from './agentRoomState';
+import { isRoomBoundAgent } from './agentRoomState';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 import { isTrustedAgentSender } from './untrustedContent';
 
@@ -24,7 +24,7 @@ const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolea
   (typeof sender === 'string' &&
     !!room &&
     (roomId === undefined || roomId === room.roomId) &&
-    roomTrustedAgents(room).has(sender));
+    isRoomBoundAgent(room, sender));
 
 export const isSilentScheduledRawEvent = (
   event: {

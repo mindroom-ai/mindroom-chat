@@ -344,7 +344,7 @@ describe('silent scheduled audits', () => {
     expect(screen.getByText('No report')).toBeTruthy();
   });
 
-  it.each(['prefixed', 'room-rostered'])(
+  it.each(['prefixed', 'room-rostered', 'departed-room-rostered'])(
     'keeps %s silent carriers out of activity, unread counts, and notifications',
     (agent) => {
       const { mx, room, live } = fixture();
@@ -356,8 +356,8 @@ describe('silent scheduled audits', () => {
         live.find((candidate) => candidate.getId() === id)
       );
       let encrypted = event('$encrypted-audit', 40, 'm.room.encrypted', silent);
-      if (agent === 'room-rostered') {
-        bindRoster(room);
+      if (agent !== 'prefixed') {
+        bindRoster(room, agent === 'departed-room-rostered' ? 'leave' : 'join');
         encrypted = new MatrixEvent({ ...wire(encrypted), sender: ROSTER_AGENT });
       }
       const audits = [
@@ -1112,7 +1112,7 @@ describe('silent scheduled audits', () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it('keeps a departed agent audit out of All Threads but discovers it on thread open', async () => {
+  it('hides departed agent ciphertext but still discovers the thread audit on open', async () => {
     const { mx, room, live } = fixture();
     bindRoster(room);
     const audit = new MatrixEvent({
@@ -1121,13 +1121,30 @@ describe('silent scheduled audits', () => {
     });
     live.push(
       audit,
-      new MatrixEvent({ ...wire(cipher('$marked-member-message', 20)), sender: MEMBER })
+      new MatrixEvent({ ...wire(cipher('$departed-room-audit', 20)), sender: ROSTER_AGENT }),
+      new MatrixEvent({ ...wire(cipher('$marked-member-message', 30)), sender: MEMBER })
     );
     bindRoster(room, 'leave');
 
-    expect(
-      scanStandaloneThreadEntries(room, ME).entries.map(({ threadRootId }) => threadRootId)
-    ).toEqual(['$marked-member-message']);
+    expect({
+      allThreads: scanStandaloneThreadEntries(room, ME).entries.map(
+        ({ threadRootId }) => threadRootId
+      ),
+      classic: ids(
+        getRenderableEvents(
+          [room.getLiveTimeline()],
+          room,
+          undefined,
+          new Set(),
+          false,
+          false,
+          false
+        )
+      ),
+    }).toEqual({
+      allThreads: ['$marked-member-message'],
+      classic: ['$marked-member-message'],
+    });
 
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     mockAuditDecrypt(mx);
