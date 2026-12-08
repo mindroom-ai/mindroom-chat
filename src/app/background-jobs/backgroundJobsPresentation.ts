@@ -194,11 +194,13 @@ export const presentBackgroundJobs = (
   {
     passiveTotal,
     mayHaveUnlistedWork = false,
+    mayHaveUnlistedServices = false,
   }: {
     // Only the whole-room view knows the count of passive services not listed.
     passiveTotal?: number;
-    // Thread-only: the room can have active jobs that aren't listed in any thread.
+    // Thread-only: unlisted room jobs could be in the scope of Stop all.
     mayHaveUnlistedWork?: boolean;
+    mayHaveUnlistedServices?: boolean;
   } = {}
 ): BackgroundJobsBarModel | null => {
   const [first] = jobs;
@@ -270,6 +272,7 @@ export const presentBackgroundJobs = (
   const passive = finished ? 0 : (passiveTotal ?? jobs.filter(isPassiveService).length);
   const serviceCount =
     passive + jobs.filter((job) => job.service && job.status === 'awaiting_approval').length;
+  const mayStopServices = serviceCount > 0 || mayHaveUnlistedServices;
   let serviceHeading: string | undefined;
   if (passive > 0) {
     const services = t('mindroomUi.backgroundJobs.serviceCount', { count: passive });
@@ -294,14 +297,14 @@ export const presentBackgroundJobs = (
     summary,
     stopAll: {
       label: t(
-        serviceCount === 0
+        !mayStopServices
           ? 'mindroomUi.backgroundJobs.stopAll'
           : serviceCount === total && !mayHaveUnlistedWork
             ? 'mindroomUi.backgroundJobs.stopAllServices'
             : 'mindroomUi.backgroundJobs.stopAllJobsAndServices'
       ),
       failure: t(
-        serviceCount > 0
+        mayStopServices
           ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
           : 'mindroomUi.backgroundJobs.stopAllFailed'
       ),

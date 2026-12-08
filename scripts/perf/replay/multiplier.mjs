@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isEventId = (v) => typeof v === 'string' && v.startsWith('$');
 const isRoomId = (v) => typeof v === 'string' && v.startsWith('!');
+const isPassiveService = (job) => job.service === true && job.status !== 'awaiting_approval';
 
 const STRUCTURAL_STATE_TYPES = new Set([
   'm.room.create',
@@ -446,12 +447,19 @@ export function createReplayMultiplier(bundle, options = {}) {
     const stated = event.content?.total;
     const unlisted =
       Number.isSafeInteger(stated) && stated >= jobs.length ? stated - jobs.length : 0;
-    byCopy.set(copyKey, { jobs, unlisted });
+    const statedPassive = event.content?.passive_total;
+    const unlistedPassive =
+      Number.isInteger(statedPassive) && statedPassive >= 0
+        ? Math.min(unlisted, Math.max(0, statedPassive - jobs.filter(isPassiveService).length))
+        : 0;
+    byCopy.set(copyKey, { jobs, unlisted, unlistedPassive });
 
     const mergedMap = new Map();
     let extraTotal = 0;
+    let extraPassive = 0;
     for (const contrib of byCopy.values()) {
       extraTotal += contrib.unlisted;
+      extraPassive += contrib.unlistedPassive;
       for (const j of contrib.jobs) mergedMap.set(j.job_id, j);
     }
     const mergedJobs = [...mergedMap.values()].sort(
@@ -459,6 +467,7 @@ export function createReplayMultiplier(bundle, options = {}) {
         String(a.started_at ?? '').localeCompare(String(b.started_at ?? '')) ||
         String(a.job_id ?? '').localeCompare(String(b.job_id ?? ''))
     );
+    const passiveTotal = mergedJobs.filter(isPassiveService).length + extraPassive;
     return {
       type: 'io.mindroom.background_jobs',
       event_id: nextSynthId('jobs'),
@@ -466,7 +475,11 @@ export function createReplayMultiplier(bundle, options = {}) {
       sender: agentId,
       state_key: agentId,
       origin_server_ts: nowMs,
-      content: { jobs: mergedJobs, total: mergedJobs.length + extraTotal },
+      content: {
+        jobs: mergedJobs,
+        total: mergedJobs.length + extraTotal,
+        ...(passiveTotal > 0 ? { passive_total: passiveTotal } : {}),
+      },
     };
   }
 

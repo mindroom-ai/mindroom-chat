@@ -569,6 +569,36 @@ it.each([
   }
 );
 
+it.each([
+  {
+    listedElsewhere: false,
+    label: 'stopAllJobsAndServices',
+    failure: 'stopAllWithServicesFailed',
+  },
+  { listedElsewhere: true, label: 'stopAll', failure: 'stopAllFailed' },
+])(
+  'includes services in thread Stop all copy unless the room service is listed elsewhere ($listedElsewhere)',
+  async ({ listedElsewhere, label, failure }) => {
+    state.jobs = [job('a'), job('b')];
+    if (listedElsewhere) state.jobs.push(job('c', { service: true, threadId: '$other' }));
+    state.total = 3;
+    state.passiveTotal = 1;
+    state.send.mockRejectedValue(new Error('offline'));
+    render();
+    expect(title()).toBe(tr('mindroomUi.backgroundJobs.jobCount', { count: 2 }));
+    await click(`mindroomUi.backgroundJobs.${label}`);
+    expect(state.send).toHaveBeenCalledWith(
+      room.roomId,
+      'io.mindroom.background_job_cancel',
+      { all: true, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+      'txn'
+    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      `mindroomUi.backgroundJobs.${failure}`
+    );
+  }
+);
+
 it('counts the live jobs the agents did not list in the main timeline only', () => {
   state.jobs = [job('a'), job('b', { threadId: '$other' })];
   state.total = 90;

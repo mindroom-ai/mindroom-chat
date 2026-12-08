@@ -194,8 +194,9 @@ function BackgroundJobsBarActive({
     [mx, room, threadId]
   );
 
-  // Room counts cannot place unlisted work in a thread, but Stop all could still reach it there.
+  // Room counts cannot place unlisted jobs in a thread, but Stop all could still reach them there.
   const total = threadId === null ? Math.max(roomInventory.total, jobs.length) : jobs.length;
+  const listedPassive = roomJobs.filter(isPassiveService).length;
   const model = presentBackgroundJobs(
     jobs,
     (jobId) => sent.has(jobId),
@@ -206,8 +207,8 @@ function BackgroundJobsBarActive({
     threadId === null
       ? { passiveTotal: roomInventory.passiveTotal }
       : {
-          mayHaveUnlistedWork:
-            roomInventory.activeTotal > roomJobs.filter((job) => !isPassiveService(job)).length,
+          mayHaveUnlistedWork: roomInventory.activeTotal > roomJobs.length - listedPassive,
+          mayHaveUnlistedServices: roomInventory.passiveTotal > listedPassive,
         }
   );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({

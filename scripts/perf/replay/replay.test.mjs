@@ -884,6 +884,7 @@ test('multiplier: K=3 threads, R=2 rooms, pointer remapping, merged jobs/active_
   assert.equal(jobsEvents[0].state_key, AGENT);
   assert.equal(jobsEvents[0].content.jobs.length, 3);
   assert.equal(jobsEvents[0].content.total, 9); // 3 copies * total=3
+  assert.equal(jobsEvents[0].content.passive_total, undefined);
 
   // MERGED active_runs per (roomId, agentId) + TTL re-stamped to startNow
   const arEvents = room0.state.filter((e) => e.type === 'io.mindroom.active_runs');
@@ -900,6 +901,25 @@ test('multiplier: K=3 threads, R=2 rooms, pointer remapping, merged jobs/active_
 
   // Same-domain @mindroom_* identity preserved
   assert.ok(jobsEvents[0].sender.endsWith(`:${mult.meta.viewerDomain}`));
+});
+
+test('multiplier: keeps truncated service-only snapshots passive across copies', () => {
+  const bundle = makeFixtureBundle();
+  const events = bundle.snapshot.initialSync.rooms.join[ROOM_ID].state.events;
+  const captured = events.find((e) => e.type === 'io.mindroom.background_jobs').content;
+  captured.jobs[0].service = true;
+  captured.passive_total = captured.total;
+
+  const mult = createReplayMultiplier(bundle, { multiplyThreads: 2, startNowMs: BASE_TS });
+  const replayed = mult.initialState.rooms[ROOM_ID].state.find(
+    (e) => e.type === 'io.mindroom.background_jobs'
+  ).content;
+  assert.deepEqual(
+    replayed.jobs.map((job) => job.service),
+    [true, true]
+  );
+  assert.equal(replayed.total, 6);
+  assert.equal(replayed.passive_total, 6);
 });
 
 test('multiplier: warmupDeltas, mid-stream snapshot synthesis, subagents, receipts, and multi-gen unique IDs', () => {
