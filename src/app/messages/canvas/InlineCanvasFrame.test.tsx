@@ -247,6 +247,53 @@ describe('InlineCanvasFrame', () => {
     expect(shares.enabled).toEqual([]);
     expect(frame().style.height).toBe('160px');
   });
+  it('suspends a sized read-only frame without changing the row height', () => {
+    const io = observeVisibility();
+    render(event(), true, false, { readOnly: true });
+    const first = frame();
+    const box = first.parentElement!;
+    expect(io.observer).toHaveBeenCalledWith(expect.any(Function), {
+      root: container,
+      rootMargin: '1200px 0px',
+    });
+    io.show(false);
+    expect(frame()).toBe(first);
+    io.show(true);
+    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+    io.show(false);
+    expect(frame()).toBeNull();
+    expect(box.style.height).toBe('500px');
+    io.show(true);
+    expect(frame()).not.toBe(first);
+    expect(frame().parentElement).toBe(box);
+    expect(box.style.height).toBe('500px');
+  });
+
+  it('keeps the escape budget across suspension', () => {
+    const io = observeVisibility();
+    render(event(), true, false, { readOnly: true });
+    const escape = () => post({ type: 'mindroom.canvas.escaped' }, frame().contentWindow!);
+    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+    escape();
+    escape();
+    escape();
+    io.show(false);
+    expect(frame()).toBeNull();
+    io.show(true);
+    expect(frame()).not.toBeNull();
+    escape();
+    expect(frame()).toBeNull();
+    expect(buttonNamed('Reload panel')).toBeDefined();
+  });
+
+  it('does not observe an interactive frame for offscreen suspension', () => {
+    const io = observeVisibility();
+    render();
+    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
+    expect(io.observer).not.toHaveBeenCalled();
+    expect(frame().style.height).toBe('500px');
+  });
+
   it('renders neither panel canvases nor disabled canvases', () => {
     render(makeUiEvent({ action: 'show_canvas', canvas }));
     expect(container.querySelector('iframe')).toBeNull();
@@ -834,87 +881,10 @@ describe('InlineCanvasFrame as a host', () => {
     save('{"step":3}', true);
     expect(saved.value).toEqual({ json: '{"step":3}' });
     expect(frame()).toBe(shown);
-    // Scrolling away unmounts the row; scrolling back starts the page from what it saved.
+    // A new page starts from what the previous one saved.
     act(() => root.render(<></>));
     render();
     expect(pageSource()).toContain('{\\"step\\":3}');
-  });
-
-  it('suspends a sized, untouched frame and resumes from current saved state', () => {
-    const io = observeVisibility();
-    render();
-    const first = frame();
-    const box = first.parentElement!;
-    expect(io.observer).toHaveBeenCalledWith(expect.any(Function), {
-      root: container,
-      rootMargin: '1200px 0px',
-    });
-    io.show(false);
-    expect(frame()).toBe(first);
-    io.show(true);
-    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
-    save('{"step":3}', false);
-    io.show(false);
-    expect(frame()).toBeNull();
-    expect(box.style.height).toBe('500px');
-    io.show(true);
-    expect(frame()).not.toBe(first);
-    expect(frame().parentElement).toBe(box);
-    expect(box.style.height).toBe('500px');
-    expect(pageSource()).toContain('{\\"step\\":3}');
-  });
-
-  it('keeps a sized frame mounted past the observer margin while an answer is staged', () => {
-    const io = observeVisibility();
-    render();
-    const first = frame();
-    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
-    post(submit(true));
-    expect(sendButton()).not.toBeNull();
-    io.show(false);
-    expect(frame()).toBe(first);
-  });
-
-  it.each([false, true])(
-    'keeps unsent canvas work after blur (already offscreen: %s)',
-    (offscreenBeforeBlur) => {
-      const io = observeVisibility();
-      render();
-      const first = frame();
-      post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
-      act(() => {
-        first.focus();
-        // Entering the frame blurs the host window in a browser.
-        window.dispatchEvent(new Event('blur'));
-        first.contentDocument!.body.dataset.localStep = '3';
-      });
-      expect(document.activeElement).toBe(first);
-      if (offscreenBeforeBlur) io.show(false);
-      container.tabIndex = -1;
-      act(() => container.focus());
-      expect(document.activeElement).toBe(container);
-      if (!offscreenBeforeBlur) io.show(false);
-      expect(sendButton()).toBeNull();
-      expect(frame()).toBe(first);
-      expect(frame().contentDocument!.body.dataset.localStep).toBe('3');
-    }
-  );
-
-  it('keeps the escape budget across suspension', () => {
-    const io = observeVisibility();
-    render();
-    const escape = () => post({ type: 'mindroom.canvas.escaped' }, frame().contentWindow!);
-    post({ type: 'mindroom.canvas.size', version: 1, height: 500 });
-    escape();
-    escape();
-    escape();
-    io.show(false);
-    expect(frame()).toBeNull();
-    io.show(true);
-    expect(frame()).not.toBeNull();
-    escape();
-    expect(frame()).toBeNull();
-    expect(buttonNamed('Reload panel')).toBeDefined();
   });
 
   it('waits for the saved state before it starts the page', () => {

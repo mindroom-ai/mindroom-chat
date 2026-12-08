@@ -42,9 +42,7 @@ export function SizedInlineCanvasFrame({
   raw,
   frameRef,
   onRestart,
-  onResume,
-  suspendDisabled,
-  mayHaveUnsavedWork,
+  suspendOffscreen = false,
 }: {
   heightKey: string;
   doc?: string;
@@ -57,9 +55,8 @@ export function SizedInlineCanvasFrame({
   frameRef?: RefObject<HTMLIFrameElement | null>;
   /** The page escaped and starts again; its host builds it again from what it saved since. */
   onRestart?: () => void;
-  onResume?: () => void;
-  suspendDisabled?: boolean;
-  mayHaveUnsavedWork?: () => boolean;
+  /** Only opt in for display-only pages. Interactive pages can hold state outside saved values. */
+  suspendOffscreen?: boolean;
 }) {
   const { t } = useTranslation();
   const [pageZoom] = useSetting(settingsAtom, 'pageZoom');
@@ -120,7 +117,8 @@ export function SizedInlineCanvasFrame({
   const [suspended, setSuspended] = useState(false);
   useEffect(() => {
     const element = box.current;
-    if (stopped || !element || typeof IntersectionObserver === 'undefined') return undefined;
+    if (!suspendOffscreen || stopped || !element || typeof IntersectionObserver === 'undefined')
+      return undefined;
     let root = element.parentElement;
     while (root && !/^(auto|scroll|overlay)$/.test(getComputedStyle(root).overflowY)) {
       root = root.parentElement;
@@ -133,23 +131,15 @@ export function SizedInlineCanvasFrame({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [stopped]);
+  }, [stopped, suspendOffscreen]);
   useLayoutEffect(() => {
-    if (!offscreen || suspendDisabled) {
-      if (suspended) {
-        onResume?.();
-        setSuspended(false);
-      }
+    if (!offscreen || !suspendOffscreen) {
+      if (suspended) setSuspended(false);
       return undefined;
     }
     if (suspended || stopped || !ready || reported === undefined) return undefined;
     const suspend = () => {
-      if (
-        frame.current === document.activeElement ||
-        document.fullscreenElement ||
-        mayHaveUnsavedWork?.()
-      )
-        return;
+      if (frame.current === document.activeElement || document.fullscreenElement) return;
       setSuspended(true);
     };
     suspend();
@@ -160,17 +150,7 @@ export function SizedInlineCanvasFrame({
       document.removeEventListener('focusin', suspend);
       document.removeEventListener('fullscreenchange', suspend);
     };
-  }, [
-    frame,
-    mayHaveUnsavedWork,
-    offscreen,
-    onResume,
-    ready,
-    reported,
-    stopped,
-    suspendDisabled,
-    suspended,
-  ]);
+  }, [frame, offscreen, ready, reported, stopped, suspendOffscreen, suspended]);
   useLayoutEffect(() => {
     const element = box.current;
     if (!preview || stopped || !element) return undefined;

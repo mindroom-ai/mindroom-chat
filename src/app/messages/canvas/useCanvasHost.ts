@@ -140,18 +140,10 @@ export function useCanvasHost({
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const buildNow = useLatestRef(build);
   // Saving never rebuilds the page; every page shown, and every reload, starts from the latest saved state.
-  const initial = useMemo(
-    () => ({ doc: buildNow.current(displayed), buildKey }),
-    [buildNow, displayed, buildKey]
-  );
-  const [resumed, setResumed] = useState<{ initial: typeof initial; doc: string }>();
-  const refreshDoc = useCallback(() => {
-    setResumed({ initial, doc: buildNow.current(displayed) });
-  }, [buildNow, displayed, initial]);
-  const doc = resumed?.initial === initial ? resumed.doc : initial.doc;
-  // A suspension resumes the same host, unlike a revision change or wrapper escape.
-  const docKey = useMemo(() => canvasDocumentKey(initial.doc), [initial]);
-  const frameKey = `${displayed.revisionEventId}:${docKey}:${initial.buildKey}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const doc = useMemo(() => buildNow.current(displayed), [buildNow, displayed, buildKey]);
+  const docKey = useMemo(() => canvasDocumentKey(doc), [doc]);
+  const frameKey = `${displayed.revisionEventId}:${docKey}:${buildKey}`;
   const [escapedFrame, setEscapedFrame] = useState<string>();
   const [staged, setStaged] = useState<Staged>();
   // Once sent, an answer belongs to the SDK and the timeline; the host only shows its status.
@@ -544,14 +536,10 @@ export function useCanvasHost({
     if (loads.current.count > 1) setEscapedFrame(frameKey);
   }, [frameKey]);
 
-  // A submission or a saved value need not include all of the page's local state.
-  const mayHaveUnsavedWork = useCallback(() => touched.current || used.current, []);
-
   return {
     frameRef,
     displayed,
     doc,
-    refreshDoc,
     frameKey,
     staged,
     countingDown,
@@ -570,7 +558,6 @@ export function useCanvasHost({
     loadUpdate: () => setDisplayed({ ...canvas, colorScheme, theme }),
     escaped: escapedFrame === frameKey,
     handleLoad,
-    mayHaveUnsavedWork,
     // An answer waiting or sending belongs to the version shown, so the version stays until it resolves.
     locked: !!staged || busy,
     /** The user chose another page, as with Load update, so it replaces this one at once. */

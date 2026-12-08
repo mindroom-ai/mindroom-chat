@@ -127,6 +127,7 @@ function PassiveInlineCanvas({ mx, action, libraries, remote }: InlineCanvasProp
       title={action.canvas.title}
       width={action.canvas.width}
       raw={action.canvas.raw === true}
+      suspendOffscreen
     />
   );
 }
@@ -222,9 +223,6 @@ function InteractiveInlineCanvas({
             displayed.raw
           )}
           frameRef={host.frameRef}
-          suspendDisabled={host.locked}
-          mayHaveUnsavedWork={host.mayHaveUnsavedWork}
-          onResume={host.refreshDoc}
           onRestart={() => setRestarts((count) => count + 1)}
           doc={displayed.status ? undefined : host.doc}
           title={displayed.title}

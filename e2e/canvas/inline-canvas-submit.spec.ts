@@ -51,32 +51,81 @@ const bar = (page: Page) => ({
   discard: page.locator('[data-canvas-discard]'),
 });
 
-/** Marks the scroller around the canvas's row (or, once it has left, a filler's) and moves it to one end. */
+const threadScroller = (page: Page) => page.locator('[data-thread-header-scroller]');
 const scrollThread = (page: Page, end: 'top' | 'bottom') =>
-  page.evaluate(
-    ({ title, end: to }) => {
-      let scroller = document.querySelector<HTMLElement>('[data-e2e-thread-scroller]');
-      if (!scroller) {
-        const anchor =
-          document.querySelector(`iframe[title="${title}"]`) ??
-          [...document.querySelectorAll('body *')].find(
-            (line) => line.childElementCount === 0 && line.textContent?.startsWith('Filler line')
-          );
-        let node = anchor?.parentElement ?? null;
-        while (
-          node &&
-          // The thread may not overflow yet.
-          !/(auto|scroll)/.test(getComputedStyle(node).overflowY)
-        )
-          node = node.parentElement;
-        if (!node) throw new Error('no scroller around the canvas');
-        node.setAttribute('data-e2e-thread-scroller', '');
-        scroller = node;
-      }
-      scroller.scrollTop = to === 'top' ? 0 : scroller.scrollHeight;
-    },
-    { title: TITLE, end }
+  threadScroller(page).evaluate((scroller, edge) => {
+    scroller.dispatchEvent(new PointerEvent('pointerdown'));
+    scroller.scrollTop = edge === 'top' ? 0 : scroller.scrollHeight;
+  }, end);
+
+const addHistory = async (page: Page, room: PanelRoom) => {
+  // The viewer's own rows don't fold into a run. Fill enough space to cross the 1200px margin.
+  for (let index = 1; index <= 40; index += 1) {
+    await sendRoomMessage(HOMESERVER, room.viewer.accessToken, room.roomId, {
+      msgtype: 'm.text',
+      body: `Filler line ${index}. ${'Placeholder words to scroll past. '.repeat(25)}`,
+      'm.relates_to': { rel_type: 'm.thread', event_id: room.rootId },
+    });
+  }
+  await expect(page.getByText(/^Filler line 40\./)).toBeAttached({ timeout: 60_000 });
+};
+
+const scrollPastCanvas = async (page: Page, eventId: string) => {
+  await scrollThread(page, 'bottom');
+  const row = page.locator(`[data-message-id="${eventId}"]`);
+  await expect
+    .poll(() =>
+      row.evaluate((element) => {
+        const scroller = element.closest('[data-thread-header-scroller]')!;
+        return scroller.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
+      })
+    )
+    .toBeGreaterThan(1200);
+  // Give an offscreen observer a chance to deliver before checking the frame.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
+};
+
+test('an inline canvas keeps strokes made without taking focus when scrolled away', async ({
+  context,
+  page,
+}) => {
+  const room = await openPanelRoom(context, page);
+  const title = 'Sketch pad';
+  const eventId = await sendInlineForm(room, title, `
+    <canvas id="pad" width="240" height="200" data-strokes="0"></canvas>
+    <script>
+      const pad = document.querySelector('#pad');
+      pad.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        if (!event.isTrusted) return;
+        pad.getContext('2d').fillRect(event.offsetX, event.offsetY, 10, 10);
+        pad.dataset.strokes = String(Number(pad.dataset.strokes) + 1);
+      });
+    </script>`);
+  const frame = page.locator(`iframe[title="${title}"]`);
+  const pad = canvasPage(page, title).locator('#pad');
+  await expect(pad).toHaveAttribute('data-strokes', '0');
+  // Wait until the sized frame would be eligible for suspension.
+  await expect
+    .poll(() => frame.evaluate((el) => Number.parseFloat(el.style.height)))
+    .toBeGreaterThan(160);
+  const scroller = threadScroller(page);
+  await scroller.evaluate((el) => el.focus({ preventScroll: true }));
+  await expect(scroller).toBeFocused();
+  await pad.click();
+  await expect(scroller).toBeFocused();
+  await expect(pad).toHaveAttribute('data-strokes', '1');
+  await expect(bar(page).send).toHaveCount(0);
+
+  await addHistory(page, room);
+  await scrollPastCanvas(page, eventId);
+  await expect(frame).toHaveCount(1);
+  await scrollThread(page, 'top');
+  await expect(frame).toBeInViewport();
+  await expect(pad).toHaveAttribute('data-strokes', '1');
+});
 
 for (const [name, viewport] of [
   ['desktop', { width: 1280, height: 900 }],
@@ -90,7 +139,7 @@ for (const [name, viewport] of [
       page,
     }) => {
       const room = await openPanelRoom(context, page);
-      await sendInlineForm(room);
+      const eventId = await sendInlineForm(room);
       await expect(page.locator(`iframe[title="${TITLE}"]`)).toBeVisible({ timeout: 60_000 });
       // Provenance disclosure sits behind the header info tip, not inside the answer bar.
       const info = page.locator('button[aria-label^="Interactive panel from"]');
@@ -138,46 +187,16 @@ for (const [name, viewport] of [
       await expect(headline).toHaveText(/Sending to .+: Plan chosen/);
       await expect(page.locator('[data-canvas-receipt]')).toHaveCount(2, { timeout: 30_000 });
 
-      // Right after auto-send (inside cooldown), a new submission waits for explicit confirm and is
-      // dropped when the row scrolls away.
+      // Right after auto-send (inside cooldown), a new submission waits for explicit confirm.
       await form.getByRole('button', { name: 'Choose' }).click();
       await expect(send).toHaveText('Send');
-      await expect(send).toBeVisible();
-      // Finds the thread's scroller while the canvas is still in it.
-      await scrollThread(page, 'bottom');
-      // The viewer's own long lines, which the thread never folds as it folds an agent's run. A
-      // thread keeps rows two screens above and below the ones shown, so they must fill many more.
-      for (let index = 0; index < 40; index += 1) {
-        await sendRoomMessage(HOMESERVER, room.viewer.accessToken, room.roomId, {
-          msgtype: 'm.text',
-          body: `Filler line ${index + 1}. ${'Placeholder words to scroll past. '.repeat(25)}`,
-          'm.relates_to': { rel_type: 'm.thread', event_id: room.rootId },
-        });
-      }
-      await expect(page.getByText(/^Filler line 40\./)).toBeAttached({
-        timeout: 60_000,
-      });
-      await expect
-        .poll(
-          async () => {
-            await scrollThread(page, 'bottom');
-            return page.locator(`iframe[title="${TITLE}"]`).count();
-          },
-          { timeout: 30_000 }
-        )
-        .toBe(0);
-      await expect
-        .poll(
-          async () => {
-            await scrollThread(page, 'top');
-            return page.locator(`iframe[title="${TITLE}"]`).count();
-          },
-          { timeout: 30_000 }
-        )
-        .toBe(1);
+      await addHistory(page, room);
+      await scrollPastCanvas(page, eventId);
+      await expect(page.locator(`iframe[title="${TITLE}"]`)).toHaveCount(1);
+      await scrollThread(page, 'top');
       await expect(form.locator('#team')).toHaveValue('Team Lark');
       await expect(form.locator('#plan')).toHaveValue('Pro');
-      await expect(send).toHaveCount(0);
+      await expect(send).toHaveText('Send');
 
       // A reload starts the page from what it kept on this device.
       await page.reload();
