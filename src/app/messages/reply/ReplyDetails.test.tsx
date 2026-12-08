@@ -112,6 +112,24 @@ const render = (
 
 const text = () => container.textContent ?? '';
 const costCard = () => container.querySelector('[aria-label="Cost"]');
+const replyCostFigure = () => costCard()?.firstElementChild?.firstElementChild;
+const costThread = (runs: readonly Record<string, unknown>[], historyComplete = true) => {
+  const sender = '@mindroom_agent:example.org';
+  const events = runs.map(
+    (run, index) =>
+      new MatrixEvent({
+        type: 'm.room.message',
+        event_id: `$r${index + 1}`,
+        sender,
+        content: { 'io.mindroom.ai_run': { version: 1, ...run } },
+      })
+  );
+  const cost = summarizeThreadConversationCost(events, {
+    historyComplete,
+    isTrustedSender: (id) => id === sender,
+  });
+  return { events, cost };
+};
 const histogram = () =>
   container.querySelector('ol[aria-label="Cost of each reply in this conversation"]');
 const bars = () => [...(histogram()?.querySelectorAll('li') ?? [])];
@@ -156,26 +174,30 @@ describe('ReplyDetails', () => {
     expect(costCard()?.textContent).toContain('3 replies');
   });
 
-  it('includes workflow spend in the conversation figure and cost history', () => {
-    const sender = '@mindroom_agent:example.org';
-    const events = [{ usd: '0.0034' }, { usd: '0.0051', workflows_usd: '0.0012' }].map(
-      (cost, index) =>
-        new MatrixEvent({
-          type: 'm.room.message',
-          event_id: `$r${index + 1}`,
-          sender,
-          content: { 'io.mindroom.ai_run': { version: 1, cost } },
-        })
-    );
-    const total = summarizeThreadConversationCost(events, {
-      historyComplete: true,
-      isTrustedSender: (id) => id === sender,
-    });
-    render(getAiRunInfo(events[1]!.getContent())!, '$r2', total);
-    expect(costCard()?.textContent).toContain('This reply$0.0051Workflows$0.0012');
-    expect(costCard()?.textContent).toContain('Conversation so far$0.00972 replies');
-    expect(bars().map((bar) => bar.textContent)).toEqual(['Reply 1: $0.0034', 'Reply 2: $0.0063']);
-  });
+  it.each([true, false])(
+    'marks partial replies in the card and history (complete history: %s)',
+    (historyComplete) => {
+      const { events, cost } = costThread(
+        [
+          { cost: { usd: '0.0034' } },
+          { cost: { usd: '0.0051', workflows_usd: '0.0012' }, cost_unknown: true },
+          { cost: { usd: '0.0026' } },
+        ],
+        historyComplete
+      );
+      render(getAiRunInfo(events[1]!.getContent())!, '$r2', cost);
+
+      expect(replyCostFigure()?.textContent).toBe(
+        'This reply≥ $0.0063Direct$0.0051Workflows$0.0012'
+      );
+      expect(costCard()?.textContent).toContain('Conversation so far≥ $0.0097');
+      expect(bars().map((bar) => bar.textContent)).toEqual(
+        historyComplete
+          ? ['Reply 1: $0.0034', 'Reply 2: ≥ $0.0063', 'Reply 3: $0.0026']
+          : ['$0.0034', '≥ $0.0063', '$0.0026']
+      );
+    }
+  );
 
   it('marks the conversation cost as a lower bound while older replies are not loaded', () => {
     render(reply, '$r3', thread([0.0012, 0.0034, 0.0051], false));
@@ -375,39 +397,44 @@ describe('ReplyDetails', () => {
     expect(histogram()).toBeNull();
   });
 
-  it("adds the subagents' cost under the reply's own cost", () => {
-    render({ ...reply, subagentsCostUsd: 0.42 }, '$r3');
-
-    expect(costCard()?.textContent).toBe('This reply$0.0051Sub-agents$0.42');
-  });
-
-  it("shows no subagents' cost for a reply that ran none", () => {
-    render(reply, '$r3');
-
-    expect(costCard()?.textContent).not.toContain('Sub-agents');
-  });
-
-  it("shows the subagents' cost of a reply without a cost of its own", () => {
-    render({ ...reply, costUsd: undefined, subagentsCostUsd: 0.42 }, '$r3');
-
-    expect(costCard()?.textContent).toBe('Sub-agents$0.42');
-  });
-
   it.each([
+    [{ usd: '0.0051' }, 'This reply', '$0.0051', ''],
+    [{ subagents_usd: '0.42' }, 'Sub-agents', '$0.42', ''],
+    [{ workflows_usd: '0' }, 'Workflows', '$0.00', ''],
     [
-      { costUsd: 0.0051, subagentsCostUsd: 0.42, workflowsCostUsd: 0.03 },
-      'This reply$0.0051Sub-agents$0.42Workflows$0.03',
+      { usd: '0.0051', subagents_usd: '0.42' },
+      'This reply',
+      '$0.43',
+      'Direct$0.0051Sub-agents$0.42',
     ],
-    [{ workflowsCostUsd: 0.03 }, 'Workflows$0.03'],
     [
-      { subagentsCostUsd: 0.0000014, workflowsCostUsd: 0.0000014 },
-      'This reply$0.000002Sub-agents$0.0000014Workflows$0.0000014',
+      { usd: '0.0051', workflows_usd: '0.0012' },
+      'This reply',
+      '$0.0063',
+      'Direct$0.0051Workflows$0.0012',
     ],
-  ] as const)('labels and breaks down workflow spend with reply costs %j', (info, expected) => {
-    render(info, '$r3');
+    [
+      { subagents_usd: '0.0000014', workflows_usd: '0.0000014' },
+      'This reply',
+      '$0.000002',
+      'Sub-agents$0.0000014Workflows$0.0000014',
+    ],
+    [
+      { usd: '0.0051', subagents_usd: '0.42', workflows_usd: '0.03' },
+      'This reply',
+      '$0.46',
+      'Direct$0.0051Sub-agents$0.42Workflows$0.03',
+    ],
+  ] as const)(
+    'matches the reply headline and histogram for costs %j',
+    (amounts, label, value, breakdown) => {
+      const { events, cost } = costThread([{ cost: { usd: '0.0034' } }, { cost: amounts }]);
+      render(getAiRunInfo(events[1]!.getContent())!, '$r2', cost);
 
-    expect(costCard()?.textContent).toBe(expected);
-  });
+      expect(replyCostFigure()?.textContent).toBe(`${label}${value}${breakdown}`);
+      expect(bars()[1]?.textContent).toBe(`Reply 2: ${value}`);
+    }
+  );
 
   it('leaves out the cost card without a cost', () => {
     render({ ...reply, costUsd: undefined }, '$r3', thread([0.0012, 0.0034, 0.0051]));

@@ -3,6 +3,9 @@ import { BORROWED_AI_RUN_KEY, STREAM_STATUS_TS_KEY } from './editMetadata';
 // The backend rounds each cost to micro-dollars, so integer sums are exact.
 export const MICROS_PER_USD = 1_000_000;
 
+export const sumAiRunCostMicros = (costs: readonly number[]): number =>
+  costs.reduce((sum, usd) => sum + Math.round(usd * MICROS_PER_USD), 0);
+
 const AI_RUN_METADATA_KEY = 'io.mindroom.ai_run';
 
 type AiRunModel = {

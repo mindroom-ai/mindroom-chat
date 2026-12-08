@@ -1567,6 +1567,7 @@
         "calculating": "계산 중…",
         "someSpendUnknown": "{{replies}} · 일부 비용을 알 수 없음",
         "retryHistory": "다시 시도",
+        "direct": "직접 비용",
         "subagents": "하위 에이전트",
         "workflows": "워크플로",
         "writtenToCache": "캐시에 기록",

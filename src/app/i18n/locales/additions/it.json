@@ -1653,6 +1653,7 @@
         "calculating": "Calcolo in corso…",
         "someSpendUnknown": "{{replies}} · parte della spesa è sconosciuta",
         "retryHistory": "Riprova",
+        "direct": "Costo diretto",
         "subagents": "Sottoagenti",
         "workflows": "Flussi di lavoro",
         "writtenToCache": "Scritti nella cache",

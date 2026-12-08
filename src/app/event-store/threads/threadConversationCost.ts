@@ -9,7 +9,10 @@ import {
   type AiRunInfo,
   type AiRunTokenCounts,
   getStreamStatusFromContent,
+  sumAiRunCostMicros,
 } from '../../matrix/protocol/aiRun';
+
+type ReplyCost = { eventId: string; usd: number; costUnknown?: boolean };
 
 type ConversationCostTotal = {
   usd: number;
@@ -32,7 +35,7 @@ export type ThreadConversationCost = {
   /** The conversation's cost through priced replies, or the prior floor at unreadable replies. */
   byEventId: ReadonlyMap<string, ConversationCostTotal>;
   /** Each priced reply's cost, its subagents and workflows included, in thread order. */
-  replies: readonly { eventId: string; usd: number }[];
+  replies: readonly ReplyCost[];
   /**
    * The conversation's tokens by kind through replies that reported any, or the prior floor at
    * unreadable replies. The metadata gives subagent and workflow costs, not their tokens.
@@ -70,7 +73,7 @@ export const summarizeThreadConversationCost = (
   { historyComplete, isTrustedSender, getEdits, ignoredUserIds, supersedableIds }: SummarizeOptions
 ): ThreadConversationCost | undefined => {
   const byEventId = new Map<string, ConversationCostTotal>();
-  const replies: { eventId: string; usd: number }[] = [];
+  const replies: ReplyCost[] = [];
   let micros = 0;
   let replyCount = 0;
   let hasUnknownCost = false;
@@ -145,10 +148,14 @@ export const summarizeThreadConversationCost = (
       (usd): usd is number => usd !== undefined
     );
     if (costs.length === 0) return;
-    const replyMicros = costs.reduce((sum, usd) => sum + Math.round(usd * MICROS_PER_USD), 0);
+    const replyMicros = sumAiRunCostMicros(costs);
     micros += replyMicros;
     replyCount += 1;
-    replies.push({ eventId, usd: replyMicros / MICROS_PER_USD });
+    replies.push({
+      eventId,
+      usd: replyMicros / MICROS_PER_USD,
+      ...(run?.costUnknown === true ? { costUnknown: true } : {}),
+    });
     byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
   });
   if (byEventId.size === 0 && tokenReplyCount === 0) return undefined;

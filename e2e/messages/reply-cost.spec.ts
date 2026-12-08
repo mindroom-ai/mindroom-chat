@@ -129,7 +129,7 @@ test('reply details show what a reply and the conversation so far cost', async (
       'io.mindroom.stream_status': 'completed',
       'io.mindroom.ai_run': {
         ...streamedRun,
-        cost: { ...streamedRun.cost, workflows_usd: '0.0012' },
+        cost: { ...streamedRun.cost, subagents_usd: '0.0001', workflows_usd: '0.0012' },
       },
     },
     'm.relates_to': { rel_type: 'm.replace', event_id: streamed },
@@ -142,7 +142,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   await sendRoomMessage(HOMESERVER, agent.access_token, fixture.roomId, {
     msgtype: 'm.text',
     body: 'Done, v2.4 is tagged.',
-    'io.mindroom.ai_run': aiRun('0.0026', 'none'),
+    'io.mindroom.ai_run': { ...aiRun('0.0026', 'none'), cost_unknown: true },
     'm.relates_to': inThread,
   });
   // Anyone can write the same keys; only MindRoom's own accounts count.
@@ -179,14 +179,17 @@ test('reply details show what a reply and the conversation so far cost', async (
   await rowOf('Then tag it.').hover();
   await detailsOf('Then tag it.').click();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
-  await expect(costCard).toContainText('This reply$0.0051');
+  await expect(costCard).toContainText('This reply$0.0064');
+  await expect(costCard).toContainText('Direct$0.0051');
+  await expect(costCard).toContainText('Sub-agents$0.0001');
   await expect(costCard).toContainText('Workflows$0.0012');
-  await expect(costCard).toContainText('Conversation so far$0.0097');
+  await expect(costCard).toContainText('Conversation so far$0.0098');
   await expect(costCard).toContainText('2 replies');
   const history = costCard.getByRole('list', { name: 'Cost of each reply in this conversation' });
   await expect(history.getByRole('listitem')).toHaveCount(3);
   await expect(history.getByRole('listitem').nth(1)).toHaveAttribute('aria-current', 'true');
-  await expect(history.getByRole('listitem').nth(1)).toHaveText('Reply 2: $0.0063');
+  await expect(history.getByRole('listitem').nth(1)).toHaveText('Reply 2: $0.0064');
+  await expect(history.getByRole('listitem').last()).toHaveText('Reply 3: ≥ $0.0026');
   await expect(costCard).toContainText('This reply · 2 of 3');
   // A short thread's bars run from edge to edge of the chart and stay narrow.
   const layout = await history.evaluate((list) => {
@@ -239,6 +242,8 @@ test('reply details show what a reply and the conversation so far cost', async (
   await rowOf('Done, v2.4 is tagged.').hover();
   await detailsOf('Done, v2.4 is tagged.').click();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+  await expect(costCard).toContainText('This reply≥ $0.0026');
+  await expect(costCard).toContainText('some spend unknown');
   const conversation = tokens.getByRole('button', { name: 'Conversation', exact: true });
   await conversation.focus();
   await page.keyboard.press('Space');
@@ -305,6 +310,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   const esCostCard = page
     .getByRole('dialog', { name: esReplyDetails })
     .getByRole('region', { name: es.mindroomUi.messages.mindroomReplyDetails!.cost, exact: true });
+  await expect(esCostCard).toContainText('Coste directo');
   await expect(esCostCard).toContainText('Flujos de trabajo');
   await expect(esCostCard).toContainText('US$');
   // Every element stays inside its parent, so no figure spills into its neighbour or past the card.

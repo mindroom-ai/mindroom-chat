@@ -1782,6 +1782,7 @@
         "calculating": "جارٍ الحساب…",
         "someSpendUnknown": "⁨{{replies}}⁩ · بعض التكاليف غير معروفة",
         "retryHistory": "إعادة المحاولة",
+        "direct": "التكلفة المباشرة",
         "subagents": "الوكلاء الفرعيون",
         "workflows": "سير العمل",
         "writtenToCache": "مكتوبة في الذاكرة المؤقتة",

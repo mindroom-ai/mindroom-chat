@@ -1610,6 +1610,7 @@
         "calculating": "Bezig met berekenen…",
         "someSpendUnknown": "{{replies}} · een deel van de kosten is onbekend",
         "retryHistory": "Opnieuw proberen",
+        "direct": "Directe kosten",
         "subagents": "Subagenten",
         "workflows": "Workflows",
         "writtenToCache": "Naar cache geschreven",

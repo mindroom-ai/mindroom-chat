@@ -1567,6 +1567,7 @@
         "calculating": "正在計算…",
         "someSpendUnknown": "{{replies}} · 部分費用未知",
         "retryHistory": "重試",
+        "direct": "直接費用",
         "subagents": "子代理",
         "workflows": "工作流程",
         "writtenToCache": "寫入快取",

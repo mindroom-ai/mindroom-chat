@@ -1610,6 +1610,7 @@
         "calculating": "गणना हो रही है…",
         "someSpendUnknown": "{{replies}} · कुछ खर्च अज्ञात है",
         "retryHistory": "फिर से कोशिश करें",
+        "direct": "प्रत्यक्ष खर्च",
         "subagents": "सब-एजेंट",
         "workflows": "वर्कफ़्लो",
         "writtenToCache": "कैश में लिखे गए",

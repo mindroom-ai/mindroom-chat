@@ -382,6 +382,28 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.byEventId.get('$r2')).toEqual({ usd: 0.76, replyCount: 2, hasUnknownCost: false });
   });
 
+  it.each([
+    [{ usd: '0.000002' }, 2],
+    [{ subagents_usd: '0.000003' }, 3],
+    [{ workflows_usd: '0.000005' }, 5],
+    [{ usd: '0.000002', subagents_usd: '0.000003' }, 5],
+    [{ usd: '0.000002', workflows_usd: '0.000005' }, 7],
+    [{ subagents_usd: '0.000003', workflows_usd: '0.000005' }, 8],
+    [{ usd: '0.000002', subagents_usd: '0.000003', workflows_usd: '0.000005' }, 10],
+  ])('adds %j to the reply and conversation totals in microdollars', (amounts, micros) => {
+    const cost = summarizeThreadConversationCost(
+      [
+        message('$prior', AGENT, '0.000001'),
+        message('$reply', AGENT, undefined, {
+          'io.mindroom.ai_run': { version: 1, cost: amounts },
+        }),
+      ],
+      { historyComplete: true, isTrustedSender }
+    );
+    expect(cost?.replies[1]).toEqual({ eventId: '$reply', usd: micros / 1_000_000 });
+    expect(cost?.byEventId.get('$reply')?.usd).toBe((1 + micros) / 1_000_000);
+  });
+
   it('counts workflow spend only on the reply that consumed it and keeps its unknown flag', () => {
     const reply = (id: string, cost: Record<string, string>, costUnknown?: boolean) =>
       message(id, AGENT, undefined, {
@@ -413,7 +435,7 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.complete).toBe(false);
     expect(cost?.replies).toEqual([
       { eventId: '$workflow', usd: 0.027001 },
-      { eventId: '$mixed', usd: 0.008012 },
+      { eventId: '$mixed', usd: 0.008012, costUnknown: true },
     ]);
     expect(cost?.byEventId.get('$workflow')).toEqual({
       usd: 0.027001,
@@ -482,6 +504,11 @@ describe('summarizeThreadConversationCost', () => {
       expect(cost?.byEventId.get('$r1')?.hasUnknownCost).toBe(false);
       expect(cost?.byEventId.get('$r3')?.hasUnknownCost).toBe(unknown);
       expect(cost?.tokensByEventId.get('$r3')?.hasUnknownUsage).toBe(true);
+      expect(cost?.replies).toEqual([
+        { eventId: '$r1', usd: 0.01 },
+        ...(priced ? [{ eventId: '$ended', usd: 0.02, costUnknown: true }] : []),
+        { eventId: '$r3', usd: 0.03 },
+      ]);
       expect(cost?.complete).toBe(!unknown);
     }
   );

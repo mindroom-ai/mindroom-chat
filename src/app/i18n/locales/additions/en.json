@@ -1610,6 +1610,7 @@
         "calculating": "Calculating…",
         "someSpendUnknown": "{{replies}} · some spend unknown",
         "retryHistory": "Retry",
+        "direct": "Direct",
         "subagents": "Sub-agents",
         "workflows": "Workflows",
         "writtenToCache": "Written to cache",
