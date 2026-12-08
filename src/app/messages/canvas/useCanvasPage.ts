@@ -15,12 +15,14 @@ import {
   getEventAttachmentOwnerForRevision,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
+import { getCanvasPageCache } from './canvasPageCache';
+
+export { clearCanvasPageCache } from './canvasPageCache';
 
 export type CanvasPage =
   { status: 'ready'; html: string } | { status: 'loading' } | { status: 'failed' };
 
 export const MAX_CACHED_CANVAS_PAGES = 64;
-let canvasPageCache = new WeakMap<MatrixClient, Map<string, string>>();
 export const getCanvasDocumentCacheKey = ({ mxcUrl, encryptedFile }: ChatUiCanvasDocument) =>
   JSON.stringify([
     mxcUrl,
@@ -31,7 +33,7 @@ export const getCanvasDocumentCacheKey = ({ mxcUrl, encryptedFile }: ChatUiCanva
   ]);
 
 export const getCachedCanvasDocument = (mx: MatrixClient, document: ChatUiCanvasDocument) => {
-  const pages = canvasPageCache.get(mx);
+  const pages = getCanvasPageCache().get(mx);
   const key = getCanvasDocumentCacheKey(document);
   const html = pages?.get(key);
   if (pages && html !== undefined) {
@@ -50,7 +52,7 @@ export const hydrateCachedCanvasDocument = async (
   if (signal?.aborted) return undefined;
   const cached = getCachedCanvasDocument(mx, document);
   if (cached !== undefined) return cached;
-  const cache = canvasPageCache;
+  const cache = getCanvasPageCache();
   const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
   const writeLease = captureCacheStoreWriteLease(sessionId, owner?.roomId ?? roomId);
   const blob = await downloadCachedAttachment(
@@ -64,7 +66,7 @@ export const hydrateCachedCanvasDocument = async (
     { ...owner, maxBytes: MAX_CANVAS_DOCUMENT_BYTES, signal, writeLease }
   );
   const html = await blob.text();
-  if (signal?.aborted || cache !== canvasPageCache || !isCacheStoreWriteLeaseCurrent(writeLease))
+  if (signal?.aborted || cache !== getCanvasPageCache() || !isCacheStoreWriteLeaseCurrent(writeLease))
     return undefined;
   const pages = cache.get(mx) ?? new Map<string, string>();
   const key = getCanvasDocumentCacheKey(document);
@@ -73,10 +75,6 @@ export const hydrateCachedCanvasDocument = async (
   if (pages.size > MAX_CACHED_CANVAS_PAGES) pages.delete(pages.keys().next().value!);
   cache.set(mx, pages);
   return html;
-};
-
-export const clearCanvasPageCache = (): void => {
-  canvasPageCache = new WeakMap();
 };
 
 type Loaded = { mx: MatrixClient; key: string; page: CanvasPage };
