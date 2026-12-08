@@ -438,14 +438,17 @@ describe('TimelineMinimap', () => {
 
     function InViewHarness() {
       const scrollRef = useRef<HTMLDivElement>(null);
+      const contentRef = useRef<HTMLDivElement>(null);
       const [stripMap] = useState(() => new Map<string, HTMLSpanElement>());
-      useTimelineMinimapInView(scrollRef, items, stripMap, true);
+      useTimelineMinimapInView(scrollRef, contentRef, items, stripMap, true);
       return (
         <>
           <div ref={scrollRef} data-testid="scroll-root">
-            {items.map((item) => (
-              <div key={item.id} data-message-id={item.id} />
-            ))}
+            <div ref={contentRef}>
+              {items.map((item) => (
+                <div key={item.id} data-message-id={item.id} />
+              ))}
+            </div>
           </div>
           <TimelineMinimap items={items} stripMap={stripMap} onSelect={vi.fn()} />
         </>

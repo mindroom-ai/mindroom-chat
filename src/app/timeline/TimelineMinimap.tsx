@@ -39,6 +39,7 @@ const resolveStripClass = (distance: number | null): string => {
  */
 export const useTimelineMinimapInView = (
   scrollRef: RefObject<HTMLElement | null>,
+  contentRef: RefObject<HTMLElement | null>,
   items: readonly TimelineMinimapItem[],
   stripMap: Map<string, HTMLSpanElement>,
   enabled: boolean
@@ -96,14 +97,14 @@ export const useTimelineMinimapInView = (
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(schedule);
       resizeObserver.observe(scrollElement);
-      if (scrollElement.firstElementChild) resizeObserver.observe(scrollElement.firstElementChild);
+      if (contentRef.current) resizeObserver.observe(contentRef.current);
     }
     return () => {
       scrollElement.removeEventListener('scroll', schedule);
       resizeObserver?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [scrollRef, items, stripMap, enabled]);
+  }, [scrollRef, contentRef, items, stripMap, enabled]);
 };
 
 type TimelineMinimapProps = {

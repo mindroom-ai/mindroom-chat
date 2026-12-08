@@ -204,7 +204,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   // Scroll setup installs useFooterBottomPin BEFORE useTimelineScrollLedgerController.
   const scroll = useTimelineScrollSetup();
-  const { scrollRef, scrollElement, getScrollElement, scrollToBottomRef } = scroll;
+  const { scrollRef, contentRef, scrollElement, getScrollElement, scrollToBottomRef } = scroll;
   const prependViewport = useThreadPrependViewport({
     controller: backController,
     scrollRef,
@@ -1047,7 +1047,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });
-  const minimap = useRoomTimelineMinimap({ threadEvents, scrollRef, handleOpenEvent });
+  const minimap = useRoomTimelineMinimap({ threadEvents, scrollRef, contentRef, handleOpenEvent });
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
 

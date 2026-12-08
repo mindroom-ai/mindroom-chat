@@ -326,14 +326,15 @@ const assertShortGrowth = async (page: Page, pageErrors: string[]) => {
   expect(await readLoopErrors(page, pageErrors)).toEqual([]);
 };
 
-const run = async (
+const withOpenThread = async (
   browser: Browser,
   baseURL: string | undefined,
   world: World,
-  largeGrowthViewport?: BrowserContextOptions
+  viewport: BrowserContextOptions,
+  check: (page: Page, pageErrors: string[], world: World) => Promise<void>
 ) => {
   const context = await browser.newContext({
-    ...(largeGrowthViewport ?? PHONE),
+    ...viewport,
     baseURL,
     locale: 'en-US',
   });
@@ -390,90 +391,91 @@ const run = async (
       )
       .toBe(true);
 
-    if (largeGrowthViewport) {
-      await assertLargeGrowth(page);
-      await test.step('a fitting thread exposes overflow during held growth without resizing content', async () => {
-        await openThread(page, world.roomId, world.shortRootId);
-        const rows = page.locator('[data-thread-count="2"]');
-        await expect(rows.getByText('All clear at the berth')).toBeInViewport();
-        await expect(page.locator('[data-thread-context-banner]')).toBeInViewport();
-        await expect
-          .poll(() =>
-            rows.locator('xpath=../..').evaluate((el) => el.scrollHeight - el.clientHeight)
-          )
-          .toBe(0);
-        await assertShortGrowth(page, pageErrors);
-      });
-      return;
-    }
-
-    const loopsBeforeGrowth = (await readLoopErrors(page, pageErrors)).length;
-
-    // Case 1 (Path A): above-viewport overscan row grows while at bottom.
-    const pathA = await mutateAndSampleGrowth(page, {
-      kind: 'above-viewport',
-      deltaPx: 80,
-      frames: 8,
-    });
-    expect(pathA.sawCommit).toBe(true);
-    expect(pathA.targetGrowthPx).toBeGreaterThanOrEqual(75);
-    expect(pathA.finalScrollHeight - pathA.baselineScrollHeight).toBeGreaterThanOrEqual(75);
-    expect(
-      Math.max(0, ...pathA.samples.map((s) => s.newestBottom - pathA.baselineNewestBottom)),
-      'Path A newest reply downward jump (px)'
-    ).toBeLessThanOrEqual(2);
-    expect(pathA.finalScrollTop - pathA.baselineScrollTop).toBeGreaterThanOrEqual(75);
-    expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
-
-    // Case 2 (Path B): in-view non-last row grows while opening pin still holds.
-    const pathB = await mutateAndSampleGrowth(page, { kind: 'in-view', deltaPx: 60, frames: 8 });
-    expect(pathB.sawCommit).toBe(true);
-    expect(pathB.targetGrowthPx).toBeGreaterThanOrEqual(55);
-    expect(pathB.finalScrollHeight - pathB.baselineScrollHeight).toBeGreaterThanOrEqual(55);
-    expect(
-      Math.max(0, ...pathB.samples.map((s) => s.newestBottom - pathB.baselineNewestBottom)),
-      'Path B newest reply downward jump (px)'
-    ).toBeLessThanOrEqual(2);
-    expect(Math.abs(pathB.finalNewestBottom - pathB.baselineNewestBottom)).toBeLessThanOrEqual(2);
-    const postCommitGaps = pathB.samples.flatMap((s) =>
-      s.postCommit && s.gapAfterTarget !== null ? [s.gapAfterTarget] : []
-    );
-    expect(postCommitGaps.length).toBeGreaterThan(0);
-    expect(Math.min(...postCommitGaps), 'gap after grown row (px)').toBeGreaterThanOrEqual(-1);
-    expect(pathB.finalBottomGap).toBeLessThanOrEqual(2);
-    expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
-
-    // Case 3 (Path B after reader gesture): unfolds in place without yanking scrollTop.
-    const tapBox = await page
-      .getByText(`Harbor log entry ${REPLY_COUNT - 2}`, { exact: false })
-      .first()
-      .boundingBox();
-    expect(tapBox).not.toBeNull();
-    await page.touchscreen.tap(tapBox!.x + tapBox!.width / 2, tapBox!.y + tapBox!.height / 2);
-    await waitFrames(page, 4);
-
-    const postGesture = await mutateAndSampleGrowth(page, {
-      kind: 'in-view',
-      deltaPx: 60,
-      frames: 8,
-    });
-    expect(postGesture.sawCommit).toBe(true);
-    expect(postGesture.targetGrowthPx).toBeGreaterThanOrEqual(55);
-    expect(postGesture.finalScrollHeight - postGesture.baselineScrollHeight).toBeGreaterThanOrEqual(
-      55
-    );
-    const maxScrollDrift = Math.max(
-      0,
-      ...postGesture.samples.map((s) => Math.abs(s.scrollTop - postGesture.baselineScrollTop))
-    );
-    expect(maxScrollDrift, 'scrollTop drift after reader gesture (px)').toBeLessThanOrEqual(2);
-    expect(postGesture.finalBottomGap).toBeGreaterThanOrEqual(55);
-    expect(postGesture.finalGapAfterTarget).not.toBeNull();
-    expect(postGesture.finalGapAfterTarget!).toBeGreaterThanOrEqual(-1);
-    expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
+    await check(page, pageErrors, world);
   } finally {
     await context.close();
   }
+};
+
+const assertBannerGrowth = async (page: Page, pageErrors: string[], world: World) => {
+  await assertLargeGrowth(page);
+  await test.step('a fitting thread exposes overflow during held growth without resizing content', async () => {
+    await openThread(page, world.roomId, world.shortRootId);
+    const rows = page.locator('[data-thread-count="2"]');
+    await expect(rows.getByText('All clear at the berth')).toBeInViewport();
+    await expect(page.locator('[data-thread-context-banner]')).toBeInViewport();
+    await expect
+      .poll(() => rows.locator('xpath=../..').evaluate((el) => el.scrollHeight - el.clientHeight))
+      .toBe(0);
+    await assertShortGrowth(page, pageErrors);
+  });
+};
+
+const assertSmallGrowth = async (page: Page, pageErrors: string[]) => {
+  const loopsBeforeGrowth = (await readLoopErrors(page, pageErrors)).length;
+
+  // Case 1 (Path A): above-viewport overscan row grows while at bottom.
+  const pathA = await mutateAndSampleGrowth(page, {
+    kind: 'above-viewport',
+    deltaPx: 80,
+    frames: 8,
+  });
+  expect(pathA.sawCommit).toBe(true);
+  expect(pathA.targetGrowthPx).toBeGreaterThanOrEqual(75);
+  expect(pathA.finalScrollHeight - pathA.baselineScrollHeight).toBeGreaterThanOrEqual(75);
+  expect(
+    Math.max(0, ...pathA.samples.map((s) => s.newestBottom - pathA.baselineNewestBottom)),
+    'Path A newest reply downward jump (px)'
+  ).toBeLessThanOrEqual(2);
+  expect(pathA.finalScrollTop - pathA.baselineScrollTop).toBeGreaterThanOrEqual(75);
+  expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
+
+  // Case 2 (Path B): in-view non-last row grows while opening pin still holds.
+  const pathB = await mutateAndSampleGrowth(page, { kind: 'in-view', deltaPx: 60, frames: 8 });
+  expect(pathB.sawCommit).toBe(true);
+  expect(pathB.targetGrowthPx).toBeGreaterThanOrEqual(55);
+  expect(pathB.finalScrollHeight - pathB.baselineScrollHeight).toBeGreaterThanOrEqual(55);
+  expect(
+    Math.max(0, ...pathB.samples.map((s) => s.newestBottom - pathB.baselineNewestBottom)),
+    'Path B newest reply downward jump (px)'
+  ).toBeLessThanOrEqual(2);
+  expect(Math.abs(pathB.finalNewestBottom - pathB.baselineNewestBottom)).toBeLessThanOrEqual(2);
+  const postCommitGaps = pathB.samples.flatMap((s) =>
+    s.postCommit && s.gapAfterTarget !== null ? [s.gapAfterTarget] : []
+  );
+  expect(postCommitGaps.length).toBeGreaterThan(0);
+  expect(Math.min(...postCommitGaps), 'gap after grown row (px)').toBeGreaterThanOrEqual(-1);
+  expect(pathB.finalBottomGap).toBeLessThanOrEqual(2);
+  expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
+
+  // Case 3 (Path B after reader gesture): unfolds in place without yanking scrollTop.
+  const tapBox = await page
+    .getByText(`Harbor log entry ${REPLY_COUNT - 2}`, { exact: false })
+    .first()
+    .boundingBox();
+  expect(tapBox).not.toBeNull();
+  await page.touchscreen.tap(tapBox!.x + tapBox!.width / 2, tapBox!.y + tapBox!.height / 2);
+  await waitFrames(page, 4);
+
+  const postGesture = await mutateAndSampleGrowth(page, {
+    kind: 'in-view',
+    deltaPx: 60,
+    frames: 8,
+  });
+  expect(postGesture.sawCommit).toBe(true);
+  expect(postGesture.targetGrowthPx).toBeGreaterThanOrEqual(55);
+  expect(postGesture.finalScrollHeight - postGesture.baselineScrollHeight).toBeGreaterThanOrEqual(
+    55
+  );
+  const maxScrollDrift = Math.max(
+    0,
+    ...postGesture.samples.map((s) => Math.abs(s.scrollTop - postGesture.baselineScrollTop))
+  );
+  expect(maxScrollDrift, 'scrollTop drift after reader gesture (px)').toBeLessThanOrEqual(2);
+  expect(postGesture.finalBottomGap).toBeGreaterThanOrEqual(55);
+  expect(postGesture.finalGapAfterTarget).not.toBeNull();
+  expect(postGesture.finalGapAfterTarget!).toBeGreaterThanOrEqual(-1);
+  expect((await readLoopErrors(page, pageErrors)).slice(loopsBeforeGrowth)).toEqual([]);
 };
 
 test.describe('thread-open held-list growth flicker', () => {
@@ -485,9 +487,44 @@ test.describe('thread-open held-list growth flicker', () => {
     world = await seed();
   });
 
+  test('desktop minimap clears a stripe pushed out of view by row growth', async ({
+    browser,
+    baseURL,
+  }) => {
+    test.skip(!world, `No homeserver at ${HOMESERVER}`);
+    await withOpenThread(browser, baseURL, world!, DESKTOP, async (page) => {
+      const rows = page.locator('[data-thread-count]');
+      const scroller = rows.locator('xpath=../..');
+      await scroller.hover();
+      await page.mouse.wheel(0, -10000);
+      await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+
+      const nextRow = rows.locator('[data-index="2"]');
+      const stripes = page.getByTestId('timeline-minimap').locator('[data-minimap-strip]');
+      await expect(stripes).toHaveCount(REPLY_COUNT + 1);
+      const stripe = stripes.nth(2);
+      await expect(nextRow).toBeInViewport();
+      await expect(stripe).toHaveAttribute('data-in-view', 'true');
+
+      await scroller.evaluate((el) => {
+        el.addEventListener('scroll', () => (el.dataset.e2eScrolled = 'true'), { once: true });
+      });
+      await rows.locator('[data-index="1"]').evaluate((row) => {
+        const growth = document.createElement('div');
+        growth.style.height = '900px';
+        growth.style.flexShrink = '0';
+        row.appendChild(growth);
+      });
+
+      await expect(nextRow).not.toBeInViewport();
+      await expect(stripe).toHaveAttribute('data-in-view', 'false');
+      await expect(scroller).not.toHaveAttribute('data-e2e-scrolled', 'true');
+    });
+  });
+
   test('Chromium phone: held row growth stays flicker-free', async ({ browser, baseURL }) => {
     test.skip(!world, `No homeserver at ${HOMESERVER}`);
-    await run(browser, baseURL, world!);
+    await withOpenThread(browser, baseURL, world!, PHONE, assertSmallGrowth);
   });
 
   test('WebKit phone: held row growth stays flicker-free', async ({ baseURL }) => {
@@ -495,7 +532,7 @@ test.describe('thread-open held-list growth flicker', () => {
     test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
     const browser = await launchWebKit();
     try {
-      await run(browser, baseURL, world!);
+      await withOpenThread(browser, baseURL, world!, PHONE, assertSmallGrowth);
     } finally {
       await browser.close();
     }
@@ -510,7 +547,7 @@ test.describe('thread-open held-list growth flicker', () => {
       baseURL,
     }) => {
       test.skip(!world, `No homeserver at ${HOMESERVER}`);
-      await run(browser, baseURL, world!, viewport);
+      await withOpenThread(browser, baseURL, world!, viewport, assertBannerGrowth);
     });
 
     test(`WebKit ${device}: sticky banner stays put during large held growth`, async ({
@@ -520,7 +557,7 @@ test.describe('thread-open held-list growth flicker', () => {
       test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
       const browser = await launchWebKit();
       try {
-        await run(browser, baseURL, world!, viewport);
+        await withOpenThread(browser, baseURL, world!, viewport, assertBannerGrowth);
       } finally {
         await browser.close();
       }
