@@ -76,8 +76,18 @@ const referenceRoot = (relation: unknown): string | undefined =>
       : ''
     : undefined;
 
-export const silentRunWireReference = (event: MatrixEvent, room: Room): string | undefined =>
-  isSilentScheduledRawEvent(event.event, room)
+/** A decryption hint for audit discovery, never a reason to suppress a message. */
+export const isSilentRunAuditCandidate = (event: {
+  type?: unknown;
+  state_key?: unknown;
+  content?: unknown;
+}): boolean =>
+  event.state_key === undefined &&
+  (event.type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+    (event.type === EventType.RoomMessageEncrypted && hasSilentMarker(event.content)));
+
+export const silentRunWireReference = (event: MatrixEvent): string | undefined =>
+  isSilentRunAuditCandidate(event.event)
     ? referenceRoot(event.getWireContent()['m.relates_to'])
     : undefined;
 

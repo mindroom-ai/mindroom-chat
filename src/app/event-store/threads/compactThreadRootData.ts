@@ -115,7 +115,7 @@ const getLinkedThreadReplyState = (
 
   return {
     hasLoadedEvents: linkedEvents.length > 0,
-    hasVisibleReply: linkedEvents.some(isVisibleThreadReplyEvent),
+    hasVisibleReply: linkedEvents.some((event) => isVisibleThreadReplyEvent(event, thread.room)),
     historyComplete:
       hasLoadedFirstThreadPage(thread) &&
       firstTimeline.getPaginationToken(Direction.Backward) === null,
@@ -135,7 +135,7 @@ const hasCompactThreadActivity = (thread: Thread, rootEvent: MatrixEvent | undef
 
   const hasVisibleReply =
     getPreferredVisibleThreadReplyEvents(thread).length > 0 ||
-    (!!thread.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent)) ||
+    (!!thread.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent, thread.room)) ||
     linkedReplyState?.hasVisibleReply;
   if (hasVisibleReply) return true;
 
@@ -340,7 +340,7 @@ export const buildCompactZeroReplyRootData = ({
   knownThreadRootIds,
   now = Date.now(),
 }: {
-  room: Pick<Room, 'getUnfilteredTimelineSet'>;
+  room: Room;
   roomSurfaceEntries: CompactThreadRootEntry[];
   knownThreadRootIds: Iterable<string>;
   now?: number;
@@ -354,7 +354,7 @@ export const buildCompactZeroReplyRootData = ({
   roomSurfaceEntries.forEach(({ event, absoluteIndex }) => {
     const eventId = event.getId();
     if (!eventId || seenKnownIds.has(eventId)) return;
-    if (!isZeroReplyStandaloneThreadRootEvent(event, now)) return;
+    if (!isZeroReplyStandaloneThreadRootEvent(event, now, room)) return;
 
     seenKnownIds.add(eventId);
     ids.push(eventId);

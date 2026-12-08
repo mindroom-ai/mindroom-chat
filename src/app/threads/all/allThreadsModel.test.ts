@@ -1,5 +1,9 @@
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../../matrix/protocol/routerBinding';
 import { trustAgentsOfViewer } from '../../matrix/protocol/untrustedContent';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
@@ -19,11 +23,12 @@ import {
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { makeFakeRoom } from './test-utils/fakeRoom';
 
 it('does not turn an undecrypted room audit into a zero-reply thread in All Threads', () => {
   const roomId = '!garden:example.org';
   const sender = '@sample:example.org';
+  const router = '@mindroom_router:example.org';
+  const rosteredAgent = '@custom_helper:example.org';
   trustAgentsOfViewer(sender);
   const encrypted = (id: string, flag: string, from = sender) =>
     new MatrixEvent({
@@ -34,15 +39,26 @@ it('does not turn an undecrypted room audit into a zero-reply thread in All Thre
       type: 'm.room.encrypted',
       content: { ciphertext: 'sample', [flag]: true },
     });
-  const room = makeFakeRoom(roomId, 'Garden', {
-    timelineEvents: [
-      encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
-      encrypted('$quiet-message', 'io.mindroom.suppress_push'),
-    ],
-  });
+  const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+  const room = new Room(roomId, mx, sender);
+  const state = (type: string, stateKey: string, content: object, from = router) =>
+    new MatrixEvent({ type, room_id: roomId, sender: from, state_key: stateKey, content });
+  room.currentState.setStateEvents([
+    state('m.room.create', '', { room_version: '11' }),
+    state('m.room.power_levels', '', { users: { [router]: 100 } }),
+    state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
+    state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [rosteredAgent] }),
+    state('m.room.member', rosteredAgent, { membership: 'join' }, rosteredAgent),
+  ]);
+  room.getLiveTimeline().getEvents().push(
+    encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
+    encrypted('$rostered-audit', 'io.mindroom.silent_scheduled', rosteredAgent),
+    encrypted('$member-message', 'io.mindroom.silent_scheduled'),
+    encrypted('$quiet-message', 'io.mindroom.suppress_push')
+  );
   expect(
     scanStandaloneThreadEntries(room, sender).entries.map((entry) => entry.threadRootId)
-  ).toEqual(['$quiet-message']);
+  ).toEqual(['$member-message', '$quiet-message']);
 });
 
 it('keeps catalog counts for the picker but returns no cards or scoped counts when no rooms survive', () => {

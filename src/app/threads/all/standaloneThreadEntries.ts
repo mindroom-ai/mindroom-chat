@@ -20,7 +20,7 @@ export const scanStandaloneThreadEntries = (room: Room, userId: string): Standal
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
   (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
     const eventId = event.getId?.();
-    if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event)) return;
+    if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event, undefined, room)) return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
     schedules ??= getRoomThreadSchedules(room);

@@ -5,7 +5,7 @@ import { isPendingLocalEchoThreadRootEvent } from './threadRouteUtils';
 import { getValidThreadRootEvent } from './threadUtils';
 
 export const getResolvableThreadRootEvent = (
-  room: Pick<Room, 'findEventById' | 'getThread'>,
+  room: Room,
   threadRootId?: string
 ): MatrixEvent | undefined => {
   const sdkThreadRoot = getValidThreadRootEvent(room, threadRootId);
@@ -21,5 +21,7 @@ export const getResolvableThreadRootEvent = (
     return undefined;
   }
 
-  return isZeroReplyStandaloneThreadRootEvent(candidateRoot) ? candidateRoot : undefined;
+  return isZeroReplyStandaloneThreadRootEvent(candidateRoot, undefined, room)
+    ? candidateRoot
+    : undefined;
 };

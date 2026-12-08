@@ -122,7 +122,7 @@ const fixture = () => {
   const live = room.getLiveTimeline().getEvents();
   return { mx, room, live };
 };
-const bindRoster = (room: Room) => {
+const bindRoster = (room: Room, membership: 'join' | 'leave' = 'join') => {
   const stateEvent = (type: string, stateKey: string, content: object, sender = ROUTER) =>
     new MatrixEvent({
       ...wire(event(`$${type}-${stateKey}`, 0, type, content)),
@@ -134,13 +134,16 @@ const bindRoster = (room: Room) => {
     stateEvent('m.room.power_levels', '', { users: { [ROUTER]: 100 } }),
     stateEvent(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: ROUTER }),
     stateEvent(MINDROOM_ACCOUNTS_STATE_EVENT, ROUTER, { accounts: [ROSTER_AGENT] }),
-    stateEvent('m.room.member', ROSTER_AGENT, { membership: 'join' }, ROSTER_AGENT),
+    stateEvent('m.room.member', ROSTER_AGENT, { membership }, ROSTER_AGENT),
     stateEvent('m.room.member', MEMBER, { membership: 'join' }, MEMBER),
   ]);
 };
-const mockAuditDecrypt = (mx: MatrixClient) =>
+const mockAuditDecrypt = (
+  mx: MatrixClient,
+  clearEvent = (item: MatrixEvent) => run(item.getId()!, item.getTs() - now)
+) =>
   vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
-    const clear = run(item.getId()!, item.getTs() - now);
+    const clear = clearEvent(item);
     await item.attemptDecryption({
       decryptEvent: async () => ({ clearEvent: clear.event }),
     } as never);
@@ -1108,11 +1111,11 @@ describe('silent scheduled audits', () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it.each(['history', 'live'])(
-    'decrypts %s thread audits from a room-rostered custom username only',
+  it.each(['history', 'history after leave', 'live'])(
+    'discovers %s thread audits without hiding ordinary references',
     async (source) => {
       const { mx, room } = fixture();
-      bindRoster(room);
+      bindRoster(room, source === 'history after leave' ? 'leave' : 'join');
       const audit = new MatrixEvent({
         ...wire(cipher('$roster-audit', 10, reference())),
         sender: ROSTER_AGENT,
@@ -1122,9 +1125,16 @@ describe('silent scheduled audits', () => {
         sender: MEMBER,
       });
       vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
-        chunk: source === 'history' ? [wire(audit), wire(other)] : [],
+        chunk: source === 'live' ? [] : [wire(audit), wire(other)],
       });
-      const decrypt = mockAuditDecrypt(mx);
+      const ordinary = event('$ordinary-reference', 20, 'm.room.message', {
+        ...silent,
+        msgtype: 'm.text',
+        body: 'Sample message',
+      });
+      const decrypt = mockAuditDecrypt(mx, (item) =>
+        item.getSender() === MEMBER ? ordinary : run(item.getId()!, item.getTs() - now)
+      );
       const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
       if (source === 'live') {
         act(() => {
@@ -1137,7 +1147,21 @@ describe('silent scheduled audits', () => {
           { id: '$roster-audit', sender: ROSTER_AGENT },
         ])
       );
-      expect(decrypt.mock.calls.map(([item]) => item.getId())).toEqual(['$roster-audit']);
+      expect(decrypt.mock.calls.map(([item]) => item.getId())).toEqual([
+        '$roster-audit',
+        '$ordinary-reference',
+      ]);
+      const message = room.getKnownEvent('$ordinary-reference')!;
+      await waitFor(() => expect(message.getType()).toBe('m.room.message'));
+      const projection = projectThreadSilentRuns(
+        [event(ROOT, 0), message],
+        result.current,
+        ROOT,
+        undefined,
+        new Set(),
+        room
+      );
+      expect(ids(projection.rows)).toContain('$ordinary-reference');
     }
   );
 

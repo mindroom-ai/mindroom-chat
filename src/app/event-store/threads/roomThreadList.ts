@@ -28,11 +28,11 @@ import { waitForInteractionIdle } from '../../navigation/interactionIdle';
  */
 const getLatestReply = (
   thread: Thread,
-  matches: (event: MatrixEvent) => boolean
+  matches: (event: MatrixEvent, room: Thread['room']) => boolean
 ): MatrixEvent | undefined => {
-  const loaded = (thread.events ?? []).findLast(matches);
+  const loaded = (thread.events ?? []).findLast((event) => matches(event, thread.room));
   const summary = thread.replyToEvent;
-  if (!summary || !matches(summary)) return loaded;
+  if (!summary || !matches(summary, thread.room)) return loaded;
   return loaded && loaded.getTs() >= summary.getTs() ? loaded : summary;
 };
 
@@ -43,8 +43,8 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
  * A reply that can leave its thread unread: not an agent's title notice, which never counts
  * (design decision #17), as the server never counts one in a room it can read (Tuwunel #149).
  */
-const isUnreadWorthyReply = (event: MatrixEvent): boolean =>
-  isVisibleThreadReplyEvent(event) && !isThreadSummaryEvent(event);
+const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
+  isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
 
 const extraReplies = (thread: Thread) => [
   thread.replyToEvent,
@@ -59,7 +59,7 @@ const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: str
   // The replacement may have no thread relation; validate the reply it belongs to.
   for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
     if (!(reply instanceof MatrixEvent) || reply.threadRootId !== thread.id) continue;
-    if (!isVisibleThreadReplyEvent(reply)) continue;
+    if (!isVisibleThreadReplyEvent(reply, thread.room)) continue;
     const edit = getEditedEvent(reply.getId()!, reply, thread.timelineSet);
     if (matches(edit)) return edit;
     const finish = getFinishingEdit(reply, thread);
@@ -153,7 +153,7 @@ export const getThreadUnread = (
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
   for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
-    if (!reply || reply === latest || !isUnreadWorthyReply(reply)) continue;
+    if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
     const finish = getFinishingEdit(reply, thread);
     if (!finish || finish.getTs() <= ts) continue;
     latest = reply;

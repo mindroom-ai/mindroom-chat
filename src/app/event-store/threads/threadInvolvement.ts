@@ -114,7 +114,7 @@ export const hasAgentPostForUser = ({
       !!event &&
       !!id &&
       id !== rootId &&
-      isVisibleThreadReplyEvent(event) &&
+      isVisibleThreadReplyEvent(event, room) &&
       !isThreadSummaryEvent(event) &&
       postedForUser(event) &&
       (!room || !isKnownRedactedEventId(room, id))

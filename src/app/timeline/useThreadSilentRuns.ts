@@ -15,7 +15,7 @@ import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUti
 import { matchesEnum } from '../lib/matchesEnum';
 import {
   isSilentScheduledEvent,
-  isSilentScheduledRawEvent,
+  isSilentRunAuditCandidate,
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
@@ -148,7 +148,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         !event.isRedacted() &&
         !deleted.has(id) &&
         !requested.has(event) &&
-        silentRunWireReference(event, room) === threadId
+        silentRunWireReference(event) === threadId
       ) {
         requested.add(event);
         const target = track(event, id);
@@ -218,7 +218,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
             (raw) =>
               !deleted.has(raw.event_id) &&
               !byId.has(raw.event_id) &&
-              isSilentScheduledRawEvent(raw, room)
+              isSilentRunAuditCandidate(raw)
           )
           .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());

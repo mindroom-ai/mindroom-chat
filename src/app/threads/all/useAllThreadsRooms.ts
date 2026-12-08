@@ -62,7 +62,7 @@ const shouldRescanTimeline = (
       return false;
     }
     const target = room.findEventById?.(targetId);
-    return Boolean(target && isZeroReplyStandaloneThreadRootEvent(target));
+    return Boolean(target && isZeroReplyStandaloneThreadRootEvent(target, undefined, room));
   }
   if (event.threadRootId && event.threadRootId !== event.getId?.()) return false;
   return !isNestedThreadReplyEvent(event);

@@ -48,7 +48,7 @@ export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent
         isCacheStoreWriteLeaseCurrent(lease) &&
         !findPlacedEvent(room, id);
       const hydrate = createPreferLiveHydrator(room, (event) => {
-        if (current() && (event.isRedacted() || isStandaloneRoot(event)))
+        if (current() && (event.isRedacted() || isStandaloneRoot(event, undefined, room)))
           catchUp(room.addKnownEvent(event));
       });
       const adopt = async (raw?: Partial<IEvent>) => {
@@ -156,7 +156,7 @@ export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent
     return enabled
       ? pins
           .map((id) => room.findEventById(id))
-          .filter((event): event is MatrixEvent => isStandaloneRoot(event))
+          .filter((event): event is MatrixEvent => isStandaloneRoot(event, undefined, room))
       : [];
   }, [enabled, pins, room, version]);
 };

@@ -333,7 +333,7 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
     const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
     if (loadedThreadEvents && loadedThreadEvents.length > 0) {
       const visibleThreadReplyCount =
-        buildVisibleThreadReplyCountMap(loadedThreadEvents).get(eventId) ?? 0;
+        buildVisibleThreadReplyCountMap(loadedThreadEvents, room).get(eventId) ?? 0;
       return visibleThreadReplyCount === 0;
     }
 
@@ -344,7 +344,7 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
   const threadReplyCount = getKnownThreadReplyCount(mEvent);
   if (typeof threadReplyCount === 'number') return threadReplyCount === 0;
 
-  return isZeroReplyStandaloneThreadRootEvent(mEvent);
+  return isZeroReplyStandaloneThreadRootEvent(mEvent, undefined, room);
 };
 
 export const getThreadReplyParticipantIds = (
@@ -357,7 +357,7 @@ export const getThreadReplyParticipantIds = (
     const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
     if (loadedThreadEvents && loadedThreadEvents.length > 0) {
       const participants =
-        buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT).get(
+        buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT, room).get(
           eventId
         ) ?? [];
       if (participants.length > 0) return participants;

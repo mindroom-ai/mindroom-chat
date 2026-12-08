@@ -243,7 +243,7 @@ export const useRoomThreadList = (
             ? mapper({ ...latest, room_id: room.roomId } as IEvent)
             : undefined;
         const replies =
-          reply && isVisibleThreadReplyEvent(reply) && reply.threadRootId === threadId
+          reply && isVisibleThreadReplyEvent(reply, room) && reply.threadRootId === threadId
             ? [reply]
             : [];
         persist.persistThreadEventCache(threadId, replies, rootEvent);
