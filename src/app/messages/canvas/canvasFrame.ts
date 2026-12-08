@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { setFrameCanvasMemory } from '../../diagnostics/mediaMemory';
 import { isDesktopApp } from '../../lib/nativeShell';
 import { CANVAS_MEDIA_MESSAGE, canvasFrameWindow, readCanvasMedia } from './canvasDocument';
@@ -20,17 +20,26 @@ export const useCanvasFrame = (
   const onLoadRef = useRef(onLoad);
   const writtenRef = useRef(new WeakSet<MessageEventSource>());
   const loadedRef = useRef(new WeakSet<HTMLIFrameElement>());
-  const mediaFrame = useRef<HTMLIFrameElement>(null);
-  const clearMedia = useCallback(() => {
-    if (mediaFrame.current) setFrameCanvasMemory(mediaFrame.current, null);
-    mediaFrame.current = null;
-  }, []);
+  const committedFrame = useRef<{ el: HTMLIFrameElement; doc: string }>(null);
 
   useLayoutEffect(() => {
     onLoadRef.current = onLoad;
-    // Reloads can replace the iframe without changing the document.
-    if (mediaFrame.current !== frame.current) clearMedia();
+    const el = frame.current;
+    const previous = committedFrame.current;
+    if (previous?.el === el && previous.doc === doc) return;
+    if (previous) setFrameCanvasMemory(previous.el, null);
+    committedFrame.current = el && { el, doc };
   });
+
+  useEffect(
+    () => () => {
+      // Passive cleanup runs after DOM removal. Reconnecting an effect (e.g. Fast Refresh)
+      // leaves the iframe in place, and it won't report again unless its totals change.
+      const el = committedFrame.current?.el;
+      if (el && !el.isConnected) setFrameCanvasMemory(el, null);
+    },
+    []
+  );
 
   useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -38,10 +47,7 @@ export const useCanvasFrame = (
       if (!el) return;
       if (event.data?.type === CANVAS_MEDIA_MESSAGE) {
         const usage = readCanvasMedia(event, canvasFrameWindow(el) ?? null);
-        if (usage) {
-          mediaFrame.current = el;
-          setFrameCanvasMemory(el, usage);
-        }
+        if (usage) setFrameCanvasMemory(el, usage);
         return;
       }
       if (!desktop) return;
@@ -58,11 +64,8 @@ export const useCanvasFrame = (
       win.postMessage(doc, '*');
     };
     window.addEventListener('message', onMessage);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      clearMedia();
-    };
-  }, [clearMedia, desktop, doc, frame]);
+    return () => window.removeEventListener('message', onMessage);
+  }, [desktop, doc, frame]);
 
   const counted = useCallback(() => {
     const el = frame.current;

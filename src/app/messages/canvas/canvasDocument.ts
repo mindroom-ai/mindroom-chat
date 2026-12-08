@@ -359,7 +359,8 @@ const mediaScript = `
     });
   };
   document.addEventListener('DOMContentLoaded', () => {
-    new MutationObserver(queueMedia).observe(document.body || document.documentElement, {
+    // Raw pages can replace their body. Keep observing the new canvases too.
+    new MutationObserver(queueMedia).observe(document, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['width', 'height'],
     });
     if (document.body && typeof ResizeObserver !== 'undefined') new ResizeObserver(queueMedia).observe(document.body);

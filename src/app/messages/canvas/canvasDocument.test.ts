@@ -951,7 +951,13 @@ describe('canvas media reports', () => {
       window.dispatchEvent(new window.Event('load'));
       report();
 
-      window.document.body.replaceChildren();
+      const body = window.document.createElement('body');
+      body.append(canvas.cloneNode());
+      window.document.body.replaceWith(body);
+      await Promise.resolve();
+      report();
+
+      body.replaceChildren();
       await Promise.resolve();
       report();
 
@@ -959,6 +965,7 @@ describe('canvas media reports', () => {
         [{ ...payload, canvases: 1, canvasPixels: 128 }, '*'],
         [{ ...payload, canvases: 1, canvasPixels: 512 }, '*'],
         [{ ...payload, canvases: 2, canvasPixels: 1024 }, '*'],
+        [{ ...payload, canvases: 1, canvasPixels: 512 }, '*'],
         [{ ...payload, canvases: 0, canvasPixels: 0 }, '*'],
       ]);
     } finally {
