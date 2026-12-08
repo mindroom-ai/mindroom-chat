@@ -75,7 +75,7 @@ function LoadedCanvasPanel({
   const current = versions.findIndex(
     (version) => version.revisionEventId === shown.revisionEventId
   );
-  const page = useCanvasPage(mx, room.roomId, shown.revisionEventId, shown.canvas, attempt);
+  const page = useCanvasPage(mx, request, shown.revisionEventId, shown.canvas, attempt);
   const saved = useCanvasSavedState(mx, action.eventId);
   // Only the requester's copy reaches the agent; another member's page state stays on their devices.
   const shared = !!action.shareState && action.requesterId === mx.getSafeUserId();

@@ -27,7 +27,7 @@ vi.mock('./CanvasPanel', () => ({
 }));
 // Uploaded pages download through the media API; these requests carry their page inline.
 vi.mock('../messages/canvas/useCanvasPage', () => ({
-  useCanvasPage: (_mx: unknown, _roomId: string, _revision: string, canvas: { html?: string }) =>
+  useCanvasPage: (_mx: unknown, _request: unknown, _revision: string, canvas: { html?: string }) =>
     canvas.html === undefined ? { status: 'loading' } : { status: 'ready', html: canvas.html },
 }));
 // Saved state is read from IndexedDB; these tests decide when it is ready.

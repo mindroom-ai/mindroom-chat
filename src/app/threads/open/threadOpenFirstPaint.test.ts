@@ -1,14 +1,30 @@
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
-import { clearLongTextHydrationCache, type LongTextSource } from '../../matrix/protocol/longText';
+import {
+  downloadCachedAttachment,
+  hydrateCachedLongText,
+} from '../../event-store/cache/attachmentRepository';
+import {
+  clearLongTextHydrationCache,
+  hydrateLongTextSource,
+  type LongTextSource,
+} from '../../matrix/protocol/longText';
+import {
+  clearCanvasPageCache,
+  getCachedCanvasDocument,
+  hydrateCachedCanvasDocument,
+  MAX_CACHED_CANVAS_PAGES,
+} from '../../messages/canvas/useCanvasPage';
 import {
   createThreadFirstPaintGate,
   getTailLongTextSources,
   THREAD_FIRST_PAINT_CAP_MS,
+  warmThreadContentCache,
 } from './threadOpenFirstPaint';
 
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
+  downloadCachedAttachment: vi.fn(),
   hydrateCachedLongText: vi.fn(async () => ({})),
 }));
 
@@ -54,6 +70,8 @@ const flush = async () => {
 beforeEach(() => {
   vi.mocked(hydrateCachedLongText).mockReset().mockResolvedValue({});
   clearLongTextHydrationCache();
+  clearCanvasPageCache();
+  vi.mocked(downloadCachedAttachment).mockReset();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -133,4 +151,198 @@ describe('createThreadFirstPaintGate', () => {
     expect(notHeld.held).toBe(false);
     expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
   });
+});
+
+const canvasDoc = (index: number) => ({ mxcUrl: `mxc://example.org/canvas-${index}`, size: 12 });
+const canvasReply = (index: number, msgtype = 'm.notice', authority?: Record<string, unknown>) => {
+  const { mxcUrl, size } = canvasDoc(index);
+  return new MatrixEvent({
+    ...reply(index).event,
+    content: {
+      ...reply(index).getContent(),
+      msgtype,
+      'io.mindroom.ui_action': {
+        version: 1,
+        action: 'show_canvas',
+        requester_id: '@alice:example.org',
+        agent_user_id: '@mindroom_dev:example.org',
+        room_id: '!room:example.org',
+        thread_id: '$root',
+        ...authority,
+        canvas: { title: 'Report', document: { url: mxcUrl, size, mimetype: 'text/html' } },
+      },
+    },
+  });
+};
+
+it('warms cold canvas and long-text rows newest first, with four cancellable workers', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  const controller = new AbortController();
+  await hydrateLongTextSource(source('long-7'), async () => '{"body":"cached"}', mx);
+  vi.mocked(downloadCachedAttachment).mockResolvedValueOnce(new Blob(['<p>Cached</p>']));
+  await hydrateCachedCanvasDocument(mx, undefined, canvasDoc(8));
+
+  const started: string[] = [];
+  const pending = new Map<string, () => void>();
+  const start = (mxcUri: string, signal?: AbortSignal) =>
+    new Promise<never>((_, reject) => {
+      expect(signal).toBe(controller.signal);
+      started.push(mxcUri.split('/').at(-1)!);
+      const finish = () => {
+        pending.delete(mxcUri);
+        signal?.removeEventListener('abort', finish);
+        reject(new Error('Download interrupted'));
+      };
+      pending.set(mxcUri, finish);
+      signal?.addEventListener('abort', finish, { once: true });
+    });
+  vi.mocked(downloadCachedAttachment).mockImplementation((_, doc, options) =>
+    start(doc.mxcUri, options?.signal)
+  );
+  vi.mocked(hydrateCachedLongText).mockImplementation((_, sidecar, signal) =>
+    start(sidecar.mxcUri, signal)
+  );
+
+  const edit = new MatrixEvent({
+    ...reply(9, true).event,
+    content: {
+      ...reply(9, true).getContent(),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply-1' },
+    },
+  });
+  const revisedCanvas = canvasReply(6);
+  // The server's bundled edit omits room_id; it still owns the bytes through its parent.
+  revisedCanvas.makeReplaced(
+    new MatrixEvent({
+      event_id: '$canvas-edit',
+      origin_server_ts: 10,
+      sender: revisedCanvas.getSender(),
+      type: 'm.room.message',
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply-6' },
+        'm.new_content': revisedCanvas.getOriginalContent(),
+      },
+    })
+  );
+  const redaction = new MatrixEvent({ ...canvasReply(10).event, type: 'm.room.redaction' });
+  const rows = [
+    reply(1, true),
+    canvasReply(2),
+    reply(3, true),
+    canvasReply(4),
+    reply(5, true),
+    revisedCanvas,
+    reply(7, true),
+    canvasReply(8),
+    edit,
+    redaction,
+  ];
+  const warming = warmThreadContentCache(mx, rows, undefined, controller.signal);
+  expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3']);
+  expect(vi.mocked(downloadCachedAttachment)).toHaveBeenCalledWith(
+    mx,
+    expect.objectContaining({ mxcUri: canvasDoc(6).mxcUrl }),
+    expect.objectContaining({
+      roomId: '!room:example.org',
+      eventId: '$reply-6',
+      revisionId: '$canvas-edit',
+      revisionTs: 10,
+    })
+  );
+  pending.get(canvasDoc(6).mxcUrl)!();
+  await vi.waitFor(() => expect(started.at(-1)).toBe('canvas-2'));
+  expect(pending.size).toBe(4);
+  controller.abort();
+  await warming;
+  expect(pending.size).toBe(0);
+  expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3', 'canvas-2']);
+});
+
+it('does not warm a canvas upload hidden in a text message', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  await warmThreadContentCache(
+    mx,
+    [canvasReply(1, 'm.text')],
+    undefined,
+    new AbortController().signal
+  );
+  expect(downloadCachedAttachment).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['an accepted', {}, 3, '$reply-3'],
+  ['an inline-changing', { inline: true }, 1, ''],
+  ['a requester-changing', { requester_id: '@bob:example.org' }, 1, ''],
+] as const)(
+  'warms the displayed canvas revision for %s relation edit',
+  async (_, authority, shown, revisionId) => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+    const root = canvasReply(1);
+    const canvasEdit = (index: number, overrides?: Record<string, unknown>) => {
+      const updated = canvasReply(index, 'm.notice', overrides);
+      return new MatrixEvent({
+        ...updated.event,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: root.getId() },
+          'm.new_content': updated.getContent(),
+        },
+      });
+    };
+    root.makeReplaced(canvasEdit(2));
+    const room = new Room(root.getRoomId()!, mx, mx.getSafeUserId());
+    const timelineSet = room.getUnfilteredTimelineSet();
+    timelineSet.relations.aggregateChildEvent(canvasEdit(3, authority), timelineSet);
+
+    const html = '<p>Report</p>';
+    vi.mocked(downloadCachedAttachment).mockResolvedValue(new Blob([html]));
+    await warmThreadContentCache(mx, [root], timelineSet, new AbortController().signal);
+    expect(downloadCachedAttachment).toHaveBeenCalledExactlyOnceWith(
+      mx,
+      expect.objectContaining({ mxcUri: canvasDoc(shown).mxcUrl }),
+      expect.objectContaining({
+        roomId: '!room:example.org',
+        eventId: '$reply-1',
+        revisionId,
+        revisionTs: shown,
+      })
+    );
+    expect(getCachedCanvasDocument(mx, canvasDoc(shown))).toBe(html);
+  }
+);
+
+it('keeps the newest canvas pages when a thread has more uploads than the cache can hold', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  const count = MAX_CACHED_CANVAS_PAGES + 1;
+  const rows = Array.from({ length: count }, (_, index) => canvasReply(index));
+  const html = '<p>Report</p>';
+  const downloads = vi
+    .mocked(downloadCachedAttachment)
+    .mockImplementation(async () => new Blob([html]));
+  await hydrateCachedCanvasDocument(mx, undefined, canvasDoc(count - 1));
+  downloads.mockClear();
+  // A repeated reference does not take one of the cache's slots.
+  rows.push(canvasReply(count - 1));
+  await warmThreadContentCache(
+    mx,
+    [reply(0, true), ...rows],
+    undefined,
+    new AbortController().signal
+  );
+  expect(downloads).toHaveBeenCalledTimes(MAX_CACHED_CANVAS_PAGES - 1);
+  expect(getCachedCanvasDocument(mx, canvasDoc(0))).toBeUndefined();
+  expect(getCachedCanvasDocument(mx, canvasDoc(1))).toBe(html);
+  expect(getCachedCanvasDocument(mx, canvasDoc(count - 1))).toBe(html);
+  expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
+});
+
+it('limits speculative sidecar hydration to the newest distinct long texts', async () => {
+  const mx = {} as MatrixClient;
+  const rows = Array.from({ length: 40 }, (_, index) => reply(index, true));
+  rows.push(reply(39, true));
+  await hydrateLongTextSource(source('long-39'), async () => '{"body":"cached"}', mx);
+  await warmThreadContentCache(mx, rows, undefined, new AbortController().signal);
+  const loaded = vi.mocked(hydrateCachedLongText).mock.calls.map(([, sidecar]) => sidecar.mxcUri);
+  expect(loaded).toHaveLength(31);
+  expect(loaded[0]).toBe('mxc://example.org/long-38');
+  expect(loaded.at(-1)).toBe('mxc://example.org/long-8');
 });

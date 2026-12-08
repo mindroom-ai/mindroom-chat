@@ -756,7 +756,7 @@ describe('bounded attachment transport', () => {
     const onDownloaded = vi.fn();
     const canDownload = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
     try {
-      await prefetchEventAttachments(mx, events, { tier: 'images', canDownload, onDownloaded });
+      await prefetchEventAttachments(mx, events, { tier: 'media', canDownload, onDownloaded });
       expect(fetch).toHaveBeenCalledOnce();
       expect(onDownloaded).toHaveBeenCalledExactlyOnceWith(3);
       expect(canDownload).toHaveBeenCalledTimes(2);

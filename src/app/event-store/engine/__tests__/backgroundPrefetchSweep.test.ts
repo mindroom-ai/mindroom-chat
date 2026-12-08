@@ -338,7 +338,7 @@ it('skips deeper background pages at either runaway guard, but explicit Download
   ).toEqual([bytes.roomId, events.roomId]);
 });
 
-it('saves only small images and thumbnails, including focused-room media, after all text', async () => {
+it('saves small images, thumbnails and canvas documents after all text', async () => {
   vi.stubGlobal('window', { crypto, atob, btoa, location: { protocol: 'https:' } });
   const f = fixture();
   const background = f.add('background');
@@ -390,6 +390,17 @@ it('saves only small images and thumbnails, including focused-room media, after 
             },
           },
         }),
+        text(id, 'canvas', {
+          msgtype: 'm.notice',
+          'io.mindroom.ui_action': {
+            version: 1,
+            action: 'show_canvas',
+            canvas: {
+              title: 'Report',
+              document: { url: 'mxc://test/canvas', mimetype: 'text/html', size: 4 },
+            },
+          },
+        }),
         text(id, 'image', {
           msgtype: 'm.image',
           url: 'mxc://test/image',
@@ -418,6 +429,7 @@ it('saves only small images and thumbnails, including focused-room media, after 
     'image',
     'sticker',
     'focused-image',
+    'canvas',
   ];
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(media.length));
   expect(order.slice(0, 3)).toEqual([
@@ -427,7 +439,7 @@ it('saves only small images and thumbnails, including focused-room media, after 
   ]);
   expect(order.slice(3).sort()).toEqual(media.sort());
   await vi.waitFor(async () =>
-    expect(await loadCachedAttachment(f.engine.sessionId, 'mxc://test/inline')).toBeDefined()
+    expect(await loadCachedAttachment(f.engine.sessionId, 'mxc://test/canvas')).toBeDefined()
   );
 });
 

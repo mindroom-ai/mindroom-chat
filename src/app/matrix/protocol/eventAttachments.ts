@@ -1,14 +1,16 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { describeMatrixEventRevision } from '../eventRevision';
+import { getShallowSerializedReplacementEvent } from '../editEvent';
 import type { IEncryptedFile } from '../types/common';
+import { MAX_CANVAS_DOCUMENT_BYTES, readCanvasNoticeRevision } from './chatUiProtocol';
 import { getLongTextSource } from './longText';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from './inlineMedia';
 
 export const ESSENTIAL_BODY_MAX_BYTES = 32 * 1024 * 1024;
 export const AUTO_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
 export const BACKGROUND_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
-export type AttachmentTier = 'essential' | 'images' | 'files';
-export type BackgroundAttachmentTier = Exclude<AttachmentTier, 'files'>;
+export type AttachmentTier = 'essential' | 'canvas' | 'images' | 'files';
+export type BackgroundAttachmentTier = 'essential' | 'media';
 export type EventAttachment = {
   tier: AttachmentTier;
   size?: number;
@@ -20,10 +22,11 @@ export type EventAttachment = {
   maxBytes?: number;
   autoDownload: boolean;
 };
-export const isBackgroundImageAttachment = (attachment: EventAttachment): boolean =>
-  attachment.tier === 'images' &&
-  attachment.size !== undefined &&
-  attachment.size <= BACKGROUND_IMAGE_MAX_BYTES;
+export const isBackgroundMediaAttachment = (attachment: EventAttachment): boolean =>
+  attachment.tier === 'canvas' ||
+  (attachment.tier === 'images' &&
+    attachment.size !== undefined &&
+    attachment.size <= BACKGROUND_IMAGE_MAX_BYTES);
 
 export type EventAttachmentOwner = {
   roomId: string;
@@ -77,11 +80,37 @@ export const getEventAttachmentOwner = (
   };
 };
 
+const originalAttachmentOwner = (owner: EventAttachmentOwner, event: MatrixEvent) => ({
+  ...owner,
+  revisionId: '',
+  revisionTs: event.getTs(),
+});
+
+/** The owner described by the requested revision, including edits bundled without a room ID. */
+export const getEventAttachmentOwnerForRevision = (
+  event: MatrixEvent,
+  revisionId: string,
+  edit?: MatrixEvent
+): EventAttachmentOwner | undefined => {
+  const owner = getEventAttachmentOwner(event);
+  if ((owner?.revisionId || owner?.eventId) === revisionId) return owner;
+  if (owner && !owner.redacted && owner.eventId === revisionId)
+    return originalAttachmentOwner(owner, event);
+  if (edit?.getRelation()?.rel_type !== 'm.replace' || edit.getId() !== revisionId)
+    return undefined;
+  return getEventAttachmentOwner(edit, event);
+};
+
 /** Pure description of current message revisions; no cache, I/O or decrypted-key persistence. */
 export const collectEventAttachments = (
   events: readonly MatrixEvent[]
 ): EventAttachmentMessage[] => {
-  const messages = new Map<string, EventAttachmentMessage>();
+  // Select the newest Matrix revision first. A rejected canvas edit falls back to the notice,
+  // not to an older edit encountered earlier in this batch.
+  const revisions = new Map<
+    string,
+    { owner: EventAttachmentOwner; event: MatrixEvent; target?: MatrixEvent }
+  >();
   events.forEach((event) => {
     const replacement = event.replacingEvent();
     // Unknown event or replacement content cannot retire the last readable attachment revision.
@@ -92,20 +121,20 @@ export const collectEventAttachments = (
         replacement?.isDecryptionFailure())
     )
       return;
-    const targetId = event.getRelation()?.event_id;
-    const owner = getEventAttachmentOwner(
-      event,
-      events.find(
-        (candidate) => candidate.getId() === targetId && candidate.getRoomId() === event.getRoomId()
-      )
-    );
+    const relation = event.getRelation();
+    const target =
+      relation?.rel_type === 'm.replace'
+        ? events.find(
+            (candidate) =>
+              candidate.getId() === relation.event_id && candidate.getRoomId() === event.getRoomId()
+          )
+        : undefined;
+    const owner = getEventAttachmentOwner(event, target);
     if (!owner || !['m.room.message', 'm.room.redaction', 'm.sticker'].includes(event.getType()))
       return;
     const { roomId, eventId, revisionTs } = owner;
-    const relation = event.getRelation();
-    const redaction = event.getType() === 'm.room.redaction';
     const key = JSON.stringify([roomId, eventId]);
-    const previous = messages.get(key);
+    const previous = revisions.get(key)?.owner;
     if (
       previous?.redacted ||
       (previous &&
@@ -115,11 +144,29 @@ export const collectEventAttachments = (
             (previous.revisionId ?? '') > (owner.revisionId ?? ''))))
     )
       return;
-    const content =
-      redaction || event.isRedacted()
-        ? {}
-        : relation?.rel_type === 'm.replace'
-          ? record(event.getContent()['m.new_content'])
+    revisions.set(key, { owner, event, target });
+  });
+  return Array.from(revisions.values(), ({ owner, event, target }) => {
+    const request = target ?? event;
+    const replacement = event.replacingEvent();
+    const edit = target
+      ? event
+      : replacement?.getId() === owner.revisionId
+        ? (replacement ?? undefined)
+        : owner.revisionId
+          ? getShallowSerializedReplacementEvent(event)
+          : undefined;
+    const canvas =
+      event.getType() === 'm.room.message' && !owner.redacted
+        ? readCanvasNoticeRevision(request, edit)
+        : undefined;
+    const usesOriginal = canvas?.revisionEventId === owner.eventId;
+    const content = owner.redacted
+      ? {}
+      : usesOriginal
+        ? request.getOriginalContent()
+        : target || (canvas && edit)
+          ? record((edit ?? event).getContent()['m.new_content'])
           : event.getContent();
     const attachments: EventAttachment[] = [];
     const longText = getLongTextSource(content);
@@ -159,9 +206,16 @@ export const collectEventAttachments = (
         encryptedFile: typeof encryptedFile.url === 'string' ? (file as IEncryptedFile) : undefined,
         mimeType: typeof info.mimetype === 'string' ? info.mimetype : undefined,
         essential: false,
+        ...(tier === 'canvas' ? { maxBytes: MAX_CANVAS_DOCUMENT_BYTES } : {}),
         autoDownload: size !== undefined && size <= AUTO_MEDIA_MAX_BYTES,
       });
     };
+    const document = canvas && 'document' in canvas.canvas ? canvas.canvas.document : undefined;
+    if (document)
+      add('canvas', document.mxcUrl, document.encryptedFile, {
+        mimetype: 'text/html',
+        size: document.size,
+      });
     if (
       event.getType() === 'm.sticker' ||
       (typeof content.msgtype === 'string' &&
@@ -187,7 +241,6 @@ export const collectEventAttachments = (
         }
       );
     });
-    messages.set(key, { ...owner, attachments });
+    return { ...(usesOriginal ? originalAttachmentOwner(owner, request) : owner), attachments };
   });
-  return [...messages.values()];
 };

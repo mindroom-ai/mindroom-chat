@@ -117,16 +117,27 @@ it.each(['pending', 'missed'] as const)(
         origin_server_ts: 1,
         content: { body: 'Root', msgtype: 'm.text' },
       };
+      const sidecar = (name: string) => ({
+        url: `mxc://example.org/${name}`,
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
       const rawReplies = [2, 3].map((index) => ({
         ...rawRoot,
         event_id: `$reply-${index}`,
-        origin_server_ts: index,
+        origin_server_ts: index * 10,
         content: {
           body: `Reply ${index}`,
           msgtype: 'm.text',
           'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+          ...(index === 3 ? sidecar('recent') : {}),
         },
       }));
+      const olderReply = {
+        ...rawReplies[0]!,
+        event_id: '$older',
+        origin_server_ts: 15,
+        content: { ...rawReplies[0]!.content, ...sidecar('older'), body: 'Older reply' },
+      };
       rawRoot.unsigned = {
         'm.relations': {
           'm.thread': { count: 2, current_user_participated: true, latest_event: rawReplies[1] },
@@ -146,6 +157,10 @@ it.each(['pending', 'missed'] as const)(
       const replyPage = new Promise<object>((resolve) => {
         finishReplies = () => resolve({ chunk: [...rawReplies].reverse(), next_batch: 'older' });
       });
+      let finishHistory!: () => void;
+      const historyPage = new Promise<object>((resolve) => {
+        finishHistory = () => resolve({ chunk: [olderReply] });
+      });
       vi.spyOn(mx, 'fetchRelations').mockImplementation(((
         _roomId: string,
         _eventId: string,
@@ -157,7 +172,9 @@ it.each(['pending', 'missed'] as const)(
           ? Promise.resolve({ chunk: [] })
           : opts?.dir === Direction.Backward && !opts.from
             ? replyPage
-            : new Promise(() => {})) as never);
+            : opts?.from === 'older'
+              ? historyPage
+              : new Promise(() => {})) as never);
       if (storage === 'missed')
         vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
 
@@ -180,6 +197,16 @@ it.each(['pending', 'missed'] as const)(
       );
       expect(view.bodies()).toEqual(['Root', 'Reply 2', 'Reply 3']);
       expect(view.tailLoaded()).toBe(true);
+
+      const warmed = () =>
+        vi
+          .mocked(hydrateCachedLongText)
+          .mock.calls.flatMap(([, source, signal]) => (signal ? [source.mxcUri] : []));
+      await vi.waitFor(() => expect(warmed()).toContain('mxc://example.org/recent'));
+      expect(warmed()).not.toContain('mxc://example.org/older');
+      await act(async () => finishHistory());
+      expect(view.bodies()).toEqual(['Root', 'Older reply', 'Reply 2', 'Reply 3']);
+      await vi.waitFor(() => expect(warmed()).toContain('mxc://example.org/older'));
     } finally {
       await view?.unmount();
       Thread.hasServerSideSupport = support;
@@ -418,6 +445,23 @@ describe('a first open without a thread model', () => {
       expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
     } finally {
       await view.unmount();
+    }
+  });
+
+  it('warms loaded rows without holding a targeted paint and aborts when leaving', async () => {
+    const { mx, room, answer, finishSidecar } = setup();
+    const view = await mountThreadSession({ mx, room, eventId: '$root' });
+    try {
+      await act(async () => answer());
+      expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
+      await vi.waitFor(() => expect(hydrateCachedLongText).toHaveBeenCalled());
+      const signal = vi.mocked(hydrateCachedLongText).mock.calls[0]?.[2];
+      expect(signal?.aborted).toBe(false);
+      await view.switchTo('$other');
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      await view.unmount();
+      finishSidecar();
     }
   });
 

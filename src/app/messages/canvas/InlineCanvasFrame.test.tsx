@@ -11,7 +11,9 @@ import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
-import { InlineCanvasFrame, inlineCanvasScale } from './InlineCanvasFrame';
+import { InlineCanvasFrame } from './InlineCanvasFrame';
+import { clearInlineCanvasHeightCache } from './inlineCanvasHeightCache';
+import { inlineCanvasScale } from './SizedInlineCanvasFrame';
 import { canvasFrameWindow, CANVAS_WRAPPER_SANDBOX, type CanvasSaved } from './canvasDocument';
 import { CANVAS_RESPONSE_KEY } from './canvasMessages';
 import {
@@ -22,7 +24,8 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const download = vi.hoisted(() => vi.fn());
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: download,
 }));
 const windows = vi.hoisted(() => new WeakMap<object, Window>());
@@ -145,6 +148,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  clearInlineCanvasHeightCache();
   container.remove();
   store.set(settingsAtom, { ...store.get(settingsAtom), pageZoom: PAGE_ZOOM_DEFAULT });
   vi.restoreAllMocks();
@@ -177,6 +181,32 @@ describe('InlineCanvasFrame', () => {
       'https://example.org'
     );
     expect(frame().style.height).toBe('20000px');
+  });
+  it('reserves the last clamped height while restoring changed saved state on remount', () => {
+    const request = event();
+    render(request);
+    post({ type: 'mindroom.canvas.size', version: 1, height: 600.5 });
+    act(() => root.render(null));
+    saved.ready = false;
+    render(request);
+    expect(frame()).toBeNull();
+    const loading = container.querySelector('[role="status"]')!;
+    expect(loading.textContent).toBe('Loading panel…');
+    expect(loading.closest('div[style*="height: 601px"]')).not.toBeNull();
+
+    saved.value = { json: '{"step":3}' };
+    saved.ready = true;
+    render(request);
+    expect(pageSource()).toContain(String.raw`{\"step\":3}`);
+    expect(frame().style.height).toBe('601px');
+    post({ type: 'mindroom.canvas.size', version: 1, height: 481 });
+    act(() => root.render(null));
+    render(request);
+    expect(frame().style.height).toBe('481px');
+    act(() => root.render(null));
+    clearInlineCanvasHeightCache();
+    render(request);
+    expect(frame().style.height).toBe('160px');
   });
   it('keeps a read-only row display-only: no saved state, answers, saves, or error reports', () => {
     const send = vi.spyOn(fixture.mx, 'sendEvent');
