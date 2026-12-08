@@ -138,10 +138,10 @@ function RoomNavTrailing({
   showOptions,
 }: RoomNavTrailingProps) {
   const { t } = useTranslation();
-  const hasBackgroundJobs = useRoomBackgroundJobs(room).total > 0;
-  const hasMarks = hasBackgroundJobs || Boolean(callStatus);
+  const hasActiveWork = useRoomBackgroundJobs(room).activeTotal > 0;
+  const hasMarks = hasActiveWork || Boolean(callStatus);
   const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions);
-  const jobsLabel = hasBackgroundJobs ? t('mindroomUi.backgroundJobs.inRoom') : undefined;
+  const jobsLabel = hasActiveWork ? t('mindroomUi.backgroundJobs.inRoom') : undefined;
   return (
     <>
       {showDraft && (

@@ -1847,6 +1847,15 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "सेवा चल रही है",
+      "serviceRunningFor": "सेवा चल रही है: {{tool}}",
+      "serviceCount_one": "{{count}} सेवा",
+      "serviceCount_other": "{{count}} सेवाएँ",
+      "jobsAndServices": "{{jobs}} और {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}} दिखाए गए)",
+      "stopAllServices": "सभी सेवाएँ रोकें",
+      "stopAllJobsAndServices": "सभी कार्य और सेवाएँ रोकें",
+      "stopAllWithServicesFailed": "सब कुछ रोका नहीं जा सका। फिर कोशिश करें।",
       "compactCount_one": "{{count}} कार्य",
       "compactCount_other": "{{count}} कार्य",
       "jobCountShowing": "{{count}} बैकग्राउंड कार्य ({{shown}} दिखाए गए)",

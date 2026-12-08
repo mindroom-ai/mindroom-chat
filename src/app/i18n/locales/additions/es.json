@@ -1900,6 +1900,16 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Servicio en ejecución",
+      "serviceRunningFor": "Servicio en ejecución: {{tool}}",
+      "serviceCount_one": "{{count}} servicio",
+      "serviceCount_many": "{{count}} servicios",
+      "serviceCount_other": "{{count}} servicios",
+      "jobsAndServices": "{{jobs}} y {{services}}",
+      "inventoryShowing": "{{inventory}} (se muestran {{shown}})",
+      "stopAllServices": "Detener todos los servicios",
+      "stopAllJobsAndServices": "Detener todas las tareas y servicios",
+      "stopAllWithServicesFailed": "No se pudo detener todo. Inténtalo de nuevo.",
       "compactCount_one": "{{count}} tarea",
       "compactCount_many": "{{count}} tareas",
       "compactCount_other": "{{count}} tareas",

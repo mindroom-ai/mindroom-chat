@@ -14,7 +14,7 @@ import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import { collectMessageEdits } from '../matrix/room';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
+import { isPassiveService, type BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import { formatConversationCostUsd } from '../messages/agent-run/aiRunDisplay';
 
 /** What a thread is doing now, as the stores tell it. */
@@ -26,7 +26,7 @@ export type ThreadLiveStatus = {
   runningTools: { count: number; names: readonly string[] };
   activeSubagents: number;
   /** Its live background jobs. */
-  jobs: readonly Pick<BackgroundJob, 'status' | 'waitingOn'>[];
+  jobs: readonly Pick<BackgroundJob, 'status' | 'waitingOn' | 'service'>[];
   /** Resolved: its jobs are still counted, but none waits for the person any more. */
   resolved?: boolean;
   /** The room has live jobs its agents do not list, so the thread can have more than `jobs`. */
@@ -81,11 +81,13 @@ export const threadLiveStatusRows = (
   }
 
   if (status.jobs.length > 0) {
-    const jobs = t('threadNav.live.jobs', { count: status.jobs.length });
+    const serviceCount = status.jobs.filter(isPassiveService).length;
+    const jobCount = status.jobs.length - serviceCount;
+    const jobs = t('threadNav.live.jobs', { count: jobCount });
     const waitingJobs = status.resolved
       ? []
       : status.jobs.filter((job) => job.status === 'awaiting_approval');
-    const value = waitingJobs.length
+    const work = waitingJobs.length
       ? t(
           waitingJobs.every((job) => (job.waitingOn ?? 'approval') === 'approval')
             ? 'threadNav.live.jobsWaiting'
@@ -93,6 +95,15 @@ export const threadLiveStatusRows = (
           { count: waitingJobs.length, jobs }
         )
       : jobs;
+    const services =
+      serviceCount > 0
+        ? t('mindroomUi.backgroundJobs.serviceCount', { count: serviceCount })
+        : undefined;
+    const value = !services
+      ? work
+      : jobCount > 0
+        ? t('mindroomUi.backgroundJobs.jobsAndServices', { jobs: work, services })
+        : services;
     rows.push({
       key: 'background',
       label: t('threadNav.live.background'),

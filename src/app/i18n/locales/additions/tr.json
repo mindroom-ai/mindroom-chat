@@ -1847,6 +1847,15 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Hizmet çalışıyor",
+      "serviceRunningFor": "Hizmet çalışıyor: {{tool}}",
+      "serviceCount_one": "{{count}} hizmet",
+      "serviceCount_other": "{{count}} hizmet",
+      "jobsAndServices": "{{jobs}} ve {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}} tanesi gösteriliyor)",
+      "stopAllServices": "Tüm hizmetleri durdur",
+      "stopAllJobsAndServices": "Tüm işleri ve hizmetleri durdur",
+      "stopAllWithServicesFailed": "Tümü durdurulamadı. Tekrar deneyin.",
       "compactCount_one": "{{count}} iş",
       "compactCount_other": "{{count}} iş",
       "jobCountShowing": "{{count}} arka plan işi ({{shown}} tanesi gösteriliyor)",

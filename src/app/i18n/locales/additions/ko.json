@@ -1794,6 +1794,14 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "서비스 실행 중",
+      "serviceRunningFor": "서비스 실행 중: {{tool}}",
+      "serviceCount_other": "서비스 {{count}}개",
+      "jobsAndServices": "{{jobs}} 및 {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}}개 표시)",
+      "stopAllServices": "모든 서비스 중지",
+      "stopAllJobsAndServices": "모든 작업 및 서비스 중지",
+      "stopAllWithServicesFailed": "모두 중지하지 못했습니다. 다시 시도해 주세요.",
       "compactCount_other": "작업 {{count}}개",
       "jobCountShowing": "백그라운드 작업 {{count}}개 ({{shown}}개 표시)",
       "finished": "완료됨: {{tool}}",

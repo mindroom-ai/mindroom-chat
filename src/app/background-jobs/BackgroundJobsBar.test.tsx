@@ -22,6 +22,7 @@ import { showUsageDetails } from '../../test/utils/showUsageDetails';
 const state = vi.hoisted(() => ({
   jobs: [] as BackgroundJob[],
   total: undefined as number | undefined,
+  passiveTotal: undefined as number | undefined,
   send: vi.fn(),
 }));
 // One client, whose sends go to the test's current `send`, so the stores it keys stay.
@@ -31,7 +32,11 @@ const mx = vi.hoisted(() => ({
   makeTxnId: () => 'txn',
 }));
 vi.mock('../matrix/hooks/useRoomBackgroundJobs', () => ({
-  useRoomBackgroundJobs: () => ({ jobs: state.jobs, total: state.total ?? state.jobs.length }),
+  useRoomBackgroundJobs: () => ({
+    jobs: state.jobs,
+    total: state.total ?? state.jobs.length,
+    passiveTotal: state.passiveTotal,
+  }),
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
@@ -247,6 +252,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.jobs = [];
   state.total = undefined;
+  state.passiveTotal = undefined;
   reviewDialog.lastProps = undefined;
   state.send = vi.fn().mockResolvedValue({ event_id: '$sent' });
   container = document.createElement('div');
@@ -477,6 +483,57 @@ it('shows several jobs on one line, and lists them while the title is pressed', 
   expand();
   expect(container.querySelector('ul')).toBeNull();
 });
+
+it('keeps a running service visible and stops it with the usual thread-scoped event', async () => {
+  state.jobs = [job('a', { service: true })];
+  render();
+  expect(container.textContent).toContain('mindroomUi.backgroundJobs.serviceRunning');
+  expand();
+  expect(container.querySelector('li')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.serviceRunning'
+  );
+  expect(button(cancelA)).toBeDefined();
+  await click(cancelA);
+  expect(state.send).toHaveBeenCalledWith(
+    room.roomId,
+    'io.mindroom.background_job_cancel',
+    {
+      job_id: 'a',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+    },
+    'txn'
+  );
+  expect(container.querySelector('li')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.stopping'
+  );
+  expect(container.querySelector('li')?.textContent).not.toContain(
+    'mindroomUi.backgroundJobs.serviceRunning'
+  );
+});
+
+it.each([
+  { total: 2, passiveTotal: 2, listedService: true, label: 'stopAllServices' },
+  { total: 3, passiveTotal: 2, listedService: true, label: 'stopAllJobsAndServices' },
+  { total: 2, passiveTotal: 1, listedService: false, label: 'stopAllJobsAndServices' },
+])(
+  'labels Stop all for the actual room inventory ($label)',
+  async ({ total, passiveTotal, listedService, label }) => {
+    state.jobs = [job('a', { service: true }), job('b', { service: listedService })];
+    state.total = total;
+    state.passiveTotal = passiveTotal;
+    render(null);
+    expect(title()).toContain(total === passiveTotal ? 'serviceCount' : 'jobsAndServices');
+    const stopLabel = `mindroomUi.backgroundJobs.${label}`;
+    expect(button(stopLabel)).toBeDefined();
+    await click(stopLabel);
+    expect(state.send).toHaveBeenCalledWith(
+      room.roomId,
+      'io.mindroom.background_job_cancel',
+      { all: true },
+      'txn'
+    );
+  }
+);
 
 it('counts the live jobs the agents did not list in the main timeline only', () => {
   state.jobs = [job('a'), job('b', { threadId: '$other' })];

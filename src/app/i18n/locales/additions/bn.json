@@ -1847,6 +1847,15 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "সার্ভিস চলছে",
+      "serviceRunningFor": "সার্ভিস চলছে: {{tool}}",
+      "serviceCount_one": "{{count}}টি সার্ভিস",
+      "serviceCount_other": "{{count}}টি সার্ভিস",
+      "jobsAndServices": "{{jobs}} ও {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}}টি দেখানো হচ্ছে)",
+      "stopAllServices": "সব সার্ভিস থামান",
+      "stopAllJobsAndServices": "সব কাজ ও সার্ভিস থামান",
+      "stopAllWithServicesFailed": "সবগুলো থামানো যায়নি। আবার চেষ্টা করুন।",
       "compactCount_one": "{{count}}টি কাজ",
       "compactCount_other": "{{count}}টি কাজ",
       "jobCountShowing": "{{count}}টি ব্যাকগ্রাউন্ড কাজ ({{shown}}টি দেখানো হচ্ছে)",

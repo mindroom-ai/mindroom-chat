@@ -1953,6 +1953,17 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Сервис запущен",
+      "serviceRunningFor": "Сервис запущен: {{tool}}",
+      "serviceCount_one": "{{count}} сервис",
+      "serviceCount_few": "{{count}} сервиса",
+      "serviceCount_many": "{{count}} сервисов",
+      "serviceCount_other": "{{count}} сервиса",
+      "jobsAndServices": "{{jobs}} и {{services}}",
+      "inventoryShowing": "{{inventory}} (показано: {{shown}})",
+      "stopAllServices": "Остановить все сервисы",
+      "stopAllJobsAndServices": "Остановить все задачи и сервисы",
+      "stopAllWithServicesFailed": "Не удалось остановить всё. Попробуйте ещё раз.",
       "compactCount_one": "{{count}} задача",
       "compactCount_few": "{{count}} задачи",
       "compactCount_many": "{{count}} задач",

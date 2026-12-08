@@ -1,6 +1,11 @@
+import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import {
+  classifyThreadWorkflow,
+  type ThreadWorkflowStatus,
+} from '../../event-store/threads/threadWorkflow';
 import { indexThreadBackgroundJobs } from './threadBackgroundJobs';
-import type { BackgroundJob } from './backgroundJobsContract';
+import { selectBackgroundJobs, type BackgroundJob } from './backgroundJobsContract';
 
 const job = (threadId: string | null, status: string): BackgroundJob => ({
   jobId: status,
@@ -27,8 +32,65 @@ it('joins by root only, ignores room-wide jobs, and retains approval alongside w
   );
 });
 
+it.each<{
+  name: string;
+  status?: string;
+  work?: boolean;
+  thread?: Partial<ThreadWorkflowStatus>;
+  flags: [work: boolean, approval: boolean];
+  bucket: string;
+}>([
+  { name: 'service only', flags: [false, false], bucket: 'needsYou' },
+  {
+    name: 'stopping service',
+    status: 'cancel_requested',
+    flags: [false, false],
+    bucket: 'needsYou',
+  },
+  { name: 'with work', work: true, flags: [true, false], bucket: 'working' },
+  {
+    name: 'waiting for approval',
+    status: 'awaiting_approval',
+    flags: [false, true],
+    bucket: 'needsYou',
+  },
+  {
+    name: 'with streaming',
+    thread: { isStreaming: true },
+    flags: [false, false],
+    bucket: 'working',
+  },
+  { name: 'snoozed', thread: { snoozedUntilTs: 2000 }, flags: [false, false], bucket: 'later' },
+  { name: 'resolved', thread: { isResolved: true }, flags: [false, false], bucket: 'done' },
+])('projects published service jobs: $name', ({ work, status, thread, flags, bucket }) => {
+  const rawJob = {
+    job_id: 'service',
+    thread_id: '$root',
+    status: status ?? 'running',
+    kind: 'tool',
+    tool: 'shell',
+    started_at: '2026-11-15T00:00:00Z',
+  };
+  const event = new MatrixEvent({
+    state_key: '@mindroom_agent:example.org',
+    content: {
+      jobs: [{ ...rawJob, service: true }, ...(work ? [{ ...rawJob, job_id: 'work' }] : [])],
+    },
+  });
+  const { jobs, passiveTotal, activeTotal } = selectBackgroundJobs([event]);
+  expect(passiveTotal).toBe(status === 'awaiting_approval' ? 0 : 1);
+  expect(activeTotal).toBe(work || status === 'awaiting_approval' ? 1 : 0);
+  const projected = indexThreadBackgroundJobs(jobs).get('$root');
+  expect(projected).toEqual({ hasBackgroundJob: flags[0], hasBackgroundApproval: flags[1] });
+  expect(
+    classifyThreadWorkflow(
+      { isResolved: false, isStreaming: false, scheduledTaskCount: 0, ...projected, ...thread },
+      1000
+    )
+  ).toBe(bucket);
+});
+
 it('reuses the room join until trusted state or agent membership changes', async () => {
-  const { MatrixEvent } = await import('matrix-js-sdk');
   const { roomThreadBackgroundJobs } = await import('./threadBackgroundJobs');
   const agent = '@mindroom_agent:example.org';
   let membership = 'join';

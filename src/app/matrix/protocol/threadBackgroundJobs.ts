@@ -20,7 +20,7 @@ export const indexThreadBackgroundJobs = (
       hasBackgroundApproval: false,
     };
     if (job.status === 'awaiting_approval') state.hasBackgroundApproval = true;
-    else state.hasBackgroundJob = true;
+    else if (job.service !== true) state.hasBackgroundJob = true;
     result.set(job.threadId, state);
   }
   return result;

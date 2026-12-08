@@ -95,7 +95,8 @@ export function BackgroundJobsTitle({
         <span className={CompactTitle}>
           {finished
             ? model.heading
-            : t('mindroomUi.backgroundJobs.compactCount', { count: compactCount })}
+            : (model.serviceHeading ??
+              t('mindroomUi.backgroundJobs.compactCount', { count: compactCount }))}
         </span>
       )}
       {logos.length > 0 && (
@@ -407,6 +408,11 @@ export function BackgroundJobRow({
       <span className={folded ? css.FoldedText : css.JobText}>
         <span className={css.Headline}>
           {title}
+          {item.service && item.state === 'running' && (
+            <Text as="span" size="T200" priority="300" truncate>
+              {t('mindroomUi.backgroundJobs.serviceRunning')}
+            </Text>
+          )}
           {waitingLabel &&
             (pillIsButton ? (
               <button

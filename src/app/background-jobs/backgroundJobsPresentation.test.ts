@@ -37,6 +37,27 @@ describe('presentBackgroundJobs', () => {
     expect(presentBackgroundJobs([job('job_1')], none, t)?.title).toBe('Running: run_tests');
   });
 
+  it.each([
+    ['running', 'Service running: run_tests', '1 service'],
+    ['cancel_requested', 'Stopping: run_tests', '1 service'],
+    ['awaiting_approval', 'Waiting for approval: run_tests', '1 background job'],
+  ])('keeps the status of a %s service clear', (status, title, heading) => {
+    const service = job('job_1', { service: true, status });
+    expect(presentBackgroundJobs([service], none, t)).toMatchObject({
+      title,
+      heading,
+      serviceCount: 1,
+    });
+  });
+
+  it('splits services from work in the heading, including unlisted room inventory', () => {
+    const jobs = [job('job_1'), job('job_2', { service: true })];
+    expect(presentBackgroundJobs(jobs, none, t)?.heading).toBe('1 background job and 1 service');
+    expect(presentBackgroundJobs(jobs, none, t, 6, undefined, true, 4)?.heading).toBe(
+      '2 background jobs and 4 services (showing 2)'
+    );
+  });
+
   it('defaults an awaiting job from an older backend to approval', () => {
     const presented = presentBackgroundJobs(
       [job('job_1', { status: 'awaiting_approval' })],

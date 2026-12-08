@@ -83,7 +83,7 @@ function BackgroundJobsBarActive({
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
   const store = useStore();
-  const { jobs: roomJobs, total: roomTotal } = useRoomBackgroundJobs(room);
+  const { jobs: roomJobs, total: roomTotal, passiveTotal } = useRoomBackgroundJobs(room);
   const sent = useSentCancels(room.roomId);
   const viewJobs = useMemo(() => jobsInView(roomJobs, threadId), [roomJobs, threadId]);
   const jobs = useJobsHeldBetweenCalls(viewJobs, threadId, (jobId) => sent.has(jobId), room);
@@ -198,7 +198,15 @@ function BackgroundJobsBarActive({
 
   // The agents count their live jobs per room, so only the main timeline knows of jobs they do not list.
   const total = threadId === null ? Math.max(roomTotal, jobs.length) : jobs.length;
-  const model = presentBackgroundJobs(jobs, (jobId) => sent.has(jobId), t, total, lookups, details);
+  const model = presentBackgroundJobs(
+    jobs,
+    (jobId) => sent.has(jobId),
+    t,
+    total,
+    lookups,
+    details,
+    threadId === null ? passiveTotal : undefined
+  );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({
     room,
     threadId,
@@ -250,13 +258,23 @@ function BackgroundJobsBarActive({
         : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
-  const stopAllLabel = t('mindroomUi.backgroundJobs.stopAll');
+  const stopAllLabel = t(
+    model.serviceCount === 0
+      ? 'mindroomUi.backgroundJobs.stopAll'
+      : model.serviceCount === total
+        ? 'mindroomUi.backgroundJobs.stopAllServices'
+        : 'mindroomUi.backgroundJobs.stopAllJobsAndServices'
+  );
   const stopAll = () => {
     bar.current?.focus();
     void cancel(
       { all: true },
       model.items.map((item) => item.jobId),
-      t('mindroomUi.backgroundJobs.stopAllFailed')
+      t(
+        model.serviceCount > 0
+          ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
+          : 'mindroomUi.backgroundJobs.stopAllFailed'
+      )
     );
   };
   // Stop and Stop all are buttons on the bar's own material, red under the pointer: Stop all and
