@@ -94,7 +94,7 @@ import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
-import { renderTimelineTiles } from './roomTimelineRows';
+import { FlowTile, flowThreadSlots, projectTimelineRows, renderTimelineTiles } from './roomTimelineRows';
 import type { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
@@ -469,7 +469,8 @@ export type TimelineViewportProps = {
   contentBottom?: ReactNode;
   topSentinel?: ReactNode;
   scroll: TimelineScrollSetup;
-  list: TimelineListLedger;
+  list?: TimelineListLedger;
+  flowRowsRef?: MutableRefObject<HTMLDivElement | null>;
   hideRows?: boolean;
   threadCount?: number;
   virtualInnerTestId?: string;
@@ -535,7 +536,13 @@ export function TimelineViewport(p: TimelineViewportProps) {
   const latestEndAnchor = (
     <span ref={scroll.atBottomAnchorRef} style={{ display: 'block', height: 0 }} />
   );
-  const { virtualItems } = list.heldLayout;
+  const virtualItems = list?.heldLayout.virtualItems;
+  const { threadEvents, threadLoadOlderNode } = p.tiles;
+  const hasLeadingRow = !!threadLoadOlderNode;
+  const flowSlots = useMemo(
+    () => (threadEvents ? flowThreadSlots(threadEvents, hasLeadingRow) : []),
+    [threadEvents, hasLeadingRow]
+  );
   const { captureRowEvents } = feature;
   const mergedMessageData = useMemo(
     () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData }),
@@ -544,21 +551,31 @@ export function TimelineViewport(p: TimelineViewportProps) {
   // Rows call captureRowEvents.run() during render. Commit and prune their buckets here
   // before the parent useDecryptionRepaint effect reconciles its event subscriptions.
   useLayoutEffect(() => {
-    captureRowEvents.prune(new Set(virtualItems.map((item) => item.key)));
+    captureRowEvents.prune(new Set((virtualItems ?? flowSlots).map((item) => item.key)));
   });
-  const tiles = renderTimelineTiles({
+  const tileProps = {
     ...p.tiles,
     messageData: mergedMessageData,
     captureRowEvents,
-    virtualItems,
     ignoredUsersSet: env.ignoredUsersSet,
     showHiddenEvents: env.settings.showHiddenEvents,
     renderEvent: feature.renderEvent,
     isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
     isQuietMarkerRow: feature.isQuietMarkerRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
-    measureElement: list.ledger.measureElement,
-  });
+  };
+  const tiles = list
+    ? renderTimelineTiles({
+        ...tileProps,
+        virtualItems: list.heldLayout.virtualItems,
+        measureElement: list.ledger.measureElement,
+      })
+    : projectTimelineRows({
+        ...tileProps,
+        flow: true,
+        slots: flowSlots,
+        place: (slot, children) => <FlowTile key={slot.key} slot={slot}>{children}</FlowTile>,
+      });
 
   return (
     <Box
@@ -576,6 +593,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
         ref={scroll.attachScroll}
         tabIndex={p.tiles.threadId || find ? -1 : undefined}
         className={overlay.Scroll}
+        style={list ? undefined : { overflowAnchor: 'auto' }}
         visibility="Hover"
         size="300"
       >
@@ -595,16 +613,16 @@ export function TimelineViewport(p: TimelineViewportProps) {
             <ImageSlidesContext.Provider value={p.getImageSlides}>
               {feature.wrapExpansion(
                 <div
-                  ref={list.ledger.virtualInnerRef}
+                  ref={list?.ledger.virtualInnerRef ?? p.flowRowsRef}
                   // This timeline's rows, for a row that looks for another (SecretRequestCard.tsx).
                   data-timeline-rows=""
                   data-thread-count={p.threadCount}
-                  data-testid={p.virtualInnerTestId}
+                  data-testid={p.virtualInnerTestId ?? (list ? undefined : 'room-virtual-inner')}
                   style={{
                     ...overlay.overviewInsetStop,
                     position: 'relative',
-                    overflowAnchor: 'none',
-                    height: list.heldLayout.listHeight,
+                    overflowAnchor: list ? 'none' : 'auto',
+                    height: list?.heldLayout.listHeight,
                     visibility: p.hideRows ? 'hidden' : undefined,
                   }}
                 >
@@ -620,7 +638,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
           </ThreadConversationCostProvider>
           {p.contentBottom}
         </Box>
-        {list.heldLayout.heldEndSpacer > 0 && (
+        {list && list.heldLayout.heldEndSpacer > 0 && (
           <div
             aria-hidden
             data-held-end-spacer=""

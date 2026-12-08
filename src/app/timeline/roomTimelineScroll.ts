@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MutableRefObject,
@@ -12,13 +13,15 @@ import type { ScrollToBottomState } from './roomFocusScrollController';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
+  getEventElementById,
   isScrollNearBottom,
   TIMELINE_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { scrollToBottom } from '../lib/dom';
 import { stopIOSFlick } from '../lib/iosFlickStop';
-import { clearVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import { canWriteScroll, clearVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import type { TimelineScrollPort } from './timelineScrollPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 
@@ -355,6 +358,7 @@ export const useTimelineRowJumps = (o: {
   threadEventIndexMapRef?: MutableRefObject<Map<string, number>>;
   threadLeadingOffsetRef?: MutableRefObject<number>;
   roomLeadingOffsetRef?: MutableRefObject<number>;
+  latestAtTopRef?: MutableRefObject<boolean>;
   rows?: RoomRowLookup;
 }) => {
   const {
@@ -525,7 +529,29 @@ export const useTimelineRowJumps = (o: {
     },
     [jumped, threadEventIndexMapRef, threadLeadingOffsetRef, virtualizerRef]
   );
-  return { scrollToElement, scrollToItem, scrollThreadEventIntoView };
+  const { latestAtTopRef } = o;
+  const port = useMemo<TimelineScrollPort>(() => ({
+    scrollToElement,
+    scrollToItem,
+    revealKey: (key, options) => {
+      const { getScrollElement, roomRowsRef } = rowsRef.current;
+      const row = getEventElementById(getScrollElement(), key);
+      if (row) return scrollToElement(row, options);
+      const index = roomRowsRef.current.findIndex((event) => event.getId() === key);
+      return index >= 0 && scrollToItem(index, options);
+    },
+    followLatest: (smooth) => {
+      const element = rowsRef.current.getScrollElement();
+      if (element) scrollToLatestEnd(element, !!latestAtTopRef?.current, smooth ? 'smooth' : 'instant');
+    },
+    isAtLatest: () => {
+      const element = rowsRef.current.getScrollElement();
+      return !!element && isNearLatestEnd(element, !!latestAtTopRef?.current);
+    },
+    cancel: jumped,
+    canWrite: () => canWriteScroll(virtualizerRef.current),
+  }), [jumped, latestAtTopRef, rowsRef, scrollToElement, scrollToItem, virtualizerRef]);
+  return { port, scrollToElement, scrollToItem, scrollThreadEventIntoView };
 };
 
 const atScrollBoundary = (scrollElement: HTMLElement, error: number): boolean => {

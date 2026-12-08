@@ -445,15 +445,18 @@ export function RoomRowsTimeline({
     readAhead: !latestAtTop,
   });
   useRetryAfterPageWithoutRows(settledRoomPage, roomRowsRef, paginator.retryPagination);
-  const { scrollToItem, scrollToElement } = useTimelineRowJumps({
+  const { port } = useTimelineRowJumps({
     paginatorScrollToItem: paginator.scrollToItem,
     paginatorScrollToElement: paginator.scrollToElement,
     activeRangeRef,
     virtualizerRef,
     roomLeadingOffsetRef,
+    latestAtTopRef,
     rows: { getScrollElement, getRowElement: getRoomRowElement, roomRowsRef },
   });
 
+  const { scrollToElement } = port;
+  const scrollToItem = port.scrollToItem!;
   useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     focusItem: state.focusItem,

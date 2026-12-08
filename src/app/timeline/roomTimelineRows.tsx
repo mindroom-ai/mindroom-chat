@@ -476,7 +476,7 @@ export const isTimelineRowHidden = (
 };
 
 type TimelineRowContentProps = {
-  tileKey: VirtualItem['key'];
+  tileKey: TimelineRowSlot['key'];
   eventId: string;
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
@@ -627,11 +627,29 @@ const MemoizedTimelineRowContent = memo(TimelineRowContent, (prev, next) => {
  * the room's membership events is one row (`RoomRowProjection`), which draws its break under the
  * unread divider; an open one draws its break above its first row.
  */
-export const renderTimelineTiles = (p: {
-  virtualItems: VirtualItem[];
+type TimelineRowSlot = { key: VirtualItem['key']; index: number; size?: number };
+
+export function FlowTile({ slot, children }: { slot: TimelineRowSlot; children: ReactNode }) {
+  return (
+    <div data-index={slot.index} data-flow-row={String(slot.key)}>
+      {children}
+    </div>
+  );
+}
+
+export const flowThreadSlots = (events: readonly MatrixEvent[], leading: boolean): TimelineRowSlot[] => {
+  const offset = Number(leading);
+  const slots = events.map((event, index) => ({ key: event.getId() ?? index, index: index + offset }));
+  return leading ? [{ key: THREAD_LOAD_OLDER_KEY, index: 0 }, ...slots] : slots;
+};
+
+export const projectTimelineRows = <Slot extends TimelineRowSlot>(p: {
+  slots: readonly Slot[];
+  place: (slot: Slot, children: ReactNode) => ReactNode;
+  flow?: boolean;
   threadId?: string;
   threadEvents?: MatrixEvent[];
-  /** When set in a thread, index 0 renders this Load Older chip as a virtual tile. */
+  /** When set in a thread, index 0 renders this Load Older chip. */
   threadLoadOlderNode?: ReactNode;
   /** When set in a room, index 0 renders the room start intro as a virtual tile. */
   roomIntroNode?: ReactNode;
@@ -677,7 +695,6 @@ export const renderTimelineTiles = (p: {
   silentRuns?: MembershipFoldView;
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
-  measureElement: (node: Element | null) => void;
 }): ReactNode[] => {
   const { threadId, timelineSet, messageData, turnFolds, membershipFolds } = p;
   const now = new Date();
@@ -719,7 +736,7 @@ export const renderTimelineTiles = (p: {
     );
   };
   const rowContexts = foldTimelineRowContexts({
-    indexes: p.virtualItems
+    indexes: p.slots
       .filter((item) => item.index >= leadingOffset)
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
@@ -743,14 +760,8 @@ export const renderTimelineTiles = (p: {
       : undefined,
   });
 
-  const renderTile = (item: VirtualItem): ReactNode => {
-    if (leadingOffset && item.index === 0) {
-      return (
-        <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
-          {leadingNode}
-        </VirtualTile>
-      );
-    }
+  const renderTile = (item: Slot): ReactNode => {
+    if (leadingOffset && item.index === 0) return p.place(item, leadingNode);
     const eventIndex = item.index - leadingOffset;
     const event = getRowEvent(eventIndex);
     const id = event?.getId() ?? '';
@@ -796,8 +807,9 @@ export const renderTimelineTiles = (p: {
       p.forkingDivider !== undefined &&
       (p.forkingDivider.index === eventIndex ||
         !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
-    return (
-      <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
+    if (p.flow && !row && !turnBreak && !silentRunFold && !membershipFold) return null;
+    return p.place(
+      item,
         <MemoizedTimelineRowContent
           tileKey={item.key}
           eventId={id}
@@ -824,8 +836,20 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
-      </VirtualTile>
     );
   };
-  return p.virtualItems.map(renderTile);
+  return p.slots.map(renderTile);
 };
+
+export const renderTimelineTiles = ({ virtualItems, measureElement, ...p }: Omit<
+  Parameters<typeof projectTimelineRows<VirtualItem>>[0], 'slots' | 'place' | 'flow'
+> & { virtualItems: VirtualItem[]; measureElement: (node: Element | null) => void }) =>
+  projectTimelineRows({
+    ...p,
+    slots: virtualItems,
+    place: (item, children) => (
+      <VirtualTile key={item.key} ref={measureElement} virtualItem={item}>
+        {children}
+      </VirtualTile>
+    ),
+  });
