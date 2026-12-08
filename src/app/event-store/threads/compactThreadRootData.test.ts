@@ -1044,7 +1044,7 @@ describe('buildCompactThreadRootData', () => {
           'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
         },
       };
-      const edit = new MatrixEvent({
+      const rawEdit = {
         event_id: '$edit',
         type: 'm.room.encrypted',
         sender,
@@ -1055,7 +1055,8 @@ describe('buildCompactThreadRootData', () => {
           'io.mindroom.stream_status': status,
           'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
         },
-      });
+      };
+      const edit = new MatrixEvent(rawEdit);
       await edit.attemptDecryption({
         decryptEvent: vi
           .fn()
@@ -1068,8 +1069,8 @@ describe('buildCompactThreadRootData', () => {
       expect(
         getCompactCachedThreadActivityTs({
           threadId: '$root',
-          cachedPage: { events: [reply, edit.event] },
-          mapper: (raw) => (raw === edit.event ? edit : new MatrixEvent(raw)),
+          cachedPage: { events: [reply, rawEdit] },
+          mapper: (raw) => (raw === rawEdit ? edit : new MatrixEvent(raw)),
         })
       ).toBe(ts);
     }
