@@ -183,14 +183,24 @@ jobs:
           unset VIRTUAL_ENV
           uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture --output /tmp/chat-ui-contract.json
 
+      - name: Export live Matrix HTTP routes contract
+        if: matrix.shard == 4
+        env:
+          PYTHONPATH: ${{ github.workspace }}/mindroom-backend
+        run: |
+          unset VIRTUAL_ENV
+          uv run --frozen --no-dev --project mindroom-backend python -m tests.matrix_http_routes_contract --output /tmp/matrix-http-routes.json
+
       - name: Backend contract unit tests
         if: matrix.shard == 4
         env:
           E2E_MINDROOM_CHECKOUT: ${{ github.workspace }}/mindroom-backend
           CHAT_UI_CONTRACT_FIXTURE: /tmp/chat-ui-contract.json
+          MATRIX_HTTP_ROUTES_CONTRACT: /tmp/matrix-http-routes.json
         run: >-
           npx vitest run
           src/app/messages/agent-run/runErrorContract.test.ts
+          src/app/matrix/matrixHttpRoutesContract.test.ts
           src/app/matrix/protocol/sharedFixturesParity.test.ts
           src/app/ui-actions/chatUiBackendContract.test.ts
 
