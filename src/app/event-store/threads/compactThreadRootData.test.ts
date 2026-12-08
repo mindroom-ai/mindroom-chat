@@ -965,6 +965,75 @@ describe('buildCompactThreadRootData', () => {
 
     expect(activityTs).toBe(6);
   });
+
+  it.each<[string, boolean, Record<string, unknown>, number, string?]>([
+    ['bundled streaming edit', true, { 'io.mindroom.stream_status': 'streaming' }, 3],
+    ['standalone streaming edit', false, { 'io.mindroom.stream_status': 'streaming' }, 3],
+    ['bundled completed edit', true, { 'io.mindroom.stream_status': 'completed' }, 6],
+    ['bundled silent edit', true, { 'io.mindroom.silent_scheduled': true }, 3],
+    ['standalone silent edit', false, { 'io.mindroom.silent_scheduled': true }, 3],
+    ['standalone cross-sender edit', false, {}, 3, '@another:mindroom.chat'],
+  ])(
+    'uses the correct cached activity timestamp with a %s',
+    (_label, bundled, metadata, ts, sender) => {
+      const message = {
+        type: 'm.room.message',
+        sender: '@bot:mindroom.chat',
+      };
+      const edit = {
+        ...message,
+        event_id: '$edit',
+        origin_server_ts: 6,
+        sender: sender ?? message.sender,
+        content: {
+          body: '* Updated reply',
+          msgtype: 'm.text',
+          'm.new_content': { body: 'Updated reply', msgtype: 'm.text' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          ...metadata,
+        },
+      };
+      const reply = {
+        ...message,
+        event_id: '$reply',
+        origin_server_ts: 3,
+        content: {
+          body: 'Starting reply',
+          msgtype: 'm.text',
+          'io.mindroom.stream_status': 'streaming',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+        ...(bundled ? { unsigned: { 'm.relations': { 'm.replace': edit } } } : {}),
+      };
+
+      expect(
+        getCompactCachedThreadActivityTs({
+          threadId: '$root',
+          cachedPage: { events: bundled ? [reply] : [reply, edit] },
+          mapper: (event) => new MatrixEvent(event),
+        })
+      ).toBe(ts);
+    }
+  );
+
+  it('does not count a silent scheduled reply as cached activity', () => {
+    const reply = {
+      event_id: '$silent-reply',
+      origin_server_ts: 5,
+      type: 'm.room.message',
+      content: {
+        'io.mindroom.silent_scheduled': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    expect(
+      getCompactCachedThreadActivityTs({
+        threadId: '$root',
+        cachedPage: { events: [reply] },
+        mapper: (event) => new MatrixEvent(event),
+      })
+    ).toBeUndefined();
+  });
 });
 
 describe('isZeroReplyStandaloneThreadRootEvent — parametric msgtype regression locks (ISSUE-088)', () => {
