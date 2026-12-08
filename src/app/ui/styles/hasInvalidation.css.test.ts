@@ -32,10 +32,7 @@ const containsHas = (token: Selector): boolean =>
   (token.name === 'has' || selectorBranches(token).some((branch) => branch.some(containsHas)));
 
 const isDocumentRoot = (token: Selector) =>
-  (token.type === SelectorType.Tag &&
-    token.namespace === null &&
-    /^(html|body)$/i.test(token.name)) ||
-  (token.type === SelectorType.Pseudo && token.name === 'root');
+  token.type === SelectorType.Tag && token.namespace === null && /^(html|body)$/i.test(token.name);
 
 // First-letter and first-line force whole-subtree invalidation, even with a class. The parser
 // treats their legacy single-colon forms as pseudo-classes.
@@ -64,8 +61,24 @@ function subjectIsAnchored(subject: Selector[]): boolean {
 function needsAnchor(tokens: Selector[]): boolean {
   const start = subjectStart(tokens);
   const subject = tokens.slice(start);
-  if (subject.some(isSubtreePseudo) && tokens.some(containsHas)) return true;
-  if (tokens.slice(0, start).some(containsHas) && !subjectIsAnchored(subject)) return true;
+  const firstHas = tokens.findIndex(containsHas);
+  if (firstHas !== -1) {
+    if (subject.some(isSubtreePseudo)) return true;
+    if (firstHas < start && !subjectIsAnchored(subject)) return true;
+
+    // Blink also extracts each sibling compound's features. The final compound was checked above.
+    let siblingStart: number | undefined;
+    for (const [index, token] of tokens.entries()) {
+      if (index <= firstHas || !isTraversal(token)) continue;
+      if (siblingStart !== undefined && !subjectIsAnchored(tokens.slice(siblingStart, index))) {
+        return true;
+      }
+      siblingStart =
+        token.type === SelectorType.Adjacent || token.type === SelectorType.Sibling
+          ? index + 1
+          : undefined;
+    }
+  }
   // Blink collects invalidation features for each selector-list branch independently.
   return subject.some(
     (token) =>
@@ -133,6 +146,8 @@ it('rejects negation-only and bare tag subjects, including after a nested :has()
   expect(invalidSubjects(':has(.p) svg')).toEqual([':has(.p) svg']);
   expect(invalidSubjects(':has(.p) > :is(.x, span)')).toHaveLength(1);
   expect(invalidSubjects(':has(.p) > :where(.x, span)')).toHaveLength(1);
+  const withRoot = '.room:has(.active) > :is(:root, .control)';
+  expect(invalidSubjects(withRoot)).toEqual([withRoot]);
   // The parser rejects :is() before creating a token; an empty list must not supply an anchor.
   expect(subjectIsAnchored([{ type: SelectorType.Pseudo, name: 'is', data: [] }])).toBe(false);
   expect(invalidSubjects(':nth-child(2n of :has(.p)) > span')).toHaveLength(1);
@@ -145,6 +160,20 @@ it('allows positive subjects, document roots, and :has() on the subject itself',
         'html:has(.p) body, :has(.p) > :is(.x, [data-x]), :has(.p) > :where(.x, #y)'
     )
   ).toEqual([]);
+});
+
+it('checks each sibling compound after :has() even when the final subject is anchored', () => {
+  const invalid = [
+    '.room:has(.active) + :not(.collapsed) .control',
+    '.room:has(.active) ~ span .control',
+    '.room:has(.active) > .panel + .dock ~ span .control',
+  ];
+  const valid = [
+    '.room:has(.active) + .panel .control',
+    '.room:has(.active) > * .control',
+    '.panel + span .room:has(.active) > .control',
+  ];
+  expect(invalidSubjects([...invalid, ...valid].join(', '))).toEqual(invalid);
 });
 
 it('rejects subjects Blink widens despite alternatives or a direct class', () => {
@@ -228,9 +257,8 @@ it('rejects :has() in scope roots and limits without duplicate nested violations
 it('rejects an otherwise plain scope nested inside a :has() style rule', () => {
   expect(cssViolations('@scope (.card) { .safe { color: red } }', 'scoped.css')).toEqual([]);
   for (const selector of [':scope', '&']) {
-    expect(
-      cssViolations(`.else:has(.x) { @scope (.inner) { ${selector} { color: red } } }`, 'scoped.css')
-    ).toEqual(['scoped.css: @scope (.inner)']);
+    const css = `.else:has(.x) { @scope (.inner) { ${selector} { color: red } } }`;
+    expect(cssViolations(css, 'scoped.css')).toEqual(['scoped.css: @scope (.inner)']);
   }
 });
 
@@ -306,7 +334,8 @@ it('keeps broad subjects out of the shared :has() invalidation set', async () =>
   expect(
     violations,
     'Blink shares one :has() invalidation set across the document. ' +
-      'Use a narrow class, ID, or attribute subject. Keep :has() out of @scope params and ' +
-      'enclosing selectors, and away from ::first-letter and ::first-line subjects.'
+      'Anchor the subject and sibling compounds after :has() with a class, ID, or attribute. ' +
+      'Keep :has() out of @scope params and enclosing selectors, and away from ' +
+      '::first-letter and ::first-line subjects.'
   ).toEqual([]);
 }, 60_000);
