@@ -166,7 +166,7 @@ describe('useCanvasFrame', () => {
       return <iframe key={generation} ref={ref} title="Canvas" {...frameProps} />;
     }
     const render = (block: boolean) =>
-      act(() => {
+      act(async () => {
         root.render(
           <Suspense fallback={<p>Loading</p>}>
             <Scene block={block} />
