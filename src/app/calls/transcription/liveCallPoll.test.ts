@@ -121,7 +121,11 @@ describe('pollLiveCall', () => {
     expect(onFailure).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(onFailure).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ name: 'AbortError', status: 0 })
+      expect.objectContaining({
+        name: 'MindroomServerError',
+        status: 0,
+        message: 'MindRoom request timed out.',
+      })
     );
     expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     expect(stop.signal.aborted).toBe(false);

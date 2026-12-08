@@ -164,8 +164,16 @@ describe('roomTriggersApi', () => {
       abortableResponse(init.signal!)
     );
     const timedPending = fetchRoomTriggers(transport, ROOM_ID);
-    const settled = expect(timedPending).rejects.toMatchObject({ name: 'AbortError' });
+    const settled = expect(timedPending).rejects.toMatchObject({
+      name: 'MindroomServerError',
+      status: 0,
+      message: 'MindRoom request timed out.',
+    });
     await vi.advanceTimersByTimeAsync(10_000);
     await settled;
+    expect(sendMock).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) })
+    );
   });
 });
