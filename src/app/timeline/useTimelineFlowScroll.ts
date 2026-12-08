@@ -32,6 +32,7 @@ const READER_EVENTS = [
   STATUS_BAR_SCROLL_TOP_EVENT,
 ];
 const HISTORY_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
+const SCROLL_KEYS = new Set([...HISTORY_KEYS, 'ArrowDown', 'PageDown', 'End', ' ']);
 const TEXT_INPUT = 'textarea, input, select, [contenteditable="true"]';
 const SCROLL_CONTROL = '[role="scrollbar"], [data-testid="timeline-minimap"]';
 const endOffset = (el: HTMLElement) => Math.max(0, el.scrollHeight - el.clientHeight);
@@ -296,7 +297,10 @@ export function useTimelineFlowScroll(options: {
           if (!stillCurrent() || !current()) return;
           const key = event instanceof KeyboardEvent ? event : undefined;
           const target = event.target instanceof Element ? event.target : null;
-          if (key && (key.key === 'Tab' || key.defaultPrevented || target?.closest(TEXT_INPUT)))
+          if (
+            key &&
+            (!SCROLL_KEYS.has(key.key) || key.defaultPrevented || target?.closest(TEXT_INPUT))
+          )
             return;
           // A click in the rows may reflow a panel; the scrollbar and minimap own reader drags.
           if (event.type === 'pointerdown' && target !== el && !target?.closest(SCROLL_CONTROL))

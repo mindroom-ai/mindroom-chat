@@ -378,6 +378,16 @@ it.each(['wheel', 'touchstart', 'keydown', 'pointerdown', STATUS_BAR_SCROLL_TOP_
   }
 );
 
+it.each(['Escape', 'Meta'])('does not cancel a pending reveal on %s', (key) => {
+  const f = fixture();
+  expect(f.result.current.port.revealKey('$pending', { align: 'start' })).toBe(false);
+  void act(() => f.pane.dispatchEvent(new KeyboardEvent('keydown', { key })));
+  const row = f.add('$pending', 400);
+  f.report();
+  expect(row.getBoundingClientRect().top).toBe(30);
+  expect(f.onReader).not.toHaveBeenCalled();
+});
+
 it('retains the reading position across resize but never writes into an inert or zero-size pane', () => {
   const f = fixture();
   const before = f.reading.getBoundingClientRect().top;
