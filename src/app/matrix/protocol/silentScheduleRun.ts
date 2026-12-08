@@ -53,18 +53,17 @@ export const isSilentScheduledEvent = (
   },
   room?: Room
 ): boolean => {
-  if (event.getStateKey?.() !== undefined) return false;
-  const type = event.getType?.();
-  // Use the Matrix envelope's sender for both layers, never a sender claimed in the payload.
-  return (
-    type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
-    (isScheduleCarrier(type) &&
-      (hasSilentMarker(event.getWireContent?.()) || hasSilentMarker(event.getContent?.())) &&
-      isScheduleSender(
-        event.getSender?.(),
-        event.getRoomId?.(),
-        room ?? event.getThread?.()?.room
-      ))
+  const wire = event.getWireContent?.();
+  return isSilentScheduledRawEvent(
+    {
+      type: event.getType?.(),
+      // Read the authenticated envelope, not the sender claimed in decrypted content.
+      sender: event.getSender?.(),
+      state_key: event.getStateKey?.(),
+      room_id: event.getRoomId?.(),
+      content: hasSilentMarker(wire) ? wire : event.getContent?.(),
+    },
+    room ?? event.getThread?.()?.room
   );
 };
 
@@ -76,11 +75,10 @@ const referenceRoot = (relation: unknown): string | undefined =>
     : undefined;
 
 /** A decryption hint for audit discovery, never a reason to suppress a message. */
-export const isSilentRunAuditCandidate = (event: {
-  type?: unknown;
-  state_key?: unknown;
-  content?: unknown;
-}): boolean =>
+export const isSilentRunAuditCandidate = (
+  event: { type?: unknown; state_key?: unknown; content?: unknown } | undefined
+): boolean =>
+  !!event &&
   event.state_key === undefined &&
   (event.type === SILENT_SCHEDULE_RUN_EVENT_TYPE ||
     (event.type === EventType.RoomMessageEncrypted && hasSilentMarker(event.content)));

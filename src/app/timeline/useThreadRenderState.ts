@@ -148,7 +148,10 @@ const buildThreadEvents = ({
   const prefix: MatrixEvent[] = [];
   if (ownEvents.length > 0) {
     for (const mEvent of prefixEvents) {
-      if (isSilentScheduledEvent(mEvent, room)) continue;
+      const roomId = mEvent.getRoomId();
+      const owner =
+        roomId && roomId !== room.roomId ? (room.client?.getRoom?.(roomId) ?? undefined) : room;
+      if (isSilentScheduledEvent(mEvent, owner)) continue;
       const eventId = mEvent.getId();
       if (!eventId || ownIds.has(eventId) || prefixIds.has(eventId)) continue;
       prefixIds.add(eventId);

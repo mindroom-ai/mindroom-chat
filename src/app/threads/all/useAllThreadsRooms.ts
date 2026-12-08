@@ -124,10 +124,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
           // the Decrypted listener rescans without using the marker as a visibility rule.
           if (
             isSilentRunAuditCandidate(event.event) &&
-            event.shouldAttemptDecryption() &&
-            room.client.getCrypto()
+            event.shouldAttemptDecryption?.() &&
+            room.client?.getCrypto?.()
           ) {
-            void room.client.decryptEventIfNeeded(event).catch(() => undefined);
+            void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
           }
         });
         next.set(id, entries);

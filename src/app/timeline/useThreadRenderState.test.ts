@@ -1444,11 +1444,14 @@ describe('useThreadRenderState in a fork', () => {
       'io.mindroom.thread_summary': { version: 1, summary: 'Lisbon trip', message_count: 2 },
     }),
   ];
-  const renderFork = (prefixEvents: MatrixEvent[]) => {
+  const renderFork = (prefixEvents: MatrixEvent[], parentRoom?: Room) => {
     const rootEvent = makeMessageEvent('$fork', 10);
     const reply = makeThreadReplyEvent('$reply', 11, '$fork');
     return renderHookHarness({
-      room: makeRoom(rootEvent),
+      room: Object.assign(makeRoom(rootEvent), {
+        roomId: rootEvent.getRoomId(),
+        client: { getRoom: (id: string) => (id === parentRoom?.roomId ? parentRoom : null) },
+      }),
       roomTimelineSet: makeTimelineSet(),
       threadTimelineSet: undefined,
       threadId: '$fork',
@@ -1465,6 +1468,27 @@ describe('useThreadRenderState in a fork', () => {
     expect(getSnapshot().threadEventIndexMap.get('$fork')).toBe(3);
     expect(getSnapshot().threadInitialRenderMode).toBe('live');
 
+    renderer.unmount();
+  });
+
+  it('classifies marked fork-prefix events in their parent room', () => {
+    const roomId = '!parent:example.org';
+    const parent = Object.assign(makeRoom(), { roomId, myUserId: '@alice:example.org' });
+    const markedMessage = (event_id: string, sender: string) =>
+      new MatrixEvent({
+        ...makeMessageEvent(event_id, 1, sender).event,
+        room_id: roomId,
+        content: { msgtype: 'm.text', body: 'Parent row', 'io.mindroom.silent_scheduled': true },
+      });
+    const { getSnapshot, renderer } = renderFork(
+      [
+        markedMessage('$audit', '@mindroom_helper:example.org'),
+        markedMessage('$message', parent.myUserId),
+      ],
+      parent
+    );
+
+    expect(ids(getSnapshot().threadEvents)).toEqual(['$message', '$fork', '$reply']);
     renderer.unmount();
   });
 

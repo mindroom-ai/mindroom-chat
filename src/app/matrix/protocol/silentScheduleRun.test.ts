@@ -51,6 +51,13 @@ describe.each([
     expect(classify({ ...raw, type: SILENT_SCHEDULE_RUN_EVENT_TYPE })).toBe(true);
   });
 
+  it('excludes state events even when they have a marker or a dedicated audit type', () => {
+    const room = roomFor(FIRST);
+    const state = { ...marked(FIRST_AGENT), state_key: '' };
+    expect(classify(state, room)).toBe(false);
+    expect(classify({ ...state, type: SILENT_SCHEDULE_RUN_EVENT_TYPE }, room)).toBe(false);
+  });
+
   it('accepts a remote sender explicitly vouched for by the room’s trusted router', () => {
     const room = roomFor(FIRST);
     const router = '@steward:first.example';
@@ -65,4 +72,22 @@ describe.each([
     ]);
     expect(classify(marked(rostered), room)).toBe(true);
   });
+});
+
+it.each(['wire', 'clear'] as const)('uses the envelope sender with a %s marker', async (layer) => {
+  const wire = layer === 'wire';
+  const room = roomFor(FIRST);
+  const clearContent = wire ? {} : { 'io.mindroom.silent_scheduled': true };
+  const makeEvent = async (sender: string) => {
+    const raw = marked(sender);
+    const event = new MatrixEvent(wire ? raw : { ...raw, content: { ciphertext: 'sample' } });
+    await event.attemptDecryption({
+      decryptEvent: async () => ({
+        clearEvent: { type: EventType.RoomMessage, sender: FIRST_AGENT, content: clearContent },
+      }),
+    } as never);
+    return event;
+  };
+  expect(isSilentScheduledEvent(await makeEvent(FIRST_AGENT), room)).toBe(true);
+  expect(isSilentScheduledEvent(await makeEvent(SECOND_AGENT), room)).toBe(false);
 });
