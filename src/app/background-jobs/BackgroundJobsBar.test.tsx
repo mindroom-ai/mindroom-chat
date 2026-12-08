@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
 import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { workflowRunPanelAtom } from '../navigation/workflowPanel';
-import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
+import { isPassiveService, type BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import type { SubagentMeta } from '../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
@@ -32,11 +32,11 @@ const mx = vi.hoisted(() => ({
   makeTxnId: () => 'txn',
 }));
 vi.mock('../matrix/hooks/useRoomBackgroundJobs', () => ({
-  useRoomBackgroundJobs: () => ({
-    jobs: state.jobs,
-    total: state.total ?? state.jobs.length,
-    passiveTotal: state.passiveTotal,
-  }),
+  useRoomBackgroundJobs: () => {
+    const total = state.total ?? state.jobs.length;
+    const passiveTotal = state.passiveTotal ?? state.jobs.filter(isPassiveService).length;
+    return { jobs: state.jobs, total, passiveTotal, activeTotal: total - passiveTotal };
+  },
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
@@ -530,6 +530,40 @@ it.each([
       room.roomId,
       'io.mindroom.background_job_cancel',
       { all: true },
+      'txn'
+    );
+  }
+);
+
+it.each([
+  {
+    scenario: 'the room has one unlisted work job',
+    total: 4,
+    passiveTotal: 2,
+    servicesOnly: false,
+  },
+  { scenario: 'no room jobs are unlisted', total: 3, passiveTotal: 2, servicesOnly: true },
+  { scenario: 'only a service is unlisted', total: 4, passiveTotal: 3, servicesOnly: true },
+])(
+  'labels thread Stop all according to its possible scope when $scenario',
+  async ({ total, passiveTotal, servicesOnly }) => {
+    state.jobs = [
+      job('a', { service: true }),
+      job('b', { service: true }),
+      job('c', { threadId: '$other' }),
+    ];
+    state.total = total;
+    state.passiveTotal = passiveTotal;
+    render();
+    expect(title()).toBe(tr('mindroomUi.backgroundJobs.serviceCount', { count: 2 }));
+    const services = 'mindroomUi.backgroundJobs.stopAllServices';
+    const mixed = 'mindroomUi.backgroundJobs.stopAllJobsAndServices';
+    expect(button(servicesOnly ? mixed : services)).toBeUndefined();
+    await click(servicesOnly ? services : mixed);
+    expect(state.send).toHaveBeenCalledWith(
+      room.roomId,
+      'io.mindroom.background_job_cancel',
+      { all: true, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
       'txn'
     );
   }

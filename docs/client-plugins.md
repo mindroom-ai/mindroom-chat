@@ -61,7 +61,8 @@ It scans the room's tag state, so call it once per room snapshot rather than onc
 `useThreadStatuses([{ roomId, threadId }, …])` uses one thread-index subscription for a list and returns results in input order, including `undefined` for missing entries.
 Pass a memoized `threads` array to keep room signal subscriptions stable across renders.
 
-Each `ThreadStatus` has a `state` (`working`, `needsYou`, `later`, `done`, or `idle`, which corresponds to Quiet in the app), `isActive` (streaming or running a background job independently of `state`), `isUnread`, `isResolved`, `hasAttention`, and `replyCount`.
+Each `ThreadStatus` has a `state` (`working`, `needsYou`, `later`, `done`, or `idle`, which corresponds to Quiet in the app), `isActive` (streaming or doing background work independently of `state`), `isUnread`, `isResolved`, `hasAttention`, and `replyCount`.
+Passive managed services do not set `isActive`.
 When available it also has `lastActivityTs`, `lastSenderDisplayName`, and `preview` (the latest reply's text, falling back to the root's text).
 
 #### Sub-rooms
@@ -95,7 +96,8 @@ Its menus, and the profile card its rows open, take their Escape at the document
 
 #### `ThreadBoard`
 
-`ThreadBoard` (`{ room, onOpenThread? }`) is the threads of `room` as a board, for a plugin's own surface such as its side panel: a column for each state, left to right Working (a reply in the thread streams, or a live background job names it in its `threadId`), Later (snoozed, or a scheduled task of the thread is pending), Open (none of the others) and Done (resolved).
+`ThreadBoard` (`{ room, onOpenThread? }`) is the threads of `room` as a board, for a plugin's own surface such as its side panel: a column for each state, left to right Working (a reply in the thread streams, or the thread has active background work), Later (snoozed, or a scheduled task of the thread is pending), Open (none of the others) and Done (resolved).
+Passive managed services remain visible and stoppable in the thread but do not put it in Working.
 A thread is in one column, the first of Working, Done, Later and Open that applies: a resolved thread that streams again is in Working, a resolved one with a schedule in Done.
 Its threads are the room's threads with at least one reply (or one of the signed-in user's still sending), as the app's thread index holds them and the Threads page lists them: a top-level message nobody replied to is no card, nor is a pinned event without a thread, and a thread whose first reply is still on its way shows once that reply does. It shows them in any view of the room, while a thread fills the room's page, and with no room page behind it, and builds no index of its own. While the board shows, the room's whole thread list loads; until it is in, and until the index has looked at the rooms once, one line above the columns says it is loading threads, and a room without a thread known yet shows only that line, never that it has none.
 Each thread shows as its Compact card, with its title, preview, tags, people, unread mark, badges (client plugins' `threadCardBadges` too) and actions (resolve, snooze and the thread's menu), and choosing a card, also with Enter, opens the thread in the room's page.

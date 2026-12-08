@@ -57,8 +57,8 @@ export type BackgroundJobsBarModel = {
   heading: string;
   // Split inventory counts, also used on the compact title line when services are live.
   serviceHeading?: string;
-  // Known live services for Stop all, including listed services still waiting for approval.
-  serviceCount: number;
+  // The action's copy describes what the cancel can reach, not just the visible inventory.
+  stopAll: { label: string; failure: string };
   // Sub-agents first, each child right under its parent, then tools; oldest first in each.
   items: BackgroundJobsBarItem[];
   // The items by kind, one group per kind present.
@@ -191,8 +191,15 @@ export const presentBackgroundJobs = (
   lookups = NO_LOOKUPS,
   // Whether the reader shows the usage details (`showUsageDetails`), which name a tool job by its tool.
   details = true,
-  // Only the whole-room view knows the count of passive services not listed.
-  passiveTotal?: number
+  {
+    passiveTotal,
+    mayHaveUnlistedWork = false,
+  }: {
+    // Only the whole-room view knows the count of passive services not listed.
+    passiveTotal?: number;
+    // Thread-only: the room can have active jobs that aren't listed in any thread.
+    mayHaveUnlistedWork?: boolean;
+  } = {}
 ): BackgroundJobsBarModel | null => {
   const [first] = jobs;
   if (!first) return null;
@@ -285,7 +292,20 @@ export const presentBackgroundJobs = (
     items,
     groups,
     summary,
-    serviceCount,
+    stopAll: {
+      label: t(
+        serviceCount === 0
+          ? 'mindroomUi.backgroundJobs.stopAll'
+          : serviceCount === total && !mayHaveUnlistedWork
+            ? 'mindroomUi.backgroundJobs.stopAllServices'
+            : 'mindroomUi.backgroundJobs.stopAllJobsAndServices'
+      ),
+      failure: t(
+        serviceCount > 0
+          ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
+          : 'mindroomUi.backgroundJobs.stopAllFailed'
+      ),
+    },
     ...(serviceHeading ? { serviceHeading } : {}),
   };
   if (several) {

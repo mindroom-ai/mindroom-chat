@@ -23,13 +23,10 @@ import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './BackgroundJobsBar.css';
-import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
+import { isPassiveService, jobsInView } from '../matrix/protocol/backgroundJobsContract';
 import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
-import {
-  BackgroundJobGroupHeading,
-  BackgroundJobRow,
-  BackgroundJobsTitle,
-} from './BackgroundJobRow';
+import { BackgroundJobRow } from './BackgroundJobRow';
+import { BackgroundJobGroupHeading, BackgroundJobsTitle } from './BackgroundJobsHeading';
 import { VisuallyHidden } from './InlineTyping.css';
 import { InlineTyping } from './InlineTyping';
 import {
@@ -83,7 +80,8 @@ function BackgroundJobsBarActive({
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
   const store = useStore();
-  const { jobs: roomJobs, total: roomTotal, passiveTotal } = useRoomBackgroundJobs(room);
+  const roomInventory = useRoomBackgroundJobs(room);
+  const roomJobs = roomInventory.jobs;
   const sent = useSentCancels(room.roomId);
   const viewJobs = useMemo(() => jobsInView(roomJobs, threadId), [roomJobs, threadId]);
   const jobs = useJobsHeldBetweenCalls(viewJobs, threadId, (jobId) => sent.has(jobId), room);
@@ -196,8 +194,8 @@ function BackgroundJobsBarActive({
     [mx, room, threadId]
   );
 
-  // The agents count their live jobs per room, so only the main timeline knows of jobs they do not list.
-  const total = threadId === null ? Math.max(roomTotal, jobs.length) : jobs.length;
+  // Room counts cannot place unlisted work in a thread, but Stop all could still reach it there.
+  const total = threadId === null ? Math.max(roomInventory.total, jobs.length) : jobs.length;
   const model = presentBackgroundJobs(
     jobs,
     (jobId) => sent.has(jobId),
@@ -205,7 +203,12 @@ function BackgroundJobsBarActive({
     total,
     lookups,
     details,
-    threadId === null ? passiveTotal : undefined
+    threadId === null
+      ? { passiveTotal: roomInventory.passiveTotal }
+      : {
+          mayHaveUnlistedWork:
+            roomInventory.activeTotal > roomJobs.filter((job) => !isPassiveService(job)).length,
+        }
   );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({
     room,
@@ -258,23 +261,13 @@ function BackgroundJobsBarActive({
         : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
-  const stopAllLabel = t(
-    model.serviceCount === 0
-      ? 'mindroomUi.backgroundJobs.stopAll'
-      : model.serviceCount === total
-        ? 'mindroomUi.backgroundJobs.stopAllServices'
-        : 'mindroomUi.backgroundJobs.stopAllJobsAndServices'
-  );
+  const { stopAll: stopAllCopy } = model;
   const stopAll = () => {
     bar.current?.focus();
     void cancel(
       { all: true },
       model.items.map((item) => item.jobId),
-      t(
-        model.serviceCount > 0
-          ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
-          : 'mindroomUi.backgroundJobs.stopAllFailed'
-      )
+      stopAllCopy.failure
     );
   };
   // Stop and Stop all are buttons on the bar's own material, red under the pointer: Stop all and
@@ -482,11 +475,11 @@ function BackgroundJobsBarActive({
                       key="all"
                       type="button"
                       className={css.StopAll}
-                      aria-label={stopAllLabel}
+                      aria-label={stopAllCopy.label}
                       onClick={stopAll}
                     >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      <span>{stopAllLabel}</span>
+                      <span>{stopAllCopy.label}</span>
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}
