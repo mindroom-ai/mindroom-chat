@@ -1147,7 +1147,11 @@ describe('inline canvas sizing', () => {
       );
     });
 
-    it('reports each library name Chat does not serve as an error of the page, and still runs it', async () => {
+    it('reports each library name Chat does not serve as an error of the page, and still runs it', () => {
+      const errors: unknown[] = [];
+      const postMessage = (data: Record<string, unknown>) => {
+        if (data.type === CANVAS_ERROR_MESSAGE) errors.push(data.message);
+      };
       const { window } = new JSDOM(
         buildCanvasPage(
           '<p id="p">x</p><script>p.textContent = "ran"</script>',
@@ -1159,20 +1163,22 @@ describe('inline canvas sizing', () => {
             pinned: ['plotly', 'three'],
           }
         ),
-        { runScripts: 'dangerously' }
+        {
+          runScripts: 'dangerously',
+          beforeParse(win) {
+            Object.defineProperty(win, 'parent', { value: { parent: { postMessage } } });
+          },
+        }
       );
-      const errors: string[] = [];
-      window.addEventListener('message', (event) => {
-        if (event.data.type === CANVAS_ERROR_MESSAGE) errors.push(event.data.message);
-      });
-      await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-      });
-      expect(errors).toEqual([
-        'Unknown library "plotly"; Chat serves chartjs, d3, mermaid, katex',
-        'Unknown library "three"; Chat serves chartjs, d3, mermaid, katex',
-      ]);
-      expect(window.document.getElementById('p')?.textContent).toBe('ran');
+      try {
+        expect(errors).toEqual([
+          'Unknown library "plotly"; Chat serves chartjs, d3, mermaid, katex',
+          'Unknown library "three"; Chat serves chartjs, d3, mermaid, katex',
+        ]);
+        expect(window.document.getElementById('p')?.textContent).toBe('ran');
+      } finally {
+        window.close();
+      }
     });
   });
 
