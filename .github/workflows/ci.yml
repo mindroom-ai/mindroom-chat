@@ -1,4 +1,4 @@
-# On pushes to main and pull requests, run type checks, ESLint and unit tests in parallel.
+# On pushes to main and pull requests, run type and license checks, ESLint and unit tests.
 # The end-to-end job builds for production, checks the bundle size budget and runs smoke specs
 # against a disposable Tuwunel homeserver.
 name: CI
@@ -72,6 +72,11 @@ jobs:
           echo "=== Strict check ==="
           cat "$logs/strict.log"
           exit "$status"
+      - name: License check
+        if: ${{ !cancelled() }}
+        run: |
+          node --test scripts/license-check.test.mjs
+          npm run check:licenses
 
   lint:
     name: Lint

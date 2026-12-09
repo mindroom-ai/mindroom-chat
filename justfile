@@ -57,13 +57,13 @@ release *args:
 bundle-report dist="dist" *args:
     node scripts/perf/bundle-report.mjs {{dist}} --budget scripts/perf/bundle-budget.json {{args}}
 
-# The full local check. CI (.github/workflows/ci.yml) runs typecheck, strict, lint, test, the production build with the bundle size budget (scripts/perf/bundle-budget.json) and a smoke subset of the e2e specs on every push to main and every pull request.
+# The full local check. CI (.github/workflows/ci.yml) runs typecheck, strict, lint, test, license-check, the production build with the bundle size budget (scripts/perf/bundle-budget.json) and a smoke subset of the e2e specs on every push to main and every pull request.
 check: typecheck strict lint test script-tests license-check
 
-# Fail when an installed package has a license outside the allowlist (also runs the script's own tests).
+# Run the license checker tests and enforce the allowlist for package-lock.json and node_modules.
 license-check:
     node --test scripts/license-check.test.mjs
-    node scripts/license-check.mjs node_modules
+    npm run check:licenses
 
 # Start the disposable Tuwunel test homeserver (server name matrix.localhost) on http://127.0.0.1:28008 and wait until it is healthy.
 hs-up:
