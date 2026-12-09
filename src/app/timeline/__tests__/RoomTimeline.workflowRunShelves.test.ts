@@ -16,6 +16,7 @@ import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
   create,
   createControlledRoomTimelineHarness,
+  DEFAULT_THREAD_FILTER_STATE,
   flushAsyncWork,
   getRenderedEventIds,
   inSameDayMock,
@@ -24,6 +25,7 @@ import {
   makeTimeline,
   matrixClientMock,
   roomUnreadState,
+  threadLastActivityTsMapMock,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { getWorkflowRunStore } from '../../messages/live/workflowRunStore';
@@ -46,6 +48,8 @@ afterEach(() => {
   if (renderer) act(() => renderer?.unmount());
   renderer = undefined;
   store.clear();
+  roomUnreadState.value = false;
+  threadLastActivityTsMapMock.clear();
   vi.mocked(useFindTarget).mockClear();
   vi.mocked(toggleReaction).mockClear();
 });
@@ -56,6 +60,7 @@ const openTimeline = async ({
   thread = false,
   target,
   unread = false,
+  latestFirst = false,
   differentDay = false,
   withReaction = false,
   withReply = false,
@@ -65,6 +70,7 @@ const openTimeline = async ({
   thread?: boolean;
   target?: string;
   unread?: boolean;
+  latestFirst?: boolean;
   differentDay?: boolean;
   withReaction?: boolean;
   withReply?: boolean;
@@ -82,6 +88,7 @@ const openTimeline = async ({
         sender: timelineAgent,
         ts: START + index * 1000 + (index === 2 && differentDay ? 86_400_000 : 0),
         content: workflowContent(index),
+        isThreadRoot: latestFirst,
         threadRootId: thread ? threadId : undefined,
       });
     }),
@@ -95,7 +102,17 @@ const openTimeline = async ({
       })
     );
   const timeline = makeTimeline(rows, { backwardToken: null });
-  const room = makeRoom({ liveEvents: thread ? [root] : rows });
+  const room = makeRoom({
+    liveEvents: thread ? [root] : rows,
+    threads: latestFirst
+      ? rows.slice(1).map((event) => ({ id: event.getId(), rootEvent: event }))
+      : [],
+  });
+  if (latestFirst) {
+    // Sort the older run ahead of the newer one, with the unread boundary still between them.
+    threadLastActivityTsMapMock.set('$run1', START + 4000);
+    threadLastActivityTsMapMock.set('$run2', START + 3000);
+  }
   const relations = withReaction
     ? {
         getChildEventsForEvent: (id: string, relationType: string) =>
@@ -131,6 +148,7 @@ const openTimeline = async ({
         threadId: thread ? threadId : undefined,
         eventId: target,
         initialViewMode: find && !thread ? 'classic' : 'threaded',
+        initialThreadFilterState: latestFirst ? DEFAULT_THREAD_FILTER_STATE : undefined,
         extraProps: { findEnabled: find },
       })
     );
@@ -194,6 +212,14 @@ it.each([
   await openTimeline(options);
   expect(drawn()).toEqual([threadId, '$run1', '$run2']);
   expect(shelves()).toHaveLength(0);
+});
+
+it('groups across the unread boundary when the room shows the latest activity first', async () => {
+  const { TimelineViewport } = await import('../TimelineViewport');
+  await openTimeline({ unread: true, latestFirst: true });
+  expect(renderer!.root.findByType(TimelineViewport).props.latestAtTop).toBe(true);
+  expect(shelves()).toHaveLength(1);
+  expect(drawn()).toEqual(['$run1', threadId]);
 });
 
 it.each([

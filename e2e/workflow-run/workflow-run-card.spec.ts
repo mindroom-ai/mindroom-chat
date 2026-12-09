@@ -37,6 +37,7 @@ test.describe('workflow run cards fixture', () => {
       await page.goto('/e2e/fixtures/workflow-run.html?lang=en');
 
       const live = page.locator('[data-workflow-run-status="running"]');
+      await expect(live.getByText('Audit the sample module')).toBeVisible();
       const livePhases = live.getByText('3 phases');
       await expect(livePhases).toBeVisible();
       await expect(live.getByTitle('Audit', { exact: true })).toBeHidden();
