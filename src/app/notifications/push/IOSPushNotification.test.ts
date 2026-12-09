@@ -74,10 +74,11 @@ vi.mock('./useIOSPushEnabled', () => ({
 vi.mock('./iosPush', () => ({
   checkIOSPushPermission: vi.fn().mockResolvedValue('prompt'),
   disableIOSPushPusher: vi.fn().mockResolvedValue(undefined),
+  getIOSPushPermission: () => 'prompt',
+  subscribeToIOSPushPermission: () => () => undefined,
   isNativeAndroidPushPlatform: () => nativeState.native && nativeState.android,
   isNativeIOSPlatform: () => nativeState.native && !nativeState.android,
   isNativePushPlatform: () => nativeState.native,
-  registerIOSPush: vi.fn().mockResolvedValue(undefined),
   requestIOSPushPermission: vi.fn().mockResolvedValue('prompt'),
   resolveIOSPushConfig: vi.fn(() => (nativeState.native ? {} : undefined)),
   setIOSPushEnabled: vi.fn(),
@@ -137,7 +138,7 @@ it.each([new Error('Native permission registration failed'), 'Matrix pusher requ
         '[IOSPushNotification] Failed to update native push settings:',
         failure
       );
-      expect(checkIOSPushPermission).toHaveBeenCalledTimes(2);
+      expect(checkIOSPushPermission).toHaveBeenCalledOnce();
     } finally {
       act(() => renderer?.unmount());
       errorLog.mockRestore();

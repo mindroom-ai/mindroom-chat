@@ -53,7 +53,8 @@ type MatrixPusherRequest = Omit<IPusherRequest, 'data'> & {
 };
 type MatrixPusherClient = Pick<MatrixClient, 'setPusher' | 'getHomeserverUrl'>;
 
-export type NativePushPermission = 'prompt' | 'granted' | 'denied';
+export type NativePushPermission =
+  'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' | 'unknown';
 
 export type NativePushPlatform = 'ios' | 'android';
 
@@ -75,6 +76,8 @@ export const IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX = 'mindroom_ios_push_';
 const PUSH_TOKEN_STORAGE_KEY = `${IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX}token`;
 const PUSH_PROFILE_TAG_STORAGE_KEY = `${IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX}profile_tag`;
 const PUSH_ENABLED_STORAGE_KEY = `${IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX}enabled`;
+// A device-wide attempt, not consent or an account preference. Kept across sign-out.
+const PUSH_PERMISSION_ATTEMPTED_KEY = 'mindroom_native_push_permission_attempted';
 const LEGACY_SETTINGS_STORAGE_KEY = 'settings';
 export const IOS_PUSH_STATE_EVENT = 'mindroom-ios-push-state-changed';
 
@@ -352,10 +355,16 @@ const disablePusherByToken = async (mx: MatrixPusherClient, appId: string, token
   } as unknown as IPusherRequest);
 };
 
-const parseNativePushPermission = (receive: string | undefined): NativePushPermission => {
-  if (receive === 'granted') return 'granted';
-  if (receive === 'denied') return 'denied';
-  return 'prompt';
+const parseNativePushPermission = (receive: unknown): NativePushPermission => {
+  if (
+    receive === 'prompt' ||
+    receive === 'prompt-with-rationale' ||
+    receive === 'granted' ||
+    receive === 'denied'
+  ) {
+    return receive;
+  }
+  return 'unknown';
 };
 
 const resolveAndroidPushPermission = async (
@@ -371,14 +380,86 @@ const resolveAndroidPushPermission = async (
   }
 };
 
-export const checkIOSPushPermission = async (): Promise<NativePushPermission> => {
-  const permissions = await PushNotifications.checkPermissions();
-  return resolveAndroidPushPermission(parseNativePushPermission(permissions.receive));
+let permission: NativePushPermission | undefined;
+let permissionRead = 0;
+let publishedRead = 0;
+let requestRead = 0;
+let permissionRequest: Promise<NativePushPermission> | undefined;
+const permissionListeners = new Set<() => void>();
+
+export const getIOSPushPermission = () => permission;
+
+export const subscribeToIOSPushPermission = (listener: () => void): (() => void) => {
+  permissionListeners.add(listener);
+  return () => {
+    permissionListeners.delete(listener);
+  };
 };
 
-export const requestIOSPushPermission = async (): Promise<NativePushPermission> => {
-  const permissions = await PushNotifications.requestPermissions();
-  return resolveAndroidPushPermission(parseNativePushPermission(permissions.receive));
+const publishPermission = (read: number, next: NativePushPermission): NativePushPermission => {
+  // An older check can outlive a newer check or the OS dialog. Its answer is no longer valid.
+  if (read < publishedRead && permission !== undefined) return permission;
+  publishedRead = read;
+  if (permission !== next) {
+    permission = next;
+    permissionListeners.forEach((listener) => listener());
+  }
+  return next;
+};
+
+export const checkIOSPushPermission = async (): Promise<NativePushPermission> => {
+  if (permissionRequest) return permissionRequest;
+  const read = ++permissionRead;
+  const permissions = await PushNotifications.checkPermissions();
+  const next = await resolveAndroidPushPermission(parseNativePushPermission(permissions?.receive));
+  return permissionRequest ?? publishPermission(read, next);
+};
+
+export const requestIOSPushPermission = async (
+  mode: 'manual' | 'automatic' = 'manual'
+): Promise<NativePushPermission> => {
+  if (permissionRequest) return permissionRequest;
+  if (mode === 'manual') {
+    const before = requestRead;
+    await checkIOSPushPermission();
+    if (permissionRequest) return permissionRequest;
+    const current = permission ?? 'unknown';
+    // A dialog that started during the check already answered this tap, even if dismissed.
+    if (before !== requestRead || (current !== 'prompt' && current !== 'prompt-with-rationale'))
+      return current;
+  } else if (permission !== 'prompt') {
+    return permission ?? 'unknown';
+  }
+
+  try {
+    const storage = window.localStorage;
+    if (mode === 'automatic' && storage.getItem(PUSH_PERMISSION_ATTEMPTED_KEY) !== null)
+      return 'prompt';
+    storage.setItem(PUSH_PERMISSION_ATTEMPTED_KEY, '1');
+    if (mode === 'automatic' && storage.getItem(PUSH_PERMISSION_ATTEMPTED_KEY) !== '1')
+      return 'prompt';
+  } catch {
+    // Without a persistent marker an automatic prompt could nag on every launch.
+    if (mode === 'automatic') return 'prompt';
+  }
+
+  const read = ++permissionRead;
+  requestRead = read;
+  permissionRequest = (async () => {
+    try {
+      const permissions = await PushNotifications.requestPermissions();
+      return publishPermission(
+        read,
+        await resolveAndroidPushPermission(parseNativePushPermission(permissions?.receive))
+      );
+    } catch (error) {
+      publishPermission(read, 'unknown');
+      throw error;
+    }
+  })().finally(() => {
+    permissionRequest = undefined;
+  });
+  return permissionRequest;
 };
 
 export const registerIOSPush = async (): Promise<void> => {

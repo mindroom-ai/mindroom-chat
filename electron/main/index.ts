@@ -8,6 +8,7 @@ import {
   globalShortcut,
   Menu,
   net,
+  Notification,
   powerMonitor,
   screen,
   session,
@@ -111,6 +112,7 @@ const telemetry = isTest
       networkPermissions: [] as string[],
       externalOpens: [] as string[],
       badgeCounts: [] as number[],
+      notificationPreparations: 0,
       trackpadSwipe: [] as Array<{ attached: boolean; warning?: string }>,
     }
   : undefined;
@@ -490,6 +492,20 @@ const initializeApp = (): void => {
         : undefined,
     async (count) => {
       setAppBadge(count);
+      return { ok: true, value: undefined };
+    }
+  );
+  handle(
+    'desktop:prepare-notifications',
+    mainOwners,
+    (args) => (args.length === 0 ? true : undefined),
+    async () => {
+      if (telemetry) telemetry.notificationPreparations += 1;
+      if (process.platform === 'darwin' && !isTest) {
+        // Electron 42+ lazily constructs NotificationPresenterMac on this call, requesting
+        // macOS notification authorization through UNUserNotificationCenter on first use.
+        Notification.isSupported();
+      }
       return { ok: true, value: undefined };
     }
   );

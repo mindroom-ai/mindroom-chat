@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import * as CapacitorCore from '@capacitor/core';
 const { Capacitor } = CapacitorCore;
-import { PushNotifications } from '@capacitor/push-notifications';
+import { PushNotifications, type PermissionStatus } from '@capacitor/push-notifications';
 import {
   buildIOSPushPusherRequest,
   checkIOSPushPermission,
@@ -986,6 +986,29 @@ describe('upsertIOSPushPusher', () => {
   });
 });
 
+it('does not treat missing or unrecognized native permission as a fresh prompt', async () => {
+  vi.mocked(PushNotifications.checkPermissions)
+    .mockResolvedValueOnce({} as never)
+    .mockResolvedValueOnce({ receive: 'unrecognized' } as never);
+  await expect(checkIOSPushPermission()).resolves.toBe('unknown');
+  await expect(checkIOSPushPermission()).resolves.toBe('unknown');
+});
+
+it('does not publish an old check after the dialog grants permission', async () => {
+  let answer!: (status: PermissionStatus) => void;
+  vi.mocked(PushNotifications.checkPermissions)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    )
+    .mockResolvedValueOnce({ receive: 'prompt' });
+  const check = checkIOSPushPermission();
+  await expect(requestIOSPushPermission()).resolves.toBe('granted');
+  answer({ receive: 'prompt' });
+  await expect(check).resolves.toBe('granted');
+});
+
 describe('Android FCM push support', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1149,6 +1172,7 @@ describe('Android FCM push support', () => {
       .mockReturnValue({ isConfigured: vi.fn(), areNotificationsEnabled });
 
     await expect(checkIOSPushPermission()).resolves.toBe('denied');
+    vi.mocked(PushNotifications.checkPermissions).mockResolvedValueOnce({ receive: 'prompt' });
     await expect(requestIOSPushPermission()).resolves.toBe('denied');
     await expect(checkIOSPushPermission()).resolves.toBe('granted');
     expect(areNotificationsEnabled).toHaveBeenCalledTimes(3);

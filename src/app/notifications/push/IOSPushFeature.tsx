@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { KnownMembership, RoomMemberEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { App as NativeApp } from '@capacitor/app';
 import { PushNotifications } from '@capacitor/push-notifications';
@@ -9,7 +9,11 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { setActiveSession, type StoredSession } from '../../matrix/session/sessions';
+import {
+  getActiveSession,
+  setActiveSession,
+  type StoredSession,
+} from '../../matrix/session/sessions';
 import { resolveSessionRestorePath } from '../../routes/sessionRouteRestore';
 import { OPENED_FROM_OUTSIDE_STATE } from '../../routes/historyStack';
 import { useClientStartupContext } from '../../matrix/ClientStartupContext';
@@ -25,6 +29,7 @@ import {
   checkIOSPushPermission,
   disableIOSPushPusher,
   findIOSPushAccount,
+  getIOSPushPermission,
   getOrCreateIOSPushProfileTag,
   getStoredIOSPushProfileTag,
   IOS_PUSH_ACCOUNT_KEY,
@@ -32,8 +37,10 @@ import {
   isNativePushPlatform,
   reconcileIOSPushNativeState,
   registerIOSPush,
+  requestIOSPushPermission,
   resolveEffectiveIOSPushFormat,
   resolveIOSPushConfig,
+  subscribeToIOSPushPermission,
   upsertIOSPushPusher,
   type NativePushPermission,
 } from './iosPush';
@@ -78,8 +85,9 @@ export function NativeIOSPushFeature() {
   // The notification extension is part of the iPhone and iPad app only: the Mac app registers
   // for pushes as they do, but has no extension to share accounts and avatars with.
   const nativeNotificationsAvailable = isNativeNotificationsAvailable();
-  // Only the iOS app reads it: resolving it makes the account's push tag, which browsers never send.
-  const pushConfig = native ? resolveIOSPushConfig(clientConfig, sessionId, language) : undefined;
+  // Resolving the config makes a push tag, which only signed-in native accounts need.
+  const pushConfig =
+    native && sessionId ? resolveIOSPushConfig(clientConfig, sessionId, language) : undefined;
   const configKey = pushConfig ? JSON.stringify(pushConfig) : undefined;
   const stableConfig = useMemo(
     () => (configKey ? pushConfig : undefined),
@@ -101,6 +109,8 @@ export function NativeIOSPushFeature() {
   // Only then does the notification extension get the account and its members' avatars.
   const richPushEligible = richPushConfigured && !signInRequired && permission === 'granted';
   const lastAvatarSnapshotRef = useRef<string | undefined>(undefined);
+  const retryAvatars = useRef<() => void>(undefined);
+  const tokenListener = useRef<ReturnType<typeof PushNotifications.addListener>>(undefined);
   // The tag under which the app has stored the account, once it has: it keeps avatars only for
   // an account it knows.
   const [sharedAccountTag, setSharedAccountTag] = useState<string>();
@@ -114,49 +124,6 @@ export function NativeIOSPushFeature() {
     richPushEligible,
     sharedAccountTag,
   });
-
-  // iOS grants and withdraws the permission outside the app's own state: in its prompt, and in
-  // Settings while the app is in the background. Either way the app becomes active again after,
-  // so it is read then, and whenever something else that push depends on changes.
-  useEffect(() => {
-    if (!nativeNotificationsAvailable) return undefined;
-    let latestCheck = 0;
-    const refreshPermission = () => {
-      latestCheck += 1;
-      const check = latestCheck;
-      checkIOSPushPermission().then(
-        (next) => {
-          // An answer that a later check overtook is out of date.
-          if (check === latestCheck) setPermission(next);
-        },
-        () => undefined
-      );
-    };
-    refreshPermission();
-    const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) return;
-      refreshPermission();
-      const state = latest.current;
-      if (
-        state.richPushEligible &&
-        state.sharedAccountTag !== getStoredIOSPushProfileTag(sessionId)
-      ) {
-        setForegroundTick((tick) => tick + 1);
-      }
-    });
-    return () => {
-      latestCheck += 1;
-      handle.then((listener) => listener.remove()).catch(() => undefined);
-    };
-  }, [
-    enabled,
-    latest,
-    nativeNotificationsAvailable,
-    pushAllowed,
-    sessionId,
-    signInRequired,
-    stableConfig,
-  ]);
 
   // Share the account with the Notification Service Extension while rich notifications can
   // show, and take away what may no longer be shared once they cannot.
@@ -186,7 +153,7 @@ export function NativeIOSPushFeature() {
       // them. The app takes both changes in the order they are asked for.
       await reconcileIOSPushNativeState({ clientConfig, permission: 'granted' });
       // Asked for now, the account would be stored after the reconcile of a later effect.
-      if (cancelled) return;
+      if (cancelled || getActiveSession()?.sessionId !== sessionId) return;
       await syncNativeNotificationAccount({ accountTag, userId });
       if (!cancelled) setSharedAccountTag(accountTag);
     };
@@ -217,7 +184,6 @@ export function NativeIOSPushFeature() {
     const accountTag = sharedAccountTag;
     if (!accountTag || accountTag !== getStoredIOSPushProfileTag(sessionId)) return undefined;
 
-    let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The downloads of the latest list, while they are under way.
     let downloads: AbortController | undefined;
@@ -249,57 +215,47 @@ export function NativeIOSPushFeature() {
       timer = setTimeout(() => syncAvatarsNow(), NATIVE_AVATAR_SYNC_DEBOUNCE_MS);
     };
 
-    const appStateHandle = NativeApp.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) return;
-      // Confirm permission is still granted before re-syncing (it may have been revoked in iOS Settings).
-      checkIOSPushPermission().then(
-        (next) => {
-          if (!disposed && next === 'granted') syncAvatarsNow(true);
-        },
-        () => undefined
-      );
-    });
-    const handleOnline = () => {
-      syncAvatarsNow(true);
-    };
+    const retryMissingAvatars = () => syncAvatarsNow(true);
+    retryAvatars.current = retryMissingAvatars;
 
     syncAvatarsNow();
     mx.on?.(RoomMemberEvent.Membership, scheduleSync);
     mx.on?.(RoomStateEvent.Members, scheduleSync);
-    if (typeof window !== 'undefined') window.addEventListener('online', handleOnline);
+    if (typeof window !== 'undefined') window.addEventListener('online', retryMissingAvatars);
 
     return () => {
-      disposed = true;
+      retryAvatars.current = undefined;
       if (timer !== undefined) clearTimeout(timer);
       if (downloads) {
         // Cut off: the same list is sent again, and what is still missing downloaded.
         downloads.abort();
         lastAvatarSnapshotRef.current = undefined;
       }
-      appStateHandle.then((listener) => listener.remove()).catch(() => undefined);
-      if (typeof window !== 'undefined') window.removeEventListener('online', handleOnline);
+      if (typeof window !== 'undefined') window.removeEventListener('online', retryMissingAvatars);
       mx.removeListener?.(RoomMemberEvent.Membership, scheduleSync);
       mx.removeListener?.(RoomStateEvent.Members, scheduleSync);
     };
   }, [hasCompletedInitialSync, mx, richPushEligible, sessionId, sharedAccountTag, userId]);
 
   // Tokens can arrive from a registration started earlier, so the listener lives as long as the client.
-  useEffect(() => {
-    if (!native || !stableConfig || !pushConfigured) return undefined;
+  useLayoutEffect(() => {
+    if (!sessionId || !native || !stableConfig || !pushConfigured) return undefined;
     let disposed = false;
+    const isCurrent = () => !disposed && getActiveSession()?.sessionId === sessionId;
     const registrationHandle = PushNotifications.addListener('registration', ({ value }) => {
       const state = latest.current;
+      if (!isCurrent()) return;
       if (!state.pushAllowed) {
         disableIOSPushPusher(mx, stableConfig, sessionId).catch(() => undefined);
         return;
       }
       if (!state.enabled || state.signInRequired) return;
       checkIOSPushPermission()
-        .then((currentPermission) => {
+        .then(() => {
           const currentState = latest.current;
           if (
-            disposed ||
-            currentPermission !== 'granted' ||
+            !isCurrent() ||
+            getIOSPushPermission() !== 'granted' ||
             !currentState.pushAllowed ||
             !currentState.enabled ||
             currentState.signInRequired
@@ -313,54 +269,92 @@ export function NativeIOSPushFeature() {
           console.warn(`${logTag} could not register the pusher`, error);
         });
     });
+    tokenListener.current = registrationHandle;
     const errorHandle = PushNotifications.addListener('registrationError', (error) => {
       // eslint-disable-next-line no-console
       console.warn(`${logTag} ${pushService} registration failed`, error);
     });
     return () => {
       disposed = true;
+      tokenListener.current = undefined;
       registrationHandle.then((listener) => listener.remove()).catch(() => undefined);
       errorHandle.then((listener) => listener.remove()).catch(() => undefined);
     };
   }, [latest, logTag, mx, native, pushConfigured, pushService, sessionId, stableConfig]);
 
-  useEffect(() => {
-    if (!native || !stableConfig || !pushConfigured) return undefined;
-    if (!pushAllowed) {
+  useLayoutEffect(() => {
+    if (!sessionId || !native || getActiveSession()?.sessionId !== sessionId) return undefined;
+    if (stableConfig && pushConfigured && !pushAllowed) {
       disableIOSPushPusher(mx, stableConfig, sessionId).catch(() => undefined);
-      return undefined;
     }
-    if (!enabled || signInRequired) return undefined;
-    let active = true;
-    const registerIfGranted = () => {
-      checkIOSPushPermission()
-        .then((currentPermission) => {
-          if (active && currentPermission === 'granted') return registerIOSPush();
-          return undefined;
-        })
-        .catch((error: unknown) => {
-          // eslint-disable-next-line no-console
-          console.warn(`${logTag} could not register with ${pushService}`, error);
-        });
+    const eligible = stableConfig && pushConfigured && enabled && pushAllowed && !signInRequired;
+    if (!eligible && !nativeNotificationsAvailable) return undefined;
+
+    let disposed = false;
+    const isCurrent = () => !disposed && getActiveSession()?.sessionId === sessionId;
+    let latestCheck = 0;
+    let appActive: boolean | undefined;
+    let registeredForGrant = false;
+    const logFailure = (error: unknown) => {
+      // eslint-disable-next-line no-console
+      console.warn(`${logTag} could not register with ${pushService}`, error);
     };
-    registerIfGranted();
-    // On Android 13+, enabling notifications in Android Settings does not mount this effect anew;
-    // re-checking on return to foreground ensures FCM registration and Matrix pusher upsert run.
-    const appStateHandle = isAndroid
-      ? NativeApp.addListener('appStateChange', ({ isActive }) => {
-          if (isActive) registerIfGranted();
-        })
-      : undefined;
+    const applyPermission = (next: NativePushPermission | undefined) => {
+      if (!isCurrent()) return;
+      setPermission(next);
+      if (next !== 'granted') registeredForGrant = false;
+      else if (eligible && !registeredForGrant) {
+        registeredForGrant = true;
+        tokenListener.current
+          ?.then(() => {
+            if (isCurrent() && getIOSPushPermission() === 'granted') return registerIOSPush();
+            return undefined;
+          })
+          .catch(logFailure);
+      }
+    };
+    const unsubscribe = subscribeToIOSPushPermission(() => applyPermission(getIOSPushPermission()));
+    const refreshPermission = async (foreground = false) => {
+      const check = ++latestCheck;
+      await checkIOSPushPermission();
+      if (!isCurrent() || check !== latestCheck) return;
+      const next = getIOSPushPermission();
+      applyPermission(next);
+      if (foreground && next === 'granted') {
+        const state = latest.current;
+        if (state.richPushEligible) {
+          if (state.sharedAccountTag !== getStoredIOSPushProfileTag(sessionId)) {
+            setForegroundTick((tick) => tick + 1);
+          } else retryAvatars.current?.();
+        }
+      }
+      if (!eligible || next !== 'prompt') return;
+      const isActive = appActive ?? (await NativeApp.getState?.())?.isActive ?? true;
+      if (isCurrent() && check === latestCheck && (appActive ?? isActive)) {
+        await requestIOSPushPermission('automatic');
+      }
+    };
+    const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isCurrent()) return;
+      appActive = isActive;
+      if (isActive) {
+        registeredForGrant = false;
+        refreshPermission(true).catch(logFailure);
+      }
+    });
+    refreshPermission().catch(logFailure);
     return () => {
-      active = false;
-      appStateHandle?.then((listener) => listener.remove()).catch(() => undefined);
+      disposed = true;
+      unsubscribe();
+      handle.then((listener) => listener.remove()).catch(() => undefined);
     };
   }, [
     enabled,
-    isAndroid,
+    latest,
     logTag,
     mx,
     native,
+    nativeNotificationsAvailable,
     pushAllowed,
     pushConfigured,
     pushService,

@@ -87,6 +87,9 @@ const bridge = {
   setBadge: (count) => {
     void ipcRenderer.invoke('desktop:set-badge', count).catch(() => undefined);
   },
+  prepareNotifications: () => {
+    void ipcRenderer.invoke('desktop:prepare-notifications').catch(() => undefined);
+  },
   setDebugMode: (enabled) => {
     void ipcRenderer.invoke('desktop:set-debug-mode', enabled).catch(() => undefined);
   },

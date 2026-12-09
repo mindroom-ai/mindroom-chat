@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { PushNotifications, type PermissionStatus } from '@capacitor/push-notifications';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KnownMembership, RoomMemberEvent, RoomStateEvent, type MatrixClient } from 'matrix-js-sdk';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
@@ -10,7 +12,8 @@ import {
   syncNativeNotificationAvatars,
 } from '../../native/nativeNotifications';
 import {
-  checkIOSPushPermission,
+  clearIOSPushState,
+  getIOSPushEnabled,
   disableIOSPushPusher,
   getOrCreateIOSPushProfileTag,
   reconcileIOSPushNativeState,
@@ -20,6 +23,7 @@ import {
   type NativePushPermission,
 } from './iosPush';
 import { collectJoinedMemberAvatars, NativeIOSPushFeature } from './IOSPushFeature';
+import { IOSPushNotification } from './IOSPushNotification';
 
 type RoomMemberStub = {
   userId: string;
@@ -51,21 +55,22 @@ const malformedMember = (userId: string, avatarUrl: unknown): RoomMemberStub => 
 const state = vi.hoisted(() => {
   const listeners = new Map<string, Set<() => void>>();
   const storedTags = new Map<string, string>();
-  const activeSession: { sessionId: string; accessToken?: string } | undefined = {
-    sessionId: 's1',
-    accessToken: 'session-token-v1',
-  };
   // Typed wider than their first values, which tests replace.
-  const push: { pushConfig: PushConfigStub | undefined; permission: NativePushPermission } = {
+  const initial: {
+    pushConfig: PushConfigStub | undefined;
+    permission: PermissionStatus['receive'];
+    activeSession?: { sessionId: string; accessToken?: string };
+  } = {
     pushConfig: {
       appId: 'chat.example',
       format: 'full',
       profileTag: 'shared-deployment-profile-tag',
     },
     permission: 'granted',
+    activeSession: { sessionId: 's1', accessToken: 'session-token-v1' },
   };
   return {
-    ...push,
+    ...initial,
     signInRequired: true,
     pushAllowed: true,
     pushEnabled: true,
@@ -77,7 +82,7 @@ const state = vi.hoisted(() => {
     hasCompletedInitialSync: false,
     // False for a client that has no token to send to the authenticated media endpoint.
     authenticatedMedia: true,
-    activeSession,
+    appActive: true,
     // A permission check that has not answered yet.
     permissionPending: undefined as Promise<void> | undefined,
     // Storage that is full or blocked: a new tag is handed out but not kept.
@@ -113,6 +118,7 @@ const state = vi.hoisted(() => {
 
 vi.mock('@capacitor/app', () => ({
   App: {
+    getState: async () => ({ isActive: state.appActive }),
     addListener: vi.fn(
       async (event: string, listener: (appState: { isActive: boolean }) => void) => {
         if (event === 'appStateChange') {
@@ -136,6 +142,11 @@ vi.mock('@capacitor/app', () => ({
 
 vi.mock('@capacitor/push-notifications', () => ({
   PushNotifications: {
+    checkPermissions: vi.fn(async () => {
+      await state.permissionPending;
+      return { receive: state.permission };
+    }),
+    requestPermissions: vi.fn(async () => ({ receive: state.permission })),
     addListener: vi.fn(async (event: string, listener: (payload: unknown) => void) => {
       if (event === 'registration') {
         state.onRegistration = listener;
@@ -147,11 +158,8 @@ vi.mock('@capacitor/push-notifications', () => ({
   },
 }));
 
-vi.mock('./iosPush', () => ({
-  checkIOSPushPermission: vi.fn(async () => {
-    await state.permissionPending;
-    return state.permission;
-  }),
+vi.mock('./iosPush', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./iosPush')>()),
   disableIOSPushPusher: vi.fn(async () => undefined),
   getStoredIOSPushProfileTag: vi.fn((sessionId?: string) =>
     sessionId ? state.storedTags.get(sessionId) : undefined
@@ -215,10 +223,17 @@ vi.mock('../../matrix/ClientStartupContext', () => ({
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => state.mx }));
 vi.mock('../../config/useClientConfig', () => ({ useClientConfig: () => state.clientConfig }));
+vi.mock('../../matrix/session/sessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/session/sessions')>()),
+  getActiveSession: () => state.activeSession,
+}));
 vi.mock('../../matrix/session/useSessionStore', () => ({
   useActiveSession: () => state.activeSession,
 }));
 vi.mock('../../i18n/useAppLanguageCode', () => ({ useAppLanguageCode: () => 'en' }));
+vi.mock('../../ui/SettingTile', () => ({
+  SettingTile: ({ after }: { after: React.ReactNode }) => after,
+}));
 
 const agentRoom = (): RoomStub => ({
   roomId: '!agents:private.example',
@@ -228,10 +243,17 @@ const agentRoom = (): RoomStub => ({
   ],
 });
 
-const mount = async () => {
+const mount = async (withTile = false) => {
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(NativeIOSPushFeature));
+    renderer = create(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(NativeIOSPushFeature),
+        withTile ? React.createElement(IOSPushNotification) : null
+      )
+    );
   });
   return renderer;
 };
@@ -246,6 +268,8 @@ const reconcileWith = (permission: NativePushPermission) => ({
 });
 
 describe('NativeIOSPushFeature', () => {
+  beforeEach(() => localStorage.clear());
+
   afterEach(() => {
     state.signInRequired = true;
     state.pushAllowed = true;
@@ -266,6 +290,7 @@ describe('NativeIOSPushFeature', () => {
     state.activeSession = { sessionId: 's1', accessToken: 'session-token-v1' };
     state.permission = 'granted';
     state.permissionPending = undefined;
+    state.appActive = true;
     state.tagStorageFails = false;
     state.onRegistration = undefined;
     state.appStateListeners.clear();
@@ -278,10 +303,150 @@ describe('NativeIOSPushFeature', () => {
     vi.resetAllMocks();
   });
 
-  it('waits for the Cloudflare Access sign-in instead of turning push off', async () => {
-    const renderer = await mount();
+  const attemptKey = 'mindroom_native_push_permission_attempted';
+  const requests = vi.mocked(PushNotifications.requestPermissions);
+  const holdPrompt = () => {
+    let answer!: (status: PermissionStatus) => void;
+    requests.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    return (receive: PermissionStatus['receive']) => {
+      state.permission = receive;
+      answer({ receive });
+    };
+  };
+  const tapTile = (renderer: ReactTestRenderer) =>
+    act(async () => {
+      renderer.root.findByType('button').props.onClick();
+    });
+
+  it('prompts once before first sync, shares the request with Settings, and registers on grant', async () => {
+    state.signInRequired = false;
+    state.permission = 'prompt';
+    const answer = holdPrompt();
+    const renderer = await mount(true);
+    expect(requests).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(attemptKey)).toBe('1');
+    await tapTile(renderer);
+    expect(requests).toHaveBeenCalledOnce();
     expect(registerIOSPush).not.toHaveBeenCalled();
 
+    await act(async () => answer('granted'));
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    expect(setIOSPushEnabled).toHaveBeenCalledExactlyOnceWith(true, 's1');
+    expect(syncNativeNotificationAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ accountTag: 'tag-s1' })
+    );
+    expect(renderer.root.findByType('button').props['aria-checked']).toBe(true);
+    expect(syncNativeNotificationAvatars).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+
+  it.each(['prompt', 'denied'] as const)(
+    'defers while inactive and never auto-prompts again after %s',
+    async (answer) => {
+      state.signInRequired = false;
+      state.nativeNotificationsAvailable = false;
+      state.permission = 'prompt';
+      state.appActive = false;
+      requests.mockResolvedValueOnce({ receive: answer });
+      const renderer = await mount();
+      expect(requests).not.toHaveBeenCalled();
+      expect(localStorage.getItem(attemptKey)).toBeNull();
+
+      await act(async () => state.onAppStateChange?.({ isActive: true }));
+      expect(requests).toHaveBeenCalledOnce();
+      act(() => renderer.unmount());
+      await clearIOSPushState('s1');
+      state.activeSession = { sessionId: 's2' };
+      state.appActive = true;
+      const next = await mount();
+      expect(requests).toHaveBeenCalledOnce();
+      expect(registerIOSPush).not.toHaveBeenCalled();
+      expect(setIOSPushEnabled).not.toHaveBeenCalled();
+      expect(getIOSPushEnabled('s1')).toBe(true);
+      act(() => next.unmount());
+    }
+  );
+
+  it('skips auto-prompt with unwritable storage but permits manual grant and granted retries', async () => {
+    state.signInRequired = false;
+    state.permission = 'prompt';
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Blocked');
+    });
+    try {
+      const answer = holdPrompt();
+      const renderer = await mount(true);
+      expect(requests).not.toHaveBeenCalled();
+      await tapTile(renderer);
+      expect(requests).toHaveBeenCalledOnce();
+      await act(async () => answer('granted'));
+      expect(registerIOSPush).toHaveBeenCalledOnce();
+      await act(async () => state.onAppStateChange?.({ isActive: true }));
+      expect(registerIOSPush).toHaveBeenCalledTimes(2);
+      act(() => renderer.unmount());
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it('lets Android request rationale permission only from Settings', async () => {
+    state.nativeAndroid = true;
+    state.nativeNotificationsAvailable = false;
+    state.signInRequired = false;
+    state.permission = 'prompt-with-rationale';
+    const answer = holdPrompt();
+    const renderer = await mount(true);
+    expect(requests).not.toHaveBeenCalled();
+    await tapTile(renderer);
+    expect(requests).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(attemptKey)).toBe('1');
+    await act(async () => answer('granted'));
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
+
+  it.each(['s1', 's2'])('uses a pending grant only for the new mount of %s', async (sessionId) => {
+    state.signInRequired = false;
+    state.permission = 'prompt';
+    const answer = holdPrompt();
+    const first = await mount(true);
+    const oldTokenListener = state.onRegistration;
+    await tapTile(first);
+    state.activeSession = undefined;
+    act(() => first.unmount());
+    state.activeSession = { sessionId };
+    const next = await mount();
+    await act(async () => answer('granted'));
+    await act(async () => {
+      oldTokenListener?.({ value: 'old-token' });
+      state.onRegistration?.({ value: 'new-token' });
+    });
+    expect(requests).toHaveBeenCalledOnce();
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    expect(upsertIOSPushPusher).toHaveBeenCalledExactlyOnceWith(
+      state.mx,
+      expect.anything(),
+      'new-token',
+      sessionId
+    );
+    expect(setIOSPushEnabled).not.toHaveBeenCalled();
+    expect(syncNativeNotificationAccount).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ accountTag: `tag-${sessionId}` })
+    );
+    act(() => next.unmount());
+  });
+
+  it('waits for the Cloudflare Access sign-in instead of turning push off', async () => {
+    state.permission = 'prompt';
+    const renderer = await mount();
+    expect(registerIOSPush).not.toHaveBeenCalled();
+    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+
+    state.permission = 'granted';
     state.signInRequired = false;
     await rerender(renderer);
     await act(async () => state.onRegistration?.({ value: 'apns-token' }));
@@ -458,8 +623,6 @@ describe('NativeIOSPushFeature', () => {
     expect(reconcileIOSPushNativeState).not.toHaveBeenCalled();
     // No room's members are gone through for avatars nobody would show.
     expect(state.mx.getRooms).not.toHaveBeenCalled();
-    expect(state.onAppStateChange).toBeUndefined();
-
     expect(registerIOSPush).toHaveBeenCalledTimes(1);
     expect(upsertIOSPushPusher).toHaveBeenCalledWith(
       state.mx,
@@ -683,12 +846,13 @@ describe('NativeIOSPushFeature', () => {
 
     // Allowed in iOS Settings (or in the system prompt) while the app was not active.
     state.permission = 'granted';
-    const checksBefore = vi.mocked(checkIOSPushPermission).mock.calls.length;
+    const checksBefore = vi.mocked(PushNotifications.checkPermissions).mock.calls.length;
     await act(async () => state.onAppStateChange?.({ isActive: false }));
-    expect(checkIOSPushPermission).toHaveBeenCalledTimes(checksBefore);
+    expect(PushNotifications.checkPermissions).toHaveBeenCalledTimes(checksBefore);
     expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
 
     await act(async () => state.onAppStateChange?.({ isActive: true }));
+    expect(registerIOSPush).toHaveBeenCalledTimes(1);
     expect(syncNativeNotificationAccount).toHaveBeenCalledWith({
       accountTag: 'tag-s1',
       userId: '@me:private.example',
@@ -1348,10 +1512,12 @@ describe('NativeIOSPushFeature', () => {
       state.androidPushConfigured = false;
       state.nativeNotificationsAvailable = false;
       state.signInRequired = false;
+      state.permission = 'prompt';
 
       const renderer = await mount();
 
       expect(registerIOSPush).not.toHaveBeenCalled();
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
       expect(state.onRegistration).toBeUndefined();
       expect(upsertIOSPushPusher).not.toHaveBeenCalled();
       renderer.unmount();
