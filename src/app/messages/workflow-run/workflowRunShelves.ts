@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
+import { forkPrefixThreadId } from '../../event-store/threads/threadFork';
 import { shouldRenderUnreadDividerAt } from '../../event-store/timeline/timelineScrollUtils';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import { inSameDay } from '../../lib/time';
@@ -89,14 +90,14 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
     lastAbsoluteIndex = absoluteIndex ?? lastAbsoluteIndex;
 
     const sender = event.getSender();
-    const prefix = rows.forkPrefixEventIds?.has(eventId);
+    const prefixThreadId = forkPrefixThreadId(event, eventId, rows.forkPrefixEventIds);
     if (
       event.isRedacted() ||
       forkBoundary ||
       rows.pinnedIds?.has(eventId) ||
       rows.hasThreadReplies?.(eventId) ||
       // A cross-room prefix uses a different room's workflow store subscription.
-      (prefix && event.getRoomId() !== rows.roomId) ||
+      (prefixThreadId !== undefined && event.getRoomId() !== rows.roomId) ||
       event.getType() !== 'm.room.message' ||
       !sender ||
       !isMindroomAgentUserIdForViewer(sender, rows.viewerId)
@@ -127,7 +128,8 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
       previous &&
       (previous.record.sender !== sender ||
         !inSameDay(previous.event.getTs(), event.getTs()) ||
-        rows.forkPrefixEventIds?.has(previous.eventId) !== prefix)
+        forkPrefixThreadId(previous.event, previous.eventId, rows.forkPrefixEventIds) !==
+          prefixThreadId)
     )
       flush();
     segment.push({

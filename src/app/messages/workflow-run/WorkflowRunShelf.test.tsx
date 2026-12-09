@@ -180,7 +180,7 @@ it.each(['mounted', 'remounted'] as const)(
 it.each(['mounted', 'remounted'] as const)(
   'keeps the newer close when a %s shelf merges with a closed shelf',
   (lifecycle) => {
-    const events = [1, 2, 3, 4, 5].map((index) => workflowEvent(index));
+    const events = [1, 2, 3, 4, 5].map((index) => workflowEvent(index, { requester: VIEWER }));
     const finished = planWorkflowRunShelves(rows(events));
     const split = planWorkflowRunShelves(
       rows(
@@ -189,7 +189,15 @@ it.each(['mounted', 'remounted'] as const)(
         )
       )
     );
-    const mx = { getRoom: () => null } as unknown as MatrixClient;
+    const room = {
+      roomId: ROOM,
+      getLiveTimeline: () => ({ getState: () => null }),
+    } as unknown as Room;
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => room,
+      getUserId: () => VIEWER,
+    }) as unknown as MatrixClient;
+    (room as unknown as { client: MatrixClient }).client = mx;
     const disclosureState = new Map<string, boolean>();
     const shelves = (plan: typeof finished) => (
       <MatrixClientProvider value={mx}>
@@ -203,6 +211,10 @@ it.each(['mounted', 'remounted'] as const)(
     const { rerender, unmount } = render(shelves(finished));
     const mergedToggle = () => screen.getByRole('button', { name: /5 workflows/ });
     fireEvent.click(mergedToggle());
+    if (lifecycle === 'mounted') {
+      fireEvent.click(screen.getByRole('button', { name: /Example workflow 1/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+    }
 
     rerender(shelves(split));
     const [left, right] = screen.getAllByRole('button', { name: /2 workflows/ });
@@ -219,6 +231,12 @@ it.each(['mounted', 'remounted'] as const)(
       expect(mergedToggle()).toBe(left);
     }
     expect(mergedToggle().getAttribute('aria-expanded')).toBe('false');
+    if (lifecycle === 'mounted') {
+      expect(screen.queryByRole('button', { name: 'Confirm run again' })).toBeNull();
+      fireEvent.click(mergedToggle());
+      expect(screen.getByRole('button', { name: 'Confirm run again' })).toBeTruthy();
+      fireEvent.click(mergedToggle());
+    }
 
     cleanup();
     render(shelves(finished));

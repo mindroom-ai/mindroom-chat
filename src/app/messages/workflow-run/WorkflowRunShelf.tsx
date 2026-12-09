@@ -104,7 +104,8 @@ export function WorkflowRunShelf({
     [members]
   );
   const [open, setOpen] = usePersistedShelfOpen(disclosureKeys);
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -120,7 +121,6 @@ export function WorkflowRunShelf({
         aria-controls={panelId}
         onClick={() => {
           if (!open) armReveal();
-          else setOpened(true);
           setOpen(!open);
         }}
       >

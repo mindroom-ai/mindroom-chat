@@ -1,17 +1,6 @@
 import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { ownThreadId } from '../event-store/threads/threadFork';
 
-/**
- * The parent thread of a row in a fork's prefix (`forkPrefixEventIds`), or undefined for the
- * fork's own rows. A parent's root copied from the cache may not know it starts a thread: its ID
- * names it.
- */
-export const forkPrefixThreadId = (
-  event: MatrixEvent,
-  eventId: string,
-  forkPrefixEventIds: ReadonlySet<string> | undefined
-): string | undefined =>
-  forkPrefixEventIds?.has(eventId) ? (ownThreadId(event) ?? eventId) : undefined;
+export { forkPrefixThreadId } from '../event-store/threads/threadFork';
 
 /**
  * The room an event belongs to: for a cross-room fork prefix row, its owning room from the
@@ -40,6 +29,6 @@ export const rowEditTimelineSet = (
   rowTimelineSet: EventTimelineSet
 ): EventTimelineSet =>
   (prefixThreadId
-    ? eventRoom.getThread(prefixThreadId)?.getUnfilteredTimelineSet() ??
-      eventRoom.getUnfilteredTimelineSet?.()
+    ? (eventRoom.getThread(prefixThreadId)?.getUnfilteredTimelineSet() ??
+      eventRoom.getUnfilteredTimelineSet?.())
     : undefined) ?? rowTimelineSet;

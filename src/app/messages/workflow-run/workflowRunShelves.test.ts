@@ -132,6 +132,19 @@ describe('planWorkflowRunShelves', () => {
     expect(plan([workflowEvent(1), workflowEvent(2)], options).hiddenEventIds.size).toBe(0);
   });
 
+  it('groups fork prefix receipts only within the same ancestor thread', () => {
+    const events = [1, 2, 3, 4].map((index) => {
+      const event = workflowEvent(index);
+      Object.defineProperty(event, 'threadRootId', { value: index < 3 ? '$parent' : '$ancestor' });
+      return event;
+    });
+    const result = plan(events, {
+      forkPrefixEventIds: new Set(events.map((event) => event.getId()!)),
+    });
+    expect([...result.byAnchor.keys()]).toEqual(['$run1', '$run3']);
+    expect([...result.hiddenEventIds]).toEqual(['$run2', '$run4']);
+  });
+
   it('splits across midnight, but ignores the unread boundary in latest-first mode', () => {
     const first = workflowEvent(1);
     expect(plan([first, workflowEvent(2, { ts: START + 86_400_000 })]).byAnchor.size).toBe(0);

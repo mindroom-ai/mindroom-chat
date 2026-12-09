@@ -54,6 +54,11 @@ test.describe('workflow run cards fixture', () => {
       await expect(
         page.locator('[data-workflow-live-status]').getByText(/Waiting for sign-off/)
       ).toBeVisible();
+      await expect(
+        page
+          .locator('[data-workflow-run-status="waiting"]')
+          .getByText('Waiting for you', { exact: true })
+      ).toBeVisible();
       const stop = live.getByRole('button', { name: 'Stop' });
       await stop.focus();
       await expect(stop).toBeFocused();
@@ -72,6 +77,7 @@ test.describe('workflow run cards fixture', () => {
 
       await toggle.click();
       await expect(receipt.getByText(/Compare the sample API contract/)).toBeVisible();
+      await expect(receipt.locator('[data-workflow-live-status]')).toHaveCount(0);
       await expect(receipt.getByRole('button', { name: 'Graph' })).toHaveCount(1);
       const phases = receipt.getByText('2 phases');
       await phases.click();
@@ -86,7 +92,7 @@ test.describe('workflow run cards fixture', () => {
 
       const interrupted = page.getByRole('region', { name: 'Full repository audit' });
       const interruptedToggle = interrupted.getByRole('button', { name: /Full repository audit/ });
-      await expect(interruptedToggle).toContainText('Stopped at the cost limit');
+      await expect(interruptedToggle).toContainText('Stopped at the cost limit ($2.00 of $2.00).');
       await interruptedToggle.click();
       await interrupted.getByRole('button', { name: 'Resume' }).click();
       await expect(interrupted.getByRole('button', { name: 'Starting…' })).toBeDisabled();
