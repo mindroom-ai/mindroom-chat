@@ -55,7 +55,10 @@ const usePersistedShelfOpen = (keys: readonly string[]): [boolean, (next: boolea
   const [previousKeySignature, setPreviousKeySignature] = useState(keySignature);
   if (keySignature !== previousKeySignature) {
     setPreviousKeySignature(keySignature);
-    if (!open && readLatestShelfOpen(state, keys)) setOpenState(true);
+    if (state) {
+      const next = readLatestShelfOpen(state, keys);
+      if (next !== open) setOpenState(next);
+    }
   }
 
   useEffect(() => {

@@ -177,6 +177,57 @@ it.each(['mounted', 'remounted'] as const)(
   }
 );
 
+it.each(['mounted', 'remounted'] as const)(
+  'keeps the newer close when a %s shelf merges with a closed shelf',
+  (lifecycle) => {
+    const events = [1, 2, 3, 4, 5].map((index) => workflowEvent(index));
+    const finished = planWorkflowRunShelves(rows(events));
+    const split = planWorkflowRunShelves(
+      rows(
+        events.map((event, index) =>
+          index === 2 ? workflowEvent(3, { status: 'running' }) : event
+        )
+      )
+    );
+    const mx = { getRoom: () => null } as unknown as MatrixClient;
+    const disclosureState = new Map<string, boolean>();
+    const shelves = (plan: typeof finished) => (
+      <MatrixClientProvider value={mx}>
+        <ManualExpansionStateContext value={disclosureState}>
+          {Array.from(plan.byAnchor, ([anchor, group]) => (
+            <WorkflowRunShelf key={anchor} group={group} roomId={ROOM} />
+          ))}
+        </ManualExpansionStateContext>
+      </MatrixClientProvider>
+    );
+    const { rerender, unmount } = render(shelves(finished));
+    const mergedToggle = () => screen.getByRole('button', { name: /5 workflows/ });
+    fireEvent.click(mergedToggle());
+
+    rerender(shelves(split));
+    const [left, right] = screen.getAllByRole('button', { name: /2 workflows/ });
+    expect(right!.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(right!);
+    expect(right!.getAttribute('aria-expanded')).toBe('false');
+    expect(left!.getAttribute('aria-expanded')).toBe('true');
+
+    if (lifecycle === 'remounted') {
+      unmount();
+      render(shelves(finished));
+    } else {
+      rerender(shelves(finished));
+      expect(mergedToggle()).toBe(left);
+    }
+    expect(mergedToggle().getAttribute('aria-expanded')).toBe('false');
+
+    cleanup();
+    render(shelves(finished));
+    expect(mergedToggle().getAttribute('aria-expanded')).toBe('false');
+    cleanup();
+    getWorkflowRunStore(mx).clear();
+  }
+);
+
 it('keeps confirmation and a pending Resume when the shelf is closed and reopened', async () => {
   vi.useFakeTimers();
   const group = planWorkflowRunShelves(
