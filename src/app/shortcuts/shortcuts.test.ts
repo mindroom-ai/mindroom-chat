@@ -7,6 +7,7 @@ import {
   fieldStateOf,
   findShortcut,
   formatShortcut,
+  isModClick,
   matchesHotkey,
   matchesKeys,
   matchesShortcut,
@@ -152,6 +153,28 @@ describe('matchesHotkey', () => {
     expect(matchesHotkey(['enter', 'space'], { key: ' ', shiftKey: true })).toBe(false);
     expect(matchesHotkey(['arrowup', 'arrowdown'], { key: 'ArrowUp' })).toBe(true);
     expect(matchesHotkey(['arrowup', 'arrowdown'], { key: 'ArrowLeft' })).toBe(false);
+  });
+});
+
+describe('isModClick', () => {
+  const click = { button: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+  it('uses Command on Apple platforms and Ctrl elsewhere', () => {
+    const command = { ...click, metaKey: true };
+    const control = { ...click, ctrlKey: true };
+    expect(isModClick(command, true)).toBe(true);
+    expect(isModClick(control, true)).toBe(false);
+    expect(isModClick(control, false)).toBe(true);
+    expect(isModClick(command, false)).toBe(false);
+  });
+
+  it('rejects other modifiers and non-primary buttons', () => {
+    const control = { ...click, ctrlKey: true };
+    expect(isModClick(click, false)).toBe(false);
+    expect(isModClick({ ...control, altKey: true }, false)).toBe(false);
+    expect(isModClick({ ...control, shiftKey: true }, false)).toBe(false);
+    expect(isModClick({ ...control, metaKey: true }, false)).toBe(false);
+    expect(isModClick({ ...control, button: 1 }, false)).toBe(false);
   });
 });
 

@@ -329,6 +329,18 @@ export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** ⌘ on macOS, iPhone and iPad (the platform meaning of `mod`), Ctrl elsewhere. */
 export const usesCommandKey = (): boolean => isMacOS() || isIOS();
 
+export type ClickModifierEvent = Pick<
+  MouseEvent,
+  'button' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'
+>;
+
+/** Whether a primary click carries only the platform's command modifier (Cmd on Apple, Ctrl elsewhere). */
+export const isModClick = (event: ClickModifierEvent, apple = usesCommandKey()): boolean =>
+  event.button === 0 &&
+  !event.altKey &&
+  !event.shiftKey &&
+  (apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+
 type ParsedKeys = { ctrl: boolean; mod: boolean; alt: boolean; shift: boolean; key: string };
 
 const parseKeys = (keys: string): ParsedKeys => {

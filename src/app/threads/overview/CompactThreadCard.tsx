@@ -23,7 +23,7 @@ import { ownDirectionBlock } from '../../ui/directional';
 import { popBadge, restartCssAnimation } from '../../ui/cssMotion';
 import { motionAllowed } from '../../ui/listMotion';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { usesCommandKey } from '../../shortcuts/shortcuts';
+import { isModClick } from '../../shortcuts/shortcuts';
 import { OverflowChip } from '../ThreadContextBanner.css';
 import { ThreadForkedBadge } from '../fork/ThreadForkedBadge';
 import { useForkParentRoom, useThreadTitle } from '../fork/ThreadForkDivider';
@@ -233,13 +233,7 @@ function CompactThreadCardBase({
       className={attachment ? css.CardButton : cardClassName}
       type="button"
       onClick={(event) => {
-        if (
-          onOpenBeside &&
-          event.button === 0 &&
-          !event.altKey &&
-          !event.shiftKey &&
-          (usesCommandKey() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
-        ) {
+        if (onOpenBeside && isModClick(event)) {
           event.preventDefault();
           onOpenBeside();
           return;

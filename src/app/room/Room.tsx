@@ -44,7 +44,12 @@ import {
   roomDesktopAgentCandidates,
 } from '../desktop-access/desktopAccessHelpers';
 import { bumpRecentRoom } from '../navigation/recentRooms';
-import { conversationBehindPanelAtom } from '../navigation/conversationCover';
+import {
+  conversationBehindPanelAtom,
+  conversationCoveredAtom,
+  conversationHiddenAtom,
+  conversationUnderThreadAtom,
+} from '../navigation/conversationCover';
 import {
   animateSwipeElements,
   type InteractiveSwipeScene,
@@ -98,7 +103,9 @@ import {
 } from '../event-store/threads/threadRouteUtils';
 import { parseCrossRoomForkParams } from '../event-store/threads/threadFork';
 import { isEventId } from '../lib/matrixIds';
+import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
+import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomThreadRouteGuards } from '../threads/useRoomThreadRouteGuards';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { isReturnToRoom } from '../routes/historyStack';
@@ -1123,6 +1130,24 @@ function RoomContent() {
   }, [behindPanel, setBehindPanel]);
   const sidePanelHostRef = useRef<HTMLDivElement>(null);
   const shownRef = useLatestRef(shown);
+  useShortcut('openThreadBeside', () => {
+    const panelCard = shownRef.current ? focusedCompactCard(sidePanelHostRef.current) : undefined;
+    const focused = panelCard ?? focusedCompactCard(conversationRef.current);
+    if (!focused || focused.closest('[inert]')) return false;
+    if (!panelCard && store.get(conversationHiddenAtom)) {
+      // A plugin cover hides the conversation, not its own cards.
+      const onVisibleCover =
+        !store.get(conversationBehindPanelAtom) &&
+        !store.get(conversationUnderThreadAtom) &&
+        store.get(conversationCoveredAtom) &&
+        !!focused.closest('[data-conversation-cover]');
+      if (!onVisibleCover) return false;
+    }
+    const rootId = focused.dataset.threadRootId;
+    if (!rootId || !secondThread?.offers(roomId, rootId)) return false;
+    secondThread.open(roomId, rootId);
+    return true;
+  });
   const callFloatsRef = useLatestRef(callFloats);
   const { close: closeTranscript } = transcript;
   const closeCoveringPanel = useCallback(() => {

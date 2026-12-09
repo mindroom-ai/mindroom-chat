@@ -1,11 +1,10 @@
-import { useCallback, useContext, useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { useStore } from 'jotai';
 import {
   conversationBehindPanelAtom,
   conversationHiddenAtom,
 } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
-import { SecondThreadContext } from '../navigation/secondThread';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
@@ -51,7 +50,6 @@ export const useThreadKeys = ({
   onFocusThread,
 }: UseThreadKeysOptions): ((otherwise: () => void) => void) => {
   const store = useStore();
-  const secondThread = useContext(SecondThreadContext);
   // The cards under a thread that fills the page are gone; a cover or a panel hides the rest.
   const cards = () => (store.get(conversationHiddenAtom) ? [] : compactCardsIn(areaRef.current));
   const threadHidden = () => store.get(conversationBehindPanelAtom);
@@ -82,16 +80,6 @@ export const useThreadKeys = ({
     if (shown.length > 0) return focusCardBeside(areaRef.current, left, 0);
     if (!left || viewMode === 'classic' || store.get(conversationHiddenAtom)) return false;
     onOpenThread(left);
-    return true;
-  });
-
-  useShortcut('openThreadBeside', () => {
-    if (!secondThread) return false;
-    const focused = focusedCompactCard(areaRef.current);
-    if (!focused || !cards().includes(focused)) return false;
-    const rootId = focused.dataset.threadRootId;
-    if (!rootId || !secondThread.offers(roomId, rootId)) return false;
-    secondThread.open(roomId, rootId);
     return true;
   });
 

@@ -187,6 +187,10 @@ export const CompactThreadCardRow = React.memo(
     // the mouse to move.
     const secondThread = useContext(SecondThreadContext);
     const offered = !!secondThread?.offers(roomId, rootId);
+    const handleOpenBeside = useCallback(
+      () => secondThread?.open(roomId, rootId),
+      [secondThread, roomId, rootId]
+    );
     const [mousePressed, setMousePressed] = useState(false);
     const draggable = offered && mousePressed;
 
@@ -257,9 +261,7 @@ export const CompactThreadCardRow = React.memo(
                   freeText={freeText}
                   otherMatchingParticipants={otherMatchingParticipants}
                   onClick={onThreadClick}
-                  onOpenBeside={
-                    offered && secondThread ? () => secondThread.open(roomId, rootId) : undefined
-                  }
+                  onOpenBeside={offered ? handleOpenBeside : undefined}
                   attachment={callRow && <LazyCallRow {...callRow} />}
                   badges={badges}
                   room={room}
