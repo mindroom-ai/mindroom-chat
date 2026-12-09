@@ -1144,8 +1144,10 @@ function RoomContent() {
       if (!onVisibleCover) return false;
     }
     const rootId = focused.dataset.threadRootId;
-    if (!rootId || !secondThread?.offers(roomId, rootId)) return false;
-    secondThread.open(roomId, rootId);
+    const cardRoomId =
+      focused.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset.roomId;
+    if (!rootId || !cardRoomId || !secondThread?.offers(cardRoomId, rootId)) return false;
+    secondThread.open(cardRoomId, rootId);
     return true;
   });
   const callFloatsRef = useLatestRef(callFloats);

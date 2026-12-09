@@ -94,12 +94,22 @@ function SecondThreadConsumer() {
   return null;
 }
 
-function CompactCard({ rootId, label }: { rootId: string; label: string }) {
+function CompactCard({
+  rootId,
+  label,
+  cardRoomId,
+}: {
+  rootId: string;
+  label: string;
+  cardRoomId?: string;
+}) {
   return (
     <div data-compact-room-view>
-      <button type="button" data-thread-root-id={rootId}>
-        {label}
-      </button>
+      <div data-scroll-anchor={rootId} data-room-id={cardRoomId ?? room.roomId}>
+        <button type="button" data-thread-root-id={rootId}>
+          {label}
+        </button>
+      </div>
     </div>
   );
 }
@@ -233,7 +243,12 @@ vi.mock('../plugins/pluginEntries', () => ({
           {
             id: 'threads',
             label: 'Board',
-            Component: () => <CompactCard rootId="$c" label="Board thread" />,
+            Component: () => (
+              <>
+                <CompactCard rootId="$c" label="Board thread" />
+                <CompactCard rootId="$b" label="Other room thread" cardRoomId="!other" />
+              </>
+            ),
           },
         ],
       },
@@ -411,6 +426,14 @@ describe('the second thread beside the open one', () => {
       expect(card.closest('[data-conversation-behind-panel]')).toBeNull();
       expect(pressModEnter(card)).toBe(true);
       expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+    });
+
+    it('does not open a side panel card from another room', async () => {
+      await renderRoom('$a');
+      await toggleBoard();
+      expect(pressModEnter(focusCard('Other room thread'))).toBe(false);
+      expect(state.view?.shownPanel).toBe('test-board/threads');
+      expect(panel()).toBeNull();
     });
 
     it('does not open a card in a side panel that is still mounted but closing', async () => {
