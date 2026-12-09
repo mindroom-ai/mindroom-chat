@@ -104,11 +104,16 @@ export async function promoteUploadedPlayRelease({
     throw new Error('Play service account is not valid JSON.');
   }
   const token = await exchangeJwtForAccessToken(credentials, { fetchImpl, nowSeconds });
+  const privateKey = credentials.private_key?.trim();
   const secrets = [
     token,
     encodeURIComponent(token),
     credentials.client_email,
-    ...(credentials.private_key?.split(/\s+/) ?? []),
+    privateKey,
+    ...(privateKey
+      ?.split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length >= 16 && !line.startsWith('-----')) ?? []),
   ];
   const root = `${PLAY_URL}/${encodeURIComponent(packageName)}/edits`;
 
@@ -163,6 +168,21 @@ export async function promoteUploadedPlayRelease({
       )
     ) {
       return { promoted: true, status: 'already_published', ...version };
+    }
+    let highestCode = version.versionCode;
+    for (const { versionCodes } of active) {
+      if (!Array.isArray(versionCodes)) continue;
+      for (const versionCode of versionCodes) {
+        const existingCode = Number(versionCode);
+        if (Number.isSafeInteger(existingCode) && existingCode > highestCode) {
+          highestCode = existingCode;
+        }
+      }
+    }
+    if (highestCode > version.versionCode) {
+      throw new Error(
+        `Cannot promote Google Play versionCode ${version.versionCode} to ${track}: the track already has newer versionCode ${highestCode}.`
+      );
     }
     const release = {
       name: tag,

@@ -176,19 +176,58 @@ it.each([
   }
 );
 
+it.each([
+  [
+    'a newer rollout alongside an older completed release',
+    [
+      { status: 'completed', versionCodes: ['26120117'] },
+      { status: 'inProgress', versionCodes: ['26120119'] },
+    ],
+    26120119,
+  ],
+  ['a newer completed release', [{ status: 'completed', versionCodes: [26120119] }], 26120119],
+  [
+    'newer draft and halted releases',
+    [
+      { status: 'draft', versionCodes: ['26120119'] },
+      { status: 'halted', versionCodes: [26120120, 26120117] },
+    ],
+    26120120,
+  ],
+])('refuses to overwrite %s and deletes the unused edit', async (_name, releases, highestCode) => {
+  const play = mockPlay(
+    Response.json(bundle),
+    Response.json({ releases }),
+    new Response(null, { status: 204 })
+  );
+  await expect(play.promote()).rejects.toThrow(
+    `Cannot promote Google Play versionCode ${version.versionCode} to ${opts.track}: the track already has newer versionCode ${highestCode}.`
+  );
+  expect(play.calls().slice(2)).toEqual([
+    ['GET', `${edit}/bundles`],
+    ['GET', target],
+    ['DELETE', edit],
+  ]);
+});
+
 it('redacts secrets from the Play error and does not mask the error with failed cleanup', async () => {
+  const [, pemLine = ''] = credentials.private_key.split('\n');
   const play = mockPlay(
     Response.json(bundle),
     Response.json({}),
     Response.json({}),
     Response.json(
-      { error: { message: `Edit expired: ${token}\n${credentials.private_key}` } },
+      {
+        error: {
+          message: `PRIVATE edit expired: ${token}\n${credentials.private_key.trim()}\n${pemLine}`,
+        },
+      },
       { status: 409 }
     ),
     Response.json({ error: { message: 'Cleanup failed' } }, { status: 500 })
   );
   await expect(play.promote()).rejects.toThrow(
-    /^Google Play POST failed \(HTTP 409\): Edit expired: (?:\[redacted\]\s*)+$/
+    /^Google Play POST failed \(HTTP 409\): PRIVATE edit expired: \[redacted\] \[redacted\] \[redacted\]$/
   );
   expect(play.calls().slice(-2)).toEqual([
     ['POST', `${edit}:commit`],
