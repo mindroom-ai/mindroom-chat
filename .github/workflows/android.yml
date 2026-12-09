@@ -125,7 +125,7 @@ jobs:
     timeout-minutes: 45
     concurrency:
       group: android-play-publish
-      cancel-in-progress: false
+      queue: max
     env:
       RELEASE_TAG: ${{ inputs.tag }}
       PLAY_TRACK: ${{ inputs.track || 'internal' }}
