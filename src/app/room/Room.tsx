@@ -22,6 +22,7 @@ import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { usePowerLevels, PowerLevelsContextProvider } from '../matrix/hooks/usePowerLevels';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useInert } from '../lib/hooks/useInert';
+import { hasOpenOverlay } from '../lib/openOverlay';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -1131,6 +1132,7 @@ function RoomContent() {
   const sidePanelHostRef = useRef<HTMLDivElement>(null);
   const shownRef = useLatestRef(shown);
   useShortcut('openThreadBeside', () => {
+    if (!secondThread || hasOpenOverlay()) return false;
     const panelCard = shownRef.current ? focusedCompactCard(sidePanelHostRef.current) : undefined;
     const focused = panelCard ?? focusedCompactCard(conversationRef.current);
     if (!focused || focused.closest('[inert]')) return false;
@@ -1146,7 +1148,7 @@ function RoomContent() {
     const rootId = focused.dataset.threadRootId;
     const cardRoomId =
       focused.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset.roomId;
-    if (!rootId || !cardRoomId || !secondThread?.offers(cardRoomId, rootId)) return false;
+    if (!rootId || !cardRoomId || !secondThread.offers(cardRoomId, rootId)) return false;
     secondThread.open(cardRoomId, rootId);
     return true;
   });

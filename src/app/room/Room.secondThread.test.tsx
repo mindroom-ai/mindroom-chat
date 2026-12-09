@@ -379,6 +379,19 @@ describe('the second thread beside the open one', () => {
       }
     );
 
+    it('leaves Mod+Enter alone while a pointer-opened menu is in document.body', async () => {
+      await renderRoom('$a');
+      const card = focusCard('Conversation thread');
+      // A pointer-opened Folds PopOut mounts in body without moving focus off the card.
+      const menu = render(createPortal(<div role="menu">Thread actions</div>, document.body));
+      expect(pressModEnter(card)).toBe(false);
+      expect(panel()).toBeNull();
+
+      menu.unmount();
+      expect(pressModEnter(card)).toBe(true);
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    });
+
     it.each([
       ['behind a side panel', conversationBehindPanelAtom],
       ['under a thread', conversationUnderThreadAtom],
