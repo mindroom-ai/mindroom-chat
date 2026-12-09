@@ -1,16 +1,78 @@
-import { Activity, type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
-import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualExpansionState';
+import {
+  DISCLOSURE_KEY_PREFIX,
+  ManualExpansionStateContext,
+  rememberManualExpansionState,
+} from '../../ui/manualExpansionState';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { workflowRunShelfLine, workflowRunStatusLabel } from './workflowRunLabels';
 import type { WorkflowRunShelfGroup } from './workflowRunShelves';
 import * as css from './WorkflowRunCard.css';
 
 const DOT_LIMIT = 8;
+
+const readLatestShelfOpen = (
+  state: ReadonlyMap<string, boolean> | undefined,
+  keys: readonly string[]
+): boolean => {
+  if (!state) return false;
+  let hasOpen = false;
+  let hasClosed = false;
+  for (const key of keys) {
+    const value = state.get(key);
+    if (value === true) hasOpen = true;
+    if (value === false) hasClosed = true;
+  }
+  if (!hasOpen || !hasClosed) return hasOpen;
+
+  // Writes move keys to the end, so a recent close can override an older open on a rejoining run.
+  const members = new Set(keys);
+  let latest = false;
+  for (const [key, value] of state) {
+    if (members.has(key)) latest = value;
+  }
+  return latest;
+};
+
+const usePersistedShelfOpen = (keys: readonly string[]): [boolean, (next: boolean) => void] => {
+  const state = useContext(ManualExpansionStateContext);
+  const [open, setOpenState] = useState(() => readLatestShelfOpen(state, keys));
+  const keySignature = keys.join('\0');
+  const [previousKeySignature, setPreviousKeySignature] = useState(keySignature);
+  if (keySignature !== previousKeySignature) {
+    setPreviousKeySignature(keySignature);
+    if (!open && readLatestShelfOpen(state, keys)) setOpenState(true);
+  }
+
+  useEffect(() => {
+    if (!open || !state) return;
+    for (const key of keys) {
+      if (state.get(key) !== true) rememberManualExpansionState(state, key, true);
+    }
+  }, [keys, open, state]);
+
+  const setOpen = (next: boolean) => {
+    if (state) {
+      for (const key of keys) rememberManualExpansionState(state, key, next);
+    }
+    setOpenState(next);
+  };
+  return [open, setOpen];
+};
 
 export function WorkflowRunShelf({
   group,
@@ -38,7 +100,7 @@ export function WorkflowRunShelf({
     () => members.map(({ eventId }) => `${DISCLOSURE_KEY_PREFIX}workflow-shelf:${eventId}`),
     [members]
   );
-  const [open, setOpen] = usePersistedDisclosure(disclosureKeys);
+  const [open, setOpen] = usePersistedShelfOpen(disclosureKeys);
   const [opened, setOpened] = useState(false);
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);

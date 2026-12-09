@@ -131,6 +131,52 @@ it('keeps a shelf open when an older run becomes its anchor, and clears it on cl
   getWorkflowRunStore(mx).clear();
 });
 
+it.each(['mounted', 'remounted'] as const)(
+  'keeps a %s shelf closed when a resumed run finishes and rejoins',
+  (lifecycle) => {
+    const firstTwo = [workflowEvent(1), workflowEvent(2)];
+    const finished = planWorkflowRunShelves(rows([...firstTwo, workflowEvent(3)])).byAnchor.get(
+      '$run1'
+    )!;
+    const resumed = planWorkflowRunShelves(
+      rows([...firstTwo, workflowEvent(3, { status: 'running' })])
+    ).byAnchor.get('$run1')!;
+    const mx = { getRoom: () => null } as unknown as MatrixClient;
+    const disclosureState = new Map<string, boolean>();
+    const shelf = (group: typeof finished) => (
+      <MatrixClientProvider value={mx}>
+        <ManualExpansionStateContext value={disclosureState}>
+          <WorkflowRunShelf group={group} roomId={ROOM} />
+        </ManualExpansionStateContext>
+      </MatrixClientProvider>
+    );
+    const { rerender, unmount } = render(shelf(finished));
+    const threeRunToggle = () => screen.getByRole('button', { name: /3 workflows/ });
+    fireEvent.click(threeRunToggle());
+
+    rerender(shelf(resumed));
+    const twoRunToggle = screen.getByRole('button', { name: /2 workflows/ });
+    expect(twoRunToggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(twoRunToggle);
+    expect(twoRunToggle.getAttribute('aria-expanded')).toBe('false');
+
+    if (lifecycle === 'remounted') {
+      unmount();
+      render(shelf(finished));
+    } else {
+      rerender(shelf(finished));
+    }
+    expect(threeRunToggle().getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(threeRunToggle());
+    cleanup();
+    render(shelf(finished));
+    expect(threeRunToggle().getAttribute('aria-expanded')).toBe('true');
+    cleanup();
+    getWorkflowRunStore(mx).clear();
+  }
+);
+
 it('keeps confirmation and a pending Resume when the shelf is closed and reopened', async () => {
   vi.useFakeTimers();
   const group = planWorkflowRunShelves(
