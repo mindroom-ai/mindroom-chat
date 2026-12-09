@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     concurrency:
-      group: android-release-${{ inputs.tag || github.ref }}
+      group: android-play-publish
       cancel-in-progress: false
     env:
       RELEASE_TAG: ${{ inputs.tag }}
@@ -166,7 +166,10 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .play-promote-scripts
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts/android-play-promote.mjs
+            scripts/android-ci-version.mjs
+            scripts/calver.mjs
           sparse-checkout-cone-mode: false
           fetch-depth: 1
           persist-credentials: false

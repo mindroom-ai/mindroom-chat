@@ -115,9 +115,7 @@ it.each([{ bundles: [{ versionCode: version.versionCode - 1 }] }, { bundles: nul
 it.each([
   [200, [{ status: 'completed', versionCodes: ['26120117'] }]],
   [404, []],
-  [200, [published, { status: 'draft' }]],
-  [200, [published, { status: 'inProgress' }]],
-  [200, [{ ...published, versionCodes: [String(version.versionCode), '26120117'] }]],
+  [200, [{ ...published, status: 'draft' }]],
 ])(
   'replaces track (HTTP %i, releases %j) and commits the exact payload',
   async (status, releases) => {
@@ -148,23 +146,35 @@ it.each([
   }
 );
 
-it('skips an already published version and deletes the unused edit', async () => {
-  const play = mockPlay(
-    Response.json({ bundles: [{ versionCode: version.versionCode }] }),
-    Response.json({ releases: [published] }),
-    new Response(null, { status: 204 })
-  );
-  await expect(play.promote()).resolves.toEqual({
-    promoted: true,
-    status: 'already_published',
-    ...version,
-  });
-  expect(play.calls().slice(2)).toEqual([
-    ['GET', `${edit}/bundles`],
-    ['GET', target],
-    ['DELETE', edit],
-  ]);
-});
+it.each([
+  ['a single completed release', [published]],
+  ['a newer draft', [published, { status: 'draft', versionCodes: ['26120119'] }]],
+  ['a newer rollout', [{ status: 'inProgress', versionCodes: ['26120119'] }, published]],
+  [
+    'retained string codes',
+    [{ ...published, versionCodes: ['26110492', String(version.versionCode)] }],
+  ],
+  ['retained numeric codes', [{ ...published, versionCodes: [26110492, version.versionCode] }]],
+])(
+  'skips an already published version with %s and deletes the unused edit',
+  async (_name, releases) => {
+    const play = mockPlay(
+      Response.json({ bundles: [{ versionCode: version.versionCode }] }),
+      Response.json({ releases }),
+      new Response(null, { status: 204 })
+    );
+    await expect(play.promote()).resolves.toEqual({
+      promoted: true,
+      status: 'already_published',
+      ...version,
+    });
+    expect(play.calls().slice(2)).toEqual([
+      ['GET', `${edit}/bundles`],
+      ['GET', target],
+      ['DELETE', edit],
+    ]);
+  }
+);
 
 it('redacts secrets from the Play error and does not mask the error with failed cleanup', async () => {
   const play = mockPlay(
@@ -246,8 +256,6 @@ it('runs the CLI with credentials only in the environment and writes Actions out
     }
   );
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toBe(
-    'promoted=true\nstatus=promoted\nversion_code=26120118\nversion_name=2026.12.118\nedit_id=committed\n'
-  );
+  expect(result.stdout).toBe('promoted=true\nversion_code=26120118\nversion_name=2026.12.118\n');
   expect(result.stderr).toBe('Google Play alpha: promoted (2026.12.118, versionCode 26120118).\n');
 });

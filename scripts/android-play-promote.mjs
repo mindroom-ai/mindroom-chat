@@ -152,14 +152,15 @@ export async function promoteUploadedPlayRelease({
     const target = `${edit}/tracks/${encodeURIComponent(track)}`;
     const { releases } = await play('GET', target, { allowNotFound: true });
     const code = String(version.versionCode);
-    /** @type {{ status: string, versionCodes?: string[] }[]} */
+    /** @type {{ status: string, versionCodes?: (string | number)[] }[]} */
     const active = releases ?? [];
     if (
       active.some(
         ({ status, versionCodes }) =>
-          status === 'completed' && versionCodes?.length === 1 && versionCodes[0] === code
-      ) &&
-      !active.some(({ status }) => status === 'inProgress' || status === 'draft')
+          status === 'completed' &&
+          Array.isArray(versionCodes) &&
+          versionCodes.some((versionCode) => String(versionCode) === code)
+      )
     ) {
       return { promoted: true, status: 'already_published', ...version };
     }
@@ -202,9 +203,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       track,
       repo,
     });
-    const { promoted, status, versionCode, versionName, editId } = result;
+    const { promoted, status, versionCode, versionName } = result;
     process.stdout.write(
-      `promoted=${promoted}\nstatus=${status}\nversion_code=${versionCode}\nversion_name=${versionName}\nedit_id=${editId?.replace(/[\r\n]/g, '') ?? ''}\n`
+      `promoted=${promoted}\nversion_code=${versionCode}\nversion_name=${versionName}\n`
     );
     process.stderr.write(
       `Google Play ${track}: ${status} (${versionName}, versionCode ${versionCode}).\n`
