@@ -42,6 +42,12 @@ const EXCEPTIONS = {
     'WTFPL (permissive); dev-only, pulled in by electron-builder, never shipped',
 };
 
+// Lockfile-only fallback for packages whose package.json uses legacy `licenses` (omitted by npm
+// from package-lock.json). Pinned to name@version so version bumps still require metadata.
+const LOCKFILE_LEGACY_LICENSES = {
+  'eval@0.1.8': 'MIT',
+};
+
 // SPDX expression grammar: or := and (OR and)*; and := atom (AND atom)*; atom := '(' or ')' | id [WITH id].
 function isAllowedExpression(expression) {
   const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
@@ -147,13 +153,20 @@ function* packageDirs(nodeModules, seen) {
   }
 }
 
-function fallbackLicense(lockDir, pkgKey) {
+function fallbackLicense(lockDir, pkgKey, expectedName, expectedVersion) {
   if (!pkgKey.startsWith('node_modules/')) return undefined;
   // Lockfile keys are untrusted; don't read manifests outside the install directory.
+  const modules = path.resolve(lockDir, 'node_modules');
   const dir = path.resolve(lockDir, pkgKey);
-  if (!dir.startsWith(`${path.join(lockDir, 'node_modules')}${path.sep}`)) return undefined;
+  if (!dir.startsWith(`${modules}${path.sep}`)) return undefined;
   try {
-    return licenseOf(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')));
+    const realModules = realpathSync(modules);
+    const realManifest = realpathSync(path.join(dir, 'package.json'));
+    if (!realManifest.startsWith(`${realModules}${path.sep}`)) return undefined;
+    const manifest = JSON.parse(readFileSync(realManifest, 'utf8'));
+    if (typeof manifest !== 'object' || manifest?.name !== expectedName) return undefined;
+    if (expectedVersion !== '?' && manifest.version !== expectedVersion) return undefined;
+    return licenseOf(manifest);
   } catch (error) {
     if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
     return undefined;
@@ -249,10 +262,14 @@ async function main(args) {
       let license = licenseOf(entry ?? {});
       if (license === undefined) {
         try {
-          license = fallbackLicense(lockDir, key);
+          license = fallbackLicense(lockDir, key, name, version);
         } catch {
           offenders.add(`${name}@${version} (cannot read or parse package.json)${suffix}`);
           continue;
+        }
+        const id = `${name}@${version}`;
+        if (license === undefined && Object.hasOwn(LOCKFILE_LEGACY_LICENSES, id)) {
+          license = LOCKFILE_LEGACY_LICENSES[id];
         }
       }
       checkLicense(name, version, license, suffix);

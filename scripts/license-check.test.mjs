@@ -1,7 +1,15 @@
 // Run with `node --test scripts/license-check.test.mjs` (the `license-check` recipe does).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -242,28 +250,66 @@ test('falls back to installed manifests for missing license metadata, only insid
   const root = makeRoot();
   const project = path.join(root, 'project');
   const modules = makeTree(
-    { legacy: { licenses: [{ type: 'MIT' }] }, unlicensed: {}, invalid: {} },
+    { legacy: { name: 'legacy', licenses: [{ type: 'MIT' }] }, unlicensed: {}, eval: {} },
     project
   );
-  writeFileSync(path.join(modules, 'invalid', 'package.json'), '{');
-  mkdirSync(path.join(root, 'package.json'));
-  writeFileSync(path.join(root, 'package.json', 'package.json'), '{"license":"MIT"}');
+  writeFileSync(path.join(modules, 'eval', 'package.json'), '{');
+  mkdirSync(path.join(root, 'outside'));
+  writeFileSync(path.join(root, 'outside', 'package.json'), '{"name":"outside","license":"MIT"}');
+  const linkedManifest = path.join(root, 'package.json');
+  writeFileSync(linkedManifest, '{"name":"linked","license":"MIT"}');
+  mkdirSync(path.join(modules, 'linked'));
+  symlinkSync(linkedManifest, path.join(modules, 'linked', 'package.json'));
 
   const lockfile = makeLockfile(project, {
     'node_modules/legacy': {},
     'node_modules/unlicensed': {},
     'node_modules/absent': {},
-    'node_modules/invalid': {},
-    'node_modules/../../package.json': {},
+    'node_modules/eval': { version: '0.1.8' },
+    'node_modules/../../outside': { name: 'outside' },
+    'node_modules/linked': {},
   });
   const { status, output } = runArgs(['--lockfile', lockfile]);
   assert.equal(status, 1, output);
-  assert.match(output, /4 of 5 packages/);
   assert.match(output, /^unlicensed@\? \(no license\)$/m);
   assert.match(output, /^absent@\? \(no license\)$/m);
-  assert.match(output, /^\.\.\/\.\.\/package\.json@\? \(no license\)$/m);
-  assert.match(output, /^invalid@\? \(cannot read or parse package\.json\)$/m);
+  assert.match(output, /^outside@\? \(no license\)$/m);
+  assert.match(output, /^linked@\? \(no license\)$/m);
+  assert.match(output, /^eval@0\.1\.8 \(cannot read or parse package\.json\)$/m);
+  assert.match(output, /5 of 6 packages/);
   assert.doesNotMatch(output, /legacy@/);
+});
+
+test('requires the installed manifest to match the locked name and version', () => {
+  const root = makeRoot();
+  makeTree(
+    {
+      widget: { name: 'widget', version: '1.0.0', license: 'MIT' },
+      renamed: { name: 'other', version: '1.0.0', license: 'MIT' },
+    },
+    root
+  );
+  const lockfile = makeLockfile(root, {
+    'node_modules/widget': { version: '2.0.0' },
+    'node_modules/renamed': { version: '1.0.0' },
+  });
+  const { status, output } = runArgs(['--lockfile', lockfile]);
+  assert.equal(status, 1, output);
+  assert.match(output, /^widget@2\.0\.0 \(no license\)$/m);
+  assert.match(output, /^renamed@1\.0\.0 \(no license\)$/m);
+});
+
+test('accepts legacy lockfile license metadata only for the pinned version', () => {
+  const root = makeRoot();
+  const check = (version) =>
+    runArgs(['--lockfile', makeLockfile(root, { 'node_modules/eval': { version } })]);
+
+  const pinned = check('0.1.8');
+  assert.equal(pinned.status, 0, pinned.output);
+
+  const unpinned = check('0.1.9');
+  assert.equal(unpinned.status, 1, unpinned.output);
+  assert.match(unpinned.output, /^eval@0\.1\.9 \(no license\)$/m);
 });
 
 test('checks optional dependencies in the sibling lockfile and deduplicates offenders', () => {
@@ -325,15 +371,18 @@ test('reports CLI and lockfile input errors with exit 2', () => {
 });
 
 const repo = path.dirname(path.dirname(script));
+test('checks the repository lockfile in standalone mode', () => {
+  const { status, output } = runArgs(['--lockfile', 'package-lock.json'], { cwd: repo });
+  assert.equal(status, 0, output);
+});
+
 test(
-  'checks the repository lockfile with dependencies installed',
+  'checks installed dependencies and the repository lockfile',
   {
     skip: !existsSync(path.join(repo, 'node_modules')),
   },
   () => {
-    for (const args of [[], ['--lockfile', 'package-lock.json']]) {
-      const { status, output } = runArgs(args, { cwd: repo });
-      assert.equal(status, 0, output);
-    }
+    const { status, output } = runArgs([], { cwd: repo });
+    assert.equal(status, 0, output);
   }
 );
