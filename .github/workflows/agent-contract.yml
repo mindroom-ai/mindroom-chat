@@ -175,6 +175,23 @@ jobs:
           uv python install 3.13
 
       # Shard 4 has just two spec files, leaving room for these extra checks.
+      - name: Supply Matrix HTTP contract harness for older Chat refs
+        if: matrix.shard == 4
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          missing=()
+          for file in scripts/export-matrix-http-routes.py src/app/matrix/matrixHttpRoutesContract.test.ts; do
+            if [[ ! -f "$file" ]]; then
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            # Add only the missing harness files, leaving the selected matcher in place.
+            git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
+            git archive "$WORKFLOW_SHA" -- "${missing[@]}" | tar -xf -
+          fi
+
       - name: Export live Chat UI contract fixture
         if: matrix.shard == 4
         env:
@@ -183,14 +200,30 @@ jobs:
           unset VIRTUAL_ENV
           uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture --output /tmp/chat-ui-contract.json
 
+      - name: Export live Matrix HTTP routes contract
+        if: matrix.shard == 4
+        env:
+          PYTHONPATH: ${{ github.workspace }}/mindroom-backend
+        run: |
+          unset VIRTUAL_ENV
+          if [[ -f mindroom-backend/tests/matrix_http_routes_contract.py ]]; then
+            exporter=(-m tests.matrix_http_routes_contract)
+          else
+            # Older backend refs still need a live route check, not a skip or a snapshot.
+            exporter=(scripts/export-matrix-http-routes.py)
+          fi
+          uv run --frozen --no-dev --project mindroom-backend python "${exporter[@]}" --output /tmp/matrix-http-routes.json
+
       - name: Backend contract unit tests
         if: matrix.shard == 4
         env:
           E2E_MINDROOM_CHECKOUT: ${{ github.workspace }}/mindroom-backend
           CHAT_UI_CONTRACT_FIXTURE: /tmp/chat-ui-contract.json
+          MATRIX_HTTP_ROUTES_CONTRACT: /tmp/matrix-http-routes.json
         run: >-
           npx vitest run
           src/app/messages/agent-run/runErrorContract.test.ts
+          src/app/matrix/matrixHttpRoutesContract.test.ts
           src/app/matrix/protocol/sharedFixturesParity.test.ts
           src/app/ui-actions/chatUiBackendContract.test.ts
 
