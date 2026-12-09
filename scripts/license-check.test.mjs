@@ -1,7 +1,7 @@
 // Run with `node --test scripts/license-check.test.mjs` (the `license-check` recipe does).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -14,10 +14,14 @@ after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-// Builds a node_modules directory from { 'dir/relative/to/node_modules': package.json object }.
-function makeTree(packages) {
+function makeRoot() {
   const root = mkdtempSync(path.join(tmpdir(), 'license-check-'));
   roots.push(root);
+  return root;
+}
+
+// Builds a node_modules directory from { 'dir/relative/to/node_modules': package.json object }.
+function makeTree(packages, root = makeRoot()) {
   const nodeModules = path.join(root, 'node_modules');
   for (const [dir, manifest] of Object.entries(packages)) {
     mkdirSync(path.join(nodeModules, dir), { recursive: true });
@@ -26,9 +30,20 @@ function makeTree(packages) {
   return nodeModules;
 }
 
+function makeLockfile(root, packages) {
+  const lockfile = path.join(root, 'package-lock.json');
+  writeFileSync(lockfile, JSON.stringify({ lockfileVersion: 3, packages }));
+  return lockfile;
+}
+
 function run(nodeModules, env = {}) {
-  const result = spawnSync('node', [script, nodeModules], {
+  return runArgs([nodeModules], { env });
+}
+
+function runArgs(args, { env, cwd, entryPoint = script } = {}) {
+  const result = spawnSync(process.execPath, [entryPoint, ...args], {
     encoding: 'utf8',
+    cwd,
     env: { ...process.env, MINDROOM_CLIENT_PLUGINS: '', ...env },
   });
   return { status: result.status, output: result.stdout + result.stderr };
@@ -168,4 +183,157 @@ test('checks the packages each client plugin in MINDROOM_CLIENT_PLUGINS installe
   assert.match(output, /^plugin-gpl@2\.0\.0 GPL-3\.0-only \(client plugin some-plugin\)$/m);
   assert.doesNotMatch(output, /plugin-ok@/);
   assert.match(output, /1 of 3 packages/);
+
+  makeLockfile(bare, { 'node_modules/platform-dep': { license: 'BUSL-1.1', optional: true } });
+  const withLockfile = run(nodeModules, { MINDROOM_CLIENT_PLUGINS: `${plugin},${bare}` });
+  assert.equal(withLockfile.status, 1);
+  assert.match(withLockfile.output, /^platform-dep@\? BUSL-1\.1 \(client plugin bare-plugin\)$/m);
 });
+
+test('checks a standalone lockfile without installed packages or plugin tooling', () => {
+  const root = makeRoot();
+  const entryPoint = path.join(root, 'license-check.mjs');
+  copyFileSync(script, entryPoint);
+  const allowed = {
+    'node_modules/mit': { license: 'MIT' },
+    'node_modules/apache': { license: 'Apache-2.0' },
+    'node_modules/mpl': { license: 'MPL-2.0' },
+    'node_modules/dual': { license: '(MIT OR GPL-3.0-or-later)' },
+    'node_modules/with-exception': { license: 'Apache-2.0 WITH LLVM-exception' },
+    'node_modules/elkjs': { license: 'EPL-2.0 OR GPL-3.0-or-later' },
+  };
+  const lockfile = makeLockfile(root, allowed);
+  const check = () => runArgs(['--lockfile', lockfile], { cwd: root, entryPoint });
+  const passing = check();
+  assert.equal(passing.status, 0, passing.output);
+  assert.match(passing.output, /6 packages, all allowed/);
+  assert.match(passing.output, /named exceptions: elkjs@\?/);
+
+  const denied = {
+    gpl: 'GPL-2.0-only',
+    agpl: 'AGPL-3.0-only',
+    sspl: 'SSPL-1.0',
+    busl: 'BUSL-1.1',
+    bsl: 'BSL-1.0',
+    lgpl: 'LGPL-3.0-only',
+    unknown: 'LicenseRef-unknown',
+    and: 'MIT AND GPL-3.0-only',
+    malformed: 'MIT WITH )',
+    missing: undefined,
+  };
+  makeLockfile(root, {
+    ...allowed,
+    ...Object.fromEntries(
+      Object.entries(denied).map(([key, license]) => [`node_modules/${key}`, { license }])
+    ),
+  });
+  const failing = check();
+  assert.equal(failing.status, 1, failing.output);
+  assert.match(failing.output, /10 of 16 packages/);
+  for (const [key, license] of Object.entries(denied)) {
+    assert.ok(
+      failing.output.split('\n').includes(`${key}@? ${license ?? '(no license)'}`),
+      failing.output
+    );
+  }
+});
+
+test('falls back to installed manifests for missing license metadata, only inside node_modules', () => {
+  const root = makeRoot();
+  const project = path.join(root, 'project');
+  const modules = makeTree(
+    { legacy: { licenses: [{ type: 'MIT' }] }, unlicensed: {}, invalid: {} },
+    project
+  );
+  writeFileSync(path.join(modules, 'invalid', 'package.json'), '{');
+  mkdirSync(path.join(root, 'package.json'));
+  writeFileSync(path.join(root, 'package.json', 'package.json'), '{"license":"MIT"}');
+
+  const lockfile = makeLockfile(project, {
+    'node_modules/legacy': {},
+    'node_modules/unlicensed': {},
+    'node_modules/absent': {},
+    'node_modules/invalid': {},
+    'node_modules/../../package.json': {},
+  });
+  const { status, output } = runArgs(['--lockfile', lockfile]);
+  assert.equal(status, 1, output);
+  assert.match(output, /4 of 5 packages/);
+  assert.match(output, /^unlicensed@\? \(no license\)$/m);
+  assert.match(output, /^absent@\? \(no license\)$/m);
+  assert.match(output, /^\.\.\/\.\.\/package\.json@\? \(no license\)$/m);
+  assert.match(output, /^invalid@\? \(cannot read or parse package\.json\)$/m);
+  assert.doesNotMatch(output, /legacy@/);
+});
+
+test('checks optional dependencies in the sibling lockfile and deduplicates offenders', () => {
+  const modules = makeTree({ present: { name: 'present', version: '1.0.0', license: 'MIT' } });
+  const root = path.dirname(modules);
+  const locked = {
+    'node_modules/present': { version: '1.0.0', license: 'MIT' },
+    'node_modules/mac-only': {
+      version: '2.0.0',
+      license: 'GPL-2.0-only',
+      optional: true,
+      os: ['darwin'],
+    },
+  };
+  makeLockfile(root, locked);
+  const automatic = runArgs([], { cwd: root });
+  assert.equal(automatic.status, 1, automatic.output);
+  assert.match(automatic.output, /mac-only@2\.0\.0 GPL-2\.0-only/);
+  assert.match(automatic.output, /1 of 3 packages/);
+
+  const manifest = { name: 'present', version: '1.0.0', license: 'GPL-2.0-only' };
+  writeFileSync(path.join(modules, 'present', 'package.json'), JSON.stringify(manifest));
+  makeLockfile(root, { ...locked, 'node_modules/present': manifest });
+  const explicit = makeLockfile(makeRoot(), { 'node_modules/explicit': { license: 'SSPL-1.0' } });
+  const { status, output } = runArgs([modules, '--lockfile', explicit]);
+  assert.equal(status, 1, output);
+  assert.match(output, /3 of 4 packages/);
+  assert.match(output, /explicit@\? SSPL-1\.0/);
+  assert.equal(output.match(/^present@1\.0\.0 GPL-2\.0-only$/gm)?.length, 1);
+});
+
+test('uses scoped nested names and alias targets, skipping the root and links', () => {
+  const lockfile = makeLockfile(makeRoot(), {
+    '': { name: 'app', license: 'GPL-2.0-only' },
+    'node_modules/a/node_modules/@scope/b': { name: '', version: '1.2.3', license: 'GPL-2.0-only' },
+    'node_modules/layout-alias': { name: 'elkjs', license: 'EPL-2.0 OR GPL-3.0-or-later' },
+    'node_modules/local-link': { link: true },
+    'packages/local': { license: 'SSPL-1.0' },
+  });
+  const { status, output } = runArgs(['--lockfile', lockfile]);
+  assert.equal(status, 1, output);
+  assert.match(output, /^@scope\/b@1\.2\.3 GPL-2\.0-only$/m);
+  assert.match(output, /^local@\? SSPL-1\.0$/m);
+  assert.match(output, /2 of 3 packages/);
+});
+
+test('reports CLI and lockfile input errors with exit 2', () => {
+  const root = makeRoot();
+  const lockfile = path.join(root, 'package-lock.json');
+  assert.equal(runArgs(['--lockfile']).status, 2);
+  assert.equal(runArgs(['--unknown']).status, 2);
+  assert.equal(runArgs(['--lockfile', lockfile]).status, 2);
+  for (const invalid of ['{', '{}', '{"packages":null}', '{"packages":[]}']) {
+    writeFileSync(lockfile, invalid);
+    const { status, output } = runArgs(['--lockfile', lockfile]);
+    assert.equal(status, 2, output);
+    assert.ok(output.includes(lockfile), output);
+  }
+});
+
+const repo = path.dirname(path.dirname(script));
+test(
+  'checks the repository lockfile with dependencies installed',
+  {
+    skip: !existsSync(path.join(repo, 'node_modules')),
+  },
+  () => {
+    for (const args of [[], ['--lockfile', 'package-lock.json']]) {
+      const { status, output } = runArgs(args, { cwd: repo });
+      assert.equal(status, 0, output);
+    }
+  }
+);

@@ -1,15 +1,12 @@
-// Usage: node scripts/license-check.mjs [node_modules]
+// Usage: node scripts/license-check.mjs [node_modules] [--lockfile <path>]
 //
-// Fails (exit 1) and prints `name@version license` for every installed package whose license is
-// not on the allowlist (Global Constraints) or that declares none, in node_modules and in the
-// node_modules of each client plugin that MINDROOM_CLIENT_PLUGINS lists. An SPDX `OR` expression
-// passes when one side is allowed, `AND` needs both sides, `WITH <exception>` is judged by the
-// license.
-// Exit 2 means the directory could not be read.
+// Checks installed packages and sibling lockfiles, including those of configured client plugins.
+// With only --lockfile, no app node_modules directory is required. Prints `name@version license`
+// for offenders (exit 1). An SPDX `OR` needs one allowed side, `AND` needs both, and
+// `WITH <exception>` is judged by the license. Exit 2 indicates a CLI or input error.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { readClientPlugins } from './client-plugins.mjs';
 
 const ALLOWED = new Set(
   [
@@ -51,6 +48,7 @@ function isAllowedExpression(expression) {
   let position = 0;
   const peek = () => tokens[position];
   const keyword = (word) => peek()?.toUpperCase() === word;
+  const isId = (token) => /^[a-z0-9.-]+$/i.test(token ?? '') && !/^(AND|OR|WITH)$/i.test(token);
 
   function parseOr() {
     let result = parseAnd();
@@ -82,15 +80,16 @@ function isAllowedExpression(expression) {
       position += 1;
       return result;
     }
-    if (token === ')' || ['AND', 'OR', 'WITH'].includes(token.toUpperCase())) {
+    const id = token.replace(/\+$/, '');
+    if (!isId(id) && !/^DocumentRef-[a-z0-9.-]+:LicenseRef-[a-z0-9.-]+$/i.test(id)) {
       throw new Error(`unexpected ${token}`);
     }
     if (keyword('WITH')) {
       position += 1;
-      if (peek() === undefined) throw new Error('missing exception id');
+      if (!isId(peek())) throw new Error('expected exception id');
       position += 1;
     }
-    return ALLOWED.has(token.replace(/\+$/, '').toLowerCase());
+    return ALLOWED.has(id.toLowerCase());
   }
 
   try {
@@ -148,51 +147,149 @@ function* packageDirs(nodeModules, seen) {
   }
 }
 
-function main() {
-  const nodeModules = path.resolve(process.argv[2] ?? 'node_modules');
-  if (!isDirectory(nodeModules)) {
-    console.error(`license-check: ${nodeModules} is not a directory`);
-    process.exit(2);
+function fallbackLicense(lockDir, pkgKey) {
+  if (!pkgKey.startsWith('node_modules/')) return undefined;
+  // Lockfile keys are untrusted; don't read manifests outside the install directory.
+  const dir = path.resolve(lockDir, pkgKey);
+  if (!dir.startsWith(`${path.join(lockDir, 'node_modules')}${path.sep}`)) return undefined;
+  try {
+    return licenseOf(JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')));
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    return undefined;
   }
+}
+
+function inputError(message) {
+  console.error(`license-check: ${message}`);
+  process.exit(2);
+}
+
+async function main(args) {
+  let nodeModules;
+  let lockfile;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--lockfile') {
+      const value = args[++i];
+      if (!value || value.startsWith('-')) inputError('--lockfile requires a path');
+      if (lockfile) inputError('specify --lockfile only once');
+      lockfile = path.resolve(value);
+    } else if (arg.startsWith('-')) {
+      inputError(`unknown option ${arg}`);
+    } else if (nodeModules) {
+      inputError(`unexpected argument ${arg}`);
+    } else {
+      nodeModules = path.resolve(arg);
+    }
+  }
+  if (!nodeModules && !lockfile) nodeModules = path.resolve('node_modules');
 
   const offenders = new Set();
   const excepted = new Set();
-  let checked = 0;
-  const check = (modules, suffix = '') => {
+  const lockfiles = new Set();
+  let installed = 0;
+  let locked = 0;
+  const checkLicense = (name, version, license, suffix) => {
+    const id = `${name}@${version ?? '?'}`;
+    if (Object.hasOwn(EXCEPTIONS, name)) {
+      excepted.add(id);
+    } else if (license === undefined || !isAllowedExpression(license)) {
+      offenders.add(`${id} ${license ?? '(no license)'}${suffix}`);
+    }
+  };
+
+  const checkModules = (modules, suffix = '') => {
     for (const dir of packageDirs(modules, new Set())) {
+      installed += 1;
       const manifestPath = path.join(dir, 'package.json');
       if (!existsSync(manifestPath)) {
         offenders.add(`${path.relative(modules, dir)}@? (no package.json)${suffix}`);
         continue;
       }
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-      const name = manifest.name ?? path.basename(dir);
-      const id = `${name}@${manifest.version ?? '?'}`;
-      const license = licenseOf(manifest);
-      checked += 1;
-      if (Object.hasOwn(EXCEPTIONS, name)) {
-        excepted.add(id);
-      } else if (license === undefined || !isAllowedExpression(license)) {
-        offenders.add(`${id} ${license ?? '(no license)'}${suffix}`);
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+        checkLicense(
+          manifest.name ?? path.basename(dir),
+          manifest.version,
+          licenseOf(manifest),
+          suffix
+        );
+      } catch {
+        offenders.add(
+          `${path.relative(modules, dir)}@? (cannot read or parse package.json)${suffix}`
+        );
       }
     }
   };
-  check(nodeModules);
-  for (const { id, dir } of readClientPlugins(process.env.MINDROOM_CLIENT_PLUGINS)) {
-    const modules = path.join(dir, 'node_modules');
-    if (isDirectory(modules)) check(modules, ` (client plugin ${id})`);
+
+  const checkLockfile = (file, suffix = '', optional = false) => {
+    if (lockfiles.has(file)) return;
+    let packages;
+    try {
+      packages = JSON.parse(readFileSync(file, 'utf8'))?.packages;
+    } catch (error) {
+      if (optional && error.code === 'ENOENT') return;
+      inputError(`cannot read or parse ${file}`);
+    }
+    if (!packages || typeof packages !== 'object' || Array.isArray(packages)) {
+      inputError(`${file} must contain a "packages" object`);
+    }
+    lockfiles.add(file);
+    const lockDir = path.dirname(file);
+    const prefix = 'node_modules/';
+    for (const key of Object.keys(packages).sort()) {
+      const entry = packages[key];
+      if (!key || entry?.link === true) continue;
+      const tail = key.lastIndexOf(prefix);
+      const inferredName = tail === -1 ? path.basename(key) : key.slice(tail + prefix.length);
+      const name = typeof entry?.name === 'string' && entry.name.trim() ? entry.name : inferredName;
+      const version = entry?.version ?? '?';
+      locked += 1;
+      let license = licenseOf(entry ?? {});
+      if (license === undefined) {
+        try {
+          license = fallbackLicense(lockDir, key);
+        } catch {
+          offenders.add(`${name}@${version} (cannot read or parse package.json)${suffix}`);
+          continue;
+        }
+      }
+      checkLicense(name, version, license, suffix);
+    }
+  };
+
+  if (nodeModules) {
+    if (!isDirectory(nodeModules)) inputError(`${nodeModules} is not a directory`);
+    checkModules(nodeModules);
+    checkLockfile(path.join(path.dirname(nodeModules), 'package-lock.json'), '', true);
+  }
+  if (lockfile) checkLockfile(lockfile);
+  const plugins = process.env.MINDROOM_CLIENT_PLUGINS?.trim();
+  if (plugins) {
+    const { readClientPlugins } = await import('./client-plugins.mjs');
+    for (const { id, dir } of readClientPlugins(plugins)) {
+      const suffix = ` (client plugin ${id})`;
+      const modules = path.join(dir, 'node_modules');
+      if (isDirectory(modules)) checkModules(modules, suffix);
+      checkLockfile(path.resolve(dir, 'package-lock.json'), suffix, true);
+    }
   }
 
+  const checked = installed + locked;
+  const sourceNote = lockfiles.size
+    ? ` (${installed} installed, ${locked} lockfile entries checked)`
+    : '';
   if (offenders.size > 0) {
     console.log([...offenders].sort().join('\n'));
     console.error(
-      `license-check: ${offenders.size} of ${checked} packages are not on the allowlist`
+      `license-check: ${offenders.size} of ${checked} packages are not on the allowlist${sourceNote}`
     );
     process.exit(1);
   }
   const exceptionNote =
     excepted.size > 0 ? ` (named exceptions: ${[...excepted].sort().join(', ')})` : '';
-  console.log(`license-check: ${checked} packages, all allowed${exceptionNote}`);
+  console.log(`license-check: ${checked} packages, all allowed${sourceNote}${exceptionNote}`);
 }
 
-main();
+await main(process.argv.slice(2));
