@@ -6,6 +6,7 @@ import {
   TokenRefreshError,
   TokenRefreshLogoutError,
   createClient,
+  type IEvent,
   type IRefreshTokenResponse,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -349,15 +350,21 @@ it('fetches through the SDK without Promise.withResolvers', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(Promise, 'withResolvers');
   const client = createClient({
     baseUrl: 'https://example.com',
-    fetchFn: async () => Response.json({ event_id: '$root' }),
+    // Node 26's real Response body reader uses Promise.withResolvers.
+    fetchFn: async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({ event_id: '$root' }),
+      }) as Response,
   });
+  let event: Partial<IEvent>;
   try {
     Object.defineProperty(Promise, 'withResolvers', { configurable: true, value: undefined });
-    await expect(client.fetchRoomEvent('!room:example.com', '$root')).resolves.toMatchObject({
-      event_id: '$root',
-    });
+    event = await client.fetchRoomEvent('!room:example.com', '$root');
   } finally {
     if (descriptor) Object.defineProperty(Promise, 'withResolvers', descriptor);
     else Reflect.deleteProperty(Promise, 'withResolvers');
   }
+  expect(event).toMatchObject({ event_id: '$root' });
 });
