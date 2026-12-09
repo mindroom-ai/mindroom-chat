@@ -66,7 +66,7 @@ test.describe('workflow run cards fixture', () => {
       const receipt = page.getByRole('region', { name: 'Review API contract changes' });
       const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await expect(toggle).toContainText('24 steps done · 2 failed');
+      await expect(toggle.getByText(/^24 steps done · 2 failed(?: · |$)/)).toBeVisible();
       await expect(receipt.getByText(/Compare the sample API contract/)).toBeHidden();
       await expectNoOverflow(page);
       await receipt.getByRole('button', { name: 'Graph' }).click();
@@ -92,7 +92,9 @@ test.describe('workflow run cards fixture', () => {
 
       const interrupted = page.getByRole('region', { name: 'Full repository audit' });
       const interruptedToggle = interrupted.getByRole('button', { name: /Full repository audit/ });
-      await expect(interruptedToggle).toContainText('Stopped at the cost limit ($2.00 of $2.00).');
+      await expect(
+        interruptedToggle.getByText('Stopped at the cost limit ($2.00 of $2.00).', { exact: true })
+      ).toBeVisible();
       await interruptedToggle.click();
       await interrupted.getByRole('button', { name: 'Resume' }).click();
       await expect(interrupted.getByRole('button', { name: 'Starting…' })).toBeDisabled();
@@ -246,6 +248,7 @@ test('keeps the selected receipt visible after closing Find in the phone timelin
   await selected.hover();
   const toolbar = selected.locator('[data-message-toolbar]');
   await expect(toolbar).toBeInViewport({ ratio: 1 });
+  await expect(toolbar.locator('time')).toBeInViewport({ ratio: 1 });
   await expectNoOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('expanded-workflow-shelf-phone.png') });
   await shelfToggle.click();

@@ -1297,6 +1297,18 @@ export function Message({
           data-message-toolbar=""
         >
           <Box className={css.MessageOptionsRow}>
+            {embedded && (
+              <>
+                <Time
+                  ts={mEvent.getTs()}
+                  compact
+                  hour24Clock={hour24Clock}
+                  dateFormatString={dateFormatString}
+                  className={css.MessageToolbarTime}
+                />
+                <span aria-hidden="true" className={css.MessageToolbarSeparator} />
+              </>
+            )}
             {controls && (
               <>
                 <ToolbarAction

@@ -396,6 +396,9 @@ describe('WorkflowRunCard', () => {
         />
       </MatrixClientProvider>
     );
+    const toggle = receiptToggle();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 

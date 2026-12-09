@@ -216,7 +216,14 @@ export const MessageToolbarCopiedIcon = style({
   color: color.Success.Main,
 });
 
-/** Hairline vertical divider separating the agent run stats button from message actions. */
+/** Embedded rows have no sender header, so their timestamp sits in the toolbar. */
+export const MessageToolbarTime = style({
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  paddingInline: config.space.S100,
+});
+
+/** Hairline vertical divider between sections of the message toolbar. */
 export const MessageToolbarSeparator = style({
   inlineSize: config.borderWidth.B300,
   blockSize: toRem(14),

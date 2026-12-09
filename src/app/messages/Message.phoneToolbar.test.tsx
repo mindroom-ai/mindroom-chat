@@ -153,8 +153,12 @@ describe('Message toolbar on a phone', () => {
         message.querySelector(`.${AvatarColumn}, .${BubbleContent}, [data-message-sender-line]`)
       ).toBeNull();
       expect(toolbarShown()).toBe(false);
+      expect(message.querySelector('time')).toBeNull();
       await act(async () => message.focus());
       expect(toolbarShown()).toBe(true);
+      expect(message.querySelector('[data-message-toolbar] time')?.getAttribute('datetime')).toBe(
+        new Date(100_000).toISOString()
+      );
     }
   );
 
