@@ -337,6 +337,7 @@ vi.mock('../../event-store/engine/prefetchSettings', () => ({
 
 vi.mock('../../matrix/hooks/useRoom', () => ({
   useIsDirectRoom: () => directRoomState.value,
+  useRoomOptionally: () => undefined,
 }));
 
 vi.mock('../../matrix/hooks/useIgnoredUsers', () => ({
@@ -1420,6 +1421,8 @@ const makeEvent = (
     getWireContent: () => opts.content ?? { body: eventId },
     getId: () => eventId,
     getRelation: () => opts.relation,
+    isRelation: (type?: string) =>
+      !!opts.relation && (type === undefined || type === opts.relation.rel_type),
     replyEventId: opts.replyTo,
     getRedactionEvent: () => undefined,
     getRoomId: () => opts.roomId ?? '!room:example.org',

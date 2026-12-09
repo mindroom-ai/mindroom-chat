@@ -1911,6 +1911,21 @@
       "checkingApproval": "Checking approval…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} phase",
+      "phases_other": "{{count}} phases",
+      "shelf": {
+        "count_one": "{{count}} workflow",
+        "count_other": "{{count}} workflows",
+        "allDone": "All done",
+        "doneCount_one": "{{count}} done",
+        "doneCount_other": "{{count}} done",
+        "interruptedCount_one": "{{count}} interrupted",
+        "interruptedCount_other": "{{count}} interrupted",
+        "cancelledCount_one": "{{count}} cancelled",
+        "cancelledCount_other": "{{count}} cancelled",
+        "costAtLeast": "at least {{spent}}",
+        "costUnknown": "Cost unknown"
+      },
       "title": "Workflow",
       "status": {
         "starting": "Starting",

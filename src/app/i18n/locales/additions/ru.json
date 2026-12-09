@@ -2031,6 +2031,31 @@
       "checkingApproval": "Проверка одобрения…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} этап",
+      "phases_few": "{{count}} этапа",
+      "phases_many": "{{count}} этапов",
+      "phases_other": "{{count}} этапа",
+      "shelf": {
+        "count_one": "{{count}} рабочий процесс",
+        "count_few": "{{count}} рабочих процесса",
+        "count_many": "{{count}} рабочих процессов",
+        "count_other": "{{count}} рабочего процесса",
+        "allDone": "Всё завершено",
+        "doneCount_one": "{{count}} завершено",
+        "doneCount_few": "{{count}} завершено",
+        "doneCount_many": "{{count}} завершено",
+        "doneCount_other": "{{count}} завершено",
+        "interruptedCount_one": "{{count}} прервано",
+        "interruptedCount_few": "{{count}} прервано",
+        "interruptedCount_many": "{{count}} прервано",
+        "interruptedCount_other": "{{count}} прервано",
+        "cancelledCount_one": "{{count}} отменено",
+        "cancelledCount_few": "{{count}} отменено",
+        "cancelledCount_many": "{{count}} отменено",
+        "cancelledCount_other": "{{count}} отменено",
+        "costAtLeast": "не менее {{spent}}",
+        "costUnknown": "Стоимость неизвестна"
+      },
       "title": "Рабочий процесс",
       "status": {
         "starting": "Запуск",

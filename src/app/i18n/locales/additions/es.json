@@ -1971,6 +1971,26 @@
       "checkingApproval": "Comprobando aprobación…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} fase",
+      "phases_many": "{{count}} fases",
+      "phases_other": "{{count}} fases",
+      "shelf": {
+        "count_one": "{{count}} flujo de trabajo",
+        "count_many": "{{count}} flujos de trabajo",
+        "count_other": "{{count}} flujos de trabajo",
+        "allDone": "Todos completados",
+        "doneCount_one": "{{count}} completado",
+        "doneCount_many": "{{count}} completados",
+        "doneCount_other": "{{count}} completados",
+        "interruptedCount_one": "{{count}} interrumpido",
+        "interruptedCount_many": "{{count}} interrumpidos",
+        "interruptedCount_other": "{{count}} interrumpidos",
+        "cancelledCount_one": "{{count}} cancelado",
+        "cancelledCount_many": "{{count}} cancelados",
+        "cancelledCount_other": "{{count}} cancelados",
+        "costAtLeast": "al menos {{spent}}",
+        "costUnknown": "Costo desconocido"
+      },
       "title": "Flujo de trabajo",
       "status": {
         "starting": "Iniciando",

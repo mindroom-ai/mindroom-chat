@@ -69,6 +69,18 @@ export const threadForkDraftId = (ref: ThreadForkRef): string =>
 export const ownThreadId = (event: MatrixEvent): string | undefined =>
   event.threadRootId ?? (event.isThreadRoot ? event.getId() : undefined);
 
+/**
+ * The parent thread of a row in a fork's prefix (`forkPrefixEventIds`), or undefined for the
+ * fork's own rows. A parent's root copied from the cache may not know it starts a thread: its ID
+ * names it.
+ */
+export const forkPrefixThreadId = (
+  event: MatrixEvent,
+  eventId: string,
+  forkPrefixEventIds: ReadonlySet<string> | undefined
+): string | undefined =>
+  forkPrefixEventIds?.has(eventId) ? (ownThreadId(event) ?? eventId) : undefined;
+
 /** History membership comes from the wire relation, not an SDK timeline attachment. */
 export const isThreadHistoryEvent = (event: MatrixEvent, threadId: string): boolean => {
   if (event.getId() === threadId) return true;

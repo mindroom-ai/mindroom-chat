@@ -1911,6 +1911,21 @@
       "checkingApproval": "Onay denetleniyor…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} aşama",
+      "phases_other": "{{count}} aşama",
+      "shelf": {
+        "count_one": "{{count}} iş akışı",
+        "count_other": "{{count}} iş akışı",
+        "allDone": "Tümü tamamlandı",
+        "doneCount_one": "{{count}} tamamlandı",
+        "doneCount_other": "{{count}} tamamlandı",
+        "interruptedCount_one": "{{count}} kesintiye uğradı",
+        "interruptedCount_other": "{{count}} kesintiye uğradı",
+        "cancelledCount_one": "{{count}} iptal edildi",
+        "cancelledCount_other": "{{count}} iptal edildi",
+        "costAtLeast": "en az {{spent}}",
+        "costUnknown": "Maliyet bilinmiyor"
+      },
       "title": "İş akışı",
       "status": {
         "starting": "Başlatılıyor",

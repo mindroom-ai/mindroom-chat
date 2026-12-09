@@ -1851,6 +1851,16 @@
       "checkingApproval": "Memeriksa persetujuan…"
     },
     "workflowRun": {
+      "phases_other": "{{count}} fase",
+      "shelf": {
+        "count_other": "{{count}} alur kerja",
+        "allDone": "Semua selesai",
+        "doneCount_other": "{{count}} selesai",
+        "interruptedCount_other": "{{count}} terhenti",
+        "cancelledCount_other": "{{count}} dibatalkan",
+        "costAtLeast": "setidaknya {{spent}}",
+        "costUnknown": "Biaya tidak diketahui"
+      },
       "title": "Alur kerja",
       "status": {
         "starting": "Memulai",

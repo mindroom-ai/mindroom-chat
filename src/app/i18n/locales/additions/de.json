@@ -1911,6 +1911,21 @@
       "checkingApproval": "Freigabe wird geprüft…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} Phase",
+      "phases_other": "{{count}} Phasen",
+      "shelf": {
+        "count_one": "{{count}} Workflow",
+        "count_other": "{{count}} Workflows",
+        "allDone": "Alle abgeschlossen",
+        "doneCount_one": "{{count}} abgeschlossen",
+        "doneCount_other": "{{count}} abgeschlossen",
+        "interruptedCount_one": "{{count}} unterbrochen",
+        "interruptedCount_other": "{{count}} unterbrochen",
+        "cancelledCount_one": "{{count}} abgebrochen",
+        "cancelledCount_other": "{{count}} abgebrochen",
+        "costAtLeast": "mindestens {{spent}}",
+        "costUnknown": "Kosten unbekannt"
+      },
       "title": "Workflow",
       "status": {
         "starting": "Startet",

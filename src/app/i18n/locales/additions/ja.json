@@ -1851,6 +1851,16 @@
       "checkingApproval": "承認を確認中…"
     },
     "workflowRun": {
+      "phases_other": "{{count}} フェーズ",
+      "shelf": {
+        "count_other": "{{count}} ワークフロー",
+        "allDone": "すべて完了",
+        "doneCount_other": "{{count}} 完了",
+        "interruptedCount_other": "{{count}} 中断",
+        "cancelledCount_other": "{{count}} キャンセル",
+        "costAtLeast": "少なくとも{{spent}}",
+        "costUnknown": "費用不明"
+      },
       "title": "ワークフロー",
       "status": {
         "starting": "開始中",

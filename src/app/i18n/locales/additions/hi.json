@@ -1911,6 +1911,21 @@
       "checkingApproval": "स्वीकृति की जाँच हो रही है…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} चरण",
+      "phases_other": "{{count}} चरण",
+      "shelf": {
+        "count_one": "{{count}} कार्यप्रवाह",
+        "count_other": "{{count}} कार्यप्रवाह",
+        "allDone": "सभी पूरे",
+        "doneCount_one": "{{count}} पूरे",
+        "doneCount_other": "{{count}} पूरे",
+        "interruptedCount_one": "{{count}} बाधित",
+        "interruptedCount_other": "{{count}} बाधित",
+        "cancelledCount_one": "{{count}} रद्द",
+        "cancelledCount_other": "{{count}} रद्द",
+        "costAtLeast": "कम से कम {{spent}}",
+        "costUnknown": "लागत अज्ञात"
+      },
       "title": "वर्कफ़्लो",
       "status": {
         "starting": "शुरू हो रहा है",

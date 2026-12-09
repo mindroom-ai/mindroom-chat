@@ -59,6 +59,7 @@ vi.mock('../styles.css', () => ({
   MessageToolbarCopiedIcon: 'MessageToolbarCopiedIcon',
   MessageToolbarRunStatsButton: 'MessageToolbarRunStatsButton',
   MessageToolbarSeparator: 'MessageToolbarSeparator',
+  MessageToolbarTime: 'MessageToolbarTime',
   SenderLine: 'SenderLine',
 }));
 

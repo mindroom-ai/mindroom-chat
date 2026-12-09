@@ -1,51 +1,268 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { workflowContent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
+import { WORKFLOW_RUN_CONTENT_KEY } from '../../src/app/matrix/protocol/workflowRunContent';
+import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
+import { sendRoomMessage } from '../helpers/matrix';
+import { openPanelRoom } from '../helpers/sidePanels';
 
-// Fixture check for workflow run cards (running, waiting, done, interrupted), question cards
-// (options, free-text, answered), and the workflow jobs-bar row, including keyboard reachability.
+test.use({ video: 'off' });
+
+test.afterEach(async ({ context }) => {
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+const expectNoOverflow = async (page: Page) => {
+  const overflowing = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll(
+        ':root, main, [data-workflow-run-card], [data-workflow-run-shelf], details[open] ul, ' +
+          '[data-workflow-run-shelf] [data-message-id], [data-workflow-run-shelf] [data-message-toolbar]'
+      )
+    )
+      .filter((el) => el.scrollWidth > el.clientWidth)
+      .map((el) => el.getAttribute('aria-label') ?? el.tagName)
+  );
+  expect(overflowing).toEqual([]);
+};
 
 test.describe('workflow run cards fixture', () => {
   for (const [label, viewport] of [
     ['wide', { width: 1280, height: 900 }],
     ['phone', { width: 390, height: 844 }],
   ] as const) {
-    test(`renders cards and keyboard-reachable controls at ${label} width`, async ({
+    test(`renders live cards, compact receipts and a grouped shelf at ${label} width`, async ({
       page,
     }, testInfo) => {
       await page.setViewportSize(viewport);
       await page.goto('/e2e/fixtures/workflow-run.html?lang=en');
 
-      await expect(page.getByText('Audit the sample module').first()).toBeVisible();
-      await expect(page.getByText('Waiting for you')).toBeVisible();
-      await expect(page.getByText('Stopped at the cost limit ($2.00 of $2.00).')).toBeVisible();
-      await expect(page.getByText('2 failed')).toBeVisible();
+      const live = page.locator('[data-workflow-run-status="running"]');
+      await expect(live.getByText('Audit the sample module')).toBeVisible();
+      const livePhases = live.getByText('3 phases');
+      await expect(livePhases).toBeVisible();
+      await expect(live.getByTitle('Audit', { exact: true })).toBeHidden();
+      await livePhases.click();
+      await expect(live.getByTitle('Audit', { exact: true })).toBeVisible();
+      await livePhases.click();
+      await expect(live.getByText(/Check the sample module for compatibility/)).toHaveCSS(
+        '-webkit-line-clamp',
+        '2'
+      );
+      await expect(
+        live.locator('[data-workflow-live-status]').getByText(/Checking session and token changes/)
+      ).toHaveCSS('-webkit-line-clamp', '2');
+      await expect(
+        page.locator('[data-workflow-live-status]').getByText(/Waiting for sign-off/)
+      ).toBeVisible();
+      await expect(
+        page
+          .locator('[data-workflow-run-status="waiting"]')
+          .getByText('Waiting for you', { exact: true })
+      ).toBeVisible();
+      const stop = live.getByRole('button', { name: 'Stop' });
+      await stop.focus();
+      await expect(stop).toBeFocused();
+
+      const receipt = page.getByRole('region', { name: 'Review API contract changes' });
+      const toggle = receipt.getByRole('button', { name: /Review API contract changes/ });
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(toggle.getByText(/^24 steps done · 2 failed(?: · |$)/)).toBeVisible();
+      await expect(receipt.getByText(/Compare the sample API contract/)).toBeHidden();
+      await expectNoOverflow(page);
+      await receipt.getByRole('button', { name: 'Graph' }).click();
+      const panel = page.getByTestId('workflow-panel');
+      await expect(panel).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await panel.getByRole('button', { name: 'Close', exact: true }).click();
+
+      await toggle.click();
+      await expect(receipt.getByText(/Compare the sample API contract/)).toBeVisible();
+      await expect(receipt.locator('[data-workflow-live-status]')).toHaveCount(0);
+      await expect(receipt.getByRole('button', { name: 'Graph' })).toHaveCount(1);
+      const phases = receipt.getByText('2 phases');
+      await phases.click();
+      await expect(receipt.getByTitle('SamplePhaseName'.repeat(24))).toBeVisible();
+      await expectNoOverflow(page);
+      await receipt.getByRole('button', { name: 'Run again', exact: true }).click();
+      await toggle.click();
+      await expect(receipt.getByRole('button', { name: 'Confirm run again' })).toBeHidden();
+      await toggle.click();
+      await receipt.getByRole('button', { name: 'Confirm run again' }).click();
+      await expect(receipt.getByRole('button', { name: 'Starting…' })).toBeDisabled();
+
+      const interrupted = page.getByRole('region', { name: 'Full repository audit' });
+      const interruptedToggle = interrupted.getByRole('button', { name: /Full repository audit/ });
+      await expect(
+        interruptedToggle.getByText('Stopped at the cost limit ($2.00 of $2.00).', { exact: true })
+      ).toBeVisible();
+      await interruptedToggle.click();
+      await interrupted.getByRole('button', { name: 'Resume' }).click();
+      await expect(interrupted.getByRole('button', { name: 'Starting…' })).toBeDisabled();
+
+      const shelf = page.locator('[data-workflow-run-shelf]');
+      const shelfToggle = shelf.getByRole('button', { name: /3 workflows/ });
+      await expect(shelfToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(shelfToggle).toContainText('1 done · 1 failed · 1 cancelled');
+      await expect(shelfToggle.getByText(/6 steps done · at least/)).toHaveCSS(
+        'white-space',
+        'normal'
+      );
+      await expect(shelf.locator('[data-workflow-run-card]')).toHaveCount(0);
+      await expectNoOverflow(page);
+      await shelfToggle.click();
+      await expect(shelf.locator('[data-workflow-run-card]')).toHaveCount(3);
+      await expect(shelf.locator('[data-workflow-run-status="failed"]')).toBeVisible();
+      await expectNoOverflow(page);
+      await shelfToggle.click();
+      await expect(shelf.locator('[data-workflow-run-status="failed"]')).toBeHidden();
+
       await expect(page.getByText('Answered: Yes')).toBeVisible();
-
-      const liveStatus = page.locator('[data-workflow-live-status="true"]');
-      await expect(page.getByText(/Check the sample module for compatibility/)).toHaveCSS(
-        '-webkit-line-clamp',
-        '2'
-      );
-      await expect(liveStatus.getByText(/Checking session and token changes/)).toHaveCSS(
-        '-webkit-line-clamp',
-        '2'
-      );
-      await expect(liveStatus.filter({ hasText: /Waiting for sign-off/ })).toBeVisible();
-      const completed = page.locator('[data-workflow-run-status="completed"]');
-      await expect(completed.getByText(/Compare the sample API contract/)).toBeVisible();
-      await expect(completed.locator('[data-workflow-live-status]')).toHaveCount(0);
-
-      const stopButton = page.getByRole('button', { name: 'Stop' }).first();
-      await stopButton.focus();
-      await expect(stopButton).toBeFocused();
-
-      const optionButton = page.getByRole('button', { name: 'Yes, deploy' });
-      await optionButton.focus();
-      await expect(optionButton).toBeFocused();
-
+      const option = page.getByRole('button', { name: 'Yes, deploy' });
+      await option.focus();
+      await expect(option).toBeFocused();
       await page.screenshot({
         path: testInfo.outputPath(`workflow-run-cards-${label}.png`),
         fullPage: true,
       });
     });
   }
+});
+
+test('keeps crowded live headers and a 12-run German shelf readable at phone width', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=de&layout=stress');
+
+  const shelfToggle = page.getByRole('button', { name: /12 Workflows/ });
+  const count = shelfToggle.getByText('12 Workflows', { exact: true });
+  const status = shelfToggle.getByText('Alle abgeschlossen', { exact: true });
+  await expect(status).toBeVisible();
+  await expect(shelfToggle.getByText('+4', { exact: true })).toBeVisible();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  const countBox = (await count.boundingBox())!;
+  const statusBox = (await status.boundingBox())!;
+  expect
+    .soft(countBox.x + countBox.width, 'shelf count ends before the status pill')
+    .toBeLessThanOrEqual(statusBox.x);
+  const sender = shelfToggle.getByTitle('Sample Automation Agent', { exact: true });
+  await expect(sender).toBeVisible();
+  expect.soft(await sender.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  const live = page.locator('[data-workflow-run-status="running"]');
+  for (const text of ['Audit the sample module', 'audit-module', 'Versuch 2', 'Großer Lauf']) {
+    const label = live.getByText(text, { exact: true });
+    await expect(label).toBeVisible();
+    expect
+      .soft(
+        await label.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        `${text} is not clipped`
+      )
+      .toBe(true);
+  }
+  const segments = live.locator('[data-workflow-run-progress] > span');
+  await expect(segments).toHaveCount(2);
+  await expect.soft(segments.nth(1)).toHaveCSS('animation-name', 'none');
+  await expectNoOverflow(page);
+  await page.screenshot({
+    path: testInfo.outputPath('workflow-run-crowded-phone.png'),
+    fullPage: true,
+  });
+
+  await page.emulateMedia({ forcedColors: 'active' });
+  const progress = live.getByRole('progressbar');
+  await expect(progress).toHaveCSS('outline-style', 'solid');
+  const trackColor = await progress.evaluate((el) => getComputedStyle(el).backgroundColor);
+  for (const segment of await segments.all()) {
+    await expect(segment).not.toHaveCSS('background-color', trackColor);
+  }
+});
+
+test('keeps a dark Arabic workflow shelf and open phases within the phone viewport', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/e2e/fixtures/workflow-run.html?lang=ar&theme=dark');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  const live = page.locator('[data-workflow-run-status="running"]');
+  const statusStrip = live.locator('[data-workflow-live-status]');
+  await expect(statusStrip).toHaveCSS('border-left-width', '0px');
+  await expect(statusStrip).not.toHaveCSS('border-right-width', '0px');
+  const phases = live.locator('summary');
+  await expect(phases.locator('svg')).toHaveCSS('transition-property', 'none');
+  await phases.click();
+  await expect(live.getByTitle('Audit', { exact: true })).toBeVisible();
+  await page.locator('[data-workflow-run-shelf]').getByRole('button').click();
+  await expectNoOverflow(page);
+  await page.screenshot({
+    path: testInfo.outputPath('workflow-run-cards-rtl-dark.png'),
+    fullPage: true,
+  });
+});
+
+test('keeps the selected receipt visible after closing Find in the phone timeline', async ({
+  context,
+  page,
+}, testInfo) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable homeserver is not running');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { agent, roomId, rootId } = await openPanelRoom(context, page);
+  const phase = 'SamplePhaseName'.repeat(24);
+  let selectedEventId: string | undefined;
+  for (const index of [1, 2, 3, 4]) {
+    const content = workflowContent(index, 'completed', null);
+    // Send in order so the selected second run leaves two consecutive runs to regroup.
+    // eslint-disable-next-line no-await-in-loop
+    const id = await sendRoomMessage(DISPOSABLE_HOMESERVER, agent.accessToken, roomId, {
+      ...content,
+      [WORKFLOW_RUN_CONTENT_KEY]: { ...content[WORKFLOW_RUN_CONTENT_KEY], phases: [phase] },
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: rootId,
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: rootId },
+      },
+    });
+    if (index === 2) selectedEventId = id;
+  }
+
+  const shelf = page.locator('[data-workflow-run-shelf]');
+  const shelfToggle = shelf.getByRole('button', { name: /4 workflows/ });
+  await expect(shelfToggle).toHaveAttribute('aria-expanded', 'false');
+  await expectNoOverflow(page);
+  await shelfToggle.click();
+
+  const selected = page.locator(`[data-message-id="${selectedEventId}"]`);
+  const receiptToggle = selected.getByRole('button', { name: /Example workflow 2/ });
+  await expect(receiptToggle).toBeVisible();
+  const label = shelfToggle.getByText('4 workflows', { exact: true });
+  const receiptBox = (await receiptToggle.boundingBox())!;
+  const headerLabel = (await label.boundingBox())!;
+  expect(receiptBox.x).toBeLessThan(headerLabel.x);
+  await receiptToggle.click();
+  await selected.getByText('1 phase', { exact: true }).click();
+  await expect(selected.getByTitle(phase)).toBeVisible();
+  await selected.hover();
+  const toolbar = selected.locator('[data-message-toolbar]');
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  await expect(toolbar.locator('time')).toBeInViewport({ ratio: 1 });
+  await expectNoOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('expanded-workflow-shelf-phone.png') });
+  await shelfToggle.click();
+
+  await page.keyboard.press('ControlOrMeta+f');
+  const find = page.getByRole('search', { name: 'Find in conversation' });
+  const query = find.getByRole('searchbox');
+  await query.fill('Example workflow 2');
+  await expect(find.getByText(/1 of 1/)).toBeVisible();
+  await expect(shelf).toHaveCount(0);
+  await expect(selected).toBeInViewport();
+  await query.press('Escape');
+  await expect(find).toHaveCount(0);
+  await expect(shelf.getByRole('button', { name: /2 workflows/ })).toBeVisible();
+  await expect(selected).toBeInViewport();
+  await expect(receiptToggle).toBeVisible();
 });

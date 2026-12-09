@@ -1971,6 +1971,26 @@
       "checkingApproval": "Vérification de l’approbation…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} phase",
+      "phases_many": "{{count}} phases",
+      "phases_other": "{{count}} phases",
+      "shelf": {
+        "count_one": "{{count}} flux de travail",
+        "count_many": "{{count}} flux de travail",
+        "count_other": "{{count}} flux de travail",
+        "allDone": "Tous terminés",
+        "doneCount_one": "{{count}} terminé",
+        "doneCount_many": "{{count}} terminés",
+        "doneCount_other": "{{count}} terminés",
+        "interruptedCount_one": "{{count}} interrompu",
+        "interruptedCount_many": "{{count}} interrompus",
+        "interruptedCount_other": "{{count}} interrompus",
+        "cancelledCount_one": "{{count}} annulé",
+        "cancelledCount_many": "{{count}} annulés",
+        "cancelledCount_other": "{{count}} annulés",
+        "costAtLeast": "au moins {{spent}}",
+        "costUnknown": "Coût inconnu"
+      },
       "title": "Flux de travail",
       "status": {
         "starting": "Démarrage",

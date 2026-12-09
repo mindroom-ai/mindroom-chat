@@ -62,6 +62,8 @@ const makeCard = (overrides: Partial<WorkflowRunCardData> = {}): WorkflowRunCard
   ...overrides,
 });
 
+const receiptToggle = () => screen.getByRole('button', { name: /Audit the sample module/ });
+
 const makeClient = ({
   userId = VIEWER,
   canCancel = true,
@@ -95,28 +97,21 @@ const makeClient = ({
       if (type === 'm.room.create') return createEvent;
       return null;
     },
-    on: vi.fn(),
-    off: vi.fn(),
-    removeListener: vi.fn(),
   };
   const room = Object.assign(new EventEmitter(), {
     roomId: ROOM_ID,
-    currentState,
     getLiveTimeline: () => ({ getState: () => currentState }),
-    getMember: (id: string) => ({ userId: id, name: id, rawDisplayName: id, membership: 'join' }),
-    getEventForTxnId: () => undefined,
   }) as unknown as Room;
 
   const mx = Object.assign(new EventEmitter(), {
     getUserId: () => userId,
-    getSafeUserId: () => userId,
     getRoom: (id: string) => (id === ROOM_ID ? room : null),
     makeTxnId: () => 'txn-1',
     sendEvent,
   }) as unknown as MatrixClient;
   (room as unknown as { client: MatrixClient }).client = mx;
 
-  return { mx, room, sendEvent };
+  return mx;
 };
 
 describe('WorkflowRunCard', () => {
@@ -136,7 +131,7 @@ describe('WorkflowRunCard', () => {
     ['completed', undefined, undefined],
     ['failed', 'Checking exports', undefined],
   ] as const)('shows description and live progress for %s', (status, statusText, expected) => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const description = 'Check that sample exports match the reference.';
     const graph = parseWorkflowRunGraph({
       log: ['Checks started', ' Waiting for a sample ', ' '],
@@ -149,12 +144,56 @@ describe('WorkflowRunCard', () => {
         />
       </MatrixClientProvider>
     );
+    if (expected === undefined) {
+      const toggle = receiptToggle();
+      const panel = document.getElementById(toggle.getAttribute('aria-controls')!);
+      expect(panel?.hidden).toBe(true);
+      fireEvent.click(toggle);
+      expect(panel?.hidden).toBe(false);
+      expect(container.querySelector('[data-workflow-run-progress]')).toBeNull();
+    }
     expect(screen.getByText(description)).toBeTruthy();
     expect(container.querySelector('[data-workflow-live-status]')?.textContent).toBe(expected);
   });
 
+  it('shows and announces live progress including queued steps but not double-counting cached steps', () => {
+    const mx = makeClient();
+    const counts = {
+      queued: 6,
+      completed: 8,
+      failed: 1,
+      indeterminate: 2,
+      running: 2,
+      waiting: 1,
+      cached: 5,
+    };
+    const card = makeCard({ counts });
+    const { rerender } = render(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard card={card} roomId={ROOM_ID} />
+      </MatrixClientProvider>
+    );
+    const progress = screen.getByRole('progressbar', { name: 'Audit the sample module' });
+    expect(progress.getAttribute('aria-valuemin')).toBe('0');
+    expect(progress.getAttribute('aria-valuemax')).toBe('20');
+    expect(progress.getAttribute('aria-valuenow')).toBe('8');
+    expect(progress.getAttribute('aria-valuetext')).toBe('8/20 steps');
+    const segments = Array.from(progress.querySelectorAll('span'));
+    expect(segments.map((part) => part.style.inlineSize)).toEqual(['40%', '15%', '10%', '5%']);
+    expect(segments.every((part) => part.getAttribute('aria-hidden') === 'true')).toBe(true);
+
+    rerender(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard card={{ ...card, counts: { ...counts, queued: 86 } }} roomId={ROOM_ID} />
+      </MatrixClientProvider>
+    );
+    expect(progress.getAttribute('aria-valuemax')).toBe('100');
+    expect(progress.getAttribute('aria-valuenow')).toBe('8');
+    expect(progress.getAttribute('aria-valuetext')).toBe('8/100 steps');
+  });
+
   it('prefers the live run over the card it was posted with', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const store = getWorkflowRunStore(mx);
     const liveFrame = parseWorkflowFrame({
       ...firstFrame,
@@ -189,7 +228,7 @@ describe('WorkflowRunCard', () => {
   });
 
   it('reports one completed step without live counters on a finished card', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const card = makeCard();
     render(
       <MatrixClientProvider value={mx}>
@@ -204,13 +243,31 @@ describe('WorkflowRunCard', () => {
         />
       </MatrixClientProvider>
     );
-    expect(screen.getByText('1 step done')).toBeTruthy();
+    expect(receiptToggle().textContent).toContain('1 step done');
     expect(screen.queryByText(/0 running|0 waiting/)).toBeNull();
+  });
+
+  it.each(['running', 'completed'] as const)('rounds a lower-bound cost down when %s', (status) => {
+    const mx = makeClient();
+    const card = makeCard({ status });
+    render(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard
+          card={{ ...card, usage: { ...card.usage, costUsd: 0.509, costUnknown: true } }}
+          roomId={ROOM_ID}
+        />
+      </MatrixClientProvider>
+    );
+    if (status === 'completed') {
+      expect(receiptToggle().textContent).toContain('at least $0.50 so far');
+    } else {
+      expect(screen.getByText('at least $0.50 so far', { exact: true })).toBeTruthy();
+    }
   });
 
   it('stops through the job cancel event and reads Stopping', async () => {
     const sendEvent = vi.fn(async () => ({ event_id: '$cancel-1' }));
-    const { mx } = makeClient({ sendEvent });
+    const mx = makeClient({ sendEvent });
 
     render(
       <MatrixClientProvider value={mx}>
@@ -230,7 +287,7 @@ describe('WorkflowRunCard', () => {
 
   it('offers Resume to the requester of an interrupted run only, and Run again on a finished one', async () => {
     const sendEvent = vi.fn(async () => ({ event_id: '$resume-1' }));
-    const { mx } = makeClient({ userId: VIEWER, sendEvent });
+    const mx = makeClient({ userId: VIEWER, sendEvent });
 
     const { rerender } = render(
       <MatrixClientProvider value={mx}>
@@ -246,7 +303,9 @@ describe('WorkflowRunCard', () => {
       </MatrixClientProvider>
     );
 
-    expect(screen.getByText('Stopped at the cost limit ($1.00 of $1.00).')).toBeTruthy();
+    expect(receiptToggle().textContent).toContain('Stopped at the cost limit ($1.00 of $1.00).');
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    fireEvent.click(receiptToggle());
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     expect(sendEvent).toHaveBeenCalledWith(
       ROOM_ID,
@@ -269,7 +328,7 @@ describe('WorkflowRunCard', () => {
 
     const otherClient = makeClient({ userId: OTHER });
     rerender(
-      <MatrixClientProvider value={otherClient.mx}>
+      <MatrixClientProvider value={otherClient}>
         <WorkflowRunCard
           card={makeCard({ status: 'interrupted', endedAt: 1795389800 })}
           roomId={ROOM_ID}
@@ -282,7 +341,7 @@ describe('WorkflowRunCard', () => {
   });
 
   it('shows why a run failed, how many calls failed, and saved workflow name when present', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     render(
       <MatrixClientProvider value={mx}>
         <WorkflowRunCard
@@ -308,14 +367,16 @@ describe('WorkflowRunCard', () => {
     );
 
     expect(screen.getByText('audit-module')).toBeTruthy();
-    expect(screen.getByText('RuntimeError: checks failed')).toBeTruthy();
+    expect(receiptToggle().textContent).toContain('RuntimeError: checks failed');
+    fireEvent.click(receiptToggle());
+    expect(screen.getAllByText('RuntimeError: checks failed')).toHaveLength(2);
     expect(screen.getByText('3 failed')).toBeTruthy();
   });
 
   it('shows no Stop to a viewer who may not cancel jobs, and none on a finished run', () => {
     const restricted = makeClient({ canCancel: false });
     const { rerender } = render(
-      <MatrixClientProvider value={restricted.mx}>
+      <MatrixClientProvider value={restricted}>
         <WorkflowRunCard
           card={makeCard({ status: 'running' })}
           roomId={ROOM_ID}
@@ -327,7 +388,7 @@ describe('WorkflowRunCard', () => {
 
     const allowed = makeClient({ canCancel: true });
     rerender(
-      <MatrixClientProvider value={allowed.mx}>
+      <MatrixClientProvider value={allowed}>
         <WorkflowRunCard
           card={makeCard({ status: 'completed', endedAt: 1795389800 })}
           roomId={ROOM_ID}
@@ -335,11 +396,14 @@ describe('WorkflowRunCard', () => {
         />
       </MatrixClientProvider>
     );
+    const toggle = receiptToggle();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 
   it('does not render a card for workflow content from a person', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const content: IContent = {
       msgtype: 'm.notice',
       body: 'Plain fallback text from a person',
@@ -407,7 +471,7 @@ describe('WorkflowRunCard', () => {
   });
 
   it('shows Graph on the card only when there is a graph to show and opens the panel', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const jotaiStore = createStore();
     const { rerender } = render(
       <JotaiProvider store={jotaiStore}>
@@ -425,26 +489,7 @@ describe('WorkflowRunCard', () => {
     const cardWithGraph = makeCard({
       status: 'completed',
       endedAt: 1795389800,
-      graph: {
-        phases: ['Audit'],
-        groups: [],
-        nodes: [],
-        edges: [],
-        messages: [],
-        log: [],
-        omitted: {
-          queued: 0,
-          running: 0,
-          waiting: 0,
-          completed: 0,
-          failed: 0,
-          edges: 0,
-          groups: 0,
-          phases: 0,
-          log: 0,
-          messages: 0,
-        },
-      },
+      graph: parseWorkflowRunGraph({ phases: ['Audit'] })!,
     });
     rerender(
       <JotaiProvider store={jotaiStore}>
@@ -470,7 +515,7 @@ describe('WorkflowRunCard', () => {
 
   it('does not let a stale live running frame override a newer durable waiting card edit', () => {
     vi.useFakeTimers();
-    const { mx } = makeClient();
+    const mx = makeClient();
     const store = getWorkflowRunStore(mx);
     store.ingest(
       ROOM_ID,
@@ -505,26 +550,7 @@ describe('WorkflowRunCard', () => {
             costUnknown: false,
           },
         },
-        snapshot: {
-          phases: ['Audit'],
-          groups: [],
-          nodes: [],
-          edges: [],
-          messages: [],
-          log: [],
-          omitted: {
-            queued: 0,
-            running: 0,
-            waiting: 0,
-            completed: 0,
-            failed: 0,
-            edges: 0,
-            groups: 0,
-            phases: 0,
-            log: 0,
-            messages: 0,
-          },
-        },
+        snapshot: parseWorkflowRunGraph({ phases: ['Audit'] })!,
       },
       1000
     );
@@ -563,7 +589,7 @@ describe('WorkflowRunCard', () => {
   it('keeps newer live progress instead of reverting to an older running card on timeout', () => {
     vi.useFakeTimers();
     vi.setSystemTime(1000);
-    const { mx } = makeClient();
+    const mx = makeClient();
     const store = getWorkflowRunStore(mx);
     const oldCard = makeCard({
       status: 'running',
@@ -624,26 +650,7 @@ describe('WorkflowRunCard', () => {
               costUnknown: false,
             },
           },
-          snapshot: {
-            phases: ['Audit'],
-            groups: [],
-            nodes: [],
-            edges: [],
-            messages: [],
-            omitted: {
-              queued: 0,
-              running: 0,
-              waiting: 0,
-              completed: 0,
-              failed: 0,
-              edges: 0,
-              groups: 0,
-              phases: 0,
-              log: 0,
-              messages: 0,
-            },
-            log: [],
-          },
+          snapshot: parseWorkflowRunGraph({ phases: ['Audit'] })!,
         },
         5000
       );
@@ -655,7 +662,7 @@ describe('WorkflowRunCard', () => {
   });
 
   it('shows the Reused count when a resumed run reuses cached nodes', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const card = makeCard({
       attempt: 2,
       counts: {
@@ -679,30 +686,11 @@ describe('WorkflowRunCard', () => {
   });
 
   it('hides Graph on an inherited card from another room and keeps it on a same-room card', () => {
-    const { mx } = makeClient();
+    const mx = makeClient();
     const cardWithGraph = makeCard({
       status: 'completed',
       endedAt: 1795389800,
-      graph: {
-        phases: ['Audit'],
-        groups: [],
-        nodes: [],
-        edges: [],
-        messages: [],
-        log: [],
-        omitted: {
-          queued: 0,
-          running: 0,
-          waiting: 0,
-          completed: 0,
-          failed: 0,
-          edges: 0,
-          groups: 0,
-          phases: 0,
-          log: 0,
-          messages: 0,
-        },
-      },
+      graph: parseWorkflowRunGraph({ phases: ['Audit'] })!,
     });
     const otherRoom = { roomId: '!other:example.org' } as unknown as Room;
     const sameRoom = { roomId: ROOM_ID } as unknown as Room;
@@ -744,27 +732,8 @@ describe('WorkflowRunCard', () => {
 
   it('makes Graph Primary, demotes Resume/Run again to Secondary, and requires 2-step confirm for Run again', async () => {
     const sendEvent = vi.fn(async () => ({ event_id: '$resume-2' }));
-    const { mx } = makeClient({ userId: VIEWER, sendEvent });
-    const graph = {
-      phases: ['Audit'],
-      groups: [],
-      nodes: [],
-      edges: [],
-      messages: [],
-      log: [],
-      omitted: {
-        queued: 0,
-        running: 0,
-        waiting: 0,
-        completed: 0,
-        failed: 0,
-        edges: 0,
-        groups: 0,
-        phases: 0,
-        log: 0,
-        messages: 0,
-      },
-    };
+    const mx = makeClient({ userId: VIEWER, sendEvent });
+    const graph = parseWorkflowRunGraph({ phases: ['Audit'] })!;
     const outerKeyDown = vi.fn();
     const wrap = (card: ReturnType<typeof makeCard>) => (
       <div onKeyDown={outerKeyDown}>
@@ -790,7 +759,13 @@ describe('WorkflowRunCard', () => {
     const primaryClass = screen.getByTestId('ref-primary').className;
     const secondaryClass = screen.getByTestId('ref-secondary').className;
     expect(primaryClass).not.toBe(secondaryClass);
-    expect(screen.getByRole('button', { name: 'Graph' }).className).toBe(primaryClass);
+    const graphButton = screen.getByRole('button', { name: 'Graph' });
+    const toggle = receiptToggle();
+    expect(graphButton.className).toContain(primaryClass);
+    expect(graphButton.parentElement).toBe(toggle.parentElement);
+    expect(toggle.querySelector('button')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
     expect(screen.getByRole('button', { name: 'Run again' }).className).toBe(secondaryClass);
 
     // 1st click enters confirmation and moves focus to Cancel; Cancel restores focus to Run again.
@@ -800,6 +775,12 @@ describe('WorkflowRunCard', () => {
     const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelBtn.className).toBe(secondaryClass);
     expect(document.activeElement).toBe(cancelBtn);
+
+    // Collapsing the receipt hides the actions without losing the pending confirmation.
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('button', { name: 'Confirm run again' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'Confirm run again' })).toBeTruthy();
 
     // Escape outside the confirmation container is not swallowed and leaves confirmation open.
     fireEvent.keyDown(screen.getByRole('button', { name: 'Graph' }), { key: 'Escape' });

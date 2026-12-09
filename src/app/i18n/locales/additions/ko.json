@@ -1851,6 +1851,16 @@
       "checkingApproval": "승인 확인 중…"
     },
     "workflowRun": {
+      "phases_other": "{{count}} 단계",
+      "shelf": {
+        "count_other": "{{count}} 워크플로",
+        "allDone": "모두 완료",
+        "doneCount_other": "{{count}} 완료",
+        "interruptedCount_other": "{{count}} 중단",
+        "cancelledCount_other": "{{count}} 취소",
+        "costAtLeast": "최소 {{spent}}",
+        "costUnknown": "비용 알 수 없음"
+      },
       "title": "워크플로",
       "status": {
         "starting": "시작 중",

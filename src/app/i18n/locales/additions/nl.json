@@ -1911,6 +1911,21 @@
       "checkingApproval": "Goedkeuring controleren…"
     },
     "workflowRun": {
+      "phases_one": "{{count}} fase",
+      "phases_other": "{{count}} fasen",
+      "shelf": {
+        "count_one": "{{count}} workflow",
+        "count_other": "{{count}} workflows",
+        "allDone": "Alles voltooid",
+        "doneCount_one": "{{count}} voltooid",
+        "doneCount_other": "{{count}} voltooid",
+        "interruptedCount_one": "{{count}} onderbroken",
+        "interruptedCount_other": "{{count}} onderbroken",
+        "cancelledCount_one": "{{count}} geannuleerd",
+        "cancelledCount_other": "{{count}} geannuleerd",
+        "costAtLeast": "minstens {{spent}}",
+        "costUnknown": "Kosten onbekend"
+      },
       "title": "Workflow",
       "status": {
         "starting": "Starten",

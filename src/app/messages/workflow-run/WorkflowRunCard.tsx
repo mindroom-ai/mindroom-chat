@@ -1,16 +1,32 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
-import { Button, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
+import classNames from 'classnames';
+import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { localDigits } from '../../lib/localDigits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../../matrix/hooks/useRoom';
-import { isLiveWorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
+import type { WorkflowRunCounts } from '../../matrix/protocol/workflowFrame';
 import type { WorkflowRunCard as WorkflowRunCardData } from '../../matrix/protocol/workflowRunContent';
 import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
+import { useRevealOnOpen } from '../../ui/disclosureReveal';
+import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../../ui/manualExpansionState';
+import { VisuallyHidden } from '../question/QuestionCard.css';
 import { getWorkflowRunStore, selectWorkflowRun, useWorkflowRun } from '../live/workflowRunStore';
-import { workflowRunHeading } from './workflowRunLabels';
 import {
+  WORKFLOW_FINISHED_GLYPH,
+  isFinishedWorkflowStatus,
+  workflowRunFailedSteps,
+  workflowRunHeading,
+  workflowRunReceiptLine,
+  workflowRunStatusLabel,
+} from './workflowRunLabels';
+import {
+  hasWorkflowRunBadges,
+  WorkflowPhasesDisclosure,
+  WorkflowRunBadges,
   WorkflowRunControls,
   WorkflowRunDescription,
   WorkflowRunLiveStatus,
@@ -19,7 +35,43 @@ import {
 } from './WorkflowRunSummary';
 import * as css from './WorkflowRunCard.css';
 
-export type WorkflowRunCardProps = {
+function WorkflowRunProgress({ counts, heading }: { counts: WorkflowRunCounts; heading: string }) {
+  const { t } = useTranslation();
+  const language = useAppLanguageCode();
+  const { completed, running, waiting, queued } = counts;
+  const failed = workflowRunFailedSteps(counts);
+  const total = completed + failed + running + waiting + queued;
+  if (total === 0) return null;
+  const segments = { completed, failed, running, waiting };
+  return (
+    <div
+      className={css.Progress}
+      data-workflow-run-progress=""
+      role="progressbar"
+      aria-label={heading}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={completed}
+      aria-valuetext={t('mindroomUi.workflowRun.group.steps', {
+        count: total,
+        progress: localDigits(`${completed}/${total}`, language),
+      })}
+    >
+      {(Object.keys(segments) as (keyof typeof segments)[]).map((status) =>
+        segments[status] > 0 ? (
+          <span
+            key={status}
+            className={css.ProgressSegment[status]}
+            style={{ inlineSize: `${(segments[status] / total) * 100}%` }}
+            aria-hidden="true"
+          />
+        ) : null
+      )}
+    </div>
+  );
+}
+
+type WorkflowRunCardProps = {
   card: WorkflowRunCardData;
   roomId: string;
   threadId?: string | null;
@@ -27,14 +79,7 @@ export type WorkflowRunCardProps = {
   sender?: string;
   updatedAt?: number;
   readOnly?: boolean;
-};
-
-const cardObservedAtMap = new WeakMap<WorkflowRunCardData, number>();
-const cardTimestamp = (card: WorkflowRunCardData, updatedAt?: number): number => {
-  if (updatedAt && updatedAt > 0) return updatedAt;
-  let ts = cardObservedAtMap.get(card);
-  if (ts === undefined) cardObservedAtMap.set(card, (ts = Date.now()));
-  return ts;
+  nested?: boolean;
 };
 
 /** Renders a workflow run's durable notice card, overlaid with live ephemeral frames when newer. */
@@ -42,21 +87,33 @@ export function WorkflowRunCard({
   card,
   roomId,
   threadId = null,
+  eventId,
   sender,
   updatedAt,
   readOnly = false,
+  nested = false,
 }: WorkflowRunCardProps) {
   const { t } = useTranslation();
+  const language = useAppLanguageCode();
   const mx = useMatrixClient();
   const jotaiStore = useStore();
   const displayedRoom = useRoomOptionally();
   const room = mx.getRoom(roomId);
   const stored = useWorkflowRun(roomId, card.run);
-  const cardObservedAt = cardTimestamp(card, updatedAt);
+  const observedAt = useRef(Date.now());
+  const cardObservedAt = updatedAt ?? observedAt.current;
+  const [open, setOpen] = usePersistedDisclosure(
+    `${DISCLOSURE_KEY_PREFIX}workflow-receipt:${eventId ?? card.run}`
+  );
+  const panelId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const armReveal = useRevealOnOpen(open, toggleRef, panelRef);
 
-  useEffect(() => {
+  const publishCard = useCallback(() => {
     getWorkflowRunStore(mx).showCard(roomId, sender ?? '', card, cardObservedAt, threadId);
   }, [card, cardObservedAt, mx, roomId, sender, threadId]);
+  useEffect(publishCard, [publishCard]);
 
   const view = selectWorkflowRun(stored?.live, {
     sender: sender ?? '',
@@ -64,7 +121,8 @@ export function WorkflowRunCard({
     receivedAt: cardObservedAt,
     threadId,
   })!;
-  const isLive = isLiveWorkflowRunStatus(view.status);
+  const { status } = view;
+  const finished = isFinishedWorkflowStatus(status);
   const heading = workflowRunHeading(view, t);
   const phases = view.graph?.phases.length ? view.graph.phases : card.phases;
   const graphButton =
@@ -74,8 +132,9 @@ export function WorkflowRunCard({
         size="300"
         variant="Primary"
         fill="Soft"
+        className={css.GraphAction}
         onClick={() => {
-          getWorkflowRunStore(mx).showCard(roomId, sender ?? '', card, cardObservedAt, threadId);
+          publishCard();
           openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
         }}
       >
@@ -83,45 +142,103 @@ export function WorkflowRunCard({
       </Button>
     ) : null;
 
+  const footerGraph = !finished && graphButton;
+  const controls = room ? (
+    <WorkflowRunControls
+      room={room}
+      run={card.run}
+      view={view}
+      jobId={card.jobId}
+      threadId={threadId}
+      readOnly={readOnly}
+      leading={footerGraph}
+    />
+  ) : (
+    footerGraph && <div className={css.Actions}>{footerGraph}</div>
+  );
+  const footer = (
+    <div className={css.CardFooter}>
+      <WorkflowRunMetrics view={view} />
+      {controls}
+    </div>
+  );
+  const phaseDisclosure = <WorkflowPhasesDisclosure phases={phases} />;
+  const subtitle = finished ? workflowRunReceiptLine(view, t, language) : undefined;
+
   return (
     <section
-      className={css.Card}
+      className={finished ? (nested ? css.Nested : css.Surface) : css.Card}
       aria-label={heading}
+      data-message-disclosure=""
       data-workflow-run-card={card.run}
-      data-workflow-run-status={view.status}
+      data-workflow-run-status={status}
     >
-      <div className={css.Row} style={{ gap: '4px' }}>
-        <WorkflowRunTitleBadges heading={heading} view={view} showRunBadges />
-      </div>
-      <WorkflowRunDescription description={view.description} clamp />
-      {phases.length > 0 && (
-        <ul className={css.Phases} aria-label={t('mindroomUi.workflowRun.title')}>
-          {phases.map((phase) => (
-            <li key={phase} className={css.Pill} {...ownDirectionLine}>
-              {phase}
-            </li>
-          ))}
-        </ul>
-      )}
-      <WorkflowRunLiveStatus view={view} clamp />
-      <WorkflowRunMetrics view={view} />
-      {!isLive && view.error && (
-        <Text size="T200" className={css.ErrorLine} {...ownDirectionBlock}>
-          {view.error}
-        </Text>
-      )}
-      {room ? (
-        <WorkflowRunControls
-          room={room}
-          run={card.run}
-          view={view}
-          jobId={card.jobId}
-          threadId={threadId}
-          readOnly={readOnly}
-          leading={graphButton}
-        />
+      {finished ? (
+        <>
+          <div className={css.ReceiptHeader}>
+            <button
+              ref={toggleRef}
+              className={css.Toggle}
+              type="button"
+              aria-expanded={open}
+              aria-controls={panelId}
+              onClick={() => {
+                if (!open) armReveal();
+                setOpen(!open);
+              }}
+            >
+              <span className={css.StatusGlyph[status]} aria-hidden="true">
+                {WORKFLOW_FINISHED_GLYPH[status]}
+              </span>
+              <span className={VisuallyHidden}>{workflowRunStatusLabel(status, t)}</span>
+              <span className={css.HeaderText}>
+                <span className={css.ReceiptTitle} title={heading} {...ownDirectionLine}>
+                  {heading}
+                </span>
+                <span
+                  className={classNames(
+                    css.Subtitle,
+                    subtitle?.error === 'failed' && css.CriticalText,
+                    subtitle?.error === 'interrupted' && css.InterruptedText
+                  )}
+                  {...ownDirectionLine}
+                >
+                  {subtitle?.text}
+                </span>
+              </span>
+              <Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} aria-hidden />
+            </button>
+            {graphButton}
+          </div>
+          <div ref={panelRef} id={panelId} hidden={!open}>
+            <div className={css.Body}>
+              {hasWorkflowRunBadges(view) && (
+                <div className={css.Row}>
+                  <WorkflowRunBadges view={view} />
+                </div>
+              )}
+              <WorkflowRunDescription description={view.description} />
+              {view.error && (
+                <Text size="T200" className={css.ErrorLine} {...ownDirectionBlock}>
+                  {view.error}
+                </Text>
+              )}
+              {phaseDisclosure}
+              {footer}
+            </div>
+          </div>
+        </>
       ) : (
-        graphButton && <div className={css.Row}>{graphButton}</div>
+        <>
+          <div className={css.LiveHeader}>
+            <WorkflowRunTitleBadges heading={heading} view={view} />
+          </div>
+          <WorkflowRunDescription description={view.description} clamp />
+          <WorkflowRunLiveStatus view={view} compact />
+          <WorkflowRunProgress counts={view.counts} heading={heading} />
+          {phaseDisclosure}
+          {footer}
+        </>
       )}
     </section>
   );

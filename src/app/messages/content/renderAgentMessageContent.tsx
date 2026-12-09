@@ -57,6 +57,7 @@ import {
 } from '../../matrix/protocol/workflowRunContent';
 import { WorkflowQuestionCard } from '../workflow-run/WorkflowQuestionCard';
 import { WorkflowRunCard } from '../workflow-run/WorkflowRunCard';
+import { workflowRunCardUpdatedAt } from '../workflow-run/workflowRunLabels';
 import { readAgentNoticeMarker } from '../agentNoticeMarker';
 import { readTriggerHealth } from '../../matrix/protocol/triggerHealth';
 import { TriggerHealthNotice } from '../TriggerHealthNotice';
@@ -104,6 +105,7 @@ export type RenderAgentMessageContentOptions = {
   msgType: string;
   ts?: number;
   edited?: boolean;
+  workflowCardUpdatedAt?: number;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
   pendingSend?: boolean;
@@ -604,7 +606,10 @@ export const renderAgentMessageContent = (
         <WorkflowRunCard
           card={runCard}
           sender={mEvent?.getSender()}
-          updatedAt={mEvent?.replacingEvent()?.getTs() ?? mEvent?.getTs()}
+          updatedAt={
+            options.workflowCardUpdatedAt ??
+            workflowRunCardUpdatedAt(mEvent, mEvent?.replacingEvent() ?? undefined)
+          }
           {...common}
         />
       );

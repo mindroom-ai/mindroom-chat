@@ -9,6 +9,7 @@ import { MessageLayout } from '../preferences/settings';
 import { makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
+import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import type { MessageProps } from './Message';
 
 vi.unmock('../ui/glass/GlassPrimitives');
@@ -45,7 +46,8 @@ function RegisteredCanvas() {
 const mountMessage = async (
   withCanvas = false,
   onKeyDown?: MessageProps['onKeyDown'],
-  reactions?: ReactNode
+  reactions?: ReactNode,
+  appearance?: Partial<Pick<MessageProps, 'collapse' | 'embedded' | 'messageLayout'>>
 ) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
@@ -66,6 +68,7 @@ const mountMessage = async (
       reactions={reactions}
       onReplyClick={vi.fn()}
       data-message-id="$event"
+      {...appearance}
     >
       <p>plain reply</p>
       {canvas && <RegisteredCanvas />}
@@ -136,6 +139,29 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it.each([MessageLayout.Modern, MessageLayout.Bubble, MessageLayout.Compact])(
+    'keeps embedded messages focusable without timeline chrome (layout=%s)',
+    async (messageLayout) => {
+      const { text } = await mountMessage(false, undefined, undefined, {
+        collapse: true,
+        embedded: true,
+        messageLayout,
+      });
+      const message = row();
+      expect(message.contains(text)).toBe(true);
+      expect(
+        message.querySelector(`.${AvatarColumn}, .${BubbleContent}, [data-message-sender-line]`)
+      ).toBeNull();
+      expect(toolbarShown()).toBe(false);
+      expect(message.querySelector('time')).toBeNull();
+      await act(async () => message.focus());
+      expect(toolbarShown()).toBe(true);
+      expect(message.querySelector('[data-message-toolbar] time')?.getAttribute('datetime')).toBe(
+        new Date(100_000).toISOString()
+      );
+    }
+  );
+
   it('hit-tests text only once a finger rests, before holding selection on whitespace', async () => {
     allowMenuFocus();
     const text = await renderMessage();

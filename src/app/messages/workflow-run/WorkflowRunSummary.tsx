@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Button, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -14,13 +14,12 @@ import { sendWorkflowRunResume } from '../../matrix/protocol/workflowRunContent'
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { useSentCancels } from '../../matrix/state/sentCancels';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
+import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
 import type { WorkflowRunView } from '../live/workflowRunStore';
 import * as questionCss from '../question/QuestionCard.css';
 import {
-  formatWorkflowElapsed,
-  workflowRunCostLine,
-  workflowRunCountsLine,
   workflowRunLiveStatus,
+  workflowRunMetricParts,
   workflowRunStatusLabel,
 } from './workflowRunLabels';
 import * as css from './WorkflowRunCard.css';
@@ -35,17 +34,7 @@ export const useCanCancelBackgroundJob = (room: Room, readOnly = false): boolean
   );
 };
 
-/** Stop and Resume/Run again controls shared by the workflow run card and side panel. */
-export function WorkflowRunControls({
-  room,
-  run,
-  view,
-  jobId,
-  threadId,
-  readOnly = false,
-  leading,
-  onError,
-}: {
+type WorkflowRunControlsProps = {
   room: Room;
   run: string;
   view?: Pick<WorkflowRunView, 'status' | 'attempt' | 'requester'>;
@@ -54,13 +43,37 @@ export function WorkflowRunControls({
   readOnly?: boolean;
   leading?: ReactNode;
   onError?: (error: string | null) => void;
-}) {
+};
+
+/** Stop and Resume/Run again controls shared by the workflow run card and side panel. */
+export function WorkflowRunControls(props: WorkflowRunControlsProps) {
+  const { room, run, view } = props;
+  const status = view?.status ?? 'starting';
+  const actionState = isLiveWorkflowRunStatus(status) ? 'live' : status;
+  return (
+    <WorkflowRunAttemptControls
+      key={`${room.roomId}:${run}:${actionState}:${view?.attempt ?? 1}:${view?.requester ?? ''}`}
+      {...props}
+    />
+  );
+}
+
+function WorkflowRunAttemptControls({
+  room,
+  run,
+  view,
+  jobId,
+  threadId,
+  readOnly = false,
+  leading,
+  onError,
+}: WorkflowRunControlsProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const viewerId = mx.getUserId();
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const sentCancels = useSentCancels(room.roomId);
-  const [resumingAt, setResumingAt] = useState<{ status: string; attempt: number } | null>(null);
+  const [resumeDeadline, setResumeDeadline] = useState<number>();
   const [confirmingRunAgain, setConfirmingRunAgain] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const runAgainRef = useRef<HTMLButtonElement | null>(null);
@@ -68,17 +81,18 @@ export function WorkflowRunControls({
   const focusTargetRef = useRef<'cancel' | 'trigger' | null>(null);
 
   const status = view?.status ?? 'starting';
-  const attempt = view?.attempt ?? 1;
   const isLive = isLiveWorkflowRunStatus(status);
   const stopping = isLive && !!jobId && sentCancels.has(jobId);
-  const resuming =
-    resumingAt !== null && resumingAt.status === status && resumingAt.attempt === attempt;
+  const resuming = resumeDeadline !== undefined;
 
   useEffect(() => {
-    if (!resuming) return undefined;
-    const timer = window.setTimeout(() => setResumingAt(null), RESUME_TIMEOUT_MS);
+    if (resumeDeadline === undefined) return undefined;
+    const timer = window.setTimeout(
+      () => setResumeDeadline(undefined),
+      Math.max(0, resumeDeadline - Date.now())
+    );
     return () => window.clearTimeout(timer);
-  }, [resuming]);
+  }, [resumeDeadline]);
 
   const setError = (message: string | null) => {
     if (onError) onError(message);
@@ -87,20 +101,8 @@ export function WorkflowRunControls({
 
   const active = !readOnly && !!view;
   const showStop = active && isLive && !!jobId && canCancel;
-  const canResume =
-    active && !isLive && view.requester != null && !!viewerId && viewerId === view.requester;
-  const resumeMode = !canResume
-    ? null
-    : status === 'completed'
-      ? 'runAgain'
-      : status === 'failed' || status === 'cancelled' || status === 'interrupted'
-        ? 'resume'
-        : null;
-
-  useEffect(() => {
-    focusTargetRef.current = null;
-    setConfirmingRunAgain(false);
-  }, [run, status, attempt, resumeMode]);
+  const canResume = !readOnly && !isLive && viewerId && view?.requester === viewerId;
+  const resumeMode = canResume ? (status === 'completed' ? 'runAgain' : 'resume') : null;
 
   useEffect(() => {
     if (focusTargetRef.current === 'cancel' && confirmingRunAgain && !resuming) {
@@ -130,11 +132,11 @@ export function WorkflowRunControls({
   const resume = async () => {
     if (resuming) return;
     setError(null);
-    setResumingAt({ status, attempt });
+    setResumeDeadline(Date.now() + RESUME_TIMEOUT_MS);
     try {
       await sendWorkflowRunResume(mx, room, threadId, run);
     } catch {
-      setResumingAt(null);
+      setResumeDeadline(undefined);
       setError(t('activity.actions.failed'));
     }
   };
@@ -166,7 +168,6 @@ export function WorkflowRunControls({
           }}
         >
           <Button
-            key="confirm-run-again"
             type="button"
             size="300"
             variant="Primary"
@@ -180,7 +181,6 @@ export function WorkflowRunControls({
             <Text size="B300">{t('mindroomUi.workflowRun.confirmRunAgain')}</Text>
           </Button>
           <Button
-            key="cancel-run-again"
             ref={cancelRunAgainRef}
             type="button"
             size="300"
@@ -194,7 +194,6 @@ export function WorkflowRunControls({
       ) : (
         resumeMode && (
           <Button
-            key="resume"
             ref={resumeMode === 'runAgain' ? runAgainRef : undefined}
             type="button"
             size="300"
@@ -226,9 +225,9 @@ export function WorkflowRunControls({
   if (onError) return buttons;
   return (
     <>
-      {(leading || showStop || resumeMode) && <div className={css.Row}>{buttons}</div>}
+      {(leading || showStop || resumeMode) && <div className={css.Actions}>{buttons}</div>}
       {actionError && (
-        <Text role="alert" size="T200" className={questionCss.Failed}>
+        <Text role="alert" size="T200" className={`${questionCss.Failed} ${css.ActionError}`}>
           {actionError}
         </Text>
       )}
@@ -236,32 +235,28 @@ export function WorkflowRunControls({
   );
 }
 
-export function WorkflowRunTitleBadges({
-  heading,
+type RunBadgesView = Pick<WorkflowRunView, 'name' | 'title' | 'status' | 'attempt' | 'large'>;
+
+const workflowSlug = (view?: RunBadgesView) =>
+  view?.title && view.name !== view.title ? view.name : undefined;
+
+export const hasWorkflowRunBadges = (view: RunBadgesView): boolean =>
+  Boolean(workflowSlug(view)) || view.attempt > 1 || view.large;
+
+export function WorkflowRunBadges({
   view,
-  showRunBadges = false,
-  asHeading = false,
+  showRunBadges = true,
 }: {
-  heading: string;
-  view?: Pick<WorkflowRunView, 'name' | 'title' | 'status' | 'attempt' | 'large'>;
+  view?: RunBadgesView;
   showRunBadges?: boolean;
-  asHeading?: boolean;
 }) {
   const { t } = useTranslation();
+  const slug = workflowSlug(view);
   return (
     <>
-      {asHeading ? (
-        <Text as="h2" size="H4" truncate {...ownDirectionLine}>
-          {heading}
-        </Text>
-      ) : (
-        <Text as="span" size="T400" className={css.Title} {...ownDirectionLine}>
-          {heading}
-        </Text>
-      )}
-      {view?.name && view.title && view.name !== view.title && (
-        <span className={css.Pill} {...ownDirectionLine}>
-          {view.name}
+      {slug && (
+        <span className={css.Slug} title={slug} {...ownDirectionLine}>
+          {slug}
         </span>
       )}
       {showRunBadges && view && view.attempt > 1 && (
@@ -272,12 +267,75 @@ export function WorkflowRunTitleBadges({
       {showRunBadges && view?.large && (
         <span className={css.Pill}>{t('mindroomUi.workflowRun.largeRun')}</span>
       )}
+    </>
+  );
+}
+
+export function WorkflowRunTitleBadges({
+  heading,
+  view,
+  asHeading = false,
+}: {
+  heading: string;
+  view?: RunBadgesView;
+  asHeading?: boolean;
+}) {
+  const { t } = useTranslation();
+  const badges = <WorkflowRunBadges view={view} showRunBadges={!asHeading} />;
+  return (
+    <>
+      {asHeading ? (
+        <>
+          <Text as="h2" size="H4" truncate {...ownDirectionLine}>
+            {heading}
+          </Text>
+          {badges}
+        </>
+      ) : (
+        <div className={css.LiveIdentity}>
+          <span className={css.LiveHeadline}>
+            <span
+              className={
+                view?.status === 'waiting'
+                  ? css.LiveStatusDot.waiting
+                  : `${css.LiveStatusDot.active} ${css.Pulse}`
+              }
+              aria-hidden="true"
+            />
+            <span className={css.Title} title={heading} {...ownDirectionBlock}>
+              {heading}
+            </span>
+          </span>
+          {badges}
+        </div>
+      )}
       {view && (
         <span className={css.StatusPill[view.status]}>
           {workflowRunStatusLabel(view.status, t)}
         </span>
       )}
     </>
+  );
+}
+
+export function WorkflowPhasesDisclosure({ phases }: { phases: readonly string[] }) {
+  const { t } = useTranslation();
+  const detailsRef = useDetailsRevealOnOpen();
+  if (!phases.length) return null;
+  return (
+    <details ref={detailsRef} className={css.PhasesDetails}>
+      <summary className={css.PhasesSummary}>
+        <Icon size="50" src={Icons.ChevronBottom} className={css.PhasesChevron} aria-hidden />
+        {t('mindroomUi.workflowRun.phases', { count: phases.length })}
+      </summary>
+      <ul className={css.Phases}>
+        {phases.map((phase, index) => (
+          <li key={index} className={css.Pill} title={phase} {...ownDirectionLine}>
+            {phase}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -301,16 +359,25 @@ export function WorkflowRunDescription({
   );
 }
 
-export function WorkflowRunLiveStatus({ view, clamp }: { view: WorkflowRunView; clamp?: boolean }) {
+export function WorkflowRunLiveStatus({
+  view,
+  compact,
+}: {
+  view: WorkflowRunView;
+  compact?: boolean;
+}) {
   const liveStatus = workflowRunLiveStatus(view);
   if (!liveStatus) return null;
+  const tone = view.status === 'waiting' ? 'waiting' : 'active';
   return (
-    <div className={css.LiveStatus} data-workflow-live-status="true" {...ownDirectionBlock}>
-      <span
-        className={css.LiveStatusDot[view.status === 'waiting' ? 'waiting' : 'active']}
-        aria-hidden="true"
-      />
-      <Text as="span" size="T200" className={clamp ? css.ClampedSummaryText : css.SummaryText}>
+    <div className={css.LiveStatus[tone]} data-workflow-live-status="true">
+      {!compact && <span className={css.LiveStatusDot[tone]} aria-hidden="true" />}
+      <Text
+        as="span"
+        size="T200"
+        className={compact ? css.ClampedSummaryText : css.SummaryText}
+        {...ownDirectionBlock}
+      >
         {liveStatus}
       </Text>
     </div>
@@ -330,39 +397,38 @@ export function WorkflowRunMetrics({
   const language = useAppLanguageCode();
   const isLive = isLiveWorkflowRunStatus(view.status);
   const ticked = useLiveClock(isLive && now === undefined);
-  const failedTotal = view.counts.failed + view.counts.indeterminate;
-  const costText = workflowRunCostLine(view.usage, t, language);
-  const elapsedText = formatWorkflowElapsed(
-    view.startedAt,
-    view.endedAt,
-    isLive ? (now ?? ticked) : null,
-    language
+  const { counts, ...parts } = workflowRunMetricParts(
+    view,
+    t,
+    language,
+    isLive ? (now ?? ticked) : null
   );
+  const metrics = {
+    counts,
+    reused:
+      view.counts.cached > 0 && t('mindroomUi.workflowRun.reused', { count: view.counts.cached }),
+    ...parts,
+  };
   return (
-    <div className={css.Row}>
+    <div className={css.Metrics}>
       {leading}
-      <Text as="span" size="T200" priority="300">
-        {workflowRunCountsLine(view, t)}
-      </Text>
-      {view.counts.cached > 0 && (
-        <Text as="span" size="T200" priority="300">
-          {t('mindroomUi.workflowRun.reused', { count: view.counts.cached })}
-        </Text>
-      )}
-      {failedTotal > 0 && (
-        <Text as="span" size="T200" className={css.CriticalText}>
-          {t('mindroomUi.workflowRun.failedCount', { count: failedTotal })}
-        </Text>
-      )}
-      {costText && (
-        <Text as="span" size="T200" priority="300">
-          {costText}
-        </Text>
-      )}
-      {elapsedText && (
-        <Text as="span" size="T200" priority="300">
-          {elapsedText}
-        </Text>
+      {Object.entries(metrics).map(
+        ([key, text]) =>
+          text && (
+            <span key={key} className={css.Metric}>
+              {key !== 'counts' && (
+                <span className={css.Muted} aria-hidden="true">
+                  ·
+                </span>
+              )}
+              <span
+                className={key === 'failed' ? css.CriticalText : css.Muted}
+                {...ownDirectionLine}
+              >
+                {text}
+              </span>
+            </span>
+          )
       )}
     </div>
   );

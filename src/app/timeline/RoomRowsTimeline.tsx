@@ -17,17 +17,22 @@ import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
-import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
+import {
+  hasThreadReplies,
+  useTimelineMessageFeature,
+} from './message-rendering/useTimelineMessageFeature';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
+import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
+import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import {
   useRetryAfterPageWithoutRows,
@@ -88,6 +93,8 @@ export function RoomRowsTimeline({
   const showThreadRepliesInRoom = viewMode === 'classic';
   const {
     threadFilteredEvents: loadedRoomRows,
+    threadFilteredEventEntries: loadedRoomEntries,
+    readUptoAbsoluteIndex,
     activeTimelineRange: stateRange,
     naturalHiddenThreadRootIds,
   } = windowState;
@@ -101,10 +108,16 @@ export function RoomRowsTimeline({
   );
   const roomUnread = !!useRoomUnread(room.roomId, roomToUnreadAtom);
   const viewKey = `${room.roomId}|`;
+  const findScopeKey = `${viewKey}|${viewMode}`;
   const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);
   const suppressFocusPaginationRef = useRef(false);
   const [decryptRevision, repaintDecrypted] = useReducer((v: number) => v + 1, 0);
   const [findSearching, setFindSearching] = useState(false);
+  // Keep the last Find result standalone when grouping resumes.
+  const [findResultId, setFindResultId] = useViewScopedState<string | undefined>(
+    findScopeKey,
+    () => undefined
+  );
   const [, forceRender] = useReducer((v: number) => v + 1, 0);
   const threadRecordMapRef = useLatestRef(threadIndex.threadRecordMap);
   const firstRoomTimelineRef = useLatestRef(state.timeline.linkedTimelines[0]);
@@ -263,12 +276,51 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
+  const workflowRunShelves = useWorkflowRunShelfPlan(
+    useMemo(() => {
+      void rowDataRevision;
+      const { start } = stateRange;
+      return {
+        roomId: room.roomId,
+        // Do not hide a visible member under an anchor outside the current room window.
+        events: state.loadedWindowRows,
+        viewerId,
+        timelineSetFor: timelineSetForRow,
+        isHidden: isHiddenBeforeFolding,
+        pinnedIds: membershipPinnedIds,
+        findResultId,
+        hasThreadReplies: (id: string) =>
+          !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+        readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
+        getAbsoluteIndex: (index: number) => {
+          const entry = loadedRoomEntries[start + index];
+          return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
+        },
+      };
+    }, [
+      rowDataRevision,
+      stateRange,
+      room.roomId,
+      state.loadedWindowRows,
+      loadedRoomEntries,
+      viewerId,
+      timelineSetForRow,
+      isHiddenBeforeFolding,
+      membershipPinnedIds,
+      findResultId,
+      showThreadRepliesInRoom,
+      threadIndex.threadRecordMap,
+      latestAtTop,
+      readUptoAbsoluteIndex,
+    ]),
+    !findSearching
+  );
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
     enabled: true,
     events: loadedRoomRows,
-    entries: windowState.threadFilteredEventEntries,
+    entries: loadedRoomEntries,
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
@@ -618,6 +670,7 @@ export function RoomRowsTimeline({
       approvalTimeline,
       voiceTranscripts,
       pasteAttachments,
+      workflowRunShelves,
       handleOpenReply,
     }),
     [
@@ -625,6 +678,7 @@ export function RoomRowsTimeline({
       approvalTimeline,
       voiceTranscripts,
       pasteAttachments,
+      workflowRunShelves,
       handleOpenReply,
     ]
   );
@@ -658,7 +712,7 @@ export function RoomRowsTimeline({
     windowState.readUptoAbsoluteIndex,
   ]);
   const find = useTimelineFind({
-    scopeKey: `${viewKey}|${viewMode}`,
+    scopeKey: findScopeKey,
     findEnabled: state.timelineFindEnabled,
     passiveHighlightTerms: state.overviewHighlightTerms,
     containerRef: state.defaultFindPaneRef,
@@ -672,6 +726,7 @@ export function RoomRowsTimeline({
     encrypted: !!room.hasEncryptionStateEvent?.(),
     onDecrypted: repaintDecrypted,
     onSearchActivity: setFindSearching,
+    onRevealEvent: setFindResultId,
     scrollToEvent: (id) => {
       const index = roomRows.findIndex((event) => event.getId() === id);
       return index >= 0 && scrollToItem(index, { align: 'center' });

@@ -133,7 +133,7 @@ export const liveDocsContent = (docs: LiveDocs, renderMarkdown: boolean): IConte
  * live frames put them, so the line keeps one look while frames and checkpoints alternate.
  * Content whose body and HTML do not both end in those lines stays as it is.
  */
-const withWarmupActivity = (content: IContent): IContent => {
+export const withWarmupActivity = (content: IContent): IContent => {
   const suffix = content[WARMUP_SUFFIX_KEY];
   const { body } = content;
   if (typeof suffix !== 'string' || !suffix || typeof body !== 'string') return content;
