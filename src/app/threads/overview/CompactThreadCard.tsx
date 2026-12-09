@@ -23,6 +23,7 @@ import { ownDirectionBlock } from '../../ui/directional';
 import { popBadge, restartCssAnimation } from '../../ui/cssMotion';
 import { motionAllowed } from '../../ui/listMotion';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { OverflowChip } from '../ThreadContextBanner.css';
 import { ThreadForkedBadge } from '../fork/ThreadForkedBadge';
 import { useForkParentRoom, useThreadTitle } from '../fork/ThreadForkDivider';
@@ -36,6 +37,7 @@ export type CompactThreadCardProps = {
   freeText?: string;
   otherMatchingParticipants?: string[];
   onClick: (threadRootId: string, summaryText?: string) => void;
+  onOpenBeside?: () => void;
   /**
    * Shown in the card under the thread's summary, with controls of its own, such as a call's row:
    * the card then holds the button that opens the thread, beside it.
@@ -114,6 +116,7 @@ const MOBILE_MAX_TAGS = 2;
 function CompactThreadCardBase({
   viewModel,
   onClick,
+  onOpenBeside,
   attachment,
   badges,
   roomName,
@@ -229,7 +232,20 @@ function CompactThreadCardBase({
       ref={attachment ? undefined : cardRef}
       className={attachment ? css.CardButton : cardClassName}
       type="button"
-      onClick={() => onClick(id.threadRootId, primarySummaryText)}
+      onClick={(event) => {
+        if (
+          onOpenBeside &&
+          event.button === 0 &&
+          !event.altKey &&
+          !event.shiftKey &&
+          (usesCommandKey() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+        ) {
+          event.preventDefault();
+          onOpenBeside();
+          return;
+        }
+        onClick(id.threadRootId, primarySummaryText);
+      }}
       data-thread-root-id={id.threadRootId}
       data-thread-later-resting={restingLater ? 'true' : undefined}
       data-attention-state={attentionState}

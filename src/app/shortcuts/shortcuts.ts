@@ -188,6 +188,12 @@ const DEFINITIONS = {
     group: 'rooms',
     field: 'empty',
   },
+  openThreadBeside: {
+    keys: 'mod+enter',
+    labelKey: 'shortcuts.actions.openThreadBeside',
+    group: 'rooms',
+    field: 'never',
+  },
   leaveThread: {
     keys: 'alt+left',
     labelKey: 'shortcuts.actions.leaveThread',

@@ -185,7 +185,8 @@ export const CompactThreadCardRow = React.memo(
     // A card the room page could show in its second column drags there, pressed with a mouse (a
     // finger or a pen keeps its swipe and long press). A plain click still opens it: a drag needs
     // the mouse to move.
-    const offered = !!useContext(SecondThreadContext)?.offers(roomId, rootId);
+    const secondThread = useContext(SecondThreadContext);
+    const offered = !!secondThread?.offers(roomId, rootId);
     const [mousePressed, setMousePressed] = useState(false);
     const draggable = offered && mousePressed;
 
@@ -256,6 +257,9 @@ export const CompactThreadCardRow = React.memo(
                   freeText={freeText}
                   otherMatchingParticipants={otherMatchingParticipants}
                   onClick={onThreadClick}
+                  onOpenBeside={
+                    offered && secondThread ? () => secondThread.open(roomId, rootId) : undefined
+                  }
                   attachment={callRow && <LazyCallRow {...callRow} />}
                   badges={badges}
                   room={room}

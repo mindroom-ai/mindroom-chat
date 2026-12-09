@@ -280,6 +280,14 @@ describe('ThreadActionsMenu rows', () => {
       expect(rowOf(items, 'openBeside')?.querySelector('svg')?.innerHTML).toBe(
         glyph(Icons.ThreadPlus)
       );
+      expect(rowOf(items, 'openBeside')?.getAttribute('aria-keyshortcuts')).toBe('Control+Enter');
+      expect(rowOf(items, 'openBeside')?.querySelector('[data-keys="Ctrl+Enter"]')).not.toBeNull();
+    });
+
+    it('omits the shortcut hint but keeps the action in a shortcutless menu', () => {
+      const items = menuIn({ offers: () => true, open: vi.fn() }, { shortcutless: true });
+      expect(rowOf(items, 'openBeside')?.hasAttribute('aria-keyshortcuts')).toBe(false);
+      expect(rowOf(items, 'openBeside')?.querySelector('[data-keys]')).toBeNull();
     });
 
     it('selecting Open in second column opens the thread and closes the menu', () => {

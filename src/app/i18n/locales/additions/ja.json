@@ -660,7 +660,8 @@
         "appUpdates": "アップデート, 更新, バージョン, アップグレード, 再起動",
         "iosMicrophonePriority": "マイク、マイクロフォン、AirPods、エアポッズ、Bluetooth、ブルートゥース、オーディオ、音声入力、音声、ボイスメッセージ",
         "mediaCompression": "スクリーンショット, 画面録画, 画像, 動画, 圧縮, アップロードサイズ",
-        "autoZipLargeFiles": "zip, アーカイブ, 圧縮, json, csv, ログ, 大きなファイル, アップロードサイズ"
+        "autoZipLargeFiles": "zip, アーカイブ, 圧縮, json, csv, ログ, 大きなファイル, アップロードサイズ",
+        "threadLayout": "スレッドのレイアウト、横並び、分割表示、列、全ページ"
       },
       "errorReports": {
         "title": "エラーレポートを送信",
@@ -697,6 +698,10 @@
       "autoZipLargeFiles": {
         "title": "大きなファイルを圧縮 (.zip)",
         "description": "アップロード前に 1 MB を超える圧縮可能なファイルを自動で .zip に圧縮します。どの添付ファイルでも元のファイルを使用できます。"
+      },
+      "threadLayout": {
+        "title": "スレッドをメッセージの横に開く",
+        "description": "画面が広いときに、スレッドをページ全体ではなく、ルームのメッセージの横にある列に開きます。"
       }
     },
     "createChat": {
@@ -2378,6 +2383,7 @@
       "previousThread": "前のスレッドにフォーカス",
       "nextThread": "次のスレッドにフォーカス",
       "openThread": "スレッド一覧へ移動し、次にフォーカス中のスレッドを開く",
+      "openThreadBeside": "フォーカス中のスレッドを2列目で開く",
       "leaveThread": "開いているスレッドから戻り、次にスレッド一覧から戻る",
       "resolveThread": "開いている、またはフォーカス中のスレッドを解決または再開",
       "undoResolve": "スレッドの解決を元に戻す",

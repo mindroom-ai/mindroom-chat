@@ -120,6 +120,47 @@ const makeViewModel = (
   ...overrides,
 });
 
+describe('opening a card with a modifier click', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it.each<[string, MouseEventInit, boolean]>([
+    ['MacIntel', { metaKey: true }, true],
+    ['Linux x86_64', { ctrlKey: true }, true],
+    ['MacIntel', { ctrlKey: true }, false],
+    ['Linux x86_64', { metaKey: true }, false],
+    ['MacIntel', { metaKey: true, ctrlKey: true }, false],
+    ['MacIntel', { metaKey: true, shiftKey: true }, false],
+    ['Linux x86_64', { ctrlKey: true, altKey: true }, false],
+    ['Linux x86_64', { ctrlKey: true, button: 1 }, false],
+    ['Linux x86_64', {}, false],
+  ])(
+    'on %s with %j, opens beside only for the exact primary chord (%s)',
+    (platform, init, beside) => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+      const onClick = vi.fn();
+      const onOpenBeside = vi.fn();
+      render(
+        <CompactThreadCard
+          viewModel={makeViewModel({ primarySummaryText: 'Thread summary' })}
+          onClick={onClick}
+          onOpenBeside={onOpenBeside}
+        />
+      );
+      expect(fireEvent.click(screen.getByRole('button'), init)).toBe(!beside);
+      if (beside) {
+        expect(onOpenBeside).toHaveBeenCalledOnce();
+        expect(onClick).not.toHaveBeenCalled();
+      } else {
+        expect(onOpenBeside).not.toHaveBeenCalled();
+        expect(onClick).toHaveBeenCalledExactlyOnceWith('$thread', 'Thread summary');
+      }
+    }
+  );
+});
+
 describe('participant model badges', () => {
   afterEach(cleanup);
   const agent = {

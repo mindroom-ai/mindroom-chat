@@ -676,7 +676,8 @@
         "appUpdates": "update, updates, bijwerken, versie, upgrade, herstart, opnieuw opstarten",
         "iosMicrophonePriority": "microfoon, mic, AirPods, Bluetooth, audio, dicteren, spraak, spraakberichten",
         "mediaCompression": "schermafbeeldingen, schermopnamen, afbeeldingen, video’s, compressie, uploadgrootte",
-        "autoZipLargeFiles": "zip, archief, comprimeren, json, csv, log, grote bestanden, uploadgrootte"
+        "autoZipLargeFiles": "zip, archief, comprimeren, json, csv, log, grote bestanden, uploadgrootte",
+        "threadLayout": "threadindeling, naast elkaar, gesplitste weergave, kolom, volledige pagina"
       },
       "errorReports": {
         "title": "Foutrapporten versturen",
@@ -713,6 +714,10 @@
       "autoZipLargeFiles": {
         "title": "Grote bestanden comprimeren (.zip)",
         "description": "Comprimeer comprimeerbare bestanden groter dan 1 MB automatisch als .zip voordat je ze uploadt. Je kunt voor elke bijlage nog steeds het origineel gebruiken."
+      },
+      "threadLayout": {
+        "title": "Threads naast de berichten openen",
+        "description": "Op brede schermen worden threads geopend in een kolom naast de berichten in de kamer, in plaats van op de hele pagina."
       }
     },
     "createChat": {
@@ -2468,6 +2473,7 @@
       "previousThread": "Vorige thread selecteren",
       "nextThread": "Volgende thread selecteren",
       "openThread": "Naar de threads, daarna de geselecteerde openen",
+      "openThreadBeside": "De geselecteerde thread in een tweede kolom openen",
       "leaveThread": "Open thread verlaten, daarna de threads",
       "resolveThread": "Open of geselecteerde thread oplossen of heropenen",
       "undoResolve": "Oplossen van de thread ongedaan maken",

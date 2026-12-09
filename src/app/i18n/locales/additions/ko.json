@@ -660,7 +660,8 @@
         "appUpdates": "업데이트, 버전, 업그레이드, 재시작, 다시 시작",
         "iosMicrophonePriority": "마이크, 마이크로폰, AirPods, 에어팟, Bluetooth, 블루투스, 오디오, 받아쓰기, 음성 입력, 음성 메시지",
         "mediaCompression": "스크린샷, 화면 녹화, 이미지, 동영상, 압축, 업로드 크기",
-        "autoZipLargeFiles": "zip, 아카이브, 압축, json, csv, 로그, 대용량 파일, 업로드 크기"
+        "autoZipLargeFiles": "zip, 아카이브, 압축, json, csv, 로그, 대용량 파일, 업로드 크기",
+        "threadLayout": "스레드 레이아웃, 나란히, 분할 보기, 열, 전체 페이지"
       },
       "errorReports": {
         "title": "오류 보고서 보내기",
@@ -697,6 +698,10 @@
       "autoZipLargeFiles": {
         "title": "대용량 파일 압축 (.zip)",
         "description": "업로드하기 전에 1 MB를 초과하는 압축 가능한 파일을 자동으로 .zip으로 압축합니다. 어떤 첨부 파일이든 원본을 그대로 사용할 수 있습니다."
+      },
+      "threadLayout": {
+        "title": "메시지 옆에 스레드 열기",
+        "description": "넓은 화면에서는 스레드가 페이지 전체를 채우는 대신 대화방 메시지 옆의 열에 열립니다."
       }
     },
     "createChat": {
@@ -2378,6 +2383,7 @@
       "previousThread": "이전 스레드 선택",
       "nextThread": "다음 스레드 선택",
       "openThread": "스레드 목록으로 이동한 다음 선택한 스레드 열기",
+      "openThreadBeside": "선택한 스레드를 두 번째 열에서 열기",
       "leaveThread": "열린 스레드에서 나간 다음 스레드 목록에서 나가기",
       "resolveThread": "열린 스레드 또는 선택한 스레드 해결 또는 다시 열기",
       "undoResolve": "스레드 해결 실행 취소",

@@ -660,7 +660,8 @@
         "appUpdates": "更新, 版本, 升级, 重启",
         "iosMicrophonePriority": "麦克风、话筒、AirPods、蓝牙、Bluetooth、音频、听写、语音输入、语音消息",
         "mediaCompression": "截图, 录屏, 图片, 视频, 压缩, 上传大小",
-        "autoZipLargeFiles": "zip, 归档, 压缩, json, csv, 日志, 大文件, 上传大小"
+        "autoZipLargeFiles": "zip, 归档, 压缩, json, csv, 日志, 大文件, 上传大小",
+        "threadLayout": "讨论串布局、并排、分栏、列、整页"
       },
       "errorReports": {
         "title": "发送错误报告",
@@ -697,6 +698,10 @@
       "autoZipLargeFiles": {
         "title": "压缩大文件 (.zip)",
         "description": "在上传前自动将超过 1 MB 的可压缩文件压缩为 .zip。您仍然可以为任意附件选择原文件。"
+      },
+      "threadLayout": {
+        "title": "在消息旁打开讨论串",
+        "description": "在宽屏上，讨论串会在房间消息旁的一栏中打开，而不是占据整个页面。"
       }
     },
     "createChat": {
@@ -2378,6 +2383,7 @@
       "previousThread": "选中上一个讨论串",
       "nextThread": "选中下一个讨论串",
       "openThread": "前往讨论串列表，再打开选中的讨论串",
+      "openThreadBeside": "在第二栏打开选中的讨论串",
       "leaveThread": "离开当前讨论串，再离开讨论串列表",
       "resolveThread": "解决或重新打开当前或选中的讨论串",
       "undoResolve": "撤消讨论串的已解决标记",

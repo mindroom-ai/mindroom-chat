@@ -12,6 +12,7 @@ import {
   pendingRoamingSettingsKey,
   roamingAccountContentAtom,
 } from '../../preferences/roamingSettings';
+import { threadLayoutAtom } from '../../room/threadLayout';
 import { Chats } from './Chats';
 
 vi.mock('../../ui/SettingTile', () => ({
@@ -32,7 +33,8 @@ vi.mock('../../ui/SettingTile', () => ({
   ),
 }));
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (original) => ({
+  ...(await original<typeof import('folds')>()),
   Switch: ({
     'aria-label': label,
     value,
@@ -137,6 +139,36 @@ afterEach(() => {
 
 describe('Chats settings page', () => {
   const microphoneSwitch = { role: 'switch', 'aria-label': 'Prefer built-in mic' };
+
+  it('shares the device-wide thread layout with the room banner and defaults to full', () => {
+    const storageKey = pendingRoamingSettingsKey('@alice:example.org', 'ALICEPHONE');
+    store.set(pendingRoamingSettingsAtom, { storageKey, values: {} });
+    renderChats();
+
+    const messages = renderer.root.findByProps({ 'data-section-title': 'Messages' });
+    const ids = messages
+      .findAll((node) => typeof node.props['data-focus-id'] === 'string')
+      .map((node) => node.props['data-focus-id']);
+    expect(ids.slice(-2)).toEqual(['urlPreview', 'threadLayout']);
+    const tile = messages.findByProps({ 'data-focus-id': 'threadLayout' });
+    const toggle = tile.findByProps({
+      role: 'switch',
+      'aria-label': 'Open threads beside messages',
+    });
+    expect(toggle.props['aria-checked']).toBe(false);
+
+    for (const layout of ['beside', 'full'] as const) {
+      act(() => {
+        toggle.props.onClick();
+      });
+      expect(store.get(threadLayoutAtom)).toBe(layout);
+      expect(localStorage.getItem('mindroom.threadColumn.layout')).toBe(JSON.stringify(layout));
+      expect(toggle.props['aria-checked']).toBe(layout === 'beside');
+    }
+    act(() => store.set(threadLayoutAtom, 'beside'));
+    expect(toggle.props['aria-checked']).toBe(true);
+    expect(store.get(pendingRoamingSettingsAtom).values).toEqual({});
+  });
 
   it('lets native iOS users toggle the built-in microphone after the voice shortcut without roaming it', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);

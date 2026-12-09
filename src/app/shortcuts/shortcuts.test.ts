@@ -208,6 +208,7 @@ describe('formatShortcut and ariaShortcut', () => {
     ['undoResolve', '⌘Z', 'Ctrl+Z'],
     ['nextThread', '⌘⌥↓', 'Ctrl+Alt+↓'],
     ['openThread', '⌥→', 'Alt+→'],
+    ['openThreadBeside', '⌘↵', 'Ctrl+Enter'],
     ['leaveThread', '⌥←', 'Alt+←'],
     ['focusComposer', 'Esc', 'Esc'],
     ['zoomIn', '⌘+', 'Ctrl++'],
@@ -283,6 +284,16 @@ describe('findShortcut', () => {
     for (const tag of ['input', 'textarea']) {
       const target = document.createElement(tag);
       expect(findShortcut({ ...undo, target }, pending)).toBeUndefined();
+    }
+  });
+
+  it('keeps Mod+Enter for the composer whether or not it holds a draft', () => {
+    const openBeside = press({ key: 'Enter', ctrlKey: true });
+    const target = document.createElement('button');
+    expect(SHORTCUTS.openThreadBeside.group).toBe('rooms');
+    expect(findShortcut({ ...openBeside, target }, context())).toBe('openThreadBeside');
+    for (const html of ['', '<p>draft</p>']) {
+      expect(findShortcut({ ...openBeside, target: composer(html) }, context())).toBeUndefined();
     }
   });
 

@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { cleanup, renderHook } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
-import type { ShortcutId } from '../shortcuts/shortcuts';
+import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
+import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
+import { usesCommandKey, type ShortcutId } from '../shortcuts/shortcuts';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
@@ -14,6 +16,13 @@ import {
   focusCompactCard,
 } from '../threads/overview/compactCardKeys';
 import { useThreadKeys } from './useThreadKeys';
+
+vi.mock('../shell/shortcuts/ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
+vi.mock('../shell/shortcuts/ShortcutHints', () => ({
+  ShortcutHints: () => null,
+  useShortcutHintHold: () => false,
+}));
+vi.mock('../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
 
 const ROOM = '!room:server';
 const onExitThread = vi.fn();
@@ -27,7 +36,11 @@ let area: HTMLElement;
 const card = (id: string): HTMLElement =>
   area.querySelector<HTMLElement>(`[data-thread-root-id="${id}"]`)!;
 
-const mount = (openThreadId?: string, viewMode: RoomViewMode = 'compact') =>
+const mount = (
+  openThreadId?: string,
+  viewMode: RoomViewMode = 'compact',
+  second?: SecondThreadControl
+) =>
   renderHook(
     ({ threadId }: { threadId: string | undefined }) =>
       useThreadKeys({
@@ -43,7 +56,9 @@ const mount = (openThreadId?: string, viewMode: RoomViewMode = 'compact') =>
     {
       initialProps: { threadId: openThreadId },
       wrapper: ({ children }: { children: ReactNode }) => (
-        <Provider store={store}>{children}</Provider>
+        <Provider store={store}>
+          <SecondThreadContext value={second}>{children}</SecondThreadContext>
+        </Provider>
       ),
     }
   );
@@ -124,6 +139,51 @@ describe('useThreadKeys', () => {
     expect(press('openThread')).toBe(true);
     expect(opened).toHaveBeenCalledWith('$a');
     expect(onOpenThread).not.toHaveBeenCalled();
+  });
+
+  describe('Mod+Enter', () => {
+    const open = vi.fn();
+    const offers = vi.fn((_roomId: string, rootId: string) => rootId === '$b');
+    const key = () =>
+      fireEvent.keyDown(document.activeElement!, {
+        key: 'Enter',
+        ctrlKey: !usesCommandKey(),
+        metaKey: usesCommandKey(),
+      });
+
+    beforeEach(() => {
+      render(<ShortcutRoot />);
+    });
+
+    it('opens the focused card in the second column and cancels native button activation', () => {
+      mount('$a', 'compact', { offers, open });
+      card('$b').focus();
+      expect(key()).toBe(false);
+      expect(offers).toHaveBeenCalledWith(ROOM, '$b');
+      expect(open).toHaveBeenCalledExactlyOnceWith(ROOM, '$b');
+      expect(opened).not.toHaveBeenCalled();
+    });
+
+    it('does not consume the key when no visible focused card is offered', () => {
+      mount('$a', 'compact', { offers, open });
+      expect(key()).toBe(true);
+      card('$a').focus();
+      expect(key()).toBe(true);
+      card('$b').focus();
+      store.set(conversationBehindPanelAtom, true);
+      expect(key()).toBe(true);
+      store.set(conversationBehindPanelAtom, false);
+      card('$b').setAttribute('inert', '');
+      expect(key()).toBe(true);
+      expect(offers).toHaveBeenCalledExactlyOnceWith(ROOM, '$a');
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('leaves Enter alone when there is no second column', () => {
+      mount();
+      card('$b').focus();
+      expect(key()).toBe(true);
+    });
   });
 
   it('goes to the card of the thread just left, and opens that thread where no cards show', () => {

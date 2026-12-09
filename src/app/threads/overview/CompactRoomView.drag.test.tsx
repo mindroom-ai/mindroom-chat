@@ -8,6 +8,7 @@ import {
   type SecondThreadControl,
   THREAD_DRAG_TYPE,
 } from '../../navigation/secondThread';
+import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { CompactRoomView } from './CompactRoomView';
 
 const ROOM_ID = '!room:example.org';
@@ -169,3 +170,27 @@ describe('dragging a compact thread card toward the second column', () => {
     expect(onThreadClick.mock.calls[0]?.[0]).toBe('$b');
   });
 });
+
+it.each(['offered', 'declined', 'no second column'])(
+  'uses the ordinary thread click unless a second column is offered (%s)',
+  (availability) => {
+    const onThreadClick = vi.fn();
+    const open = vi.fn();
+    const offers = vi.fn(() => availability === 'offered');
+    const second = availability === 'no second column' ? undefined : { offers, open };
+    render(<SecondThreadContext value={second}>{list(['$b'], onThreadClick)}</SecondThreadContext>);
+
+    const click = usesCommandKey() ? { metaKey: true } : { ctrlKey: true };
+    expect(fireEvent.click(shellOf('$b').querySelector('[data-thread-root-id]')!, click)).toBe(
+      availability !== 'offered'
+    );
+    if (availability === 'offered') {
+      expect(offers).toHaveBeenCalledWith(ROOM_ID, '$b');
+      expect(open).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$b');
+      expect(onThreadClick).not.toHaveBeenCalled();
+    } else {
+      expect(open).not.toHaveBeenCalled();
+      expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$b', undefined);
+    }
+  }
+);
