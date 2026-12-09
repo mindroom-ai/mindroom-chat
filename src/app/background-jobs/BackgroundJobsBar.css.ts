@@ -89,6 +89,7 @@ export const Bar = style([
 ]);
 
 export const WithThreads = style({ vars: { [actionSlots]: '2' } });
+export const WithServiceInventory = style({});
 
 // Listed, the bar spans the dock's whole line (DockBars, in RoomOverlay.css, holds it), over the
 // typing strip beside it, which keeps its place, so the dock keeps its rows whatever changes while
@@ -587,9 +588,23 @@ globalStyle(`${Status} > ${InlineTyping}:not([data-typing-count])`, {
   '@container': { [compactJumpArea]: { maxInlineSize: '40%' } },
 });
 const inlineStatus = `${Status}:has(> ${InlineTyping})`;
+export const CompactTitle = style({
+  ...truncate,
+  display: 'none',
+  fontWeight: config.fontWeight.W600,
+});
 // The toggle takes its name from the heading that is shown.
 globalStyle(`${inlineStatus} ${Title}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
+});
+globalStyle(`${inlineStatus} ${CompactTitle}`, {
+  '@container': { [compactJumpArea]: { display: 'block' } },
+});
+globalStyle(`${WithServiceInventory} ${Title}, ${WithServiceInventory} ${Stack}`, hiddenOnPhone);
+globalStyle(`${WithServiceInventory} ${CompactTitle}`, {
+  '@container': {
+    [phone]: { display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  },
 });
 globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > ${StopLabel}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },

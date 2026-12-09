@@ -1,7 +1,8 @@
 import type { TFunction } from 'i18next';
-import type {
-  BackgroundJob,
-  BackgroundJobWaitingOn,
+import {
+  isPassiveService,
+  type BackgroundJob,
+  type BackgroundJobWaitingOn,
 } from '../matrix/protocol/backgroundJobsContract';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import type { WorkflowRunEntry } from '../messages/live/workflowRunStore';
@@ -16,6 +17,7 @@ export type BackgroundJobsBarItem = {
   name: string;
   plainName?: string;
   waitingOn?: BackgroundJobWaitingOn;
+  service?: boolean;
   // Its cancel was sent from this client, or requested anywhere else.
   stopping: boolean;
   // It ended, and the bar keeps it while the agent's reply goes on; nothing is left to stop.
@@ -53,6 +55,9 @@ export type BackgroundJobsBarModel = {
   title: string;
   // The listed bar's title line: how many jobs run, or ran.
   heading: string;
+  // Narrow bars keep both inventory counts without the long job label or the truncation note.
+  serviceInventory?: { compactHeading: string };
+  stopAllFailure: string;
   // Sub-agents first, each child right under its parent, then tools; oldest first in each.
   items: BackgroundJobsBarItem[];
   // The items by kind, one group per kind present.
@@ -184,7 +189,9 @@ export const presentBackgroundJobs = (
   total = jobs.length,
   lookups = NO_LOOKUPS,
   // Whether the reader shows the usage details (`showUsageDetails`), which name a tool job by its tool.
-  details = true
+  details = true,
+  // Only the whole-room view knows the count of passive services not listed.
+  passiveTotal?: number
 ): BackgroundJobsBarModel | null => {
   const [first] = jobs;
   if (!first) return null;
@@ -207,6 +214,7 @@ export const presentBackgroundJobs = (
     return {
       jobId: job.jobId,
       name,
+      ...(job.service ? { service: true } : {}),
       ...(!details && job.kind !== 'subagent' && !isWorkflow
         ? { plainName: plainToolName(name, t) }
         : {}),
@@ -239,7 +247,9 @@ export const presentBackgroundJobs = (
   const summary: BackgroundJobsBarModel['summary'] = {
     subagents: subagents.length,
     // Folded bar counts workflows alongside tools (as before the workflow group existed).
-    tools: tools.length + workflows.length,
+    tools:
+      tools.filter((item) => !item.service || item.waitingOn !== undefined || item.finished)
+        .length + workflows.length,
     waiting: waiting.length,
     ...(waiting.length > 0
       ? {
@@ -249,23 +259,72 @@ export const presentBackgroundJobs = (
         }
       : {}),
   };
+  const passive = finished ? 0 : (passiveTotal ?? jobs.filter(isPassiveService).length);
+  const serviceCount =
+    passive + jobs.filter((job) => job.service && job.status === 'awaiting_approval').length;
+  let serviceHeading: string | undefined;
+  let serviceInventory: BackgroundJobsBarModel['serviceInventory'];
+  if (passive > 0) {
+    const services = t('mindroomUi.backgroundJobs.serviceCount', { count: passive });
+    const work = total - passive;
+    const splitCount = (jobs: string) =>
+      t('mindroomUi.backgroundJobs.jobsAndServices', { jobs, services });
+    serviceInventory = {
+      compactHeading:
+        work > 0
+          ? splitCount(t('mindroomUi.backgroundJobs.compactCount', { count: work }))
+          : services,
+    };
+    serviceHeading =
+      work > 0 ? splitCount(t('mindroomUi.backgroundJobs.jobTotal', { count: work })) : services;
+  }
+  const inventoryHeading =
+    serviceHeading && total > jobs.length
+      ? t('mindroomUi.backgroundJobs.inventoryShowing', {
+          inventory: serviceHeading,
+          shown: jobs.length,
+        })
+      : serviceHeading;
+  const model = {
+    items,
+    groups,
+    summary,
+    stopAllFailure: t(
+      serviceCount > 0
+        ? 'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
+        : 'mindroomUi.backgroundJobs.stopAllFailed'
+    ),
+    ...(serviceInventory ? { serviceInventory } : {}),
+  };
   if (several) {
     let title: string;
-    if (finished) title = t('mindroomUi.backgroundJobs.jobCountFinished', { count: jobs.length });
+    if (inventoryHeading) title = inventoryHeading;
+    else if (finished)
+      title = t('mindroomUi.backgroundJobs.jobCountFinished', { count: jobs.length });
     else if (total > jobs.length)
       title = t('mindroomUi.backgroundJobs.jobCountShowing', { count: total, shown: jobs.length });
     else title = t('mindroomUi.backgroundJobs.jobCount', { count: jobs.length });
-    return { title, heading: title, items, groups, summary };
+    return { title, heading: title, ...model };
   }
   const item = items[0]!;
   const tool = item.plainName ?? item.name;
-  const heading = finished
-    ? t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
-    : t('mindroomUi.backgroundJobs.jobTotal', { count: 1 });
-  const one = { heading, items, groups, summary };
+  const heading =
+    inventoryHeading ??
+    (finished
+      ? t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
+      : t('mindroomUi.backgroundJobs.jobTotal', { count: 1 }));
+  const one = { heading, ...model };
   if (finished) return { title: t('mindroomUi.backgroundJobs.finished', { tool }), ...one };
   if (item.stopping) return { title: t('mindroomUi.backgroundJobs.stoppingJob', { tool }), ...one };
   if (item.waitingOn !== undefined)
     return { title: t(waitingTitles[item.waitingOn], { tool }), ...one };
-  return { title: t('mindroomUi.backgroundJobs.running', { tool }), ...one };
+  return {
+    title: t(
+      item.service
+        ? 'mindroomUi.backgroundJobs.serviceRunningFor'
+        : 'mindroomUi.backgroundJobs.running',
+      { tool }
+    ),
+    ...one,
+  };
 };

@@ -1794,6 +1794,12 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "服務執行中",
+      "serviceRunningFor": "服務執行中：{{tool}}",
+      "serviceCount_other": "{{count}} 個服務",
+      "jobsAndServices": "{{jobs}}和{{services}}",
+      "inventoryShowing": "{{inventory}}（顯示 {{shown}} 個）",
+      "stopAllWithServicesFailed": "無法全部停止。請再試一次。",
       "compactCount_other": "{{count}} 個工作",
       "jobCountShowing": "{{count}} 個背景工作（顯示 {{shown}} 個）",
       "finished": "已完成：{{tool}}",

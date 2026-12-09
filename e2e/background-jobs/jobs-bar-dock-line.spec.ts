@@ -103,7 +103,10 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
   const viewer = await register(username);
   const agent = await register(`mindroom_helper_${suffix}`);
   const readerName = 'Alexandria de la Cruz, reviewing the latest release update';
-  const typers = await Promise.all([register(`dock_ana_${suffix}`), register(`dock_mika_${suffix}`)]);
+  const typers = await Promise.all([
+    register(`dock_ana_${suffix}`),
+    register(`dock_mika_${suffix}`),
+  ]);
   await Promise.all(
     [agent, ...typers].map((member, index) =>
       matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(member.user_id)}/displayname`, {
@@ -121,7 +124,9 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     invite: [agent.user_id, ...typers.map(({ user_id }) => user_id)],
   });
   await joinRoom(HOMESERVER, agent.access_token, fixture.roomId);
-  await Promise.all(typers.map((typer) => joinRoom(HOMESERVER, typer.access_token, fixture.roomId)));
+  await Promise.all(
+    typers.map((typer) => joinRoom(HOMESERVER, typer.access_token, fixture.roomId))
+  );
   await allowBackgroundJobsState(HOMESERVER, viewer.access_token, fixture.roomId);
   const job = (jobId: string, tool: string) => ({
     job_id: jobId,
@@ -132,10 +137,10 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     requester_id: viewer.user_id,
     started_at: new Date(Date.now() - 30_000).toISOString(),
   });
-  const jobs = [
-    job('job_1', 'placeholder_task_alpha'),
-    { ...job('job_2', 'placeholder_task_beta'), status: 'awaiting_approval' },
-  ];
+  const workJob = job('job_1', 'placeholder_task_alpha');
+  const approvalJob = { ...job('job_2', 'placeholder_task_beta'), status: 'awaiting_approval' };
+  const jobs = [workJob, approvalJob];
+  const mixedJobs = [workJob, { ...approvalJob, status: 'running', service: true }];
   const publishJobs = (entries: Record<string, unknown>[]) =>
     sendStateEvent(
       HOMESERVER,
@@ -205,6 +210,15 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
       rows: bar.getByRole('listitem'),
       inline: page.locator('[data-inline-typing]'),
       following: page.locator('[data-room-following]'),
+    };
+  };
+  const mixedDock = (page: Page) => {
+    const bar = page.getByRole('region', { name: '1 background job and 1 service', exact: true });
+    const stop = bar.getByRole('button', { name: 'Stop all', exact: true });
+    return {
+      bar,
+      stop,
+      stopLabel: stop.getByText('Stop all', { exact: true }),
     };
   };
 
@@ -291,9 +305,48 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await expect(stopAllLabel).toBeVisible();
     expect(await stopAllRightGap()).toBeCloseTo(untypedStopAllGap, 0);
 
+    // With no typing, a long Following label still leaves room for the inventory and bulk Stop.
+    await publishJobs(mixedJobs);
+    const { bar: mixed, stop: mixedStop, stopLabel: mixedStopLabel } = mixedDock(page);
+    const mixedTitle = mixed.getByRole('button', { name: '1 job and 1 service', exact: true });
+    const mixedHeading = mixedTitle.getByText('1 job and 1 service', { exact: true });
+    const expectMixedLabels = async (typingInline: boolean) => {
+      await expect(mixedStop).toBeVisible();
+      if (typingInline) await expect(mixedStopLabel).toBeHidden();
+      for (const label of typingInline ? [mixedHeading] : [mixedHeading, mixedStopLabel]) {
+        await expect(label).toBeVisible();
+        expect(
+          await label.evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const ink = range.getBoundingClientRect();
+            const box = element.getBoundingClientRect();
+            return ink.width > 0 && ink.left >= box.left - 0.5 && ink.right <= box.right + 0.5;
+          })
+        ).toBe(true);
+      }
+      const headingBox = (await mixedTitle.boundingBox())!;
+      const stopBox = (await mixedStop.boundingBox())!;
+      expect(headingBox.x + headingBox.width).toBeLessThanOrEqual(stopBox.x);
+      await expectSeparateTouchTargets(mixedTitle.or(mixedStop));
+    };
+    await expectMixedLabels(false);
+    await page.screenshot({ path: testInfo.outputPath('phone-mixed-inventory.png') });
+    await setTyping(true);
+    await expect(mixed.locator('[data-inline-typing]')).toBeVisible();
+    await expectMixedLabels(true);
+    await setTyping(false);
+
+    await publishJobs(mixedJobs.map((entry) => ({ ...entry, service: true })));
+    const services = page.getByRole('region', { name: '2 services', exact: true });
+    await expect(services.getByRole('button', { name: '2 services', exact: true })).toBeVisible();
+    await expect(
+      services.getByRole('button', { name: 'Stop all', exact: true }).getByText('Stop all')
+    ).toBeVisible();
+
     // One waiting workflow shows Open, Thread and Stop with typing and Following on the same line.
     await publishJobs([
-      { ...jobs[1], kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
+      { ...approvalJob, kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
     ]);
     // Leave the latest message unread so Following cannot resize the bar during the Stop check.
     const workflowBody = 'Latest message after the workflow update';
@@ -351,4 +404,8 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
   expect(focused.strip!.right).toBeLessThan(focused.bar!.left);
   await desktop.screenshot({ path: testInfo.outputPath('desktop-focused-strip.png') });
   await setTyping(false);
+  await publishJobs(mixedJobs);
+  const { bar: mixed, stopLabel } = mixedDock(desktop);
+  await expect(mixed.getByRole('button', { name: /1 background job and 1 service/ })).toBeVisible();
+  await expect(stopLabel).toBeVisible();
 });

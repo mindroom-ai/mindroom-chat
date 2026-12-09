@@ -1847,6 +1847,13 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Dienst actief",
+      "serviceRunningFor": "Dienst actief: {{tool}}",
+      "serviceCount_one": "{{count}} dienst",
+      "serviceCount_other": "{{count}} diensten",
+      "jobsAndServices": "{{jobs}} en {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}} getoond)",
+      "stopAllWithServicesFailed": "Niet alles kon worden gestopt. Probeer het opnieuw.",
       "compactCount_one": "{{count}} taak",
       "compactCount_other": "{{count}} taken",
       "jobCountShowing": "{{count}} achtergrondtaken ({{shown}} getoond)",

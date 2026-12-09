@@ -25,11 +25,8 @@ import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './BackgroundJobsBar.css';
 import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
 import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
-import {
-  BackgroundJobGroupHeading,
-  BackgroundJobRow,
-  BackgroundJobsTitle,
-} from './BackgroundJobRow';
+import { BackgroundJobRow } from './BackgroundJobRow';
+import { BackgroundJobGroupHeading, BackgroundJobsTitle } from './BackgroundJobsHeading';
 import { VisuallyHidden } from './InlineTyping.css';
 import { InlineTyping } from './InlineTyping';
 import {
@@ -83,7 +80,11 @@ function BackgroundJobsBarActive({
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
   const store = useStore();
-  const { jobs: roomJobs, total: roomTotal } = useRoomBackgroundJobs(room);
+  const {
+    jobs: roomJobs,
+    total: roomTotal,
+    passiveTotal: roomPassiveTotal,
+  } = useRoomBackgroundJobs(room);
   const sent = useSentCancels(room.roomId);
   const viewJobs = useMemo(() => jobsInView(roomJobs, threadId), [roomJobs, threadId]);
   const jobs = useJobsHeldBetweenCalls(viewJobs, threadId, (jobId) => sent.has(jobId), room);
@@ -198,7 +199,15 @@ function BackgroundJobsBarActive({
 
   // The agents count their live jobs per room, so only the main timeline knows of jobs they do not list.
   const total = threadId === null ? Math.max(roomTotal, jobs.length) : jobs.length;
-  const model = presentBackgroundJobs(jobs, (jobId) => sent.has(jobId), t, total, lookups, details);
+  const model = presentBackgroundJobs(
+    jobs,
+    (jobId) => sent.has(jobId),
+    t,
+    total,
+    lookups,
+    details,
+    threadId === null ? roomPassiveTotal : undefined
+  );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({
     room,
     threadId,
@@ -256,7 +265,7 @@ function BackgroundJobsBarActive({
     void cancel(
       { all: true },
       model.items.map((item) => item.jobId),
-      t('mindroomUi.backgroundJobs.stopAllFailed')
+      model.stopAllFailure
     );
   };
   // Stop and Stop all are buttons on the bar's own material, red under the pointer: Stop all and
@@ -359,6 +368,7 @@ function BackgroundJobsBarActive({
           className={classNames(
             css.Bar,
             expanded && glassDenseOverBackdrop,
+            model.serviceInventory && css.WithServiceInventory,
             // A row's Thread button needs its slot in every row, so the buttons line up.
             model.items.some((item) => item.threadId !== null && item.threadId !== threadId) &&
               css.WithThreads,

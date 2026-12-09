@@ -1900,6 +1900,14 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Servizio in esecuzione",
+      "serviceRunningFor": "Servizio in esecuzione: {{tool}}",
+      "serviceCount_one": "{{count}} servizio",
+      "serviceCount_many": "{{count}} servizi",
+      "serviceCount_other": "{{count}} servizi",
+      "jobsAndServices": "{{jobs}} e {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}} visibili)",
+      "stopAllWithServicesFailed": "Impossibile fermare tutto. Riprova.",
       "compactCount_one": "{{count}} attività",
       "compactCount_many": "{{count}} attività",
       "compactCount_other": "{{count}} attività",

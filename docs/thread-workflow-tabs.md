@@ -11,7 +11,7 @@ match wins:
 
 1. Resolved: Done.
 2. A thread background job awaiting approval: Needs you.
-3. Streaming or a live thread background job: Working.
+3. Streaming or a live thread background job other than a managed service: Working.
 4. Currently snoozed (`isSnoozedAt`): Later.
 5. Read and idle, with pending scheduled tasks or active triggers targeting this thread: Later.
 6. Otherwise: Needs you, including read, idle threads.
@@ -39,11 +39,13 @@ wake time via `threadQuietActivityTs`.
 
 Only published live jobs whose `thread_id` matches the root count; room-wide jobs do not.
 Completion removes a job from the published list. `finished` is only an internal jobs-bar display
-status, not an incoming job status. All published statuses except `awaiting_approval` count as
-live work. In the sidebar Group layout, sections appear in order: Idle (Needs you), Working, Later,
-Quiet, and Resolved (Done). Unknown Later return times sort by latest activity. Idle and Quiet sort newest-first by
-`threadQuietActivityTs`. Working and Idle share the 50-row cap (Working first, Idle taking the
-remainder), while Later, Quiet, and Resolved each have their own 20-row cap with uncapped header
+status, not an incoming job status. Long-lived managed services (`service: true`) stay visible
+and stoppable in the jobs bar without keeping the thread in Working. A service awaiting approval
+still counts as an approval wait. In the sidebar Group layout, sections appear in order: Idle
+(Needs you), Working, Later, Quiet, and Resolved (Done). Unknown Later return times sort by latest
+activity. Idle and Quiet sort newest-first by `threadQuietActivityTs`. Working and Idle share the
+50-row cap (Working first, Idle taking the remainder), while Later, Quiet, and Resolved each have
+their own 20-row cap with uncapped header
 totals. Quiet and Resolved start collapsed by default (`ClientInitStorageAtom`). Pins still lead
 their section, and tie ordering is unchanged. Pending sends alone do not constitute Working.
 

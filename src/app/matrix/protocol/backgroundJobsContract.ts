@@ -16,6 +16,8 @@ export type BackgroundJob = {
   kind: string;
   tool: string;
   status: string;
+  /** A managed service is inventory, not work, unless it is awaiting approval. */
+  service?: boolean;
   waitingOn?: BackgroundJobWaitingOn;
   startedAt: string;
   /** A delegation job's sub-agent (`subagent_id`), whose runs' frames carry it as `meta.subagent`. */
@@ -27,6 +29,9 @@ export type BackgroundJob = {
   /** A workflow job's run ID (`wf-...`), whose frames carry it as `run`. */
   workflow?: string;
 };
+
+export const isPassiveService = (job: Pick<BackgroundJob, 'service' | 'status'>): boolean =>
+  job.service === true && job.status !== 'awaiting_approval';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -56,6 +61,7 @@ const parseJob = (agentId: string, value: unknown): BackgroundJob | undefined =>
     tool,
     status,
     startedAt,
+    ...(value.service === true ? { service: true } : {}),
     ...(waitingOn === 'approval' ||
     waitingOn === 'secret' ||
     waitingOn === 'desktop' ||
@@ -87,22 +93,33 @@ const byCodePoint = (a: string, b: string): number => {
  * The listed jobs of the agents' jobs state, oldest first, and the number of their live jobs here.
  * An agent lists only its newest jobs that fit the event and states `total`, its live jobs in the
  * room listed or not; a `total` that is no whole number or below its listed jobs counts as absent.
+ * `passive_total` counts the live services among them, except those awaiting approval.
  */
-export const selectBackgroundJobs = (
-  events: MatrixEvent[]
-): { jobs: BackgroundJob[]; total: number } => {
+export const selectBackgroundJobs = (events: MatrixEvent[]) => {
   let total = 0;
+  let passiveTotal = 0;
   const jobs = events.flatMap((event) => {
     const listed = parseBackgroundJobsStateEvent(event);
     const stated: unknown = event.getContent().total;
-    total +=
+    const publisherTotal =
       Number.isSafeInteger(stated) && (stated as number) >= listed.length
         ? (stated as number)
         : listed.length;
+    total += publisherTotal;
+    const listedPassive = listed.filter(isPassiveService).length;
+    const statedPassive: unknown = event.getContent().passive_total;
+    // Keep listed services and work authoritative even if the aggregate disagrees with them.
+    passiveTotal +=
+      typeof statedPassive === 'number' && Number.isInteger(statedPassive) && statedPassive >= 0
+        ? Math.min(
+            Math.max(statedPassive, listedPassive),
+            publisherTotal - listed.length + listedPassive
+          )
+        : listedPassive;
     return listed;
   });
   jobs.sort((a, b) => byCodePoint(a.startedAt, b.startedAt) || byCodePoint(a.jobId, b.jobId));
-  return { jobs, total };
+  return { jobs, total, passiveTotal, activeTotal: Math.max(0, total - passiveTotal) };
 };
 
 /** The jobs a view shows: the open thread's, or every job of the room in the main timeline. */

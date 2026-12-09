@@ -1847,6 +1847,13 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Dienst läuft",
+      "serviceRunningFor": "Dienst läuft: {{tool}}",
+      "serviceCount_one": "{{count}} Dienst",
+      "serviceCount_other": "{{count}} Dienste",
+      "jobsAndServices": "{{jobs}} und {{services}}",
+      "inventoryShowing": "{{inventory}} ({{shown}} angezeigt)",
+      "stopAllWithServicesFailed": "Nicht alles konnte gestoppt werden. Versuche es erneut.",
       "compactCount_one": "{{count}} Aufgabe",
       "compactCount_other": "{{count}} Aufgaben",
       "jobCountShowing": "{{count}} Hintergrundaufgaben ({{shown}} angezeigt)",

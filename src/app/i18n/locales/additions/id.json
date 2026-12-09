@@ -1794,6 +1794,12 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "Layanan berjalan",
+      "serviceRunningFor": "Layanan berjalan: {{tool}}",
+      "serviceCount_other": "{{count}} layanan",
+      "jobsAndServices": "{{jobs}} dan {{services}}",
+      "inventoryShowing": "{{inventory}} (menampilkan {{shown}})",
+      "stopAllWithServicesFailed": "Tidak dapat menghentikan semuanya. Coba lagi.",
       "compactCount_other": "{{count}} tugas",
       "jobCountShowing": "{{count}} tugas latar belakang (menampilkan {{shown}})",
       "finished": "Selesai: {{tool}}",

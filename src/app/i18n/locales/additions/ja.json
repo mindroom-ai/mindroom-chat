@@ -1794,6 +1794,12 @@
       }
     },
     "backgroundJobs": {
+      "serviceRunning": "サービス実行中",
+      "serviceRunningFor": "サービス実行中: {{tool}}",
+      "serviceCount_other": "サービス {{count}} 件",
+      "jobsAndServices": "{{jobs}}と{{services}}",
+      "inventoryShowing": "{{inventory}}（{{shown}} 件を表示）",
+      "stopAllWithServicesFailed": "すべてを停止できませんでした。もう一度お試しください。",
       "compactCount_other": "ジョブ {{count}} 件",
       "jobCountShowing": "バックグラウンドジョブ {{count}} 件（{{shown}} 件を表示）",
       "finished": "完了: {{tool}}",

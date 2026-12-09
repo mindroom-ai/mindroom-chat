@@ -26,10 +26,11 @@ const jobsEvent = (
     sender = AGENT,
     stateKey = sender,
     total,
-  }: { sender?: string; stateKey?: string; total?: unknown } = {}
+    passiveTotal,
+  }: { sender?: string; stateKey?: string; total?: unknown; passiveTotal?: unknown } = {}
 ) =>
   new MatrixEvent({
-    content: total === undefined ? { jobs } : { jobs, total },
+    content: { jobs, total, passive_total: passiveTotal },
     event_id: `$${stateKey}`,
     origin_server_ts: 1,
     room_id: '!room:example.org',
@@ -57,6 +58,17 @@ describe('parseBackgroundJobsStateEvent', () => {
     const jobs = [job('job_1'), { job_id: 7 }, 'nonsense', job('job_2', { tool: null })];
     expect(parseBackgroundJobsStateEvent(jobsEvent(jobs)).map((item) => item.jobId)).toEqual([
       'job_1',
+    ]);
+  });
+
+  it('marks only literal true as a service, without dropping other jobs', () => {
+    const jobs = [true, false, 'true', 1, null].map((service, i) => job(`job_${i}`, { service }));
+    expect(parseBackgroundJobsStateEvent(jobsEvent(jobs)).map((item) => item.service)).toEqual([
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
     ]);
   });
 
@@ -127,9 +139,46 @@ describe('selectBackgroundJobs', () => {
       jobsEvent([job('job_1'), job('job_2')], { total: 90 }),
       jobsEvent([job('job_3')], { sender: '@mindroom_research:example.org' }),
     ];
-    expect(selectBackgroundJobs(events)).toMatchObject({ total: 91 });
+    expect(selectBackgroundJobs(events)).toMatchObject({
+      total: 91,
+      passiveTotal: 0,
+      activeTotal: 91,
+    });
     expect(selectBackgroundJobs(events).jobs).toHaveLength(3);
   });
+
+  it('counts truncated inventory separately for each publisher without hiding listed work', () => {
+    const events = [
+      jobsEvent([job('job_1', { service: true })], { total: 8, passiveTotal: 30 }),
+      jobsEvent([job('job_2', { service: true, status: 'awaiting_approval' })], {
+        sender: '@mindroom_research:example.org',
+        total: 3,
+        passiveTotal: 3,
+      }),
+    ];
+    const result = selectBackgroundJobs(events);
+    expect(result).toMatchObject({ total: 11, passiveTotal: 10, activeTotal: 1 });
+    expect(result.jobs.map((item) => item.jobId)).toEqual(['job_1', 'job_2']);
+  });
+
+  it.each([undefined, null, '3', -1, 1.5, Infinity, NaN, 0])(
+    'uses listed passive services when passive_total is missing, invalid or too small: %s',
+    (passiveTotal) => {
+      const service = job('job_1', { service: true });
+      expect(selectBackgroundJobs([jobsEvent([service], { passiveTotal })])).toMatchObject({
+        total: 1,
+        passiveTotal: 1,
+        activeTotal: 0,
+      });
+      expect(
+        selectBackgroundJobs([jobsEvent([service, job('job_2')], { passiveTotal })])
+      ).toMatchObject({
+        total: 2,
+        passiveTotal: 1,
+        activeTotal: 1,
+      });
+    }
+  );
 
   it('ignores a total that is no whole number or below the listed jobs', () => {
     [-1, 1, 2.5, '90', null, Number.MAX_VALUE].forEach((total) => {

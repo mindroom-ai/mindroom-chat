@@ -230,6 +230,21 @@ describe('ThreadLiveStatusRows', () => {
     ]);
   });
 
+  it.each([
+    { work: [], value: '1 service' },
+    { work: [job('job-2', 'running')], value: '1 job and 1 service' },
+    {
+      work: [{ ...job('job-2', 'awaiting_approval'), service: true }],
+      value: '1 job, 1 waiting for approval and 1 service',
+    },
+  ])('shows background inventory as "$value"', async ({ work, value }) => {
+    const { mx, room } = await setup([]);
+    room.currentState.setStateEvents([
+      jobsState([{ ...job('job-1', 'running'), service: true }, ...work]),
+    ]);
+    expect(textOf(render(mx, room, false))).toEqual(['Background', value]);
+  });
+
   it('uses the wire wait reasons in the hover details without counting running jobs as waiting', async () => {
     const { mx, room } = await setup([reply('$plain', 2000, {})]);
     room.currentState.setStateEvents([

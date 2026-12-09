@@ -17,6 +17,7 @@ const testState = vi.hoisted(() => ({
   directAvatarMxc: undefined as string | undefined,
   roomAvatarMxc: undefined as string | undefined,
   backgroundJobs: [] as { jobId: string }[],
+  backgroundPassiveTotal: 0,
   unread: undefined as { total: number; highlight: number } | undefined,
   mDirectContent: undefined as Record<string, string[]> | undefined,
   useRelativeTime: vi.fn((ts: number, format?: string) => `${format}:${ts}`),
@@ -219,6 +220,8 @@ vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({
     jobs: testState.backgroundJobs,
     total: testState.backgroundJobs.length,
+    passiveTotal: testState.backgroundPassiveTotal,
+    activeTotal: testState.backgroundJobs.length - testState.backgroundPassiveTotal,
   }),
 }));
 
@@ -482,6 +485,7 @@ describe('RoomNavItem avatar', () => {
 describe('RoomNavItem background jobs', () => {
   afterEach(() => {
     testState.backgroundJobs = [];
+    testState.backgroundPassiveTotal = 0;
   });
 
   const jobsIndicators = (renderer: ReactTestRenderer) =>
@@ -503,6 +507,17 @@ describe('RoomNavItem background jobs', () => {
     act(() => testState.setHover?.(true));
 
     expect(jobsIndicators(renderer)).toHaveLength(1);
+  });
+
+  it('suppresses the clock for service-only inventory, but not when mixed with work', () => {
+    testState.backgroundJobs = [{ jobId: 'service' }];
+    testState.backgroundPassiveTotal = 1;
+    const serviceOnly = renderRoomNavItem();
+    expect(jobsIndicators(serviceOnly)).toHaveLength(0);
+    expect(findByTestId(serviceOnly, 'unread-badge-center')).toHaveLength(0);
+
+    testState.backgroundJobs.push({ jobId: 'work' });
+    expect(jobsIndicators(renderRoomNavItem())).toHaveLength(1);
   });
 });
 

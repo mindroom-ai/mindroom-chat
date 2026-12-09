@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
 import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { workflowRunPanelAtom } from '../navigation/workflowPanel';
-import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
+import { isPassiveService, type BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import type { SubagentMeta } from '../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
@@ -22,6 +22,7 @@ import { showUsageDetails } from '../../test/utils/showUsageDetails';
 const state = vi.hoisted(() => ({
   jobs: [] as BackgroundJob[],
   total: undefined as number | undefined,
+  passiveTotal: undefined as number | undefined,
   send: vi.fn(),
 }));
 // One client, whose sends go to the test's current `send`, so the stores it keys stay.
@@ -31,7 +32,11 @@ const mx = vi.hoisted(() => ({
   makeTxnId: () => 'txn',
 }));
 vi.mock('../matrix/hooks/useRoomBackgroundJobs', () => ({
-  useRoomBackgroundJobs: () => ({ jobs: state.jobs, total: state.total ?? state.jobs.length }),
+  useRoomBackgroundJobs: () => {
+    const total = state.total ?? state.jobs.length;
+    const passiveTotal = state.passiveTotal ?? state.jobs.filter(isPassiveService).length;
+    return { jobs: state.jobs, total, passiveTotal, activeTotal: total - passiveTotal };
+  },
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
@@ -55,6 +60,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Toggle: 'Toggle',
   TitleIcon: 'TitleIcon',
   Title: 'Title',
+  CompactTitle: 'CompactTitle',
   Chevron: 'Chevron',
   Jobs: 'Jobs',
   JobList: 'JobList',
@@ -81,6 +87,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   PillText: 'PillText',
   PillIcon: 'PillIcon',
   WithThreads: 'WithThreads',
+  WithServiceInventory: 'WithServiceInventory',
   Num: 'Num',
   Stat: 'Stat',
   Actions: 'Actions',
@@ -108,7 +115,6 @@ vi.mock('./InlineTyping.css', () => ({
   Trigger: 'Trigger',
   Name: 'Name',
   VisuallyHidden: 'VisuallyHidden',
-  CompactTitle: 'CompactTitle',
 }));
 const reviewDialog = vi.hoisted(() => ({
   lastProps: undefined as
@@ -249,6 +255,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.jobs = [];
   state.total = undefined;
+  state.passiveTotal = undefined;
   reviewDialog.lastProps = undefined;
   state.send = vi.fn().mockResolvedValue({ event_id: '$sent' });
   container = document.createElement('div');
@@ -478,6 +485,96 @@ it('shows several jobs on one line, and lists them while the title is pressed', 
   expect(container.querySelector('ul')).not.toBeNull();
   expand();
   expect(container.querySelector('ul')).toBeNull();
+});
+
+it('keeps a running service visible and stops it with the usual thread-scoped event', async () => {
+  state.jobs = [job('a', { service: true })];
+  render();
+  expect(container.textContent).toContain('mindroomUi.backgroundJobs.serviceRunning');
+  expand();
+  expect(container.querySelector('li')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.serviceRunning'
+  );
+  expect(button(cancelA)).toBeDefined();
+  await click(cancelA);
+  expect(state.send).toHaveBeenCalledWith(
+    room.roomId,
+    'io.mindroom.background_job_cancel',
+    {
+      job_id: 'a',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+    },
+    'txn'
+  );
+  expect(container.querySelector('li')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.stopping'
+  );
+  expect(container.querySelector('li')?.textContent).not.toContain(
+    'mindroomUi.backgroundJobs.serviceRunning'
+  );
+});
+
+it.each([
+  { inventory: 'only services', total: 2, passiveTotal: 2, listedService: true },
+  { inventory: 'unlisted work', total: 3, passiveTotal: 2, listedService: true },
+  { inventory: 'listed work and services', total: 2, passiveTotal: 1, listedService: false },
+])(
+  'uses the same Stop all label and name when the room inventory shows $inventory',
+  async ({ total, passiveTotal, listedService }) => {
+    state.jobs = [job('a', { service: true }), job('b', { service: listedService })];
+    state.total = total;
+    state.passiveTotal = passiveTotal;
+    render(null);
+    expect(title()).toContain(total === passiveTotal ? 'serviceCount' : 'jobsAndServices');
+    const stopLabel = 'mindroomUi.backgroundJobs.stopAll';
+    expect(screen.getByRole('button', { name: stopLabel }).textContent).toBe(stopLabel);
+    await click(stopLabel);
+    expect(state.send).toHaveBeenCalledWith(
+      room.roomId,
+      'io.mindroom.background_job_cancel',
+      { all: true },
+      'txn'
+    );
+  }
+);
+
+it('renders both counts in the compact jobs and services heading', () => {
+  state.jobs = [job('a'), job('b', { service: true })];
+  render(null);
+  expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.jobsAndServices', {
+      jobs: tr('mindroomUi.backgroundJobs.compactCount', { count: 1 }),
+      services: tr('mindroomUi.backgroundJobs.serviceCount', { count: 1 }),
+    })
+  );
+});
+
+it('keeps Stop all thread-scoped when the thread lists only services', async () => {
+  state.jobs = [
+    job('a', { service: true }),
+    job('b', { service: true }),
+    job('c', { threadId: '$other' }),
+  ];
+  state.total = 4;
+  render();
+  expect(title()).toBe(tr('mindroomUi.backgroundJobs.serviceCount', { count: 2 }));
+  await click('mindroomUi.backgroundJobs.stopAll');
+  expect(state.send).toHaveBeenCalledWith(
+    room.roomId,
+    'io.mindroom.background_job_cancel',
+    { all: true, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+    'txn'
+  );
+});
+
+it('says not everything could be stopped when Stop all fails with a service in the view', async () => {
+  state.jobs = [job('a'), job('b', { service: true })];
+  state.send.mockRejectedValue(new Error('offline'));
+  render();
+  await click('mindroomUi.backgroundJobs.stopAll');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'mindroomUi.backgroundJobs.stopAllWithServicesFailed'
+  );
 });
 
 it('counts the live jobs the agents did not list in the main timeline only', () => {
