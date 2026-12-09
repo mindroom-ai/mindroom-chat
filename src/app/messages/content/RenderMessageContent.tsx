@@ -82,7 +82,7 @@ type RenderMessageContentProps = BodyOptions & {
   /** Sent time, which link previews are requested for. */
   ts: number;
   edited?: boolean;
-  editedAt?: number;
+  workflowCardUpdatedAt?: number;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -129,7 +129,7 @@ function CoreMessageContent({
   displayName,
   ts,
   edited,
-  editedAt,
+  workflowCardUpdatedAt,
   getContent,
   mediaAutoLoad,
   autoPreview,
@@ -200,7 +200,7 @@ function CoreMessageContent({
     msgType,
     ts,
     edited: showEdited,
-    editedAt,
+    workflowCardUpdatedAt,
     content,
     pluginFormattedBody,
     pendingSend,

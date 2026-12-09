@@ -34,7 +34,6 @@ import {
   workflowEvent,
 } from './workflowRunEvents.test-utils';
 import { WorkflowRunShelf } from './WorkflowRunShelf';
-import { useSyncWorkflowRunPanelCard } from './useSyncWorkflowRunPanelCard';
 import { planWorkflowRunShelves, useWorkflowRunShelfPlan } from './workflowRunShelves';
 
 afterEach(() => {
@@ -49,12 +48,6 @@ const rows = (events: readonly MatrixEvent[]) => ({
   isHidden: () => false,
   timelineSetFor: () => undefined,
 });
-
-const usePlanWithGraphSync = (shelfRows: ReturnType<typeof rows>) => {
-  const plan = useWorkflowRunShelfPlan(shelfRows);
-  useSyncWorkflowRunPanelCard(shelfRows.roomId, plan);
-  return plan;
-};
 
 it('shows bounded status dots and partial cost without registering any collapsed cards', () => {
   const events = [
@@ -316,7 +309,7 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   store.showCard(ROOM, AGENT, original, second.getTs());
   openWorkflowRunPanel(jotai, ROOM, original.run);
   const showCard = vi.spyOn(store, 'showCard');
-  const { result, rerender } = renderHook(usePlanWithGraphSync, {
+  const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {
     initialProps: rows([first, second]),
     wrapper: ({ children }: PropsWithChildren) => (
       <Provider store={jotai}>
@@ -384,7 +377,7 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
   const store = getWorkflowRunStore(mx);
   const jotai = createStore();
   function Shelf() {
-    const { byAnchor } = usePlanWithGraphSync(shelfRows);
+    const { byAnchor } = useWorkflowRunShelfPlan(shelfRows);
     return <WorkflowRunShelf group={byAnchor.get(threadId)!} roomId={ROOM} threadId={threadId} />;
   }
   try {

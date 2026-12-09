@@ -33,6 +33,7 @@ export const Row = style({
   minInlineSize: 0,
   gap: space.S200,
 });
+const wrappingText = { minInlineSize: 0, overflowWrap: 'anywhere' } as const;
 const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 const headerRow = { display: 'flex', alignItems: 'center', minInlineSize: 0, gap: space.S200 };
 export const LiveHeader = style({
@@ -43,8 +44,7 @@ export const LiveHeader = style({
 export const LiveIdentity = style({ ...headerRow, flex: 1, flexWrap: 'wrap', rowGap: space.S100 });
 export const LiveHeadline = style({ ...headerRow, maxInlineSize: '100%' });
 export const Title = style({
-  minInlineSize: 0,
-  overflowWrap: 'anywhere',
+  ...wrappingText,
   fontSize: toRem(13),
   fontWeight: fontWeight.W600,
 });
@@ -145,7 +145,7 @@ export const Phases = style([
   Row,
   { gap: space.S100, margin: 0, marginBlockStart: space.S100, padding: 0, listStyle: 'none' },
 ]);
-export const SummaryText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
+export const SummaryText = style(wrappingText);
 export const ClampedSummaryText = style([
   SummaryText,
   { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' },
@@ -158,22 +158,14 @@ const strip = style({
   borderInlineStart: `${toRem(2.5)} solid`,
   color: color.Surface.OnContainer,
 });
-export const LiveStatus = styleVariants({
-  active: [
-    strip,
-    {
-      borderInlineStartColor: color.Primary.Main,
-      backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 45%, ${color.Surface.Container})`,
-    },
-  ],
-  waiting: [
-    strip,
-    {
-      borderInlineStartColor: color.Warning.Main,
-      backgroundColor: `color-mix(in srgb, ${color.Warning.Container} 45%, ${color.Surface.Container})`,
-    },
-  ],
-});
+const LIVE_TONE = { active: color.Primary, waiting: color.Warning };
+export const LiveStatus = styleVariants(LIVE_TONE, ({ Main, Container }) => [
+  strip,
+  {
+    borderInlineStartColor: Main,
+    backgroundColor: `color-mix(in srgb, ${Container} 45%, ${color.Surface.Container})`,
+  },
+]);
 const dot = style({
   flex: 'none',
   inlineSize: toRem(6),
@@ -186,10 +178,10 @@ export const Pulse = style({
   '@media': { [reducedMotion]: { animation: 'none' } },
 });
 const liveDot = style([dot, { inlineSize: toRem(7), blockSize: toRem(7) }]);
-export const LiveStatusDot = styleVariants({
-  active: [liveDot, { backgroundColor: color.Primary.Main }],
-  waiting: [liveDot, { backgroundColor: color.Warning.Main }],
-});
+export const LiveStatusDot = styleVariants(LIVE_TONE, ({ Main }) => [
+  liveDot,
+  { backgroundColor: Main },
+]);
 export const Progress = style({
   display: 'flex',
   blockSize: toRem(3),
@@ -258,33 +250,27 @@ const mutedNumbers = {
   fontWeight: fontWeight.W400,
   fontVariantNumeric: 'tabular-nums',
 };
-export const Subtitle = style({ ...ellipsis, ...mutedNumbers, ...muted, display: 'block' });
-export const CriticalText = style({
-  color: `color-mix(in srgb, ${color.Critical.Main} 90%, ${color.Surface.OnContainer})`,
+const mutedText = { ...mutedNumbers, ...muted, display: 'block' };
+export const Subtitle = style({ ...ellipsis, ...mutedText });
+const toneText = (main: string) => ({
+  color: `color-mix(in srgb, ${main} 90%, ${color.Surface.OnContainer})`,
   fontWeight: fontWeight.W500,
   opacity: 1,
 });
-export const InterruptedText = style({
-  color: `color-mix(in srgb, ${color.Warning.Main} 90%, ${color.Surface.OnContainer})`,
-  fontWeight: fontWeight.W500,
-  opacity: 1,
-});
+export const CriticalText = style(toneText(color.Critical.Main));
+export const InterruptedText = style(toneText(color.Warning.Main));
 export const ShelfTop = style({ ...headerRow, flexWrap: 'wrap', gap: `${toRem(2)} ${toRem(6)}` });
 export const ShelfCount = style({
-  minInlineSize: 0,
-  overflowWrap: 'anywhere',
+  ...wrappingText,
   fontSize: toRem(13),
   fontWeight: fontWeight.W600,
   fontVariantNumeric: 'tabular-nums',
 });
 export const ShelfSender = style({ ...headerRow, alignItems: 'baseline', gap: toRem(6) });
 export const ShelfText = style({
-  ...mutedNumbers,
-  ...muted,
-  display: 'block',
-  minInlineSize: 0,
+  ...mutedText,
+  ...wrappingText,
   whiteSpace: 'normal',
-  overflowWrap: 'anywhere',
 });
 export const Body = style({
   display: 'grid',
@@ -294,7 +280,7 @@ export const Body = style({
   paddingInlineEnd: space.S300,
   paddingBlock: `${space.S100} ${space.S200}`,
 });
-export const ShelfBody = style({ borderBlockStart: hairline, padding: 0 });
+export const ShelfBody = style({ borderBlockStart: hairline });
 export const ShelfItem = style({
   overflow: 'visible',
   selectors: { '& + &': { borderBlockStart: hairline } },
@@ -323,8 +309,7 @@ export const Metric = style({
   display: 'inline-flex',
   alignItems: 'baseline',
   gap: space.S100,
-  minInlineSize: 0,
-  overflowWrap: 'anywhere',
+  ...wrappingText,
 });
 export const Muted = style(muted);
 export const Actions = style([Row, { marginInlineStart: 'auto', gap: space.S100 }]);

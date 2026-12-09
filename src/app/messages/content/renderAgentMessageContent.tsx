@@ -105,7 +105,7 @@ export type RenderAgentMessageContentOptions = {
   msgType: string;
   ts?: number;
   edited?: boolean;
-  editedAt?: number;
+  workflowCardUpdatedAt?: number;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
   pendingSend?: boolean;
@@ -607,7 +607,7 @@ export const renderAgentMessageContent = (
           card={runCard}
           sender={mEvent?.getSender()}
           updatedAt={
-            options.editedAt ??
+            options.workflowCardUpdatedAt ??
             workflowRunCardUpdatedAt(mEvent, mEvent?.replacingEvent() ?? undefined)
           }
           {...common}

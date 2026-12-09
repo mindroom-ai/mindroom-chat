@@ -18,10 +18,8 @@ import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
 import type { WorkflowRunView } from '../live/workflowRunStore';
 import * as questionCss from '../question/QuestionCard.css';
 import {
-  formatWorkflowElapsed,
-  workflowRunCostLine,
-  workflowRunCountsLine,
   workflowRunLiveStatus,
+  workflowRunMetricParts,
   workflowRunStatusLabel,
 } from './workflowRunLabels';
 import * as css from './WorkflowRunCard.css';
@@ -103,15 +101,8 @@ function WorkflowRunAttemptControls({
 
   const active = !readOnly && !!view;
   const showStop = active && isLive && !!jobId && canCancel;
-  const canResume =
-    active && !isLive && view.requester != null && !!viewerId && viewerId === view.requester;
-  const resumeMode = !canResume
-    ? null
-    : status === 'completed'
-      ? 'runAgain'
-      : status === 'failed' || status === 'cancelled' || status === 'interrupted'
-        ? 'resume'
-        : null;
+  const canResume = !readOnly && !isLive && viewerId && view?.requester === viewerId;
+  const resumeMode = canResume ? (status === 'completed' ? 'runAgain' : 'resume') : null;
 
   useEffect(() => {
     if (focusTargetRef.current === 'cancel' && confirmingRunAgain && !resuming) {
@@ -177,7 +168,6 @@ function WorkflowRunAttemptControls({
           }}
         >
           <Button
-            key="confirm-run-again"
             type="button"
             size="300"
             variant="Primary"
@@ -191,7 +181,6 @@ function WorkflowRunAttemptControls({
             <Text size="B300">{t('mindroomUi.workflowRun.confirmRunAgain')}</Text>
           </Button>
           <Button
-            key="cancel-run-again"
             ref={cancelRunAgainRef}
             type="button"
             size="300"
@@ -205,7 +194,6 @@ function WorkflowRunAttemptControls({
       ) : (
         resumeMode && (
           <Button
-            key="resume"
             ref={resumeMode === 'runAgain' ? runAgainRef : undefined}
             type="button"
             size="300"
@@ -286,16 +274,14 @@ export function WorkflowRunBadges({
 export function WorkflowRunTitleBadges({
   heading,
   view,
-  showRunBadges = false,
   asHeading = false,
 }: {
   heading: string;
   view?: RunBadgesView;
-  showRunBadges?: boolean;
   asHeading?: boolean;
 }) {
   const { t } = useTranslation();
-  const badges = <WorkflowRunBadges view={view} showRunBadges={showRunBadges} />;
+  const badges = <WorkflowRunBadges view={view} showRunBadges={!asHeading} />;
   return (
     <>
       {asHeading ? (
@@ -375,23 +361,21 @@ export function WorkflowRunDescription({
 
 export function WorkflowRunLiveStatus({
   view,
-  clamp,
-  hideDot,
+  compact,
 }: {
   view: WorkflowRunView;
-  clamp?: boolean;
-  hideDot?: boolean;
+  compact?: boolean;
 }) {
   const liveStatus = workflowRunLiveStatus(view);
   if (!liveStatus) return null;
   const tone = view.status === 'waiting' ? 'waiting' : 'active';
   return (
     <div className={css.LiveStatus[tone]} data-workflow-live-status="true">
-      {!hideDot && <span className={css.LiveStatusDot[tone]} aria-hidden="true" />}
+      {!compact && <span className={css.LiveStatusDot[tone]} aria-hidden="true" />}
       <Text
         as="span"
         size="T200"
-        className={clamp ? css.ClampedSummaryText : css.SummaryText}
+        className={compact ? css.ClampedSummaryText : css.SummaryText}
         {...ownDirectionBlock}
       >
         {liveStatus}
@@ -413,19 +397,17 @@ export function WorkflowRunMetrics({
   const language = useAppLanguageCode();
   const isLive = isLiveWorkflowRunStatus(view.status);
   const ticked = useLiveClock(isLive && now === undefined);
-  const failedTotal = view.counts.failed + view.counts.indeterminate;
+  const { counts, ...parts } = workflowRunMetricParts(
+    view,
+    t,
+    language,
+    isLive ? (now ?? ticked) : null
+  );
   const metrics = {
-    counts: workflowRunCountsLine(view, t),
+    counts,
     reused:
       view.counts.cached > 0 && t('mindroomUi.workflowRun.reused', { count: view.counts.cached }),
-    failed: failedTotal > 0 && t('mindroomUi.workflowRun.failedCount', { count: failedTotal }),
-    cost: workflowRunCostLine(view.usage, t, language),
-    elapsed: formatWorkflowElapsed(
-      view.startedAt,
-      view.endedAt,
-      isLive ? (now ?? ticked) : null,
-      language
-    ),
+    ...parts,
   };
   return (
     <div className={css.Metrics}>

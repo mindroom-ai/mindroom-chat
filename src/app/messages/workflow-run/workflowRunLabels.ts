@@ -49,7 +49,7 @@ export const WORKER_WAIT_KEYS = {
 export const workflowNodeStatusLabel = (
   status: WorkflowNodeStatus,
   t: TFunction,
-  waitingOn?: WorkflowWaitingOn | null
+  waitingOn: WorkflowWaitingOn | null
 ): string =>
   status === 'waiting' && waitingOn
     ? t(WAITING_ON_KEYS[waitingOn])
@@ -57,7 +57,7 @@ export const workflowNodeStatusLabel = (
       ? t('mindroomUi.workflowRun.node.queued')
       : status === 'indeterminate'
         ? t('mindroomUi.workflowRun.node.mayHaveRun')
-        : t(STATUS_KEYS[status]);
+        : workflowRunStatusLabel(status, t);
 
 export const workflowRunHeading = (
   meta: { title: string | null; name?: string | null },
@@ -92,10 +92,10 @@ export const workflowRunCountsLine = (
       })
     : t('mindroomUi.workflowRun.stepsDone', { count: counts.completed });
 
-export const workflowRunCostLine = (
+const workflowRunCostLine = (
   usage: WorkflowRunUsage,
   t: TFunction,
-  language = 'en'
+  language: string
 ): string | undefined => {
   if (usage.costUsd === undefined) return undefined;
   if (usage.costUnknown) {
@@ -133,18 +133,31 @@ export const formatWorkflowElapsed = (
   return elapsed === undefined ? undefined : formatWorkDuration(elapsed, language);
 };
 
-export const workflowRunReceiptLine = (view: WorkflowRunView, t: TFunction, language: string) => {
-  if ((view.status === 'failed' || view.status === 'interrupted') && view.error?.trim()) {
-    return { text: view.error.trim(), error: view.status };
-  }
-  const failed = view.counts.failed + view.counts.indeterminate;
+export const workflowRunFailedSteps = (counts: WorkflowRunCounts): number =>
+  counts.failed + counts.indeterminate;
+
+export const workflowRunMetricParts = (
+  view: Pick<WorkflowRunView, 'counts' | 'usage' | 'startedAt' | 'endedAt' | 'status'>,
+  t: TFunction,
+  language: string,
+  liveNow: number | null
+) => {
+  const failed = workflowRunFailedSteps(view.counts);
   return {
-    text: [
-      workflowRunCountsLine(view, t),
-      failed > 0 ? t('mindroomUi.workflowRun.failedCount', { count: failed }) : undefined,
-      workflowRunCostLine(view.usage, t, language),
-      formatWorkflowElapsed(view.startedAt, view.endedAt, null, language),
-    ]
+    counts: workflowRunCountsLine(view, t),
+    failed: failed > 0 ? t('mindroomUi.workflowRun.failedCount', { count: failed }) : undefined,
+    cost: workflowRunCostLine(view.usage, t, language),
+    elapsed: formatWorkflowElapsed(view.startedAt, view.endedAt, liveNow, language),
+  };
+};
+
+export const workflowRunReceiptLine = (view: WorkflowRunView, t: TFunction, language: string) => {
+  const error = view.error?.trim();
+  if ((view.status === 'failed' || view.status === 'interrupted') && error) {
+    return { text: error, error: view.status };
+  }
+  return {
+    text: Object.values(workflowRunMetricParts(view, t, language, null))
       .filter(Boolean)
       .join(' · '),
   };

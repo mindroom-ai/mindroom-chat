@@ -157,12 +157,12 @@ const latestConfirmedOwnMessage = (
 const shouldShowReply = (
   row: TimelineMessageRow,
   shelves: TimelineMessageData['workflowRunShelves']
-): boolean => {
+): string | undefined => {
   const replyEventId = genuineReplyEventId(row.event);
-  return (
-    replyEventId !== undefined &&
-    (replyEventId !== row.previousEventId || shelves?.byAnchor.has(replyEventId) === true)
-  );
+  return replyEventId !== undefined &&
+    (replyEventId !== row.previousEventId || shelves?.byAnchor.has(replyEventId))
+    ? replyEventId
+    : undefined;
 };
 
 /**
@@ -745,9 +745,7 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId =
-        kind !== 'sticker' && shouldShowReply(row, data.workflowRunShelves)
-          ? event.replyEventId
-          : undefined;
+        kind === 'sticker' ? undefined : shouldShowReply(row, data.workflowRunShelves);
       // The classic view shows thread replies in the room; each quotes its thread's root, and the
       // quote opens the thread.
       const rootInline =
@@ -789,7 +787,7 @@ export const useTimelineMessageFeature = ({
         eventType: event.getType(),
         ts: event.getTs(),
         edited: !!editedEvent || !!event.replacingEvent(),
-        editedAt: workflowRunCardUpdatedAt(event, editedEvent),
+        workflowCardUpdatedAt: workflowRunCardUpdatedAt(event, editedEvent),
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,
@@ -802,16 +800,13 @@ export const useTimelineMessageFeature = ({
         linkifyOpts: rowLinkifyOpts,
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
-      const renderContent = (hydrateLongText: boolean) =>
-        shelved ? (
-          shelved.receipt
-        ) : (
-          <PasteAttachmentsContext
-            value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
-          >
-            <Content {...contentProps} hydrateLongText={hydrateLongText} />
-          </PasteAttachmentsContext>
-        );
+      const renderContent = (hydrateLongText: boolean) => (
+        <PasteAttachmentsContext
+          value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
+        >
+          <Content {...contentProps} hydrateLongText={hydrateLongText} />
+        </PasteAttachmentsContext>
+      );
       // A voice message's echo shows under it, as its latest version says.
       const voiceEcho = data.voiceTranscripts.byVoiceId.get(eventId);
       const voiceEchoId = voiceEcho?.getId() ?? '';
@@ -987,9 +982,11 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {shelved || foldCaptionOnly || foldTextBody || inlinePastes
-                ? renderContent(true)
-                : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
+              {shelved
+                ? shelved.receipt
+                : foldCaptionOnly || foldTextBody || inlinePastes
+                  ? renderContent(true)
+                  : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
               {isAgentReply &&
@@ -1091,7 +1088,6 @@ export const useTimelineMessageFeature = ({
         row,
         group: shelf,
         room,
-        client,
         threadId,
         forkPrefixEventIds: data.forkPrefixEventIds,
         renderedEvents: renderedEventsRef.current,
@@ -1099,7 +1095,7 @@ export const useTimelineMessageFeature = ({
           renderMessageRow(memberRow, data, { receipt, showEventId: visible }),
       });
     },
-    [client, deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room, threadId]
+    [deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room, threadId]
   );
 
   /**

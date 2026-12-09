@@ -27,7 +27,6 @@ import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
-import { useSyncWorkflowRunPanelCard } from '../messages/workflow-run/useSyncWorkflowRunPanelCard';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
@@ -280,22 +279,19 @@ export function RoomRowsTimeline({
   const workflowRunShelves = useWorkflowRunShelfPlan(
     useMemo(() => {
       void rowDataRevision;
-      const { start, end } = stateRange;
+      const { start } = stateRange;
       return {
         roomId: room.roomId,
         // Do not hide a visible member under an anchor outside the current room window.
-        events: loadedRoomRows.slice(start, end),
+        events: state.loadedWindowRows,
         viewerId,
         timelineSetFor: timelineSetForRow,
         isHidden: isHiddenBeforeFolding,
-        pinnedIds: findResultId
-          ? new Set([...membershipPinnedIds, findResultId])
-          : membershipPinnedIds,
-        forksByPoint: feature.forksByPoint,
+        pinnedIds: membershipPinnedIds,
+        findResultId,
         hasThreadReplies: (id: string) =>
           !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
-        latestAtTop,
-        readUptoAbsoluteIndex,
+        readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
         getAbsoluteIndex: (index: number) => {
           const entry = loadedRoomEntries[start + index];
           return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
@@ -305,14 +301,13 @@ export function RoomRowsTimeline({
       rowDataRevision,
       stateRange,
       room.roomId,
-      loadedRoomRows,
+      state.loadedWindowRows,
       loadedRoomEntries,
       viewerId,
       timelineSetForRow,
       isHiddenBeforeFolding,
       membershipPinnedIds,
       findResultId,
-      feature.forksByPoint,
       showThreadRepliesInRoom,
       threadIndex.threadRecordMap,
       latestAtTop,
@@ -320,7 +315,6 @@ export function RoomRowsTimeline({
     ]),
     !findSearching
   );
-  useSyncWorkflowRunPanelCard(room.roomId, workflowRunShelves);
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,

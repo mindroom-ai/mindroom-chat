@@ -145,14 +145,12 @@ describe('planWorkflowRunShelves', () => {
     expect([...result.hiddenEventIds]).toEqual(['$run2', '$run4']);
   });
 
-  it('splits across midnight, but ignores the unread boundary in latest-first mode', () => {
+  it('splits across midnight, but groups when no unread boundary is supplied', () => {
     const first = workflowEvent(1);
     expect(plan([first, workflowEvent(2, { ts: START + 86_400_000 })]).byAnchor.size).toBe(0);
     expect(
       plan([first, workflowEvent(2)], {
-        readUptoAbsoluteIndex: 0,
         getAbsoluteIndex: (index) => index,
-        latestAtTop: true,
       }).byAnchor.size
     ).toBe(1);
   });

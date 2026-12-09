@@ -1,11 +1,11 @@
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName, getPendingEdits } from '../../matrix/room';
 import { MessageAside } from '../../messages/layout/MessageAside';
 import { WorkflowRunShelf } from '../../messages/workflow-run/WorkflowRunShelf';
 import type { WorkflowRunShelfGroup } from '../../messages/workflow-run/workflowRunShelves';
-import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPrefixTimelineSet';
+import { forkPrefixThreadId, rowEditTimelineSet } from '../forkPrefixTimelineSet';
 import type { TimelineMessageRow } from './types';
 
 /** Draw the shelf at its anchor, capturing replacements even for members without a mounted row. */
@@ -13,7 +13,6 @@ export const renderWorkflowRunShelfRow = ({
   row,
   group,
   room,
-  client,
   threadId,
   forkPrefixEventIds,
   renderedEvents,
@@ -22,7 +21,6 @@ export const renderWorkflowRunShelfRow = ({
   row: TimelineMessageRow;
   group: WorkflowRunShelfGroup;
   room: Room;
-  client: Pick<MatrixClient, 'getRoom'>;
   threadId?: string;
   forkPrefixEventIds?: ReadonlySet<string>;
   renderedEvents: MatrixEvent[];
@@ -30,8 +28,7 @@ export const renderWorkflowRunShelfRow = ({
 }) => {
   for (const { event, eventId } of group.members) {
     const prefix = forkPrefixThreadId(event, eventId, forkPrefixEventIds);
-    const memberRoom = rowEventRoom(client, room, event, prefix);
-    const set = rowEditTimelineSet(memberRoom, prefix, row.timelineSet);
+    const set = rowEditTimelineSet(room, prefix, row.timelineSet);
     renderedEvents.push(event, ...getPendingEdits(eventId, event, set));
   }
   const { event, eventId } = row;

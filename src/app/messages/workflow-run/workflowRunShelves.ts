@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useAtomValue } from 'jotai';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import { forkPrefixThreadId } from '../../event-store/threads/threadFork';
 import { shouldRenderUnreadDividerAt } from '../../event-store/timeline/timelineScrollUtils';
@@ -9,6 +10,7 @@ import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
 import { pickRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import {
@@ -44,23 +46,24 @@ type ShelfRows = {
   viewerId?: string;
   timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
   isHidden: (event: MatrixEvent) => boolean;
-  hasPluginRenderer?: (event: PluginEvent) => boolean;
   pinnedIds?: ReadonlySet<string>;
+  findResultId?: string;
   forkPrefixEventIds?: ReadonlySet<string>;
   forkStartId?: string;
   forksByPoint?: { has: (id: string) => boolean };
   shownForkPoint?: string;
   hasThreadReplies?: (eventId: string) => boolean;
-  latestAtTop?: boolean;
   readUptoAbsoluteIndex?: number;
   getAbsoluteIndex?: (index: number) => number | undefined;
 };
 
 type GetLive = (run: string) => WorkflowRunEntry | undefined;
-const noLive: GetLive = () => undefined;
 
 // Resolve the SDK's mutable edit relations only when the rows change, not on every live frame.
-const collectCandidates = (rows: ShelfRows): Candidate[][] => {
+const collectCandidates = (
+  rows: ShelfRows,
+  hasPluginRenderer?: (event: PluginEvent) => boolean
+): Candidate[][] => {
   const segments: Candidate[][] = [];
   let segment: Candidate[] = [];
   let lastAbsoluteIndex: number | undefined;
@@ -79,7 +82,6 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
     if (isRowlessTimelineEvent(event) || rows.isHidden(event)) return;
     const absoluteIndex = rows.getAbsoluteIndex?.(index);
     if (
-      !rows.latestAtTop &&
       shouldRenderUnreadDividerAt({
         readUptoAbsoluteIndex: rows.readUptoAbsoluteIndex,
         eventAbsoluteIndex: absoluteIndex,
@@ -95,6 +97,7 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
       event.isRedacted() ||
       forkBoundary ||
       rows.pinnedIds?.has(eventId) ||
+      eventId === rows.findResultId ||
       rows.hasThreadReplies?.(eventId) ||
       // A cross-room prefix uses a different room's workflow store subscription.
       (prefixThreadId !== undefined && event.getRoomId() !== rows.roomId) ||
@@ -112,7 +115,7 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
       !card ||
       // Streaming replies have a different, changing body for renderer matching.
       readReplyPhase(content) === 'live' ||
-      rows.hasPluginRenderer?.({
+      hasPluginRenderer?.({
         eventId,
         roomId: rows.roomId,
         type: event.getType(),
@@ -147,12 +150,12 @@ const collectCandidates = (rows: ShelfRows): Candidate[][] => {
   return segments;
 };
 
-const effectiveRun = ({ record }: Candidate, getLive: GetLive) =>
-  selectWorkflowRun(getLive(record.card.run), record)!;
+const effectiveRun = ({ record }: Candidate, getLive?: GetLive) =>
+  selectWorkflowRun(getLive?.(record.card.run), record)!;
 
 const groupFinishedRuns = (
   segments: readonly Candidate[][],
-  getLive: GetLive
+  getLive?: GetLive
 ): WorkflowRunShelfPlan => {
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
@@ -160,43 +163,40 @@ const groupFinishedRuns = (
     let finished: { member: ShelfMember; run: WorkflowRunView }[] = [];
     const flush = () => {
       const [anchor, second, ...rest] = finished.map(({ member }) => member);
-      if (anchor && second) {
-        const counts = { completed: 0, failed: 0, interrupted: 0, cancelled: 0 };
-        let completedSteps = 0;
-        let costMicros: number | undefined;
-        let costUnknown = false;
-        for (const { member, run } of finished) {
-          counts[member.status] += 1;
-          completedSteps += run.counts.completed;
-          if (run.usage.costUsd !== undefined) {
-            const micros = run.usage.costUsd * MICROS_PER_USD;
-            const rounded = Math.round(micros);
-            // Keep wire-format costs exact without rounding a finer-grained live cost up.
-            costMicros =
-              (costMicros ?? 0) +
-              (rounded / MICROS_PER_USD === run.usage.costUsd ? rounded : micros);
-          }
-          if (run.usage.costUsd === undefined || run.usage.costUnknown) costUnknown = true;
-        }
-        const status = counts.failed
-          ? 'failed'
-          : counts.interrupted
-            ? 'interrupted'
-            : counts.cancelled
-              ? 'cancelled'
-              : 'completed';
-        byAnchor.set(anchor.eventId, {
-          members: [anchor, second, ...rest],
-          summary: {
-            status,
-            counts,
-            completedSteps,
-            costUsd: costMicros === undefined ? undefined : costMicros / MICROS_PER_USD,
-            costUnknown,
-          },
-        });
-        [second, ...rest].forEach(({ eventId }) => hiddenEventIds.add(eventId));
+      if (!anchor || !second) {
+        finished = [];
+        return;
       }
+      const counts = { completed: 0, failed: 0, interrupted: 0, cancelled: 0 };
+      let completedSteps = 0;
+      let costMicros: number | undefined;
+      let costUnknown = false;
+      for (const { member, run } of finished) {
+        counts[member.status] += 1;
+        completedSteps += run.counts.completed;
+        if (run.usage.costUsd !== undefined) {
+          const micros = run.usage.costUsd * MICROS_PER_USD;
+          const rounded = Math.round(micros);
+          // Keep wire-format costs exact without rounding a finer-grained live cost up.
+          costMicros =
+            (costMicros ?? 0) + (rounded / MICROS_PER_USD === run.usage.costUsd ? rounded : micros);
+        }
+        if (run.usage.costUsd === undefined || run.usage.costUnknown) costUnknown = true;
+      }
+      const status =
+        (['failed', 'interrupted', 'cancelled'] as const).find((status) => counts[status] > 0) ??
+        'completed';
+      byAnchor.set(anchor.eventId, {
+        members: [anchor, second, ...rest],
+        summary: {
+          status,
+          counts,
+          completedSteps,
+          costUsd: costMicros === undefined ? undefined : costMicros / MICROS_PER_USD,
+          costUnknown,
+        },
+      });
+      [second, ...rest].forEach(({ eventId }) => hiddenEventIds.add(eventId));
       finished = [];
     };
     for (const candidate of segment) {
@@ -213,8 +213,8 @@ const groupFinishedRuns = (
 };
 
 /** Pure row projection: never registers cards with the live store. */
-export const planWorkflowRunShelves = (rows: ShelfRows, getLive: GetLive = noLive) =>
-  groupFinishedRuns(collectCandidates(rows), getLive);
+export const planWorkflowRunShelves = (rows: ShelfRows) =>
+  groupFinishedRuns(collectCandidates(rows));
 
 export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
   const store = getWorkflowRunStore(useMatrixClient());
@@ -223,10 +223,7 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
   const segments = useMemo(
     () =>
       enabled
-        ? collectCandidates({
-            ...rows,
-            hasPluginRenderer: (event) => !!pickRenderer(pluginConfig, event, rows.viewerId),
-          })
+        ? collectCandidates(rows, (event) => !!pickRenderer(pluginConfig, event, rows.viewerId))
         : [],
     [enabled, pluginConfig, rows]
   );
@@ -239,25 +236,49 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
   const getSnapshot = useCallback(
     () =>
       segments
-        .map((segment) =>
-          segment
-            .map((candidate) => {
-              const { run, status, attempt, endedAt, counts, usage } = effectiveRun(
-                candidate,
-                getLive
-              );
-              return isFinishedWorkflowStatus(status)
-                ? `${run}:${status}:${attempt}:${endedAt}:${counts.completed}:${usage.costUsd}:${!!usage.costUnknown}`
-                : `${run}:${status}:${attempt}:${endedAt}`;
-            })
-            .join('|')
+        .flatMap((segment) =>
+          segment.map((candidate) => {
+            const { run, status, attempt, endedAt, counts, usage } = effectiveRun(
+              candidate,
+              getLive
+            );
+            return isFinishedWorkflowStatus(status)
+              ? `${run}:${status}:${attempt}:${endedAt}:${counts.completed}:${usage.costUsd}:${!!usage.costUnknown}`
+              : `${run}:${status}:${attempt}:${endedAt}`;
+          })
         )
         .join('|'),
     [getLive, segments]
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return useMemo(() => {
+  const plan = useMemo(() => {
     void snapshot;
     return groupFinishedRuns(segments, getLive);
   }, [getLive, segments, snapshot]);
+
+  // A durable edit can move a live card into a closed shelf before the card publishes it.
+  // Only forward the record in use by the open Graph panel, not every shelved card.
+  const panel = useAtomValue(workflowRunPanelAtom);
+  const inspected = useMemo(() => {
+    if (panel?.roomId !== roomId) return undefined;
+    for (const { members } of plan.byAnchor.values()) {
+      const member = members.find(({ record }) => record.card.run === panel.run);
+      if (member) return member.record;
+    }
+    return undefined;
+  }, [panel, plan, roomId]);
+  const panelThreadId = panel?.threadId;
+  useEffect(() => {
+    if (!inspected) return;
+    const { sender, card, receivedAt, threadId } = inspected;
+    // The receipt supplies the active thread even when the root event itself has no thread ID.
+    store.showCard(
+      roomId,
+      sender,
+      card,
+      receivedAt,
+      panelThreadId === undefined ? threadId : panelThreadId
+    );
+  }, [inspected, panelThreadId, roomId, store]);
+  return plan;
 };

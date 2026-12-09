@@ -30,22 +30,22 @@ const readLatestShelfOpen = (
   keys: readonly string[]
 ): boolean => {
   if (!state) return false;
-  let hasOpen = false;
-  let hasClosed = false;
+  let first: boolean | undefined;
   for (const key of keys) {
     const value = state.get(key);
-    if (value === true) hasOpen = true;
-    if (value === false) hasClosed = true;
+    if (value === undefined) continue;
+    first ??= value;
+    if (first !== value) {
+      // Writes move keys to the end, so a recent close can override an older open.
+      const members = new Set(keys);
+      let latest = first;
+      for (const [member, open] of state) {
+        if (members.has(member)) latest = open;
+      }
+      return latest;
+    }
   }
-  if (!hasOpen || !hasClosed) return hasOpen;
-
-  // Writes move keys to the end, so a recent close can override an older open on a rejoining run.
-  const members = new Set(keys);
-  let latest = false;
-  for (const [key, value] of state) {
-    if (members.has(key)) latest = value;
-  }
-  return latest;
+  return first ?? false;
 };
 
 const usePersistedShelfOpen = (keys: readonly string[]): [boolean, (next: boolean) => void] => {

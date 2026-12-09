@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import { Button, Icon, Icons, Text } from 'folds';
+import classNames from 'classnames';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { localDigits } from '../../lib/localDigits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -17,6 +18,7 @@ import { getWorkflowRunStore, selectWorkflowRun, useWorkflowRun } from '../live/
 import {
   WORKFLOW_FINISHED_GLYPH,
   isFinishedWorkflowStatus,
+  workflowRunFailedSteps,
   workflowRunHeading,
   workflowRunReceiptLine,
   workflowRunStatusLabel,
@@ -36,10 +38,11 @@ import * as css from './WorkflowRunCard.css';
 function WorkflowRunProgress({ counts, heading }: { counts: WorkflowRunCounts; heading: string }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const { completed, failed, indeterminate, running, waiting, queued } = counts;
-  const total = completed + failed + indeterminate + running + waiting + queued;
-  if (total <= 0) return null;
-  const segments = { completed, failed: failed + indeterminate, running, waiting };
+  const { completed, running, waiting, queued } = counts;
+  const failed = workflowRunFailedSteps(counts);
+  const total = completed + failed + running + waiting + queued;
+  if (total === 0) return null;
+  const segments = { completed, failed, running, waiting };
   return (
     <div
       className={css.Progress}
@@ -54,22 +57,21 @@ function WorkflowRunProgress({ counts, heading }: { counts: WorkflowRunCounts; h
         progress: localDigits(`${completed}/${total}`, language),
       })}
     >
-      {(Object.keys(segments) as (keyof typeof segments)[]).map((status) => {
-        const percent = Math.max(0, Math.min(100, (segments[status] / total) * 100));
-        return percent > 0 ? (
+      {(Object.keys(segments) as (keyof typeof segments)[]).map((status) =>
+        segments[status] > 0 ? (
           <span
             key={status}
             className={css.ProgressSegment[status]}
-            style={{ inlineSize: `${percent}%` }}
+            style={{ inlineSize: `${(segments[status] / total) * 100}%` }}
             aria-hidden="true"
           />
-        ) : null;
-      })}
+        ) : null
+      )}
     </div>
   );
 }
 
-export type WorkflowRunCardProps = {
+type WorkflowRunCardProps = {
   card: WorkflowRunCardData;
   roomId: string;
   threadId?: string | null;
@@ -108,9 +110,10 @@ export function WorkflowRunCard({
   const panelRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, panelRef);
 
-  useEffect(() => {
+  const publishCard = useCallback(() => {
     getWorkflowRunStore(mx).showCard(roomId, sender ?? '', card, cardObservedAt, threadId);
   }, [card, cardObservedAt, mx, roomId, sender, threadId]);
+  useEffect(publishCard, [publishCard]);
 
   const view = selectWorkflowRun(stored?.live, {
     sender: sender ?? '',
@@ -131,7 +134,7 @@ export function WorkflowRunCard({
         fill="Soft"
         className={css.GraphAction}
         onClick={() => {
-          getWorkflowRunStore(mx).showCard(roomId, sender ?? '', card, cardObservedAt, threadId);
+          publishCard();
           openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
         }}
       >
@@ -139,6 +142,7 @@ export function WorkflowRunCard({
       </Button>
     ) : null;
 
+  const footerGraph = !finished && graphButton;
   const controls = room ? (
     <WorkflowRunControls
       room={room}
@@ -147,10 +151,10 @@ export function WorkflowRunCard({
       jobId={card.jobId}
       threadId={threadId}
       readOnly={readOnly}
-      leading={finished ? null : graphButton}
+      leading={footerGraph}
     />
   ) : (
-    !finished && graphButton && <div className={css.Actions}>{graphButton}</div>
+    footerGraph && <div className={css.Actions}>{footerGraph}</div>
   );
   const footer = (
     <div className={css.CardFooter}>
@@ -192,13 +196,11 @@ export function WorkflowRunCard({
                   {heading}
                 </span>
                 <span
-                  className={[
+                  className={classNames(
                     css.Subtitle,
                     subtitle?.error === 'failed' && css.CriticalText,
-                    subtitle?.error === 'interrupted' && css.InterruptedText,
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
+                    subtitle?.error === 'interrupted' && css.InterruptedText
+                  )}
                   {...ownDirectionLine}
                 >
                   {subtitle?.text}
@@ -229,10 +231,10 @@ export function WorkflowRunCard({
       ) : (
         <>
           <div className={css.LiveHeader}>
-            <WorkflowRunTitleBadges heading={heading} view={view} showRunBadges />
+            <WorkflowRunTitleBadges heading={heading} view={view} />
           </div>
           <WorkflowRunDescription description={view.description} clamp />
-          <WorkflowRunLiveStatus view={view} clamp hideDot />
+          <WorkflowRunLiveStatus view={view} compact />
           <WorkflowRunProgress counts={view.counts} heading={heading} />
           {phaseDisclosure}
           {footer}

@@ -64,7 +64,6 @@ import {
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
-import { useSyncWorkflowRunPanelCard } from '../messages/workflow-run/useSyncWorkflowRunPanelCard';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
@@ -607,7 +606,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         events: threadEvents,
         viewerId,
         timelineSetFor: timelineSetForRow,
-        pinnedIds: findResultId ? new Set([...pinnedRowIds, findResultId]) : pinnedRowIds,
+        pinnedIds: pinnedRowIds,
+        findResultId,
         forkPrefixEventIds,
         forkStartId,
         forksByPoint,
@@ -635,7 +635,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]),
     !findSearching
   );
-  useSyncWorkflowRunPanelCard(room.roomId, workflowRunShelves);
   const isTurnRowSkipped = useCallback(
     (event: MatrixEvent) =>
       !!silentRuns?.breaks.has(event.getId() ?? '') ||
@@ -1023,8 +1022,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!findSearching) return [];
     return timelineFindEntries({
       events: threadEvents,
-      isSkipped: (event) =>
-        isTurnRowSkipped(event) || secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
+      isSkipped: isReplyAboveRowHidden,
       isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
       isQuietMarker: isTurnQuietMarker,
       roomFor: (event) =>
@@ -1046,12 +1044,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkPrefixEventIds,
     forkStartId,
     isTurnQuietMarker,
-    isTurnRowSkipped,
+    isReplyAboveRowHidden,
     membershipRevision,
     mx,
     room,
     rowDataRevision,
-    secretRequestTimeline,
     silentRuns,
     threadEventIndexMap,
     threadEvents,
