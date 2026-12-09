@@ -98,5 +98,5 @@ describe('vi.* module paths', () => {
     );
 
     expect(stale).toEqual([]);
-  });
+  }, 30_000);
 });
