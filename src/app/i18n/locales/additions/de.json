@@ -676,7 +676,8 @@
         "appUpdates": "Update, Updates, Aktualisierung, Version, Upgrade, Neustart",
         "iosMicrophonePriority": "Mikrofon, Mikro, AirPods, Bluetooth, Audio, Diktat, Sprache, Sprachnachricht",
         "mediaCompression": "Screenshots, Bildschirmaufnahmen, Bilder, Videos, Komprimierung, Upload-Größe",
-        "autoZipLargeFiles": "zip, Archiv, komprimieren, json, csv, Log, große Dateien, Upload-Größe"
+        "autoZipLargeFiles": "zip, Archiv, komprimieren, json, csv, Log, große Dateien, Upload-Größe",
+        "threadLayout": "Thread-Layout, nebeneinander, geteilte Ansicht, Spalte, ganze Seite"
       },
       "errorReports": {
         "title": "Fehlerberichte senden",
@@ -713,6 +714,10 @@
       "autoZipLargeFiles": {
         "title": "Große Dateien komprimieren (.zip)",
         "description": "Komprimiere komprimierbare Dateien über 1 MB vor dem Hochladen automatisch als .zip. Für jeden Anhang kannst du weiterhin das Original verwenden."
+      },
+      "threadLayout": {
+        "title": "Threads neben den Nachrichten öffnen",
+        "description": "Auf breiten Bildschirmen werden Threads in einer Spalte neben den Raumnachrichten geöffnet, statt die ganze Seite einzunehmen."
       }
     },
     "createChat": {
@@ -2468,6 +2473,7 @@
       "previousThread": "Vorherigen Thread fokussieren",
       "nextThread": "Nächsten Thread fokussieren",
       "openThread": "Zu den Threads, dann den fokussierten öffnen",
+      "openThreadBeside": "Den fokussierten Thread in einer zweiten Spalte öffnen",
       "leaveThread": "Geöffneten Thread verlassen, dann die Threads",
       "resolveThread": "Geöffneten oder fokussierten Thread auflösen oder wieder öffnen",
       "undoResolve": "Lösen des Threads rückgängig machen",

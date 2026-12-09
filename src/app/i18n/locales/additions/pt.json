@@ -692,7 +692,8 @@
         "appUpdates": "atualização, atualizações, versão, atualizar, reiniciar",
         "iosMicrophonePriority": "microfone, mic, AirPods, Bluetooth, áudio, ditado, voz, mensagens de voz",
         "mediaCompression": "capturas de tela, gravações de tela, imagens, vídeos, compressão, tamanho do envio",
-        "autoZipLargeFiles": "zip, arquivo, compactar, json, csv, log, arquivos grandes, tamanho do envio"
+        "autoZipLargeFiles": "zip, arquivo, compactar, json, csv, log, arquivos grandes, tamanho do envio",
+        "threadLayout": "layout dos tópicos, lado a lado, visualização dividida, coluna, página inteira"
       },
       "errorReports": {
         "title": "Enviar relatórios de erros",
@@ -729,6 +730,10 @@
       "autoZipLargeFiles": {
         "title": "Compactar arquivos grandes (.zip)",
         "description": "Compacte automaticamente em .zip arquivos compactáveis maiores que 1 MB antes de enviar. Você ainda pode usar o original para qualquer anexo."
+      },
+      "threadLayout": {
+        "title": "Abrir tópicos ao lado das mensagens",
+        "description": "Em telas largas, abra os tópicos em uma coluna ao lado das mensagens da sala, em vez de ocupar a página inteira."
       }
     },
     "createChat": {
@@ -2558,6 +2563,7 @@
       "previousThread": "Focar o tópico anterior",
       "nextThread": "Focar o tópico seguinte",
       "openThread": "Ir para os tópicos e depois abrir o que está em foco",
+      "openThreadBeside": "Abrir o tópico em foco em uma segunda coluna",
       "leaveThread": "Sair do tópico aberto e depois dos tópicos",
       "resolveThread": "Resolver ou reabrir o tópico aberto ou em foco",
       "undoResolve": "Desfazer a resolução do tópico",

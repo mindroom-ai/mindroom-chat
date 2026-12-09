@@ -692,7 +692,8 @@
         "appUpdates": "aggiornamento, aggiornamenti, versione, riavvia",
         "iosMicrophonePriority": "microfono, mic, AirPods, Bluetooth, audio, dettatura, voce, messaggi vocali",
         "mediaCompression": "screenshot, registrazioni dello schermo, immagini, video, compressione, dimensione di caricamento",
-        "autoZipLargeFiles": "zip, archivio, comprimi, json, csv, log, file grandi, dimensione di caricamento"
+        "autoZipLargeFiles": "zip, archivio, comprimi, json, csv, log, file grandi, dimensione di caricamento",
+        "threadLayout": "layout dei thread, affiancati, vista divisa, colonna, pagina intera"
       },
       "errorReports": {
         "title": "Invia segnalazioni di errore",
@@ -729,6 +730,10 @@
       "autoZipLargeFiles": {
         "title": "Comprimi file grandi (.zip)",
         "description": "Comprimi automaticamente in .zip i file comprimibili superiori a 1 MB prima del caricamento. Puoi comunque usare il file originale per qualsiasi allegato."
+      },
+      "threadLayout": {
+        "title": "Apri i thread accanto ai messaggi",
+        "description": "Su schermi ampi, apri i thread in una colonna accanto ai messaggi della stanza invece di occupare tutta la pagina."
       }
     },
     "createChat": {
@@ -2558,6 +2563,7 @@
       "previousThread": "Seleziona il thread precedente",
       "nextThread": "Seleziona il thread successivo",
       "openThread": "Vai ai thread, poi apri quello selezionato",
+      "openThreadBeside": "Apri il thread selezionato in una seconda colonna",
       "leaveThread": "Esci dal thread aperto, poi dai thread",
       "resolveThread": "Risolvi o riapri il thread aperto o selezionato",
       "undoResolve": "Annulla la risoluzione del thread",

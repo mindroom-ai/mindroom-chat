@@ -692,7 +692,8 @@
         "appUpdates": "actualización, actualizaciones, versión, mejorar, reiniciar",
         "iosMicrophonePriority": "micrófono, micro, AirPods, Bluetooth, audio, dictado, voz",
         "mediaCompression": "capturas de pantalla, grabaciones de pantalla, imágenes, vídeos, compresión, tamaño de subida",
-        "autoZipLargeFiles": "zip, archivo, comprimir, json, csv, registro, log, archivos grandes, tamaño de subida"
+        "autoZipLargeFiles": "zip, archivo, comprimir, json, csv, registro, log, archivos grandes, tamaño de subida",
+        "threadLayout": "disposición de hilos, en paralelo, vista dividida, columna, página completa"
       },
       "errorReports": {
         "title": "Enviar informes de errores",
@@ -729,6 +730,10 @@
       "autoZipLargeFiles": {
         "title": "Comprimir archivos grandes (.zip)",
         "description": "Comprime automáticamente en .zip los archivos comprimibles de más de 1 MB antes de subirlos. Aún puedes usar el original para cualquier archivo adjunto."
+      },
+      "threadLayout": {
+        "title": "Abrir hilos junto a los mensajes",
+        "description": "En pantallas anchas, abre los hilos en una columna junto a los mensajes de la sala en lugar de ocupar toda la página."
       }
     },
     "createChat": {
@@ -2558,6 +2563,7 @@
       "previousThread": "Enfocar el hilo anterior",
       "nextThread": "Enfocar el hilo siguiente",
       "openThread": "Ir a los hilos y luego abrir el enfocado",
+      "openThreadBeside": "Abrir el hilo enfocado en una segunda columna",
       "leaveThread": "Salir del hilo abierto y luego de los hilos",
       "resolveThread": "Resolver o reabrir el hilo abierto o enfocado",
       "undoResolve": "Deshacer la resolución del hilo",

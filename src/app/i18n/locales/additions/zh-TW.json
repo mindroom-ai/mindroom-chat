@@ -660,7 +660,8 @@
         "appUpdates": "更新, 版本, 升級, 重新啟動",
         "iosMicrophonePriority": "麥克風、話筒、AirPods、藍牙、Bluetooth、音訊、聽寫、語音輸入、語音訊息",
         "mediaCompression": "螢幕截圖, 螢幕錄影, 圖片, 影片, 壓縮, 上傳大小",
-        "autoZipLargeFiles": "zip, 壓縮檔, 壓縮, json, csv, 日誌, 大型檔案, 上傳大小"
+        "autoZipLargeFiles": "zip, 壓縮檔, 壓縮, json, csv, 日誌, 大型檔案, 上傳大小",
+        "threadLayout": "討論串版面配置、並排、分欄、欄位、整頁"
       },
       "errorReports": {
         "title": "傳送錯誤報告",
@@ -697,6 +698,10 @@
       "autoZipLargeFiles": {
         "title": "壓縮大型檔案 (.zip)",
         "description": "在上傳前自動將超過 1 MB 的可壓縮檔案壓縮為 .zip。您仍可為任何附件使用原始檔案。"
+      },
+      "threadLayout": {
+        "title": "在訊息旁開啟討論串",
+        "description": "在寬螢幕上，討論串會在聊天室訊息旁的一欄中開啟，而不是佔滿整個頁面。"
       }
     },
     "createChat": {
@@ -2378,6 +2383,7 @@
       "previousThread": "選取上一個討論串",
       "nextThread": "選取下一個討論串",
       "openThread": "前往討論串列表，再開啟選取的討論串",
+      "openThreadBeside": "在第二欄開啟選取的討論串",
       "leaveThread": "離開目前的討論串，再離開討論串列表",
       "resolveThread": "解決或重新開啟目前或選取的討論串",
       "undoResolve": "撤銷討論串的已解決標記",

@@ -541,6 +541,7 @@ export function ThreadActionsMenu({
       action: 'openBeside',
       label: t('threadActions.openBeside'),
       icon: Icons.ThreadPlus,
+      shortcut: shortcutless ? undefined : 'openThreadBeside',
       onSelect: () => {
         secondThread.open(room.roomId, rootId);
         onClose();

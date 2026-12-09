@@ -692,7 +692,8 @@
         "appUpdates": "mise à jour, mises à jour, version, actualiser, redémarrer",
         "iosMicrophonePriority": "microphone, micro, AirPods, Bluetooth, audio, dictée, voix, message vocal",
         "mediaCompression": "captures d’écran, enregistrements d’écran, images, vidéos, compression, taille d’envoi",
-        "autoZipLargeFiles": "zip, archive, compresser, json, csv, journal, log, fichiers volumineux, taille d’envoi"
+        "autoZipLargeFiles": "zip, archive, compresser, json, csv, journal, log, fichiers volumineux, taille d’envoi",
+        "threadLayout": "disposition des fils, côte à côte, vue scindée, colonne, pleine page"
       },
       "errorReports": {
         "title": "Envoyer des rapports d’erreur",
@@ -729,6 +730,10 @@
       "autoZipLargeFiles": {
         "title": "Compresser les fichiers volumineux (.zip)",
         "description": "Compressez automatiquement en .zip les fichiers compressibles de plus de 1 Mo avant l’envoi. Vous pouvez toujours utiliser l’original pour chaque pièce jointe."
+      },
+      "threadLayout": {
+        "title": "Ouvrir les fils à côté des messages",
+        "description": "Sur les écrans larges, les fils s’ouvrent dans une colonne à côté des messages du salon, au lieu d’occuper toute la page."
       }
     },
     "createChat": {
@@ -2558,6 +2563,7 @@
       "previousThread": "Sélectionner le fil précédent",
       "nextThread": "Sélectionner le fil suivant",
       "openThread": "Aller aux fils, puis ouvrir le fil sélectionné",
+      "openThreadBeside": "Ouvrir le fil sélectionné dans une deuxième colonne",
       "leaveThread": "Quitter le fil ouvert, puis les fils",
       "resolveThread": "Résoudre ou rouvrir le fil ouvert ou sélectionné",
       "undoResolve": "Annuler la résolution du fil",

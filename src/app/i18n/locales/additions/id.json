@@ -660,7 +660,8 @@
         "appUpdates": "pembaruan, update, versi, tingkatkan, mulai ulang, restart",
         "iosMicrophonePriority": "mikrofon, mik, AirPods, Bluetooth, audio, dikte, suara, pesan suara",
         "mediaCompression": "tangkapan layar, rekaman layar, gambar, video, kompresi, ukuran unggahan",
-        "autoZipLargeFiles": "zip, arsip, kompres, json, csv, log, file besar, ukuran unggahan"
+        "autoZipLargeFiles": "zip, arsip, kompres, json, csv, log, file besar, ukuran unggahan",
+        "threadLayout": "tata letak utas, berdampingan, tampilan terbagi, kolom, halaman penuh"
       },
       "errorReports": {
         "title": "Kirim laporan kesalahan",
@@ -697,6 +698,10 @@
       "autoZipLargeFiles": {
         "title": "Kompres file besar (.zip)",
         "description": "Otomatis kompres file yang dapat dikompres di atas 1 MB ke .zip sebelum diunggah. Anda tetap dapat menggunakan file asli untuk lampiran apa pun."
+      },
+      "threadLayout": {
+        "title": "Buka utas di samping pesan",
+        "description": "Di layar lebar, buka utas dalam kolom di samping pesan ruang, bukan memenuhi seluruh halaman."
       }
     },
     "createChat": {
@@ -2378,6 +2383,7 @@
       "previousThread": "Fokus ke utas sebelumnya",
       "nextThread": "Fokus ke utas berikutnya",
       "openThread": "Ke daftar utas, lalu buka utas yang difokuskan",
+      "openThreadBeside": "Buka utas yang difokuskan di kolom kedua",
       "leaveThread": "Keluar dari utas yang terbuka, lalu dari daftar utas",
       "resolveThread": "Selesaikan atau buka kembali utas yang terbuka atau difokuskan",
       "undoResolve": "Urungkan penyelesaian utas",

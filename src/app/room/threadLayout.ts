@@ -28,7 +28,7 @@ export const SECOND_THREAD_DEFAULT_WIDTH = 480;
 const storedThreadLayout = (): ThreadLayout =>
   getLocalStorageItem<unknown>(LAYOUT_KEY, undefined) === 'beside' ? 'beside' : 'full';
 
-const threadLayoutAtom = atomWithLocalStorage<ThreadLayout>(
+export const threadLayoutAtom = atomWithLocalStorage<ThreadLayout>(
   LAYOUT_KEY,
   storedThreadLayout,
   setLocalStorageItem

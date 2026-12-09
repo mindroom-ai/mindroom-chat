@@ -7,6 +7,7 @@ import {
   fieldStateOf,
   findShortcut,
   formatShortcut,
+  isModClick,
   matchesHotkey,
   matchesKeys,
   matchesShortcut,
@@ -155,6 +156,28 @@ describe('matchesHotkey', () => {
   });
 });
 
+describe('isModClick', () => {
+  const click = { button: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+  it('uses Command on Apple platforms and Ctrl elsewhere', () => {
+    const command = { ...click, metaKey: true };
+    const control = { ...click, ctrlKey: true };
+    expect(isModClick(command, true)).toBe(true);
+    expect(isModClick(control, true)).toBe(false);
+    expect(isModClick(control, false)).toBe(true);
+    expect(isModClick(command, false)).toBe(false);
+  });
+
+  it('rejects other modifiers and non-primary buttons', () => {
+    const control = { ...click, ctrlKey: true };
+    expect(isModClick(click, false)).toBe(false);
+    expect(isModClick({ ...control, altKey: true }, false)).toBe(false);
+    expect(isModClick({ ...control, shiftKey: true }, false)).toBe(false);
+    expect(isModClick({ ...control, metaKey: true }, false)).toBe(false);
+    expect(isModClick({ ...control, button: 1 }, false)).toBe(false);
+  });
+});
+
 describe('the shortcut table', () => {
   const textKeys = [
     'mod+a',
@@ -208,6 +231,7 @@ describe('formatShortcut and ariaShortcut', () => {
     ['undoResolve', '⌘Z', 'Ctrl+Z'],
     ['nextThread', '⌘⌥↓', 'Ctrl+Alt+↓'],
     ['openThread', '⌥→', 'Alt+→'],
+    ['openThreadBeside', '⌘↵', 'Ctrl+Enter'],
     ['leaveThread', '⌥←', 'Alt+←'],
     ['focusComposer', 'Esc', 'Esc'],
     ['zoomIn', '⌘+', 'Ctrl++'],
@@ -283,6 +307,16 @@ describe('findShortcut', () => {
     for (const tag of ['input', 'textarea']) {
       const target = document.createElement(tag);
       expect(findShortcut({ ...undo, target }, pending)).toBeUndefined();
+    }
+  });
+
+  it('keeps Mod+Enter for the composer whether or not it holds a draft', () => {
+    const openBeside = press({ key: 'Enter', ctrlKey: true });
+    const target = document.createElement('button');
+    expect(SHORTCUTS.openThreadBeside.group).toBe('rooms');
+    expect(findShortcut({ ...openBeside, target }, context())).toBe('openThreadBeside');
+    for (const html of ['', '<p>draft</p>']) {
+      expect(findShortcut({ ...openBeside, target: composer(html) }, context())).toBeUndefined();
     }
   });
 

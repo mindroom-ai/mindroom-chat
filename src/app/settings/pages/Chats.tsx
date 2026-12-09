@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Switch } from 'folds';
 import type { ParseKeys } from 'i18next';
+import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ImagePack } from '../../emoji/custom/ImagePack';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
@@ -20,6 +21,7 @@ import { SettingSwitchTile } from '../../ui/settings/SettingSwitchTile';
 import { GlobalPacks } from '../../emoji/settings/GlobalPacks';
 import { ServerPack } from '../../emoji/settings/ServerPack';
 import { UserPack } from '../../emoji/settings/UserPack';
+import { threadLayoutAtom } from '../../room/threadLayout';
 import { formatShortcut } from '../../shortcuts/shortcuts';
 
 const MEDIA_COMPRESSION_LABEL_KEYS = {
@@ -70,6 +72,28 @@ function IosMicrophonePriorityTile() {
           aria-label={title}
           value={priority === 'builtIn'}
           onChange={(on: boolean) => setPriority(on ? 'builtIn' : 'system')}
+        />
+      }
+    />
+  );
+}
+
+function ThreadLayoutTile() {
+  const { t } = useTranslation();
+  const [layout, setLayout] = useAtom(threadLayoutAtom);
+  const title = t('featureUi.settings.threadLayout.title');
+
+  return (
+    <SettingTile
+      focusId="threadLayout"
+      title={title}
+      description={t('featureUi.settings.threadLayout.description')}
+      after={
+        <Switch
+          variant="Primary"
+          aria-label={title}
+          value={layout === 'beside'}
+          onChange={(on: boolean) => setLayout(on ? 'beside' : 'full')}
         />
       }
     />
@@ -138,6 +162,7 @@ export function Chats({ requestClose }: SettingsPageProps) {
           setting="urlPreview"
           title={t('settings.general.messages.urlPreview')}
         />
+        <ThreadLayoutTile />
       </SettingsSection>
       <UserPack onViewPack={setViewPack} />
       <GlobalPacks onViewPack={setViewPack} />

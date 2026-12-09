@@ -620,6 +620,15 @@ export const SETTINGS = [
     scope: 'account',
   },
   {
+    id: 'threadLayout',
+    page: 'chats',
+    group: 'settings.general.messages.sectionTitle',
+    labelKey: 'featureUi.settings.threadLayout.title',
+    descriptionKey: 'featureUi.settings.threadLayout.description',
+    keywordsKey: `${KEYWORDS}.threadLayout`,
+    scope: 'device',
+  },
+  {
     id: 'personalPack',
     page: 'chats',
     group: `${PACKS}.userPack.title`,

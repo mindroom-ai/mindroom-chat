@@ -676,7 +676,8 @@
         "appUpdates": "güncelleme, güncellemeler, sürüm, yükseltme, yeniden başlat",
         "iosMicrophonePriority": "mikrofon, AirPods, Bluetooth, ses, dikte, sesli mesaj",
         "mediaCompression": "ekran görüntüleri, ekran kayıtları, görseller, videolar, sıkıştırma, yükleme boyutu",
-        "autoZipLargeFiles": "zip, arşiv, sıkıştır, json, csv, günlük, log, büyük dosyalar, yükleme boyutu"
+        "autoZipLargeFiles": "zip, arşiv, sıkıştır, json, csv, günlük, log, büyük dosyalar, yükleme boyutu",
+        "threadLayout": "konu düzeni, yan yana, bölünmüş görünüm, sütun, tam sayfa"
       },
       "errorReports": {
         "title": "Hata raporları gönder",
@@ -713,6 +714,10 @@
       "autoZipLargeFiles": {
         "title": "Büyük dosyaları sıkıştır (.zip)",
         "description": "Yüklemeden önce 1 MB üzerindeki sıkıştırılabilir dosyaları otomatik olarak .zip ile sıkıştırın. Herhangi bir ek için yine de orijinal dosyayı kullanabilirsiniz."
+      },
+      "threadLayout": {
+        "title": "Konuları mesajların yanında aç",
+        "description": "Geniş ekranlarda konular tüm sayfayı kaplamak yerine odadaki mesajların yanında bir sütunda açılır."
       }
     },
     "createChat": {
@@ -2468,6 +2473,7 @@
       "previousThread": "Önceki konuyu seç",
       "nextThread": "Sonraki konuyu seç",
       "openThread": "Konulara git, ardından seçili konuyu aç",
+      "openThreadBeside": "Seçili konuyu ikinci bir sütunda aç",
       "leaveThread": "Açık konudan, ardından konulardan çık",
       "resolveThread": "Açık veya seçili konuyu çözüldü işaretle veya yeniden aç",
       "undoResolve": "Konuyu çözüldü olarak işaretlemeyi geri al",

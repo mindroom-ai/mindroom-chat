@@ -9,11 +9,19 @@ import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
+  conversationBehindPanelAtom,
+  conversationCoveredAtom,
+  conversationHiddenAtom,
+  conversationUnderThreadAtom,
+} from '../navigation/conversationCover';
+import {
   SecondThreadContext,
   type SecondThreadControl,
   THREAD_DRAG_TYPE,
 } from '../navigation/secondThread';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
+import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
+import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
 import type { RoomViewProps } from './RoomView';
@@ -31,6 +39,7 @@ const { mx, room, state } = vi.hoisted(() => {
       config: {},
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
+      inView: undefined as React.ReactNode,
       second: undefined as SecondThreadControl | undefined,
       focusComposer: vi.fn(),
       listeners,
@@ -84,6 +93,26 @@ function SecondThreadConsumer() {
   state.second = useContext(SecondThreadContext);
   return null;
 }
+
+function CompactCard({
+  rootId,
+  label,
+  cardRoomId,
+}: {
+  rootId: string;
+  label: string;
+  cardRoomId?: string;
+}) {
+  return (
+    <div data-compact-room-view>
+      <div data-scroll-anchor={rootId} data-room-id={cardRoomId ?? room.roomId}>
+        <button type="button" data-thread-root-id={rootId}>
+          {label}
+        </button>
+      </div>
+    </div>
+  );
+}
 vi.mock('./RoomView', () => ({
   RoomView: (props: RoomViewProps) => {
     state.view = props;
@@ -91,6 +120,7 @@ vi.mock('./RoomView', () => ({
       <div data-testid="room-view" data-route-thread={props.threadId}>
         <SecondThreadConsumer />
         <button type="button">Elsewhere</button>
+        {state.inView}
         {/* A's column: an inline edit of one of its messages above its composer. */}
         <div data-testid="thread-column">
           <div contentEditable role="textbox" tabIndex={0} data-editable-name="MessageEditor" />
@@ -203,6 +233,34 @@ vi.mock('../navigation/useRoomViewMode', () => ({
 vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread: () => undefined }),
 }));
+vi.mock('../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'test-board',
+      version: '1.0.0',
+      plugin: {
+        sidePanels: [
+          {
+            id: 'threads',
+            label: 'Board',
+            Component: () => (
+              <>
+                <CompactCard rootId="$c" label="Board thread" />
+                <CompactCard rootId="$b" label="Other room thread" cardRoomId="!other" />
+              </>
+            ),
+          },
+        ],
+      },
+    },
+  ],
+}));
+vi.mock('../shell/shortcuts/ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
+vi.mock('../shell/shortcuts/ShortcutHints', () => ({
+  ShortcutHints: () => null,
+  useShortcutHintHold: () => false,
+}));
+vi.mock('../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
 
 importBeforeTests(() => import('./Room'));
 
@@ -230,6 +288,17 @@ const announcers = () =>
     node.getAttribute('data-announcer')
   );
 
+const mockPanelExitAnimation = (shell: HTMLElement) => {
+  const computed = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = computed(element, pseudo);
+    if (element === shell && element.getAttribute('data-panel-motion') === 'exit') {
+      Object.defineProperty(style, 'animationName', { value: panelExit });
+    }
+    return style;
+  });
+};
+
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -244,7 +313,12 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  getDefaultStore().set(callPanelRoomAtom, undefined);
+  const store = getDefaultStore();
+  store.set(callPanelRoomAtom, undefined);
+  store.set(conversationBehindPanelAtom, false);
+  store.set(conversationUnderThreadAtom, false);
+  store.set(conversationCoveredAtom, false);
+  state.inView = undefined;
   clearCallWindowStore('@alice:example.org');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -266,6 +340,162 @@ describe('the second thread beside the open one', () => {
     expect(state.second?.offers('!r', '$a')).toBe(false);
     expect(state.second?.offers('!r', '$b')).toBe(false);
     expect(state.second?.offers('!r', '$c')).toBe(true);
+  });
+
+  describe('Mod+Enter', () => {
+    const toggleBoard = () => act(async () => state.view?.onPanelToggle?.('test-board/threads'));
+    const focusCard = (label: string) => {
+      const card = screen.getByText(label);
+      card.focus();
+      return card;
+    };
+    const pressModEnter = (card: HTMLElement) => {
+      expect(document.activeElement).toBe(card);
+      const apple = usesCommandKey();
+      const event = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: !apple,
+        metaKey: apple,
+      });
+      fireEvent(card, event);
+      return event.defaultPrevented;
+    };
+
+    beforeEach(() => {
+      state.inView = <CompactCard rootId="$b" label="Conversation thread" />;
+      render(<ShortcutRoot />);
+    });
+
+    it.each([false, true])(
+      'opens a focused conversation card and cancels Enter (side panel shown: %s)',
+      async (boardShown) => {
+        await renderRoom('$a');
+        if (boardShown) await toggleBoard();
+        expect(pressModEnter(focusCard('Conversation thread'))).toBe(true);
+        expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+        expect(screen.getByTestId('room-view').getAttribute('data-route-thread')).toBe('$a');
+      }
+    );
+
+    it('leaves Mod+Enter alone while a pointer-opened menu is in document.body', async () => {
+      await renderRoom('$a');
+      const card = focusCard('Conversation thread');
+      // A pointer-opened Folds PopOut mounts in body without moving focus off the card.
+      const menu = render(createPortal(<div role="menu">Thread actions</div>, document.body));
+      expect(pressModEnter(card)).toBe(false);
+      expect(panel()).toBeNull();
+
+      menu.unmount();
+      expect(pressModEnter(card)).toBe(true);
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    });
+
+    it.each([
+      ['behind a side panel', conversationBehindPanelAtom],
+      ['under a thread', conversationUnderThreadAtom],
+    ] as const)('does not open a conversation card hidden %s', async (_, atom) => {
+      await renderRoom('$a');
+      act(() => getDefaultStore().set(atom, true));
+      expect(pressModEnter(focusCard('Conversation thread'))).toBe(false);
+      expect(panel()).toBeNull();
+    });
+
+    it('only opens cards on the cover while a plugin covers the conversation', async () => {
+      state.inView = (
+        <>
+          {state.inView}
+          <div data-conversation-cover>
+            <CompactCard rootId="$c" label="Cover thread" />
+          </div>
+        </>
+      );
+      await renderRoom('$a');
+      const store = getDefaultStore();
+      act(() => store.set(conversationCoveredAtom, true));
+      expect(pressModEnter(focusCard('Conversation thread'))).toBe(false);
+      expect(panel()).toBeNull();
+
+      const coverCard = focusCard('Cover thread');
+      for (const atom of [conversationBehindPanelAtom, conversationUnderThreadAtom]) {
+        act(() => store.set(atom, true));
+        expect(pressModEnter(coverCard)).toBe(false);
+        expect(panel()).toBeNull();
+        act(() => store.set(atom, false));
+      }
+
+      expect(pressModEnter(coverCard)).toBe(true);
+      expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+    });
+
+    it.each([false, true])('opens a side panel card (covers conversation: %s)', async (filled) => {
+      await renderRoom('$a');
+      await toggleBoard();
+      if (filled) fireEvent.click(screen.getByRole('button', { name: 'Fill the room with Board' }));
+      expect(getDefaultStore().get(conversationHiddenAtom)).toBe(filled);
+      const card = focusCard('Board thread');
+      expect(card.closest('[data-side-panel-host]')).not.toBeNull();
+      expect(card.closest('[data-conversation-behind-panel]')).toBeNull();
+      expect(pressModEnter(card)).toBe(true);
+      expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+    });
+
+    it('does not open a side panel card from another room', async () => {
+      await renderRoom('$a');
+      await toggleBoard();
+      expect(pressModEnter(focusCard('Other room thread'))).toBe(false);
+      expect(state.view?.shownPanel).toBe('test-board/threads');
+      expect(panel()).toBeNull();
+    });
+
+    it('does not open a card in a side panel that is still mounted but closing', async () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      await renderRoom('$a');
+      await toggleBoard();
+      const shell = screen.getByTestId('resizable-plugin-panel');
+      mockPanelExitAnimation(shell);
+      await toggleBoard();
+      expect(state.view?.shownPanel).toBeUndefined();
+      expect(shell.dataset.panelMotion).toBe('exit');
+      shell.dispatchEvent(Object.assign(new Event('animationstart'), { animationName: panelExit }));
+      const card = focusCard('Board thread');
+      expect(card.closest('[inert]')).toBeNull();
+      expect(pressModEnter(card)).toBe(false);
+      expect(panel()).toBeNull();
+    });
+
+    it.each(['conversation', 'side panel'] as const)('ignores an inert %s card', async (place) => {
+      await renderRoom('$a');
+      if (place === 'side panel') await toggleBoard();
+      const card = focusCard(place === 'side panel' ? 'Board thread' : 'Conversation thread');
+      // Exercise the shortcut guard even when focus is left on a card that just became inert.
+      card.parentElement!.setAttribute('inert', '');
+      expect(pressModEnter(card)).toBe(false);
+      expect(panel()).toBeNull();
+    });
+
+    it('leaves Enter alone on a phone', async () => {
+      await renderRoom('$a', ScreenSize.Mobile);
+      expect(pressModEnter(focusCard('Conversation thread'))).toBe(false);
+      expect(panel()).toBeNull();
+    });
+
+    it('does not open either already open thread or a thread that is not confirmed', async () => {
+      state.inView = (
+        <>
+          <CompactCard rootId="$a" label="Open thread" />
+          {state.inView}
+          <CompactCard rootId="~local" label="Sending thread" />
+        </>
+      );
+      await renderRoom('$a');
+      await openBeside('$b');
+      for (const label of ['Open thread', 'Conversation thread', 'Sending thread']) {
+        expect(pressModEnter(focusCard(label))).toBe(false);
+      }
+      expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+    });
   });
 
   it("offers and opens nothing for another room's card", async () => {
@@ -396,14 +626,7 @@ describe('the second thread beside the open one', () => {
     await renderRoom('$a');
     await openBeside('$b');
     const shell = panel()!;
-    const computed = window.getComputedStyle.bind(window);
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
-      const style = computed(element, pseudo);
-      if (element === shell && element.getAttribute('data-panel-motion') === 'exit') {
-        Object.defineProperty(style, 'animationName', { value: panelExit });
-      }
-      return style;
-    });
+    mockPanelExitAnimation(shell);
     expect(liveViews()).toBe(1);
 
     await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
