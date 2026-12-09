@@ -13,13 +13,12 @@ test.afterEach(async ({ context }) => {
 
 const expectNoOverflow = async (page: Page) => {
   const overflowing = await page.evaluate(() =>
-    [
-      document.documentElement,
-      ...document.querySelectorAll(
-        'main, [data-workflow-run-card], [data-workflow-run-shelf], details[open] ul, ' +
+    Array.from(
+      document.querySelectorAll(
+        ':root, main, [data-workflow-run-card], [data-workflow-run-shelf], details[open] ul, ' +
           '[data-workflow-run-shelf] [data-message-id], [data-workflow-run-shelf] [data-message-toolbar]'
-      ),
-    ]
+      )
+    )
       .filter((el) => el.scrollWidth > el.clientWidth)
       .map((el) => el.getAttribute('aria-label') ?? el.tagName)
   );
@@ -132,11 +131,11 @@ test('keeps crowded live headers and a 12-run German shelf readable at phone wid
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/e2e/fixtures/workflow-run.html?lang=de&layout=stress');
 
-  const shelf = page.getByRole('button', { name: /12 Workflows/ });
-  const count = shelf.getByText('12 Workflows', { exact: true });
-  const status = shelf.getByText('Alle abgeschlossen', { exact: true });
+  const shelfToggle = page.getByRole('button', { name: /12 Workflows/ });
+  const count = shelfToggle.getByText('12 Workflows', { exact: true });
+  const status = shelfToggle.getByText('Alle abgeschlossen', { exact: true });
   await expect(status).toBeVisible();
-  await expect(shelf.getByText('+4', { exact: true })).toBeVisible();
+  await expect(shelfToggle.getByText('+4', { exact: true })).toBeVisible();
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
@@ -145,7 +144,7 @@ test('keeps crowded live headers and a 12-run German shelf readable at phone wid
   expect
     .soft(countBox.x + countBox.width, 'shelf count ends before the status pill')
     .toBeLessThanOrEqual(statusBox.x);
-  const sender = shelf.getByTitle('Sample Automation Agent', { exact: true });
+  const sender = shelfToggle.getByTitle('Sample Automation Agent', { exact: true });
   await expect(sender).toBeVisible();
   expect.soft(await sender.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
@@ -209,7 +208,7 @@ test('keeps the selected receipt visible after closing Find in the phone timelin
   await page.setViewportSize({ width: 390, height: 844 });
   const { agent, roomId, rootId } = await openPanelRoom(context, page);
   const phase = 'SamplePhaseName'.repeat(24);
-  const events: string[] = [];
+  let selectedEventId: string | undefined;
   for (const index of [1, 2, 3, 4]) {
     const content = workflowContent(index, 'completed', null);
     // Send in order so the selected second run leaves two consecutive runs to regroup.
@@ -224,22 +223,22 @@ test('keeps the selected receipt visible after closing Find in the phone timelin
         'm.in_reply_to': { event_id: rootId },
       },
     });
-    events.push(id);
+    if (index === 2) selectedEventId = id;
   }
 
   const shelf = page.locator('[data-workflow-run-shelf]');
-  const toggle = shelf.getByRole('button', { name: /4 workflows/ });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const shelfToggle = shelf.getByRole('button', { name: /4 workflows/ });
+  await expect(shelfToggle).toHaveAttribute('aria-expanded', 'false');
   await expectNoOverflow(page);
-  await toggle.click();
+  await shelfToggle.click();
 
-  const selected = page.locator(`[data-message-id="${events[1]}"]`);
+  const selected = page.locator(`[data-message-id="${selectedEventId}"]`);
   const receiptToggle = selected.getByRole('button', { name: /Example workflow 2/ });
   await expect(receiptToggle).toBeVisible();
-  const label = toggle.getByText('4 workflows', { exact: true });
-  const receipt = (await receiptToggle.boundingBox())!;
+  const label = shelfToggle.getByText('4 workflows', { exact: true });
+  const receiptBox = (await receiptToggle.boundingBox())!;
   const headerLabel = (await label.boundingBox())!;
-  expect(receipt.x).toBeLessThan(headerLabel.x);
+  expect(receiptBox.x).toBeLessThan(headerLabel.x);
   await receiptToggle.click();
   await selected.getByText('1 phase', { exact: true }).click();
   await expect(selected.getByTitle(phase)).toBeVisible();
@@ -248,7 +247,7 @@ test('keeps the selected receipt visible after closing Find in the phone timelin
   await expect(toolbar).toBeInViewport({ ratio: 1 });
   await expectNoOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('expanded-workflow-shelf-phone.png') });
-  await toggle.click();
+  await shelfToggle.click();
 
   await page.keyboard.press('ControlOrMeta+f');
   const find = page.getByRole('search', { name: 'Find in conversation' });

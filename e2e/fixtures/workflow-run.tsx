@@ -48,6 +48,50 @@ const RUN_INTERRUPTED = 'wf-44444444444444444444444444444444';
 
 const nowSec = Math.floor(Date.now() / 1000);
 
+const zeroCounts = {
+  queued: 0,
+  running: 0,
+  waiting: 0,
+  completed: 0,
+  failed: 0,
+  indeterminate: 0,
+  cached: 0,
+};
+const nodeDefaults = {
+  agent: 'panels',
+  group: null,
+  session: null,
+  waitingOn: null,
+  turns: 1,
+  startedAt: null,
+  endedAt: null,
+  cached: false,
+  error: null,
+};
+const runningPhases = ['Audit', 'Verify', 'Report'];
+const runningSummary = {
+  title: 'Audit the sample module',
+  name: 'audit-module',
+  status: 'running' as const,
+  counts: {
+    ...zeroCounts,
+    queued: 4,
+    running: 8,
+    completed: 12,
+    cached: 2,
+  },
+  usage: {
+    inputTokens: 48200,
+    outputTokens: 3120,
+    toolCalls: 19,
+    costUsd: 0.42,
+    projectedCostUsd: 0.89,
+    costUnknown: false,
+  },
+  startedAt: nowSec - 95,
+  endedAt: null,
+};
+
 const createFixtureClient = () => {
   const powerLevelsEvent = new MatrixEvent({
     type: 'm.room.power_levels',
@@ -93,9 +137,6 @@ const createFixtureClient = () => {
       if (type === MINDROOM_BACKGROUND_JOBS_EVENT && stateKey === undefined) return [jobsEvent];
       return null;
     },
-    on: () => undefined,
-    off: () => undefined,
-    removeListener: () => undefined,
   };
   const agentMemberObj = {
     userId: AGENT,
@@ -126,7 +167,6 @@ const createFixtureClient = () => {
 
   const mx = Object.assign(new EventEmitter(), {
     getUserId: () => VIEWER,
-    getSafeUserId: () => VIEWER,
     getRoom: (id: string) => (id === ROOM_ID ? room : null),
     makeTxnId: () => `txn-${Date.now()}`,
     sendEvent: async () => ({ event_id: `$fixture-sent-${Date.now()}` }),
@@ -144,37 +184,16 @@ const createFixtureClient = () => {
       meta: {
         agent: 'panels',
         threadId: THREAD_ID,
-        title: 'Audit the sample module',
-        name: 'audit-module',
+        ...runningSummary,
         description:
           'Check the sample module for compatibility issues, verify how existing integrations handle the session changes, and compare the sample exports against the previous release. Flag any differences in the migration examples and summarize what still needs a closer look before the release can move forward.',
         statusText:
           'Checking session and token changes against the compatibility checklist. Next, compare the sample exports, confirm the migration examples still work, and summarize changes for the release readiness.',
-        status: 'running',
         attempt: stressLayout ? 2 : 1,
-        startedAt: nowSec - 95,
-        endedAt: null,
         large: stressLayout,
-        counts: {
-          queued: 4,
-          running: 8,
-          waiting: 0,
-          completed: 12,
-          failed: 0,
-          indeterminate: 0,
-          cached: 2,
-        },
-        usage: {
-          inputTokens: 48200,
-          outputTokens: 3120,
-          toolCalls: 19,
-          costUsd: 0.42,
-          projectedCostUsd: 0.89,
-          costUnknown: false,
-        },
       },
       snapshot: {
-        phases: ['Audit', 'Verify', 'Report'],
+        phases: runningPhases,
         groups: [
           {
             id: 'n1',
@@ -188,6 +207,7 @@ const createFixtureClient = () => {
         ],
         nodes: [
           {
+            ...nodeDefaults,
             id: 'n4',
             kind: 'agent',
             label: 'Audit auth/session.py',
@@ -195,20 +215,14 @@ const createFixtureClient = () => {
             phase: 0,
             group: 'n1',
             status: 'running',
-            waitingOn: null,
-            agent: 'panels',
             model: 'Fable 5.2',
             run: 'delegation-1',
             job: 'job-agent-4',
-            session: null,
-            turns: 1,
             startedAt: nowSec - 70,
-            endedAt: null,
-            cached: false,
-            error: null,
             usage: { inputTokens: 14200, outputTokens: 980, toolCalls: 6, costUsd: 0.14 },
           },
           {
+            ...nodeDefaults,
             id: 'n5',
             kind: 'agent',
             label: 'Audit ui/tokens.ts',
@@ -217,17 +231,12 @@ const createFixtureClient = () => {
             group: 'n1',
             status: 'waiting',
             waitingOn: 'peer',
-            agent: 'panels',
             model: 'Sol · GPT-6.2',
-            session: null,
-            turns: 1,
             startedAt: nowSec - 62,
-            endedAt: null,
-            cached: false,
-            error: null,
             usage: { inputTokens: 9100, outputTokens: 540, toolCalls: 3, costUsd: 0.08 },
           },
           {
+            ...nodeDefaults,
             id: 'n6',
             kind: 'agent',
             label: 'Check billing/quota.py',
@@ -235,17 +244,13 @@ const createFixtureClient = () => {
             phase: 0,
             group: 'n1',
             status: 'failed',
-            waitingOn: null,
-            agent: 'panels',
             model: 'Sol · GPT-6.2',
-            session: null,
-            turns: 1,
             startedAt: nowSec - 85,
             endedAt: nowSec - 40,
-            cached: false,
             error: 'Assertion failed in test_quota_limit',
           },
           {
+            ...nodeDefaults,
             id: 'n7',
             kind: 'agent',
             label: 'Audit core/cache.py',
@@ -253,87 +258,58 @@ const createFixtureClient = () => {
             phase: 0,
             group: 'n1',
             status: 'completed',
-            waitingOn: null,
-            agent: 'panels',
             model: 'Fable 5.2',
-            session: null,
-            turns: 1,
             startedAt: nowSec - 90,
             endedAt: nowSec - 55,
             cached: true,
-            error: null,
           },
           {
+            ...nodeDefaults,
             id: 'n8',
             kind: 'session',
             label: 'Verification session',
             name: 'verifier',
             phase: 1,
-            group: null,
             status: 'running',
-            waitingOn: null,
-            agent: 'panels',
             model: 'Fable 5.2',
-            session: null,
             turns: 2,
             startedAt: nowSec - 50,
-            endedAt: null,
-            cached: false,
-            error: null,
           },
           {
+            ...nodeDefaults,
             id: 'n9',
             kind: 'turn',
             label: 'Pass 1: unit checks',
             name: 'pass-1',
             phase: 1,
-            group: null,
             status: 'completed',
-            waitingOn: null,
-            agent: 'panels',
             model: 'Fable 5.2',
             session: 'n8',
-            turns: 1,
             startedAt: nowSec - 50,
             endedAt: nowSec - 30,
-            cached: false,
-            error: null,
           },
           {
+            ...nodeDefaults,
             id: 'n10',
             kind: 'turn',
             label: 'Pass 2: confirm migration',
             name: 'pass-2',
             phase: 1,
-            group: null,
             status: 'waiting',
             waitingOn: 'user',
-            agent: 'panels',
             model: 'Fable 5.2',
             session: 'n8',
-            turns: 1,
             startedAt: nowSec - 28,
-            endedAt: null,
-            cached: false,
-            error: null,
           },
           {
+            ...nodeDefaults,
             id: 'n11',
             kind: 'agent',
             label: 'Write summary report',
             name: 'reporter',
             phase: 2,
-            group: null,
             status: 'queued',
-            waitingOn: null,
-            agent: 'panels',
             model: 'Sol · GPT-6.2',
-            session: null,
-            turns: 1,
-            startedAt: null,
-            endedAt: null,
-            cached: false,
-            error: null,
           },
         ],
         edges: [
@@ -402,33 +378,12 @@ const createFixtureClient = () => {
 
 const cards: WorkflowRunCardData[] = [
   {
+    ...runningSummary,
     run: RUN_RUNNING,
     jobId: 'job-wf-running',
     requester: VIEWER,
-    title: 'Audit the sample module',
-    name: 'audit-module',
-    status: 'running',
-    counts: {
-      queued: 4,
-      running: 8,
-      waiting: 0,
-      completed: 12,
-      failed: 0,
-      indeterminate: 0,
-      cached: 2,
-    },
-    usage: {
-      inputTokens: 48200,
-      outputTokens: 3120,
-      toolCalls: 19,
-      costUsd: 0.42,
-      projectedCostUsd: 0.89,
-      costUnknown: false,
-    },
-    phases: ['Audit', 'Verify', 'Report'],
+    phases: runningPhases,
     attempt: 1,
-    startedAt: nowSec - 95,
-    endedAt: null,
     error: null,
     large: false,
   },
@@ -442,13 +397,11 @@ const cards: WorkflowRunCardData[] = [
       log: ['Release checks passed.', 'Waiting for sign-off on the sample release.'],
     })!,
     counts: {
+      ...zeroCounts,
       queued: 2,
       running: 1,
       waiting: 1,
       completed: 6,
-      failed: 0,
-      indeterminate: 0,
-      cached: 0,
     },
     usage: {
       inputTokens: 21000,
@@ -476,12 +429,9 @@ const cards: WorkflowRunCardData[] = [
     statusText: 'Writing the compatibility report.',
     status: 'completed',
     counts: {
-      queued: 0,
-      running: 0,
-      waiting: 0,
+      ...zeroCounts,
       completed: 24,
       failed: 2,
-      indeterminate: 0,
       cached: 6,
     },
     usage: {
@@ -506,13 +456,9 @@ const cards: WorkflowRunCardData[] = [
     title: 'Full repository audit',
     status: 'interrupted',
     counts: {
+      ...zeroCounts,
       queued: 18,
-      running: 0,
-      waiting: 0,
       completed: 30,
-      failed: 0,
-      indeterminate: 0,
-      cached: 0,
     },
     usage: {
       inputTokens: 220000,
@@ -544,7 +490,7 @@ const shelf = planWorkflowRunShelves({
   viewerId: VIEWER,
   timelineSetFor: () => undefined,
   isHidden: () => false,
-}).byAnchor.get('$run1')!;
+}).byAnchor.get(shelfEvents[0]!.getId()!)!;
 
 const questions: WorkflowRunQuestion[] = [
   {
@@ -590,10 +536,10 @@ function Fixture() {
   const rtl = params.get('dir') === 'rtl' || params.get('lang') === 'ar';
   const surface = params.get('surface') ?? 'cards';
 
-  if (surface === 'panel') {
-    return (
-      <JotaiProvider store={store}>
-        <MatrixClientProvider value={mx}>
+  return (
+    <JotaiProvider store={store}>
+      <MatrixClientProvider value={mx}>
+        {surface === 'panel' ? (
           <main
             dir={rtl ? 'rtl' : 'ltr'}
             style={{ height: '100vh', display: 'flex', background: 'var(--bg-surface)' }}
@@ -609,96 +555,90 @@ function Fixture() {
               />
             )}
           </main>
-        </MatrixClientProvider>
-      </JotaiProvider>
-    );
-  }
-
-  return (
-    <JotaiProvider store={store}>
-      <MatrixClientProvider value={mx}>
-        <main
-          dir={rtl ? 'rtl' : 'ltr'}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 20,
-            paddingBlock: 20,
-            // Reserve more room for the message gutter on the narrow timeline fixture.
-            paddingInline: stressLayout ? 40 : 20,
-            maxWidth: 720,
-            blockSize: '100dvh',
-            overflowY: 'auto',
-          }}
-        >
-          <section aria-label="Run cards" style={{ display: 'grid', gap: 8 }}>
-            {cards.map((card) => (
-              <WorkflowRunCard
-                key={card.run}
-                card={card}
-                roomId={ROOM_ID}
-                threadId={THREAD_ID}
-                sender={AGENT}
-              />
-            ))}
-            <WorkflowRunShelf
-              group={shelf}
-              roomId={ROOM_ID}
-              threadId={THREAD_ID}
-              senderName={stressLayout ? 'Sample Automation Agent' : undefined}
-            />
-          </section>
-          {openedGraph && (
-            <div style={{ display: 'flex', blockSize: 360, flexShrink: 0 }}>
-              <WorkflowPanel
-                room={room}
-                run={openedGraph.run}
-                threadId={THREAD_ID}
-                onClose={() => closeWorkflowRunPanel(store, ROOM_ID)}
-              />
-            </div>
-          )}
-
-          <section
-            aria-label="Question cards"
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        ) : (
+          <main
+            dir={rtl ? 'rtl' : 'ltr'}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 20,
+              paddingBlock: 20,
+              // Reserve more room for the message gutter on the narrow timeline fixture.
+              paddingInline: stressLayout ? 40 : 20,
+              maxWidth: 720,
+              blockSize: '100dvh',
+              overflowY: 'auto',
+            }}
           >
-            {questions.map((question) => (
-              <WorkflowQuestionCard
-                key={question.questionId}
-                question={question}
+            <section aria-label="Run cards" style={{ display: 'grid', gap: 8 }}>
+              {cards.map((card) => (
+                <WorkflowRunCard
+                  key={card.run}
+                  card={card}
+                  roomId={ROOM_ID}
+                  threadId={THREAD_ID}
+                  sender={AGENT}
+                />
+              ))}
+              <WorkflowRunShelf
+                group={shelf}
                 roomId={ROOM_ID}
                 threadId={THREAD_ID}
-                eventId={`$card-${question.questionId}`}
+                senderName={stressLayout ? 'Sample Automation Agent' : undefined}
               />
-            ))}
-          </section>
+            </section>
+            {openedGraph && (
+              <div style={{ display: 'flex', blockSize: 360, flexShrink: 0 }}>
+                <WorkflowPanel
+                  room={room}
+                  run={openedGraph.run}
+                  threadId={THREAD_ID}
+                  onClose={() => closeWorkflowRunPanel(store, ROOM_ID)}
+                />
+              </div>
+            )}
 
-          <section aria-label="Jobs bar row">
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-              <BackgroundJobRow
-                room={room}
-                viewThreadId={THREAD_ID}
-                item={{
-                  jobId: 'job-wf-running',
-                  name: 'Audit the sample module',
-                  stopping: false,
-                  finished: false,
-                  subagent: false,
-                  workflow: RUN_RUNNING,
-                  workflowRun: workflowEntry,
-                  agent: 'panels',
-                  threadId: THREAD_ID,
-                  state: 'running',
-                  startedAt: (nowSec - 95) * 1000,
-                  depth: 0,
-                }}
-                onOpen={() => undefined}
-                stop={null}
-              />
-            </ul>
-          </section>
-        </main>
+            <section
+              aria-label="Question cards"
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              {questions.map((question) => (
+                <WorkflowQuestionCard
+                  key={question.questionId}
+                  question={question}
+                  roomId={ROOM_ID}
+                  threadId={THREAD_ID}
+                  eventId={`$card-${question.questionId}`}
+                />
+              ))}
+            </section>
+
+            <section aria-label="Jobs bar row">
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                <BackgroundJobRow
+                  room={room}
+                  viewThreadId={THREAD_ID}
+                  item={{
+                    jobId: 'job-wf-running',
+                    name: 'Audit the sample module',
+                    stopping: false,
+                    finished: false,
+                    subagent: false,
+                    workflow: RUN_RUNNING,
+                    workflowRun: workflowEntry,
+                    agent: 'panels',
+                    threadId: THREAD_ID,
+                    state: 'running',
+                    startedAt: (nowSec - 95) * 1000,
+                    depth: 0,
+                  }}
+                  onOpen={() => undefined}
+                  stop={null}
+                />
+              </ul>
+            </section>
+          </main>
+        )}
       </MatrixClientProvider>
     </JotaiProvider>
   );

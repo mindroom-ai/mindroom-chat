@@ -23,7 +23,6 @@ import {
   makeRoom,
   makeTimeline,
   matrixClientMock,
-  roomTimelineVirtualizerState,
   roomUnreadState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -50,6 +49,8 @@ afterEach(() => {
   vi.mocked(useFindTarget).mockClear();
   vi.mocked(toggleReaction).mockClear();
 });
+
+const sampleReactions = { getRelations: () => [makeEvent('$sample-reaction')] };
 
 const openTimeline = async ({
   thread = false,
@@ -123,10 +124,6 @@ const openTimeline = async ({
     room.getEventReadUpTo = () => '$run1';
   }
   if (differentDay) inSameDayMock.mockImplementation((a, b) => Math.abs(a - b) < 86_400_000);
-  roomTimelineVirtualizerState.virtualIndexes = Array.from(
-    { length: rows.length + (thread ? 0 : 1) },
-    (_, index) => index
-  );
   await act(async () => {
     renderer = create(
       React.createElement(Harness, {
@@ -238,8 +235,6 @@ it.each([
   }
 );
 
-const sampleReactions = { getRelations: () => [makeEvent('$sample-reaction')] };
-
 it.each([false, true])(
   'restores the later member’s message actions and reactions (thread=%s)',
   async (thread) => {
@@ -304,7 +299,7 @@ it('returns from a thread to the later receipt at the top of an expanded shelf',
   const { useThreadReturnPlace } = await import('../roomTimelineScroll');
   const room = await openTimeline();
   const toggle = shelves()[0]!.findByType('button');
-  const collapsedAnchor = toggle.props['data-message-id'];
+  expect(toggle.props['data-message-id']).toBe('$run1');
   act(() => (toggle.props.onClick as () => void)());
 
   // Give the actual message-ID owners room-row rectangles, with the shelf header above the pane.
@@ -353,7 +348,6 @@ it('returns from a thread to the later receipt at the top of an expanded shelf',
     expect(memoryRef.current).toEqual(expectedPlace);
     act(() => transition.update(React.createElement(View, { key: 'back' })));
     expect(places.at(-1)).toEqual(expectedPlace);
-    expect(collapsedAnchor).toBe('$run1');
   } finally {
     act(() => transition.unmount());
   }

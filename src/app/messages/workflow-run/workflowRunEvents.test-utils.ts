@@ -1,6 +1,7 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import type { WorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
 import { WORKFLOW_RUN_CONTENT_KEY } from '../../matrix/protocol/workflowRunContent';
+import type { planWorkflowRunShelves } from './workflowRunShelves';
 
 export const ROOM = '!workflows:example.test';
 export const AGENT = '@mindroom_sample:example.test';
@@ -76,3 +77,15 @@ export const workflowEdit = (
       'm.new_content': content,
     },
   });
+
+export const shelfRows = (
+  events: readonly MatrixEvent[],
+  overrides?: Partial<Parameters<typeof planWorkflowRunShelves>[0]>
+): Parameters<typeof planWorkflowRunShelves>[0] => ({
+  roomId: ROOM,
+  events,
+  viewerId: VIEWER,
+  isHidden: () => false,
+  timelineSetFor: () => undefined,
+  ...overrides,
+});

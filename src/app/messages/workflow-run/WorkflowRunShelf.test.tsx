@@ -29,6 +29,7 @@ import {
   START,
   VIEWER,
   runId,
+  shelfRows,
   workflowContent,
   workflowEdit,
   workflowEvent,
@@ -41,13 +42,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const rows = (events: readonly MatrixEvent[]) => ({
-  roomId: ROOM,
-  events,
-  viewerId: VIEWER,
-  isHidden: () => false,
-  timelineSetFor: () => undefined,
-});
+function shelfHarness(mx = { getRoom: () => null } as unknown as MatrixClient) {
+  const disclosureState = new Map<string, boolean>();
+  const jotai = createStore();
+  const store = getWorkflowRunStore(mx);
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <Provider store={jotai}>
+      <MatrixClientProvider value={mx}>
+        <ManualExpansionStateContext value={disclosureState}>
+          {children}
+        </ManualExpansionStateContext>
+      </MatrixClientProvider>
+    </Provider>
+  );
+  return { wrapper, jotai, store };
+}
 
 it('shows bounded status dots and partial cost without registering any collapsed cards', () => {
   const events = [
@@ -57,20 +66,12 @@ it('shows bounded status dots and partial cost without registering any collapsed
     workflowEvent(4, { status: 'cancelled' }),
     ...Array.from({ length: 6 }, (_, i) => workflowEvent(i + 5)),
   ];
-  const { byAnchor } = planWorkflowRunShelves(rows(events));
+  const { byAnchor } = planWorkflowRunShelves(shelfRows(events));
   const group = byAnchor.get('$run1')!;
-  const mx = { getRoom: () => null } as unknown as MatrixClient;
-  const store = getWorkflowRunStore(mx);
+  const { wrapper, store } = shelfHarness();
   const showCard = vi.spyOn(store, 'showCard');
-  const disclosureState = new Map<string, boolean>();
-  const element = (
-    <MatrixClientProvider value={mx}>
-      <ManualExpansionStateContext value={disclosureState}>
-        <WorkflowRunShelf group={group} roomId={ROOM} />
-      </ManualExpansionStateContext>
-    </MatrixClientProvider>
-  );
-  const { container, unmount } = render(element);
+  const element = <WorkflowRunShelf group={group} roomId={ROOM} />;
+  const { container, unmount } = render(element, { wrapper });
   const shelf = container.querySelector<HTMLElement>('[data-workflow-run-shelf]')!;
   const toggle = within(shelf).getByRole('button', { name: /10 workflows/ });
   expect(toggle.textContent).toMatch(
@@ -87,7 +88,7 @@ it('shows bounded status dots and partial cost without registering any collapsed
   expect(shelf.querySelectorAll('[data-workflow-run-status="failed"]')).toHaveLength(1);
   expect(showCard).toHaveBeenCalledTimes(10);
   unmount();
-  render(element);
+  render(element, { wrapper });
   expect(screen.getByRole('button', { name: /10 workflows/ }).getAttribute('aria-expanded')).toBe(
     'true'
   );
@@ -95,20 +96,15 @@ it('shows bounded status dots and partial cost without registering any collapsed
   store.clear();
 });
 
-it('keeps a shelf open when an older run becomes its anchor, and clears it on close', () => {
+it('keeps a shelf open when an older run becomes its anchor, and remembers the close', () => {
   const events = [workflowEvent(1), workflowEvent(2), workflowEvent(3)];
-  const initial = planWorkflowRunShelves(rows(events.slice(1))).byAnchor.get('$run2')!;
-  const prepended = planWorkflowRunShelves(rows(events)).byAnchor.get('$run1')!;
-  const mx = { getRoom: () => null } as unknown as MatrixClient;
-  const disclosureState = new Map<string, boolean>();
+  const initial = planWorkflowRunShelves(shelfRows(events.slice(1))).byAnchor.get('$run2')!;
+  const prepended = planWorkflowRunShelves(shelfRows(events)).byAnchor.get('$run1')!;
+  const { wrapper, store } = shelfHarness();
   const shelf = (group: typeof initial) => (
-    <MatrixClientProvider value={mx}>
-      <ManualExpansionStateContext value={disclosureState}>
-        <WorkflowRunShelf key={group.members[0].eventId} group={group} roomId={ROOM} />
-      </ManualExpansionStateContext>
-    </MatrixClientProvider>
+    <WorkflowRunShelf key={group.members[0].eventId} group={group} roomId={ROOM} />
   );
-  const { rerender } = render(shelf(initial));
+  const { rerender } = render(shelf(initial), { wrapper });
   fireEvent.click(screen.getByRole('button', { name: /2 workflows/ }));
 
   rerender(shelf(prepended));
@@ -121,29 +117,22 @@ it('keeps a shelf open when an older run becomes its anchor, and clears it on cl
     'false'
   );
   cleanup();
-  getWorkflowRunStore(mx).clear();
+  store.clear();
 });
 
 it.each(['mounted', 'remounted'] as const)(
   'keeps a %s shelf closed when a resumed run finishes and rejoins',
   (lifecycle) => {
     const firstTwo = [workflowEvent(1), workflowEvent(2)];
-    const finished = planWorkflowRunShelves(rows([...firstTwo, workflowEvent(3)])).byAnchor.get(
-      '$run1'
-    )!;
-    const resumed = planWorkflowRunShelves(
-      rows([...firstTwo, workflowEvent(3, { status: 'running' })])
+    const finished = planWorkflowRunShelves(
+      shelfRows([...firstTwo, workflowEvent(3)])
     ).byAnchor.get('$run1')!;
-    const mx = { getRoom: () => null } as unknown as MatrixClient;
-    const disclosureState = new Map<string, boolean>();
-    const shelf = (group: typeof finished) => (
-      <MatrixClientProvider value={mx}>
-        <ManualExpansionStateContext value={disclosureState}>
-          <WorkflowRunShelf group={group} roomId={ROOM} />
-        </ManualExpansionStateContext>
-      </MatrixClientProvider>
-    );
-    const { rerender, unmount } = render(shelf(finished));
+    const resumed = planWorkflowRunShelves(
+      shelfRows([...firstTwo, workflowEvent(3, { status: 'running' })])
+    ).byAnchor.get('$run1')!;
+    const { wrapper, store } = shelfHarness();
+    const shelf = (group: typeof finished) => <WorkflowRunShelf group={group} roomId={ROOM} />;
+    const { rerender, unmount } = render(shelf(finished), { wrapper });
     const threeRunToggle = () => screen.getByRole('button', { name: /3 workflows/ });
     fireEvent.click(threeRunToggle());
 
@@ -155,7 +144,7 @@ it.each(['mounted', 'remounted'] as const)(
 
     if (lifecycle === 'remounted') {
       unmount();
-      render(shelf(finished));
+      render(shelf(finished), { wrapper });
     } else {
       rerender(shelf(finished));
     }
@@ -163,10 +152,10 @@ it.each(['mounted', 'remounted'] as const)(
 
     fireEvent.click(threeRunToggle());
     cleanup();
-    render(shelf(finished));
+    render(shelf(finished), { wrapper });
     expect(threeRunToggle().getAttribute('aria-expanded')).toBe('true');
     cleanup();
-    getWorkflowRunStore(mx).clear();
+    store.clear();
   }
 );
 
@@ -174,9 +163,9 @@ it.each(['mounted', 'remounted'] as const)(
   'keeps the newer close when a %s shelf merges with a closed shelf',
   (lifecycle) => {
     const events = [1, 2, 3, 4, 5].map((index) => workflowEvent(index, { requester: VIEWER }));
-    const finished = planWorkflowRunShelves(rows(events));
+    const finished = planWorkflowRunShelves(shelfRows(events));
     const split = planWorkflowRunShelves(
-      rows(
+      shelfRows(
         events.map((event, index) =>
           index === 2 ? workflowEvent(3, { status: 'running' }) : event
         )
@@ -191,17 +180,12 @@ it.each(['mounted', 'remounted'] as const)(
       getUserId: () => VIEWER,
     }) as unknown as MatrixClient;
     (room as unknown as { client: MatrixClient }).client = mx;
-    const disclosureState = new Map<string, boolean>();
-    const shelves = (plan: typeof finished) => (
-      <MatrixClientProvider value={mx}>
-        <ManualExpansionStateContext value={disclosureState}>
-          {Array.from(plan.byAnchor, ([anchor, group]) => (
-            <WorkflowRunShelf key={anchor} group={group} roomId={ROOM} />
-          ))}
-        </ManualExpansionStateContext>
-      </MatrixClientProvider>
-    );
-    const { rerender, unmount } = render(shelves(finished));
+    const { wrapper, store } = shelfHarness(mx);
+    const shelves = (plan: typeof finished) =>
+      Array.from(plan.byAnchor, ([anchor, group]) => (
+        <WorkflowRunShelf key={anchor} group={group} roomId={ROOM} />
+      ));
+    const { rerender, unmount } = render(shelves(finished), { wrapper });
     const mergedToggle = () => screen.getByRole('button', { name: /5 workflows/ });
     fireEvent.click(mergedToggle());
     if (lifecycle === 'mounted') {
@@ -218,7 +202,7 @@ it.each(['mounted', 'remounted'] as const)(
 
     if (lifecycle === 'remounted') {
       unmount();
-      render(shelves(finished));
+      render(shelves(finished), { wrapper });
     } else {
       rerender(shelves(finished));
       expect(mergedToggle()).toBe(left);
@@ -232,17 +216,17 @@ it.each(['mounted', 'remounted'] as const)(
     }
 
     cleanup();
-    render(shelves(finished));
+    render(shelves(finished), { wrapper });
     expect(mergedToggle().getAttribute('aria-expanded')).toBe('false');
     cleanup();
-    getWorkflowRunStore(mx).clear();
+    store.clear();
   }
 );
 
 it('keeps confirmation and a pending Resume when the shelf is closed and reopened', async () => {
   vi.useFakeTimers();
   const group = planWorkflowRunShelves(
-    rows([
+    shelfRows([
       workflowEvent(1, { requester: VIEWER }),
       workflowEvent(2, { status: 'failed', requester: VIEWER }),
     ])
@@ -259,13 +243,9 @@ it('keeps confirmation and a pending Resume when the shelf is closed and reopene
     sendEvent,
   }) as unknown as MatrixClient;
   (room as unknown as { client: MatrixClient }).client = mx;
-  const store = getWorkflowRunStore(mx);
+  const { wrapper, store } = shelfHarness(mx);
   const showCard = vi.spyOn(store, 'showCard');
-  render(
-    <MatrixClientProvider value={mx}>
-      <WorkflowRunShelf group={group} roomId={ROOM} />
-    </MatrixClientProvider>
-  );
+  render(<WorkflowRunShelf group={group} roomId={ROOM} />, { wrapper });
   const shelf = screen.getByRole('button', { name: /2 workflows/ });
   fireEvent.click(shelf);
   fireEvent.click(screen.getByRole('button', { name: /Example workflow 1/ }));
@@ -302,20 +282,14 @@ it('keeps confirmation and a pending Resume when the shelf is closed and reopene
 it('forwards a terminal edit to the open Graph panel without mounting the shelf', () => {
   const first = workflowEvent(1);
   const second = workflowEvent(2, { status: 'running' });
-  const mx = {} as MatrixClient;
-  const store = getWorkflowRunStore(mx);
-  const jotai = createStore();
+  const { wrapper, store, jotai } = shelfHarness();
   const original = parseWorkflowRunCard(second.getContent())!;
   store.showCard(ROOM, AGENT, original, second.getTs());
   openWorkflowRunPanel(jotai, ROOM, original.run);
   const showCard = vi.spyOn(store, 'showCard');
   const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {
-    initialProps: rows([first, second]),
-    wrapper: ({ children }: PropsWithChildren) => (
-      <Provider store={jotai}>
-        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
-      </Provider>
-    ),
+    initialProps: shelfRows([first, second]),
+    wrapper,
   });
   expect(result.current.byAnchor.size).toBe(0);
   expect(store.getView(ROOM, original.run)?.status).toBe('running');
@@ -334,7 +308,7 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
     { eventId: '$edit-run2', ts: START + 4000 }
   );
   second.makeReplaced(edit);
-  rerender(rows([first, second, edit]));
+  rerender(shelfRows([first, second, edit]));
   expect([...result.current.hiddenEventIds]).toEqual(['$run2']);
   expect(store.getView(ROOM, original.run)).toMatchObject({
     status: 'completed',
@@ -361,7 +335,7 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
   });
   const threadId = root.getId()!;
   const reply = workflowEvent(2);
-  const shelfRows = rows([
+  const inputs = shelfRows([
     root,
     new MatrixEvent({
       ...reply.event,
@@ -373,21 +347,13 @@ it('keeps the thread ID when opening Graph from a shelved thread root', () => {
   ]);
   expect(root.isThreadRoot).toBe(true);
   expect(root.threadRootId).toBeUndefined();
-  const mx = { getRoom: () => null } as unknown as MatrixClient;
-  const store = getWorkflowRunStore(mx);
-  const jotai = createStore();
+  const { wrapper, store, jotai } = shelfHarness();
   function Shelf() {
-    const { byAnchor } = useWorkflowRunShelfPlan(shelfRows);
+    const { byAnchor } = useWorkflowRunShelfPlan(inputs);
     return <WorkflowRunShelf group={byAnchor.get(threadId)!} roomId={ROOM} threadId={threadId} />;
   }
   try {
-    render(
-      <Provider store={jotai}>
-        <MatrixClientProvider value={mx}>
-          <Shelf />
-        </MatrixClientProvider>
-      </Provider>
-    );
+    render(<Shelf />, { wrapper });
     fireEvent.click(screen.getByRole('button', { name: /2 workflows/ }));
     expect(store.getView(ROOM, runId(1))?.threadId).toBe(threadId);
     fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
@@ -416,17 +382,15 @@ it('keeps a run standalone when a plugin renderer matches its latest edit', () =
         }
       : undefined
   );
-  const mx = {} as MatrixClient;
+  const { wrapper } = shelfHarness();
   try {
-    const { result, rerender } = renderHook((props) => useWorkflowRunShelfPlan(props), {
-      initialProps: rows([first, second]),
-      wrapper: ({ children }: PropsWithChildren) => (
-        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
-      ),
+    const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {
+      initialProps: shelfRows([first, second]),
+      wrapper,
     });
     expect([...result.current.hiddenEventIds]).toEqual(['$run2']);
     second.makeReplaced(edit);
-    rerender(rows([first, second, edit]));
+    rerender(shelfRows([first, second, edit]));
     expect(result.current.byAnchor.size).toBe(0);
     expect(result.current.hiddenEventIds.size).toBe(0);
     expect(match).toHaveBeenLastCalledWith(

@@ -4,10 +4,10 @@ import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { WORKFLOW_QUESTION_CONTENT_KEY } from '../../matrix/protocol/workflowRunContent';
 import {
   AGENT,
-  ROOM,
   START,
   VIEWER,
   runId,
+  shelfRows,
   workflowContent,
   workflowEdit,
   workflowEvent,
@@ -17,15 +17,7 @@ import { planWorkflowRunShelves } from './workflowRunShelves';
 const plan = (
   events: MatrixEvent[],
   options?: Partial<Parameters<typeof planWorkflowRunShelves>[0]>
-) =>
-  planWorkflowRunShelves({
-    roomId: ROOM,
-    events,
-    viewerId: VIEWER,
-    isHidden: () => false,
-    timelineSetFor: () => undefined,
-    ...options,
-  });
+) => planWorkflowRunShelves(shelfRows(events, options));
 
 const redact = (event: MatrixEvent) => {
   event.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }), {
