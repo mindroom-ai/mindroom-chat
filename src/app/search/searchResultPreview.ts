@@ -25,7 +25,8 @@ const withBody = (label: string, body?: string): string => {
 };
 
 const WORD_CHAR = new RegExp(`^${WORD_CHAR_PATTERN}$`, 'u');
-const ENDS_IN_WORD_CHAR = new RegExp(`${WORD_CHAR_PATTERN}$`, 'u');
+// Use lookbehind: V8 14.6 (Node 26) misses astral letters in `[...]$` under /u.
+const ENDS_IN_WORD_CHAR = new RegExp(`(?<=${WORD_CHAR_PATTERN})$`, 'u');
 const STARTS_WITH_WORD_CHAR = new RegExp(`^${WORD_CHAR_PATTERN}`, 'u');
 const HAS_WORD_CHAR = new RegExp(WORD_CHAR_PATTERN, 'u');
 

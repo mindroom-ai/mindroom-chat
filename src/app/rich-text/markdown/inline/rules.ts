@@ -6,7 +6,8 @@ import type { InlineMDMatcher, InlineMDRule, InlineMDSpanKind } from './type';
 const WHITESPACE = /\s/;
 // A letter, digit or combining mark, read as a whole code point so astral letters count and emoji
 // and the private-use placeholders of protected code spans do not.
-const WORD_CHARACTER_BEFORE = /[\p{L}\p{N}\p{M}]$/u;
+// Use lookbehind: V8 14.6 (Node 26) misses astral letters in `[...]$` under /u.
+const WORD_CHARACTER_BEFORE = /(?<=[\p{L}\p{N}\p{M}])$/u;
 const WORD_CHARACTER_AFTER = /^[\p{L}\p{N}\p{M}]/u;
 
 /** Whether the character ending just before `index` belongs to a word. */
