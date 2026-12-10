@@ -1,10 +1,12 @@
 import {
   ClientEvent,
   createClient,
+  EventType,
   MatrixEventEvent,
   MemoryStore,
   NotificationCountType,
   type IEvent,
+  type IPushRules,
   type MatrixClient,
   type MatrixEvent,
 } from 'matrix-js-sdk';
@@ -232,12 +234,17 @@ const fixture = async (keep: boolean) => {
   const deliver = async (
     events: IEvent[],
     ephemeral: unknown[] = [],
-    { limited = false, counts }: { limited?: boolean; counts?: ServerCounts } = {}
+    {
+      limited = false,
+      counts,
+      rules,
+    }: { limited?: boolean; counts?: ServerCounts; rules?: IPushRules } = {}
   ) => {
     batch += 1;
     events.forEach((event) => serverEvents.set(event.event_id, event));
     const response = {
       next_batch: `batch-${batch}`,
+      account_data: { events: rules ? [{ type: EventType.PushRules, content: rules }] : [] },
       rooms: {
         join: {
           [ROOM]: {
@@ -799,28 +806,34 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
   });
 
-  it.each([false, true])(
-    'deducts only counted silent-scheduled events after a sync gap (muted: %s)',
-    async (muted) => {
+  it.each(['unmuted', 'muted', 'unmuted across the gap', 'no prior push rules'])(
+    'deducts only counted silent-scheduled events after a sync gap (%s)',
+    async (mode) => {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(90);
       const f = await fixture(true);
-      f.serverHolds([plain('$unread', OTHER, 100)]);
-      if (muted) {
-        const global = f.mx.pushRules!.global;
-        f.mx.setPushRules({
-          global: {
-            ...global,
-            override: [
-              { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) },
-              ...(global.override ?? []),
-            ],
-          },
-        });
+      f.serverHolds([plain('$unread', OTHER, 80)]);
+      const unmuted = f.mx.pushRules!;
+      const { global } = unmuted;
+      const mutedRules = {
+        global: {
+          ...global,
+          override: [
+            { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) },
+            ...(global.override ?? []),
+          ],
+        },
+      };
+      const counted = mode === 'unmuted';
+      if (mode !== 'no prior push rules') {
+        await f.deliver([], [], { rules: counted ? unmuted : mutedRules });
       }
-      // If the room was muted after $unread, the server never counted $silent.
-      const serverTotal = muted ? 1 : 2;
+      // Only $unread was counted if the room was muted when $silent arrived.
+      now.mockReturnValue(120);
+      const serverTotal = counted ? 2 : 1;
       await f.deliver([encrypted('$silent', AGENT, 110)], [readMain('$read', 60)], {
         limited: true,
         counts: { room: serverTotal },
+        ...(mode === 'unmuted across the gap' ? { rules: unmuted } : {}),
       });
       expect(f.totalCount()).toBe(serverTotal);
       const event = f.find('$silent');
@@ -829,7 +842,7 @@ describe('unread counts of an encrypted room', () => {
         body: 'Silent schedule audit',
         'io.mindroom.silent_scheduled': true,
       });
-      expect(f.mx.getPushActionsForEvent(event)?.notify).toBe(!muted);
+      expect(f.mx.getPushActionsForEvent(event)?.notify).toBe(mode !== 'muted');
       expect(f.totalCount()).toBe(1);
       expect(getRoomUnreadAction(f.mx, f.room())).toEqual({
         type: 'PUT',

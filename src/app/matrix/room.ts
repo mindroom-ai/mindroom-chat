@@ -823,7 +823,7 @@ export const getSuppressedMainUnreadCounts = (
       if (!isSilentScheduledEvent(event, room)) break;
       continue;
     }
-    // The encrypted-room recount already excludes these, even when using sync-gap counts.
+    // The encrypted-room recount owns silent events, including decisions on sync-gap counts.
     if (
       encryptedRoom &&
       event.isEncrypted() &&

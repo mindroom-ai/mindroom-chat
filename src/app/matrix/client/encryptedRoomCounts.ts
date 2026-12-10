@@ -167,6 +167,7 @@ const countContext = (
   userId: string
 ): Counts & { serverOnly: number } => {
   const counts = { total: 0, highlight: 0, serverOnly: 0 };
+  const rulesObservedAt = mx.getAccountData(EventType.PushRules)?.localTimestamp ?? Infinity;
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
@@ -188,11 +189,13 @@ const countContext = (
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
     const actions = silent ? null : mx.getPushActionsForEvent(event);
     add(counts, actions);
-    // Only debit a notification if the push rules would notify for the original ciphertext.
+    // Current push rules do not tell us whether an older silent event notified. Keep the
+    // fallback count if the event predates the observed rules (or no snapshot was synced).
     if (
       !actions?.notify &&
       event.isEncrypted() &&
       !event.isDecryptionFailure() &&
+      (!silent || event.localTimestamp > rulesObservedAt) &&
       mx.getPushActionsForEvent(new MatrixEvent({ ...event.event }))?.notify
     ) {
       counts.serverOnly += 1;
