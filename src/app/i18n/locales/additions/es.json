@@ -126,6 +126,19 @@
     "cryptoStoreMissing": "Falta el almacenamiento de cifrado de esta cuenta, pero el inicio de sesión del dispositivo sigue aquí. Continuar reemplazaría la identidad de este dispositivo y haría ilegibles los mensajes y las llamadas cifrados en otros dispositivos. Elimina esta cuenta y vuelve a iniciar sesión."
   },
   "sharedUi": {
+    "welcomePage": {
+      "localMindroomSetup": {
+        "title": "Conecta un MindRoom local",
+        "subtitle": "Ejecuta MindRoom en tu ordenador e introduce el código de vinculación abajo.",
+        "dismiss": "Ocultar la configuración de MindRoom local",
+        "runStep": "1. Ejecuta el comando en tu ordenador",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "copyFailed": "No se pudo copiar",
+        "pairStep": "2. Introduce el código de vinculación",
+        "matrixFallback": "¿Solo usas Matrix? <create>Crea una sala</create> o <join>únete a una sala</join>"
+      }
+    },
     "pageScroll": {
       "scrollbar": "Desplazamiento"
     },

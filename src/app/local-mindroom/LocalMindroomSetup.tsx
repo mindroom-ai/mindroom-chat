@@ -1,122 +1,204 @@
-import { useEffect, useState } from 'react';
-import { Box, Button, Text, toRem } from 'folds';
-import { useSetAtom } from 'jotai';
-import { useTranslation } from 'react-i18next';
+import { useEffect, useId, useState } from 'react';
+import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
+import { useAtomValue } from 'jotai';
+import { Trans, useTranslation } from 'react-i18next';
+import { Link, useNavigate } from 'react-router-dom';
 import { useClientConfig } from '../config/useClientConfig';
+import { copyToClipboard } from '../lib/dom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { welcomeSetupDismissedStorageKey } from '../preferences/accountStorageKeys';
+import { getConnectPath, getHomeCreatePath, getHomeJoinPath } from '../routes/pathUtils';
 import { getLocalMindroomConnections } from './api';
-import { getWelcomeSetupFirstSeenStorageKey } from '../preferences/accountStorageKeys';
+import { PairCodeForm } from './PairCodeForm';
 import {
   isConnectionRevoked,
+  onLocalMindroomConnectionsChanged,
   resolveProvisioningRequest,
-  shouldShowWelcomeSetupPrompt,
 } from './provisioning';
-import { LOCAL_MINDROOM_SETTINGS_PAGE } from './settingsPage';
 import { useShowLocalMindroom } from './useShowLocalMindroom';
-import { settingsModalAtom } from '../navigation/settingsModal';
+import * as css from './LocalMindroomSetup.css';
 
-const SETUP_COMMAND =
-  'uvx mindroom config init --provider <anthropic|codex|llama.cpp|ollama|openai|openrouter|vertexai_claude>';
-const ENV_FILE = '~/.mindroom/.env';
-const CREDENTIALS_COMMAND = 'codex login';
 const RUN_COMMAND = 'uvx mindroom run';
+const strings = 'sharedUi.welcomePage.localMindroomSetup';
 
-const readFirstSeen = (key: string): number | undefined => {
+// Keep dismissal for this login even across navigation when storage is unavailable.
+const sessionDismissals = new WeakSet<ReturnType<typeof useMatrixClient>>();
+
+const readDismissal = (key: string): boolean => {
   try {
-    const value = Number(localStorage.getItem(key));
-    return Number.isFinite(value) && value > 0 ? value : undefined;
+    return localStorage.getItem(key) === '1';
   } catch {
-    return undefined;
+    return false;
   }
 };
 
-const writeFirstSeen = (key: string, value: number | undefined): void => {
-  try {
-    if (value === undefined) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(value));
-  } catch {
-    // Without storage the prompt simply waits for the next start.
-  }
-};
+function SetupCard({ onDismiss }: { onDismiss: () => void }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const headingId = useId();
+  const pairCodeInputId = useId();
+  const [copied, setCopied] = useState<boolean>();
+  const copy = () => {
+    setCopied(undefined);
+    void copyToClipboard(RUN_COMMAND).then(setCopied);
+  };
 
-/**
- * Whether to show the Local MindRoom setup steps: for an account that has Local
- * MindRoom (the deployment offers it and the account can sign in to provisioning,
- * as for the rail tab), a day after the welcome page was first seen, while no
- * Local MindRoom device is connected.
- */
-const useWelcomeSetupPrompt = (): boolean => {
+  return (
+    <Box className={css.Wrapper} direction="Column" gap="300">
+      <Box
+        role="region"
+        aria-labelledby={headingId}
+        className={css.Card}
+        direction="Column"
+        gap="400"
+      >
+        <Box alignItems="Start" gap="300">
+          <div className={css.Badge} aria-hidden="true">
+            <Icon size="200" src={Icons.Server} />
+          </div>
+          <Box grow="Yes" direction="Column" gap="100">
+            <Text id={headingId} as="h2" size="H5">
+              {t(`${strings}.title`)}
+            </Text>
+            <Text size="T200" priority="300">
+              {t(`${strings}.subtitle`)}
+            </Text>
+          </Box>
+          <IconButton
+            type="button"
+            size="300"
+            radii="300"
+            variant="SurfaceVariant"
+            fill="None"
+            aria-label={t(`${strings}.dismiss`)}
+            onClick={onDismiss}
+          >
+            <Icon size="100" src={Icons.Cross} />
+          </IconButton>
+        </Box>
+        <Box direction="Column" gap="200">
+          <Text size="L400">{t(`${strings}.runStep`)}</Text>
+          <Box direction="Column">
+            <Box
+              className={css.CommandBar}
+              alignItems="Center"
+              justifyContent="SpaceBetween"
+              gap="200"
+            >
+              <Text as="code" size="T200" dir="ltr" className={`selectable ${css.Command}`}>
+                {RUN_COMMAND}
+              </Text>
+              <Button
+                type="button"
+                size="300"
+                radii="300"
+                variant="Secondary"
+                fill="None"
+                onClick={copy}
+              >
+                <Text size="B300">{t(`${strings}.copy`)}</Text>
+              </Button>
+            </Box>
+            <Text as="span" size="T200" aria-live="polite" className={css.CopyStatus}>
+              {copied === undefined
+                ? ''
+                : t(copied ? `${strings}.copied` : `${strings}.copyFailed`)}
+            </Text>
+          </Box>
+        </Box>
+        <div className={css.Divider} />
+        <Box direction="Column" gap="200">
+          <Text as="label" htmlFor={pairCodeInputId} size="L400">
+            {t(`${strings}.pairStep`)}
+          </Text>
+          <PairCodeForm
+            inputId={pairCodeInputId}
+            onSubmit={(code) => void navigate(getConnectPath(code))}
+          />
+        </Box>
+      </Box>
+      <Text size="T200" priority="300" align="Center">
+        <Trans
+          i18nKey={`${strings}.matrixFallback`}
+          components={{
+            create: <Link to={getHomeCreatePath()} className={css.Link} />,
+            join: <Link to={getHomeJoinPath()} className={css.Link} />,
+          }}
+        />
+      </Text>
+    </Box>
+  );
+}
+
+type AccountSetupProps = { userId: string; provisioningBaseUrl?: string };
+
+function AccountSetup({ userId, provisioningBaseUrl }: AccountSetupProps) {
+  const mx = useMatrixClient();
+  const storageKey = welcomeSetupDismissedStorageKey(userId);
+  const [dismissed, setDismissed] = useState(
+    () => sessionDismissals.has(mx) || readDismissal(storageKey)
+  );
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    if (dismissed) return undefined;
+    let pending: AbortController | undefined;
+    const refresh = async () => {
+      pending?.abort();
+      pending = new AbortController();
+      const { signal } = pending;
+      try {
+        const { access_token: openIdToken } = await mx.getOpenIdToken();
+        if (signal.aborted) return;
+        const { connections } = await getLocalMindroomConnections(
+          openIdToken,
+          provisioningBaseUrl,
+          undefined,
+          signal
+        );
+        if (!signal.aborted) setShow(connections.every(isConnectionRevoked));
+      } catch {
+        // Plain Matrix servers need not offer provisioning.
+        if (!signal.aborted) setShow(false);
+      }
+    };
+    const unsubscribe = onLocalMindroomConnectionsChanged((changedUserId) => {
+      if (changedUserId === undefined || changedUserId === userId) void refresh();
+    });
+    void refresh();
+    return () => {
+      unsubscribe();
+      pending?.abort();
+    };
+  }, [dismissed, mx, provisioningBaseUrl, userId]);
+
+  if (dismissed || !show) return null;
+  return (
+    <SetupCard
+      onDismiss={() => {
+        setDismissed(true);
+        try {
+          localStorage.setItem(storageKey, '1');
+        } catch {
+          sessionDismissals.add(mx);
+        }
+      }}
+    />
+  );
+}
+
+export function LocalMindroomSetup({ hasAgents }: { hasAgents: boolean }) {
   const mx = useMatrixClient();
   const { sidebar } = useClientConfig();
   const offered = useShowLocalMindroom();
-  const [show, setShow] = useState(false);
+  const joinedRooms = useAtomValue(allRoomsAtom);
+  if (!offered || hasAgents || joinedRooms.length !== 0) return null;
+
   const userId = mx.getSafeUserId();
   const { provisioningBaseUrl } = resolveProvisioningRequest({
     sessionHomeserverUrl: mx.getHomeserverUrl(),
     provisioningOverrideUrl: sidebar?.mindRoomProvisioningUrl,
-    accessToken: mx.getAccessToken() ?? undefined,
   });
-
-  useEffect(() => {
-    if (!offered) return undefined;
-    const storageKey = getWelcomeSetupFirstSeenStorageKey(userId);
-    let firstSeen = readFirstSeen(storageKey);
-    if (firstSeen === undefined) {
-      firstSeen = Date.now();
-      writeFirstSeen(storageKey, firstSeen);
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { access_token: openIdToken } = await mx.getOpenIdToken();
-        const { connections } = await getLocalMindroomConnections(openIdToken, provisioningBaseUrl);
-        if (cancelled) return;
-        const active = (connections ?? []).filter((connection) => !isConnectionRevoked(connection));
-        if (active.length > 0) {
-          writeFirstSeen(storageKey, undefined);
-          setShow(false);
-          return;
-        }
-        setShow(
-          shouldShowWelcomeSetupPrompt({ activeConnectionCount: 0, firstSeenAtMs: firstSeen })
-        );
-      } catch {
-        if (!cancelled) setShow(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [mx, userId, offered, provisioningBaseUrl]);
-
-  return offered && show;
-};
-
-export function LocalMindroomSetup() {
-  const show = useWelcomeSetupPrompt();
-  const { t } = useTranslation();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
-  if (!show) return null;
-  return (
-    <Box direction="Column" gap="200" style={{ maxWidth: toRem(560), margin: '0 auto' }}>
-      <Text size="H4">{t('sharedUi.welcomePage.setUpLocalMindroom')}</Text>
-      <Text size="T300">{t('sharedUi.welcomePage.setupStep1', { command: SETUP_COMMAND })}</Text>
-      <Text size="T300">
-        {t('sharedUi.welcomePage.setupStep2', { envFile: ENV_FILE, command: CREDENTIALS_COMMAND })}
-      </Text>
-      <Text size="T300">{t('sharedUi.welcomePage.setupStep3', { command: RUN_COMMAND })}</Text>
-      <Box>
-        <Button
-          variant="Secondary"
-          fill="Soft"
-          size="300"
-          radii="300"
-          aria-label={t('sharedUi.welcomePage.openLocalMindroomSettings')}
-          onClick={() => setSettingsModal({ initialPage: LOCAL_MINDROOM_SETTINGS_PAGE })}
-        >
-          <Text size="B300">{t('sharedUi.welcomePage.enterPairCode')}</Text>
-        </Button>
-      </Box>
-    </Box>
-  );
+  return <AccountSetup key={userId} userId={userId} provisioningBaseUrl={provisioningBaseUrl} />;
 }

@@ -126,6 +126,19 @@
     "cryptoStoreMissing": "Le stockage de chiffrement de ce compte est manquant, mais la connexion de l’appareil est toujours là. Continuer remplacerait l’identité de cet appareil et rendrait les messages et appels chiffrés illisibles sur les autres appareils. Supprimez ce compte, puis reconnectez-vous."
   },
   "sharedUi": {
+    "welcomePage": {
+      "localMindroomSetup": {
+        "title": "Connecter un MindRoom local",
+        "subtitle": "Lancez MindRoom sur votre ordinateur, puis saisissez le code d’association ci-dessous.",
+        "dismiss": "Masquer la configuration de MindRoom en local",
+        "runStep": "1. Exécutez la commande sur votre ordinateur",
+        "copy": "Copier",
+        "copied": "Copié",
+        "copyFailed": "Échec de la copie",
+        "pairStep": "2. Saisissez le code d’association",
+        "matrixFallback": "Vous utilisez uniquement Matrix ? <create>Créez un salon</create> ou <join>rejoignez un salon</join>"
+      }
+    },
     "pageScroll": {
       "scrollbar": "Défilement"
     },

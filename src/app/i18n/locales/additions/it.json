@@ -126,6 +126,19 @@
     "cryptoStoreMissing": "Manca l’archivio di crittografia di questo account, ma l’accesso del dispositivo è ancora presente. Continuare sostituirebbe l’identità di questo dispositivo e renderebbe illeggibili i messaggi e le chiamate crittografati sugli altri dispositivi. Rimuovi questo account, poi accedi di nuovo."
   },
   "sharedUi": {
+    "welcomePage": {
+      "localMindroomSetup": {
+        "title": "Collega un MindRoom locale",
+        "subtitle": "Avvia MindRoom sul tuo computer, poi inserisci il codice di abbinamento qui sotto.",
+        "dismiss": "Nascondi la configurazione di MindRoom locale",
+        "runStep": "1. Esegui il comando sul tuo computer",
+        "copy": "Copia",
+        "copied": "Copiato",
+        "copyFailed": "Copia non riuscita",
+        "pairStep": "2. Inserisci il codice di abbinamento",
+        "matrixFallback": "Usi solo Matrix? <create>Crea una stanza</create> o <join>unisciti a una stanza</join>"
+      }
+    },
     "pageScroll": {
       "scrollbar": "Scorrimento"
     },

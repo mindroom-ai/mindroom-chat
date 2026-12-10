@@ -122,6 +122,19 @@
     "cryptoStoreMissing": "De versleutelingsopslag van dit account ontbreekt, maar de aanmelding van het apparaat is er nog. Doorgaan zou de identiteit van dit apparaat vervangen en versleutelde berichten en gesprekken op andere apparaten onleesbaar maken. Verwijder dit account en log daarna opnieuw in."
   },
   "sharedUi": {
+    "welcomePage": {
+      "localMindroomSetup": {
+        "title": "Verbind een lokaal MindRoom",
+        "subtitle": "Start MindRoom op je computer en voer hieronder de koppelcode in.",
+        "dismiss": "Installatiekaart voor lokaal MindRoom verbergen",
+        "runStep": "1. Uitvoeren op je computer",
+        "copy": "Kopiëren",
+        "copied": "Gekopieerd",
+        "copyFailed": "Kopiëren mislukt",
+        "pairStep": "2. Voer de koppelcode in",
+        "matrixFallback": "Gebruik je alleen Matrix? <create>Maak een ruimte aan</create> of <join>word lid van een ruimte</join>"
+      }
+    },
     "pageScroll": {
       "scrollbar": "Scrollen"
     },

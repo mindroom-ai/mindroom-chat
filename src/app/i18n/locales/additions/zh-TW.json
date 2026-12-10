@@ -118,6 +118,19 @@
     "cryptoStoreMissing": "此帳號的加密儲存空間已遺失，但其裝置登入仍然存在。繼續將取代此裝置的身分，並使其他裝置上的加密訊息和通話無法讀取。請移除此帳號，然後重新登入。"
   },
   "sharedUi": {
+    "welcomePage": {
+      "localMindroomSetup": {
+        "title": "連接本機 MindRoom",
+        "subtitle": "在電腦上執行 MindRoom，然後在下方輸入配對碼。",
+        "dismiss": "關閉本機 MindRoom 設定卡片",
+        "runStep": "1. 在電腦上執行",
+        "copy": "複製",
+        "copied": "已複製",
+        "copyFailed": "複製失敗",
+        "pairStep": "2. 輸入配對碼",
+        "matrixFallback": "只使用 Matrix？<create>建立聊天室</create>或<join>加入聊天室</join>"
+      }
+    },
     "pageScroll": {
       "scrollbar": "捲動"
     },

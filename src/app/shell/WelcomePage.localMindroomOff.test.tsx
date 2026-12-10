@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ClientConfig, useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getLocalMindroomConnections } from '../local-mindroom/api';
-import { getWelcomeSetupFirstSeenStorageKey } from '../preferences/accountStorageKeys';
+import { MemoryRouter } from 'react-router-dom';
 import { WelcomePage } from './WelcomePage';
 
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: vi.fn() }));
@@ -27,8 +27,7 @@ vi.mock('../account/verification/UnverifiedDeviceCard', () => ({
 vi.mock('../account/onboarding/KeyBackupNudge', () => ({ KeyBackupNudge: () => null }));
 
 const USER_ID = '@ada:mindroom.chat';
-const FIRST_SEEN_KEY = getWelcomeSetupFirstSeenStorageKey(USER_ID);
-const SETUP_HEADING = 'Set up Local MindRoom';
+const SETUP_HEADING = 'Connect a local MindRoom';
 
 /** An account on mindroom.chat, which its provisioning service accepts. */
 const account = {
@@ -36,14 +35,16 @@ const account = {
   getHomeserverUrl: () => 'https://mindroom.chat',
   getAccessToken: () => 'access-token',
   getCrypto: () => undefined,
-  getOpenIdToken: async () => ({ access_token: 'openid-token' }),
+  getOpenIdToken: vi.fn(async () => ({ access_token: 'openid-token' })),
 };
 
-/** Shows the welcome page two days after its first visit, with nothing paired yet. */
-const showWelcomeLater = async (sidebar: ClientConfig['sidebar']): Promise<void> => {
-  localStorage.setItem(FIRST_SEEN_KEY, String(Date.now() - 2 * 24 * 60 * 60 * 1000));
+const showWelcome = async (sidebar: ClientConfig['sidebar']): Promise<void> => {
   vi.mocked(useClientConfig).mockReturnValue({ sidebar, welcome: {} });
-  render(<WelcomePage />);
+  render(
+    <MemoryRouter>
+      <WelcomePage />
+    </MemoryRouter>
+  );
   await act(async () => undefined);
 };
 
@@ -56,19 +57,20 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  localStorage.clear();
+  account.getOpenIdToken.mockClear();
   vi.mocked(getLocalMindroomConnections).mockReset();
 });
 
 describe('WelcomePage when the deployment turns Local MindRoom off', () => {
   it('shows the setup steps while Local MindRoom is on', async () => {
-    await showWelcomeLater(undefined);
+    await showWelcome(undefined);
     expect(await screen.findByText(SETUP_HEADING)).toBeTruthy();
   });
 
   it('shows no setup steps and asks provisioning nothing with showMindRoom false', async () => {
-    await showWelcomeLater({ showMindRoom: false });
+    await showWelcome({ showMindRoom: false });
     expect(screen.queryByText(SETUP_HEADING)).toBeNull();
+    expect(account.getOpenIdToken).not.toHaveBeenCalled();
     expect(getLocalMindroomConnections).not.toHaveBeenCalled();
   });
 });

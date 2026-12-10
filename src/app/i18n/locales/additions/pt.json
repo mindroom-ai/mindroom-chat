@@ -126,6 +126,19 @@
     "cryptoStoreMissing": "O armazenamento de encriptação desta conta está em falta, mas o início de sessão do dispositivo ainda existe. Continuar substituiria a identidade deste dispositivo e tornaria as mensagens e chamadas encriptadas ilegíveis noutros dispositivos. Remova esta conta e, em seguida, inicie sessão novamente."
   },
   "sharedUi": {
+    "welcomePage": {
+      "localMindroomSetup": {
+        "title": "Ligar a um MindRoom local",
+        "subtitle": "Inicie o MindRoom no seu computador e introduza o código de emparelhamento abaixo.",
+        "dismiss": "Ocultar a configuração do MindRoom local",
+        "runStep": "1. Execute no seu computador",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "copyFailed": "Não foi possível copiar",
+        "pairStep": "2. Introduza o código de emparelhamento",
+        "matrixFallback": "Usa apenas Matrix? <create>Crie uma sala</create> ou <join>entre numa sala</join>"
+      }
+    },
     "pageScroll": {
       "scrollbar": "Deslocamento"
     },

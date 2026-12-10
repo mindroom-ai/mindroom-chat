@@ -34,6 +34,11 @@ vi.mock('./HomeAsk', () => ({
   },
 }));
 vi.mock('./HomeRecentThreads', () => ({ HomeRecentThreads: () => null }));
+vi.mock('../local-mindroom/LocalMindroomSetup', () => ({
+  LocalMindroomSetup: ({ hasAgents }: { hasAgents: boolean }) => (
+    <div data-testid="local-mindroom-setup" data-has-agents={hasAgents} />
+  ),
+}));
 vi.mock('../members/useUserProfile', () => ({ useUserProfile: () => ({ displayName: 'Ada' }) }));
 vi.mock('../account/verification/UnverifiedDeviceCard', () => ({
   UnverifiedDeviceCard: () => <div data-testid="device-card" />,
@@ -52,8 +57,7 @@ const account = {
 
 /** The welcome page of a deployment with this `welcome` config, and the store its links write to. */
 const showWelcome = (welcome: ClientConfig['welcome']) => {
-  // Without Local MindRoom the page asks provisioning nothing.
-  vi.mocked(useClientConfig).mockReturnValue({ sidebar: { showMindRoom: false }, welcome });
+  vi.mocked(useClientConfig).mockReturnValue({ welcome });
   const store = createStore();
   render(
     <Provider store={store}>
@@ -126,6 +130,7 @@ describe('WelcomePage greeting', () => {
     expect(heading.textContent).toMatch(/Ada/);
     const askField = screen.getByTestId('ask-field');
     expect(askField.dataset.agents).toBe('1');
+    expect(screen.getByTestId('local-mindroom-setup').dataset.hasAgents).toBe('true');
     expect(dropRef.current?.current?.contains(heading)).toBe(true);
     expect(dropRef.current?.current?.contains(askField)).toBe(true);
   });
@@ -135,6 +140,7 @@ describe('WelcomePage greeting', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Welcome to Example');
     // The field is given no agent, and shows only what is left of a question on its way.
     expect(screen.getByTestId('ask-field').dataset.agents).toBe('0');
+    expect(screen.getByTestId('local-mindroom-setup').dataset.hasAgents).toBe('false');
   });
 
   it('says good morning before noon, good afternoon until six, then good evening', () => {
