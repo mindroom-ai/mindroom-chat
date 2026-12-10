@@ -522,7 +522,9 @@ it('keeps restored text addressed to the selected room when a detached send fail
   expect(store.get(detachedDictationSendsAtom).has(draftKey)).toBe(false);
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
   act(() => store.set(roomIdToMsgDraftAtomFamily(draftKey), editor.children));
-  expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('Dictated note');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' }).value).toBe(
+    'Dictated note'
+  );
   expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBe('!beta');
 });
 
