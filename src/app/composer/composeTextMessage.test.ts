@@ -311,6 +311,18 @@ describe('copy agent Markdown, paste it, and send', () => {
         '<div data-mx-maths="x^2">x^2</div>',
     ],
     [
+      'spaced inline differential',
+      '<p>Integrate <span data-mx-maths="2 x^2\\, dx">2 x^2\\, dx</span>.</p>',
+    ],
+    [
+      'spaced nonterminal inline differentials',
+      '<p><span data-mx-maths="2y \\, dx + 3x \\, dy = 0">2y \\, dx + 3x \\, dy = 0</span></p>',
+    ],
+    [
+      'inline open interval with TeX spacing',
+      '<p><span data-mx-maths="2x \\in ]0,\\,1[">2x \\in ]0,\\,1[</span></p>',
+    ],
+    [
       'inline math differential after a braced script',
       '<p>Integrate <span data-mx-maths="2 e^{x\\, + 1} dx">2 e^{x\\, + 1} dx</span>.</p>',
     ],

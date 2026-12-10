@@ -57,6 +57,13 @@ describe('inline dollar math boundaries', () => {
 });
 
 describe('inline dollar math currency veto', () => {
+  it('only looks for a formatted currency suffix inside the exclusive limit', () => {
+    const source = '$5 — **CA$/unit**';
+    const end = source.indexOf('/');
+    expect(matchInlineDollar(source, 0, end + 1)).toEqual({ end, content: '5 — **CA' });
+    expect(matchInlineDollar(source, 0, end + 2)).toBeNull();
+  });
+
   it.each(['***', '___', '**', '__', '~~', '*', '_'])(
     'lets Markdown close a %s-formatted price',
     (marker) => {
@@ -90,6 +97,7 @@ describe('inline dollar math currency veto', () => {
     '$12 {$/unit}',
     '$10 [__CA$/unit__]',
     '$10 (~~ABC$~~)',
+    '$5, **$/unit**',
     '$5 + \\\\(x$',
     '$12\\\\/$',
     '$5 \\\\ per item$',
@@ -98,6 +106,8 @@ describe('inline dollar math currency veto', () => {
     '$12 for a sample$',
     '$10 (tax + fees)$',
     '$10(2 + 1) per item$',
+    '$5(for example)$',
+    '$10 e^x dx + 1$',
     '$10 for e^x dx$',
     '$10 + 5 per item$',
     '$10 do$',
@@ -145,6 +155,20 @@ describe('inline dollar math currency veto', () => {
     ['$2 \\text{{sample words} and more}$', 0, '2 \\text{{sample words} and more}'],
     ['$2 \\alpha + x$', 0, '2 \\alpha + x'],
     ['$2\\/$', 0, '2\\/'],
+    ['*$2 * (3)$*', 1, '2 * (3)'],
+    ['(**foo**), $5**$', 11, '5**'],
+    ['**foo** $5**$', 8, '5**'],
+    ['foo_bar $5_$', 8, '5_'],
+    ['$10^6$/s', 0, '10^6'],
+    ['$2 + 2$/unit', 0, '2 + 2'],
+    ['$5 — **CA$', 0, '5 — **CA'],
+    ['$2y \\, dx + 3x \\, dy = 0$', 0, '2y \\, dx + 3x \\, dy = 0'],
+    ['$2 x^2\\, dx$', 0, '2 x^2\\, dx'],
+    ['$2 e^{x + 1} dx$', 0, '2 e^{x + 1} dx'],
+    ['$2x \\in ]0,\\,1[$', 0, '2x \\in ]0,\\,1['],
+    ['$1/2$', 0, '1/2'],
+    ['$2x/y$', 0, '2x/y'],
+    ['$2 ~$', 0, '2 ~'],
     ['$.99x^2$', 0, '.99x^2'],
   ])('keeps numeric-leading math in %j', (source, start, content) => {
     expect(matchInlineDollar(source, start)).toEqual({ end: start + content.length + 2, content });
