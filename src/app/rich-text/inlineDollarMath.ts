@@ -2,9 +2,6 @@ const ASCII_WHITESPACE = /[ \t\n\r\f\v]/;
 const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const ASCII_LETTER = /[A-Za-z]/;
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
-const PRICE_SEPARATORS = '\u2014\u2013,:;+.-';
-const TEX_SPACING_SYMBOLS = ',:;! ';
-const ARITHMETIC_OPERATORS = new Set('+-*/=');
 const CURRENCY_AMOUNT = /(?:\.\d+|(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 const RATE_SUFFIX_START = /^\/[A-Za-z][A-Za-z0-9-]*/;
@@ -23,19 +20,10 @@ const isEscaped = (source: string, pos: number): boolean => {
   return (pos - start) % 2 === 1;
 };
 
-const skipAsciiLetters = (text: string, pos: number): number => {
-  while (ASCII_LETTER.test(text.charAt(pos))) pos += 1;
-  return pos;
-};
-
-const skipAsciiWhitespace = (text: string, pos: number): number => {
-  while (ASCII_WHITESPACE.test(text.charAt(pos))) pos += 1;
-  return pos;
-};
-
 // Trim in linear time, even if a long whitespace run falls in the middle.
 const trimAsciiWhitespace = (text: string): string => {
-  const start = skipAsciiWhitespace(text, 0);
+  let start = 0;
+  while (ASCII_WHITESPACE.test(text.charAt(start))) start += 1;
   let end = text.length;
   while (end > start && ASCII_WHITESPACE.test(text.charAt(end - 1))) end -= 1;
   return text.slice(start, end);
@@ -81,102 +69,51 @@ const completedFormattedPrice = (source: string, start: number, rest: string): b
   return false;
 };
 
-const skipPriceLayout = (rest: string, allowMarkers: boolean): number => {
-  let pos = 0;
-  while (pos < rest.length) {
-    const char = rest.charAt(pos);
-    if (ASCII_WHITESPACE.test(char) || PRICE_SEPARATORS.includes(char)) pos += 1;
-    else if (rest.startsWith('\\\\', pos)) pos += 2;
-    else {
-      const end = allowMarkers ? markerEnd(rest, pos) : pos;
-      if (end === pos) break;
-      pos = end;
+const closingDollarIsCurrencySymbol = (
+  content: string,
+  source: string,
+  end: number,
+  limit: number
+): boolean => {
+  let idx = content.length;
+  if (content.charAt(idx - 1) === '/' && !isEscaped(content, idx - 1)) return true;
+
+  // Read an optional region and one whole emphasis run before the dollar.
+  while (idx > 0 && content.length - idx < 3 && /[A-Z]/.test(content.charAt(idx - 1))) idx -= 1;
+  const regionLength = content.length - idx;
+  let marker = '';
+  const char = content.charAt(idx - 1);
+  if (char && '*_~'.includes(char)) {
+    let rawStart = idx - 1;
+    while (rawStart > 0 && content.charAt(rawStart - 1) === char) rawStart -= 1;
+    const markerStart = isEscaped(content, rawStart) ? rawStart + 1 : rawStart;
+    const size = idx - markerStart;
+    const valid = char === '~' ? size === 2 : size >= 1 && size <= 3;
+    if (valid && content.charAt(markerStart - 1) !== char) {
+      marker = content.slice(markerStart, idx);
+      idx = markerStart;
     }
   }
-  return pos;
-};
 
-const priceToSymbolBridge = (rest: string, source: string, end: number, limit: number): boolean => {
-  // A bracket may introduce a currency symbol, with optional emphasis and region.
-  let pos = skipPriceLayout(rest, true);
-  if (pos < rest.length && '([{'.includes(rest.charAt(pos))) {
-    pos = markerEnd(rest, pos + 1);
-    if (rest.length - pos <= 3 && skipAsciiLetters(rest, pos) === rest.length) return true;
+  if (!idx) return false;
+  const before = content.charAt(idx - 1);
+  const bracket = isEscaped(content, idx - 1) ? -1 : '([{'.indexOf(before);
+  const nonMathSeparators = '\u2014\u2013,:;';
+  const beforeIsSep = ASCII_WHITESPACE.test(before) || `${nonMathSeparators}-`.includes(before);
+  if (end + 1 < limit && source.charAt(end) === '/' && ASCII_LETTER.test(source.charAt(end + 1))) {
+    return (
+      bracket >= 0 ||
+      (beforeIsSep &&
+        (marker !== '' ||
+          regionLength >= 2 ||
+          (regionLength >= 1 && nonMathSeparators.includes(before))))
+    );
   }
 
-  // Without a bracket, require both a separator and evidence after the dollar.
-  pos = skipPriceLayout(rest, false);
-  const next = markerEnd(rest, pos);
-  if (!pos || next === pos || rest.length - next > 3 || /[^A-Z]/.test(rest.slice(next)))
-    return false;
-  return (
-    (end + 1 < limit && source.charAt(end) === '/' && ASCII_LETTER.test(source.charAt(end + 1))) ||
-    (end + next - pos <= limit && source.startsWith(rest.slice(pos, next), end))
-  );
-};
-
-const hasLooseProseWord = (text: string): boolean => {
-  let coeffParenDepth = text.startsWith('(') ? 1 : 0;
-  let pos = coeffParenDepth;
-  let lastNonWs = coeffParenDepth ? '(' : '';
-  let depth = 0;
-  let hasProse = false;
-  let afterTexSpace = false;
-  let factorHasScript = false;
-  while (pos < text.length) {
-    const char = text.charAt(pos);
-    if (char === '\\') {
-      if (skipAsciiLetters(text, pos + 1) - pos > 2) return false; // Explicit TeX overrides loose prose, even inside braces.
-      if (depth === 0) {
-        afterTexSpace = pos + 1 < text.length && TEX_SPACING_SYMBOLS.includes(text.charAt(pos + 1));
-        lastNonWs = '';
-      }
-      pos += 2;
-      continue;
-    }
-    if (char === '{' || char === '}') {
-      depth = char === '{' ? depth + 1 : Math.max(0, depth - 1);
-      afterTexSpace = false;
-      pos += 1;
-      continue;
-    }
-    if (depth > 0) {
-      pos += 1;
-      continue;
-    }
-
-    if (coeffParenDepth && (char === '(' || char === ')')) {
-      coeffParenDepth += char === '(' ? 1 : -1;
-    }
-    const whitespaceEnd = skipAsciiWhitespace(text, pos);
-    if (whitespaceEnd > pos) {
-      const prevFactorHasScript = factorHasScript;
-      factorHasScript = false;
-      pos = whitespaceEnd;
-      const wordEnd = skipAsciiLetters(text, pos);
-      if (wordEnd > pos) {
-        const licensedCoeff = coeffParenDepth > 0 && ARITHMETIC_OPERATORS.has(lastNonWs);
-        const variable = text.charAt(pos + 1);
-        const isDiff =
-          wordEnd - pos === 2 && text.charAt(pos) === 'd' && variable >= 'a' && variable <= 'z';
-        const licensedDiff =
-          isDiff && (afterTexSpace || (wordEnd === text.length && prevFactorHasScript));
-        hasProse ||=
-          wordEnd - pos >= 2 &&
-          !/[(_^]/.test(text.charAt(wordEnd)) &&
-          !(licensedCoeff || licensedDiff);
-        afterTexSpace = false;
-        lastNonWs = text.charAt(wordEnd - 1);
-        pos = wordEnd;
-      }
-      continue;
-    }
-    factorHasScript ||= char === '^' || char === '_';
-    afterTexSpace = false;
-    lastNonWs = char;
-    pos += 1;
-  }
-  return hasProse;
+  // A standalone symbol needs its matching brackets or emphasis on the right.
+  if (bracket >= 0) marker += ')]}'.charAt(bracket);
+  else if (!beforeIsSep) return false;
+  return marker !== '' && end + marker.length <= limit && source.startsWith(marker, end);
 };
 
 const isCurrencyLikeInlineMath = (
@@ -197,15 +134,10 @@ const isCurrencyLikeInlineMath = (
   const afterRange = afterAmount.slice(rangeTail?.[0].length ?? 0);
   const rateSuffix = RATE_SUFFIX_START.exec(afterRange);
   const rest = afterRange.slice(rateSuffix?.[0].length ?? 0);
-  if (
+  return (
     completedFormattedPrice(source, start, rest) ||
-    priceToSymbolBridge(rest, source, end, limit)
-  ) {
-    return true;
-  }
-  const last = content.length - 1;
-  if ('/{'.includes(content.charAt(last)) && !isEscaped(content, last)) return true;
-  return hasLooseProseWord(afterAmount);
+    closingDollarIsCurrencySymbol(content, source, end, limit)
+  );
 };
 
 /** The MindRoom backend's inline `$...$` boundaries. `end` is exclusive, as is `limit`. */

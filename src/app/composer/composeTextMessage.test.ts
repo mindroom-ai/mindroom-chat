@@ -319,6 +319,14 @@ describe('copy agent Markdown, paste it, and send', () => {
       '<p><span data-mx-maths="2y \\, dx + 3x \\, dy = 0">2y \\, dx + 3x \\, dy = 0</span></p>',
     ],
     [
+      'inline differentials with mixed spacing',
+      '<p><span data-mx-maths="2x\\, dx + dy = 0">2x\\, dx + dy = 0</span></p>',
+    ],
+    [
+      'inline differentials without TeX spacing',
+      '<p><span data-mx-maths="2y dx + 3x dy = 0">2y dx + 3x dy = 0</span></p>',
+    ],
+    [
       'inline open interval with TeX spacing',
       '<p><span data-mx-maths="2x \\in ]0,\\,1[">2x \\in ]0,\\,1[</span></p>',
     ],

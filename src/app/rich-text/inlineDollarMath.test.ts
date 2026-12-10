@@ -62,6 +62,14 @@ describe('inline dollar math currency veto', () => {
     const end = source.indexOf('/');
     expect(matchInlineDollar(source, 0, end + 1)).toEqual({ end, content: '5 — **CA' });
     expect(matchInlineDollar(source, 0, end + 2)).toBeNull();
+
+    const bracketed = '$5 (**CA$**)';
+    const afterDollar = bracketed.indexOf('$', 1) + 1;
+    expect(matchInlineDollar(bracketed, 0, afterDollar + 2)).toEqual({
+      end: afterDollar,
+      content: '5 (**CA',
+    });
+    expect(matchInlineDollar(bracketed, 0, afterDollar + 3)).toBeNull();
   });
 
   it.each(['***', '___', '**', '__', '~~', '*', '_'])(
@@ -79,6 +87,7 @@ describe('inline dollar math currency veto', () => {
     '$1,000.00$',
     '$1.000,00$',
     '$.99$',
+    '$.50$',
     '$5 usd$',
     '$19.99/mo-2$',
     '$5 bucks$',
@@ -98,27 +107,22 @@ describe('inline dollar math currency veto', () => {
     '$10 [__CA$/unit__]',
     '$10 (~~ABC$~~)',
     '$5, **$/unit**',
-    '$5 + \\\\(x$',
     '$12\\\\/$',
-    '$5 \\\\ per item$',
-    '$5 \\n per item$',
-    '$5 \\, per item$',
-    '$12 for a sample$',
-    '$10 (tax + fees)$',
-    '$10(2 + 1) per item$',
-    '$5(for example)$',
-    '$10 e^x dx + 1$',
-    '$10 for e^x dx$',
-    '$10 + 5 per item$',
-    '$10 do$',
-    '$10 dx$',
-    '$2 \\\\int_0^1 x dx$',
-    '$2 e^x + dx$',
-    '$2 e^x dX$',
-    '$2 e^x dx + 1$',
-    '$12} prose$',
-    '$12\\{ prose$',
-  ])('leaves %j as currency or prose', (source) => {
+    '$5/$',
+    '$5+$10$',
+    '$12.50 on `$HOME/app` and $4.00.',
+    '$5 — CA$/unit',
+    '$5 - CA$/unit',
+    '$5:C$/unit',
+    '$5 to **$/unit**',
+    '$5 on ($/unit)',
+    '$5 on items/$',
+    '$5 per item (**CA$**)',
+    '$5 per item (US$)',
+    '$5 ($)',
+    '$5 [$]',
+    '$5 {$}',
+  ])('leaves %j as currency', (source) => {
     expect(matchInlineDollar(source, 0)).toBeNull();
   });
 
@@ -128,6 +132,12 @@ describe('inline dollar math currency veto', () => {
     ['**$2* (3)$**', 2, '2* (3)'],
     ['***$5*2$***', 3, '5*2'],
     ['$1 - 2 = -1$', 0, '1 - 2 = -1'],
+    ['$1 + 2 = 3$', 0, '1 + 2 = 3'],
+    ['$0 < x < 1$', 0, '0 < x < 1'],
+    ['$100\\text{ USD}$', 0, '100\\text{ USD}'],
+    ['$2\\sin(x)$', 0, '2\\sin(x)'],
+    ['$2x\\, dx + dy = 0$', 0, '2x\\, dx + dy = 0'],
+    ['$2y dx + 3x dy = 0$', 0, '2y dx + 3x dy = 0'],
     ['$5-10/x$', 0, '5-10/x'],
     ['$5-10/hr (x+1)$', 0, '5-10/hr (x+1)'],
     ['$5-10/hr (x + 1)\\, \\times 3$', 0, '5-10/hr (x + 1)\\, \\times 3'],
@@ -161,6 +171,15 @@ describe('inline dollar math currency veto', () => {
     ['foo_bar $5_$', 8, '5_'],
     ['$10^6$/s', 0, '10^6'],
     ['$2 + 2$/unit', 0, '2 + 2'],
+    ['$5 + C$/s', 0, '5 + C'],
+    ['$2x$/s', 0, '2x'],
+    ['$5 - C$/s', 0, '5 - C'],
+    ['$5 [$/', 0, '5 ['],
+    ['$5 [CA$)', 0, '5 [CA'],
+    ['$5 (****CA$/unit', 0, '5 (****CA'],
+    ['$5 \\(CA$/unit', 0, '5 \\(CA'],
+    ['$2x [$', 0, '2x ['],
+    ['$2x {$', 0, '2x {'],
     ['$5 — **CA$', 0, '5 — **CA'],
     ['$2y \\, dx + 3x \\, dy = 0$', 0, '2y \\, dx + 3x \\, dy = 0'],
     ['$2 x^2\\, dx$', 0, '2 x^2\\, dx'],
