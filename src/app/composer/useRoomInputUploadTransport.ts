@@ -14,6 +14,7 @@ import { isUploadItemReady, type TUploadItem, UploadStatus } from '../matrix/sta
 import { isTooLargeError, toMatrixUploadError, uploadContent } from '../matrix/matrix';
 import { getRoomInputVoiceUploadRelation } from './RoomInputExtensions';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
+import { getUnencryptedUploadError } from './roomInputAttachmentAccess';
 
 type Store = ReturnType<typeof createStore>;
 
@@ -107,9 +108,18 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
    * meanwhile or its upload failed.
    */
   const uploadItemWhileStaged = useCallback(
-    async (listAtom: StagedList, item: TUploadItem): Promise<TUploadItem | undefined> => {
+    async (listAtom: StagedList, item: TUploadItem, target: Room): Promise<TUploadItem | undefined> => {
       const staged = () => store.get(listAtom).some((entry) => entry.file === item.file);
       if (!staged()) return undefined;
+      // An upload or retry can start without a mounted card. Check the live destination here.
+      const encryptionError = getUnencryptedUploadError(
+        target.hasEncryptionStateEvent(),
+        item.encInfo
+      );
+      if (encryptionError) {
+        store.set(roomUploadAtomFamily(item.file), { error: encryptionError });
+        return undefined;
+      }
       // Removing the file from the composer ends the wait, even for an upload that never settles.
       let unsubscribe = () => {};
       const removed = new Promise<undefined>((resolve) => {
@@ -142,9 +152,9 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
       ) {
         return;
       }
-      void uploadItemWhileStaged(listAtom, item);
+      void uploadItemWhileStaged(listAtom, item, room);
     },
-    [store, uploadItemWhileStaged]
+    [room, store, uploadItemWhileStaged]
   );
 
   const sendVoiceItem = useCallback(

@@ -1047,6 +1047,7 @@ const createRoomInputTree = (
     forkFrom?: ThreadForkRef;
     stagedDraftKey?: string;
     pendingThread?: React.ComponentProps<typeof RoomInput>['pendingThread'];
+    visiblePendingThreadId?: string;
     onRestoreDestination?: (roomId: string) => void;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
     view?: string;
@@ -1067,6 +1068,7 @@ const createRoomInputTree = (
       props?.stagedDraftKey ??
       (props?.ask ? getHomeAskDraftKey(mxState.getUserId() ?? '') : undefined),
     pendingThread: props?.pendingThread,
+    visiblePendingThreadId: props?.visiblePendingThreadId,
     onRestoreDestination: props?.onRestoreDestination,
     ask: props?.ask,
   });
@@ -6094,6 +6096,92 @@ describe("RoomInput as Home's ask field", () => {
       await act(async () => renderer.unmount());
     }
   );
+
+  it('keeps deferred failure recovery visible after Back and a shared draft destination change', async () => {
+    const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+    const store = createStore();
+    const editor = createEditor();
+    const promote = vi.fn(() => false);
+    const Dock = ({ roomId }: { roomId: string }) => {
+      const [id, setId] = React.useState<string>();
+      const pendingThread = {
+        open: (submissionId: string) => {
+          setId(submissionId);
+          return true;
+        },
+        dismiss: () => setId(undefined),
+        promote,
+      };
+      return React.createElement(
+        Provider,
+        { store },
+        id &&
+          React.createElement(PendingSubmissionPane, {
+            mx: mxState as never,
+            submissionId: id,
+            pane: pendingThread,
+          }),
+        createRoomInputTree(store, {
+          editor,
+          roomId,
+          stagedDraftKey,
+          pendingThread,
+          visiblePendingThreadId: id,
+        })
+      );
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Dock, { roomId: ROOM_ID }));
+    });
+    const findButton = (label: string) =>
+      renderer.root.find((node) => node.type === 'button' && node.props.children === label);
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    await act(async () => {
+      fileInputState.onDrop?.([file]);
+    });
+    stageComposerText('Original caption');
+    resetEditorOnNextSend();
+    mxState.uploadContent.mockRejectedValueOnce(new Error('offline'));
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
+    expect(readPendingSubmission(mxState as never, submissionId)?.phase).toBe('failed');
+    await act(async () => findButton('Back').props.onClick());
+    await act(async () => renderer.update(React.createElement(Dock, { roomId: OTHER_ROOM_ID })));
+
+    expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
+    expect(
+      renderer.root.find(
+        (node) => node.type === 'div' && node.props['data-pending-submission'] === 'row'
+      )
+    ).toBeTruthy();
+    expect(renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length).toBeGreaterThan(
+      0
+    );
+    expect(findButton('Retry')).toBeTruthy();
+    expect(findButton('Send text only')).toBeTruthy();
+    stageComposerText('New draft');
+    editorOutputState.emptyEditor = false;
+    act(() => customEditorState.props!.onChange?.());
+    await act(async () => {
+      findButton('Cancel').props.onClick();
+      await sending;
+    });
+
+    expect(getPrimarySendButton(renderer).props.disabled).toBe(false);
+    expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+    expect(store.get(roomIdToMsgDraftAtomFamily(stagedDraftKey))).toEqual([
+      { type: 'paragraph', children: [{ text: 'New draft' }] },
+      { type: 'paragraph', children: [{ text: 'Original caption' }] },
+    ]);
+    expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([{ file }]);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(promote).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+  });
 
   it('ignores Enter and Send button clicks while a deferred attachment upload is pending', async () => {
     const spaceKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');

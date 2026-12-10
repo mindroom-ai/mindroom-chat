@@ -11,6 +11,15 @@ import { toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
 
 export const MEDIA_UPLOAD_SIZE_KEY = 'm.upload.size' as const;
 
+/** A room may have enabled encryption since the attachment was prepared. */
+export const getUnencryptedUploadError = (
+  encrypted: boolean | undefined,
+  encInfo: TUploadItem['encInfo']
+): MatrixError | undefined =>
+  encrypted && !encInfo
+    ? toMatrixUploadError(new Error('The file was not encrypted.'), 'create')
+    : undefined;
+
 /**
  * An error that blocks the upload before it starts: the file is larger than the server accepts.
  * The message names both sizes.

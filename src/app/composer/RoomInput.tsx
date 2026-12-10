@@ -991,7 +991,8 @@ export function RoomInput({
                 batchItems: staged,
                 textContent,
                 prepareForSend: attachments.prepareForSend,
-                uploadItem: (item) => transport.uploadItemWhileStaged(attachments.itemsAtom, item),
+                uploadItem: (item) =>
+                  transport.uploadItemWhileStaged(attachments.itemsAtom, item, room),
                 onPrepared: (prepared) => {
                   releasePreparedLeases?.();
                   releasePreparedLeases = attachments.access.protectPasteItems(prepared);
@@ -1482,7 +1483,7 @@ export function RoomInput({
             key={id}
             mx={mx}
             submissionId={id}
-            context={{ roomId, threadId: draftThreadId }}
+            context={{ roomId, threadId: draftThreadId, sharedDraft: id === deferredSendPending }}
           />
         ) : null
       )}

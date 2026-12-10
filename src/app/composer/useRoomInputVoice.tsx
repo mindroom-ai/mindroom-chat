@@ -507,7 +507,7 @@ export const useRoomInputVoice = ({
         if (shouldCombineWithCompanions) {
           const companionUploadResultsPromise = Promise.allSettled(
             eligibleCompanionItems.map((item) =>
-              uploadItemWhileStaged(composerBundle.stagedList, item)
+              uploadItemWhileStaged(composerBundle.stagedList, item, liveContext.room)
             )
           );
           try {

@@ -26,6 +26,7 @@ import {
 import {
   canZipUploadItem,
   getTooLargeError,
+  getUnencryptedUploadError,
   MEDIA_UPLOAD_SIZE_KEY,
 } from '../roomInputAttachmentAccess';
 import { roomUploadAtomFamily } from '../roomInputDrafts';
@@ -190,9 +191,7 @@ export const UploadCardRenderer = ({
   // Encryption failed or never happened in an encrypted room: refuse to send plaintext.
   const unencryptedError = useMemo(
     () =>
-      !isCompressing && !isZipFailed && isEncrypted && !encInfo
-        ? toMatrixUploadError(new Error('The file was not encrypted.'), 'create')
-        : undefined,
+      isCompressing || isZipFailed ? undefined : getUnencryptedUploadError(isEncrypted, encInfo),
     [isCompressing, isZipFailed, isEncrypted, encInfo]
   );
   const tooLargeError = useMemo(

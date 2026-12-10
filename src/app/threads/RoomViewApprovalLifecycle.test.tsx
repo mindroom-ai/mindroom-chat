@@ -110,6 +110,7 @@ vi.mock('../background-jobs/BackgroundJobsBar', () => ({
 }));
 vi.mock('../room/useRoomViewThreadState', () => ({
   useRoomViewThreadState: ({ threadId }: { threadId?: string }) => ({
+    pendingPane: { actions: {} },
     effectiveThreadId: threadId,
     viewMode: 'compact',
     handleExitThread: noop,

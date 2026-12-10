@@ -3,7 +3,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createStore } from 'jotai';
 import { EventStatus } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getMatrixUploadErrorStage } from '../matrix/matrix';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
+import { UploadStatus } from '../matrix/state/upload';
+import { roomIdToUploadItemsAtomFamily, roomUploadAtomFamily } from './roomInputDrafts';
 import { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
 
 // The composer extensions pull in editor styles; a room-level voice message has no relation.
@@ -17,6 +20,50 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
 });
+
+it.each([UploadStatus.Error, UploadStatus.Idle])(
+  'refuses to start a staged %s plaintext upload after the room enables encryption',
+  async (status) => {
+    let encrypted = false;
+    const room = { roomId: '!room:example.org', hasEncryptionStateEvent: () => encrypted };
+    const mx = { uploadContent: vi.fn().mockRejectedValueOnce(new Error('offline')) };
+    const store = createStore();
+    const file = new File(['private attachment'], 'notes.txt');
+    const item = {
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    };
+    const list = roomIdToUploadItemsAtomFamily(room.roomId);
+    const uploadAtom = roomUploadAtomFamily(file);
+    store.set(list, { type: 'PUT', item: [item] });
+    let transport!: ReturnType<typeof useRoomInputUploadTransport>;
+    const Harness = () => {
+      transport = useRoomInputUploadTransport(mx as never, store, room as never);
+      return null;
+    };
+    act(() => {
+      renderer = create(React.createElement(Harness));
+    });
+    if (status === UploadStatus.Error) {
+      await act(async () => transport.retryUpload(list, item));
+    }
+    expect(store.get(uploadAtom).status).toBe(status);
+    mx.uploadContent.mockClear();
+
+    encrypted = true;
+    // The pane may have taken over without the source composer or card rerendering.
+    await act(async () => transport.retryUpload(list, item));
+
+    expect(mx.uploadContent).not.toHaveBeenCalled();
+    const upload = store.get(uploadAtom);
+    expect(upload.status === UploadStatus.Error && getMatrixUploadErrorStage(upload.error)).toBe(
+      'create'
+    );
+    expect(store.get(list)).toEqual([item]);
+  }
+);
 
 describe('useRoomInputUploadTransport voice sends', () => {
   it('drops the unsent echo of a failed voice message that the recorder keeps', async () => {

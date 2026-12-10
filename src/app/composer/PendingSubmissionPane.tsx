@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { createUploadFamilyObserverAtom, UploadStatus } from '../matrix/state/upload';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Chip, Surface } from '../ui/glass/GlassPrimitives';
-import { ownDirectionLine } from '../ui/directional';
+import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { roomUploadAtomFamily } from './roomInputDrafts';
 import { usePendingSubmission } from './pendingSubmissions';
 import { UploadCard, UploadCardError, UploadCardProgress } from './upload/UploadCard';
@@ -20,7 +20,12 @@ export function PendingSubmissionPane({
 }: {
   mx: MatrixClient;
   submissionId: string;
-  context?: { roomId: string; threadId?: string };
+  context?: {
+    roomId: string;
+    threadId?: string;
+    /** The deferred send still owns the shared draft if its destination picker moves. */
+    sharedDraft?: boolean;
+  };
   pane?: {
     dismiss: (id: string) => void;
     promote: (id: string, roomId: string, eventId: string) => boolean;
@@ -37,10 +42,12 @@ export function PendingSubmissionPane({
     if (!snapshot) pane?.dismiss(submissionId);
     else if (roomId && rootEventId) pane?.promote(submissionId, roomId, rootEventId);
   }, [pane, roomId, rootEventId, snapshot, submissionId]);
+  const otherDestination =
+    context && snapshot && context.roomId !== snapshot.composerContext.roomId;
   if (
     !snapshot ||
     (context &&
-      (snapshot.composerContext.roomId !== context.roomId ||
+      ((!context.sharedDraft && otherDestination) ||
         snapshot.composerContext.threadId !== context.threadId))
   )
     return null;
@@ -64,6 +71,13 @@ export function PendingSubmissionPane({
         </div>
       )}
       <div className={css.Body}>
+        {otherDestination && (
+          <Text size="T200" {...ownDirectionLine}>
+            {t('allThreads.composer.postToRoom', {
+              room: revealDirectionControls(mx.getRoom(snapshot.roomId)?.name || snapshot.roomId),
+            })}
+          </Text>
+        )}
         <Text role="status" size="T200" priority="400">
           {phase === 'failed'
             ? t('mindroomUi.messages.pendingSendIndicator.messageFailedToSend')
