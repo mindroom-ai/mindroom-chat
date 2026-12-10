@@ -298,11 +298,11 @@ export const useBindRoomToUnreadAtom = (
       data
     ) => {
       if (!room || removed || reactionOrEditEvent(event)) return;
-      if (toStartOfTimeline) {
-        // Backfill can change which main-timeline counts are suppressed without a count event.
-        if (data.timeline === room.getLiveTimeline()) updateAfterCounts(room);
-      } else if (data.liveEvent) {
+      if (data.liveEvent && !toStartOfTimeline) {
         update(room);
+      } else if (data.timeline === room.getLiveTimeline()) {
+        // Pagination and cache hydration can reveal suppressed roots without a count event.
+        updateAfterCounts(room);
       }
     };
     const handleReceipt = (event: MatrixEvent, room: Room) => {

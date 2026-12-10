@@ -280,6 +280,23 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
     });
   });
 
+  it('preserves the badge for a notifying non-message event', () => {
+    const callRing = new MatrixEvent({
+      event_id: '$ring',
+      type: 'org.matrix.msc4075.rtc.notification',
+      sender: '@bob:example.org',
+      origin_server_ts: 1,
+      room_id: ROOM_ID,
+      content: {},
+    });
+    const room = makeRoom({ events: [callRing], total: 1 });
+
+    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, highlight: 0, total: 1 },
+    });
+  });
+
   it('stops looking for suppressed events once loaded unread covers both counts', () => {
     const room = makeRoom({
       events: [makeMessageEvent('$opened'), makeMessageEvent('$mention'), makeMessageEvent('$new')],

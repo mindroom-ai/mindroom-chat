@@ -160,9 +160,13 @@ describe('useBindRoomToUnreadAtom', () => {
     expect(entry()?.total).toBe(2);
   });
 
-  it.each(['ignored', 'seen'])(
-    'reconciles a previously %s root when pagination prepends it to the live timeline',
-    async (kind) => {
+  it.each([
+    { kind: 'ignored', source: 'pagination', toStart: true },
+    { kind: 'seen', source: 'pagination', toStart: true },
+    { kind: 'ignored', source: 'cache hydration', toStart: false },
+  ])(
+    'reconciles a previously $kind root when $source inserts it into the live timeline',
+    async ({ kind, toStart }) => {
       const room = makeRoom();
       room.state.main.total = 1;
       const root = message(THREAD_ID, room.roomId);
@@ -173,15 +177,17 @@ describe('useBindRoomToUnreadAtom', () => {
       expect(entry()?.total).toBe(1);
 
       room.getUnreadNotificationCount.mockClear();
-      mx.emit(RoomEvent.Timeline, root, room, true, false, {
+      mx.emit(RoomEvent.Timeline, root, room, toStart, false, {
         liveEvent: false,
         timeline: { getEvents: () => [root] },
       });
       await afterCounts();
       expect(room.getUnreadNotificationCount).not.toHaveBeenCalled();
 
-      room.state.events.unshift(root);
-      mx.emit(RoomEvent.Timeline, root, room, true, false, {
+      // The SDK also reports liveEvent: false for addLiveEvents({ fromCache: true }).
+      if (toStart) room.state.events.unshift(root);
+      else room.state.events.push(root);
+      mx.emit(RoomEvent.Timeline, root, room, toStart, false, {
         liveEvent: false,
         timeline: room.getLiveTimeline(),
       });

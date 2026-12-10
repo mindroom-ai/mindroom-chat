@@ -835,7 +835,8 @@ export const getSuppressedMainUnreadCounts = (
     const actions = mx.getPushActionsForEvent?.(event);
     if (!actions?.notify) continue;
     const counts =
-      isUnreadWorthy(event, room) &&
+      !isSilentScheduledEvent(event, room) &&
+      !isHiddenReferenceEvent(event) &&
       !(eventId && ignoredRootIds?.has(eventId)) &&
       isMainTimelineMessageUnread(room, event, selfId, readTs)
         ? loadedUnread
