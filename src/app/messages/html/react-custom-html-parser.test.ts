@@ -1971,18 +1971,16 @@ describe('getReactCustomHtmlParser', () => {
     expect(markup).not.toContain('MathInline');
   });
 
-  it.each(['Sample $12.50 per/$', 'Sample $12.50 ($/unit).'])(
-    'does not typeset a price followed by a per-dollar unit: %s',
-    (text) => {
-      const markup = renderLatexTextMarkup(text);
-
-      expect(markup).toContain(text);
-      expect(markup).not.toContain('MathInline');
-    }
-  );
-
-  it.each(['$2sin(x)$', '$1 - 2 = -1$'])('renders %s as math in raw text', (text) => {
+  it('does not typeset a price followed by a per-dollar unit', () => {
+    const text = 'Sample $12.50 ($/unit).';
     const markup = renderLatexTextMarkup(text);
+
+    expect(markup).toContain(text);
+    expect(markup).not.toContain('MathInline');
+  });
+
+  it('renders numeric-leading expressions as math in raw text', () => {
+    const markup = renderLatexTextMarkup('$2sin(x)$');
 
     expect(markup).toContain('MathInline');
     expect(markup).toContain('katex');

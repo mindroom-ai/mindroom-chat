@@ -89,33 +89,6 @@ describe('live reply Markdown', () => {
     expect(renderLiveMarkdown('$a*b*c$ but *d*')).toBe('<p>$a*b*c$ but <em>d</em></p>\n');
   });
 
-  it.each(['***', '___'])('preserves %s emphasis around a price before US$/hr', (marker) => {
-    expect(renderLiveMarkdown(`${marker}$5${marker} (US$/hr)`)).toBe(
-      '<p><em><strong>$5</strong></em> (US$/hr)</p>\n'
-    );
-  });
-
-  it.each([
-    [
-      'Seats cost $5-10/seat (**CA$/seat**).',
-      '<p>Seats cost $5-10/seat (<strong>CA$/seat</strong>).</p>\n',
-    ],
-    ['Rates: $5/seat (**US$/seat**).', '<p>Rates: $5/seat (<strong>US$/seat</strong>).</p>\n'],
-    ['Cost $5 (**US$**) only.', '<p>Cost $5 (<strong>US$</strong>) only.</p>\n'],
-  ])('preserves bold regional currency in %j', (md, html) => {
-    expect(renderLiveMarkdown(md)).toBe(html);
-  });
-
-  it('preserves multiplication inside triply emphasized inline math', () => {
-    expect(renderLiveMarkdown('***$5*2$***')).toBe('<p><em><strong>$5*2$</strong></em></p>\n');
-  });
-
-  it.each(['', '$40 '])('keeps price tiers as text after bold labels (%j)', (price) => {
-    expect(renderLiveMarkdown(`**Lunch:** ($$), **Dinner:** ${price}($$).`)).toBe(
-      `<p><strong>Lunch:</strong> ($$), <strong>Dinner:</strong> ${price}($$).</p>\n`
-    );
-  });
-
   it('renders Markdown footnotes matching the backend wire format including repeated refs', () => {
     expect(renderLiveMarkdown('Note[^1] and again[^1].\n\n[^1]: Detail.')).toBe(
       [

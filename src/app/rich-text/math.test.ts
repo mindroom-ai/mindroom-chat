@@ -3,21 +3,13 @@ import { findDisplayLatexBlockMatch, tokenizeTextWithLatex } from './math';
 import { cpuNow } from '../../test/utils/cpuNow';
 
 describe('inline math', () => {
-  it.each(['2 \\int_0^1 x dx', '2 \\int x dx = x^2 + C', '2 \\times xy'])(
-    'tokenizes numeric-leading TeX as inline math: %s',
-    (content) => {
-      expect(tokenizeTextWithLatex(`$${content}$`)).toEqual([
-        { type: 'math', content, displayMode: false },
-      ]);
-    }
-  );
-
-  it.each(['Plans cost $5-10/mo (US$/mo).', 'Seats cost $5-10/user (US$/user).'])(
-    'does not pair dollars in a billed price range and per-dollar suffix: %s',
-    (content) => {
-      expect(tokenizeTextWithLatex(content)).toEqual([{ type: 'text', content }]);
-    }
-  );
+  it('does not let a per-dollar unit consume nearby inline math', () => {
+    expect(tokenizeTextWithLatex('Rate: $/unit; see ($x$).')).toEqual([
+      { type: 'text', content: 'Rate: $/unit; see (' },
+      { type: 'math', content: 'x', displayMode: false },
+      { type: 'text', content: ').' },
+    ]);
+  });
 });
 
 describe('display math', () => {

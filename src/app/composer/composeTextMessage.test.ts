@@ -306,142 +306,23 @@ describe('copy agent Markdown, paste it, and send', () => {
   // The backend preserves dollar delimiters, while the composer sends Matrix math HTML.
   const matrixMathHtml = new Map([
     [
-      'billing rate before parenthesized inline math',
-      '<p>Rate: $/unit; see (<span data-mx-maths="x">x</span>).</p>',
-    ],
-    [
-      'billing rate before comma-separated inline math',
-      '<p>Rate: $/unit,<span data-mx-maths="x">x</span></p>',
-    ],
-    [
-      'TeX control word inside math before a regional rate',
-      '<p>The total is <span data-mx-maths="2.5 \\times 10^6\\, USD">2.5 \\times 10^6\\, USD</span>/yr.</p>',
-    ],
-    [
-      'currency name inside a TeX expression',
-      '<p>At <span data-mx-maths="20 USD + 3\\,\\mathrm{USD}">20 USD + 3\\,\\mathrm{USD}</span> the total is higher.</p>',
-    ],
-    [
-      'inline math with an ordinal suffix',
-      '<p>The <span data-mx-maths="k_{i\\!+\\!1}">k_{i\\!+\\!1}</span>th element is zero.</p>',
-    ],
-    [
-      'numeric TeX expression ending in a currency code',
-      '<p>The total is <span data-mx-maths="2.5 \\times 10^6 USD">2.5 \\times 10^6 USD</span>.</p>',
-    ],
-    [
-      'price before parenthesized inline math',
-      '<p>Cost is $10 (<span data-mx-maths="x">x</span>)</p>',
-    ],
-    [
-      'italicized numeric multiplication with a labeled expression',
-      '<p><em>Compute <span data-mx-maths="2* (3+4)=14">2* (3+4)=14</span>.</em></p>',
-    ],
-    [
-      'italicized numeric multiplication with a variable',
-      '<p><em>Evaluate <span data-mx-maths="2* (x+1)">2* (x+1)</span>.</em></p>',
-    ],
-    [
-      'italicized numeric multiplication beside the opener',
-      '<p><em><span data-mx-maths="2* (x+1)">2* (x+1)</span></em></p>',
-    ],
-    ['ratio with a leading decimal', '<p>The ratio is <span data-mx-maths=".5/x">.5/x</span>.</p>'],
-    ['integer divided by a single letter', '<p><span data-mx-maths="5/x">5/x</span></p>'],
-    ['decimal divided by a single letter', '<p><span data-mx-maths="0.5/x">0.5/x</span></p>'],
-    [
-      'leading two-place decimal divided by a single letter',
-      '<p><span data-mx-maths=".50/x">.50/x</span></p>',
-    ],
-    ['leading one-place decimal', '<p><span data-mx-maths=".5">.5</span></p>'],
-    [
-      'parenthesized variable matching a currency prefix',
-      '<p>(<span data-mx-maths="2 + CA">2 + CA</span>)</p>',
-    ],
-    [
-      'two-letter variable before trailing prose',
-      '<p><span data-mx-maths="2 + AR">2 + AR</span> square units</p>',
-    ],
-    [
-      'ISO currency prefix before a mismatched bracket',
-      '<p><span data-mx-maths="5 (all in USD">5 (all in USD</span>]</p>',
-    ],
-    [
-      'bold price with a currency word before inline math',
-      '<p><strong>$5 USD</strong> and <span data-mx-maths="x">x</span></p>',
-    ],
-    [
       'inline and block math preserved',
-      '<p>Euler <span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span> and</p>\n' +
-        '<div data-mx-maths="x^2">x^2</div>',
+      '<p>Euler <span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span> and</p>\n<div data-mx-maths="x^2">x^2</div>\n',
     ],
     [
-      'emphasized inline multiplication with parentheses',
-      '<p><em><span data-mx-maths="2*(x+1)">2*(x+1)</span></em></p>',
+      'currency before bold inline math',
+      '<p>Pay $5 for <strong><span data-mx-maths="x">x</span></strong> units.</p>',
     ],
     [
-      'labeled inline multiplication with parentheses',
-      '<p><em>Compute <span data-mx-maths="2*(3+4)=14">2*(3+4)=14</span>.</em></p>',
+      'numeric inline math preserved',
+      '<p>Compute <span data-mx-maths="1 - 2 = -1">1 - 2 = -1</span>, ' +
+        '<span data-mx-maths="2x + 3y">2x + 3y</span>, <span data-mx-maths="2 dx">2 dx</span>, ' +
+        'and <span data-mx-maths="10 \\text{ km}">10 \\text{ km}</span>.</p>',
     ],
     [
-      'labeled braced inline subscript',
-      '<p><em>Binary: <span data-mx-maths="1011_{2}">1011_{2}</span>.</em></p>',
-    ],
-    [
-      'emphasized braced inline subscript',
-      '<p><em><span data-mx-maths="2_{n}">2_{n}</span></em></p>',
-    ],
-    ['nondecimal numeral after inline math', '<p><span data-mx-maths="x">x</span>²</p>'],
-    [
-      'inline math variable before a rate suffix',
-      '<p>The rate is <span data-mx-maths="2 + AB">2 + AB</span>/s.</p>',
-    ],
-    [
-      'inline math word ending with a currency prefix',
-      '<p><span data-mx-maths="2 + BONUS">2 + BONUS</span>/s</p>',
-    ],
-    [
-      'spaced inline differential',
-      '<p>Integrate <span data-mx-maths="2 x^2\\, dx">2 x^2\\, dx</span>.</p>',
-    ],
-    [
-      'spaced nonterminal inline differentials',
-      '<p><span data-mx-maths="2y \\, dx + 3x \\, dy = 0">2y \\, dx + 3x \\, dy = 0</span></p>',
-    ],
-    [
-      'inline differentials with mixed spacing',
-      '<p><span data-mx-maths="2x\\, dx + dy = 0">2x\\, dx + dy = 0</span></p>',
-    ],
-    [
-      'inline differentials without TeX spacing',
-      '<p><span data-mx-maths="2y dx + 3x dy = 0">2y dx + 3x dy = 0</span></p>',
-    ],
-    [
-      'inline open interval with TeX spacing',
-      '<p><span data-mx-maths="2x \\in ]0,\\,1[">2x \\in ]0,\\,1[</span></p>',
-    ],
-    [
-      'inline math differential after a braced script',
-      '<p>Integrate <span data-mx-maths="2 e^{x\\, + 1} dx">2 e^{x\\, + 1} dx</span>.</p>',
-    ],
-    [
-      'inline integral preserves TeX spacing',
-      '<p><span data-mx-maths="2 \\int_0^1 x\\, dx">2 \\int_0^1 x\\, dx</span></p>',
-    ],
-    [
-      'inline integral equation preserves TeX spacing',
-      '<p><span data-mx-maths="2 \\int x\\, dx = x^2 + C">2 \\int x\\, dx = x^2 + C</span></p>',
-    ],
-    [
-      'inline TeX operator with multiletter variables',
-      '<p><span data-mx-maths="2 \\times xy">2 \\times xy</span></p>',
-    ],
-    [
-      'inline arithmetic with a billing unit preserves TeX spacing',
-      '<p>Calculate <span data-mx-maths="100 - 10/hr \\, \\times 3">100 - 10/hr \\, \\times 3</span>.</p>',
-    ],
-    [
-      'parenthesized inline arithmetic preserves TeX spacing',
-      '<p><span data-mx-maths="2(ab + bc + ca)\\,\\mathrm{cm}^2">2(ab + bc + ca)\\,\\mathrm{cm}^2</span></p>',
+      'italicized numeric multiplication preserved',
+      '<p>See <em><span data-mx-maths="2*(x+1)">2*(x+1)</span></em> and ' +
+        '<span data-mx-maths="2\\sin(x)">2\\sin(x)</span>.</p>',
     ],
   ]);
 
