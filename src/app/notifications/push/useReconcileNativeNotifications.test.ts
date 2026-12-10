@@ -14,6 +14,7 @@ const native = vi.hoisted(() => ({
   permissionChecks: 0,
   /** The account lists the app was asked to keep, in the order it was asked. */
   reconciled: [] as string[][],
+  badges: [] as number[],
   onAppStateChange: undefined as ((appState: { isActive: boolean }) => void) | undefined,
   listenerRemoved: false,
 }));
@@ -28,6 +29,9 @@ vi.mock('@capacitor/core', () => ({
     reconcileAccounts: async ({ allowedAccountTags }: { allowedAccountTags: string[] }) => {
       native.reconciled.push(allowedAccountTags);
       if (native.refuses) throw new Error('INTENTS_ERROR');
+    },
+    setBadgeCount: async ({ count }: { count: number }) => {
+      native.badges.push(count);
     },
   }),
 }));
@@ -138,6 +142,7 @@ describe('useReconcileNativeNotifications', () => {
     native.permission = 'granted';
     native.permissionChecks = 0;
     native.reconciled = [];
+    native.badges = [];
     native.onAppStateChange = undefined;
     native.listenerRemoved = false;
     vi.restoreAllMocks();
@@ -152,13 +157,16 @@ describe('useReconcileNativeNotifications', () => {
   it('has the app keep no account while signed out, when the app starts and when it becomes active', async () => {
     const renderer = await mount();
     expect(native.reconciled).toEqual([[]]);
+    expect(native.badges).toEqual([0]);
 
     await becomeActive();
     expect(native.reconciled).toEqual([[], []]);
+    expect(native.badges).toEqual([0, 0]);
 
-    // Going to the background removes nothing.
+    // Going to the background does not reconcile accounts or change the badge.
     await becomeActive(false);
     expect(native.reconciled).toEqual([[], []]);
+    expect(native.badges).toEqual([0, 0]);
     // Signed out, the permission of iOS does not matter.
     expect(native.permissionChecks).toBe(0);
     renderer.unmount();
@@ -193,6 +201,7 @@ describe('useReconcileNativeNotifications', () => {
     storage.set('mindroom_ios_push_enabled::a', '0');
     await becomeActive();
     expect(native.reconciled[2]).toEqual(['tag-b']);
+    expect(native.badges).toEqual([]);
     renderer.unmount();
   });
 
@@ -217,6 +226,7 @@ describe('useReconcileNativeNotifications', () => {
     const renderer = await mount();
 
     expect(native.reconciled).toEqual([]);
+    expect(native.badges).toEqual([]);
     expect(native.permissionChecks).toBe(0);
     expect(native.onAppStateChange).toBeUndefined();
     renderer.unmount();
