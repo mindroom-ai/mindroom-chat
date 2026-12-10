@@ -84,7 +84,9 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('pagehide', handlePageHide);
     return () => {
-      setNavigationClose((current) => (current === closeForNavigation ? undefined : current));
+      setNavigationClose((current: typeof closeForNavigation | undefined) =>
+        current === closeForNavigation ? undefined : current
+      );
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('pagehide', handlePageHide);
       if (!consumed && !navigateOnPop && hasViewerMarker(history.state as HistoryState)) {
