@@ -4,6 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 export type MindRoomPushConfigPlugin = {
   isConfigured(): Promise<{ configured?: boolean }>;
   areNotificationsEnabled(): Promise<{ enabled?: boolean }>;
+  shouldShowPermissionRationale?(): Promise<{ shouldShowRationale?: boolean }>;
 };
 
 let pushConfigPlugin: MindRoomPushConfigPlugin | undefined;

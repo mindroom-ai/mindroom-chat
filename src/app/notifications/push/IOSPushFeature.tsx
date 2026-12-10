@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { KnownMembership, RoomMemberEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { App as NativeApp } from '@capacitor/app';
 import { PushNotifications } from '@capacitor/push-notifications';
@@ -42,7 +42,6 @@ import {
   resolveIOSPushConfig,
   subscribeToIOSPushPermission,
   upsertIOSPushPusher,
-  type NativePushPermission,
 } from './iosPush';
 import {
   collectJoinedMemberAvatars,
@@ -95,7 +94,10 @@ export function NativeIOSPushFeature() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [configKey]
   );
-  const [permission, setPermission] = useState<NativePushPermission>();
+  const permission = useSyncExternalStore(subscribeToIOSPushPermission, getIOSPushPermission);
+  const eligible = Boolean(
+    stableConfig && pushConfigured && enabled && pushAllowed && !signInRequired
+  );
   // What a rich notification needs of the app itself: pushes that name their sender (an
   // `event_id_only` push does not, and a server behind Cloudflare Access gets no other), turned
   // on here and allowed by the server.
@@ -116,6 +118,8 @@ export function NativeIOSPushFeature() {
   const [sharedAccountTag, setSharedAccountTag] = useState<string>();
   // Counts the times the app became active while the account was not shared although it should
   // be, as after the app could not store it: each is another try.
+  const [accountRetryTick, setAccountRetryTick] = useState(0);
+  // Retry registration on foreground even when the granted snapshot has not changed.
   const [foregroundTick, setForegroundTick] = useState(0);
   const latest = useLatestRef({
     enabled,
@@ -167,7 +171,7 @@ export function NativeIOSPushFeature() {
     };
   }, [
     clientConfig,
-    foregroundTick,
+    accountRetryTick,
     nativeNotificationsAvailable,
     permission,
     richPushConfigured,
@@ -238,7 +242,7 @@ export function NativeIOSPushFeature() {
   }, [hasCompletedInitialSync, mx, richPushEligible, sessionId, sharedAccountTag, userId]);
 
   // Tokens can arrive from a registration started earlier, so the listener lives as long as the client.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!sessionId || !native || !stableConfig || !pushConfigured) return undefined;
     let disposed = false;
     const isCurrent = () => !disposed && getActiveSession()?.sessionId === sessionId;
@@ -282,49 +286,34 @@ export function NativeIOSPushFeature() {
     };
   }, [latest, logTag, mx, native, pushConfigured, pushService, sessionId, stableConfig]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!sessionId || !native || getActiveSession()?.sessionId !== sessionId) return undefined;
     if (stableConfig && pushConfigured && !pushAllowed) {
       disableIOSPushPusher(mx, stableConfig, sessionId).catch(() => undefined);
     }
-    const eligible = stableConfig && pushConfigured && enabled && pushAllowed && !signInRequired;
     if (!eligible && !nativeNotificationsAvailable) return undefined;
 
     let disposed = false;
     const isCurrent = () => !disposed && getActiveSession()?.sessionId === sessionId;
     let latestCheck = 0;
     let appActive: boolean | undefined;
-    let registeredForGrant = false;
     const logFailure = (error: unknown) => {
       // eslint-disable-next-line no-console
-      console.warn(`${logTag} could not register with ${pushService}`, error);
+      console.warn(`${logTag} could not check or request push permission`, error);
     };
-    const applyPermission = (next: NativePushPermission | undefined) => {
-      if (!isCurrent()) return;
-      setPermission(next);
-      if (next !== 'granted') registeredForGrant = false;
-      else if (eligible && !registeredForGrant) {
-        registeredForGrant = true;
-        tokenListener.current
-          ?.then(() => {
-            if (isCurrent() && getIOSPushPermission() === 'granted') return registerIOSPush();
-            return undefined;
-          })
-          .catch(logFailure);
-      }
-    };
-    const unsubscribe = subscribeToIOSPushPermission(() => applyPermission(getIOSPushPermission()));
     const refreshPermission = async (foreground = false) => {
       const check = ++latestCheck;
+      const wasGranted = getIOSPushPermission() === 'granted';
       await checkIOSPushPermission();
       if (!isCurrent() || check !== latestCheck) return;
       const next = getIOSPushPermission();
-      applyPermission(next);
-      if (foreground && next === 'granted') {
+      // A new grant already triggers registration and account sharing through the store.
+      if (foreground && wasGranted && next === 'granted') {
+        setForegroundTick((tick) => tick + 1);
         const state = latest.current;
         if (state.richPushEligible) {
           if (state.sharedAccountTag !== getStoredIOSPushProfileTag(sessionId)) {
-            setForegroundTick((tick) => tick + 1);
+            setAccountRetryTick((tick) => tick + 1);
           } else retryAvatars.current?.();
         }
       }
@@ -337,19 +326,15 @@ export function NativeIOSPushFeature() {
     const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
       if (!isCurrent()) return;
       appActive = isActive;
-      if (isActive) {
-        registeredForGrant = false;
-        refreshPermission(true).catch(logFailure);
-      }
+      if (isActive) refreshPermission(true).catch(logFailure);
     });
     refreshPermission().catch(logFailure);
     return () => {
       disposed = true;
-      unsubscribe();
       handle.then((listener) => listener.remove()).catch(() => undefined);
     };
   }, [
-    enabled,
+    eligible,
     latest,
     logTag,
     mx,
@@ -357,11 +342,32 @@ export function NativeIOSPushFeature() {
     nativeNotificationsAvailable,
     pushAllowed,
     pushConfigured,
-    pushService,
     sessionId,
-    signInRequired,
     stableConfig,
   ]);
+
+  useEffect(() => {
+    const listener = tokenListener.current;
+    if (!eligible || permission !== 'granted' || !listener) return undefined;
+    let disposed = false;
+    listener
+      .then(() => {
+        if (
+          disposed ||
+          getActiveSession()?.sessionId !== sessionId ||
+          getIOSPushPermission() !== 'granted'
+        )
+          return undefined;
+        return registerIOSPush();
+      })
+      .catch((error: unknown) => {
+        // eslint-disable-next-line no-console
+        console.warn(`${logTag} could not register with ${pushService}`, error);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [eligible, foregroundTick, logTag, mx, permission, pushService, sessionId, stableConfig]);
 
   return null;
 }

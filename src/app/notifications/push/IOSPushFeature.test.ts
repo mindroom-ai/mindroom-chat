@@ -14,10 +14,12 @@ import {
 import {
   clearIOSPushState,
   getIOSPushEnabled,
+  getIOSPushPermission,
   disableIOSPushPusher,
   getOrCreateIOSPushProfileTag,
   reconcileIOSPushNativeState,
   registerIOSPush,
+  resetIOSPushPermissionCache,
   setIOSPushEnabled,
   upsertIOSPushPusher,
   type NativePushPermission,
@@ -79,6 +81,7 @@ const state = vi.hoisted(() => {
     nativeNotificationsAvailable: true,
     nativeAndroid: false,
     androidPushConfigured: true,
+    androidRationale: false,
     hasCompletedInitialSync: false,
     // False for a client that has no token to send to the authenticated media endpoint.
     authenticatedMedia: true,
@@ -140,6 +143,26 @@ vi.mock('@capacitor/app', () => ({
   },
 }));
 
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const core = await importOriginal<typeof import('@capacitor/core')>();
+  return {
+    ...core,
+    Capacitor: {
+      ...core.Capacitor,
+      isNativePlatform: () => true,
+      getPlatform: () => (state.nativeAndroid ? 'android' : 'ios'),
+      isPluginAvailable: (name: string) => name === 'MindRoomPushConfig',
+    },
+  };
+});
+vi.mock('../../native/androidPushConfig', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/androidPushConfig')>()),
+  getMindRoomPushConfigPlugin: () => ({
+    areNotificationsEnabled: async () => ({ enabled: true }),
+    shouldShowPermissionRationale: async () => ({ shouldShowRationale: state.androidRationale }),
+  }),
+}));
+
 vi.mock('@capacitor/push-notifications', () => ({
   PushNotifications: {
     checkPermissions: vi.fn(async () => {
@@ -172,9 +195,6 @@ vi.mock('./iosPush', async (importOriginal) => ({
     if (!state.tagStorageFails) state.storedTags.set(key, tag);
     return tag;
   }),
-  isNativeAndroidPushPlatform: () => state.nativeAndroid,
-  isNativeIOSPlatform: () => !state.nativeAndroid,
-  isNativePushPlatform: () => true,
   reconcileIOSPushNativeState: vi.fn(async () => undefined),
   registerIOSPush: vi.fn(async () => undefined),
   resolveEffectiveIOSPushFormat: (pushConfig: { format: 'full' | 'event_id_only' }) =>
@@ -268,7 +288,10 @@ const reconcileWith = (permission: NativePushPermission) => ({
 });
 
 describe('NativeIOSPushFeature', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    resetIOSPushPermissionCache();
+  });
 
   afterEach(() => {
     state.signInRequired = true;
@@ -283,6 +306,7 @@ describe('NativeIOSPushFeature', () => {
     state.nativeNotificationsAvailable = true;
     state.nativeAndroid = false;
     state.androidPushConfigured = true;
+    state.androidRationale = false;
     state.onRegistration = undefined;
     state.onRegistrationError = undefined;
     state.hasCompletedInitialSync = false;
@@ -393,21 +417,50 @@ describe('NativeIOSPushFeature', () => {
     }
   });
 
-  it('lets Android request rationale permission only from Settings', async () => {
+  it('honors an Android Settings revocation on upgrade even if Capacitor reports prompt', async () => {
     state.nativeAndroid = true;
     state.nativeNotificationsAvailable = false;
     state.signInRequired = false;
-    state.permission = 'prompt-with-rationale';
+    state.permission = 'prompt';
+    state.androidRationale = true;
+    expect(localStorage.getItem(attemptKey)).toBeNull();
+
     const answer = holdPrompt();
     const renderer = await mount(true);
+    expect(getIOSPushPermission()).toBe('prompt-with-rationale');
     expect(requests).not.toHaveBeenCalled();
+    expect(localStorage.getItem(attemptKey)).toBe('1');
+
     await tapTile(renderer);
     expect(requests).toHaveBeenCalledOnce();
-    expect(localStorage.getItem(attemptKey)).toBe('1');
     await act(async () => answer('granted'));
     expect(registerIOSPush).toHaveBeenCalledOnce();
     act(() => renderer.unmount());
   });
+
+  it.each(['Android', 'iOS'])(
+    'remembers the prior OS grant on %s without a rationale signal',
+    async (platform) => {
+      state.nativeAndroid = platform === 'Android';
+      state.nativeNotificationsAvailable = !state.nativeAndroid;
+      state.signInRequired = false;
+      expect(localStorage.getItem(attemptKey)).toBeNull();
+      const first = await mount();
+      expect(registerIOSPush).toHaveBeenCalledOnce();
+      expect(requests).not.toHaveBeenCalled();
+      expect(localStorage.getItem(attemptKey)).toBe('1');
+      act(() => first.unmount());
+
+      // A cold launch after the user revoked permission in OS Settings.
+      resetIOSPushPermissionCache();
+      state.permission = 'prompt';
+      const next = await mount();
+      expect(getIOSPushPermission()).toBe('prompt');
+      expect(requests).not.toHaveBeenCalled();
+      expect(registerIOSPush).toHaveBeenCalledOnce();
+      act(() => next.unmount());
+    }
+  );
 
   it.each(['s1', 's2'])('uses a pending grant only for the new mount of %s', async (sessionId) => {
     state.signInRequired = false;
