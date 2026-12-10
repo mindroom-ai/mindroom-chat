@@ -27,6 +27,7 @@ import { editableActiveElement } from '../lib/dom';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
 import { RoomInput } from '../composer/RoomInput';
+import { PendingSubmissionPane } from '../composer/PendingSubmissionPane';
 import { moveMessageDraft } from '../composer/roomInputDrafts';
 import { computerOwnsKeyboardEvent } from '../computer/computerFocus';
 import { useSyncEngine } from '../event-store/engine/engineContext';
@@ -331,7 +332,9 @@ export function RoomView(props: RoomViewProps) {
   const threadLayout = useThreadLayout(pageRef);
   const threadFillsPage =
     !threadLayout.roomy || (threadLayout.layout === 'full' && !besideWhileSecond);
+  const covered = useAtomValue(conversationCoveredAtom);
   const threadState = useRoomViewThreadState({
+    pendingPaneDisabled: covered || Boolean(crossRoomFork),
     columnsAvailable,
     room,
     threadId,
@@ -345,7 +348,8 @@ export function RoomView(props: RoomViewProps) {
   const handleExitCrossRoomFork = useCallback(() => {
     onExitCrossRoomFork?.();
   }, [onExitCrossRoomFork]);
-  const columnOpen = !!openThreadId || !!crossRoomFork;
+  const { pendingPane } = threadState;
+  const columnOpen = !!openThreadId || !!crossRoomFork || !!pendingPane.id;
   const { handleThreadLoadError } = threadState;
   const threadLoadFailed = useCallback(
     (failedThreadId: string) => {
@@ -468,7 +472,6 @@ export function RoomView(props: RoomViewProps) {
   const composerShown = canMessage && !tombstone;
   // Under a plugin's cover, behind a side panel or under the thread column filling the page, the
   // composer takes no keys.
-  const covered = useAtomValue(conversationCoveredAtom);
   // A side panel in the page's place hides the thread column too; a plugin's cover leaves it.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const hidden = covered || behindPanel || columnFills;
@@ -745,6 +748,8 @@ export function RoomView(props: RoomViewProps) {
               editor={editor}
               fileDropContainerRef={areaRef}
               onRoomMessageSent={onRoomMessageSent}
+              pendingThread={pendingPane.actions}
+              visiblePendingThreadId={pendingPane.id}
               pauseModelDiscovery={peekingOnly}
             />
           )
@@ -773,7 +778,13 @@ export function RoomView(props: RoomViewProps) {
           onKeyDown={noteThreadColumnKey}
         >
           <div ref={columnRef} style={COLUMN_STYLE}>
-            {!crossRoomFork && !peekingForwardOnly && threadState.threadNotFound ? (
+            {pendingPane.id ? (
+              <PendingSubmissionPane
+                mx={client}
+                submissionId={pendingPane.id}
+                pane={pendingPane.actions}
+              />
+            ) : !crossRoomFork && !peekingForwardOnly && threadState.threadNotFound ? (
               // A thread that is not this room's, nor of any joined room the client knows. Filling
               // the page, the column has the room's header the room area hides.
               <>

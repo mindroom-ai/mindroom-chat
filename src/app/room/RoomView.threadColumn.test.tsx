@@ -113,35 +113,49 @@ const toggleForMe = vi.fn();
 const noop = () => undefined;
 const summaries = new Map();
 const threadLoadError = (threadId: string) => state.threadLoadError(threadId);
-vi.mock('./useRoomViewThreadState', () => ({
-  useRoomViewThreadState: (opts: {
-    enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
-    enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
-    threadBodySwipeWithin?: RefObject<Element | null>;
-  }) => {
-    state.threadBodySwipeWithin = opts.threadBodySwipeWithin;
-    state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
-    state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
-    return {
-      viewMode: state.viewMode,
-      threadColumns: state.threadColumns,
-      handleToggleForMe: toggleForMe,
-      effectiveThreadId: state.thread,
-      handleExitThread: noop,
-      handleThreadRootDeleted: state.rootDeleted,
-      threadNotFound: state.threadNotFound,
-      handleThreadLoadError: threadLoadError,
-      storeThreadSummary: noop,
-      summaryMap: summaries,
-      threadSortFreezeState: null,
-      // A Compact send opens its root's thread.
-      handleRoomMessageSent: (eventId: string) => {
-        state.thread = eventId;
-        return true;
-      },
-    };
-  },
-}));
+vi.mock('./useRoomViewThreadState', async () => {
+  const { usePendingThreadPane } = await import('../composer/usePendingThreadPane');
+  return {
+    useRoomViewThreadState: (opts: {
+      enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
+      enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
+      pendingPaneDisabled?: boolean;
+      threadBodySwipeWithin?: RefObject<Element | null>;
+    }) => {
+      state.threadBodySwipeWithin = opts.threadBodySwipeWithin;
+      state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
+      state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
+      const pendingPane = usePendingThreadPane(
+        mx as never,
+        room.roomId,
+        !state.thread && !opts.pendingPaneDisabled,
+        (_roomId, eventId) => {
+          state.thread = eventId;
+          return true;
+        }
+      );
+      return {
+        pendingPane,
+        viewMode: state.viewMode,
+        threadColumns: state.threadColumns,
+        handleToggleForMe: toggleForMe,
+        effectiveThreadId: state.thread,
+        handleExitThread: noop,
+        handleThreadRootDeleted: state.rootDeleted,
+        threadNotFound: state.threadNotFound,
+        handleThreadLoadError: threadLoadError,
+        storeThreadSummary: noop,
+        summaryMap: summaries,
+        threadSortFreezeState: null,
+        // A Compact send opens its root's thread.
+        handleRoomMessageSent: (eventId: string) => {
+          state.thread = eventId;
+          return true;
+        },
+      };
+    },
+  };
+});
 vi.mock('./RoomViewHeader', () => ({
   RoomViewHeader: (props: { passive?: boolean; openThreadId?: string; threadId?: string }) => {
     state.headerProps.push({

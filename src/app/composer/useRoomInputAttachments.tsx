@@ -102,7 +102,11 @@ type RoomInputAttachments = {
   /** Synchronous check for whether Send should be blocked while attachments are preparing. */
   isPreparingNow: () => boolean;
   /** Prepares deferred staged files for `targetRoom` (encrypting iff encrypted) right before upload. */
-  prepareForSend: (targetRoom: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
+  prepareForSend: (
+    targetRoom: Room,
+    items?: TUploadItem[],
+    isAborted?: () => boolean
+  ) => Promise<TUploadItem[]>;
   onPaste: (event: ClipboardEvent<HTMLElement>) => void;
   /** Drops paste attachments whose marker left the editor. */
   onEditorChange: () => void;
@@ -576,7 +580,11 @@ export const useRoomInputAttachments = ({
   // Commits deferred staged files to `targetRoom` at Send time: encrypts iff `targetRoom` is
   // encrypted, resets transient errors for retry, and blocks files over the server's size limit.
   const prepareForSend = useCallback(
-    async (targetRoom: Room, explicitItems?: TUploadItem[]): Promise<TUploadItem[]> => {
+    async (
+      targetRoom: Room,
+      explicitItems?: TUploadItem[],
+      isAborted?: () => boolean
+    ): Promise<TUploadItem[]> => {
       const targetAtom = composerUploadItemsAtom(listKey(targetRoom.roomId), view);
       const enrolledSet = new Set(enrolled.current.map((entry) => entry.file));
       const candidates = (
@@ -614,7 +622,7 @@ export const useRoomInputAttachments = ({
           targetRoom,
           () => liveBefore.metadata
         );
-        if (getMediaCompressionGeneration() !== startGen) return [];
+        if (isAborted?.() || getMediaCompressionGeneration() !== startGen) return [];
         const liveAfter = store.get(targetAtom).find((entry) => entry.file === liveBefore.file);
         if (!prepared || !liveAfter) continue;
         const replacement: TUploadItem = {

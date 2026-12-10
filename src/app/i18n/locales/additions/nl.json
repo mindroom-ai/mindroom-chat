@@ -2281,6 +2281,13 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Thread wordt gestart",
+      "queued": "Wacht op de bijlagen",
+      "sendTextOnly": "Alleen tekst verzenden",
+      "preparing": "Bijlage voorbereiden",
+      "ready": "Klaar om te verzenden"
+    },
     "voicePausedInThisRoom": "Spraakopname gepauzeerd — maak je niet-verzonden opname elders in deze ruimte af of verwijder deze",
     "voiceThreadRootUnsent": "De thread van dit spraakbericht heeft geen verzonden eerste bericht. Probeer het opnieuw zodra dat bericht verzonden is, of verwijder de opname.",
     "voiceIndicator": {

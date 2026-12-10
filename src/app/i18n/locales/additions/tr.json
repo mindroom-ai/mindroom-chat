@@ -2281,6 +2281,13 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Konu başlatılıyor",
+      "queued": "Ekler bitene kadar sırada",
+      "sendTextOnly": "Yalnızca metni gönder",
+      "preparing": "Ek hazırlanıyor",
+      "ready": "Gönderilmeye hazır"
+    },
     "voicePausedInThisRoom": "Ses kaydı duraklatıldı — bu odanın başka bir yerindeki gönderilmemiş kaydınızı tamamlayın veya silin",
     "voiceThreadRootUnsent": "Bu sesli mesajın konusunda gönderilmiş bir ilk mesaj yok. O mesaj gönderildiğinde yeniden deneyin veya kaydı silin.",
     "voiceIndicator": {

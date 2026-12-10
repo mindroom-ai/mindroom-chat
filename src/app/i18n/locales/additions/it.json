@@ -2369,6 +2369,13 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Avvio della discussione",
+      "queued": "In coda in attesa degli allegati",
+      "sendTextOnly": "Invia solo il testo",
+      "preparing": "Preparazione dell’allegato",
+      "ready": "Pronto per l’invio"
+    },
     "voicePausedInThisRoom": "Registrazione vocale in pausa — completa o elimina la registrazione non inviata altrove in questa stanza",
     "voiceThreadRootUnsent": "Il thread di questo messaggio vocale non ha un primo messaggio inviato. Riprova quando quel messaggio sarà inviato, oppure elimina la registrazione.",
     "voiceIndicator": {

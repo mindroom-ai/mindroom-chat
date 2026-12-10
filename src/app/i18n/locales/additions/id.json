@@ -2193,6 +2193,13 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Memulai utas",
+      "queued": "Mengantre hingga lampiran selesai",
+      "sendTextOnly": "Kirim teks saja",
+      "preparing": "Menyiapkan lampiran",
+      "ready": "Siap dikirim"
+    },
     "voicePausedInThisRoom": "Rekaman suara dijeda — selesaikan atau buang rekaman yang belum terkirim di tempat lain di ruangan ini",
     "voiceThreadRootUnsent": "Utas pesan suara ini tidak memiliki pesan pertama yang terkirim. Coba lagi setelah pesan itu terkirim, atau buang rekamannya.",
     "voiceIndicator": {

@@ -14,6 +14,9 @@ import { ReactEditor } from 'slate-react';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { ComposerMenuButton, ComposerRadioMenuEntry } from '../composer/ComposerMenuButton';
 import { RoomInput } from '../composer/RoomInput';
+import { PendingSubmissionPane } from '../composer/PendingSubmissionPane';
+import { usePendingThreadPane } from '../composer/usePendingThreadPane';
+import { readPendingSubmission, usePendingSubmission } from '../composer/pendingSubmissions';
 import {
   composerUploadItemsAtom,
   getHomeAskDraftKey,
@@ -192,7 +195,21 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
   const uploadsAtom = composerUploadItemsAtom(draftKey, HOME_ASK_VIEW);
   const destinationAtom = homeAskDestinationAtomFamily(userId);
   const pendingAtom = homeAskPendingAtomFamily(userId);
-  const sending = useAtomValue(pendingAtom)?.state === 'sending';
+  const pending = useAtomValue(pendingAtom);
+  const sending = pending?.state === 'sending';
+  const pendingId = sending ? pending.submissionId : undefined;
+  const pendingSnapshot = usePendingSubmission(mx, pendingId);
+  useEffect(() => {
+    const current = store.get(pendingAtom);
+    if (
+      pendingId &&
+      !pendingSnapshot &&
+      current?.state === 'sending' &&
+      current.submissionId === pendingId
+    ) {
+      store.set(pendingAtom, undefined);
+    }
+  }, [pendingAtom, pendingId, pendingSnapshot, store]);
   const [choice, setChoice] = useState<HomeAskDestination | undefined>(() => {
     const sent = store.get(pendingAtom);
     if (sent?.state === 'sending') {
@@ -411,6 +428,12 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
     </>
   );
 
+  const pane = usePendingThreadPane(mx, draftKey, true, (rootRoomId, eventId) => {
+    store.set(pendingAtom, undefined);
+    open(rootRoomId, eventId);
+    return true;
+  });
+  const visiblePendingId = pane.id === pendingId ? pendingId : undefined;
   const placeholder = agent.name ? t('home.ask.placeholder', { name }) : chooseAgentLabel;
   const alert = (content: ReactNode) => (
     <Text role="alert" size="T200" className={css.StandInError}>
@@ -424,65 +447,94 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
 
   return (
     <div ref={askRef} className={css.Ask}>
-      {composerRoom ? (
-        <ConversationViewContext value={HOME_ASK_VIEW}>
-          <RoomInput
-            editor={editor}
-            room={composerRoom}
-            roomId={composerRoom.roomId}
-            stagedDraftKey={draftKey}
-            threadingEnabled={composerThreadMode !== 'room'}
-            fileDropContainerRef={fileDropContainerRef ?? askRef}
-            onRoomMessageSent={(eventId) => {
-              if (isLocalEchoEventId(eventId)) return false;
-              store.set(pendingAtom, undefined);
-              open(composerRoom.roomId, eventId);
-              return getRoomThreadMode(composerRoom) !== 'room';
-            }}
-            ask={{
-              agentUserId: agentId,
-              isDirect,
-              placeholder,
-              pickers,
-              canSend: (r) =>
-                r
-                  ? answersIn(r, agentId, isDirect)
-                  : !store.get(pendingAtom) && valid && answersIn(composerRoom, agentId, isDirect),
-              onSendingChange: (now) => {
-                const next = now
-                  ? { state: 'sending' as const, roomId: composerRoom.roomId, agentId, isDirect }
-                  : undefined;
-                if (now || store.get(pendingAtom)?.state === 'sending')
-                  store.set(pendingAtom, next);
-              },
-              onLocalEcho: (eventId, r) =>
-                store.set(pendingAtom, {
-                  state: 'echo',
-                  roomId: r.roomId,
-                  eventId,
-                  agentId,
-                  isDirect,
-                }),
-            }}
-          />
-        </ConversationViewContext>
-      ) : (
-        <div className={css.StandIn}>
-          <button
-            type="button"
-            className={css.StandInField}
-            aria-busy={busy}
-            disabled={waiting || !valid}
-            onClick={() => !busy && startDirect(agentId)}
-          >
-            <IsolatedText text={standInLabel} />
-          </button>
-          {starting === 'failed' &&
-            alert(<IsolatedText text={t('home.ask.directChatFailed', { name })} />)}
-          {!valid && alert(t('home.ask.chooseAgain'))}
-          <div className={css.StandInRow}>{pickers}</div>
-        </div>
+      {visiblePendingId && (
+        <PendingSubmissionPane mx={mx} submissionId={visiblePendingId} pane={pane.actions} />
       )}
+      <div hidden={!!visiblePendingId}>
+        {composerRoom ? (
+          <ConversationViewContext value={HOME_ASK_VIEW}>
+            <RoomInput
+              editor={editor}
+              room={composerRoom}
+              roomId={composerRoom.roomId}
+              stagedDraftKey={draftKey}
+              threadingEnabled={composerThreadMode !== 'room'}
+              fileDropContainerRef={fileDropContainerRef ?? askRef}
+              visiblePendingThreadId={visiblePendingId}
+              pendingThread={{
+                open: (submissionId) => {
+                  if (!pane.actions.open(submissionId)) return false;
+                  store.set(pendingAtom, {
+                    state: 'sending',
+                    roomId: composerRoom.roomId,
+                    agentId,
+                    isDirect,
+                    submissionId,
+                  });
+                  return true;
+                },
+                promote: pane.actions.promote,
+                isSelected: pane.actions.isSelected,
+              }}
+              onRoomMessageSent={(eventId) => {
+                if (isLocalEchoEventId(eventId)) return false;
+                store.set(pendingAtom, undefined);
+                open(composerRoom.roomId, eventId);
+                return getRoomThreadMode(composerRoom) !== 'room';
+              }}
+              ask={{
+                agentUserId: agentId,
+                isDirect,
+                placeholder,
+                pickers,
+                canSend: (r) =>
+                  r
+                    ? answersIn(r, agentId, isDirect)
+                    : !store.get(pendingAtom) &&
+                      valid &&
+                      answersIn(composerRoom, agentId, isDirect),
+                onSendingChange: (now) => {
+                  const next = now
+                    ? { state: 'sending' as const, roomId: composerRoom.roomId, agentId, isDirect }
+                    : undefined;
+                  const current = store.get(pendingAtom);
+                  if (
+                    now ||
+                    (current?.state === 'sending' &&
+                      !readPendingSubmission(mx, current.submissionId))
+                  ) {
+                    store.set(pendingAtom, next);
+                  }
+                },
+                onLocalEcho: (eventId, r) =>
+                  store.set(pendingAtom, {
+                    state: 'echo',
+                    roomId: r.roomId,
+                    eventId,
+                    agentId,
+                    isDirect,
+                  }),
+              }}
+            />
+          </ConversationViewContext>
+        ) : (
+          <div className={css.StandIn}>
+            <button
+              type="button"
+              className={css.StandInField}
+              aria-busy={busy}
+              disabled={waiting || !valid}
+              onClick={() => !busy && startDirect(agentId)}
+            >
+              <IsolatedText text={standInLabel} />
+            </button>
+            {starting === 'failed' &&
+              alert(<IsolatedText text={t('home.ask.directChatFailed', { name })} />)}
+            {!valid && alert(t('home.ask.chooseAgain'))}
+            <div className={css.StandInRow}>{pickers}</div>
+          </div>
+        )}
+      </div>
       {failedNotice}
       {composerRoom && !usable && alert(t('home.ask.chooseAgain'))}
     </div>

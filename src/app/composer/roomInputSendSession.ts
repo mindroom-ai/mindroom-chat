@@ -13,6 +13,9 @@ export type RoomInputSendSessionState = {
   textPending: boolean;
   rootEventId?: string;
   blockedRoot: boolean;
+  holdTextOnFailure: boolean;
+  firstSendStarted: boolean;
+  cancelled: boolean;
   sentFiles: Set<TUploadContent>;
   failedFiles: Set<TUploadContent>;
   /** Names the submission in the `io.mindroom.submission` marker of each of its events. */
@@ -96,12 +99,16 @@ export const createRoomInputSendSessionState = ({
   threadId,
   replyDraft,
   threadingEnabled = true,
+  submissionId = randomUuid(),
+  holdTextOnFailure = false,
 }: {
   files: TUploadContent[];
   hasText: boolean;
   threadId?: string;
   replyDraft?: IReplyDraft;
   threadingEnabled?: boolean;
+  submissionId?: string;
+  holdTextOnFailure?: boolean;
 }): RoomInputSendSessionState => ({
   mode: getRoomInputSendMode({
     attachmentCount: files.length,
@@ -115,7 +122,10 @@ export const createRoomInputSendSessionState = ({
   blockedRoot: false,
   sentFiles: new Set(),
   failedFiles: new Set(),
-  submissionId: randomUuid(),
+  submissionId,
+  holdTextOnFailure,
+  firstSendStarted: false,
+  cancelled: false,
 });
 
 const getPendingFiles = (
@@ -157,7 +167,9 @@ export const resolveRoomInputSendStep = (
 ): RoomInputSendStep => {
   if (session.blockedRoot) {
     // The caption does not wait with a root that has to be sent again: it goes out on its own.
-    return session.textPending ? { kind: 'send-text' } : { kind: 'wait' };
+    return session.textPending && !session.holdTextOnFailure
+      ? { kind: 'send-text' }
+      : { kind: 'wait' };
   }
 
   const pendingFiles = getPendingFiles(session, activeFiles);
@@ -181,10 +193,22 @@ export const resolveRoomInputSendStep = (
     }
     // Nor with a root whose upload failed and waits for its Retry; the caption then has no thread
     // to join and goes to the room.
-    if (upload?.status === UploadStatus.Error && session.textPending) {
+    if (
+      upload?.status === UploadStatus.Error &&
+      session.textPending &&
+      !session.holdTextOnFailure
+    ) {
       return { kind: 'send-text' };
     }
 
+    return { kind: 'wait' };
+  }
+
+  if (
+    session.holdTextOnFailure &&
+    !session.firstSendStarted &&
+    pendingFiles.some((file) => uploadMap.get(file)?.status === UploadStatus.Error)
+  ) {
     return { kind: 'wait' };
   }
 
@@ -263,7 +287,12 @@ export const isRoomInputSendSessionStalled = (
   if (resolveRoomInputSendStep(session, uploads, activeFiles).kind !== 'wait') return false;
   if (session.blockedRoot) return true;
   const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
-  return getPendingFiles(session, activeFiles).every(
+  const pending = getPendingFiles(session, activeFiles);
+  if (session.holdTextOnFailure && !session.firstSendStarted) {
+    if (isRoomInputSendSessionUploading(session, uploads, activeFiles)) return false;
+    return pending.some((file) => uploadMap.get(file)?.status === UploadStatus.Error);
+  }
+  return pending.every(
     (file) => session.failedFiles.has(file) || uploadMap.get(file)?.status === UploadStatus.Error
   );
 };

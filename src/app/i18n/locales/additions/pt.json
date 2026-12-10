@@ -2369,6 +2369,13 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "A iniciar tópico",
+      "queued": "Em fila até os anexos terminarem",
+      "sendTextOnly": "Enviar apenas texto",
+      "preparing": "A preparar anexo",
+      "ready": "Pronto para enviar"
+    },
     "voicePausedInThisRoom": "A gravação de voz está em pausa — termine ou descarte a gravação não enviada em outro lugar desta sala",
     "voiceThreadRootUnsent": "O tópico desta mensagem de voz não tem uma primeira mensagem enviada. Tente novamente quando essa mensagem for enviada ou descarte a gravação.",
     "voiceIndicator": {

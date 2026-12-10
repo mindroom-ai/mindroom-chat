@@ -1,0 +1,119 @@
+import { useAtomValue } from 'jotai';
+import { useEffect, useMemo } from 'react';
+import { Box, Text } from 'folds';
+import type { MatrixClient } from 'matrix-js-sdk';
+import { useTranslation } from 'react-i18next';
+import { createUploadFamilyObserverAtom, UploadStatus } from '../matrix/state/upload';
+import { SheetTitleBar } from '../ui/DialogChrome.css';
+import { Chip, Surface } from '../ui/glass/GlassPrimitives';
+import { ownDirectionLine } from '../ui/directional';
+import { roomUploadAtomFamily } from './roomInputDrafts';
+import { usePendingSubmission } from './pendingSubmissions';
+import { UploadCard, UploadCardError, UploadCardProgress } from './upload/UploadCard';
+import * as css from './PendingSubmissionPane.css';
+
+export function PendingSubmissionPane({
+  mx,
+  submissionId,
+  pane,
+}: {
+  mx: MatrixClient;
+  submissionId: string;
+  pane?: {
+    dismiss: (id: string) => void;
+    promote: (id: string, roomId: string, eventId: string) => boolean;
+  };
+}) {
+  const { t } = useTranslation();
+  const snapshot = usePendingSubmission(mx, submissionId, Boolean(pane));
+  const files = snapshot?.orderedFiles;
+  const uploads = useAtomValue(
+    useMemo(() => createUploadFamilyObserverAtom(roomUploadAtomFamily, [...(files ?? [])]), [files])
+  );
+  const { roomId, rootEventId } = snapshot ?? {};
+  useEffect(() => {
+    if (!snapshot) pane?.dismiss(submissionId);
+    else if (roomId && rootEventId) pane?.promote(submissionId, roomId, rootEventId);
+  }, [pane, roomId, rootEventId, snapshot, submissionId]);
+  if (!snapshot) return null;
+  const { phase, firstSendStarted, cancel, retry, sendTextOnly } = snapshot;
+  if (!pane && (phase === 'sent' || (phase === 'failed' && !retry && !sendTextOnly))) return null;
+  return (
+    <Surface
+      level="panel"
+      className={pane ? css.Pane : css.Row}
+      data-pending-submission={pane ? 'thread' : 'row'}
+    >
+      {pane && (
+        <div className={SheetTitleBar}>
+          <Chip type="button" onClick={() => pane.dismiss(submissionId)}>
+            {t('thread.back')}
+          </Chip>
+          <Text as="h2" size="H4">
+            {t('composer.pendingSubmission.startingThread')}
+          </Text>
+        </div>
+      )}
+      <div className={css.Body}>
+        <Text role="status" size="T200" priority="400">
+          {phase === 'failed'
+            ? t('mindroomUi.messages.pendingSendIndicator.messageFailedToSend')
+            : phase === 'uploading'
+              ? t('composer.pendingSubmission.queued')
+              : t('thread.aria.messageSending')}
+        </Text>
+        {snapshot.captionPreview && (
+          <Text size="T300" {...ownDirectionLine} className={css.Caption}>
+            {snapshot.captionPreview}
+          </Text>
+        )}
+        {uploads.map((upload, index) => (
+          <UploadCard
+            key={`${index}:${upload.file.name}`}
+            bottom={
+              upload.status === UploadStatus.Loading ? (
+                <UploadCardProgress
+                  sentBytes={upload.progress.loaded}
+                  totalBytes={upload.progress.total}
+                />
+              ) : upload.status === UploadStatus.Error ? (
+                <UploadCardError>{upload.error.message}</UploadCardError>
+              ) : undefined
+            }
+          >
+            <Text size="T200" truncate {...ownDirectionLine}>
+              {upload.file.name}
+            </Text>
+            {upload.status === UploadStatus.Idle && (
+              <Text size="T200" priority="400">
+                {t('composer.pendingSubmission.preparing')}
+              </Text>
+            )}
+            {upload.status === UploadStatus.Success && (
+              <Text size="T200" priority="400">
+                {t('composer.pendingSubmission.ready')}
+              </Text>
+            )}
+          </UploadCard>
+        ))}
+        <Box gap="200" wrap="Wrap">
+          {phase === 'failed' && retry && (
+            <Chip type="button" onClick={retry}>
+              {t('sharedUi.uploadCardRenderer.retry')}
+            </Chip>
+          )}
+          {!firstSendStarted && sendTextOnly && (
+            <Chip type="button" onClick={sendTextOnly}>
+              {t('composer.pendingSubmission.sendTextOnly')}
+            </Chip>
+          )}
+          {!firstSendStarted && cancel && (
+            <Chip type="button" onClick={cancel}>
+              {t('threadActions.cancel')}
+            </Chip>
+          )}
+        </Box>
+      </div>
+    </Surface>
+  );
+}

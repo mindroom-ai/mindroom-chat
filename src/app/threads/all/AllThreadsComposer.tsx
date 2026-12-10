@@ -11,6 +11,8 @@ import {
 } from '../../composer/ComposerMenuButton';
 import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
 import { RoomInput } from '../../composer/RoomInput';
+import { PendingSubmissionPane } from '../../composer/PendingSubmissionPane';
+import { usePendingThreadPane } from '../../composer/usePendingThreadPane';
 import {
   keepStagedFileNames,
   roomIdToMsgDraftAtomFamily,
@@ -222,25 +224,23 @@ export function AllThreadsComposer({
   }, [agentFilter, chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
 
   const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
-  const onRoomMessageSent = useCallback(
-    (eventId: string): boolean => {
-      if (!targetRoomId || (!isConfirmedMatrixEventId(eventId) && !isLocalEchoEventId(eventId))) {
+  const onSent = useCallback(
+    (sentRoomId: string, eventId: string): boolean => {
+      if (!isConfirmedMatrixEventId(eventId) && !isLocalEchoEventId(eventId)) {
         return false;
       }
-      setLastDestination({ scopeKey, roomId: targetRoomId });
+      setLastDestination({ scopeKey, roomId: sentRoomId });
       if (!store.get(spaceThreadsHasDraftAtom(draftKey))) setChosenTargetRoomId(undefined);
-      onThreadCreated(targetRoomId, eventId);
+      onThreadCreated(sentRoomId, eventId);
       return true;
     },
-    [
-      draftKey,
-      onThreadCreated,
-      scopeKey,
-      setChosenTargetRoomId,
-      setLastDestination,
-      store,
-      targetRoomId,
-    ]
+    [draftKey, onThreadCreated, scopeKey, setChosenTargetRoomId, setLastDestination, store]
+  );
+
+  const pane = usePendingThreadPane(mx, `${draftKey}:${targetRoomId ?? ''}`, !passive, onSent);
+  const onRoomMessageSent = useCallback(
+    (id: string) => !!targetRoomId && onSent(targetRoomId, id),
+    [onSent, targetRoomId]
   );
 
   const pickerLabel = t(
@@ -339,49 +339,55 @@ export function AllThreadsComposer({
       data-space-composer="true"
       data-space-composer-active-target={targetRoom.room.roomId}
     >
-      <div className={css.ComposerTargetBar}>
-        {useDropdown ? (
-          picker
-        ) : (
-          <>
-            <Text as="span" size="T200" priority="400">
-              {t('spaceThreads.composer.postTo')}
-            </Text>
-            {eligibleRooms.map((item) => {
-              const active = item.room.roomId === targetRoom.room.roomId;
-              return (
-                <button
-                  key={item.room.roomId}
-                  type="button"
-                  className={classNames(
-                    overviewCss.SortButton,
-                    active && overviewCss.SortButtonActive
-                  )}
-                  aria-pressed={active}
-                  onClick={() => setChosenTargetRoomId(item.room.roomId)}
-                  data-space-composer-target={item.room.roomId}
-                >
-                  <RoomDot color={item.accentColor} />
-                  <Text as="span" size="T200" className={css.RoomChipName} {...ownDirectionLine}>
-                    {item.badgeLabel}
-                  </Text>
-                </button>
-              );
-            })}
-          </>
-        )}
+      {pane.id && <PendingSubmissionPane mx={mx} submissionId={pane.id} pane={pane.actions} />}
+      <div hidden={!!pane.id}>
+        <div className={css.ComposerTargetBar}>
+          {useDropdown ? (
+            picker
+          ) : (
+            <>
+              <Text as="span" size="T200" priority="400">
+                {t('spaceThreads.composer.postTo')}
+              </Text>
+              {eligibleRooms.map((item) => {
+                const active = item.room.roomId === targetRoom.room.roomId;
+                return (
+                  <button
+                    key={item.room.roomId}
+                    type="button"
+                    className={classNames(
+                      overviewCss.SortButton,
+                      active && overviewCss.SortButtonActive
+                    )}
+                    aria-pressed={active}
+                    onClick={() => setChosenTargetRoomId(item.room.roomId)}
+                    data-space-composer-target={item.room.roomId}
+                  >
+                    <RoomDot color={item.accentColor} />
+                    <Text as="span" size="T200" className={css.RoomChipName} {...ownDirectionLine}>
+                      {item.badgeLabel}
+                    </Text>
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </div>
+        <RoomInput
+          editor={editor}
+          fileDropContainerRef={fileDropContainerRef}
+          roomId={targetRoom.room.roomId}
+          room={targetRoom.room}
+          stagedDraftKey={draftKey}
+          threadingEnabled={roomThreadMode !== 'room'}
+          pauseModelDiscovery={passive}
+          onRestoreDestination={setChosenTargetRoomId}
+          onRoomMessageSent={onRoomMessageSent}
+          pendingThread={pane.actions}
+          canSendToRoom={(room) => canSendMessageInRoom(room, myUserId)}
+          visiblePendingThreadId={pane.id}
+        />
       </div>
-      <RoomInput
-        editor={editor}
-        fileDropContainerRef={fileDropContainerRef}
-        roomId={targetRoom.room.roomId}
-        room={targetRoom.room}
-        stagedDraftKey={draftKey}
-        threadingEnabled={roomThreadMode !== 'room'}
-        pauseModelDiscovery={passive}
-        onRestoreDestination={setChosenTargetRoomId}
-        onRoomMessageSent={onRoomMessageSent}
-      />
     </div>
   );
 }

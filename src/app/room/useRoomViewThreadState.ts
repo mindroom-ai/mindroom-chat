@@ -86,6 +86,8 @@ import { loadLatestCachedThreadEvents } from '../event-store/cache/eventReposito
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 
+import { usePendingThreadPane } from '../composer/usePendingThreadPane';
+
 export type LiveRoomPeekFocus = {
   eventId: string;
   onlyIfUnsaved?: boolean;
@@ -93,6 +95,7 @@ export type LiveRoomPeekFocus = {
 
 type UseRoomViewThreadStateOptions = {
   columnsAvailable?: boolean;
+  pendingPaneDisabled?: boolean;
   enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
   enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
   eventId?: string;
@@ -103,6 +106,7 @@ type UseRoomViewThreadStateOptions = {
 };
 
 export type RoomViewThreadState = {
+  pendingPane: ReturnType<typeof usePendingThreadPane>;
   effectiveThreadId?: string;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
@@ -150,6 +154,7 @@ type ThreadSortPair = Pick<ThreadFilterState, 'sortBy' | 'sortDirection'>;
 
 export const useRoomViewThreadState = ({
   columnsAvailable = false,
+  pendingPaneDisabled = false,
   enterLiveForwardPeek,
   enterLiveRoomPeek,
   eventId,
@@ -643,6 +648,17 @@ export const useRoomViewThreadState = ({
     [effectiveThreadId, effectiveViewMode, navigateRoomThread, roomId, threadId]
   );
 
+  const pendingPane = usePendingThreadPane(
+    mx,
+    roomId,
+    effectiveViewMode === 'compact' &&
+      !threadId &&
+      !effectiveThreadId &&
+      !pendingPaneDisabled &&
+      !behindPanel,
+    (rootRoomId, eventId) => rootRoomId === roomId && handleRoomMessageSent(eventId)
+  );
+
   useEffect(() => {
     setThreadSortFreezeState(null);
   }, [effectiveViewMode, roomId]);
@@ -712,6 +728,7 @@ export const useRoomViewThreadState = ({
   }, [effectiveThreadId, effectiveViewMode, mx, recentThreadSummaryText, roomId]);
 
   return {
+    pendingPane,
     effectiveThreadId,
     handleAddTag,
     handleShowSnoozed,

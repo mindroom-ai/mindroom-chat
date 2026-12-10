@@ -54,6 +54,7 @@ vi.mock('./threadLayout', () => ({
 vi.mock('./useRoomViewThreadState', () => ({
   useRoomViewThreadState: () => ({
     effectiveThreadId: threadRouteState.effectiveThreadId,
+    pendingPane: { actions: {} },
     viewMode: 'compact',
     threadNotFound: false,
     handleExitThread: () => undefined,

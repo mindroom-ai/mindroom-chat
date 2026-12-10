@@ -25,6 +25,7 @@ vi.mock('../event-store/engine/engineContext', () => ({
 }));
 vi.mock('./useRoomViewThreadState', () => ({
   useRoomViewThreadState: () => ({
+    pendingPane: { actions: {} },
     viewMode: 'compact',
     handleExitThread: () => undefined,
     handleThreadRootDeleted: () => undefined,

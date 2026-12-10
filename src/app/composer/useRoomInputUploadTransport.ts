@@ -11,7 +11,7 @@ import {
   roomUploadAtomFamily,
 } from './roomInputDrafts';
 import { isUploadItemReady, type TUploadItem, UploadStatus } from '../matrix/state/upload';
-import { toMatrixUploadError, uploadContent } from '../matrix/matrix';
+import { isTooLargeError, toMatrixUploadError, uploadContent } from '../matrix/matrix';
 import { getRoomInputVoiceUploadRelation } from './RoomInputExtensions';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 
@@ -133,6 +133,20 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
     [store, uploadItem]
   );
 
+  const retryUpload = useCallback(
+    (listAtom: StagedList, item: TUploadItem) => {
+      const upload = store.get(roomUploadAtomFamily(item.file));
+      if (
+        !isUploadItemReady(item) ||
+        (upload.status === UploadStatus.Error && isTooLargeError(upload.error))
+      ) {
+        return;
+      }
+      void uploadItemWhileStaged(listAtom, item);
+    },
+    [store, uploadItemWhileStaged]
+  );
+
   const sendVoiceItem = useCallback(
     async (
       context: PendingVoiceSendContext,
@@ -165,7 +179,13 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
   );
 
   return useMemo(
-    () => ({ createVoiceUploadItems, uploadItem, uploadItemWhileStaged, sendVoiceItem }),
-    [createVoiceUploadItems, sendVoiceItem, uploadItem, uploadItemWhileStaged]
+    () => ({
+      createVoiceUploadItems,
+      uploadItem,
+      uploadItemWhileStaged,
+      retryUpload,
+      sendVoiceItem,
+    }),
+    [createVoiceUploadItems, sendVoiceItem, uploadItem, uploadItemWhileStaged, retryUpload]
   );
 };

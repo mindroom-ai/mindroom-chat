@@ -139,16 +139,20 @@ export const prepareAndUploadDeferredAttachments = async ({
   items?: TUploadItem[];
   batchItems: readonly TUploadItem[];
   textContent: IContent | undefined;
-  prepareForSend: (room: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
+  prepareForSend: (
+    room: Room,
+    items?: TUploadItem[],
+    isAborted?: () => boolean
+  ) => Promise<TUploadItem[]>;
   uploadItem?: (item: TUploadItem) => Promise<TUploadItem | undefined>;
   onPrepared?: (prepared: TUploadItem[]) => void;
   isAborted?: () => boolean;
 }): Promise<DeferredAttachmentSendResult> => {
-  const prepared = await prepareForSend(room, items);
-  onPrepared?.(prepared);
+  const prepared = await prepareForSend(room, items, isAborted);
   if (isAborted?.()) {
     return { aborted: true, prepared, uploadedItems: [], missingPasteMarker: false };
   }
+  onPrepared?.(prepared);
   const uploaded = uploadItem
     ? await Promise.all(prepared.map((item) => uploadItem(item)))
     : prepared;

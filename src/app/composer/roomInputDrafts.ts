@@ -3,6 +3,7 @@
  * text of its large pastes in IndexedDB), the message being replied to (kept there too), staged
  * attachments (only their names are kept), and a voice message whose send failed.
  */
+import { forgetPendingSubmissions } from './pendingSubmissions';
 import { atom, type createStore, type WritableAtom } from 'jotai';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
@@ -331,7 +332,7 @@ export type HomeAskPending = {
   roomId: string;
   agentId: string;
   isDirect: boolean;
-} & ({ state: 'sending' } | { state: 'echo'; eventId: string });
+} & ({ state: 'sending'; submissionId?: string } | { state: 'echo'; eventId: string });
 export const homeAskPendingAtomFamily = atomFamily((_userId: string) =>
   atom<HomeAskPending | undefined>(undefined)
 );
@@ -686,12 +687,13 @@ const dropEveryEntry = (family: { setShouldRemove: (test: (() => boolean) | null
  * microphone is released at once, and neither writes anything under the next account.
  */
 export const forgetComposerStateOfSession = (store: JotaiStore): void => {
+  endLiveCapturesOfAccount(store);
+  forgetPendingSubmissions(store);
   abortAllMediaCompressions();
   dropEveryEntry(roomIdToReplyDraftAtomFamily);
   dropEveryEntry(roomIdToUploadItemsAtomFamily);
   dropEveryEntry(homeAskPendingAtomFamily);
   store.set(voiceAutoSendPendingAtom, false);
-  endLiveCapturesOfAccount(store);
   store.get(detachedDictationSendsAtom).forEach((entry) => entry.abort());
   store.set(detachedDictationSendsAtom, new Map());
   store.set(detachedDictationErrorAtom, undefined);
