@@ -1,6 +1,7 @@
 const ASCII_WHITESPACE = /[ \t\n\r\f\v]/;
 const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const ASCII_LETTER = /[A-Za-z]/;
+const TEX_CONTROL_WORD = /(?:^|[^\\])(?:\\\\)*\\[A-Za-z]{2,}/;
 const DOLLAR_REGION_PREFIXES_1 = new Set(['C', 'A', 'S', 'R']);
 const DOLLAR_REGION_PREFIXES_2 = new Set([
   'US',
@@ -108,9 +109,8 @@ const dollarRegionPrefixStart = (content: string): number => {
   return content.length;
 };
 
-const hasUnmatchedOpener = (content: string, limit: number, closing: string): boolean => {
-  const opening = '([{'.charAt(')]}'.indexOf(closing));
-  let depth = 0;
+const hasUnmatchedOpener = (content: string, limit: number, closing = ''): boolean => {
+  const depth = [0, 0, 0];
   let pos = 0;
   while (pos < limit) {
     const char = content.charAt(pos);
@@ -118,11 +118,13 @@ const hasUnmatchedOpener = (content: string, limit: number, closing: string): bo
       pos += 2;
       continue;
     }
-    if (char === opening) depth += 1;
-    else if (char === closing && depth > 0) depth -= 1;
+    const opener = '([{'.indexOf(char);
+    const closer = ')]}'.indexOf(char);
+    if (opener >= 0) depth[opener] = (depth[opener] ?? 0) + 1;
+    else if (closer >= 0) depth[closer] = Math.max(0, (depth[closer] ?? 0) - 1);
     pos += 1;
   }
-  return depth > 0;
+  return closing === '' ? depth.some(Boolean) : (depth[')]}'.indexOf(closing)] ?? 0) > 0;
 };
 
 const closingDollarIsCurrencySymbol = (
@@ -155,7 +157,10 @@ const closingDollarIsCurrencySymbol = (
   const bracket = isEscaped(content, idx - 1) ? -1 : '([{'.indexOf(before);
   const beforeIsSep = ASCII_WHITESPACE.test(before) || '\u2014\u2013,:;-'.includes(before);
   if (end + 1 < limit && source.charAt(end) === '/' && ASCII_LETTER.test(source.charAt(end + 1))) {
-    return bracket >= 0 || (beforeIsSep && (marker !== '' || regionLength >= 2));
+    return (
+      bracket >= 0 ||
+      (beforeIsSep && (marker !== '' || (regionLength >= 2 && !TEX_CONTROL_WORD.test(content))))
+    );
   }
 
   const suffixPos = end + marker.length;
@@ -165,11 +170,7 @@ const closingDollarIsCurrencySymbol = (
     nextChar !== '' &&
     (REGIONAL_SYMBOL_FOLLOW_PUNCTUATION.includes(nextChar) || DOLLAR_WHITESPACE.test(nextChar));
   if (bracket >= 0) {
-    return (
-      nextChar === ')]}'.charAt(bracket) ||
-      (regionLength >= 2 && followsRegion) ||
-      (regionLength === 0 && marker === '' && ASCII_LETTER.test(nextChar))
-    );
+    return nextChar === ')]}'.charAt(bracket) || (regionLength >= 2 && followsRegion);
   }
   const afterProseDash =
     regionLength >= 2 &&
@@ -182,9 +183,10 @@ const closingDollarIsCurrencySymbol = (
     (beforeIsSep &&
       (marker !== '' ||
         (regionLength >= 2 &&
-          nextChar !== '' &&
-          ')]}'.includes(nextChar) &&
-          hasUnmatchedOpener(content, idx, nextChar))))
+          ((nextChar !== '' &&
+            ')]}'.includes(nextChar) &&
+            hasUnmatchedOpener(content, idx, nextChar)) ||
+            (followsRegion && hasUnmatchedOpener(content, idx))))))
   );
 };
 
@@ -242,7 +244,12 @@ export const matchInlineDollar = (
     pos === endLimit ||
     DOLLAR_WHITESPACE.test(source.charAt(pos - 1)) ||
     after === '$' ||
-    /\p{Nd}/u.test(after)
+    /\p{Nd}/u.test(after) ||
+    (pos > start + 2 && next === '/' && ASCII_LETTER.test(source.charAt(start + 2))) ||
+    (pos > start + 1 &&
+      '([{'.includes(source.charAt(pos - 1)) &&
+      !isEscaped(source, pos - 1) &&
+      ASCII_LETTER.test(after))
   ) {
     return null;
   }

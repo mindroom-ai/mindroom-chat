@@ -110,6 +110,32 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(source, 0, end + 1)).toBeNull();
   });
 
+  it.each(['Rate: $/unit; see ($x$).', 'Rate: $/unit,$x$'])(
+    'keeps the rate literal and only matches the formula in %j',
+    (source) => {
+      const start = source.indexOf('$');
+      const mathStart = source.indexOf('$x$');
+      expect(matchInlineDollar(source, start, mathStart + 1)).toBeNull();
+      expect(matchInlineDollar(source, start)).toBeNull();
+      expect(matchInlineDollar(source, mathStart, mathStart + 2)).toBeNull();
+      expect(matchInlineDollar(source, mathStart, mathStart + 3)).toEqual({
+        end: mathStart + 3,
+        content: 'x',
+      });
+    }
+  );
+
+  it('only reads parenthesized regional prose inside the exclusive limit', () => {
+    const source = '**Price: $5** (all prices in US$ per seat).';
+    const start = source.indexOf('$');
+    const end = source.indexOf('$', start + 1) + 1;
+    expect(matchInlineDollar(source, start, end)).toEqual({
+      end,
+      content: '5** (all prices in US',
+    });
+    expect(matchInlineDollar(source, start, end + 1)).toBeNull();
+  });
+
   it.each(['***', '___', '**', '__', '~~'])(
     'lets Markdown close a %s-formatted price',
     (marker) => {
@@ -124,6 +150,14 @@ describe('inline dollar math currency veto', () => {
     ['The plan costs $5-10 per seat, quoted in US$.', 15],
     ['**Was $10, now $5** — US$ per seat.', 15],
     ['**Was $10, now $5** – US$', 15],
+    ['**Price: $5** (all prices in US$ per seat).', 9],
+    ['**Price: $5 USD** (all prices in US$ unless noted).', 9],
+    ['Price: $5 — CA$/unit', 7],
+    ['Price: $5 (US$/mo)', 7],
+    ['Price: $5 — **CA$/unit**', 7],
+    ['$5 [all in CA$, approx]', 0],
+    ['$5 {all in CA$ per item}', 0],
+    ['$5 \\\\times USD$/yr', 0],
     ['Cost is $10 ($HOME)', 8],
     ['Cost is $10 ($x$)', 8],
     ['$10 [$VAR]', 0],
@@ -290,6 +324,10 @@ describe('inline dollar math currency veto', () => {
     ['$2x$/s', 0, '2x'],
     ['$5 - C$/s', 0, '5 - C'],
     ['$5 [$/', 0, '5 ['],
+    ['The total is $2.5 \\times 10^6\\, USD$/yr.', 13, '2.5 \\times 10^6\\, USD'],
+    ['$2 \\\\\\times USD$/yr', 0, '2 \\\\\\times USD'],
+    ['$2 + (1) + US$ square units', 0, '2 + (1) + US'],
+    ['$2 + \\(1 + US$ square units', 0, '2 + \\(1 + US'],
     ['$5 [CA$)', 0, '5 [CA'],
     ['$5 (****CA$/unit', 0, '5 (****CA'],
     ['$5 \\(CA$/unit', 0, '5 \\(CA'],

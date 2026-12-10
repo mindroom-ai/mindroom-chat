@@ -306,6 +306,18 @@ describe('copy agent Markdown, paste it, and send', () => {
   // The backend preserves dollar delimiters, while the composer sends Matrix math HTML.
   const matrixMathHtml = new Map([
     [
+      'billing rate before parenthesized inline math',
+      '<p>Rate: $/unit; see (<span data-mx-maths="x">x</span>).</p>',
+    ],
+    [
+      'billing rate before comma-separated inline math',
+      '<p>Rate: $/unit,<span data-mx-maths="x">x</span></p>',
+    ],
+    [
+      'TeX control word inside math before a regional rate',
+      '<p>The total is <span data-mx-maths="2.5 \\times 10^6\\, USD">2.5 \\times 10^6\\, USD</span>/yr.</p>',
+    ],
+    [
       'currency name inside a TeX expression',
       '<p>At <span data-mx-maths="20 USD + 3\\,\\mathrm{USD}">20 USD + 3\\,\\mathrm{USD}</span> the total is higher.</p>',
     ],
