@@ -47,6 +47,7 @@ import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { RoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { TUploadItem, Upload, UploadStatus } from '../../matrix/state/upload';
+import { Chip } from '../../ui/glass/GlassPrimitives';
 import {
   ConversationViewContext,
   HOME_ASK_VIEW,
@@ -6097,7 +6098,9 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
-  it('keeps deferred failure recovery visible after Back and a shared draft destination change', async () => {
+  it('keeps deferred failure recovery visible after Back and a shared draft destination change', async ({
+    onTestFinished,
+  }) => {
     const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
     const store = createStore();
     const editor = createEditor();
@@ -6134,8 +6137,9 @@ describe("RoomInput as Home's ask field", () => {
     await act(async () => {
       renderer = create(React.createElement(Dock, { roomId: ROOM_ID }));
     });
-    const findButton = (label: string) =>
-      renderer.root.find((node) => node.type === 'button' && node.props.children === label);
+    onTestFinished(async () => act(async () => renderer.unmount()));
+    const action = (label: string) =>
+      renderer.root.findAllByType(Chip).find((node) => node.props.children === label);
     const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
     await act(async () => {
       fileInputState.onDrop?.([file]);
@@ -6149,7 +6153,7 @@ describe("RoomInput as Home's ask field", () => {
     });
     const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
     expect(readPendingSubmission(mxState as never, submissionId)?.phase).toBe('failed');
-    await act(async () => findButton('Back').props.onClick());
+    await act(async () => action('Back')!.props.onClick());
     await act(async () => renderer.update(React.createElement(Dock, { roomId: OTHER_ROOM_ID })));
 
     expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
@@ -6161,13 +6165,13 @@ describe("RoomInput as Home's ask field", () => {
     expect(renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length).toBeGreaterThan(
       0
     );
-    expect(findButton('Retry')).toBeTruthy();
-    expect(findButton('Send text only')).toBeTruthy();
+    expect(action('Retry')).toBeTruthy();
+    expect(action('Send text only')).toBeTruthy();
     stageComposerText('New draft');
     editorOutputState.emptyEditor = false;
     act(() => customEditorState.props!.onChange?.());
     await act(async () => {
-      findButton('Cancel').props.onClick();
+      action('Cancel')!.props.onClick();
       await sending;
     });
 
@@ -6180,7 +6184,6 @@ describe("RoomInput as Home's ask field", () => {
     expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([{ file }]);
     expect(mxState.sendMessage).not.toHaveBeenCalled();
     expect(promote).not.toHaveBeenCalled();
-    await act(async () => renderer.unmount());
   });
 
   it('ignores Enter and Send button clicks while a deferred attachment upload is pending', async () => {

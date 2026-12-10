@@ -119,9 +119,9 @@ it("uploads a file only while it is staged in the view's list, not in the room p
 
   const viewList = composerUploadItemsAtom(ROOM_ID, VIEW);
   await expect(
-    composers.view.transport.uploadItemWhileStaged(viewList, pageFile)
+    composers.view.transport.uploadItemWhileStaged(viewList, pageFile, room)
   ).resolves.toBeUndefined();
-  await expect(composers.view.transport.uploadItemWhileStaged(viewList, viewFile)).resolves.toBe(
-    viewFile
-  );
+  await expect(
+    composers.view.transport.uploadItemWhileStaged(viewList, viewFile, room)
+  ).resolves.toBe(viewFile);
 });
