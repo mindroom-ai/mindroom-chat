@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useRef } from 'react';
+import { act, useLayoutEffect, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
 import { createEditor, Transforms, type Descendant } from 'slate';
@@ -25,6 +25,7 @@ import type {
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
 import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
+import { Anchor } from './ComposerAiEdit.css';
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
 
@@ -132,6 +133,7 @@ async function mount({
   const editor = withHistory(withReact(createEditor()));
   const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
+  const committed = vi.fn();
   function Harness({
     id,
     autocomplete,
@@ -144,6 +146,9 @@ async function mount({
     phoneLayout: boolean;
   }) {
     const container = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+      committed();
+    });
     const ai = useComposerAiEdit({
       editor,
       roomId: id,
@@ -151,12 +156,19 @@ async function mount({
       recipientId: recipient,
       hidden: false,
       autocomplete,
+      trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
     });
     return (
-      <div ref={container}>
-        {!phoneLayout && !ai.panel && ai.selection && (
-          <AiEditSelectionPill ai={ai} editor={editor} root={container} range={ai.selection} />
+      <div ref={container} className={Anchor}>
+        {!ai.panel && ai.selection && (
+          <AiEditSelectionPill
+            ai={ai}
+            editor={editor}
+            root={container}
+            range={ai.selection}
+            phone={phoneLayout}
+          />
         )}
         <div>
           <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
@@ -207,7 +219,7 @@ async function mount({
     );
   const content = () => toPlainText(editor.children);
   const editable = host.querySelector<HTMLElement>('[contenteditable]')!;
-  return { editor, content, select, editable, render, store, sent };
+  return { editor, content, select, editable, render, store, sent, committed };
 }
 const find = (name: string) =>
   [...host.querySelectorAll('button')].find(
@@ -302,12 +314,13 @@ it.each(['direct', 'matrix'] as const)(
   }
 );
 
-it('fixes a docked selection, diffs it, retries the original, and undoes losslessly', async () => {
+it('fixes a phone selection, diffs it, retries the original, and undoes losslessly', async () => {
   const { content, select, editable } = await mount();
+  const editorFrame = editable.parentElement!.parentElement!;
   expect(find('Fix')).toBeUndefined();
   await select(2, 7);
   const pill = host.querySelector('[aria-label="Selection"]');
-  expect(pill?.nextElementSibling).toBe(editable.parentElement);
+  expect(pill?.parentElement).toBe(editorFrame.parentElement);
   expect(
     find('Fix')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   ).toBe(false);
@@ -321,6 +334,7 @@ it('fixes a docked selection, diffs it, retries the original, and undoes lossles
   });
   expect(content()).toBe('A clean sentence.');
   expect(host.textContent).toContain('Fix applied to selection');
+  expect(find('Keep')?.closest('[role="group"]')?.parentElement).toBe(editorFrame);
   await click('Diff');
   expect(host.querySelector('del')?.textContent).toBe('rough');
   expect(host.querySelector('ins')?.textContent).toBe('clean');
@@ -471,14 +485,43 @@ it('floats above a selection in a 60px editor, falls below near the viewport top
   expect(pill.style.visibility).toBe('visible');
   expect(pill.style.transform).toBe('translate(0px, 33px)'); // 8px below the selection's 25px bottom.
   expect(pill.style.maxInlineSize).not.toBe('');
+  rangeRect.mockClear();
   await render(undefined, false, undefined, true);
-  const docked = host.querySelector<HTMLElement>('[aria-label="Selection"]')!;
+  const phonePill = host.querySelector<HTMLElement>('[aria-label="Selection"]')!;
   expect(pill.isConnected).toBe(false);
-  expect(docked.parentElement).toBe(editorFrame);
+  expect(phonePill.parentElement).toBe(editorFrame.parentElement);
   window.dispatchEvent(new Event('scroll'));
-  expect(docked.style.transform).toBe('');
-  expect(docked.style.visibility).toBe('');
-  expect(docked.style.maxInlineSize).toBe('');
+  expect(rangeRect).not.toHaveBeenCalled();
+  expect(phonePill.style.transform).toBe('');
+  expect(phonePill.style.visibility).toBe('');
+  expect(phonePill.style.maxInlineSize).toBe('');
+  await click('Prompt…');
+  expect(phonePill.isConnected).toBe(false);
+  expect(host.querySelector('input')?.closest('[role="group"]')?.parentElement).toBe(editorFrame);
+});
+
+it('does not re-render the phone harness as the selection grows and Fix uses the live range', async () => {
+  const { committed, select } = await mount();
+  await select(2, 7);
+  expect(find('Fix')).toBeDefined();
+  committed.mockClear();
+  await select(2, 12);
+  await select(2, 16);
+  expect(committed).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce(answer('clean phrase'));
+  await click('Fix');
+  expect(body()).toMatchObject({ mode: 'fix', target_text: 'rough sentence' });
+});
+
+it('positions the desktop pill using the latest range dragged on the phone', async () => {
+  const { editor, select, render } = await mount();
+  await select(2, 7);
+  await select(2, 16);
+  const toDOMRange = vi.spyOn(ReactEditor, 'toDOMRange');
+  await render(undefined, false, undefined, false);
+  toDOMRange.mockClear();
+  window.dispatchEvent(new Event('scroll'));
+  expect(toDOMRange).toHaveBeenCalledExactlyOnceWith(editor, editor.selection);
 });
 
 it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to the palette', async () => {
@@ -635,7 +678,8 @@ it('stops at the 25-second cap and automatically sends the captured voice instru
 });
 
 it('recovers failed rewrites and aborts late results when the composer switches rooms', async () => {
-  const { render, content } = await mount();
+  const { render, content, editable } = await mount();
+  const editorFrame = editable.parentElement!.parentElement!;
   let resolve!: (response: Response) => void;
   const pending = new Promise<Response>((done) => {
     resolve = done;
@@ -643,9 +687,12 @@ it('recovers failed rewrites and aborts late results when the composer switches 
   send.mockResolvedValueOnce(new Response(null, { status: 500 })).mockReturnValueOnce(pending);
   await click('AI edit');
   await click('Run');
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.querySelector('[role="alert"]')?.closest('[role="group"]')?.parentElement).toBe(
+    editorFrame
+  );
   expect(content()).toBe('A rough sentence.');
   await click('Retry');
+  expect(find('Cancel')?.closest('[role="group"]')?.parentElement).toBe(editorFrame);
   const signal = send.mock.calls.at(-1)?.[1]?.signal;
   expect(signal?.aborted).toBe(false);
   await render('!different:example.org');

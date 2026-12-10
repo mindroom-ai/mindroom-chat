@@ -27,9 +27,8 @@ const selectionPress = { onPointerDown: keepSelection, onMouseDown: keepSelectio
 const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
-function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boolean }) {
+function SelectionActions({ ai }: { ai: AiEdit }) {
   const { t } = useTranslation();
-  const secondaryAction = floating ? css.GhostPill : css.PresetChip;
   return (
     <>
       <button
@@ -40,15 +39,15 @@ function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boo
       >
         <IconSparkles size={13} stroke={1.8} aria-hidden /> {t('composer.aiEdit.actions.fix')}
       </button>
-      {floating && <span className={css.Hairline} aria-hidden />}
+      <span className={css.Hairline} aria-hidden />
       {ai.showVoice && (
-        <button type="button" className={secondaryAction} {...selectionPress} onClick={ai.speak}>
+        <button type="button" className={css.GhostPill} {...selectionPress} onClick={ai.speak}>
           <Icon size="100" src={Icons.Mic} aria-hidden /> {t('composer.aiEdit.actions.voice')}
         </button>
       )}
       <button
         type="button"
-        className={secondaryAction}
+        className={css.GhostPill}
         {...selectionPress}
         onClick={() => ai.open(true)}
       >
@@ -58,17 +57,35 @@ function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boo
   );
 }
 
-export function AiEditSelectionPill({
-  ai,
-  editor,
-  root,
-  range,
-}: {
+type SelectionPillProps = {
   ai: AiEdit;
   editor: Editor;
   root: RefObject<HTMLDivElement | null>;
   range: Range;
-}) {
+};
+
+export function AiEditSelectionPill({
+  phone = false,
+  ...props
+}: SelectionPillProps & { phone?: boolean }) {
+  return phone ? <PhoneSelectionPill ai={props.ai} /> : <DesktopSelectionPill {...props} />;
+}
+
+function PhoneSelectionPill({ ai }: { ai: AiEdit }) {
+  const { t } = useTranslation();
+  // Keep the bar out of the editor's flow so WKWebView's native selection stays aligned.
+  return (
+    <div
+      className={classNames(css.PhoneSelection, css.Phone)}
+      role="group"
+      aria-label={t('composer.aiEdit.selection')}
+    >
+      <SelectionActions ai={ai} />
+    </div>
+  );
+}
+
+function DesktopSelectionPill({ ai, editor, root, range }: SelectionPillProps) {
   const { t } = useTranslation();
   const pill = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -134,7 +151,7 @@ export function AiEditSelectionPill({
       role="group"
       aria-label={t('composer.aiEdit.selection')}
     >
-      <SelectionActions ai={ai} floating />
+      <SelectionActions ai={ai} />
     </div>
   );
 }
@@ -261,16 +278,7 @@ export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
     focusInput(node);
   }, []);
   const { panel } = ai;
-  if (!panel)
-    return phone && ai.selection ? (
-      <div
-        className={classNames(css.Docked, css.Phone, css.PhoneSelection)}
-        role="group"
-        aria-label={t('composer.aiEdit.selection')}
-      >
-        <SelectionActions ai={ai} />
-      </div>
-    ) : null;
+  if (!panel) return null;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
