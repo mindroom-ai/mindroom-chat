@@ -298,7 +298,7 @@ const makeDetachedSend = () => ({
   session: {
     getSnapshot: () => detachedSnapshot,
     subscribe: () => () => undefined,
-  } as DictationSession,
+  } as unknown as DictationSession,
   retryAndSend: vi.fn(),
   sendAsVoice: vi.fn(),
   insertPartial: vi.fn(),
@@ -364,6 +364,9 @@ it('keeps retry and confirmed discard reachable in a scope that excludes the sen
     store.set(detachedDictationSendsAtom, new Map());
   });
   setEntry('sending');
+  const draft = 'A note written while the send finishes';
+  fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), { target: { value: draft } });
+  expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBe(entry.roomId);
   view.rerender(dock(audienceRooms, ['!beta']));
   setEntry('failed');
 
@@ -374,7 +377,7 @@ it('keeps retry and confirmed discard reachable in a scope that excludes the sen
   expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Clear draft' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Move draft to…' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry and send', exact: false }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry and send' }));
   expect(entry.retryAndSend).toHaveBeenCalledOnce();
 
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -386,5 +389,9 @@ it('keeps retry and confirmed discard reachable in a scope that excludes the sen
   });
   expect(entry.discard).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(store.get(roomIdToMsgDraftAtomFamily(draftKey)).map((node) => Node.string(node))).toEqual([
+    draft,
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
 });

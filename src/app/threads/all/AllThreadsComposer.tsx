@@ -26,6 +26,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasContentDraftAtom,
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import { useEditor } from '../../editor/Editor';
@@ -148,7 +149,10 @@ export function AllThreadsComposer({
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
     spaceThreadsDestinationAtomFamily(draftKey)
   );
+  const contentDraftAtom = useMemo(() => spaceThreadsHasContentDraftAtom(draftKey), [draftKey]);
+  const hasContentDraft = useAtomValue(contentDraftAtom);
   const detachedEntry = useAtomValue(detachedDictationSendsAtom).get(draftKey);
+  const detachedRoomId = detachedEntry?.roomId;
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [lastDestinations, setLastDestination] = useAtom(
     getAllThreadsLastDestinationAtom(myUserId)
@@ -213,12 +217,12 @@ export function AllThreadsComposer({
   );
   // A persisted draft for an unavailable destination stays parked until moved or cleared.
   // A detached send is pinned to its original room, independently of the draft destination.
-  const pinnedRoomId = detachedEntry?.roomId ?? chosenTargetRoomId;
+  const pinnedRoomId = detachedRoomId ?? chosenTargetRoomId;
   const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === pinnedRoomId);
   const targetRoom =
     chosenTarget ?? ((hasDraft || detachedEntry) && pinnedRoomId ? undefined : eligibleRooms[0]);
   const targetRoomId = targetRoom?.room.roomId;
-  const detachedRoom = detachedEntry && roomsById.get(detachedEntry.roomId)?.room;
+  const detachedRoom = detachedRoomId && roomsById.get(detachedRoomId)?.room;
   const parkedDictation = useDetachedDictationCapsule(targetRoom ? undefined : detachedEntry, {
     canSend: !!detachedRoom && canSendMessageInRoom(detachedRoom, myUserId),
   });
@@ -226,8 +230,10 @@ export function AllThreadsComposer({
   useEffect(() => {
     const audienceChanged = previousAgentFilter.current !== agentFilter;
     previousAgentFilter.current = agentFilter;
-    if (detachedEntry) return;
-    if (hasDraft) {
+    if (detachedRoomId) {
+      // The editable composer can accumulate a new text/file draft while the send runs.
+      setChosenTargetRoomId(hasContentDraft ? detachedRoomId : undefined);
+    } else if (hasDraft) {
       if (targetRoomId && chosenTargetRoomId === undefined) {
         setChosenTargetRoomId(targetRoomId);
       }
@@ -240,7 +246,8 @@ export function AllThreadsComposer({
   }, [
     agentFilter,
     chosenTargetRoomId,
-    detachedEntry,
+    detachedRoomId,
+    hasContentDraft,
     hasDraft,
     setChosenTargetRoomId,
     targetRoomId,
