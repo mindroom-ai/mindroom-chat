@@ -24,6 +24,8 @@ import { NoticeSlot } from '../../ui/noticeSlots';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
 
+// Use the real modal wrapper so the image dialog offers its notice slot.
+vi.unmock('../../ui/glass/GlassPrimitives');
 // Let the image dialog mount without asking jsdom to lay out the trap's tab stops.
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
