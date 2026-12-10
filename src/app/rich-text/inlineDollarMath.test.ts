@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { matchInlineDollar } from './inlineDollarMath';
+
+describe('inline dollar math boundaries', () => {
+  it.each([
+    ['x$x$', 1],
+    ['1$x$', 1],
+    ['$$x$', 0],
+    ['$$x$', 1],
+    ['\\$x$', 1],
+    ['$\tx$', 0],
+    ['$', 0],
+    ['$x$', -1],
+    ['$x$', 3],
+    ['x$x$', 0],
+  ])('rejects an invalid opener in %j at %i', (source, start) => {
+    expect(matchInlineDollar(source, start)).toBeNull();
+  });
+
+  it.each([
+    '$x$y + z$',
+    '$x$2 + z$',
+    '$x$$ + z$',
+    '$x\v$ + z$',
+    '$x\ny$',
+    '$x\ry$',
+    '$x\\\ny$',
+    '$x\\\ry$',
+    '$x`y$',
+    '$x\\\\`y$',
+    '$x\\$',
+  ])('does not search past an invalid closer or boundary in %j', (source) => {
+    expect(matchInlineDollar(source, 0)).toBeNull();
+  });
+
+  it.each([
+    ['\\\\$x$', 2, 'x'],
+    ['$x\\$+y$', 0, 'x\\$+y'],
+    ['$x\\$$', 0, 'x\\$'],
+    ['$x\\\\$', 0, 'x\\\\'],
+    ['$x\\`y$', 0, 'x\\`y'],
+    ['é$\u00a0x\u00a0$β', 1, '\u00a0x\u00a0'],
+  ])('keeps matched content verbatim in %j', (source, start, content) => {
+    expect(matchInlineDollar(source, start)).toEqual({ end: start + content.length + 2, content });
+  });
+
+  it('scans and checks closing boundaries only inside the exclusive limit', () => {
+    expect(matchInlineDollar('[$x$a', 1, 1)).toBeNull();
+    expect(matchInlineDollar('[$x$a', 1, 3)).toBeNull();
+    expect(matchInlineDollar('[$x$a', 1, 4)).toEqual({ end: 4, content: 'x' });
+    expect(matchInlineDollar('[$x$a', 1)).toBeNull();
+    expect(matchInlineDollar('$x$$', 0, 3)).toEqual({ end: 3, content: 'x' });
+    expect(matchInlineDollar('$x$', 0, 99)).toEqual({ end: 3, content: 'x' });
+  });
+});
+
+describe('inline dollar math currency veto', () => {
+  it.each(['**', '__', '~~', '*', '_'])('lets Markdown close a %s-formatted price', (marker) => {
+    expect(matchInlineDollar(`${marker}$2${marker}$`, marker.length)).toBeNull();
+    expect(matchInlineDollar(`${marker}$2${marker} [+3]/$`, marker.length)).toBeNull();
+  });
+
+  it.each([
+    '$1234$',
+    '$1,000.00$',
+    '$1.000,00$',
+    '$5 usd$',
+    '$19.99/mo-2$',
+    '$5 bucks$',
+    '$5-10$',
+    '$5– 1.000,00$',
+    '$5-\u00a010$',
+    '$5-$10$',
+    '$5 - \\$10$',
+    '$12 per/$',
+    '$12 ($/unit)',
+    '$12 [$/unit]',
+    '$12 {$/unit}',
+    '$12\\\\/$',
+    '$12 for a sample$',
+    '$12} prose$',
+    '$12\\{ prose$',
+  ])('leaves %j as currency or prose', (source) => {
+    expect(matchInlineDollar(source, 0)).toBeNull();
+  });
+
+  it.each([
+    ['*$2*3$*', 1, '2*3'],
+    ['*$2**3$*', 1, '2**3'],
+    ['**$2* (3)$**', 2, '2* (3)'],
+    ['$1 - 2 = -1$', 0, '1 - 2 = -1'],
+    ['$2 sin(x) + ab_i + cd^2$', 0, '2 sin(x) + ab_i + cd^2'],
+    ['$2 \\text{{sample words} and more}$', 0, '2 \\text{{sample words} and more}'],
+    ['$2 \\alpha + x$', 0, '2 \\alpha + x'],
+    ['$2\\/$', 0, '2\\/'],
+    ['$2\u00a0$', 0, '2\u00a0'],
+  ])('keeps numeric-leading math in %j', (source, start, content) => {
+    expect(matchInlineDollar(source, start)).toEqual({ end: start + content.length + 2, content });
+  });
+});

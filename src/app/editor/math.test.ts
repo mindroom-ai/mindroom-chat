@@ -55,12 +55,22 @@ describe('editor math markdown integration', () => {
     expect(customHtml).toBe('<p>$5-10$ and $5–10$ and $5-$10$</p>');
   });
 
-  it('still treats numeric-leading expressions as math during compose', () => {
+  it.each(['2sin(x)', '1 - 2 = -1'])('emits Matrix math for $%s$', (latex) => {
     const customHtml = trimCustomHtml(
-      toMatrixCustomHTML([paragraph('$2sin(x)$')], markdownOutputOptions)
+      toMatrixCustomHTML([paragraph(`$${latex}$`)], markdownOutputOptions)
     );
 
-    expect(customHtml).toContain('<span data-mx-maths="2sin(x)">2sin(x)</span>');
+    expect(customHtml).toBe(`<p><span data-mx-maths="${latex}">${latex}</span></p>`);
+  });
+
+  it('keeps brackets inside math in a link label', () => {
+    const customHtml = trimCustomHtml(
+      toMatrixCustomHTML([paragraph('[$x] + 1$](https://example.org)')], markdownOutputOptions)
+    );
+
+    expect(customHtml).toBe(
+      '<p><a href="https://example.org"><span data-mx-maths="x] + 1">x] + 1</span></a></p>'
+    );
   });
 
   it('preserves escaped dollar delimiters as literal text during compose', () => {

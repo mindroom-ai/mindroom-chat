@@ -1,13 +1,14 @@
 import MarkdownItConstructor from 'markdown-it';
 import footnotePlugin from 'markdown-it-footnote';
 import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
+import { matchInlineDollar } from '../inlineDollarMath';
 import { FORMATTING_TAGS } from '../sanitize';
 
 // Renders live reply Markdown the way the MindRoom runtime renders the durable edit
 // (`markdown_to_html` in `src/mindroom/matrix/message_builder.py`), so the overlay and the
 // next checkpoint look alike. The app's own sanitizer still runs on the output, which stands in
-// for the runtime's HTML sanitizer. Known differences: no syntax highlighting of fenced code with a
-// language, table cells keep their `text-align` style, and only ASCII digits count next to `$`.
+// for the runtime's HTML sanitizer. Known differences: fenced code has no syntax highlighting, and
+// table cells keep their `text-align` style.
 
 // The runtime's Matrix-safe tags; a disallowed tag opening a line is escaped before parsing.
 export const ALLOWED_TAGS = new Set(FORMATTING_TAGS);
@@ -107,46 +108,17 @@ const prepareMarkdown = (text: string, commonMarkHtml: boolean): string => {
   return parts.join('');
 };
 
-// Python indexes from the end for -1; the runtime's math rules read that character at the start.
-const charAt = (text: string, index: number): string | undefined =>
-  index < 0 ? text[text.length + index] : text[index];
-
-const isDigit = (character: string | undefined): boolean => !!character && /[0-9]/.test(character);
-
-const isEscapedDollar = (src: string, position: number): boolean => {
-  let backslashes = 0;
-  let back = position;
-  while (back >= 0) {
-    back -= 1;
-    if (charAt(src, back) !== '\\') break;
-    backslashes += 1;
+const mathInline = (state: StateInline, silent: boolean): boolean => {
+  const match = matchInlineDollar(state.src, state.pos, state.posMax);
+  if (!match) return false;
+  if (!silent) {
+    const token = state.push('math_inline', 'math', 0);
+    token.content = match.content;
+    token.markup = '$';
   }
-  return backslashes % 2 === 1;
+  state.pos = match.end;
+  return true;
 };
-
-/** `$...$` with no space inside the dollars and no digit outside them, as the runtime parses it. */
-const mathInline =
-  (md: MarkdownIt) =>
-  (state: StateInline, silent: boolean): boolean => {
-    const { src, pos } = state;
-    if (src[pos] !== '$') return false;
-    const after = src[pos + 1];
-    if (after === undefined || md.utils.isWhiteSpace(after.charCodeAt(0))) return false;
-    if (isDigit(charAt(src, pos - 1)) || isEscapedDollar(src, pos)) return false;
-    let end = src.indexOf('$', pos + 1);
-    while (end !== -1 && isEscapedDollar(src, end)) end = src.indexOf('$', end + 1);
-    if (end === -1) return false;
-    if (md.utils.isWhiteSpace(src.charCodeAt(end - 1)) || isDigit(src[end + 1])) return false;
-    const content = src.slice(pos + 1, end);
-    if (!content) return false;
-    if (!silent) {
-      const token = state.push('math_inline', 'math', 0);
-      token.content = content;
-      token.markup = '$';
-    }
-    state.pos = end + 1;
-    return true;
-  };
 
 const mathUnclosedByEnv = new WeakMap<object, Map<number, number>>();
 
@@ -230,7 +202,7 @@ const buildRenderer = (footnotes: boolean, composer: boolean): MarkdownIt => {
   // The runtime's sanitizer writes void tags without a closing slash.
   const md = new MarkdownItConstructor('commonmark', { breaks: true, xhtmlOut: false });
   md.enable(['table', 'strikethrough']);
-  md.inline.ruler.before('escape', 'math_inline', mathInline(md));
+  md.inline.ruler.before('escape', 'math_inline', mathInline);
   md.block.ruler.before('fence', 'math_block', mathBlock(composer));
   md.renderer.rules.math_inline = (tokens, index) =>
     escapeLikePython(`$${tokens[index]!.content}$`);
