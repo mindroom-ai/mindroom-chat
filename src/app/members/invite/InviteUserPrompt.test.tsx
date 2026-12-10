@@ -727,6 +727,54 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     act(() => renderer.unmount());
   });
 
+  it('offers discoverable agents missing from the Matrix directory in browse and search', async () => {
+    const helper = '@helper:example.org';
+    const members = [
+      { userId: '@helper_joined:example.org', membership: 'join' },
+      { userId: '@helper_invited:example.org', membership: 'invite' },
+      { userId: '@helper_banned:example.org', membership: 'ban' },
+    ];
+    vi.spyOn(ClientSessions.prototype, 'send').mockResolvedValueOnce(
+      Response.json({
+        agents: [helper, '@me:example.org', ...members.map((m) => m.userId)].map((user_id) => ({
+          user_id,
+          kind: 'agent',
+        })),
+      })
+    );
+    const { renderer, mx } = renderPrompt({
+      config: { mindroom: { computers: { apiUrl: 'https://deployment.example.org' } } },
+      cache: readyCache([]),
+      members,
+    });
+    const expectOnlyHelper = () => {
+      expect(getRows(renderer)).toHaveLength(1);
+      const row = getRowByText(renderer, helper);
+      expect(row.findByType(Avatar).props.radii).toBe('300');
+      expect(extractText(row.findByProps({ className: 'InviteAgentTag' }))).toBe('Agent');
+      expect(extractText(row)).not.toContain('External Matrix ID');
+    };
+
+    await act(settle);
+    expectOnlyHelper();
+    click(getButtonByText(renderer, 'Agents'));
+    expectOnlyHelper();
+    typeSearch(renderer, 'helper');
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(mx.searchUserDirectory).toHaveBeenCalledWith(
+          expect.objectContaining({ term: 'helper' })
+        )
+      );
+    });
+    expectOnlyHelper();
+    click(getButtonByText(renderer, 'People'));
+    expect(getRows(renderer)).toHaveLength(0);
+    typeSearch(renderer, '');
+    expect(getRows(renderer)).toHaveLength(0);
+    act(() => renderer.unmount());
+  });
+
   it('caps browse rows at 100, truncates listed MXIDs, and wraps unlisted external Matrix IDs', () => {
     const many = Array.from({ length: 120 }, (_, i) => ({
       userId: `@user_${i}:example.org`,

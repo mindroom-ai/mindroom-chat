@@ -16,6 +16,7 @@ import { getMxIdServer, isUserId } from '../../matrix/matrix';
 
 const EMPTY: ReadonlySet<string> = new Set();
 const CACHE_MS = 30_000;
+const UNSUPPORTED_CACHE_MS = 5 * 60_000;
 type Cached = { ids: ReadonlySet<string>; expiresAt: number };
 type InFlight = {
   controller: AbortController;
@@ -57,7 +58,7 @@ const readAgentIds = (
       { method: 'GET', timeoutMs: 8000, redirect: 'error', signal: controller.signal },
       async (response): Promise<Cached | undefined> => {
         if (response.status === 404 || response.status === 405)
-          return { ids: EMPTY, expiresAt: Infinity };
+          return { ids: EMPTY, expiresAt: Date.now() + UNSUPPORTED_CACHE_MS };
         if (response.status !== 200) return undefined;
         const ids = parseAgentIds(await readMindroomJson(response), viewerId);
         return { ids, expiresAt: Date.now() + CACHE_MS };

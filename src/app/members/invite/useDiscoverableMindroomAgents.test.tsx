@@ -188,19 +188,33 @@ it('keeps only valid same-homeserver agent and team MXIDs', async () => {
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
 });
 
-it.each([404, 405])('remembers an unsupported route across remounts (%s)', async (status) => {
-  const mx = client();
-  const room = addRoom(mx, 'room');
-  send.mockResolvedValueOnce(new Response(null, { status }));
-  const first = mount(mx, room, { apiUrl: DEPLOYMENT });
-  await act(async () => {});
-  expect(first.result.current.size).toBe(0);
-  first.unmount();
-  const second = mount(mx, room, { apiUrl: DEPLOYMENT });
-  await act(async () => {});
-  expect(second.result.current.size).toBe(0);
-  expect(send).toHaveBeenCalledTimes(1);
-});
+it.each([404, 405])(
+  'remembers an unsupported route across remounts until its cooldown expires (%s)',
+  async (status) => {
+    const mx = client();
+    const room = addRoom(mx, 'room');
+    const config = { apiUrl: DEPLOYMENT };
+    const startedAt = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(startedAt);
+    send.mockResolvedValueOnce(new Response(null, { status }));
+    const first = mount(mx, room, config);
+    await act(async () => {});
+    expect(first.result.current.size).toBe(0);
+    first.unmount();
+
+    now.mockReturnValue(startedAt + 5 * 60_000 - 1);
+    const duringCooldown = mount(mx, room, config);
+    await act(async () => {});
+    expect(duringCooldown.result.current.size).toBe(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    duringCooldown.unmount();
+
+    now.mockReturnValue(startedAt + 5 * 60_000);
+    const upgraded = mount(mx, room, config);
+    await waitFor(() => expect(upgraded.result.current).toEqual(new Set([HELPER])));
+    expect(send).toHaveBeenCalledTimes(2);
+  }
+);
 
 it.each(['503', 'network', 'bad JSON', 'missing agents array'])(
   'silently handles %s',

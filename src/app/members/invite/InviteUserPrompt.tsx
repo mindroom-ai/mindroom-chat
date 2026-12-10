@@ -51,7 +51,7 @@ import { usePowerLevelTags } from '../usePowerLevelTags';
 import { useInviteUserSearch } from '../useInviteUserSearch';
 import { useUserDirectoryCache } from '../useUserDirectoryCache';
 import { mergeUserDirectoryUsers, type ServerUserDirectoryUser } from '../userDirectoryCache';
-import { filterInviteUserCandidates } from '../userDirectorySearch';
+import { filterInviteUserCandidates, rankUsers } from '../userDirectorySearch';
 import { getDisplayName } from './InviteUserAutocomplete';
 import {
   detachedGrantErrorAtom,
@@ -394,11 +394,21 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
       ),
     [directUsers, cache.users]
   );
-  const knownUsersMap = new Map([...allLocalUsers, ...suggestions].map((u) => [u.userId, u]));
+  // A viewer-authorized agent can be invitable before it becomes visible in the Matrix directory.
+  const rosterOnlyUsers = useMemo(() => {
+    if (knownAgentIds.size === 0) return [];
+    const localIds = new Set(allLocalUsers.map((user) => user.userId));
+    return Array.from(knownAgentIds)
+      .filter((userId) => !localIds.has(userId))
+      .map((userId) => ({ userId }));
+  }, [allLocalUsers, knownAgentIds]);
+  const knownUsersMap = new Map(
+    [...rosterOnlyUsers, ...allLocalUsers, ...suggestions].map((u) => [u.userId, u])
+  );
   const sortedBrowse = useMemo(() => {
     void rosterVersion;
     void memberLoads;
-    const eligible = filterInviteUserCandidates(allLocalUsers, room, me);
+    const eligible = filterInviteUserCandidates([...allLocalUsers, ...rosterOnlyUsers], room, me);
     if (filter !== 'all') {
       return {
         direct: [] as ServerUserDirectoryUser[],
@@ -412,7 +422,25 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
       direct: eligible.filter((u) => directSet.has(u.userId)).sort(compareBrowseUsers),
       directory: eligible.filter((u) => !directSet.has(u.userId)).sort(compareBrowseUsers),
     };
-  }, [allLocalUsers, directUsers, filter, me, knownAgentIds, room, rosterVersion, memberLoads]);
+  }, [
+    allLocalUsers,
+    rosterOnlyUsers,
+    directUsers,
+    filter,
+    me,
+    knownAgentIds,
+    room,
+    rosterVersion,
+    memberLoads,
+  ]);
+
+  const searchUsers = useMemo(() => {
+    if (!trimmedQuery || rosterOnlyUsers.length === 0) return suggestions;
+    const eligible = filterInviteUserCandidates(rosterOnlyUsers, room, me).filter(searchPredicate);
+    if (eligible.length === 0) return suggestions;
+    // Prefer Matrix directory metadata when a server search also returns the agent.
+    return rankUsers(mergeUserDirectoryUsers(eligible, suggestions), trimmedQuery);
+  }, [trimmedQuery, rosterOnlyUsers, room, me, searchPredicate, suggestions]);
 
   const isSearching = trimmedQuery.length > 0;
   const showSections = !isSearching && filter === 'all';
@@ -470,7 +498,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
     );
     rowGroups = rows.length > 0 ? [{ key: 'browse', rows }] : [];
   } else {
-    const matched: Candidate[] = suggestions.map((user) => ({
+    const matched: Candidate[] = searchUsers.map((user) => ({
       user,
       listed: true,
       section: 'search',
