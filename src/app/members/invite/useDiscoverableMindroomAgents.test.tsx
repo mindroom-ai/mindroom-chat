@@ -538,6 +538,30 @@ it('discovers custom agents without an open room and clears trust when the clien
   expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
 });
 
+it('discovers distinct Matrix installations from the shell even with a successful direct fallback', async () => {
+  const mx = client();
+  const first = addRoom(mx, 'first', OTHER_AGENT);
+  const duplicate = addRoom(mx, 'duplicate', OTHER_AGENT);
+  bindRouter(first, OTHER_AGENT);
+  bindRouter(duplicate, OTHER_AGENT);
+  // These rooms have no published origin; both routes inherit the deployment URL.
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents(TEAM)));
+  const dm = addRoom(mx, 'routerless-dm');
+  const dispose = registerTrustClient(mx);
+  try {
+    const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
+    expect(isTrustedMindroomAgent(TEAM, VIEWER, dm)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(matrixSend).toHaveBeenCalledTimes(1);
+    expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: first.roomId } });
+  } finally {
+    dispose();
+  }
+});
+
 it('does not discover or query rosters without an authenticated client', async () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });

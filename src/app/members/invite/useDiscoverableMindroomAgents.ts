@@ -144,12 +144,11 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
   const fallback = useMemo(() => {
     if (pending || !viewerId) return [];
     // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.
-    const coveredOrigins = new Set(
+    const installations = new Set(
       primary.flatMap(({ hasMatrix, directOrigin }, i) =>
         !hasMatrix && directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
       )
     );
-    const installations = new Set<string>();
     if (roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
       installations.add(installationKey(mx, viewerId, roomId, roomTransport));
     }
@@ -162,7 +161,7 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
         (!roomTransport.directOrigin || !primaryResults[0]?.failed)
       )
         continue;
-      if (route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
+      // A direct answer covers the origin, not a separately identified bound router.
       const key = installationKey(mx, viewerId, id, route);
       if (installations.has(key)) continue;
       installations.add(key);

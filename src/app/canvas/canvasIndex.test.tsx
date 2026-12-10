@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { renderHook, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { act, Profiler } from 'react';
 import { EventEmitter } from 'events';
@@ -13,6 +14,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { createSessionId } from '../matrix/session/sessions';
 import {
   loadCanvasEvent,
@@ -52,6 +54,7 @@ const metadata = (title: string, extra: Record<string, unknown> = {}) => ({
 const request = ({
   id = '$canvas',
   ts = 1,
+  sender = AGENT,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   thread = '$thread' as string | null,
   extra = {},
@@ -59,14 +62,18 @@ const request = ({
   new MatrixEvent({
     event_id: id,
     room_id: ROOM_ID,
-    sender: AGENT,
+    sender,
     type: 'm.room.message',
     origin_server_ts: ts,
     content: {
       msgtype: 'm.notice',
       body: 'Interactive panel: Plans.',
       ...(thread ? { 'm.relates_to': { rel_type: 'm.thread', event_id: thread } } : {}),
-      'io.mindroom.ui_action': metadata('Plans', { thread_id: thread, ...extra }),
+      'io.mindroom.ui_action': metadata('Plans', {
+        thread_id: thread,
+        agent_user_id: sender,
+        ...extra,
+      }),
     },
   });
 
@@ -555,6 +562,30 @@ describe('useCanvasIndexRecorder', () => {
     act(() => root.render(<Recorder />));
     return root;
   };
+
+  it('replays a cached routerless canvas when discovery resolves and hides it on revocation', async () => {
+    const { mx, timeline } = fixture();
+    const sender = '@planner:example.org';
+    timeline.push(request({ sender }));
+    const { result, unmount } = renderHook(() => {
+      useCanvasIndexRecorder(mx, true);
+      return useConversationCanvases(mx, ROOM_ID, '$thread');
+    });
+    try {
+      expect(await listCanvases(SESSION)).toEqual([]);
+      act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
+      await waitFor(() => expect(result.current).toMatchObject([{ agentUserId: sender }]));
+
+      // The stored row may outlive its timeline event. Revocation still hides it.
+      timeline.length = 0;
+      act(() => setKnownMindroomAgents(VIEWER, new Set()));
+      expect(result.current).toEqual([]);
+      expect(await listCanvases(SESSION)).toHaveLength(1);
+    } finally {
+      unmount();
+      setKnownMindroomAgents(VIEWER, new Set());
+    }
+  });
 
   it('lists canvases loaded before it started and those that arrive later', async () => {
     const { mx, timeline } = fixture();

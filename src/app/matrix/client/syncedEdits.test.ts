@@ -1,4 +1,11 @@
-import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { EventEmitter } from 'events';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -10,6 +17,7 @@ import {
   onSyncedEditForgotten,
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
+import { registerTrustClient } from '../protocol/agentTrustStore';
 import {
   getRenderableAnnotationsByKey,
   isAgentStopButton,
@@ -137,6 +145,40 @@ describe('reply status from the event content guard', () => {
     await decrypt(message, { ...streaming, 'io.mindroom.stream_status': 'completed' });
     expect(isEventStreaming(message, undefined, timelineSet)).toBe(false);
     expect(isStaleStopReactionKey('🛑', message)).toBe(true);
+  });
+
+  it('reads an encrypted roomless bundled edit from an anchored custom agent', () => {
+    const viewer = '@viewer:example.org';
+    const sender = '@custom:example.org';
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+    const room = new Room(roomId, mx, viewer);
+    mx.store.storeRoom(room);
+    const state = (type: string, content: Record<string, unknown>, stateKey = '') =>
+      new MatrixEvent({ type, sender: AGENT, content, state_key: stateKey, room_id: roomId });
+    room.currentState.setStateEvents([
+      state('m.room.create', { room_version: '12' }),
+      state('io.mindroom.router', { user_id: AGENT }),
+      state('io.mindroom.accounts', { accounts: [sender] }, AGENT),
+    ]);
+    const dispose = registerTrustClient(mx);
+    const stop = keepSyncedEdits(mx);
+    try {
+      const message = new MatrixEvent({ ...reply.event, sender });
+      const bundled = new MatrixEvent({
+        ...edit('$bundled', 2, 'streaming', sender).event,
+        room_id: undefined,
+      });
+      message.makeReplaced(bundled);
+      expect(bundled.getRoomId()).toBeUndefined();
+      expect(bundled.getClearContent()).toBeNull();
+      expect(getCurrentReplyPhase(message)).toBe('live');
+      const reaction = new MatrixEvent({ type: 'm.reaction', sender });
+      expect(isAgentStopButton('🛑', [reaction], message)).toBe(true);
+    } finally {
+      stop();
+      dispose();
+    }
   });
 });
 

@@ -14,7 +14,7 @@ import {
   type ReplyPhase,
 } from '../protocol/aiRun';
 import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
-import { canReadAgentWireMetadata } from '../protocol/untrustedContent';
+import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
 // The SDK puts an edit on its message, and among the message's relations, only once it decrypted
@@ -88,7 +88,7 @@ const readSynced = <T>(
   read: (content: Record<string, unknown>) => T | undefined
 ): T | undefined =>
   (isReadable(event) ? read(event.getContent()) : undefined) ??
-  (event.isEncrypted?.() && canReadAgentWireMetadata(event.getSender(), event.getRoomId?.())
+  (event.isEncrypted?.() && canReadAgentWireMetadata(event.getSender(), getEventTrustRoomId(event))
     ? read(event.getWireContent())
     : undefined);
 

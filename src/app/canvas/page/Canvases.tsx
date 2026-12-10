@@ -5,6 +5,7 @@ import { KnownMembership, type Room } from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -12,6 +13,7 @@ import { getMxIdLocalPart } from '../../matrix/matrix';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import {
   canvasSessionId,
+  isTrustedCanvasEntry,
   loadCanvasEvent,
   recordCanvasEvent,
   watchCanvasIndex,
@@ -104,6 +106,7 @@ export function Canvases() {
   const mx = useMatrixClient();
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
+  const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
   // Coming back here abandons a canvas this page asked a room to open.
   useEffect(() => cancelCanvasOpen(), []);
@@ -124,15 +127,20 @@ export function Canvases() {
   }, [mx, entries, pins]);
 
   const rows = useMemo(() => {
+    void trustVersion;
     const pinOrder = new Map(pins.map((pin, index) => [pin.canvasId, index]));
     return (entries ?? [])
-      .filter((entry) => mx.getRoom(entry.roomId)?.getMyMembership() === KnownMembership.Join)
+      .filter(
+        (entry) =>
+          mx.getRoom(entry.roomId)?.getMyMembership() === KnownMembership.Join &&
+          isTrustedCanvasEntry(mx, entry)
+      )
       .sort(
         (a, b) =>
           (pinOrder.get(a.canvasId) ?? Infinity) - (pinOrder.get(b.canvasId) ?? Infinity) ||
           b.updatedTs - a.updatedTs
       );
-  }, [mx, entries, pins]);
+  }, [mx, entries, pins, trustVersion]);
 
   const date = useMemo(
     () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),

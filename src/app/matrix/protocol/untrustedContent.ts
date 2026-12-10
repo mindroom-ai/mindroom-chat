@@ -149,7 +149,7 @@ const isClean = (content: unknown, event: MatrixEvent): boolean => {
     hasToolPositions(content) || (isRecord(newContent) && hasToolPositions(newContent));
   return (
     (!positions || !isMindroomAgentUserId(event.getSender())) &&
-    isTrustedAgentSender(event.getSender(), trustRoomId(event))
+    isTrustedAgentSender(event.getSender(), getEventTrustRoomId(event))
   );
 };
 
@@ -175,9 +175,11 @@ const memo = (
 const wireCache = new WeakMap<MatrixEvent, Sanitized>();
 const originalCache = new WeakMap<MatrixEvent, Sanitized>();
 const replacementRoomIds = new WeakMap<MatrixEvent, string>();
-const trustRoomId = (event: MatrixEvent) => event.getRoomId() ?? replacementRoomIds.get(event);
+/** Bundled edits may omit room_id; trust checks use the room of their target. */
+export const getEventTrustRoomId = (event: MatrixEvent): string | undefined =>
+  event.getRoomId?.() ?? replacementRoomIds.get(event);
 const inheritRoom = (target: MatrixEvent, edit: MatrixEvent) => {
-  const roomId = trustRoomId(target);
+  const roomId = getEventTrustRoomId(target);
   if (!roomId || edit.getRoomId() || replacementRoomIds.get(edit) === roomId) return;
   replacementRoomIds.set(edit, roomId);
   originalCache.delete(edit);
@@ -267,7 +269,7 @@ export const installEventContentGuard = (): void => {
     return memo(originalCache, this, content, () =>
       sanitizeContent(
         content,
-        isTrustedAgentSender(sender, trustRoomId(this)),
+        isTrustedAgentSender(sender, getEventTrustRoomId(this)),
         isMindroomAgentUserId(sender)
       )
     ) as T;

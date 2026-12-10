@@ -15,7 +15,7 @@ import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { useSentCancels } from '../../matrix/state/sentCancels';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useDetailsRevealOnOpen } from '../../ui/disclosureReveal';
-import type { WorkflowRunView } from '../live/workflowRunStore';
+import { canActOnWorkflowRun, type WorkflowRunView } from '../live/workflowRunStore';
 import * as questionCss from '../question/QuestionCard.css';
 import {
   workflowRunLiveStatus,
@@ -37,7 +37,7 @@ export const useCanCancelBackgroundJob = (room: Room, readOnly = false): boolean
 type WorkflowRunControlsProps = {
   room: Room;
   run: string;
-  view?: Pick<WorkflowRunView, 'status' | 'attempt' | 'requester'>;
+  view?: Pick<WorkflowRunView, 'status' | 'attempt' | 'requester' | 'sender' | 'live'>;
   jobId: string | null;
   threadId: string | null;
   readOnly?: boolean;
@@ -99,9 +99,9 @@ function WorkflowRunAttemptControls({
     else setActionError(message);
   };
 
-  const active = !readOnly && !!view;
+  const active = !readOnly && canActOnWorkflowRun(view, viewerId, room);
   const showStop = active && isLive && !!jobId && canCancel;
-  const canResume = !readOnly && !isLive && viewerId && view?.requester === viewerId;
+  const canResume = active && !isLive && viewerId && view?.requester === viewerId;
   const resumeMode = canResume ? (status === 'completed' ? 'runAgain' : 'resume') : null;
 
   useEffect(() => {
@@ -124,13 +124,13 @@ function WorkflowRunAttemptControls({
   };
 
   const stop = async () => {
-    if (!jobId || stopping) return;
+    if (!jobId || stopping || !canActOnWorkflowRun(view, mx.getUserId(), room)) return;
     setError(null);
     if (!(await stopBackgroundJobs(mx, room, threadId, { jobId }, [jobId])))
       setError(t('activity.actions.failed'));
   };
   const resume = async () => {
-    if (resuming) return;
+    if (resuming || !canActOnWorkflowRun(view, mx.getUserId(), room)) return;
     setError(null);
     setResumeDeadline(Date.now() + RESUME_TIMEOUT_MS);
     try {

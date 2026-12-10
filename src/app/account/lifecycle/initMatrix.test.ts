@@ -816,7 +816,6 @@ describe('initClient', () => {
     const stopClient = vi.fn();
     const setMaxListeners = vi.fn();
     vi.mocked(createMatrixClient).mockReturnValue({
-      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       setMaxListeners,
