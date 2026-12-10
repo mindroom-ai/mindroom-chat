@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { type ReactNode, useState } from 'react';
+import { createBrowserRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { phoneDrawerOpenAtom } from '../../members/useMembersDrawer';
+import { ImageOverlay } from '../../messages/content/ImageOverlay';
 import { createRoomModalAtom } from '../../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../../navigation/desktopAccessModal';
@@ -16,9 +18,16 @@ import { settingsModalAtom } from '../../navigation/settingsModal';
 import { shortcutHelpOpenAtom } from '../../navigation/shortcutHelpState';
 import { tourAtom } from '../../navigation/tourState';
 import { userRoomProfileAtom } from '../../navigation/userRoomProfile';
+import { useHistoryStackRecorder } from '../../routes/historyStack';
+import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
+
+// Let the image dialog mount without asking jsdom to lay out the trap's tab stops.
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: ReactNode }) => children,
+}));
 
 const roomId = '!design:example.org';
 const sourceRoomId = '!notes:example.org';
@@ -36,6 +45,27 @@ const client = {
 function Address() {
   const { pathname, search } = useLocation();
   return <output>{pathname + search}</output>;
+}
+
+function ImagePage() {
+  useHistoryStackRecorder(undefined);
+  const [viewer, setViewer] = useState(false);
+  return (
+    <>
+      <Address />
+      <button type="button" onClick={() => setViewer(true)}>
+        Open picture
+      </button>
+      {viewer && (
+        <ImageOverlay
+          alt="Checklist photo"
+          src="blob:checklist"
+          requestClose={() => setViewer(false)}
+        />
+      )}
+      <DictationSendErrorNotice />
+    </>
+  );
 }
 
 function setup(
@@ -67,7 +97,7 @@ function setup(
   render(
     <Provider store={store}>
       <MatrixClientProvider value={client}>
-        <MemoryRouter initialEntries={['/threads/']}>
+        <MemoryRouter initialEntries={['/activity/']}>
           <NoticeSlot place="page" phone />
           {covered && (
             <section aria-label="Members">
@@ -110,6 +140,7 @@ describe('DictationSendErrorNotice', () => {
     [{ kind: 'room', roomId }, 'Open Design', roomPath],
     [{ kind: 'spaceThreads', spaceId, spaceName: 'Engineering' }, 'Open Engineering', spacePath],
     [{ kind: 'spaceThreads', spaceId }, 'Open Design', spacePath],
+    [{ kind: 'allThreads' }, 'Open All threads', '/threads/'],
     [{ kind: 'home' }, 'Open Home', '/home/'],
   ])('opens %j at its exact address', (target, destination, path) => {
     const store = setup(target);
@@ -151,9 +182,53 @@ describe('DictationSendErrorNotice', () => {
     const dismiss = screen.getByRole('button', { name: 'Dismiss notice' });
     expect(jump(failed, 'Open Release checklist').contains(dismiss)).toBe(false);
     fireEvent.click(dismiss);
-    expect(screen.getByRole('status').textContent).toBe('/threads/');
+    expect(screen.getByRole('status').textContent).toBe('/activity/');
     expect(store.get(phoneSheetOpenAtom)).toBe(true);
     expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('consumes the image history entry before jumping and keeps the thread return address', async () => {
+    window.history.replaceState(null, '', '/threads/');
+    const router = createBrowserRouter([{ path: '*', element: <ImagePage /> }]);
+    onTestFinished(() => router.dispose());
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <MatrixClientProvider value={client}>
+          <RouterProvider router={router} />
+        </MatrixClientProvider>
+      </Provider>
+    );
+    await act(() => router.navigate('/activity/'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open picture' }));
+    act(() =>
+      store.set(detachedDictationErrorAtom, {
+        ownerKey: 'draft',
+        roomName: 'Design',
+        kind: 'failed',
+        target: thread,
+      })
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Checklist photo' });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: `${failed}. Open Release checklist` })
+    );
+    const expectAddress = (address: string) =>
+      waitFor(() => expect(screen.getByRole('status').textContent).toBe(address));
+    await expectAddress(`${roomPath}?threadId=%24release`);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      roomId,
+      threadId,
+      exitPath: '/activity/',
+    });
+
+    window.history.back();
+    await expectAddress('/activity/');
+    window.history.back();
+    await expectAddress('/threads/');
   });
 });

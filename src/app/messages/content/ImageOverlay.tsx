@@ -52,10 +52,14 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
       ''
     );
     let consumed = false;
+    let navigateOnPop: (() => void) | undefined;
 
     const handlePopState = () => {
       consumed = true;
+      const navigate = navigateOnPop;
+      navigateOnPop = undefined;
       closeRef.current();
+      navigate?.();
     };
     const handlePageHide = () => {
       if (consumed) return;
@@ -64,9 +68,16 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
         history.replaceState(withoutViewerMarker(history.state as HistoryState), '');
       }
     };
-    const closeForNavigation = () => {
-      handlePageHide();
-      closeRef.current();
+    const closeForNavigation = (navigate: () => void) => {
+      if (navigateOnPop) return;
+      if (!consumed && hasViewerMarker(history.state as HistoryState)) {
+        // Pop before pushing the destination, so Back returns to the source only once.
+        navigateOnPop = navigate;
+        history.back();
+      } else {
+        closeRef.current();
+        navigate();
+      }
     };
     setNavigationClose(() => closeForNavigation);
 
@@ -76,7 +87,9 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
       setNavigationClose((current) => (current === closeForNavigation ? undefined : current));
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('pagehide', handlePageHide);
-      if (!consumed && hasViewerMarker(history.state as HistoryState)) history.back();
+      if (!consumed && !navigateOnPop && hasViewerMarker(history.state as HistoryState)) {
+        history.back();
+      }
     };
   }, [open, closeRef, setNavigationClose]);
 };

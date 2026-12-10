@@ -14,6 +14,7 @@ import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
+import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/roomCatalog';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import {
@@ -1603,6 +1604,23 @@ describe('dictationSendHandoff', () => {
     });
     expect(restoreReplyDraft).toHaveBeenCalledWith(replyDraft);
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
+  });
+
+  it('targets the app-wide All threads composer rather than its send destination', async () => {
+    const store = createStore();
+    const room = makeRoom('!design:example.org', 'Design');
+    const send = makeMockSession();
+    const ownerKey = getSpaceThreadsDraftKey(
+      '@alice:example.org',
+      getAllThreadsScopeKey(ALL_THREADS_SCOPE)
+    );
+    startDetachedDictationSend(makeStartInput({ store, room, session: send.session, ownerKey }));
+    await failFinish(send);
+
+    expect(store.get(detachedDictationErrorAtom)).toMatchObject({
+      ownerKey,
+      target: { kind: 'allThreads' },
+    });
   });
 
   it('resolves a space composer name and a fork title from their own rooms, not the send destination', async () => {

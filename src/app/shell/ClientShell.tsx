@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { autoDiscovery, type AutoDiscoveryInfo } from '../matrix/cs-api';
@@ -66,6 +66,12 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const notificationPreferences = useRoomsNotificationPreferences();
   const discoveryInfo = useSessionDiscoveryInfo(useMatrixClient());
   const setPalette = useSetAtom(commandPaletteOpenAtom);
+  const dismissRecoveryForNavigation = useRef<(() => boolean) | null>(null);
+  const prepareDictationJump = () => {
+    if (dismissRecoveryForNavigation.current?.() === false) return false;
+    setPalette(undefined);
+    return true;
+  };
 
   return (
     <AutoDiscoveryInfoProvider value={discoveryInfo}>
@@ -84,12 +90,12 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <ShortcutRoot />
           <UserRoomProfileRenderer />
           <IncomingVerificationRequests />
-          <RecoveryDialogRenderer />
+          <RecoveryDialogRenderer dismissForNavigationRef={dismissRecoveryForNavigation} />
           <EncryptionRecoveryPrompt />
           <TourOffer />
           <ContextualTipNotice />
           <ModeratorGrantErrorNotice />
-          <DictationSendErrorNotice onNavigate={() => setPalette(undefined)} />
+          <DictationSendErrorNotice prepareToNavigate={prepareDictationJump} />
           <ThreadIgnoreUndoNotice />
           <ThreadResolveUndoNotice />
           <MacAppOffer />

@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
+import { useRef } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DictationSendErrorNotice } from '../../composer/dictation/DictationSendErrorNotice';
+import { detachedDictationErrorAtom } from '../../composer/roomInputDrafts';
+import { DialogNoticeSlot } from '../../ui/noticeSlots';
 import { hasServerEncryptionSetup } from '../devices/serverEncryptionSetup';
 import { isRecoveryPromptSnoozed, recoveryDialogAtom } from './recoveryDialog';
 import { RecoveryDialogRenderer } from './RecoveryDialogRenderer';
@@ -30,6 +35,7 @@ vi.mock('../verification/SecurityOverlay', () => ({
         overlay-close
       </button>
       {children}
+      <DialogNoticeSlot />
     </div>
   ),
 }));
@@ -169,6 +175,20 @@ const click = async (name: string) => {
   });
 };
 
+function RecoveryCoverWithNotice() {
+  const dismissForNavigationRef = useRef<(() => boolean) | null>(null);
+  const { pathname } = useLocation();
+  return (
+    <>
+      <RecoveryDialogRenderer dismissForNavigationRef={dismissForNavigationRef} />
+      <DictationSendErrorNotice
+        prepareToNavigate={() => dismissForNavigationRef.current?.() ?? true}
+      />
+      <output>{pathname}</output>
+    </>
+  );
+}
+
 beforeEach(() => {
   localStorage.clear();
   recoveryState.mockReturnValue(LOCKED);
@@ -291,6 +311,50 @@ describe('RecoveryDialogRenderer', () => {
     await click('setup-keep-open');
     expect(screen.getByTestId('overlay').dataset.dismissible).toBe('false');
   });
+
+  it.each([false, true])(
+    'coordinates a dictation jump with recovery (keep open: %s)',
+    async (keepOpen) => {
+      const store = createStore();
+      recoveryState.mockReturnValue(NONE);
+      store.set(recoveryDialogAtom, 'setup');
+      const failure = {
+        ownerKey: 'draft',
+        roomName: 'Design',
+        kind: 'failed',
+        target: { kind: 'allThreads' },
+      } as const;
+      store.set(detachedDictationErrorAtom, failure);
+      await act(async () =>
+        render(
+          <Provider store={store}>
+            <MemoryRouter initialEntries={['/activity/']}>
+              <RecoveryCoverWithNotice />
+            </MemoryRouter>
+          </Provider>
+        )
+      );
+
+      if (keepOpen) await click('setup-keep-open');
+      const label = 'Could not finish dictated message. Open All threads';
+      const jump = within(screen.getByTestId('overlay')).getByRole('button', { name: label });
+      fireEvent.click(jump);
+
+      if (keepOpen) {
+        expect(store.get(recoveryDialogAtom)).toBe('setup');
+        expect(isRecoveryPromptSnoozed('@alice:example.org')).toBe(false);
+        expect(store.get(detachedDictationErrorAtom)).toBe(failure);
+        expect(screen.getByRole('status').textContent).toBe('/activity/');
+        await click('setup-cancel');
+        await click(label);
+      }
+      expect(store.get(recoveryDialogAtom)).toBeUndefined();
+      expect(isRecoveryPromptSnoozed('@alice:example.org')).toBe(true);
+      expect(screen.queryByTestId('overlay')).toBeNull();
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+      expect(screen.getByRole('status').textContent).toBe('/threads/');
+    }
+  );
 
   it('renders nothing for unlock until the state carries a key', async () => {
     recoveryState.mockReturnValue({ kind: 'unknown' });

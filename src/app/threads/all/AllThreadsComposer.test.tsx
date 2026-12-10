@@ -7,6 +7,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  ALL_THREADS_SCOPE_KEY,
   getSpaceThreadsDraftKey,
   keepStagedFileNames,
   readKeptFileNames,
@@ -19,7 +20,7 @@ import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { clearAllThreadsLastDestinationStore } from './allThreadsLastDestination';
-import { ALL_THREADS_SCOPE, ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
+import { ALL_THREADS_SCOPE, type ThreadRoomItem } from './roomCatalog';
 import { makeFakeRoom } from './test-utils/fakeRoom';
 
 // jsdom doesn't lay out the room menu's focus targets.

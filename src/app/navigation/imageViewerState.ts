@@ -2,10 +2,16 @@ import { atom, type createStore } from 'jotai';
 
 export const imageViewerOpenAtom = atom(false);
 
-/** The open viewer closes without going Back when a cover notice opens a new destination. */
-export const imageViewerNavigationCloseAtom = atom<(() => void) | undefined>(undefined);
+/** The open viewer runs a cover notice's jump after consuming its viewer-only history entry. */
+export const imageViewerNavigationCloseAtom = atom<((navigate: () => void) => void) | undefined>(
+  undefined
+);
 
-export const closeImageViewerForNavigation = (store: ReturnType<typeof createStore>): void => {
-  store.get(imageViewerNavigationCloseAtom)?.();
-  store.set(imageViewerOpenAtom, false);
+export const navigateAfterClosingImageViewer = (
+  store: ReturnType<typeof createStore>,
+  navigate: () => void
+): void => {
+  const close = store.get(imageViewerNavigationCloseAtom);
+  if (close) close(navigate);
+  else navigate();
 };

@@ -31,6 +31,7 @@ import {
   type RoomInputAttachmentAccess,
 } from '../roomInputAttachmentAccess';
 import {
+  ALL_THREADS_SCOPE_KEY,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   parseSpaceThreadsDraftKey,
@@ -322,6 +323,7 @@ const resolveErrorTarget = ({
 }: StartDetachedDictationSendInput): DetachedDictationErrorTarget => {
   if (ask) return { kind: 'home' };
   const spaceId = parseSpaceThreadsDraftKey(ownerKey);
+  if (spaceId === ALL_THREADS_SCOPE_KEY) return { kind: 'allThreads' };
   if (spaceId !== undefined) {
     return {
       kind: 'spaceThreads',

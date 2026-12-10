@@ -3,8 +3,8 @@ import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  closeImageViewerForNavigation,
   imageViewerOpenAtom,
+  navigateAfterClosingImageViewer,
 } from '../../navigation/imageViewerState';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { ImageOverlay } from './ImageOverlay';
@@ -268,15 +268,21 @@ describe('ImageOverlay history', () => {
     expect(dialogs(tree)).toHaveLength(0);
   });
 
-  it('closes for a notice jump without a Back racing the new destination', () => {
+  it('resumes a notice jump only after popping the viewer entry', () => {
     const { tree, store } = mount();
     open(tree);
-    act(() => closeImageViewerForNavigation(store));
+    const navigate = vi.fn();
+    act(() => navigateAfterClosingImageViewer(store, navigate));
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(mockWindow.history.back).toHaveBeenCalledOnce();
+    act(() => mockWindow.emitPopState());
 
     expect(dialogs(tree)).toHaveLength(0);
     expect(store.get(imageViewerOpenAtom)).toBe(false);
     expect(mockWindow.history.state).toEqual({ route: 'room' });
-    expect(mockWindow.history.back).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(mockWindow.history.back).toHaveBeenCalledOnce();
   });
 
   it('closes on phones with a swipe from the left edge of its screen, which consumes its entry', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Spinner, Text } from 'folds';
 import { useAtom } from 'jotai';
@@ -48,13 +48,21 @@ function useServerCheck(enabled: boolean): [ServerCheck, () => void, () => void]
   return [check, () => setAttempt((count) => count + 1), () => setCheck('existing')];
 }
 
-type OpenDialogProps = { dialog: RecoveryDialog; onChange: (dialog?: RecoveryDialog) => void };
+type NavigationDismissProps = {
+  /** The shell can dismiss the open dialog unless the current step must be kept open. */
+  dismissForNavigationRef?: Ref<() => boolean>;
+};
+
+type OpenDialogProps = NavigationDismissProps & {
+  dialog: RecoveryDialog;
+  onChange: (dialog?: RecoveryDialog) => void;
+};
 
 /**
  * One open recovery flow. It stays mounted from the first dialog to the close, so the key it
  * works with, taken once from the state, and the reset confirmation outlive the dialog changes.
  */
-function OpenRecoveryDialog({ dialog, onChange }: OpenDialogProps) {
+function OpenRecoveryDialog({ dialog, onChange, dismissForNavigationRef }: OpenDialogProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const state = useRecoveryState();
@@ -84,6 +92,11 @@ function OpenRecoveryDialog({ dialog, onChange }: OpenDialogProps) {
     }
     onChange(undefined);
   };
+  useImperativeHandle(dismissForNavigationRef, () => () => {
+    if (keepOpen) return false;
+    close();
+    return true;
+  });
 
   // A Set up that sits open, as the start prompt leaves it, gives way once the account is set up
   // on another device meanwhile: this session's state turns locked (or ready), and the welcome
@@ -165,7 +178,13 @@ function OpenRecoveryDialog({ dialog, onChange }: OpenDialogProps) {
 }
 
 /** Shows the recovery dialog that `recoveryDialogAtom` names, from anywhere in the app. */
-export function RecoveryDialogRenderer() {
+export function RecoveryDialogRenderer({ dismissForNavigationRef }: NavigationDismissProps) {
   const [dialog, setDialog] = useAtom(recoveryDialogAtom);
-  return dialog ? <OpenRecoveryDialog dialog={dialog} onChange={setDialog} /> : null;
+  return dialog ? (
+    <OpenRecoveryDialog
+      dialog={dialog}
+      onChange={setDialog}
+      dismissForNavigationRef={dismissForNavigationRef}
+    />
+  ) : null;
 }

@@ -93,9 +93,12 @@ export const getRoomInputDraftKey = (userId: string, roomId: string, threadId?: 
 /** The key of Home's ask field draft: one per account, whichever room it is to go to. */
 export const getHomeAskDraftKey = (userId: string): string => JSON.stringify([userId]);
 
-/** The key of a space's All threads composer draft: one per account and space. */
-export const getSpaceThreadsDraftKey = (userId: string, spaceId: string): string =>
-  JSON.stringify([userId, null, 'space-threads', spaceId]);
+/** Draft scope for the app-wide All threads composer, which has no space ID. */
+export const ALL_THREADS_SCOPE_KEY = 'all-threads';
+
+/** The key of an All threads composer draft: one per account and scope. */
+export const getSpaceThreadsDraftKey = (userId: string, scopeKey: string): string =>
+  JSON.stringify([userId, null, 'space-threads', scopeKey]);
 
 export const parseSpaceThreadsDraftKey = (draftKey: string): string | undefined => {
   const parsed = parseDraftKey(draftKey);
@@ -602,6 +605,7 @@ export type DetachedDictationErrorTarget =
   | { kind: 'thread'; roomId: string; threadId: string; threadTitle?: string }
   | { kind: 'fork'; roomId: string; forkFrom: ThreadForkRef; threadTitle?: string }
   | { kind: 'room'; roomId: string }
+  | { kind: 'allThreads' }
   | { kind: 'spaceThreads'; spaceId: string; spaceName?: string }
   | { kind: 'home' };
 
