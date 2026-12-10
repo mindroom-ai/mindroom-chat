@@ -306,6 +306,22 @@ describe('copy agent Markdown, paste it, and send', () => {
   // The backend preserves dollar delimiters, while the composer sends Matrix math HTML.
   const matrixMathHtml = new Map([
     [
+      'currency name inside a TeX expression',
+      '<p>At <span data-mx-maths="20 USD + 3\\,\\mathrm{USD}">20 USD + 3\\,\\mathrm{USD}</span> the total is higher.</p>',
+    ],
+    [
+      'inline math with an ordinal suffix',
+      '<p>The <span data-mx-maths="k_{i\\!+\\!1}">k_{i\\!+\\!1}</span>th element is zero.</p>',
+    ],
+    [
+      'numeric TeX expression ending in a currency code',
+      '<p>The total is <span data-mx-maths="2.5 \\times 10^6 USD">2.5 \\times 10^6 USD</span>.</p>',
+    ],
+    [
+      'price before parenthesized inline math',
+      '<p>Cost is $10 (<span data-mx-maths="x">x</span>)</p>',
+    ],
+    [
       'italicized numeric multiplication with a labeled expression',
       '<p><em>Compute <span data-mx-maths="2* (3+4)=14">2* (3+4)=14</span>.</em></p>',
     ],

@@ -31,17 +31,16 @@ const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 // The tail already accepts more letters; consume only the two required letters up front.
 const RATE_SUFFIX = /\/[A-Za-z]{2}[A-Za-z0-9-]*/;
 const RATE_SUFFIX_START = new RegExp(`^${RATE_SUFFIX.source}`);
-const CURRENCY_WORD = /(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN|bucks?|cents?|dollars?)\b/;
-const CURRENCY_UNIT = new RegExp(`^(?:${CURRENCY_WORD.source}|${RATE_SUFFIX.source}$)`, 'i');
+const CURRENCY_WORD = /(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN|bucks?|cents?|dollars?)/;
+const CURRENCY_UNIT = new RegExp(`^(?:${CURRENCY_WORD.source}|${RATE_SUFFIX.source})$`, 'i');
 const FORMATTED_CURRENCY_WORD = new RegExp(
-  `^${ASCII_WHITESPACE.source}+${CURRENCY_WORD.source}`,
+  String.raw`^${ASCII_WHITESPACE.source}+${CURRENCY_WORD.source}\b`,
   'i'
 );
 const DOLLAR_WHITESPACE = /\s/;
 const CURRENCY_RANGE_START = new RegExp(String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}`);
-const EN_DASH_CURRENCY_RANGE = new RegExp(String.raw`^\u2013\s*\\?\$?${CURRENCY_AMOUNT.source}`);
 const CURRENCY_RANGE = new RegExp(
-  String.raw`${CURRENCY_RANGE_START.source}(?:/(?:hr|hour|day|wk|week|mo|month|yr|year))?$`,
+  String.raw`${CURRENCY_RANGE_START.source}(?:(?:/(?:hr|hour|day|wk|week|mo|month|yr|year))?$|\s+per\s+[A-Za-z])`,
   'i'
 );
 
@@ -166,16 +165,26 @@ const closingDollarIsCurrencySymbol = (
     nextChar !== '' &&
     (REGIONAL_SYMBOL_FOLLOW_PUNCTUATION.includes(nextChar) || DOLLAR_WHITESPACE.test(nextChar));
   if (bracket >= 0) {
-    return nextChar === ')]}'.charAt(bracket) || (regionLength >= 2 && followsRegion);
+    return (
+      nextChar === ')]}'.charAt(bracket) ||
+      (regionLength >= 2 && followsRegion) ||
+      (regionLength === 0 && marker === '' && ASCII_LETTER.test(nextChar))
+    );
   }
+  const afterProseDash =
+    regionLength >= 2 &&
+    idx >= 3 &&
+    DOLLAR_WHITESPACE.test(before) &&
+    '\u2014\u2013'.includes(content.charAt(idx - 2)) &&
+    DOLLAR_WHITESPACE.test(content.charAt(idx - 3));
   return (
-    beforeIsSep &&
-    (marker !== '' ||
-      (regionLength === 3 && (nextChar === '' || followsRegion)) ||
-      (regionLength >= 2 &&
-        nextChar !== '' &&
-        ')]}'.includes(nextChar) &&
-        hasUnmatchedOpener(content, idx, nextChar)))
+    (afterProseDash && (nextChar === '' || followsRegion)) ||
+    (beforeIsSep &&
+      (marker !== '' ||
+        (regionLength >= 2 &&
+          nextChar !== '' &&
+          ')]}'.includes(nextChar) &&
+          hasUnmatchedOpener(content, idx, nextChar))))
   );
 };
 
@@ -191,13 +200,7 @@ const isCurrencyLikeInlineMath = (
 
   const afterAmount = content.slice(amount[0].length);
   const trimmed = trimAsciiWhitespace(afterAmount);
-  if (
-    trimmed === '' ||
-    CURRENCY_UNIT.test(trimmed) ||
-    CURRENCY_RANGE.test(trimmed) ||
-    EN_DASH_CURRENCY_RANGE.test(trimmed)
-  )
-    return true;
+  if (trimmed === '' || CURRENCY_UNIT.test(trimmed) || CURRENCY_RANGE.test(trimmed)) return true;
 
   const rangeTail = CURRENCY_RANGE_START.exec(afterAmount);
   const afterRange = afterAmount.slice(rangeTail?.[0].length ?? 0);
@@ -239,7 +242,7 @@ export const matchInlineDollar = (
     pos === endLimit ||
     DOLLAR_WHITESPACE.test(source.charAt(pos - 1)) ||
     after === '$' ||
-    isDollarBoundaryWordChar(after)
+    /\p{Nd}/u.test(after)
   ) {
     return null;
   }

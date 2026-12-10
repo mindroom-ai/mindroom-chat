@@ -24,7 +24,6 @@ describe('inline dollar math boundaries', () => {
   });
 
   it.each([
-    '$x$y + z$',
     '$x$2 + z$',
     '$x$$ + z$',
     '$x\v$ + z$',
@@ -52,10 +51,10 @@ describe('inline dollar math boundaries', () => {
   });
 
   it('scans and checks closing boundaries only inside the exclusive limit', () => {
-    expect(matchInlineDollar('[$x$a', 1, 1)).toBeNull();
-    expect(matchInlineDollar('[$x$a', 1, 3)).toBeNull();
-    expect(matchInlineDollar('[$x$a', 1, 4)).toEqual({ end: 4, content: 'x' });
-    expect(matchInlineDollar('[$x$a', 1)).toBeNull();
+    expect(matchInlineDollar('[$x$2', 1, 1)).toBeNull();
+    expect(matchInlineDollar('[$x$2', 1, 3)).toBeNull();
+    expect(matchInlineDollar('[$x$2', 1, 4)).toEqual({ end: 4, content: 'x' });
+    expect(matchInlineDollar('[$x$2', 1)).toBeNull();
     expect(matchInlineDollar('$x$$', 0, 3)).toEqual({ end: 3, content: 'x' });
     expect(matchInlineDollar('$x$', 0, 99)).toEqual({ end: 3, content: 'x' });
   });
@@ -85,11 +84,6 @@ describe('inline dollar math currency veto', () => {
   });
 
   it('only reads a bare regional currency suffix inside the exclusive limit', () => {
-    const iso = '$5 in USD$]';
-    const isoEnd = iso.indexOf('$', 1) + 1;
-    expect(matchInlineDollar(iso, 0, isoEnd)).toBeNull();
-    expect(matchInlineDollar(iso, 0, isoEnd + 1)).toEqual({ end: isoEnd, content: '5 in USD' });
-
     const regional = '$5 (all in US$)';
     const regionEnd = regional.indexOf('$', 1) + 1;
     expect(matchInlineDollar(regional, 0, regionEnd)).toEqual({
@@ -97,6 +91,23 @@ describe('inline dollar math currency veto', () => {
       content: '5 (all in US',
     });
     expect(matchInlineDollar(regional, 0, regionEnd + 1)).toBeNull();
+  });
+
+  it.each(['5 — US', '5 – USD'])(
+    'only reads prose after %j inside the exclusive limit',
+    (content) => {
+      const source = `$${content}$(x)`;
+      const end = content.length + 2;
+      expect(matchInlineDollar(source, 0, end)).toBeNull();
+      expect(matchInlineDollar(source, 0, end + 1)).toEqual({ end, content });
+    }
+  );
+
+  it('only checks letters after bracketed currency inside the exclusive limit', () => {
+    const source = '$10 ($HOME)';
+    const end = source.indexOf('H');
+    expect(matchInlineDollar(source, 0, end)).toEqual({ end, content: '10 (' });
+    expect(matchInlineDollar(source, 0, end + 1)).toBeNull();
   });
 
   it.each(['***', '___', '**', '__', '~~'])(
@@ -110,6 +121,15 @@ describe('inline dollar math currency veto', () => {
   );
 
   it.each([
+    ['The plan costs $5-10 per seat, quoted in US$.', 15],
+    ['**Was $10, now $5** — US$ per seat.', 15],
+    ['**Was $10, now $5** – US$', 15],
+    ['Cost is $10 ($HOME)', 8],
+    ['Cost is $10 ($x$)', 8],
+    ['$10 [$VAR]', 0],
+    ['$10 {$VAR}', 0],
+    ['$5-10 PER seat, quoted in US$.', 0],
+    ['$5 — CA$ per seat', 0],
     ['Rates: $5–10 per seat (all prices in US$).', 7],
     ['Rates: $5-10 per seat (all prices in US$).', 7],
     ['**Was $10, now $5** — USD$ per seat.', 15],
@@ -123,9 +143,7 @@ describe('inline dollar math currency veto', () => {
 
   it.each([
     '$5–10 per item$',
-    '$5 in USD$.',
     '$5 (all in USD$)',
-    '$5 in USD$ per seat',
     '$5 (a (b) in US$)',
     '$5 (a \\) in US$)',
     '$5 [a in CA$]',
@@ -180,6 +198,17 @@ describe('inline dollar math currency veto', () => {
   });
 
   it.each([
+    ['At $20 USD + 3\\,\\mathrm{USD}$ the total is higher.', 3, '20 USD + 3\\,\\mathrm{USD}'],
+    ['The $k_{i\\!+\\!1}$th element is zero.', 4, 'k_{i\\!+\\!1}'],
+    ['The total is $2.5 \\times 10^6 USD$.', 13, '2.5 \\times 10^6 USD'],
+    ['$n$th', 0, 'n'],
+    ['$2n$th', 0, '2n'],
+    ['$x$y', 0, 'x'],
+    ['$5 in USD$.', 0, '5 in USD'],
+    ['$5 in USD$ per seat', 0, '5 in USD'],
+    ['$5–10=-5$', 0, '5–10=-5'],
+    ['$5–10 person-hours$', 0, '5–10 person-hours'],
+    ['$10 \\($HOME)', 0, '10 \\('],
     ['*Compute $2* (3+4)=14$.*', 9, '2* (3+4)=14'],
     ['*Evaluate $2* (x+1)$.*', 10, '2* (x+1)'],
     ['*$2* (x+1)$*', 1, '2* (x+1)'],
