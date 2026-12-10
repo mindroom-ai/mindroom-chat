@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'node:events';
 import type { StateChangeListener } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { Provider, createStore } from 'jotai';
+import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import {
@@ -124,22 +127,36 @@ describe('UnreadTitleFeature', () => {
 
   describe('on native iOS', () => {
     const remove = vi.fn(async () => undefined);
+    let sync: { state: SyncState; fromCache: boolean } | undefined;
+    const emitter = Object.assign(new EventEmitter(), {
+      getSyncState: () => sync?.state ?? null,
+      getSyncStateData: () => sync && { fromCache: sync.fromCache },
+    });
+    const client = emitter as unknown as MatrixClient;
+    const reportPrepared = (fromCache: boolean) => {
+      const previous = sync?.state ?? null;
+      sync = { state: SyncState.Prepared, fromCache };
+      emitter.emit(ClientEvent.Sync, SyncState.Prepared, previous, { fromCache });
+    };
     const feature = (store: ReturnType<typeof createStore>, synced: boolean) => (
       <Provider store={store}>
-        <ClientStartupProvider hasCompletedInitialSync={synced}>
-          <UnreadTitleFeature />
-        </ClientStartupProvider>
+        <MatrixClientProvider value={client}>
+          <ClientStartupProvider hasCompletedInitialSync={synced}>
+            <UnreadTitleFeature />
+          </ClientStartupProvider>
+        </MatrixClientProvider>
       </Provider>
     );
 
     beforeEach(() => {
+      sync = undefined;
       vi.mocked(isNativeNotificationsAvailable).mockReturnValue(true);
       vi.mocked(setNativeNotificationBadgeCount).mockClear();
       addListener.mockReset().mockResolvedValue({ remove });
       remove.mockClear();
     });
 
-    it('waits for sync, then sets the visible count and restores it on foreground', () => {
+    it('waits for server sync, then sets the visible count and restores it on foreground', () => {
       const store = createStore();
       act(() => {
         renderer = create(feature(store, false));
@@ -147,7 +164,15 @@ describe('UnreadTitleFeature', () => {
       expect(setNativeNotificationBadgeCount).not.toHaveBeenCalled();
       expect(addListener).not.toHaveBeenCalled();
 
-      act(() => renderer?.update(feature(store, true)));
+      act(() => {
+        reportPrepared(true);
+        // Cached PREPARED makes the shell ready but must not clear the push badge.
+        renderer?.update(feature(store, true));
+      });
+      expect(setNativeNotificationBadgeCount).not.toHaveBeenCalled();
+      expect(addListener).not.toHaveBeenCalled();
+
+      act(() => reportPrepared(false));
       expect(setNativeNotificationBadgeCount).toHaveBeenCalledExactlyOnceWith(0);
       expect(addListener).toHaveBeenCalledExactlyOnceWith('appStateChange', expect.any(Function));
       const onAppStateChange = addListener.mock.calls[0]?.[1];
@@ -182,6 +207,7 @@ describe('UnreadTitleFeature', () => {
           finishAdding = resolve;
         })
       );
+      reportPrepared(false);
       act(() => {
         renderer = create(feature(createStore(), true));
       });

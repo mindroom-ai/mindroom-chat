@@ -3,6 +3,8 @@ import { useEffect, useEffectEvent, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { desktopBridge } from '../lib/nativeShell';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import type { RoomToUnread } from '../matrix/types/room';
 import {
   isNativeNotificationsAvailable,
@@ -31,10 +33,6 @@ export function UnreadTitleFeature() {
   const count = countRoomNotifications(useAtomValue(navigationRoomToUnreadAtom));
   const base = useRef<string>(undefined);
   const { hasCompletedInitialSync } = useClientStartupContext();
-  const shouldSyncNativeBadge = hasCompletedInitialSync && isNativeNotificationsAvailable();
-  const syncNativeBadge = useEffectEvent(() => {
-    void setNativeNotificationBadgeCount(count).catch(() => undefined);
-  });
 
   useEffect(() => {
     base.current = document.title;
@@ -49,12 +47,25 @@ export function UnreadTitleFeature() {
     desktopBridge()?.setBadge(count);
   }, [count]);
 
-  useEffect(() => {
-    if (shouldSyncNativeBadge) syncNativeBadge();
-  }, [count, shouldSyncNativeBadge]);
+  return hasCompletedInitialSync && isNativeNotificationsAvailable() ? (
+    <NativeUnreadBadge count={count} />
+  ) : null;
+}
+
+function NativeUnreadBadge({ count }: { count: number }) {
+  const client = useMatrixClient();
+  // A saved sync can open the shell, but its count must not overwrite a newer push badge.
+  const serverSyncApplied = useServerSyncApplied(client);
+  const syncNativeBadge = useEffectEvent(() => {
+    void setNativeNotificationBadgeCount(count).catch(() => undefined);
+  });
 
   useEffect(() => {
-    if (!shouldSyncNativeBadge) return undefined;
+    if (serverSyncApplied) syncNativeBadge();
+  }, [count, serverSyncApplied]);
+
+  useEffect(() => {
+    if (!serverSyncApplied) return undefined;
     let disposed = false;
     // A background push can change the iOS badge without changing the visible count.
     const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
@@ -64,7 +75,7 @@ export function UnreadTitleFeature() {
       disposed = true;
       void handle.then((listener) => listener?.remove()).catch(() => undefined);
     };
-  }, [shouldSyncNativeBadge]);
+  }, [serverSyncApplied]);
 
   return null;
 }
