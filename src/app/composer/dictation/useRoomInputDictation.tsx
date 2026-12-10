@@ -57,12 +57,15 @@ import {
   detachedDictationSendsAtom,
   roomIdToMsgDraftAtomFamily,
   voiceAutoSendPendingAtom,
-  type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import { DictationClient } from './api';
-import { ConnectedDictationCapsule, noopSubscribe } from './DictationCapsule';
+import {
+  ConnectedDictationCapsule,
+  noopSubscribe,
+  useDetachedDictationCapsule,
+} from './DictationCapsule';
 import {
   getMountedOwner,
   mergeDictatedDoc,
@@ -141,9 +144,7 @@ type DictationComposerEntry = {
   finish: () => void;
 };
 
-type DiscardTarget =
-  | { readonly kind: 'live'; readonly session: DictationSession; readonly restoreFocus: boolean }
-  | { readonly kind: 'detached'; readonly entry: DetachedDictationSend };
+type DiscardTarget = { readonly session: DictationSession; readonly restoreFocus: boolean };
 
 type SessionSelectionRef = {
   readonly session: DictationSession;
@@ -316,15 +317,14 @@ export const useRoomInputDictation = ({
   }, []);
 
   const showingLive = detachedEntry === undefined && liveSession !== undefined;
-  const displaySession = detachedEntry?.session ?? liveSession;
+  const displaySession = showingLive ? liveSession : undefined;
   // Only the capsule needs each tick. RoomInput needs the phase and whether to show an idle error.
   const subscribe = displaySession?.subscribe ?? noopSubscribe;
   const getPhase = (): DictationPhase => displaySession?.getSnapshot().phase ?? 'idle';
   const getHasSessionError = (): boolean =>
     displaySession?.getSnapshot().errorMessage !== undefined;
-  const displayPhase = useSyncExternalStore(subscribe, getPhase, getPhase);
+  const livePhase = useSyncExternalStore(subscribe, getPhase, getPhase);
   const hasSessionError = useSyncExternalStore(subscribe, getHasSessionError, getHasSessionError);
-  const livePhase = showingLive ? displayPhase : 'idle';
 
   const clearSelectionRef = useCallback(() => {
     selectionRef.current?.rangeRef.unref();
@@ -744,28 +744,14 @@ export const useRoomInputDictation = ({
       return;
     }
     setDiscardTarget({
-      kind: 'live',
       session: current,
       restoreFocus: consumeRestoreFocus(),
     });
   }, [clearSelectionRef, consumeRestoreFocus, focusEditor, getLiveDictationSession, store]);
 
-  const handleRequestDiscardDetached = useCallback(() => {
-    if (
-      detachedEntry?.status !== 'failed' ||
-      store.get(detachedDictationSendsAtom).get(sendKey) !== detachedEntry
-    )
-      return;
-    if (shouldConfirmCaptureDiscard(detachedEntry.session.getSnapshot().elapsedMs)) {
-      setDiscardTarget({ kind: 'detached', entry: detachedEntry });
-    } else {
-      void trackCaptureDiscard(store, detachedEntry.discard);
-    }
-  }, [detachedEntry, sendKey, store]);
-
   const handleCancelDiscard = useCallback(() => {
     setDiscardTarget((prev) => {
-      if (prev?.kind === 'live' && prev.restoreFocus) {
+      if (prev?.restoreFocus) {
         shouldRestoreFocusRef.current = true;
       }
       return undefined;
@@ -776,20 +762,15 @@ export const useRoomInputDictation = ({
     const target = discardTargetRef.current;
     if (!target) return;
     try {
-      if (target.kind === 'live') {
-        const current = store.get(liveCaptureAtom);
-        if (current?.kind !== 'dictation' || current.session !== target.session) return;
-        clearSelectionRef();
-        await discardLiveCapture(store, target.session);
-        if (target.restoreFocus) focusEditor();
-      } else {
-        if (store.get(detachedDictationSendsAtom).get(sendKey) !== target.entry) return;
-        await trackCaptureDiscard(store, target.entry.discard);
-      }
+      const current = store.get(liveCaptureAtom);
+      if (current?.kind !== 'dictation' || current.session !== target.session) return;
+      clearSelectionRef();
+      await discardLiveCapture(store, target.session);
+      if (target.restoreFocus) focusEditor();
     } finally {
       setDiscardTarget(undefined);
     }
-  }, [clearSelectionRef, discardTargetRef, focusEditor, sendKey, store]);
+  }, [clearSelectionRef, discardTargetRef, focusEditor, store]);
 
   const handlePause = useCallback(() => {
     void liveSession?.pause();
@@ -849,11 +830,7 @@ export const useRoomInputDictation = ({
     return () => window.removeEventListener('keydown', onBubbleKeyDown);
   }, [discardTargetRef, handleRequestDiscardLive, livePhase, rootRef, showingLive]);
 
-  const discardDialogOpen =
-    discardTarget !== undefined &&
-    (discardTarget.kind === 'live'
-      ? liveSession === discardTarget.session
-      : detachedEntry === discardTarget.entry);
+  const discardDialogOpen = discardTarget !== undefined && liveSession === discardTarget.session;
 
   // Clear stale discard target if the session ended externally while unconfirmed.
   useEffect(() => {
@@ -917,50 +894,37 @@ export const useRoomInputDictation = ({
     </IconTooltip>
   ) : null;
 
-  const detachedTargetMismatch = detachedEntry !== undefined && detachedEntry.roomId !== roomId;
-  const showCapsule =
-    detachedEntry !== undefined ||
-    displayPhase !== 'idle' ||
-    hasSessionError ||
-    Boolean(localNotice);
+  const detachedCapsule = useDetachedDictationCapsule(detachedEntry, {
+    targetMismatch: detachedEntry !== undefined && detachedEntry.roomId !== roomId,
+  });
+  const showLiveCapsule =
+    !detachedEntry && (livePhase !== 'idle' || hasSessionError || !!localNotice);
   const capsule =
-    showCapsule || discardTarget !== undefined ? (
+    detachedCapsule || showLiveCapsule || discardTarget !== undefined ? (
       <>
-        {showCapsule && (
+        {detachedCapsule}
+        {showLiveCapsule && (
           <ConnectedDictationCapsule
             displaySession={displaySession}
-            detachedEntry={detachedEntry}
-            detachedTargetMismatch={detachedTargetMismatch}
             voiceFallbackError={voiceFallbackError}
             localNotice={localNotice}
-            sending={detachedEntry !== undefined}
             showingLive={showingLive}
             onCancel={handleRequestDiscardLive}
             onPause={handlePause}
             onResume={handleResume}
             resumeDisabled={nativeCallBusy}
             onFinish={handleFinish}
-            onRetry={
-              detachedEntry
-                ? detachedTargetMismatch
-                  ? undefined
-                  : detachedEntry.retryAndSend
-                : handleRetry
-            }
+            onRetry={handleRetry}
             onVoiceFallback={
-              detachedEntry
-                ? detachedTargetMismatch
-                  ? undefined
-                  : detachedEntry.sendAsVoice
-                : prepareVoiceUploadItems && appendAttachments
-                  ? () => {
-                      void handleAttachAsVoice();
-                    }
-                  : undefined
+              prepareVoiceUploadItems && appendAttachments
+                ? () => {
+                    void handleAttachAsVoice();
+                  }
+                : undefined
             }
-            voiceFallbackPending={!detachedEntry && voiceFallbackPending}
-            onInsertPartial={detachedEntry ? detachedEntry.insertPartial : handleInsertPartial}
-            onDiscard={detachedEntry ? handleRequestDiscardDetached : handleRequestDiscardLive}
+            voiceFallbackPending={voiceFallbackPending}
+            onInsertPartial={handleInsertPartial}
+            onDiscard={handleRequestDiscardLive}
             onDismissError={handleDismissError}
           />
         )}

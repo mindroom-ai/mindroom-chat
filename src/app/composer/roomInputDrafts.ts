@@ -318,16 +318,21 @@ export const spaceThreadsDestinationAtomFamily = atomFamily((draftKey: string) =
   createDestinationAtom(spaceThreadsEntryAtomFamily(draftKey))
 );
 
-/** Whether a space's All threads composer holds text, attachments, or a detached dictation send. */
-export const spaceThreadsHasDraftAtom = (draftKey: string) => {
+/** Text or files associated with the draft destination, independent of any detached send. */
+export const spaceThreadsHasContentDraftAtom = (draftKey: string) => {
   const entryAtom = spaceThreadsEntryAtomFamily(draftKey);
   return atom(
     (get) =>
       get(entryAtom).draft.length > 0 ||
       get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0 ||
-      get(detachedDictationSendsAtom).has(draftKey) ||
       hasKeptFiles(draftKey)
   );
+};
+
+/** Whether a space's All threads composer holds text, attachments, or a detached dictation send. */
+export const spaceThreadsHasDraftAtom = (draftKey: string) => {
+  const contentDraft = spaceThreadsHasContentDraftAtom(draftKey);
+  return atom((get) => get(contentDraft) || get(detachedDictationSendsAtom).has(draftKey));
 };
 
 /**

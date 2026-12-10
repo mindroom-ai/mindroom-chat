@@ -1633,10 +1633,11 @@ describe('dictationSendHandoff', () => {
       startDetachedDictationSend(
         makeStartInput({ store, mx, room, session: send.session, ownerKey })
       );
-      expect(store.get(destination)).toBe(room.roomId);
+      expect(store.get(destination)).toBeUndefined();
       expect(store.get(hasDraft)).toBe(true);
       await failFinish(send);
-      expect(store.get(destination)).toBe(room.roomId);
+      expect(store.get(destination)).toBeUndefined();
+      expect(getDetached(store, ownerKey)?.roomId).toBe(room.roomId);
       expect(store.get(hasDraft)).toBe(true);
       expect(store.get(detachedDictationErrorAtom)).toMatchObject({ ownerKey, target });
 
@@ -1653,32 +1654,54 @@ describe('dictationSendHandoff', () => {
     }
   );
 
-  it('keeps the destination when discarding restores a typed draft', async () => {
+  it('does not leave a destination for a dictation-only send on account switch', async () => {
     const store = createStore();
     const room = makeRoom();
     const send = makeMockSession();
-    const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', '!engineering:example.org');
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
-        room,
-        session: send.session,
-        ownerKey,
-        docSnapshot: makeDoc('Typed before dictating'),
-        sessions: {
-          startSendSession: vi.fn(async () => undefined),
-          restoreText: (_context, fragment) => restoreTextToDraft(store, ownerKey, fragment),
-        },
-      })
-    );
+    const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', '!empty-switch:example.org');
+    startDetachedDictationSend(makeStartInput({ store, room, session: send.session, ownerKey }));
     await failFinish(send);
-    await getDetached(store, ownerKey)!.discard();
 
-    expect(store.get(spaceThreadsDestinationAtomFamily(ownerKey))).toBe(room.roomId);
-    expect(store.get(roomIdToMsgDraftAtomFamily(ownerKey))).toEqual(
-      makeDoc('Typed before dictating')
-    );
+    forgetComposerStateOfSession(store);
+
+    expect(getDetached(store, ownerKey)).toBeUndefined();
+    expect(store.get(spaceThreadsDestinationAtomFamily(ownerKey))).toBeUndefined();
+    expect(store.get(spaceThreadsHasDraftAtom(ownerKey))).toBe(false);
   });
+
+  it.each(['discard', 'switch'])(
+    'keeps the destination when %s restores a typed draft',
+    async (action) => {
+      const store = createStore();
+      const room = makeRoom();
+      const send = makeMockSession();
+      const ownerKey = getSpaceThreadsDraftKey(
+        '@alice:example.org',
+        `!draft-${action}:example.org`
+      );
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: send.session,
+          ownerKey,
+          docSnapshot: makeDoc('Typed before dictating'),
+          sessions: {
+            startSendSession: vi.fn(async () => undefined),
+            restoreText: (_context, fragment) => restoreTextToDraft(store, ownerKey, fragment),
+          },
+        })
+      );
+      await failFinish(send);
+      if (action === 'discard') await getDetached(store, ownerKey)!.discard();
+      else forgetComposerStateOfSession(store);
+
+      expect(store.get(spaceThreadsDestinationAtomFamily(ownerKey))).toBe(room.roomId);
+      expect(store.get(roomIdToMsgDraftAtomFamily(ownerKey))).toEqual(
+        makeDoc('Typed before dictating')
+      );
+    }
+  );
 
   it('retains journal across transcription and retries, deleting only after send, fallback save, partial insert, or confirmed discard', async () => {
     const store = createStore();

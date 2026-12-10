@@ -1,11 +1,18 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
+import { useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { formatClockDurationMs } from '../../lib/time';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
+import { DiscardCaptureDialog } from '../capture/DiscardCaptureDialog';
+import {
+  captureDiscardsInFlightAtom,
+  shouldConfirmCaptureDiscard,
+  trackCaptureDiscard,
+} from '../capture/liveCapture';
 import { useLiveCaptureCapsuleVisible } from '../capture/useLiveCaptureCapsuleVisible';
-import type { DetachedDictationSend } from '../roomInputDrafts';
+import { detachedDictationSendsAtom, type DetachedDictationSend } from '../roomInputDrafts';
 import { VoiceMessageIcon } from '../voice/VoiceMessageIcon';
 import { CapsuleControlButton, RecordingCapsule } from '../voice/VoiceRecordingCapsule';
 import * as voiceCss from '../voice/VoiceRecordingCapsule.css';
@@ -16,18 +23,20 @@ export type DictationCapsuleProps = {
   snapshot: DictationSnapshot;
   sending?: boolean;
   showingLive?: boolean;
-  onCancel: () => void;
-  onPause: () => void;
-  onResume: () => void;
+  onCancel?: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
   resumeDisabled?: boolean;
-  onFinish: () => void;
+  onFinish?: () => void;
   onRetry?: () => void;
   onVoiceFallback?: () => void;
   voiceFallbackPending?: boolean;
   onInsertPartial: () => void;
   onDiscard: () => void;
-  onDismissError: () => void;
+  onDismissError?: () => void;
 };
+
+const noop = () => undefined;
 
 const getScreenReaderStatusKey = (
   phase: DictationSnapshot['phase'],
@@ -52,11 +61,11 @@ export function DictationCapsule({
   snapshot,
   sending = false,
   showingLive = false,
-  onCancel,
-  onPause,
-  onResume,
+  onCancel = noop,
+  onPause = noop,
+  onResume = noop,
   resumeDisabled = false,
-  onFinish,
+  onFinish = noop,
   onRetry,
   onVoiceFallback,
   voiceFallbackPending = false,
@@ -301,10 +310,10 @@ export const noopSubscribe = () => () => undefined;
 
 type ConnectedDictationCapsuleProps = Omit<DictationCapsuleProps, 'snapshot'> & {
   displaySession: DictationSession | undefined;
-  detachedEntry: DetachedDictationSend | undefined;
-  detachedTargetMismatch: boolean;
-  voiceFallbackError: string | undefined;
-  localNotice: string | undefined;
+  detachedEntry?: DetachedDictationSend;
+  detachedTargetMismatch?: boolean;
+  voiceFallbackError?: string | undefined;
+  localNotice?: string | undefined;
 };
 
 export function ConnectedDictationCapsule({
@@ -343,4 +352,63 @@ export function ConnectedDictationCapsule({
         : displaySnapshot;
 
   return <DictationCapsule {...props} snapshot={capsuleSnapshot} />;
+}
+
+/** Detached sends can also be recovered from a parked composer with no editable RoomInput. */
+export function useDetachedDictationCapsule(
+  entry: DetachedDictationSend | undefined,
+  { targetMismatch = false, canSend = true } = {}
+) {
+  const store = useStore();
+  const [discardTarget, setDiscardTarget] = useState<DetachedDictationSend>();
+  const discardInFlight = useAtomValue(captureDiscardsInFlightAtom) > 0;
+  const discardOpen = discardTarget !== undefined && discardTarget === entry;
+  useEffect(() => {
+    if (discardTarget && !discardOpen && !discardInFlight) setDiscardTarget(undefined);
+  }, [discardInFlight, discardOpen, discardTarget]);
+  const isCurrent = (target: DetachedDictationSend) =>
+    store.get(detachedDictationSendsAtom).get(target.ownerKey) === target;
+  const requestDiscard = () => {
+    if (entry?.status !== 'failed' || !isCurrent(entry)) return;
+    if (shouldConfirmCaptureDiscard(entry.session.getSnapshot().elapsedMs)) {
+      setDiscardTarget(entry);
+    } else {
+      void trackCaptureDiscard(store, entry.discard);
+    }
+  };
+  const confirmDiscard = async () => {
+    if (!discardTarget) return;
+    try {
+      if (isCurrent(discardTarget)) await trackCaptureDiscard(store, discardTarget.discard);
+    } finally {
+      setDiscardTarget(undefined);
+    }
+  };
+
+  if (!entry && !discardTarget) return null;
+  const allowSend = canSend && !targetMismatch;
+  return (
+    <>
+      {entry && (
+        <ConnectedDictationCapsule
+          displaySession={entry.session}
+          detachedEntry={entry}
+          detachedTargetMismatch={targetMismatch}
+          sending
+          onRetry={allowSend ? entry.retryAndSend : undefined}
+          onVoiceFallback={allowSend ? entry.sendAsVoice : undefined}
+          onInsertPartial={entry.insertPartial}
+          onDiscard={requestDiscard}
+        />
+      )}
+      {discardTarget && (
+        <DiscardCaptureDialog
+          kind="dictation"
+          open={discardOpen}
+          onCancel={() => setDiscardTarget(undefined)}
+          onDiscard={confirmDiscard}
+        />
+      )}
+    </>
+  );
 }

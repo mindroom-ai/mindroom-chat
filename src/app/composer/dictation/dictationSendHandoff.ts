@@ -31,7 +31,7 @@ import {
   restoreTextToDraft,
   roomUploadAtomFamily,
   spaceThreadsDestinationAtomFamily,
-  spaceThreadsHasDraftAtom,
+  spaceThreadsHasContentDraftAtom,
   type DetachedDictationError,
   type DetachedDictationSend,
   type IReplyDraft,
@@ -340,44 +340,33 @@ export const startDetachedDictationSend = (
     }
   };
 
-  const removeEntry = (restoringText = false) => {
+  const removeEntry = () => {
     const current = store.get(detachedDictationSendsAtom);
     if (current.get(ownerKey) !== currentEntry) return;
     const next = new Map(current);
     next.delete(ownerKey);
     store.set(detachedDictationSendsAtom, next);
-    // Release the pin even if its composer is no longer mounted, but not a restored draft's pin.
-    if (
-      destinationAtom &&
-      !restoringText &&
-      sameAccount() &&
-      store.get(destinationAtom) === roomId &&
-      !store.get(spaceThreadsHasDraftAtom(ownerKey))
-    ) {
-      store.set(destinationAtom, undefined);
-    }
   };
 
   const restoreDocOnAccountSwitch = () => {
     if (accountRestored || !hasDocContent(input.docSnapshot)) return;
     accountRestored = true;
     if (input.ownUserId && listSessions().some((entry) => entry.userId === input.ownUserId)) {
+      if (destinationAtom) store.set(destinationAtom, roomId);
       restoreTextToDraft(store, input.draftKey, input.docSnapshot);
     }
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
+    if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
     if (owner) owner.restoreText(fragment);
     else input.sessions.restoreText(composerContext, fragment);
   };
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
-    const restoringText = hasDocContent(fragment);
-    removeEntry(restoringText);
-    clearMatchingError();
+    if (hasDocContent(fragment)) restoreTextFragment(fragment);
     const owner = getMountedOwner(store, ownerKey);
-    if (restoringText) restoreTextFragment(fragment);
     if (replyDraft) {
       if (owner) owner.restoreReplyDraft(replyDraft);
       else input.restoreReplyDraft(replyDraft);
@@ -386,8 +375,13 @@ export const startDetachedDictationSend = (
       input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
     }
     const activeStaged = getActiveStaged();
-    if (activeStaged.length > 0) owner?.restoreAttachments(roomId, activeStaged);
+    if (activeStaged.length > 0 && owner) {
+      if (destinationAtom) store.set(destinationAtom, roomId);
+      owner.restoreAttachments(roomId, activeStaged);
+    }
     clearEnrollments();
+    removeEntry();
+    clearMatchingError();
     ask?.onSendingChange?.(false);
   };
 
@@ -922,7 +916,13 @@ export const startDetachedDictationSend = (
     restoreDocOnAccountSwitch();
   }
 
-  if (destinationAtom && sameAccount()) store.set(destinationAtom, roomId);
+  if (destinationAtom && sameAccount()) {
+    // The entry pins a detached send. Keep a separate destination only for a text/file draft.
+    store.set(
+      destinationAtom,
+      store.get(spaceThreadsHasContentDraftAtom(ownerKey)) ? roomId : undefined
+    );
+  }
   const entry = setEntryStatus('sending');
   const finishPromise = session.finish();
   void finishPromise.then(handleFinishResult, () => handleFinishResult({ status: 'cancelled' }));

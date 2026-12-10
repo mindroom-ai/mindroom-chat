@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider, useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { DictationSession } from '../../composer/dictation/dictationSession';
+import type {
+  DictationSession,
+  DictationSnapshot,
+} from '../../composer/dictation/dictationSession';
 import {
   ALL_THREADS_SCOPE_KEY,
   detachedDictationSendsAtom,
+  forgetComposerStateOfSession,
   getSpaceThreadsDraftKey,
   keepStagedFileNames,
   readKeptFileNames,
@@ -17,6 +21,7 @@ import {
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasDraftAtom,
+  type DetachedDictationSend,
 } from '../../composer/roomInputDrafts';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -286,7 +291,38 @@ it('keeps the selected human room pinned in Agents only when a send leaves a sta
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
 });
 
-it('keeps the automatic destination through detached dictation failure even when the audience changes', () => {
+const makeDetachedSend = () => ({
+  ownerKey: draftKey,
+  roomId: '!alpha',
+  roomName: 'Alpha',
+  session: {
+    getSnapshot: () => detachedSnapshot,
+    subscribe: () => () => undefined,
+  } as DictationSession,
+  retryAndSend: vi.fn(),
+  sendAsVoice: vi.fn(),
+  insertPartial: vi.fn(),
+  discard: vi.fn(async () => undefined),
+  abort: vi.fn(),
+});
+
+const detachedSnapshot: DictationSnapshot = {
+  phase: 'failed',
+  elapsedMs: 12_000,
+  waveform: [],
+  sampleCount: 0,
+  pendingUploads: 0,
+  failedSegments: 1,
+  completedSegments: 0,
+  hasPartialText: false,
+  hasVoiceAudio: false,
+  previewText: '',
+  interrupted: false,
+  recovered: false,
+  hasClient: true,
+};
+
+it('pins a detached send through audience changes but ranks afresh on return to the same account', () => {
   const store = createStore();
   const destination = spaceThreadsDestinationAtomFamily(draftKey);
   const { dock } = makeDock(store);
@@ -294,21 +330,10 @@ it('keeps the automatic destination through detached dictation failure even when
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
   expect(store.get(destination)).toBeUndefined();
 
-  const entry = {
-    ownerKey: draftKey,
-    roomId: '!alpha',
-    roomName: 'Alpha',
-    session: {} as DictationSession,
-    retryAndSend: vi.fn(),
-    sendAsVoice: vi.fn(),
-    insertPartial: vi.fn(),
-    discard: vi.fn(async () => undefined),
-    abort: vi.fn(),
-  };
-  act(() => {
-    store.set(destination, entry.roomId);
-    store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'sending' }]]));
-  });
+  const entry = makeDetachedSend();
+  act(() =>
+    store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'sending' }]]))
+  );
   expect(store.get(hasDraftAtom)).toBe(true);
   const beta = makeFakeRoom('!beta', 'Beta', { hasAgent: true });
   view.rerender(dock(audienceRooms, audienceRooms, beta, 'include'));
@@ -318,4 +343,48 @@ it('keeps the automatic destination through detached dictation failure even when
     store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'failed' }]]))
   );
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '!beta' })).toBeNull();
+
+  view.unmount();
+  forgetComposerStateOfSession(store);
+  expect(entry.abort).toHaveBeenCalledOnce();
+  expect(store.get(destination)).toBeUndefined();
+  render(dock(audienceRooms, audienceRooms, beta, 'include'));
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+});
+
+it('keeps retry and confirmed discard reachable in a scope that excludes the send destination', async () => {
+  const store = createStore();
+  const { dock } = makeDock(store);
+  const view = render(dock(audienceRooms));
+  const entry = makeDetachedSend();
+  const setEntry = (status: DetachedDictationSend['status']) =>
+    act(() => store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status }]])));
+  entry.discard.mockImplementation(async () => {
+    store.set(detachedDictationSendsAtom, new Map());
+  });
+  setEntry('sending');
+  view.rerender(dock(audienceRooms, ['!beta']));
+  setEntry('failed');
+
+  // Coming back from the notice leaves the same room filter selected.
+  view.unmount();
+  render(dock(audienceRooms, ['!beta']));
+  expect(screen.getByText('Draft for !alpha is outside the current scope.')).toBeTruthy();
+  expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Clear draft' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Move draft to…' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry and send', exact: false }));
+  expect(entry.retryAndSend).toHaveBeenCalledOnce();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  expect(entry.discard).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await act(async () => {
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard' }));
+  });
+  expect(entry.discard).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
 });
