@@ -186,7 +186,7 @@ const countContext = (
       continue;
     }
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
-    const actions = silent ? undefined : mx.getPushActionsForEvent(event);
+    const actions = silent ? null : mx.getPushActionsForEvent(event);
     add(counts, actions);
     // Only debit a notification if the push rules would notify for the original ciphertext.
     if (
