@@ -4,13 +4,17 @@ const ASCII_LETTER = /[A-Za-z]/;
 const FORMATTING_MARKERS = ['***', '___', '**', '__', '~~', '*', '_'];
 const SCRIPTED_VARIABLE = /^[A-Za-z](?:[\^_](?:[A-Za-z0-9]|\{[^{}]+\}))+$/;
 const INTEGRAL_COMMANDS = new Set(['int', 'iint', 'iiint', 'oint', 'oiint', 'oiiint']);
+const COEFFICIENT_GROUP = /^\([ \t]*[A-Za-z0-9]+(?:[ \t]*[-+*/=][ \t]*[A-Za-z0-9]+)+[ \t]*\)/;
 const CURRENCY_AMOUNT = /(?:\.\d+|(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
+const BILLING_SUFFIX = '/(?:hour|hr|day|week|wk|month|mo|year|yr)';
+const BILLING_SUFFIX_START = new RegExp(`^${BILLING_SUFFIX}`, 'i');
 const CURRENCY_UNIT =
   /^(?:(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN)\b|(?:bucks?|cents?|dollars?)\b|\/[A-Za-z][A-Za-z0-9-]*$)/i;
-// A billing suffix can end the span or introduce a parenthetical price annotation.
+// A regional dollar sign in a parenthetical identifies a rate regardless of its billing unit.
 const CURRENCY_RANGE = new RegExp(
-  String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}(?:$|/(?:hr|hour|day|wk|week|mo|month|yr|year)(?=$|\s+\())`,
+  String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}(?:$|${BILLING_SUFFIX}$|` +
+    String.raw`/[A-Za-z][A-Za-z0-9-]*\s+\((?:\*{1,3}|_{1,3}|~~)?(?:US|CA|AU|NZ|HK|SG|NT|MX|[ACRS])$)`,
   'i'
 );
 
@@ -37,7 +41,9 @@ const trimAsciiWhitespace = (text: string): string => {
 const hasLooseProse = (text: string): boolean => {
   let depth = 0;
   let hasIntegral = false;
-  for (let pos = 0; pos < text.length;) {
+  // An arithmetic group attached to a coefficient is not a spaced price annotation.
+  const group = COEFFICIENT_GROUP.exec(text);
+  for (let pos = group?.[0].length ?? 0; pos < text.length;) {
     const char = text[pos];
     if (char === '\\') {
       // Skip a TeX control word or one escaped character.
@@ -93,9 +99,17 @@ const isCurrencyLikeInlineMath = (content: string, source: string, start: number
 
   // Match the longest formatting marker first, without slicing the source prefix.
   const marker = FORMATTING_MARKERS.find((run) => source.endsWith(run, start));
-  if (marker && afterAmount.startsWith(marker)) {
-    const afterMarker = afterAmount.charAt(marker.length);
-    if (afterMarker !== marker[0] && !ASCII_ALPHANUMERIC.test(afterMarker)) return true;
+  if (marker) {
+    const billingSuffix = BILLING_SUFFIX_START.exec(afterAmount);
+    const priceTail = afterAmount.slice(billingSuffix?.[0].length ?? 0);
+    const afterMarker = priceTail.charAt(marker.length);
+    if (
+      priceTail.startsWith(marker) &&
+      afterMarker !== marker[0] &&
+      !ASCII_ALPHANUMERIC.test(afterMarker)
+    ) {
+      return true;
+    }
   }
 
   const trimmed = trimAsciiWhitespace(afterAmount);

@@ -9,10 +9,12 @@ describe('inline math', () => {
     ]);
   });
 
-  it('does not pair dollars in a billed price range and per-dollar suffix', () => {
-    const content = 'Plans cost $5-10/mo (US$/mo).';
-    expect(tokenizeTextWithLatex(content)).toEqual([{ type: 'text', content }]);
-  });
+  it.each(['Plans cost $5-10/mo (US$/mo).', 'Seats cost $5-10/user (US$/user).'])(
+    'does not pair dollars in a billed price range and per-dollar suffix: %s',
+    (content) => {
+      expect(tokenizeTextWithLatex(content)).toEqual([{ type: 'text', content }]);
+    }
+  );
 });
 
 describe('display math', () => {

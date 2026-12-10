@@ -55,14 +55,16 @@ describe('editor math markdown integration', () => {
     expect(customHtml).toBe('<p>$5-10$ and $5–10$ and $5-$10$</p>');
   });
 
-  it('leaves billed price ranges before a per-dollar suffix as text', () => {
-    const message = 'Plans cost $5-10/mo (US$/mo).';
-    const customHtml = trimCustomHtml(
-      toMatrixCustomHTML([paragraph(message)], markdownOutputOptions)
-    );
+  it.each(['Plans cost $5-10/mo (US$/mo).', 'Seats cost $5-10/user (US$/user).'])(
+    'leaves billed price ranges before a per-dollar suffix as text: %s',
+    (message) => {
+      const customHtml = trimCustomHtml(
+        toMatrixCustomHTML([paragraph(message)], markdownOutputOptions)
+      );
 
-    expect(customHtml).toBe(`<p>${message}</p>`);
-  });
+      expect(customHtml).toBe(`<p>${message}</p>`);
+    }
+  );
 
   it.each(['2sin(x)', '1 - 2 = -1'])('emits Matrix math for $%s$', (latex) => {
     const customHtml = trimCustomHtml(

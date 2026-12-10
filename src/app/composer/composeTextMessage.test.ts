@@ -303,18 +303,36 @@ describe('composeTextMessage', () => {
 });
 
 describe('copy agent Markdown, paste it, and send', () => {
+  // The backend preserves dollar delimiters, while the composer sends Matrix math HTML.
+  const matrixMathHtml = new Map([
+    [
+      'inline and block math preserved',
+      '<p>Euler <span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span> and</p>\n' +
+        '<div data-mx-maths="x^2">x^2</div>',
+    ],
+    [
+      'inline math differential after a braced script',
+      '<p>Integrate <span data-mx-maths="2 e^{x\\, + 1} dx">2 e^{x\\, + 1} dx</span>.</p>',
+    ],
+    [
+      'inline integral preserves TeX spacing',
+      '<p><span data-mx-maths="2 \\int_0^1 x\\, dx">2 \\int_0^1 x\\, dx</span></p>',
+    ],
+    [
+      'inline arithmetic with a billing unit preserves TeX spacing',
+      '<p>Calculate <span data-mx-maths="100 - 10/hr \\, \\times 3">100 - 10/hr \\, \\times 3</span>.</p>',
+    ],
+    [
+      'parenthesized inline arithmetic preserves TeX spacing',
+      '<p><span data-mx-maths="2(ab + bc + ca)\\,\\mathrm{cm}^2">2(ab + bc + ca)\\,\\mathrm{cm}^2</span></p>',
+    ],
+  ]);
+
   it.each(parity.cases)('matches the backend fixture: $name', ({ md, html, name }) => {
     const sent = pasteAndSend(md);
     expect(sent?.body).toBe(md);
     expect(sent?.['m.mentions']).toEqual({});
-    // Unlike the runtime's preserved dollars, the composer sends the equivalent Matrix math.
-    const expected = sanitizeComposedHtml(
-      name === 'inline and block math preserved'
-        ? html
-            .replace('$e^{i\\pi}+1=0$', '<span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span>')
-            .replace('<div>$$\nx^2\n$$</div>', '<div data-mx-maths="x^2">x^2</div>')
-        : html
-    ).trimEnd();
+    const expected = sanitizeComposedHtml(matrixMathHtml.get(name) ?? html).trimEnd();
     if (customHtmlEqualsPlainText(expected, md)) expect(sent).not.toHaveProperty('formatted_body');
     else expect(sent?.formatted_body).toBe(expected);
   });
