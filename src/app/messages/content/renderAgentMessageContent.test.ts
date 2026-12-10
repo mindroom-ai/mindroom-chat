@@ -292,6 +292,7 @@ describe('renderAgentMessageContent', () => {
       'io.mindroom.stream_status': msgType === 'm.notice' ? 'streaming' : 'pending',
     };
     const renderer = await renderNode({
+      fromMindroomAgent: true,
       // With an age, `localTimestamp` differs from `origin_server_ts`.
       mEvent: new MatrixEvent({
         type: 'm.room.message',
@@ -330,6 +331,7 @@ describe('renderAgentMessageContent', () => {
       },
     };
     const pendingRenderer = await renderNode({
+      fromMindroomAgent: true,
       msgType: 'm.text',
       content: {
         msgtype: 'm.text',
@@ -391,6 +393,7 @@ describe('renderAgentMessageContent', () => {
 
   it('keeps non-placeholder streaming text on the normal text renderer with the streaming suffix', async () => {
     const renderer = await renderNode({
+      fromMindroomAgent: true,
       msgType: 'm.text',
       content: {
         msgtype: 'm.text',
@@ -429,6 +432,7 @@ describe('renderAgentMessageContent', () => {
 
   it('composes streaming and pending send suffixes', async () => {
     const renderer = await renderNode({
+      fromMindroomAgent: true,
       msgType: 'm.text',
       pendingSend: true,
       content: {

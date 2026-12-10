@@ -1,7 +1,8 @@
 import { useCallback, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ClientConfig } from '../config/useClientConfig';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { revealDirectionControls } from '../ui/directional';
 import { trustsMessageSender } from './messageSenderTrust';
 import { isPluginEnabled, usePluginClientConfig } from './pluginConfig';
@@ -88,7 +89,7 @@ export const pickRenderer = (
     if (!isPluginEnabled(config, id)) continue;
     const renderer = messageRenderers.find(
       (candidate) =>
-        trustsMessageSender(candidate.trust, event.sender, viewerId) &&
+        trustsMessageSender(candidate.trust, event.sender, viewerId, event.roomId) &&
         matches(tag, candidate, event)
     );
     if (renderer) return { id, tag, renderer };
@@ -99,7 +100,10 @@ export const pickRenderer = (
 export const useMessageRenderer = (
   event: PluginEvent | undefined,
   viewerId: string | undefined
-): MatchedRenderer | undefined => pickRenderer(usePluginClientConfig(), event, viewerId);
+): MatchedRenderer | undefined => {
+  useAgentTrustVersion(event?.roomId);
+  return pickRenderer(usePluginClientConfig(), event, viewerId);
+};
 
 /** Tags of the plugins whose `hidden` threw, so each is logged once. */
 const failedHidden = new Set<string>();
@@ -121,7 +125,7 @@ export const useMessageRowHidden = (
     (event: PluginEvent) => {
       // 🔒 Only MindRoom's own messages may go unseen: another account could hide a prompt to the
       // agents from the people in the room.
-      if (!isMindroomAgentUserIdForViewer(event.sender, viewerId)) return false;
+      if (!isTrustedMindroomAgent(event.sender, viewerId, event.roomId)) return false;
       const matched = pickRenderer(config, event, viewerId);
       if (!matched?.renderer.hidden) return false;
       try {

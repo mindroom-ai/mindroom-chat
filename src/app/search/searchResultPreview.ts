@@ -130,7 +130,7 @@ export const getSearchResultEffectiveContent = (
 ): IEventWithRoomId['content'] =>
   sanitizeContent(
     getLatestContent(event),
-    isTrustedAgentSender(event.sender),
+    isTrustedAgentSender(event.sender, event.room_id),
     isMindroomAgentUserId(event.sender)
   );
 

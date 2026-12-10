@@ -23,7 +23,7 @@ final class ApprovalTests: XCTestCase {
     private let after = ISO8601DateFormatter().date(from: "2026-11-21T10:00:00Z")!
 
     func testParsesAPendingCard() throws {
-        let parsed = try XCTUnwrap(ApprovalCard.parse(card()))
+        let parsed = try XCTUnwrap(ApprovalCard.parse(card(), viewer: "@viewer:x"))
         XCTAssertEqual(parsed.eventId, "$card")
         XCTAssertEqual(parsed.threadId, "$root")
         XCTAssertEqual(parsed.toolName, "send_email")
@@ -36,19 +36,19 @@ final class ApprovalTests: XCTestCase {
     }
 
     func testIgnoresOtherEvents() {
-        XCTAssertNil(ApprovalCard.parse(["type": "m.room.message", "event_id": "$x", "content": ["body": "hi"]]))
+        XCTAssertNil(ApprovalCard.parse(["type": "m.room.message", "event_id": "$x", "content": ["body": "hi"]], viewer: "@viewer:x"))
     }
 
     func testAnEditToItIsNotACard() {
         let edit: JSON = ["type": "io.mindroom.tool_approval", "event_id": "$edit", "content": [
             "m.new_content": ["status": "approved"], "m.relates_to": ["rel_type": "m.replace", "event_id": "$card"],
         ]]
-        XCTAssertNil(ApprovalCard.parse(edit))
+        XCTAssertNil(ApprovalCard.parse(edit, viewer: "@viewer:x"))
         XCTAssertEqual(ApprovalCard.editTarget(edit), "$card")
     }
 
     func testNewestEditStatusWins() throws {
-        let parsed = try XCTUnwrap(ApprovalCard.parse(card()))
+        let parsed = try XCTUnwrap(ApprovalCard.parse(card(), viewer: "@viewer:x"))
         let approved: JSON = ["type": "io.mindroom.tool_approval", "sender": "@mindroom_mind:x", "origin_server_ts": 2, "content": [
             "m.new_content": ["status": "approved"], "m.relates_to": ["rel_type": "m.replace", "event_id": "$card"],
         ]]
@@ -59,27 +59,27 @@ final class ApprovalTests: XCTestCase {
     }
 
     func testPendingPastExpiryIsExpired() throws {
-        let parsed = try XCTUnwrap(ApprovalCard.parse(card()))
+        let parsed = try XCTUnwrap(ApprovalCard.parse(card(), viewer: "@viewer:x"))
         XCTAssertEqual(parsed.applying(edits: [], now: after).status, .expired)
         XCTAssertEqual(parsed.applying(edits: [], now: before).status, .pending)
     }
 
     func testTruncatedArgumentsCannotBeApprovedOnTheWatch() throws {
         // The full arguments live in a file the watch does not show: Deny only.
-        let parsed = try XCTUnwrap(ApprovalCard.parse(card(["arguments_truncated": true, "full_arguments_file": ["url": "mxc://x/y"]])))
+        let parsed = try XCTUnwrap(ApprovalCard.parse(card(["arguments_truncated": true, "full_arguments_file": ["url": "mxc://x/y"]]), viewer: "@viewer:x"))
         XCTAssertTrue(parsed.argumentsTruncated)
         XCTAssertFalse(parsed.approvable)
     }
 
     func testAScheduledCallCannotBeApprovedOnTheWatch() throws {
         // Its card says when the call will run, which the watch does not show: Deny only.
-        let parsed = try XCTUnwrap(ApprovalCard.parse(card(["approval_target": "scheduled_call", "scheduled_for": "2026-11-16T09:00:00Z"])))
+        let parsed = try XCTUnwrap(ApprovalCard.parse(card(["approval_target": "scheduled_call", "scheduled_for": "2026-11-16T09:00:00Z"]), viewer: "@viewer:x"))
         XCTAssertFalse(parsed.approvable)
     }
 
     func testInlineFullArgumentsAreShownAndApprovable() throws {
         let parsed = try XCTUnwrap(ApprovalCard.parse(card(["arguments_truncated": true,
-                                                            "full_arguments": ["to": "anna@example.com", "body": "the whole text"]])))
+                                                            "full_arguments": ["to": "anna@example.com", "body": "the whole text"]]), viewer: "@viewer:x"))
         XCTAssertFalse(parsed.argumentsTruncated)
         XCTAssertTrue(parsed.approvable)
         XCTAssertEqual(parsed.arguments.first { $0.key == "body" }?.value, "the whole text")

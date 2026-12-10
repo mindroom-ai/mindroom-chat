@@ -7,7 +7,7 @@ import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTy
 import { inSameDay } from '../../lib/time';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { workflowRunPanelAtom } from '../../navigation/workflowPanel';
@@ -103,7 +103,7 @@ const collectCandidates = (
       (prefixThreadId !== undefined && event.getRoomId() !== rows.roomId) ||
       event.getType() !== 'm.room.message' ||
       !sender ||
-      !isMindroomAgentUserIdForViewer(sender, rows.viewerId)
+      !isTrustedMindroomAgent(sender, rows.viewerId, event.getRoomId())
     ) {
       flush();
       return;

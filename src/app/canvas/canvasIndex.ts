@@ -13,7 +13,7 @@ import {
 import { createSessionId } from '../matrix/session/sessions';
 import { isRecord } from '../lib/isRecord';
 import { isEventOrderedAfter } from '../matrix/room';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import {
   CHAT_UI_ACTION_KEY,
   readCanvasEdit,
@@ -54,7 +54,11 @@ export const recordCanvasEvent = (
   // A deleted encrypted event has lost its decrypted type, also by the time its deletion arrives.
   const maybeCanvas = (deleted: MatrixEvent) =>
     (matchesEnum(deleted.getType(), EventType.RoomMessage) || deleted.isEncrypted()) &&
-    isMindroomAgentUserIdForViewer(deleted.getSender() ?? '', mx.getSafeUserId());
+    isTrustedMindroomAgent(
+      deleted.getSender() ?? '',
+      mx.getSafeUserId(),
+      mx.getRoom(deleted.getRoomId())
+    );
   // A canvas can also turn up already deleted, in history loaded after a missed deletion.
   if (event.isRedacted()) return maybeCanvas(event) ? forgetDeleted(mx, eventId) : undefined;
   if (event.isRedaction()) {

@@ -18,6 +18,7 @@ import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
 import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
+import { registerTrustClient, isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { useDiscoverableMindroomAgents } from './useDiscoverableMindroomAgents';
 
 const VIEWER = '@alice:example.org';
@@ -48,7 +49,8 @@ const deferredResponse = () => {
 };
 const clients = new Set<MatrixClient>();
 let queryClient: QueryClient;
-const client = () => createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+const client = () =>
+  createClient({ baseUrl: 'https://example.org', userId: VIEWER, accessToken: 'test' });
 const addRoom = (mx: MatrixClient, name: string, carrier?: string, origin?: string) => {
   const room = new Room(`!${name}:example.org`, mx, VIEWER);
   const event = (type: string, sender: string, content: Record<string, unknown>) =>
@@ -81,7 +83,7 @@ const bindRouter = (room: Room, router: string) => {
 
 const mount = (
   mx: MatrixClient,
-  room: Room,
+  room: Room | undefined,
   computers?: NonNullable<ClientConfig['mindroom']>['computers'],
   preference: string | null = null
 ) => {
@@ -103,7 +105,7 @@ const mount = (
 
 beforeEach(() => {
   queryClient = new QueryClient();
-  vi.mocked(readOpenIdBinding).mockResolvedValue(true);
+  vi.mocked(readOpenIdBinding).mockClear().mockResolvedValue(true);
   send.mockReset().mockImplementation(async () => Response.json(agents()));
 });
 
@@ -521,4 +523,26 @@ it('aborts and discards a late answer when the viewer changes', async () => {
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
   await act(async () => answer.resolve(Response.json(agents(TEAM))));
   expect(result.current).toEqual(new Set([HELPER]));
+});
+
+it('discovers custom agents without an open room and clears trust when the client stops', async () => {
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await waitFor(() => expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true));
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    dispose();
+  }
+  expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+});
+
+it('does not discover or query rosters without an authenticated client', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
+  await act(async () => {});
+  expect(result.current.size).toBe(0);
+  expect(readOpenIdBinding).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });

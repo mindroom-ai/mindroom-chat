@@ -12,6 +12,7 @@ import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import { MEmote, MNotice, MText } from './MsgTypeRenderers';
@@ -422,6 +423,7 @@ function AgentTextMessage({
     content: renderableContent,
     longTextSource,
     fromMindroomAgent,
+    namedAsAgent: mEvent ? isMindroomAgentUserId(mEvent.getSender()) : fromMindroomAgent,
     hydrate: options.hydrateLongText ?? true,
   });
   const isThinkingPlaceholder =
@@ -664,13 +666,13 @@ export const renderAgentMessageContent = (
   } else if (matchesEnum(msgType, MsgType.Emote)) {
     textKind = 'emote';
   } else if (matchesEnum(msgType, MsgType.Notice)) {
-    const uiAction = content[CHAT_UI_ACTION_KEY];
+    const uiAction = fromMindroomAgent ? content[CHAT_UI_ACTION_KEY] : undefined;
     const editableUiAction =
       !!uiAction &&
       typeof uiAction === 'object' &&
       (uiAction as Record<string, unknown>).action === 'show_canvas';
     if (mEvent && uiAction && (!options.edited || editableUiAction)) {
-      const canvasTitle = fromMindroomAgent ? readCanvasNoticeTitle(content) : undefined;
+      const canvasTitle = readCanvasNoticeTitle(content);
       const uiActionButton = !options.readOnly && <ChatUiActionButton event={mEvent} />;
       const noticeElement = (
         <MNotice
@@ -722,7 +724,7 @@ export const renderAgentMessageContent = (
     ) : undefined;
   }
 
-  const isStreaming = isAiRunStreaming(content);
+  const isStreaming = fromMindroomAgent && isAiRunStreaming(content);
   const { pluginFormattedBody } = options;
   const pluginContent =
     !getFormattedMessageBody(content) && pluginFormattedBody

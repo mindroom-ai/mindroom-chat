@@ -15,6 +15,23 @@ import { mxcUrlToHttp as appMxcUrlToHttp } from '../app/matrix/mediaUrl';
 import { getStateEvent } from '../app/matrix/room';
 import { StateEvent } from '../app/matrix/types/room';
 
+import { isTrustedMindroomAgent } from '../app/matrix/protocol/agentTrustStore';
+
+export { useAgentTrustVersion } from '../app/matrix/hooks/useAgentTrustVersion';
+
+/** Whether this room's viewing account can trust agent-authored metadata from `userId`. */
+export const isRoomMindroomAgent = (room: Room, userId: unknown): boolean =>
+  isTrustedMindroomAgent(userId, room.myUserId, room);
+
+/** Whether a joined or invited member is a trusted MindRoom agent for this room's viewer. */
+export const hasActiveRoomMindroomAgent = (room: Room): boolean =>
+  room
+    .getMembers()
+    .some(
+      ({ membership, userId }) =>
+        (membership === 'join' || membership === 'invite') && isRoomMindroomAgent(room, userId)
+    );
+
 export { AuthenticatedImage } from '../app/avatars/AuthenticatedImage';
 export { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 export { useMediaAuthentication } from '../app/matrix/hooks/useMediaAuthentication';

@@ -8,59 +8,19 @@ import {
 } from 'matrix-js-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { getPowersLevelFromMatrixEvent } from '../hooks/usePowerLevels';
-import { getRoomCreators } from '../hooks/useRoomCreators';
-import { StateEvent } from '../types/room';
 import { isMindroomAgentUserIdForViewer } from './agentIdentity';
 import {
-  boundRoomRoster,
-  MINDROOM_ACCOUNTS_STATE_EVENT,
-  MINDROOM_ROUTER_STATE_EVENT,
-  trustedRoomAccountIds,
-  trustedRouterUserId,
-} from './routerBinding';
+  isAgentTrustStateEvent,
+  isMemberJoinedOrUnloaded,
+  roomBoundRoster,
+} from './roomAgentTrust';
+import { trustedRoomAccountIds } from './routerBinding';
+
+export { isAgentTrustStateEvent, roomBoundRoster } from './roomAgentTrust';
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
-const isMemberJoinedOrUnloaded = (room: Room, userId: string): boolean => {
-  const member = room.getMember(userId);
-  return member === null || member.membership === 'join';
-};
-
-const getRoomStateByKey = (
-  room: Room,
-  eventType: string,
-  stateKey: string
-): MatrixEvent | undefined =>
-  room.currentState
-    ?.getStateEvents(eventType)
-    .find((event) => event.getStateKey() === stateKey && !event.isRedacted?.());
-
-/**
- * The room's trusted `io.mindroom.router` binding and its `io.mindroom.accounts` roster, or
- * `undefined` when the room has no trusted router binding.
- */
-export const roomBoundRoster = (
-  room: Room
-): { boundUserId: string; roster: ReadonlySet<string> } | undefined => {
-  const binding = getRoomStateByKey(room, MINDROOM_ROUTER_STATE_EVENT, '');
-  if (!binding) return undefined;
-  const powerLevelsEvent = getRoomStateByKey(room, StateEvent.RoomPowerLevels, '');
-  const powerLevels = getPowersLevelFromMatrixEvent(powerLevelsEvent);
-  const createEvent = getRoomStateByKey(room, StateEvent.RoomCreate, '');
-  const creators = createEvent ? getRoomCreators(createEvent) : EMPTY_SET;
-  const boundUserId = trustedRouterUserId(
-    binding,
-    powerLevels,
-    creators,
-    powerLevelsEvent?.getContent()
-  );
-  if (!boundUserId) return undefined;
-  const rosterEvent = getRoomStateByKey(room, MINDROOM_ACCOUNTS_STATE_EVENT, boundUserId);
-  return { boundUserId, roster: boundRoomRoster(boundUserId, rosterEvent) };
-};
-
-/** The current trusted binding can vouch for a historical sender even after they leave. */
+/** Display-only roster recognition, including departed senders. Not an anchored trust check. */
 export const isRoomBoundAgent = (room: Room, userId: string): boolean => {
   const bound = roomBoundRoster(room);
   return !!bound && (bound.boundUserId === userId || bound.roster.has(userId));
@@ -79,12 +39,6 @@ export const roomTrustedAgents = (room: Room): ReadonlySet<string> => {
   }
   return trustedRoomAccountIds(bound.boundUserId, bound.roster, joined, EMPTY_SET);
 };
-
-/** State event types whose changes can alter which custom-username accounts are trusted in a room. */
-export const isAgentTrustStateEvent = (eventType: string): boolean =>
-  eventType === MINDROOM_ROUTER_STATE_EVENT ||
-  eventType === MINDROOM_ACCOUNTS_STATE_EVENT ||
-  eventType === (StateEvent.RoomPowerLevels as string);
 
 export type AgentRoomStateOptions = {
   /**

@@ -301,6 +301,7 @@ describe('initClient', () => {
     const initRustCrypto = vi.fn().mockResolvedValue(undefined);
     const setMaxListeners = vi.fn();
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       http: { authedRequest: vi.fn().mockResolvedValue({ device_keys: {} }) },
@@ -441,6 +442,7 @@ describe('initClient', () => {
     const setMaxListeners = vi.fn();
     const authedRequest = vi.fn().mockRejectedValue(new Error('network unavailable'));
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto: vi.fn().mockResolvedValue(undefined),
       http: { authedRequest },
@@ -479,6 +481,7 @@ describe('initClient', () => {
     });
     const authedRequest = vi.fn();
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto: vi.fn().mockResolvedValue(undefined),
       http: { authedRequest },
@@ -540,6 +543,7 @@ describe('initClient', () => {
     const initRustCrypto = vi.fn().mockResolvedValue(undefined);
     const setMaxListeners = vi.fn();
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       http: { authedRequest },
@@ -595,6 +599,7 @@ describe('initClient', () => {
 
     const initRustCrypto = vi.fn().mockResolvedValue(undefined);
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       http: { authedRequest },
@@ -627,6 +632,7 @@ describe('initClient', () => {
     });
     const initRustCrypto = vi.fn().mockResolvedValue(undefined);
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       http: {
@@ -663,6 +669,7 @@ describe('initClient', () => {
 
     const initRustCrypto = vi.fn().mockResolvedValue(undefined);
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       http: { authedRequest },
@@ -732,6 +739,7 @@ describe('initClient', () => {
         })
     );
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       http: { authedRequest: vi.fn().mockResolvedValue({ device_keys: {} }) },
@@ -808,6 +816,7 @@ describe('initClient', () => {
     const stopClient = vi.fn();
     const setMaxListeners = vi.fn();
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto,
       setMaxListeners,
@@ -870,6 +879,7 @@ describe('initClient', () => {
         return {} as unknown as IndexedDBCryptoStore;
       });
       vi.mocked(createMatrixClient).mockReturnValue({
+        stopClient: vi.fn(),
         getCrypto: ownCrypto,
         initRustCrypto: vi.fn().mockResolvedValue(undefined),
         http: { authedRequest: vi.fn().mockResolvedValue({ device_keys: {} }) },
@@ -916,6 +926,7 @@ describe('initClient', () => {
       return {} as unknown as IndexedDBCryptoStore;
     });
     const mx = {
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto: vi.fn().mockResolvedValue(undefined),
       http: { authedRequest: vi.fn().mockResolvedValue({ device_keys: {} }) },
@@ -986,6 +997,7 @@ describe('initClient', () => {
       });
       const refreshClient = { refreshToken };
       const matrixClient = {
+        stopClient: vi.fn(),
         getCrypto: ownCrypto,
         initRustCrypto: vi.fn().mockResolvedValue(undefined),
         http: { authedRequest: vi.fn().mockResolvedValue({ device_keys: {} }) },

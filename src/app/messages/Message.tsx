@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
   useCallback,
@@ -64,7 +65,7 @@ import { canEditEvent, getMemberAvatarMxc, getMemberDisplayName } from '../matri
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { copyToClipboard, selectableTextNear } from '../lib/dom';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { LongTextSource } from '../matrix/protocol/longText';
 import { getViaServers } from '../matrix/via-servers';
 import { MessageEditor } from './edit/MessageEditor';
@@ -1005,17 +1006,18 @@ export function Message({
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
-  const content = useMemo(
-    () => resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>(),
-    [mEvent, resolvedMessageContent]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const content = useMemo(() => {
+    void trustVersion;
+    return resolvedMessageContent ?? mEvent.getContent<Record<string, unknown>>();
+  }, [mEvent, resolvedMessageContent, trustVersion]);
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
   const { aiRunInfo, longTextSource, resolvedLongTextContent, longTextLoading } =
     useMessageControls(content, !!menuAnchor, mEvent);
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
-  const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
+  const toolRows = isTrustedMindroomAgent(senderId, client.getUserId() ?? undefined, room);
   const showMidTurn =
     !toolRows && confirmed && !edit && !onOpenInOriginalThread && !mEvent.isRedacted();
   // The sender edits their own confirmed text messages, long texts included.

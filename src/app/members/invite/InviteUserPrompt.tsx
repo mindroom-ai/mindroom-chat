@@ -62,7 +62,7 @@ import {
   grantRoomModeratorRights,
   hasModeratorMindroomAgent,
 } from './moderatorInvite';
-import { useDiscoverableMindroomAgents } from './useDiscoverableMindroomAgents';
+import { useKnownMindroomAgents } from './useDiscoverableMindroomAgents';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as modalCss from '../../ui/Modal500.css';
 import * as css from './InviteUserPrompt.css';
@@ -274,7 +274,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const creators = useRoomCreators(room);
   const tags = usePowerLevelTags(room);
   const me = client.getSafeUserId();
-  const knownAgentIds = useDiscoverableMindroomAgents(room);
+  const knownAgentIds = useKnownMindroomAgents();
   const cache = useUserDirectoryCache();
   const directUsers = useDirectUsers();
 

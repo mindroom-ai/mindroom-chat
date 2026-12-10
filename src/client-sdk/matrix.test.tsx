@@ -3,10 +3,17 @@ import { act, cleanup, render, renderHook, screen } from '@testing-library/react
 import { createClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  registerTrustClient,
+  setKnownMindroomAgents,
+} from '../app/matrix/protocol/agentTrustStore';
+import {
   AuthenticatedImage,
   getMemberDisplayName,
   getRoomPermissions,
   isMindroomAgentUserId,
+  isRoomMindroomAgent,
+  hasActiveRoomMindroomAgent,
+  useAgentTrustVersion,
   mxcUrlToHttp,
   useRoomPermissions,
 } from './matrix';
@@ -177,5 +184,45 @@ describe('mxcUrlToHttp', () => {
     expect(mxcUrlToHttp(client, 'mxc://example.org/avatar', true, 32, 32, 'crop')).toBe(
       'https://example.org/_matrix/client/v1/media/thumbnail/example.org/avatar?width=32&height=32&method=crop&allow_redirect=true'
     );
+  });
+});
+
+describe('room-aware agent trust', () => {
+  it('updates SDK consumers when viewer-authenticated discovery settles and is revoked', () => {
+    const client = createClient({ baseUrl: 'https://example.org', userId: MEMBER });
+    const room = new Room('!trust:example.org', client, MEMBER);
+    const custom = '@helper:example.org';
+    const foreign = '@mindroom_helper:foreign.example';
+    client.store.storeRoom(room);
+    room.currentState.setStateEvents(
+      [custom, foreign].map(
+        (sender) =>
+          new MatrixEvent({
+            type: 'm.room.member',
+            sender,
+            state_key: sender,
+            room_id: room.roomId,
+            content: { membership: 'join' },
+          })
+      )
+    );
+    const dispose = registerTrustClient(client);
+    try {
+      const { result } = renderHook(() => {
+        const version = useAgentTrustVersion(room.roomId);
+        return { version, active: hasActiveRoomMindroomAgent(room) };
+      });
+      const initial = result.current.version;
+      expect(result.current.active).toBe(false);
+      act(() => setKnownMindroomAgents(MEMBER, new Set([custom, foreign])));
+      expect(result.current.version).toBeGreaterThan(initial);
+      expect(result.current.active).toBe(true);
+      expect(isRoomMindroomAgent(room, custom)).toBe(true);
+      expect(isRoomMindroomAgent(room, foreign)).toBe(false);
+      act(dispose);
+      expect(result.current.active).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 });

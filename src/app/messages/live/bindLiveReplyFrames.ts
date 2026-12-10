@@ -15,7 +15,7 @@ import {
   getSyncedReplyPhase,
   hasSyncedStreamEnded,
 } from '../../matrix/client/syncedEdits';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { LIVE_FRAME_EVENT_TYPE, parseLiveFrame } from '../../matrix/protocol/liveFrame';
 import { isEventOrderedAfter } from '../../matrix/room';
 import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
@@ -66,7 +66,8 @@ export const bindLiveFrames = (
     const sender = event.getSender();
     const room = roomId ? mx.getRoom(roomId) : null;
     if (!roomId || !sender || !room) return;
-    if (!isMindroomAgentUserIdForViewer(sender, mx.getUserId() ?? undefined)) return;
+    const trusted = () => isTrustedMindroomAgent(sender, mx.getUserId(), room);
+    if (!trusted()) return;
     const content = event.getContent();
     const encrypted = room.hasEncryptionStateEvent();
     // An encrypted room accepts only encrypted frames.
@@ -77,7 +78,7 @@ export const bindLiveFrames = (
         const frameContent = encrypted
           ? await decryptFrame(roomId, sender, content.encrypted, ts)
           : content;
-        if (bound && frameContent !== undefined) receive(roomId, sender, frameContent);
+        if (bound && frameContent !== undefined && trusted()) receive(roomId, sender, frameContent);
       })
       // A frame that cannot be read is lost like any other; the queue must keep going.
       .catch(() => undefined);

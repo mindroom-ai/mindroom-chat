@@ -6,10 +6,8 @@ import type { CryptoCallbacks } from 'matrix-js-sdk/lib/crypto-api';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
-import {
-  installEventContentGuard,
-  trustAgentsOfViewer,
-} from '../../matrix/protocol/untrustedContent';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
+import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import { getReleasableEdits } from '../../matrix/room';
 import { removeSessionAndReload, removeStoredSession } from './sessionLifecycle';
 import { SYNC_ARCHIVE_TIMELINE_LIMIT } from '../../matrix/client/clientSyncPolicy';
@@ -355,7 +353,6 @@ export const initClient = async (
   const { userId, deviceId } = session;
   // Every event's content is read through the shape and trust checks, with this account's agents.
   installEventContentGuard();
-  trustAgentsOfViewer(userId);
   // A room's relations release the edits of a message the app has no use for any more.
   setReplacementRetentionPolicy(getReleasableEdits);
   const mx = createMatrixClient({
@@ -377,6 +374,13 @@ export const initClient = async (
   if (!continuity && (await serverHasDeviceIdentity(mx, session))) {
     throw new MissingCryptoStoreError(session.userId);
   }
+
+  const disposeTrust = registerTrustClient(mx);
+  const stopClient = mx.stopClient.bind(mx);
+  mx.stopClient = () => {
+    disposeTrust();
+    stopClient();
+  };
 
   setSyncArchiveTimelineLimit(store);
 

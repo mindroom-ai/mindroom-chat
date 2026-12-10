@@ -43,30 +43,30 @@ final class RoomTrustTests: XCTestCase {
     }
 
     func testTrustIsEmptyUntilAReadSucceeds() async {
-        let trust = RoomTrust(resolved: ["$cached"])
-        XCTAssertEqual(trust.accounts, [])
+        let trust = RoomTrust(userId: "@viewer:x", resolved: ["$cached"])
+        XCTAssertEqual(trust.accounts.agents, [])
         await read(trust, nil)
-        XCTAssertEqual(trust.accounts, [])
+        XCTAssertEqual(trust.accounts.agents, [])
         XCTAssertEqual(trust.resolved.roots, ["$cached"])
         await read(trust, state(roster: [helper]))
-        XCTAssertEqual(trust.accounts, [router, helper])
+        XCTAssertEqual(trust.accounts.agents, [router, helper])
         XCTAssertEqual(trust.resolved.roots, [])
     }
 
     func testAFailedReadKeepsTheLastGoodTrustAndResolvedThreads() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         await read(trust, state(roster: [helper]) + [resolvedTag("$done")])
         var changes = 0
         let subscription = trust.changed.sink { changes += 1 }
         defer { subscription.cancel() }
         await read(trust, nil)
-        XCTAssertEqual(trust.accounts, [router, helper])
+        XCTAssertEqual(trust.accounts.agents, [router, helper])
         XCTAssertEqual(trust.resolved.roots, ["$done"])
         XCTAssertEqual(changes, 0)
     }
 
     func testAChangedCallOriginIsObservedEvenWhenTheRoomTrustDoesNotChange() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         let config = WatchServerConfig(userId: "@viewer:x", defaultApiUrl: nil,
                                        trustedApiOrigins: ["https://first.example", "https://second.example"])
         var origins: [String] = []
@@ -86,7 +86,7 @@ final class RoomTrustTests: XCTestCase {
     }
 
     func testAThreadResolvedHereIsNotReopenedByAReadThatBeganBefore() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         // An open thread, or a notification, reads the room's state...
         let older = await suspendedRead(trust, state())
         // ...the person marks a thread done, which the server takes...
@@ -101,7 +101,7 @@ final class RoomTrustTests: XCTestCase {
     }
 
     func testThereIsOneReadAtATimeAndTheOtherCallersWaitForIt() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         let first = await suspendedRead(trust, state())
         var reads = 0
         let read: @MainActor () async -> [JSON]? = { reads += 1; return self.state(roster: [self.helper]) }
@@ -109,16 +109,16 @@ final class RoomTrustTests: XCTestCase {
         // another.
         let waiting = Task { await trust.refresh(read) }
         for _ in 0..<10 { await Task.yield() }
-        XCTAssertEqual(trust.accounts, [])
+        XCTAssertEqual(trust.accounts.agents, [])
         finishRead?.resume()
         await waiting.value
         await first.value
         XCTAssertEqual(reads, 0)
-        XCTAssertEqual(trust.accounts, [router])
+        XCTAssertEqual(trust.accounts.agents, [router])
     }
 
     func testTheStateIsReadWhenThatIsDue() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         var reads = 0
         var answer: [JSON]? = state()
         let read: @MainActor () async -> [JSON]? = { reads += 1; return answer }
@@ -137,16 +137,16 @@ final class RoomTrustTests: XCTestCase {
     }
 
     func testAClockSetBackAfterAReadThatSucceededReadsAgain() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         var reads = 0
         let read: @MainActor () async -> [JSON]? = { reads += 1; return self.state(roster: reads == 1 ? [self.helper] : []) }
         await trust.refresh(now: start, read)
-        XCTAssertEqual(trust.accounts, [router, helper])
+        XCTAssertEqual(trust.accounts.agents, [router, helper])
         // The clock went back an hour: how long ago the state was read cannot be told, so it is read again,
         // and an account taken off the roster since is not trusted for that hour and 5 minutes more.
         await trust.refresh(now: start.addingTimeInterval(-3600), read)
         XCTAssertEqual(reads, 2)
-        XCTAssertEqual(trust.accounts, [router])
+        XCTAssertEqual(trust.accounts.agents, [router])
         // From there on the 5 minutes count from the read at the new time.
         for seconds in [-3595, -3301] as [TimeInterval] { await trust.refresh(now: start.addingTimeInterval(seconds), read) }
         XCTAssertEqual(reads, 2)
@@ -155,9 +155,9 @@ final class RoomTrustTests: XCTestCase {
     }
 
     func testChangedSendsWithTheNewValuesAndOnlyWhenTheyChange() async {
-        let trust = RoomTrust()
+        let trust = RoomTrust(userId: "@viewer:x")
         var seen: [Set<String>] = []
-        let subscription = trust.changed.sink { seen.append(trust.accounts.union(trust.resolved.roots)) }
+        let subscription = trust.changed.sink { seen.append(trust.accounts.agents.union(trust.resolved.roots)) }
         defer { subscription.cancel() }
         await read(trust, state())
         await read(trust, state())
@@ -190,9 +190,9 @@ final class RoomTrustTests: XCTestCase {
         // What her read says goes to her trust: he trusts nobody yet, and has the resolved threads he had.
         finishRead?.resume()
         await underWay.value
-        XCTAssertEqual(annas.accounts, [router, helper])
+        XCTAssertEqual(annas.accounts.agents, [router, helper])
         XCTAssertEqual(annas.resolved.roots, ["$done"])
-        XCTAssertEqual(mine.accounts, [])
+        XCTAssertEqual(mine.accounts.agents, [])
         XCTAssertEqual(mine.resolved.roots, ["$mine"])
     }
 
@@ -200,7 +200,7 @@ final class RoomTrustTests: XCTestCase {
         // The last launch kept a thread as resolved that was opened again elsewhere since.
         var kept: Set<String> = ["$reopened"]
         var writes = 0
-        let trust = RoomTrust(resolved: kept)
+        let trust = RoomTrust(userId: "@viewer:x", resolved: kept)
         // A notification reads the room's state before the default room's model is there: nobody keeps it.
         await read(trust, state() + [resolvedTag("$done")])
         XCTAssertEqual(kept, ["$reopened"])
@@ -210,7 +210,7 @@ final class RoomTrustTests: XCTestCase {
         // ...a read that says the same writes nothing, and the next launch starts with the threads as they are.
         await read(trust, state(roster: [helper]) + [resolvedTag("$done")])
         XCTAssertEqual(writes, 1)
-        XCTAssertEqual(RoomTrust(resolved: kept).resolved.roots, ["$done"])
+        XCTAssertEqual(RoomTrust(userId: "@viewer:x", resolved: kept).resolved.roots, ["$done"])
         // From then on each change is kept: a read's, and a thread resolved here.
         await read(trust, state() + [resolvedTag("$done"), resolvedTag("$more")])
         XCTAssertEqual(kept, ["$done", "$more"])

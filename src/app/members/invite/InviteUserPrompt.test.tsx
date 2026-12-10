@@ -1,3 +1,5 @@
+import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
+import { DiscoverableMindroomAgentsFeature } from './useDiscoverableMindroomAgents';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Avatar, Text } from 'folds';
@@ -108,6 +110,7 @@ type MockMatrixClient = Pick<
   MatrixClient,
   | 'baseUrl'
   | 'getUserId'
+  | 'getAccessToken'
   | 'getSafeUserId'
   | 'getHomeserverUrl'
   | 'mxcUrlToHttp'
@@ -182,6 +185,7 @@ const makeMx = (getRoom: (roomId: string) => Room | null) => {
   const client: MockMatrixClient & { emit: typeof emit } = {
     baseUrl: 'https://example.org',
     getUserId: () => '@me:example.org',
+    getAccessToken: () => 'test',
     getSafeUserId: vi.fn(() => '@me:example.org'),
     getHomeserverUrl: vi.fn(() => 'https://example.org'),
     mxcUrlToHttp: vi.fn((mxcUrl: string) => `https://example.org/media/${mxcUrl}`),
@@ -294,6 +298,9 @@ const renderPrompt = (options: RenderOptions = {}) => {
   store.set(userDirectoryCacheAtom, options.cache ?? readyCache());
   const requestClose = options.requestClose ?? vi.fn();
   const queryClient = new QueryClient();
+  const disposeTrust = options.config
+    ? registerTrustClient(mx as unknown as MatrixClient)
+    : undefined;
 
   let renderer: ReactTestRenderer;
   act(() => {
@@ -303,6 +310,7 @@ const renderPrompt = (options: RenderOptions = {}) => {
           <ScreenSizeProvider value={options.screenSize ?? ScreenSize.Desktop}>
             <MatrixClientProvider value={mx as unknown as MatrixClient}>
               <ClientConfigProvider value={options.config ?? {}}>
+                {options.config && <DiscoverableMindroomAgentsFeature />}
                 <InviteUserPrompt room={room as unknown as Room} requestClose={requestClose} />
               </ClientConfigProvider>
             </MatrixClientProvider>
@@ -326,6 +334,13 @@ const renderPrompt = (options: RenderOptions = {}) => {
     );
   });
 
+  if (disposeTrust) {
+    const unmount = renderer!.unmount.bind(renderer!);
+    renderer!.unmount = () => {
+      unmount();
+      disposeTrust();
+    };
+  }
   return { renderer: renderer!, mx, room, store, requestClose };
 };
 

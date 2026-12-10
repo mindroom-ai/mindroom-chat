@@ -1,7 +1,6 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
-import { isRoomBoundAgent } from './agentRoomState';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
@@ -23,7 +22,7 @@ const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolea
   typeof sender === 'string' &&
   !!room &&
   (roomId === undefined || roomId === room.roomId) &&
-  (isMindroomAgentUserIdForViewer(sender, room.myUserId) || isRoomBoundAgent(room, sender));
+  isTrustedMindroomAgent(sender, room.myUserId, room);
 
 export const isSilentScheduledRawEvent = (
   event: {

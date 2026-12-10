@@ -99,26 +99,26 @@ const useRoutingConfig = (enabled = true) => {
  * change it. `unavailable` when only a trusted published server could be used and the binding
  * check failed.
  */
-export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
-  const { bindingState, trusted, deploymentUrl } = useRoutingConfig();
+export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled = true) => {
+  const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled && !!roomId);
   // A room the client does not know yet has no agent; its members render again once it does.
-  const room = mx.getRoom(roomId);
+  const room = enabled && roomId ? mx.getRoom(roomId) : null;
   const published = useRoomAgentServers(room);
-  const members = useRoomMembers(mx, roomId);
+  const members = useRoomMembers(mx, enabled ? roomId : undefined);
   const membersSettled = useMemberListSettled(room);
   const hasAgent = useMemo(() => hasJoinedAgent(members), [members]);
   const apiUrl = hasAgent
     ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
     : undefined;
   const transport =
-    room?.getMyMembership?.() === 'join'
+    roomId && room?.getMyMembership?.() === 'join'
       ? roomTransport(mx, roomId, members, published, apiUrl)
       : directMindroomTransport(mx, apiUrl);
   return {
     hasAgent,
     apiUrl,
     transport,
-    pending: bindingState === 'pending' || !membersSettled,
+    pending: !!roomId && (bindingState === 'pending' || !membersSettled),
     unavailable:
       bindingState === 'unavailable' &&
       hasAgent &&

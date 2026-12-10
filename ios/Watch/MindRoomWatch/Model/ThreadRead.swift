@@ -52,24 +52,24 @@ func threadEvents(_ jsons: [String]) -> ThreadEvents? {
 /// open thread and a notification all build here, so they fold the same voice echoes.
 @MainActor
 func threadSnapshot(_ events: ThreadEvents, trust: RoomTrust, userId: String) -> ThreadSnapshot {
-    ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId, now: Date(), trustedAccounts: trust.accounts)
+    ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId, now: Date(), trust: trust.accounts)
 }
 
-/// Sendable payload shared by the list and an open thread. Only threads with echoes keep the JSON needed
+/// Sendable payload shared by the list and an open thread. Only threads with a custom sender keep the JSON needed
 /// to apply a trust change without going back to the server.
 struct ThreadRead: Sendable {
     let snapshot: ThreadSnapshot
-    let echoJSON: [String]?
+    let trustJSON: [String]?
     let undecrypted: Bool
-    let accounts: Set<String>
+    let accounts: TrustedAccounts
     let startedAt: Date
 
     @concurrent
-    static func fetch(room: Room, rootId: String, userId: String, accounts: Set<String>) async -> ThreadRead? {
+    static func fetch(room: Room, rootId: String, userId: String, accounts: TrustedAccounts) async -> ThreadRead? {
         let startedAt = Date()
         guard let jsons = try? await room.loadOrFetchEventJsonWithRelations(eventId: rootId), !Task.isCancelled,
               let events = threadEvents(jsons) else { return nil }
-        let kept = ThreadSnapshot.kept(events).map { kept in
+        let kept = ThreadSnapshot.kept(events, ownUserId: userId).map { kept in
             ([kept.root] + kept.related).compactMap { event in
                 (try? JSONSerialization.data(withJSONObject: event)).map { String(decoding: $0, as: UTF8.self) }
             }
@@ -77,16 +77,16 @@ struct ThreadRead: Sendable {
         let undecrypted = events.root["type"] as? String == "m.room.encrypted"
             || events.related.contains { $0["type"] as? String == "m.room.encrypted" }
         let snapshot = ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId,
-                                            now: Date(), trustedAccounts: accounts)
-        return Self(snapshot: snapshot, echoJSON: kept, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
+                                            now: Date(), trust: accounts)
+        return Self(snapshot: snapshot, trustJSON: kept, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
     }
 
     @concurrent
-    func rebuild(userId: String, accounts: Set<String>) async -> ThreadRead? {
-        guard !Task.isCancelled, let echoJSON, let events = threadEvents(echoJSON) else { return nil }
+    func rebuild(userId: String, accounts: TrustedAccounts) async -> ThreadRead? {
+        guard !Task.isCancelled, let trustJSON, let events = threadEvents(trustJSON) else { return nil }
         let snapshot = ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId,
-                                            now: Date(), trustedAccounts: accounts)
-        return Self(snapshot: snapshot, echoJSON: echoJSON, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
+                                            now: Date(), trust: accounts)
+        return Self(snapshot: snapshot, trustJSON: trustJSON, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
     }
 }
 

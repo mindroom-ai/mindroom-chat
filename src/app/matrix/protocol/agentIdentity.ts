@@ -1,5 +1,5 @@
 import { KnownMembership, type RoomMember } from 'matrix-js-sdk';
-import { getMxIdLocalPart, getMxIdServer } from '../matrix';
+import { getMxIdLocalPart, getMxIdServer, isUserId } from '../matrix';
 import { AI_RUN_METADATA_KEY } from './aiRun';
 import { isRecord } from '../../lib/isRecord';
 
@@ -50,7 +50,7 @@ export const hasActiveMindroomAgent = (
  */
 export const isMindroomAgentUserIdForViewer = (userId: unknown, viewerUserId: unknown): boolean => {
   if (typeof userId !== 'string' || typeof viewerUserId !== 'string') return false;
-  if (!isMindroomAgentUserId(userId)) return false;
+  if (!isUserId(userId) || !isUserId(viewerUserId) || !isMindroomAgentUserId(userId)) return false;
   const targetServer = getMxIdServer(userId);
   const viewerServer = getMxIdServer(viewerUserId);
   return !!targetServer && targetServer === viewerServer;

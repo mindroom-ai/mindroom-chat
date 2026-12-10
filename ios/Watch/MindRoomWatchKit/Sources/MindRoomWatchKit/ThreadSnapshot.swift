@@ -100,7 +100,8 @@ public struct ThreadSnapshot: Equatable, Sendable {
     }
 
     public static func build(root: JSON, related: [JSON], ownUserId: String, now: Date,
-                             trustedAccounts: Set<String> = []) -> ThreadSnapshot {
+                             trust: TrustedAccounts = TrustedAccounts()) -> ThreadSnapshot {
+        let isAgent = { (userId: String?) in trust.isAgent(userId, viewer: ownUserId) }
         let rootId = root.eventId ?? ""
         var edits: [JSON] = []
         var reactions: [JSON] = []
@@ -146,7 +147,8 @@ public struct ThreadSnapshot: Equatable, Sendable {
         for message in messages {
             // A message only: an approval card with an echo's marks stays a card.
             guard let id = message.eventId, message["type"] as? String == "m.room.message",
-                  let sender = message["sender"] as? String, trustedAccounts.contains(sender),
+                  let sender = message["sender"] as? String, trust.agents.contains(sender),
+                  MindRoomAgent.sameServer(sender, ownUserId),
                   message.content["io.mindroom.thread_summary"] == nil,
                   let echo = VoiceEcho.transcript(message, latestEdit: edit(message)),
                   echo.voiceEventId != id,
@@ -176,7 +178,6 @@ public struct ThreadSnapshot: Equatable, Sendable {
         let conversation = messages.filter { message in
             !(message.eventId.map(hiddenEchoIds.contains) ?? false) && message.content["io.mindroom.thread_summary"] == nil
         }
-        let isAgent = { (userId: String?) in MindRoomAgent.isAgent(userId, viewer: ownUserId) }
         let message = { (event: JSON) -> Message in
             let id = event.eventId ?? ""
             let sender = event["sender"] as? String ?? ""
@@ -234,8 +235,9 @@ public struct ThreadSnapshot: Equatable, Sendable {
             isMessage(event) && !isFoldedSecretRequest(event, latestEdit: edit(event), isAgent: isAgent)
         }
         let reply = conversation.last { ($0["sender"] as? String) != ownUserId && isPreviewMessage($0) }.map(message)
-        let cards = conversation.compactMap(ApprovalCard.parse).map { $0.applying(edits: cardEdits, now: .distantPast) }
-        let decidable = cards.filter { isAgent($0.sender) && ($0.approverUserId == nil || $0.approverUserId == ownUserId) }
+        let cards = conversation.compactMap { ApprovalCard.parse($0, viewer: ownUserId, trust: trust) }
+            .map { $0.applying(edits: cardEdits, now: .distantPast) }
+        let decidable = cards.filter { $0.approverUserId == nil || $0.approverUserId == ownUserId }
         // As the web client: only the newest agent reply asks (not an internal relay of a message), until
         // the person writes or reacts, for 7 days, and only when it answers this person.
         var openQuestion: Question?
@@ -344,17 +346,14 @@ func mediaSource(_ content: JSON) -> String? {
 public typealias ThreadEvents = (root: JSON, related: [JSON])
 
 extension ThreadSnapshot {
-    /// Whether a message of the thread is marked as a voice echo: no trust changes a thread without one.
-    public static func hasEcho(_ events: ThreadEvents) -> Bool {
-        events.related.contains { $0["type"] as? String == "m.room.message" && jsonBool($0.content[VoiceEcho.flag]) == true }
-    }
-
-    /// What to keep of a thread's events to build it again when the room's trust changes. Nothing when it has
-    /// no voice echo (`hasEcho`). Else the events with, of each message's edits, only the one `build` shows
-    /// (`shownEdits`; a streamed reply has an edit for each step, with all of the text so far). A card's edits
-    /// all stay: a card reads each of them.
-    public static func kept(_ events: ThreadEvents) -> ThreadEvents? {
-        guard hasEcho(events) else { return nil }
+    /// Retain only what a rebuild needs: custom senders may gain or lose trust after a state read.
+    /// Of each message's edits, keep only the one `build` shows; a card's status edits all stay.
+    public static func kept(_ events: ThreadEvents, ownUserId: String) -> ThreadEvents? {
+        guard ([events.root] + events.related).contains(where: { event in
+            if event["type"] as? String == "m.room.message" && jsonBool(event.content[VoiceEcho.flag]) == true { return true }
+            guard let sender = event["sender"] as? String, sender != ownUserId else { return false }
+            return MindRoomAgent.sameServer(sender, ownUserId) && !MindRoomAgent.isAgent(sender, viewer: ownUserId)
+        }) else { return nil }
         let isEdit = { (event: JSON) in event.replacedEventId != nil && event["type"] as? String != ApprovalCard.eventType }
         let others = events.related.filter { !isEdit($0) }
         return (events.root, others + shownEdits(of: [events.root] + others, among: events.related.filter(isEdit)).values)

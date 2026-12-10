@@ -15,7 +15,7 @@ public enum CallServerResolver {
     public static func resolve(state: [JSON], userId: String, config: WatchServerConfig?,
                                allowLoopback: Bool = false) -> ResolvedCallServer? {
         // No config means the iPhone's policy is unknown, not that it permits discovery.
-        guard let server = homeserver(userId), let config, config.userId == userId else { return nil }
+        guard let config, config.userId == userId else { return nil }
         let defaultApiUrl = config.defaultApiUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasAllowlist = config.trustedApiOrigins != nil || !defaultApiUrl.isEmpty
         let configuredDefault = normalizeOrigin(defaultApiUrl, allowLoopback: allowLoopback)
@@ -25,11 +25,9 @@ public enum CallServerResolver {
         guard !hasAllowlist || !allowed.isEmpty else { return nil }
 
         // As on iPhone, a room roster alone cannot authorize a new API origin.
-        let trusted = hasAllowlist ? TrustedAccounts.inRoom(state: state) : []
         var agents = Set<String>()
         for event in state where event["type"] as? String == "m.room.member" {
-            guard let id = event["state_key"] as? String, homeserver(id) == server,
-                  trusted.isEmpty ? id.lowercased().hasPrefix("@mindroom_") : trusted.contains(id) else { continue }
+            guard let id = event["state_key"] as? String, MindRoomAgent.isAgent(id, viewer: userId) else { continue }
             if event.content["membership"] as? String == "join" { agents.insert(id) } else { agents.remove(id) }
         }
         guard !agents.isEmpty else { return nil }
@@ -63,13 +61,6 @@ public enum CallServerResolver {
         let defaultPort = scheme == "https" ? 443 : 80
         let suffix = port.flatMap { $0 == defaultPort ? nil : ":\($0)" } ?? ""
         return "\(scheme)://\(host.name)\(suffix)"
-    }
-
-    private static func homeserver(_ userId: String) -> Substring? {
-        guard userId.first == "@", let colon = userId.firstIndex(of: ":"),
-              colon > userId.index(after: userId.startIndex) else { return nil }
-        let server = userId[userId.index(after: colon)...]
-        return server.isEmpty ? nil : server
     }
 
     private enum Scope { case loopback, privateIP, remote }

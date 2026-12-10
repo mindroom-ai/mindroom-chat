@@ -188,7 +188,7 @@ final class ThreadModel: ObservableObject {
     private func trustChanged() {
         trustTask?.cancel()
         let accounts = trust.accounts
-        guard let read, read.accounts != accounts, read.echoJSON != nil else { return }
+        guard let read, read.accounts != accounts, read.trustJSON != nil else { return }
         trustTask = Task { [weak self, userId] in
             guard let next = await read.rebuild(userId: userId, accounts: accounts), !Task.isCancelled,
                   let self, !stopped, self.read?.startedAt == read.startedAt, trust.accounts == accounts else { return }

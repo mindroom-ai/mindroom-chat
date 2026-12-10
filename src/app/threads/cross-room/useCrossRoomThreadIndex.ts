@@ -1,3 +1,4 @@
+import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import {
   getRoomThreadSchedules,
   getThreadScheduledStatus,
@@ -811,6 +812,13 @@ export const useCrossRoomThreadIndex = () => {
       enqueueTrackedEntriesContainingEvent(room, event);
     };
 
+    const unsubscribeTrust = subscribeAgentTrust((roomId) => {
+      store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
+        if (roomId === undefined || entry.roomId === roomId) {
+          enqueueThread(entry.roomId, entry.threadRootId);
+        }
+      });
+    });
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(RoomStateEvent.Events, handleStateEvent);
     // Members fires after the SDK updates getMember(); Events fires before it.
@@ -824,6 +832,7 @@ export const useCrossRoomThreadIndex = () => {
       coalescer.clear();
       unsubscribePendingPins();
       unsubscribePendingTags();
+      unsubscribeTrust();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {
         controllerRef.current = undefined;
       }

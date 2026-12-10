@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { queryOptions, useQueries, type UseQueryResult } from '@tanstack/react-query';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { resolveComputerApiUrl } from '../../computer/api';
@@ -14,7 +14,13 @@ import { isRecord } from '../../lib/isRecord';
 import { readMindroomJson, readMindroomResponse } from '../../lib/mindroomHttp';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdServer, isUserId } from '../../matrix/matrix';
-import { roomBoundRoster } from '../../matrix/protocol/agentRoomState';
+import { roomBoundRoster } from '../../matrix/protocol/roomAgentTrust';
+import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import {
+  publishKnownMindroomAgents,
+  getKnownMindroomAgents,
+  subscribeAgentTrust,
+} from '../../matrix/protocol/agentTrustStore';
 import { joinedModelCandidates } from '../../matrix/runtimeDeviceTrust';
 
 const EMPTY: ReadonlySet<string> = new Set();
@@ -104,20 +110,21 @@ const installationKey = (
   if (!room) return route.directOrigin ?? route.key;
   // Distinct bound routers can share a deployment fallback origin.
   const router = roomBoundRoster(room)?.boundUserId;
-  if (router && getMxIdServer(router) === getMxIdServer(viewerId)) return router;
+  if (router && isMindroomAgentUserIdForViewer(router, viewerId)) return router;
   // Legacy rooms without a direct origin use the same-homeserver Matrix HTTP peer candidates.
   return route.directOrigin ?? joinedModelCandidates(mx, room).sort()[0] ?? route.key;
 };
 
-/** Viewer-authenticated instance rosters for the invite picker's display, not room trust or grants. */
-export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<string> => {
+/** The authenticated account's roster. The shell mounts it even when no room is selected. */
+export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> => {
+  const roomId = room?.roomId;
   const mx = useMatrixClient();
-  const viewerId = mx.getUserId();
+  const viewerId = mx.getAccessToken() ? mx.getUserId() : null;
   const deploymentUrl = resolveComputerApiUrl(useClientConfig().mindroom?.computers?.apiUrl);
   const [preference] = useComputerServicePreference();
-  const { urls } = useAgentServerDiscovery(); // Only exposes trusted origins once OpenID is bound.
-  const { pending, transport: roomTransport } = useRoomMindroomServer(mx, roomId);
-  const roomMap = useRoomMindroomServerMap(mx, !pending);
+  const { urls } = useAgentServerDiscovery(!!viewerId); // Only exposes trusted origins once OpenID is bound.
+  const { pending, transport: roomTransport } = useRoomMindroomServer(mx, roomId, !!viewerId);
+  const roomMap = useRoomMindroomServerMap(mx, !!viewerId && !pending);
   const primary = useMemo(() => {
     const routes: MindroomTransport[] = [];
     if (!pending && roomTransport) routes.push(roomTransport);
@@ -143,7 +150,7 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
       )
     );
     const installations = new Set<string>();
-    if (roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
+    if (roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
       installations.add(installationKey(mx, viewerId, roomId, roomTransport));
     }
     const routes: MindroomTransport[] = [];
@@ -164,11 +171,26 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
     return routes;
   }, [mx, viewerId, pending, roomId, roomTransport, roomMap, primary, primaryResults]);
   const fallbackResults = useRosters(mx, viewerId, fallback, true);
-  return useMemo(() => {
-    const ids = new Set<string>();
+  const ids = useMemo(() => {
+    const found = new Set<string>();
     for (const roster of [...primaryResults, ...fallbackResults]) {
-      for (const id of roster.ids ?? []) ids.add(id);
+      for (const id of roster.ids ?? []) found.add(id);
     }
-    return ids.size ? ids : EMPTY;
+    return found.size ? found : EMPTY;
   }, [primaryResults, fallbackResults]);
+  useEffect(() => {
+    if (viewerId) publishKnownMindroomAgents(mx, ids);
+  }, [mx, viewerId, ids]);
+  return ids;
+};
+
+export function DiscoverableMindroomAgentsFeature() {
+  useDiscoverableMindroomAgents();
+  return null;
+}
+
+export const useKnownMindroomAgents = (): ReadonlySet<string> => {
+  const mx = useMatrixClient();
+  const snapshot = () => getKnownMindroomAgents(mx.getUserId()) ?? EMPTY;
+  return useSyncExternalStore(subscribeAgentTrust, snapshot, snapshot);
 };

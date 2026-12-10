@@ -28,6 +28,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 `matrix` has the signed-in account's Matrix data, as the app reads it: `useMatrixClient()`, the account's `MatrixClient`;
 `useRoomMembers(client, roomId)`, the room's members (matrix-js-sdk's `RoomMember`, with `membership`, display `name` and avatar), rendered again on each change of a member's membership, name or power level, the full list loaded in the background, and after a switch to another room never the previous room's;
 `hasActiveMindroomAgent(members)`, the app's own test of a room with an agent: whether a member who has joined or is invited has a MindRoom agent's user ID, and `isMindroomAgentUserId(userId)`, its test of one user ID: whose localpart starts with `mindroom_`, in any letter case, on any homeserver, so both name agents but prove none;
+`isRoomMindroomAgent(room, userId)` and `hasActiveRoomMindroomAgent(room)` use the viewer's same-homeserver agent trust (prefix, an anchored room roster, or authenticated discovery). Call `useAgentTrustVersion(room.roomId)` in a component and include it in memo dependencies when reading trust or trust-filtered content; omit the room ID for a view spanning rooms. This trust does not authorize server origins or device access;
 `useRoomPermissions(room)`, what the room lets a user do, as the app answers it: `event(eventType, userId)` and `stateEvent(eventType, userId)` for sending events, `action(action, userId)` for `invite`, `kick`, `ban` and `redact`, and `notification(key, userId)` for a notification such as `room` (`@room`), from the room's power levels and, from room version 12, its creators, who outrank every level, rendered again when either changes;
 `getRoomPermissions(room)`, that answer read once from the room's current state, for code that is no component, such as a slash command's `run` or a room menu entry's `shows` and `run`;
 read it again for a later answer;
@@ -217,7 +218,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 76), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 77), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -297,6 +298,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 74 `matrix`'s `AuthenticatedImage`
 - version 75 `railTabs`, `room`'s `useThreadStatus` and `useThreadStatuses`, and `sidePanel` on `navigateRoom` and `navigateRoomThread`
 - version 76 `server`'s `MindroomHttp` and `useMindroomServerStatus().http`
+- version 77 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 
 ## Page zoom
 
