@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
-import { useRef } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DictationSendErrorNotice } from '../../composer/dictation/DictationSendErrorNotice';
@@ -20,25 +19,30 @@ const client = vi.hoisted(() => ({ getSafeUserId: () => '@alice:example.org' }))
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('./recoveryState', () => ({ useRecoveryState: vi.fn() }));
 vi.mock('../devices/serverEncryptionSetup', () => ({ hasServerEncryptionSetup: vi.fn() }));
-vi.mock('../verification/SecurityOverlay', () => ({
-  SecurityOverlay: ({
-    children,
-    onClose,
-    dismissible = true,
-  }: {
-    children: React.ReactNode;
-    onClose: () => void;
-    dismissible?: boolean;
-  }) => (
-    <div data-testid="overlay" data-dismissible={String(dismissible)}>
-      <button type="button" onClick={onClose}>
-        overlay-close
-      </button>
-      {children}
-      <DialogNoticeSlot />
-    </div>
-  ),
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
 }));
+vi.mock('../verification/SecurityOverlay', async (importOriginal) => {
+  const { SecurityOverlay } =
+    await importOriginal<typeof import('../verification/SecurityOverlay')>();
+  return {
+    SecurityOverlay: ({
+      children,
+      onClose,
+      dismissible = true,
+    }: React.ComponentProps<typeof SecurityOverlay>) => (
+      <SecurityOverlay onClose={onClose} dismissible={dismissible}>
+        <div data-testid="overlay" data-dismissible={String(dismissible)}>
+          <button type="button" onClick={onClose}>
+            overlay-close
+          </button>
+          {children}
+          <DialogNoticeSlot />
+        </div>
+      </SecurityOverlay>
+    ),
+  };
+});
 vi.mock('../verification/SecurityDialog', () => ({
   SecurityDialog: ({ title, children }: { title: string; children: React.ReactNode }) => (
     <section aria-label={title}>{children}</section>
@@ -176,14 +180,11 @@ const click = async (name: string) => {
 };
 
 function RecoveryCoverWithNotice() {
-  const dismissForNavigationRef = useRef<(() => boolean) | null>(null);
   const { pathname } = useLocation();
   return (
     <>
-      <RecoveryDialogRenderer dismissForNavigationRef={dismissForNavigationRef} />
-      <DictationSendErrorNotice
-        prepareToNavigate={() => dismissForNavigationRef.current?.() ?? true}
-      />
+      <RecoveryDialogRenderer />
+      <DictationSendErrorNotice />
       <output>{pathname}</output>
     </>
   );

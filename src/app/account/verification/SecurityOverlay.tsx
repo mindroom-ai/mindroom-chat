@@ -2,6 +2,7 @@ import { CSSProperties, ReactNode, useRef } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter, config, toRem } from 'folds';
 import { stopPropagation } from '../../lib/keyboard';
+import { useNoticeCoverDismiss } from '../../ui/noticeSlots';
 
 // The dialog fills the box, so the box is no wider than a folds dialog may grow: a wider one left
 // the dialog at its start, off the middle of the screen.
@@ -26,6 +27,7 @@ type SecurityOverlayProps = {
  * inside, neither closes nor is blocked.
  */
 export function SecurityOverlay({ onClose, dismissible = true, children }: SecurityOverlayProps) {
+  useNoticeCoverDismiss(onClose, dismissible);
   // The trap reads its options once; the refs carry later changes and the layer.
   const dismissibleRef = useRef(dismissible);
   dismissibleRef.current = dismissible;

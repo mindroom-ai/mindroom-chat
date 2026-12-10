@@ -28,20 +28,17 @@ import {
   withSearchParam,
 } from '../../routes/pathUtils';
 import { Surface } from '../../ui/glass/GlassPrimitives';
-import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
+import { coverNoticeSlotAtom, dismissNoticeCovers, pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { PageSlot } from '../../ui/noticeSlots.css';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import * as css from './DictationSendErrorNotice.css';
 
 type NoticeProps = {
-  /** Put away shell-owned covers. Return false to leave the notice in place for later. */
-  prepareToNavigate?: () => boolean;
+  /** Put away any other covers owned by the shell. */
+  onNavigate?: () => void;
 };
 
-function ErrorCard({
-  failure,
-  prepareToNavigate,
-}: NoticeProps & { failure: DetachedDictationError }) {
+function ErrorCard({ failure, onNavigate }: NoticeProps & { failure: DetachedDictationError }) {
   const { t } = useTranslation();
   const store = useStore();
   const client = useMatrixClient();
@@ -79,6 +76,8 @@ function ErrorCard({
     store.set(detachedDictationErrorAtom, (current) => (current === failure ? undefined : current));
   };
   const jumpToTarget = () => {
+    if (!dismissNoticeCovers(store)) return;
+    onNavigate?.();
     store.set(phoneNavDrawerOpenAtom, false);
     store.set(phoneSheetOpenAtom, false);
     store.set(phoneDrawerOpenAtom, {});
@@ -124,10 +123,7 @@ function ErrorCard({
         break;
     }
   };
-  const openTarget = () => {
-    if (prepareToNavigate?.() === false) return;
-    navigateAfterClosingImageViewer(store, jumpToTarget);
-  };
+  const openTarget = () => navigateAfterClosingImageViewer(store, jumpToTarget);
 
   return (
     <Surface variant="Critical" role="alert" data-cover-notice="" className={css.Card}>
@@ -171,12 +167,12 @@ function ErrorCard({
 }
 
 /** Non-blocking notice when a detached Finish & Send dictation fails or hears no speech elsewhere. */
-export function DictationSendErrorNotice({ prepareToNavigate }: NoticeProps) {
+export function DictationSendErrorNotice({ onNavigate }: NoticeProps) {
   const failure = useAtomValue(detachedDictationErrorAtom);
   const coverSlot = useAtomValue(coverNoticeSlotAtom);
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   if (!failure) return null;
   const slot = coverSlot ?? pageSlot;
-  const card = <ErrorCard failure={failure} prepareToNavigate={prepareToNavigate} />;
+  const card = <ErrorCard failure={failure} onNavigate={onNavigate} />;
   return slot ? createPortal(card, slot) : <div className={PageSlot({ phone: false })}>{card}</div>;
 }

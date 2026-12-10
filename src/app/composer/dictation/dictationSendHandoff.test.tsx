@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { useRef } from 'react';
+import i18n from 'i18next';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore } from 'jotai';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -8,6 +9,7 @@ import { createEditor, Node, Transforms, type Descendant, type Editor } from 'sl
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
+import french from '../../i18n/locales/fr.json';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
@@ -1604,6 +1606,41 @@ describe('dictationSendHandoff', () => {
     });
     expect(restoreReplyDraft).toHaveBeenCalledWith(replyDraft);
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
+  });
+
+  it('localizes a voice-root fallback in French without translating user-written text', async () => {
+    const store = createStore();
+    const room = makeRoom('!design:example.org', 'Design');
+    i18n.addResourceBundle('fr', 'translation', french);
+    await i18n.changeLanguage('fr');
+    try {
+      const cases = [
+        [{ msgtype: 'm.audio', 'm.voice': {}, 'm.audio': { duration: 1200 } }, 'Message vocal'],
+        [{ msgtype: 'm.text', body: 'Voice message' }, 'Voice message'],
+      ] as const;
+      for (const [content, threadTitle] of cases) {
+        const threadId = '$root';
+        const root = new MatrixEvent({ event_id: threadId, type: 'm.room.message', content });
+        const roomWithRoot = Object.assign(room, { findEventById: () => root });
+        const send = makeMockSession();
+        const input = makeStartInput({ store, room: roomWithRoot, session: send.session });
+        startDetachedDictationSend({
+          ...input,
+          ownerKey: getRoomInputDraftKey('@alice:example.org', room.roomId, threadId),
+          sendContext: { ...input.sendContext, threadId },
+        });
+        await failFinish(send);
+        expect(store.get(detachedDictationErrorAtom)?.target).toEqual({
+          kind: 'thread',
+          roomId: room.roomId,
+          threadId,
+          threadTitle,
+        });
+      }
+    } finally {
+      await i18n.changeLanguage('en');
+      i18n.removeResourceBundle('fr', 'translation');
+    }
   });
 
   it('targets the app-wide All threads composer rather than its send destination', async () => {

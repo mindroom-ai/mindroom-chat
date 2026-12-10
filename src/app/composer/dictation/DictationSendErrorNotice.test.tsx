@@ -5,6 +5,8 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { type ReactNode, useState } from 'react';
 import { createBrowserRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { ActivitySheet } from '../../activity/ActivitySheet';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { phoneDrawerOpenAtom } from '../../members/useMembersDrawer';
 import { ImageOverlay } from '../../messages/content/ImageOverlay';
@@ -21,6 +23,7 @@ import { userRoomProfileAtom } from '../../navigation/userRoomProfile';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
 import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
 import { NoticeSlot } from '../../ui/noticeSlots';
+import { Modal500 } from '../../ui/Modal500';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
 
@@ -30,6 +33,7 @@ vi.unmock('../../ui/glass/GlassPrimitives');
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('../../activity/ActivityList', () => ({ ActivityList: () => <p>No activity</p> }));
 
 const roomId = '!design:example.org';
 const sourceRoomId = '!notes:example.org';
@@ -47,6 +51,19 @@ const client = {
 function Address() {
   const { pathname, search } = useLocation();
   return <output>{pathname + search}</output>;
+}
+
+function LocalCover({ activity }: { activity: boolean }) {
+  const [open, setOpen] = useState(true);
+  const close = () => setOpen(false);
+  if (!open) return null;
+  return activity ? (
+    <ActivitySheet requestClose={close} />
+  ) : (
+    <Modal500 requestClose={close} fillPhoneScreen fitContent narrow>
+      <h2>Accounts</h2>
+    </Modal500>
+  );
 }
 
 function ImagePage() {
@@ -189,6 +206,40 @@ describe('DictationSendErrorNotice', () => {
     expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it.each(['Activity', 'Accounts'])(
+    'closes the locally owned %s dialog on a phone jump',
+    (title) => {
+      const store = createStore();
+      store.set(detachedDictationErrorAtom, {
+        ownerKey: 'draft',
+        roomName: 'Design',
+        kind: 'failed',
+        target: thread,
+      });
+      render(
+        <Provider store={store}>
+          <MatrixClientProvider value={client}>
+            <MemoryRouter initialEntries={['/threads/']}>
+              <ScreenSizeProvider value={ScreenSize.Mobile}>
+                <Address />
+                <LocalCover activity={title === 'Activity'} />
+                <DictationSendErrorNotice />
+              </ScreenSizeProvider>
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </Provider>
+      );
+
+      const dialog = screen.getByRole('dialog', { name: title });
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: `${failed}. Open Release checklist` })
+      );
+      expect(dialog.isConnected).toBe(false);
+      expect(screen.getByRole('status').textContent).toBe(`${roomPath}?threadId=%24release`);
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+    }
+  );
 
   it('consumes the image history entry before jumping and keeps the thread return address', async () => {
     window.history.replaceState(null, '', '/threads/');

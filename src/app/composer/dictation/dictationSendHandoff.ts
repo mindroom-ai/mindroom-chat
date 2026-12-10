@@ -1,3 +1,4 @@
+import i18n from 'i18next';
 import type { createStore } from 'jotai';
 import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import {
@@ -11,8 +12,8 @@ import {
 import { createParagraphElement, isEmptyEditor, withInlineElements } from '../../editor/utils';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import {
-  resolveThreadRootPreviewText,
-  resolveThreadSummaryInfo,
+  getThreadPrimarySummaryText,
+  resolveThreadPrimaryPresentation,
 } from '../../event-store/threads/threadPresentation';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
@@ -22,7 +23,6 @@ import { createSessionId, listSessions } from '../../matrix/session/sessions';
 import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
-import { revealDirectionControls } from '../../ui/directional';
 import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
 import {
@@ -299,19 +299,18 @@ const resolveThreadTitle = (
   const baseUrl = mx.getHomeserverUrl?.();
   const userId = mx.getUserId?.();
   const sessionId = baseUrl && userId ? createSessionId(baseUrl, userId) : undefined;
-  const summary = resolveThreadSummaryInfo({
-    preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, roomId).get(threadId),
-    thread,
-  })?.summaryText;
-  const preview = () =>
-    room &&
-    resolveThreadRootPreviewText({
-      room,
-      rootEvent: thread?.rootEvent ?? room.findEventById?.(threadId),
-      threadRootId: threadId,
-    });
-  const title = summary?.trim() || preview()?.trim();
-  return title ? revealDirectionControls(title) : undefined;
+  const preferredSummaryInfo = getThreadSummaryStateSnapshot(sessionId, roomId).get(threadId);
+  const presentation = room
+    ? resolveThreadPrimaryPresentation({
+        room,
+        thread,
+        rootEvent: thread?.rootEvent ?? room.findEventById?.(threadId),
+        threadRootId: threadId,
+        preferredSummaryInfo,
+      })
+    : { summaryText: preferredSummaryInfo?.summaryText, rootPreviewText: undefined };
+  const summaryText = presentation.summaryText?.trim() || undefined;
+  return getThreadPrimarySummaryText({ ...presentation, summaryText }, i18n.t)?.trim() || undefined;
 };
 
 const resolveErrorTarget = ({

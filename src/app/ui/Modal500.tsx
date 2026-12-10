@@ -8,6 +8,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { setOverlayOpener } from '../lib/overlayFocus';
+import { useNoticeCoverDismiss } from './noticeSlots';
 import * as css from './Modal500.css';
 
 interface Modal500Props {
@@ -78,6 +79,7 @@ export function Modal500({
   className,
   children,
 }: Modal500Props) {
+  useNoticeCoverDismiss(requestClose, !closeDisabled);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const fullScreen = phone && fillPhoneScreen;
   const modalRef = useModalRef(opener);

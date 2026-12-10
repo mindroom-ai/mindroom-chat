@@ -7,8 +7,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { atom, useAtomValue, useSetAtom } from 'jotai';
+import { atom, type createStore, useAtomValue, useSetAtom } from 'jotai';
 import { useInert } from '../lib/hooks/useInert';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { layerOf } from '../lib/overlayFocus';
 import * as css from './noticeSlots.css';
 
@@ -60,6 +61,31 @@ export const coverNoticeSlotAtom = atom((get) => {
   const dialogs = get(dialogNoticeSlotsAtom);
   return dialogs[dialogs.length - 1] ?? get(sheetNoticeSlotAtom) ?? get(drawerNoticeSlotAtom);
 });
+
+type NoticeCover = { canClose: () => boolean; close: () => void };
+const noticeCoversAtom = atom<readonly NoticeCover[]>([]);
+
+/** Let a cover's owner handle a notice jump with the same close action and lock as Escape. */
+export function useNoticeCoverDismiss(close: () => void, dismissible = true) {
+  const latest = useLatestRef({ close, dismissible });
+  const setCovers = useSetAtom(noticeCoversAtom);
+  useLayoutEffect(() => {
+    const cover = {
+      canClose: () => latest.current.dismissible,
+      close: () => latest.current.close(),
+    };
+    setCovers((covers) => [...covers, cover]);
+    return () => setCovers((covers) => covers.filter((entry) => entry !== cover));
+  }, [latest, setCovers]);
+}
+
+/** Check every lock first: closing an ancestor could discard a locked step in a nested cover. */
+export function dismissNoticeCovers(store: ReturnType<typeof createStore>): boolean {
+  const covers = store.get(noticeCoversAtom);
+  if (covers.some((cover) => !cover.canClose())) return false;
+  covers.toReversed().forEach((cover) => cover.close());
+  return true;
+}
 
 /** How long a notice takes to leave: the Normal motion token (ui/noticeMotion.css.ts) and a frame. */
 export const NOTICE_LEAVE_MS = 180;
