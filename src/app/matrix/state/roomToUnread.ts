@@ -118,7 +118,7 @@ const ignoredRootIdSet = (
 };
 
 /** Subtract each excluded thread once, then reconcile or clear the main timeline's counts. */
-const computeUnreadInfo = (
+export const computeUnreadInfo = (
   room: Room,
   receipts: OwnReadReceipt[],
   ignoredRootIds?: ReadonlySet<string>,
@@ -149,16 +149,6 @@ const computeUnreadInfo = (
 
   return { roomId: room.roomId, total: Math.max(0, total), highlight: Math.max(0, highlight) };
 };
-
-/**
- * The room's counts once the server applies the user's new receipts: an unthreaded receipt
- * reads everything, a threaded one only its thread or the main timeline.
- */
-export const getOptimisticReceiptUnreadInfo = (
-  room: Room,
-  receipts: OwnReadReceipt[],
-  ignoredRootIds?: ReadonlySet<string>
-): UnreadInfo => computeUnreadInfo(room, receipts, ignoredRootIds);
 
 const toUnreadAction = (
   mx: MatrixClient,

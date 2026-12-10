@@ -1,9 +1,9 @@
-import { MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../protocol/silentScheduleRun';
 import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../seenThreadRoots';
-import { getOptimisticReceiptUnreadInfo, getRoomUnreadAction } from './roomToUnread';
+import { computeUnreadInfo, getRoomUnreadAction } from './roomToUnread';
 
 const ROOM_ID = '!room:example.org';
 const THREAD_ID = '$thread-root';
@@ -11,14 +11,14 @@ const USER_ID = '@alice:example.org';
 
 afterEach(() => clearSeenThreadRoots(USER_ID));
 
-const makeMessageEvent = (eventId: string, sender = '@bob:example.org') =>
+const makeMessageEvent = (eventId: string, sender = '@bob:example.org', ts = 1) =>
   new MatrixEvent({
     content: {
       body: eventId,
       msgtype: 'm.text',
     },
     event_id: eventId,
-    origin_server_ts: 1,
+    origin_server_ts: ts,
     room_id: ROOM_ID,
     sender,
     type: 'm.room.message',
@@ -250,6 +250,36 @@ describe('getRoomUnreadAction', () => {
     });
   });
 
+  it('does not let an own redaction hide an older ignored notification from the recount', () => {
+    const redaction = new MatrixEvent({
+      ...makeMessageEvent('$redaction', USER_ID, 2).event,
+      type: EventType.RoomRedaction,
+      redacts: '$other',
+      content: {},
+    });
+    const room = makeRoom({ events: [makeMessageEvent(THREAD_ID), redaction], total: 1 });
+    const ignored = new Set([THREAD_ID]);
+
+    expect(getRoomUnreadAction(makeClient() as never, room as never, ignored)).toEqual({
+      type: 'DELETE',
+      roomId: ROOM_ID,
+    });
+  });
+
+  it('preserves an unloaded notification when the ignored root predates an own cached root', () => {
+    const room = makeRoom({
+      events: [],
+      threadRoots: [makeMessageEvent(THREAD_ID), makeMessageEvent('$own', USER_ID, 2)],
+      total: 1,
+    });
+    const ignored = new Set([THREAD_ID]);
+
+    expect(getRoomUnreadAction(makeClient() as never, room as never, ignored)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 0 },
+    });
+  });
+
   it('does not look outside the live timeline after reaching the read marker', () => {
     const room = makeRoom({
       events: [makeMessageEvent('$read')],
@@ -454,7 +484,7 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
   });
 });
 
-describe('getOptimisticReceiptUnreadInfo', () => {
+describe('computeUnreadInfo', () => {
   it('clears all unread counts for an explicit unthreaded receipt', () => {
     const room = makeRoom({
       events: [makeMessageEvent('$main')],
@@ -463,7 +493,7 @@ describe('getOptimisticReceiptUnreadInfo', () => {
     });
 
     expect(
-      getOptimisticReceiptUnreadInfo(room as never, [
+      computeUnreadInfo(room as never, [
         {
           unthreaded: true,
         },
@@ -486,7 +516,7 @@ describe('getOptimisticReceiptUnreadInfo', () => {
     });
 
     expect(
-      getOptimisticReceiptUnreadInfo(room as never, [
+      computeUnreadInfo(room as never, [
         {
           threadId: MAIN_ROOM_TIMELINE,
           unthreaded: false,
@@ -508,7 +538,7 @@ describe('getOptimisticReceiptUnreadInfo', () => {
     });
 
     expect(
-      getOptimisticReceiptUnreadInfo(room as never, [
+      computeUnreadInfo(room as never, [
         {
           threadId: THREAD_ID,
           unthreaded: false,

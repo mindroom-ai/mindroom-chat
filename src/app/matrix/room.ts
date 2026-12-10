@@ -808,16 +808,16 @@ export const getSuppressedMainUnreadCounts = (
   const loadedSuppressed = { total: 0, highlight: 0 };
   const saturated = () =>
     loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight;
+  const affectsMainUnread = (event: MatrixEvent) =>
+    event.getStateKey() === undefined &&
+    !event.isRedacted() &&
+    !matchesEnum(event.getType(), EventType.RoomRedaction) &&
+    relationType(event) !== RelationType.Thread &&
+    !reactionOrEditEvent(event);
 
   // Also reports an own message that ends the live-timeline walk.
   const classify = (event: MatrixEvent): boolean => {
-    if (
-      event.getStateKey() !== undefined ||
-      event.isRedacted() ||
-      relationType(event) === RelationType.Thread ||
-      reactionOrEditEvent(event)
-    )
-      return false;
+    if (!affectsMainUnread(event)) return false;
     if (event.getSender() === selfId) return !isSilentScheduledEvent(event, room);
     // encryptedRoomCounts already excludes silent scheduled events from local encrypted counts
     // and keeps sync-gap fallback counts conservative.
@@ -866,20 +866,32 @@ export const getSuppressedMainUnreadCounts = (
 
   if (!reachedReadBoundary) {
     // A limited sync can leave a root outside the live window but in the thread list or cache.
+    const threads = room.getThreads?.() ?? [];
+    // Thread-list order follows reply activity, not the roots' timestamps.
+    let offWindowReadTs = readTs;
+    for (const { rootEvent: root } of threads) {
+      if (
+        root?.getSender() === selfId &&
+        affectsMainUnread(root) &&
+        !isSilentScheduledEvent(root, room)
+      ) {
+        offWindowReadTs = Math.max(offWindowReadTs, root.getTs());
+      }
+    }
     const classifyRoot = (root: MatrixEvent | undefined) => {
       const id = root?.getId();
       if (!root || !id || seenIds.has(id) || id === readUpToId) return;
-      if (root.getTs() <= readTs || root.getSender() === selfId) return;
+      if (root.getTs() <= offWindowReadTs || root.getSender() === selfId) return;
       seenIds.add(id);
       classify(root);
     };
-    for (const thread of room.getThreads?.() ?? []) {
+    for (const thread of threads) {
       classifyRoot(thread.rootEvent);
       if (saturated()) return { total: 0, highlight: 0 };
     }
     for (const rootId of [
       ...(ignoredRootIds ?? []),
-      ...getSeenThreadRootIdsAfter(selfId, room.roomId, readTs),
+      ...getSeenThreadRootIdsAfter(selfId, room.roomId, offWindowReadTs),
     ]) {
       if (seenIds.has(rootId)) continue;
       classifyRoot(room.findEventById?.(rootId));

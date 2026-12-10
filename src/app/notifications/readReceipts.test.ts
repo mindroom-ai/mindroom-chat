@@ -399,6 +399,30 @@ describe('markRoomAndThreadsAsRead', () => {
     }
   );
 
+  it('prunes seen roots to the fetched target, not the newer receipt echo', async () => {
+    const target = makeMessageEvent('$fetched', 2);
+    const newerRoot = makeMessageEvent('$newer', 3);
+    rememberSeenThreadRoot(USER_ID, ROOM_ID, target, 0);
+    rememberSeenThreadRoot(USER_ID, ROOM_ID, newerRoot, 0);
+    onTestFinished(() => clearSeenThreadRoots(USER_ID));
+    // The server target isn't loaded into the live timeline or findEventById.
+    const room = { ...makeRoom([]), getReadReceiptForUserId: vi.fn() };
+    const mx = {
+      ...makeClient(room),
+      createMessagesRequest: vi.fn().mockResolvedValue({ chunk: [target.event] }),
+    };
+    mx.sendReadReceipt.mockImplementation(() => {
+      room.getReadReceiptForUserId.mockReturnValue({ eventId: target.getId(), data: { ts: 4 } });
+      return Promise.resolve();
+    });
+
+    await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+
+    expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(target, ReceiptType.Read, true);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, target.getId())).toBe(false);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, newerRoot.getId())).toBe(true);
+  });
+
   it('prefers the known thread tail over an equal-timestamp main event', async () => {
     const reply = makeThreadReplyEvent('$reply', 3);
     const room = {

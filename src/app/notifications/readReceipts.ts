@@ -502,5 +502,5 @@ export const markRoomAndThreadsAsRead = async (
     // The SDK echoes even a failed receipt locally. Keep the seen roots for the next reload.
     return;
   }
-  if (userId) forgetReadThreadRoots(userId, roomId, getMainTimelineReadTs(room, userId));
+  if (userId) forgetReadThreadRoots(userId, roomId, target.getTs());
 };
