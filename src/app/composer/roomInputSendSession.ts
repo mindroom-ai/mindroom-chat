@@ -180,6 +180,15 @@ export const resolveRoomInputSendStep = (
     return { kind: 'wait' };
   }
 
+  // A pending pane holds the whole batch until the user deals with any failed upload.
+  if (
+    session.holdTextOnFailure &&
+    !session.firstSendStarted &&
+    pendingFiles.some((file) => uploadMap.get(file)?.status === UploadStatus.Error)
+  ) {
+    return { kind: 'wait' };
+  }
+
   if (
     session.mode === 'auto-thread-upload-root' &&
     !session.rootEventId &&
@@ -201,14 +210,6 @@ export const resolveRoomInputSendStep = (
       return { kind: 'send-text' };
     }
 
-    return { kind: 'wait' };
-  }
-
-  if (
-    session.holdTextOnFailure &&
-    !session.firstSendStarted &&
-    pendingFiles.some((file) => uploadMap.get(file)?.status === UploadStatus.Error)
-  ) {
     return { kind: 'wait' };
   }
 

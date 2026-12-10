@@ -517,17 +517,12 @@ const isReleasableTooLargeItem = (
 // active send session while keeping them staged on the board so Compress (.zip) is available
 // immediately. Large paste attachments are not zip-eligible and keep their existing enrollment.
 const releaseTooLargeUploads = (session: SendSession, paneWatched: boolean) => {
+  if (paneWatched && session.holdTextOnFailure && !session.firstSendStarted) return false;
   const { staged, enrolled, uploads } = session.composer.attachments.snapshot(session.roomId);
   const itemsByFile = new Map([...enrolled, ...staged].map((item) => [item.file, item]));
   const uploadMap = new Map((session.uploads ?? uploads).map((upload) => [upload.file, upload]));
   const droppedFiles = session.orderedFiles.filter(
     (file) =>
-      !(
-        paneWatched &&
-        session.holdTextOnFailure &&
-        !session.firstSendStarted &&
-        file === session.orderedFiles[0]
-      ) &&
       !session.sentFiles.has(file) &&
       isReleasableTooLargeItem(itemsByFile.get(file), uploadMap.get(file))
   );
@@ -881,9 +876,9 @@ export const useRoomInputSendSessionController = ({
             !session.failFast &&
             releaseTooLargeUploads(session, paneWatched) &&
             session.holdTextOnFailure &&
-            session.orderedFiles.length === 0
+            !session.firstSendStarted
           ) {
-            // Back exposes Compress again, but it is not consent to send the caption on its own.
+            // Back exposes Compress again, but it is not consent to send an incomplete batch.
             session.cancelled = true;
             clearSendSession(sendSlot);
             return;
@@ -1103,6 +1098,37 @@ export const useRoomInputSendSessionController = ({
         onTextConsumed?.();
       };
       const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
+      const uploadByFile = new Map(
+        (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
+      );
+      const isWaitingOnUpload = ({ file }: TUploadItem) => {
+        const status = uploadByFile.get(file)?.status;
+        return (
+          status === UploadStatus.Loading || status === UploadStatus.Idle || status === undefined
+        );
+      };
+      const openPendingPane = (
+        id: string,
+        target: RoomInputSendContext,
+        items: TUploadItem[]
+      ): boolean => {
+        if (
+          !target.threadingEnabled ||
+          target.threadId ||
+          target.replyDraft ||
+          textContent?.['m.relates_to'] ||
+          target.forkStart ||
+          !items.some(isWaitingOnUpload) ||
+          !projection?.thread?.open(id)
+        )
+          return false;
+        // Start any file whose card has not mounted yet before the full-width pane takes over.
+        items.forEach((item) => {
+          if (uploadByFile.get(item.file)?.status === UploadStatus.Idle)
+            composer.retryUpload?.(item);
+        });
+        return true;
+      };
       const selectCandidates = () => {
         // A file belongs to at most one active or queued send. Use the live board copy at start.
         const heldFiles = new Set([
@@ -1205,6 +1231,7 @@ export const useRoomInputSendSessionController = ({
           if (files?.length) claimOwner.clearEnrollment(files);
         };
         let pending: ReturnType<typeof createPendingSubmissionLifecycle> | undefined;
+        let queuedProjection = projection;
         const queued: SendSlot['queued'][number] = {
           files,
           skipFiles: [...(skipFiles ?? [])],
@@ -1224,7 +1251,7 @@ export const useRoomInputSendSessionController = ({
               .start?.(
                 {
                   submissionId,
-                  projection,
+                  projection: queuedProjection,
                   skipFiles: [...queued.skipFiles, ...(existingSession.releasedFiles ?? [])],
                   originDraft,
                   textContent,
@@ -1253,7 +1280,7 @@ export const useRoomInputSendSessionController = ({
         };
         activeSlot.queued.push(queued);
         if (queuedItems?.length) attachments.enroll(queuedItems);
-        if (queuedId && projection) {
+        if (queuedId && projection && queuedItems) {
           const cancel = (accountExit = false) => {
             const index = activeSlot.queued.indexOf(queued);
             if (index === -1) return;
@@ -1279,6 +1306,11 @@ export const useRoomInputSendSessionController = ({
             onTextConsumed?.();
             notifySlot(activeSlot);
           };
+          const mode = getRoomInputSendMode({
+            ...nextContext,
+            attachmentCount: files?.length ?? 0,
+            hasText: Boolean(textContent),
+          });
           pending = createPendingSubmissionLifecycle(
             store,
             mx,
@@ -1288,24 +1320,23 @@ export const useRoomInputSendSessionController = ({
               roomId: nextContext.roomId,
               composerContext: targetComposerContext,
               stagedDraftKey: originDraft?.stagedDraftKey,
-              mode: getRoomInputSendMode({
-                ...nextContext,
-                attachmentCount: files?.length ?? 0,
-                hasText: Boolean(textContent),
-              }),
+              mode,
             },
             textContent,
             { cancel: () => cancel(), onAccountExit: () => cancel(true) }
           );
           pending.publish({ phase: 'uploading', orderedFiles: files ?? [] });
+          // Capture the pane decision at Send, not when this entry reaches the front of the queue.
+          queuedProjection = {
+            ...projection,
+            paneOpened:
+              projection.paneOpened ?? openPendingPane(queuedId, nextContext, queuedItems),
+          };
         }
         notifySlot(activeSlot);
         return;
       }
 
-      const uploadByFile = new Map(
-        (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
-      );
       const candidateItems = selectCandidates();
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
         !projection?.paneOpened &&
@@ -1341,12 +1372,7 @@ export const useRoomInputSendSessionController = ({
         roomId,
         forkStart
       );
-      const waitingOnFiles = sendFiles.some((file) => {
-        const status = uploadByFile.get(file)?.status;
-        return (
-          status === UploadStatus.Loading || status === UploadStatus.Idle || status === undefined
-        );
-      });
+      const waitingOnFiles = sendItems.some(isWaitingOnUpload);
       const session = createSendSession(sendContext, sendFiles, {
         submissionId,
         projection:
@@ -1403,21 +1429,11 @@ export const useRoomInputSendSessionController = ({
           },
         });
         if (
-          !session.projection.paneOpened &&
-          waitingOnFiles &&
-          session.mode !== 'existing-thread' &&
-          !sendContext.replyDraft &&
-          !textContent?.['m.relates_to'] &&
-          !forkStart &&
-          session.projection.thread?.open(id)
+          session.projection.paneOpened === undefined &&
+          openPendingPane(id, sendContext, sendItems)
         ) {
           session.projection = { ...session.projection, paneOpened: true };
           session.holdTextOnFailure = true;
-          // Start any file whose card has not mounted yet before the full-width pane takes over.
-          sendItems.forEach((item) => {
-            const status = uploadByFile.get(item.file)?.status;
-            if (status === UploadStatus.Idle) composer.retryUpload?.(item);
-          });
         }
         session.publish?.('uploading');
       } else if (submissionId) {

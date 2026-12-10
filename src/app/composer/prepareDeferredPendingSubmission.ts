@@ -6,6 +6,7 @@ import { isTooLargeError } from '../matrix/matrix';
 import { isUploadItemReady, type TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { createPendingSubmissionLifecycle, isPendingThreadWatched } from './pendingSubmissions';
 import {
+  hasPasteMarkerInText,
   prepareAndUploadDeferredAttachments,
   type AttachmentSnapshot,
   type RoomInputAttachmentAccess,
@@ -146,10 +147,12 @@ export const prepareDeferredPendingSubmission = async ({
           },
         }),
       ]);
-      if (!result || result.aborted || isAborted() || !canSend() || result.missingPasteMarker)
-        return;
+      if (!result || result.aborted || isAborted() || !canSend()) return;
       items = result.uploadedItems;
       const failed = selected().filter((item) => !items.some(({ file }) => file === item.file));
+      // A failed paste still on the board can be retried in the pane. A missing card cannot.
+      if (result.missingPasteMarker && (!paneOpened || !hasPasteMarkerInText(textContent, failed)))
+        return;
       if (!paneOpened || failed.length === 0) break;
       if (!canRecover()) return;
       const errors = failed.flatMap((item) => {

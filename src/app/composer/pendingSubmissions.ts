@@ -15,6 +15,7 @@ export type PendingThread = {
 export type SubmissionProjection = {
   origin: SubmissionOrigin;
   thread?: PendingThread;
+  /** Once decided at capture, delivery must not open the pane again. */
   paneOpened?: boolean;
 };
 export type SubmissionIdentity = {

@@ -459,13 +459,135 @@ describe('pending submissions', () => {
     return { file, promote, started };
   };
   const changeUpload = (api: HarnessApi, upload: Upload) => {
-    api.uploadsRef.current = [upload];
+    api.uploadsRef.current = [
+      ...api.uploadsRef.current.filter(({ file }) => file !== upload.file),
+      upload,
+    ];
     const uploadAtom = roomUploadAtomFamily(upload.file);
     if (upload.status === UploadStatus.Error)
       getDefaultStore().set(uploadAtom, { error: upload.error });
     if (upload.status === UploadStatus.Success)
       getDefaultStore().set(uploadAtom, { mxc: upload.mxc });
   };
+
+  it.each(['offline', 'too large'])(
+    'holds a ready root when its sibling fails: %s',
+    async (reason) => {
+      const retryUpload = vi.fn();
+      const { api, mx, unmount } = renderHarness({ retryUpload });
+      const first = createFile('first.txt');
+      const second = createFile('second.txt');
+      api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
+      api.uploadsRef.current = [loadingUpload(first), loadingUpload(second)];
+      const promote = vi.fn(() => true);
+      await act(async () =>
+        api.startSendSession({
+          submissionId: id,
+          textContent: { msgtype: 'm.text', body: 'caption' },
+          projection: {
+            origin: 'room',
+            thread: { open: () => true, isSelected: () => true, promote },
+          },
+        })
+      );
+      await act(async () => changeUpload(api, successUpload(first)));
+      expect(mx.sendMessage).not.toHaveBeenCalled();
+      const tooLarge = reason === 'too large';
+      const error = tooLarge
+        ? new MatrixError({ errcode: 'M_TOO_LARGE', error: reason }, 413)
+        : new Error(reason);
+      await act(async () => changeUpload(api, { file: second, status: UploadStatus.Error, error }));
+      const pending = readPendingSubmission(mx as never, id);
+      expect(pending).toMatchObject({
+        orderedFiles: [first, second],
+        phase: 'failed',
+        firstSendStarted: false,
+        cancel: expect.any(Function),
+        sendTextOnly: expect.any(Function),
+      });
+      expect(promote).not.toHaveBeenCalled();
+      expect(mx.sendMessage).not.toHaveBeenCalled();
+
+      if (tooLarge) {
+        expect(pending?.retry).toBeUndefined();
+        await act(async () => pending?.sendTextOnly?.());
+        expect(sentBodies(mx)).toEqual(['caption']);
+        expect(api.selectedFilesRef.current.map(({ file }) => file)).toEqual([first, second]);
+      } else {
+        await act(async () => pending?.retry?.());
+        expect(retryUpload).toHaveBeenCalledExactlyOnceWith(createUploadItem(second));
+        await act(async () => changeUpload(api, successUpload(second)));
+        expect(sentBodies(mx)).toEqual([first.name, second.name, 'caption']);
+      }
+      expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+      unmount();
+    }
+  );
+
+  it.each([
+    { beforeDispatch: true, back: false },
+    { beforeDispatch: true, back: true },
+    { beforeDispatch: false, back: true },
+  ])(
+    'opens a queued new-thread pane on Send, not on dispatch (%j)',
+    async ({ beforeDispatch, back }) => {
+      const onRoomMessageSent = vi.fn();
+      const { api, mx, unmount } = renderHarness({ onRoomMessageSent });
+      let selected: string | undefined;
+      const navigate = vi.fn();
+      const open = vi.fn((id: string) => {
+        selected = id;
+        return true;
+      });
+      const projection = {
+        origin: 'room' as const,
+        thread: {
+          open,
+          isSelected: (id: string) => selected === id,
+          promote: (id: string, _roomId: string, eventId: string) => {
+            if (selected !== id) return false;
+            selected = undefined;
+            navigate(eventId);
+            return true;
+          },
+        },
+      };
+      const send = async (id: string, file: File) => {
+        api.selectedFilesRef.current.push(createUploadItem(file));
+        api.uploadsRef.current.push(loadingUpload(file));
+        await act(async () =>
+          api.startSendSession({
+            submissionId: id,
+            projection,
+            textContent: { msgtype: 'm.text', body: id },
+          })
+        );
+      };
+      const first = createFile('first.txt');
+      const second = createFile('second.txt');
+      await send('first', first);
+      expect(selected).toBe('first');
+      selected = undefined; // Back leaves the first upload running.
+      await send('second', second);
+      expect(selected).toBe('second');
+      expect(readPendingSubmission(mx as never, 'second')?.orderedFiles).toEqual([second]);
+      expect(mx.sendMessage).not.toHaveBeenCalled();
+      if (back) selected = undefined;
+
+      if (beforeDispatch) await act(async () => changeUpload(api, successUpload(second)));
+      await act(async () => changeUpload(api, successUpload(first)));
+      if (!beforeDispatch) {
+        expect(sentBodies(mx)).toEqual([first.name, 'first']);
+        await act(async () => changeUpload(api, successUpload(second)));
+      }
+      expect(sentBodies(mx)).toEqual([first.name, 'first', second.name, 'second']);
+      expect(open.mock.calls).toEqual([['first'], ['second']]);
+      expect(onRoomMessageSent).not.toHaveBeenCalled();
+      expect(navigate.mock.calls).toEqual(back ? [] : [['$event-2']]);
+      expect(readPendingSubmission(mx as never, 'second')).toBeUndefined();
+      unmount();
+    }
+  );
 
   it('fences cancellation before a ready upload can wake the sender and restores the captured draft once', async () => {
     const { api, editor, mx, unmount } = renderHarness({ threadId: '$existing' });
@@ -642,10 +764,7 @@ describe('pending submissions', () => {
       })
     );
     unmount();
-    await act(async () => {
-      changeUpload(api, successUpload(root));
-      api.uploadsRef.current.push(successUpload(child));
-    });
+    await act(async () => changeUpload(api, successUpload(root)));
     expect(sentBodies(mx)).toEqual([root.name]);
     await act(async () => rootSend.resolve({ event_id: '$confirmed' }));
     expect(promote).toHaveBeenCalledExactlyOnceWith(id, '!room:example.org', '$confirmed');
