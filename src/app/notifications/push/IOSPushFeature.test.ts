@@ -12,6 +12,7 @@ import {
   syncNativeNotificationAvatars,
 } from '../../native/nativeNotifications';
 import {
+  checkIOSPushPermission,
   clearIOSPushState,
   getIOSPushEnabled,
   getIOSPushPermission,
@@ -842,6 +843,67 @@ describe('NativeIOSPushFeature', () => {
       renderer.unmount();
     }
   );
+
+  it.each(['denied', 'granted'] as const)(
+    'waits for a live %s result before using a cached grant',
+    async (receive) => {
+      state.signInRequired = false;
+      await expect(checkIOSPushPermission()).resolves.toBe('granted');
+      let answer!: () => void;
+      state.permissionPending = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      state.permission = receive;
+
+      const renderer = await mount();
+      expect(registerIOSPush).not.toHaveBeenCalled();
+      expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
+
+      await act(async () => answer());
+      const expected = receive === 'granted' ? 1 : 0;
+      expect(registerIOSPush).toHaveBeenCalledTimes(expected);
+      expect(syncNativeNotificationAccount).toHaveBeenCalledTimes(expected);
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('does not use a cached grant if the live check fails', async () => {
+    state.signInRequired = false;
+    await checkIOSPushPermission();
+    vi.mocked(PushNotifications.checkPermissions).mockRejectedValueOnce(new Error('Unavailable'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const renderer = await mount();
+      expect(warn).toHaveBeenCalledOnce();
+      expect(registerIOSPush).not.toHaveBeenCalled();
+      expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('requires a fresh Android permission check when push is re-enabled', async () => {
+    state.nativeAndroid = true;
+    state.nativeNotificationsAvailable = false;
+    state.signInRequired = false;
+    const renderer = await mount();
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+
+    state.pushEnabled = false;
+    await rerender(renderer);
+    let answer!: () => void;
+    state.permissionPending = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    state.permission = 'denied';
+    state.pushEnabled = true;
+    await rerender(renderer);
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    await act(async () => answer());
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
 
   it('leaves the native accounts alone until the first permission check answers', async () => {
     state.signInRequired = false;

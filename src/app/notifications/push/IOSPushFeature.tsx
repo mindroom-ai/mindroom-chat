@@ -94,10 +94,27 @@ export function NativeIOSPushFeature() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [configKey]
   );
-  const permission = useSyncExternalStore(subscribeToIOSPushPermission, getIOSPushPermission);
+  const cachedPermission = useSyncExternalStore(subscribeToIOSPushPermission, getIOSPushPermission);
   const eligible = Boolean(
     stableConfig && pushConfigured && enabled && pushAllowed && !signInRequired
   );
+  const shouldCheckPermission = native && (eligible || nativeNotificationsAvailable);
+  const shouldDisablePusher = !pushAllowed && pushConfigured;
+  // A check only verifies this activation, not a remount, account switch, or re-enable.
+  const permissionRefresh = useMemo(
+    () => ({
+      shouldCheckPermission,
+      shouldDisablePusher,
+      eligible,
+      logTag,
+      mx,
+      sessionId,
+      stableConfig,
+    }),
+    [shouldCheckPermission, shouldDisablePusher, eligible, logTag, mx, sessionId, stableConfig]
+  );
+  const [verifiedRefresh, setVerifiedRefresh] = useState<typeof permissionRefresh>();
+  const permission = verifiedRefresh === permissionRefresh ? cachedPermission : undefined;
   // What a rich notification needs of the app itself: pushes that name their sender (an
   // `event_id_only` push does not, and a server behind Cloudflare Access gets no other), turned
   // on here and allowed by the server.
@@ -110,6 +127,7 @@ export function NativeIOSPushFeature() {
     Boolean(sessionId);
   // Only then does the notification extension get the account and its members' avatars.
   const richPushEligible = richPushConfigured && !signInRequired && permission === 'granted';
+  const richPushPermissionPending = richPushConfigured && permission === undefined;
   const lastAvatarSnapshotRef = useRef<string | undefined>(undefined);
   const retryAvatars = useRef<() => void>(undefined);
   const tokenListener = useRef<ReturnType<typeof PushNotifications.addListener>>(undefined);
@@ -135,12 +153,12 @@ export function NativeIOSPushFeature() {
     if (!nativeNotificationsAvailable || !sessionId) return undefined;
     if (!richPushEligible) {
       // The first permission check is still out: nothing says yet that the account must go.
-      if (richPushConfigured && permission === undefined) return undefined;
+      if (richPushPermissionPending) return undefined;
       lastAvatarSnapshotRef.current = undefined;
       setSharedAccountTag(undefined);
       // Never rejects. What it leaves is removed when the app next becomes active
       // (useReconcileNativeNotifications).
-      void reconcileIOSPushNativeState({ clientConfig, permission });
+      void reconcileIOSPushNativeState({ clientConfig, permission: cachedPermission });
       return undefined;
     }
     if (!userId) return undefined;
@@ -173,8 +191,8 @@ export function NativeIOSPushFeature() {
     clientConfig,
     accountRetryTick,
     nativeNotificationsAvailable,
-    permission,
-    richPushConfigured,
+    cachedPermission,
+    richPushPermissionPending,
     richPushEligible,
     sessionId,
     userId,
@@ -287,11 +305,20 @@ export function NativeIOSPushFeature() {
   }, [latest, logTag, mx, native, pushConfigured, pushService, sessionId, stableConfig]);
 
   useEffect(() => {
-    if (!sessionId || !native || getActiveSession()?.sessionId !== sessionId) return undefined;
-    if (stableConfig && pushConfigured && !pushAllowed) {
+    const {
+      shouldCheckPermission,
+      shouldDisablePusher,
+      eligible,
+      logTag,
+      mx,
+      sessionId,
+      stableConfig,
+    } = permissionRefresh;
+    if (!sessionId || getActiveSession()?.sessionId !== sessionId) return undefined;
+    if (shouldDisablePusher && stableConfig) {
       disableIOSPushPusher(mx, stableConfig, sessionId).catch(() => undefined);
     }
-    if (!eligible && !nativeNotificationsAvailable) return undefined;
+    if (!shouldCheckPermission) return undefined;
 
     let disposed = false;
     const isCurrent = () => !disposed && getActiveSession()?.sessionId === sessionId;
@@ -306,6 +333,7 @@ export function NativeIOSPushFeature() {
       const wasGranted = getIOSPushPermission() === 'granted';
       await checkIOSPushPermission();
       if (!isCurrent() || check !== latestCheck) return;
+      setVerifiedRefresh(permissionRefresh);
       const next = getIOSPushPermission();
       // A new grant already triggers registration and account sharing through the store.
       if (foreground && wasGranted && next === 'granted') {
@@ -333,18 +361,7 @@ export function NativeIOSPushFeature() {
       disposed = true;
       handle.then((listener) => listener.remove()).catch(() => undefined);
     };
-  }, [
-    eligible,
-    latest,
-    logTag,
-    mx,
-    native,
-    nativeNotificationsAvailable,
-    pushAllowed,
-    pushConfigured,
-    sessionId,
-    stableConfig,
-  ]);
+  }, [latest, permissionRefresh]);
 
   useEffect(() => {
     const listener = tokenListener.current;
