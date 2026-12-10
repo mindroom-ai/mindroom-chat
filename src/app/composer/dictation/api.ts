@@ -1,4 +1,5 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
+import { MindroomTransport } from '../../computer/mindroomTransport';
 import { MatrixHttpDiscoveryError } from '../../lib/mindroomRequestError';
 import {
   readMindroomJson,
@@ -119,6 +120,7 @@ export class DictationClient {
     if (opts.prompt) form.append('prompt', opts.prompt);
     return this.sendJson<DictationTranscribeResult>(`/transcribe${query}`, {
       method: 'POST',
+      idempotent: true,
       body: form,
       signal,
       timeoutMs: DICTATION_TRANSCRIBE_TIMEOUT_MS,
@@ -141,14 +143,16 @@ type StatusCacheEntry = {
 };
 
 const statusCache = new WeakMap<MindroomFetch, Map<string, StatusCacheEntry>>();
-const rateBudgetCache = new WeakMap<MindroomFetch, DictationRateBudget>();
+const rateBudgetCache = new WeakMap<object, DictationRateBudget>();
 
-/** Returns the account/server-scoped dictation rate budget shared across sessions for `sessions`. */
-export const getDictationRateBudget = (sessions: MindroomFetch): DictationRateBudget => {
-  let budget = rateBudgetCache.get(sessions);
+/** Share direct budgets across rooms; keep Matrix-only budgets scoped to their route. */
+const getDictationRateBudget = (sessions: MindroomFetch): DictationRateBudget => {
+  const scope =
+    sessions instanceof MindroomTransport ? (sessions.directSessionIdentity ?? sessions) : sessions;
+  let budget = rateBudgetCache.get(scope);
   if (!budget) {
     budget = createDictationRateBudget();
-    rateBudgetCache.set(sessions, budget);
+    rateBudgetCache.set(scope, budget);
   }
   return budget;
 };

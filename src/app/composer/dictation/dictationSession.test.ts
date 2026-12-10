@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
+import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   beginDictationJournal,
@@ -12,6 +13,10 @@ import {
   type RecoveredDictationJournal,
 } from '../capture/captureJournal';
 import { ClientSessions } from '../../computer/clientSessions';
+import { MindroomTransport, mindroomTransport } from '../../computer/mindroomTransport';
+import { closeClient } from '../../matrix/client/closeClient';
+import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
+import { setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import {
   NativeIOSAudioError,
   shouldUseNativeIOSMicrophone,
@@ -100,6 +105,24 @@ const pushSpeechAndPause = (pushFrame: (frame: Float32Array) => void) => {
   for (let i = 0; i < 4; i += 1) pushFrame(makeFrame(0.3));
   for (let i = 0; i < 8; i += 1) pushFrame(makeFrame(0.001));
 };
+
+const directOrigin = 'https://mindroom.example.org';
+const directDictationSessions = (request: typeof fetch) =>
+  new ClientSessions({
+    apiUrl: directOrigin,
+    getOpenIdToken: async () => ({
+      access_token: 'openid',
+      token_type: 'Bearer',
+      matrix_server_name: 'example.org',
+      expires_in: 60,
+    }),
+    request: (url, init) =>
+      String(url).endsWith('/api/client-sessions')
+        ? Promise.resolve(
+            Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+          )
+        : request(url, init),
+  });
 
 describe('createDictationSession', () => {
   afterEach(() => {
@@ -714,25 +737,58 @@ describe('createDictationSession', () => {
     return { rig, session };
   };
 
-  it('settles Finish after one hung upload and only retries it on request', async () => {
+  it('finishes dictation over Matrix when the signed-in direct server becomes unreachable', async () => {
+    const direct = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ enabled: true }));
+    const matrix = setupMatrixHttp();
+    matrix.onHttp.mockImplementation((request) =>
+      matrix.reply(request, {
+        ...P4_RESPONSE,
+        body_b64: btoa(JSON.stringify({ text: 'Captured speech.', seconds: 1 })),
+      })
+    );
+    const transport = new MindroomTransport(
+      directOrigin,
+      directOrigin,
+      directDictationSessions(direct),
+      matrix.carrier
+    );
+    const client = new DictationClient(transport);
+    const rig = createFakeCaptureRig();
+    const session = createDictationSession({
+      client,
+      captureFactory: rig.captureFactory,
+      loadVad: async () => makeVad(),
+    });
+    try {
+      await expect(client.status()).resolves.toMatchObject({ enabled: true });
+      expect(matrix.hellos).toHaveLength(0);
+      direct.mockRejectedValue(new TypeError('connection lost'));
+      expect(await session.start()).toBe(true);
+      for (let i = 0; i < 4; i += 1) rig.pushFrame(makeFrame(0.3));
+      await expect(session.finish()).resolves.toMatchObject({
+        status: 'completed',
+        text: 'Captured speech.',
+      });
+      expect(direct.mock.lastCall?.[0]).toBe(`${directOrigin}/api/dictation/v1/transcribe`);
+      expect(new Headers(direct.mock.lastCall?.[1]?.headers).get('Authorization')).toBe(
+        'Bearer session'
+      );
+      expect(matrix.requests).toMatchObject([
+        { method: 'POST', path: '/api/dictation/v1/transcribe', body_b64: expect.any(String) },
+      ]);
+    } finally {
+      session.reset();
+      transport.dispose();
+    }
+  });
+
+  it('retries a timed-out stateless upload once on Finish', async () => {
     vi.useFakeTimers();
     const transcribe = vi
       .fn<() => Promise<Response>>()
       .mockImplementationOnce(() => new Promise(() => undefined))
       .mockResolvedValueOnce(Response.json({ text: 'Recovered speech.', seconds: 1 }));
-    const sessions = new ClientSessions({
-      apiUrl: 'https://mindroom.example.org',
-      getOpenIdToken: async () => ({
-        access_token: 'openid',
-        token_type: 'Bearer',
-        matrix_server_name: 'example.org',
-        expires_in: 60,
-      }),
-      request: async (url) =>
-        String(url).endsWith('/api/client-sessions')
-          ? Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
-          : transcribe(),
-    });
+    const sessions = directDictationSessions(transcribe);
     const rig = createFakeCaptureRig();
     const session = createDictationSession({
       client: new DictationClient(sessions),
@@ -749,13 +805,7 @@ describe('createDictationSession', () => {
       expect(session.getSnapshot().phase).toBe('finishing');
 
       await vi.advanceTimersByTimeAsync(1);
-      expect(session.getSnapshot()).toMatchObject({ phase: 'failed', failedSegments: 1 });
       await expect(finish).resolves.toMatchObject({
-        status: 'failed',
-        errorMessage: 'MindRoom request timed out.',
-      });
-      expect(transcribe).toHaveBeenCalledTimes(1);
-      await expect(session.retryFailed()).resolves.toMatchObject({
         status: 'completed',
         text: 'Recovered speech.',
       });
@@ -1136,49 +1186,66 @@ describe('createDictationSession', () => {
     expect(send).toHaveBeenCalledTimes(25);
   });
 
-  it('carries 429 Retry-After from a Finish refinement into the next replacement session', async () => {
-    const rateBudget = createDictationRateBudget();
+  it('honors Retry-After across hybrid room routes to the same direct server', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
     let clock = 20_000;
     const sleepDelays: number[] = [];
     const sleep = async (ms: number) => {
       sleepDelays.push(ms);
       clock += ms;
     };
+    const startInRoom = async (roomId: string) => {
+      const transport = mindroomTransport(mx, { directOrigin, matrix: { scope: 'room', roomId } });
+      const rig = createFakeCaptureRig();
+      const session = createDictationSession({
+        client: new DictationClient(transport),
+        roomId,
+        captureFactory: rig.captureFactory,
+        loadVad: async () => makeVad(),
+        now: () => clock,
+        sleep,
+      });
+      expect(await session.start()).toBe(true);
+      return { rig, session };
+    };
 
-    // Session 1: live rolling fails open, both primaries succeed, Finish refinement hits 429 (3000 ms).
-    let s1Calls = 0;
-    const { rig: rig1, session: session1 } = await startTestSession(
-      async () => {
-        s1Calls += 1;
-        if (s1Calls === 1) return { text: 'First.', seconds: 1.0 };
-        if (s1Calls === 2) throw new DictationApiError('Unavailable', 503, 'unavailable');
-        if (s1Calls === 3) return { text: 'Second.', seconds: 1.0 };
-        throw new DictationApiError('Rate limited', 429, 'too-many-requests', 3000);
-      },
-      { rateBudget, now: () => clock, sleep }
-    );
-    pushSpeechAndPause(rig1.pushFrame);
-    await flushMicrotasks(25);
-    pushSpeechAndPause(rig1.pushFrame);
-    await flushMicrotasks(40);
-    await expect(session1.finish()).resolves.toEqual({
-      status: 'completed',
-      text: 'First. Second.',
-    });
-    expect(sleepDelays).toEqual([]);
+    const transcript = (text: string) => Response.json({ text, seconds: 1 });
+    const send = vi.spyOn(ClientSessions.prototype, 'send');
+    // Live refinement fails open; both primaries succeed, then Finish refinement hits 429.
+    send
+      .mockRejectedValue(new Error('Unexpected direct request'))
+      .mockResolvedValueOnce(transcript('First.'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(transcript('Second.'))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '3' } }))
+      .mockResolvedValueOnce(transcript('Next turn.'));
 
-    // Replacement Session 2 starts immediately; its first primary waits the remaining 3000 ms cooldown.
-    const { rig: rig2, session: session2 } = await startTestSession(
-      async () => ({ text: 'Next turn.', seconds: 1.0 }),
-      { rateBudget, now: () => clock, sleep }
-    );
-    pushSpeechAndPause(rig2.pushFrame);
-    await flushMicrotasks(25);
-    await expect(session2.finish()).resolves.toEqual({
-      status: 'completed',
-      text: 'Next turn.',
-    });
-    expect(sleepDelays).toEqual([3000]);
+    try {
+      const { rig: rig1, session: session1 } = await startInRoom('!first:example.org');
+      pushSpeechAndPause(rig1.pushFrame);
+      await vi.waitFor(() => expect(session1.getSnapshot().completedSegments).toBe(1));
+      pushSpeechAndPause(rig1.pushFrame);
+      await vi.waitFor(() => expect(session1.getSnapshot().completedSegments).toBe(2));
+      await expect(session1.finish()).resolves.toEqual({
+        status: 'completed',
+        text: 'First. Second.',
+      });
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(sleepDelays).toEqual([]);
+
+      const { rig: rig2, session: session2 } = await startInRoom('!second:example.org');
+      pushSpeechAndPause(rig2.pushFrame);
+      await expect(session2.finish()).resolves.toEqual({ status: 'completed', text: 'Next turn.' });
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(send).toHaveBeenLastCalledWith(
+        '/api/dictation/v1/transcribe?room_id=!second%3Aexample.org',
+        expect.any(Object),
+        expect.any(Function)
+      );
+      expect(sleepDelays).toEqual([3000]);
+    } finally {
+      closeClient(mx);
+    }
   });
 
   it('updates preview cleanly when seg2 arrives mid-flight and chains [0..2] automatically', async () => {
