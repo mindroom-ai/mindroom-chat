@@ -319,6 +319,34 @@ describe('TranscriptionClient routes', () => {
     }
   });
 
+  it('keeps an established direct call pinned during a VPN outage, even in direct backoff', async () => {
+    const server = fakeServer();
+    server.route.mockImplementationOnce(() => json({ call: CALL }));
+    const sessions = new ClientSessions({
+      apiUrl: API_URL,
+      getOpenIdToken: async () => TOKEN,
+      request: server.request,
+    });
+    const send = vi.fn(async () => json({ call: CALL, lines: [], names: {} }));
+    const transport = new MindroomTransport(API_URL, API_URL, sessions, { hasPeer: true, send });
+    const api = new TranscriptionClient(transport);
+    try {
+      await api.join(ROOM_ID);
+      server.route.mockRejectedValue(new TypeError('direct connection lost'));
+      await new TranscriptionClient(transport).live(ROOM_ID); // Demote direct with an unpinned read.
+      expect(send).toHaveBeenCalledOnce();
+      await expect(api.live(ROOM_ID)).rejects.toMatchObject({ status: 0 });
+      await expect(api.pause(CALL.id, true)).rejects.toMatchObject({
+        status: 0,
+        outcomeUnknown: true,
+      });
+      expect(server.calls().map(({ init }) => init.method)).toEqual(['POST', 'GET', 'GET', 'POST']);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      transport.dispose();
+    }
+  });
+
   it('sends a stretch as a multipart WAV file with when it started', async () => {
     const server = fakeServer();
     server.route.mockImplementation(() => json({ line: LINE }));

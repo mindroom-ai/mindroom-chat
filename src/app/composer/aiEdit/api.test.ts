@@ -121,6 +121,7 @@ it('posts the exact rewrite wire payload and forwards cancellation to ClientSess
   });
   expect(send).toHaveBeenCalledExactlyOnceWith('/api/composer/v1/rewrite', {
     method: 'POST',
+    idempotent: true,
     timeoutMs: 70_000,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),

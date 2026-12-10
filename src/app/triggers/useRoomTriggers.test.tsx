@@ -15,7 +15,7 @@ import {
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { EXTERNAL_TRIGGER_ID_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clientSessions } from '../computer/clientSessions';
+import { clientSessions, MindroomServerError } from '../computer/clientSessions';
 import { MindroomTransport } from '../computer/mindroomTransport';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
@@ -190,6 +190,41 @@ describe('useRoomTriggers', () => {
     });
     await waitFor(() => expect(result.current.loadFailed).toBe(true));
     expect(result.current.triggers).toEqual([]);
+  });
+
+  it('keeps mutations for direct trigger rows pinned during a VPN outage', async () => {
+    const origin = 'https://direct.example.org';
+    const matrix = vi.fn(async () => new Response(null, { status: 204 }));
+    const transport = new MindroomTransport(origin, origin, clientSessions(mx, origin), {
+      hasPeer: true,
+      send: matrix,
+    });
+    mocks.server = { apiUrl: origin, pending: false, transport };
+    const queryClient = new QueryClient();
+    mocks.send.mockResolvedValueOnce(clientResponse(makeRow('lan')));
+    const { result, unmount } = renderHook(() => useRoomTriggers(makeRoom(ROOM_ID)), {
+      wrapper: makeWrapper(queryClient),
+    });
+    try {
+      await waitFor(() => expect(result.current.triggers[0]?.triggerId).toBe('lan'));
+      mocks.send.mockRejectedValue(new MindroomServerError('connection lost', 0));
+      await transport.send('/api/client/triggers'); // Demote direct without changing the cached rows.
+      await expect(result.current.toggleTrigger('lan', false)).rejects.toMatchObject({
+        outcomeUnknown: true,
+      });
+      await expect(result.current.deleteTrigger('lan')).rejects.toMatchObject({
+        outcomeUnknown: true,
+      });
+      expect(mocks.send.mock.calls.slice(-2).map(([, init]) => init?.method)).toEqual([
+        'PATCH',
+        'DELETE',
+      ]);
+      expect(matrix).toHaveBeenCalledOnce();
+    } finally {
+      unmount();
+      transport.dispose();
+      queryClient.clear();
+    }
   });
 
   it('shares one live subscription and refetches only for trigger wakes and run removals', async () => {

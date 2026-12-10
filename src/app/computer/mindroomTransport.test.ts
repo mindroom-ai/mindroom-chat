@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
-import { readMindroomJson } from '../lib/mindroomHttp';
+import { readMindroomJson, type MindroomCarrier } from '../lib/mindroomHttp';
 import { closeClient } from '../matrix/client/closeClient';
 import { ClientSessions } from './clientSessions';
 import { isDirectOriginEligible, MindroomTransport, mindroomTransport } from './mindroomTransport';
@@ -11,6 +11,8 @@ import { mindroomTransports } from './mindroomTransportLifecycle';
 
 const ORIGIN = 'https://mindroom.example';
 const PATH = '/api/plugins/demo/items';
+const RPC = '/api/composer/v1/rewrite';
+const replayablePost = { method: 'POST', idempotent: true, timeoutMs: 70_000 };
 const fake = (hybrid = true, hasPeer = true, advertised = false) => {
   const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ plugins: [] })
@@ -31,7 +33,7 @@ const fake = (hybrid = true, hasPeer = true, advertised = false) => {
     }),
     request,
   });
-  const send = vi.fn(async () => new Response('matrix'));
+  const send = vi.fn<MindroomCarrier['send']>(async () => new Response('matrix'));
   const sendNow = vi.fn(async () => undefined);
   const matrix = { hasPeer, advertised, send, sendNow };
   const transport = new MindroomTransport(ORIGIN, ORIGIN, sessions, hybrid ? matrix : undefined);
@@ -183,6 +185,49 @@ it('tries cold Matrix discovery for the next independent mutation without replay
   expect(send).toHaveBeenCalledExactlyOnceWith(PATH, second);
   expect(target).toHaveBeenCalledTimes(2);
   expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+it.each(['FormData', 'Blob', 'ArrayBuffer', 'view'] as const)(
+  'reuses the %s body when a signed-in direct POST loses its connection',
+  async (kind) => {
+    const { signIn, target, transport, send } = fake(true, false);
+    await transport.send(PATH);
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const form = new FormData();
+    form.set('prompt', 'Example');
+    const body = {
+      FormData: form,
+      Blob: new Blob(['example']),
+      ArrayBuffer: bytes.buffer,
+      view: bytes.subarray(1, 3),
+    }[kind];
+    target.mockRejectedValueOnce(new TypeError('connection lost'));
+    const pending = transport.withResponse(RPC, { ...replayablePost, body }, (res) => res.text());
+    bytes.fill(0);
+    await expect(pending).resolves.toBe('matrix');
+    const init = target.mock.lastCall?.[0];
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer session');
+    expect(init).not.toHaveProperty('idempotent');
+    if (kind === 'ArrayBuffer' || kind === 'view') {
+      expect(init?.body).toEqual(new Uint8Array(kind === 'ArrayBuffer' ? [1, 2, 3, 4] : [2, 3]));
+    } else {
+      expect(init?.body).toBe(body);
+    }
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.lastCall?.[1]?.body).toBe(init?.body);
+    expect(signIn).toHaveBeenCalledOnce();
+  }
+);
+
+it('never forwards a request stream to a backup, even before target dispatch', async () => {
+  const { signIn, target, transport, send } = fake();
+  const body = new ReadableStream();
+  signIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(transport.request(RPC, { ...replayablePost, body })).rejects.toMatchObject({
+    status: 503,
+  });
+  expect(target).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('tries direct if Matrix discovery fails before dispatch during direct backoff', async () => {
@@ -362,16 +407,17 @@ it('propagates a target 503 without replaying the mutation over Matrix', async (
   expect(send).not.toHaveBeenCalled();
 });
 
-it('times out a direct POST whose fetch ignores abort without replaying it over Matrix', async () => {
+it('times out a blackholed non-idempotent POST without trying a backup', async () => {
   vi.useFakeTimers();
   const { transport, target, send } = fake();
   target.mockImplementationOnce(() => new Promise(() => undefined));
 
   const rejected = vi.fn<(error: unknown) => void>();
-  void transport.request(PATH, { method: 'POST', timeoutMs: 8_000 }).catch(rejected);
-  await vi.advanceTimersByTimeAsync(7_999);
+  void transport.request(RPC, { method: 'POST', timeoutMs: 70_000 }).catch(rejected);
+  await vi.advanceTimersByTimeAsync(69_999);
   expect(target).toHaveBeenCalledTimes(1);
   expect(rejected).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(rejected).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ name: 'MindroomServerError', status: 0, outcomeUnknown: true })
@@ -472,21 +518,97 @@ it('cancels the stalled direct read when the Matrix backup succeeds, without can
   expect(target).toHaveBeenCalledTimes(2);
 });
 
-it('does not replay a mutation whose direct dispatch timed out', async () => {
-  vi.useFakeTimers();
-  const { target, transport, send } = fake();
-  target.mockImplementationOnce(
-    ({ signal } = {}) =>
-      new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
-  );
-  const settled = expect(
-    transport.withResponse(PATH, { method: 'POST', timeoutMs: 8_000 }, (res) => res.text())
-  ).rejects.toMatchObject({ name: 'MindroomServerError', status: 0, outcomeUnknown: true });
-  await vi.advanceTimersByTimeAsync(8_000);
-  await settled;
-  expect(target).toHaveBeenCalledTimes(1);
-  expect(send).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  'only replays direct dispatch timeouts when idempotent (%s)',
+  async (idempotent) => {
+    vi.useFakeTimers();
+    const { target, transport, send } = fake(true, !idempotent);
+    target.mockImplementationOnce(
+      ({ signal } = {}) =>
+        new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+    );
+    const pending = expect(
+      transport.withResponse(RPC, { method: 'POST', idempotent, timeoutMs: 8_000 }, (res) =>
+        res.text()
+      )
+    );
+    const settled = idempotent
+      ? pending.resolves.toBe('matrix')
+      : pending.rejects.toMatchObject({
+          name: 'MindroomServerError',
+          status: 0,
+          outcomeUnknown: true,
+        });
+    await vi.advanceTimersByTimeAsync(8_000);
+    await settled;
+    expect(target).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(idempotent ? 1 : 0);
+  }
+);
+
+it.each([false, true])(
+  'hedges a replayable POST after 8s and only demotes direct if headerless (headers: %s)',
+  async (headers) => {
+    vi.useFakeTimers();
+    const { signIn, target, transport, send } = fake();
+    await transport.send(PATH);
+    let resolveDirect!: (response: Response) => void;
+    const late = new Promise<Response>((resolve) => {
+      resolveDirect = resolve;
+    });
+    target.mockReturnValueOnce(
+      headers ? Promise.resolve(new Response(new ReadableStream())) : late
+    );
+    send.mockImplementation(async () => Response.json({ from: 'matrix' }));
+    const pending = transport.request(RPC, replayablePost);
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toEqual({ from: 'matrix' });
+    expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(true);
+    expect(send).toHaveBeenCalledOnce();
+
+    resolveDirect(Response.json({ from: 'late direct' }));
+    await vi.advanceTimersByTimeAsync(0);
+    const next = transport.request(RPC, replayablePost);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(next).resolves.toEqual(headers ? { plugins: [] } : { from: 'matrix' });
+    expect(target).toHaveBeenCalledTimes(headers ? 3 : 2);
+    expect(send).toHaveBeenCalledTimes(headers ? 1 : 2);
+    expect(signIn).toHaveBeenCalledOnce();
+  }
+);
+
+it.each([false, true])(
+  'cancels a replayable POST without demoting direct (discovery started: %s)',
+  async (discovering) => {
+    vi.useFakeTimers();
+    const { target, transport, send } = fake(true, false, true);
+    target.mockReturnValueOnce(new Promise(() => undefined));
+    send.mockImplementationOnce(
+      (_path, init) =>
+        new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), {
+            once: true,
+          });
+        })
+    );
+    const caller = new AbortController();
+    const pending = transport.request(RPC, { ...replayablePost, signal: caller.signal });
+    const rejected = expect(pending).rejects.toMatchObject({
+      name: 'AbortError',
+      outcomeUnknown: undefined,
+    });
+    await vi.advanceTimersByTimeAsync(discovering ? 8_000 : 1);
+    expect(send).toHaveBeenCalledTimes(discovering ? 1 : 0);
+    caller.abort();
+    await rejected;
+    if (discovering) expect(send.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(8_000);
+    await expect(transport.request(RPC, replayablePost)).resolves.toEqual({ plugins: [] });
+    expect(send).toHaveBeenCalledTimes(discovering ? 1 : 0);
+  }
+);
 
 it('preserves caller abort after raw direct response headers without backoff or failover', async () => {
   const { target, transport, send } = fake();
@@ -522,16 +644,19 @@ const brokenBody = (status = 200) =>
     { status }
   );
 
-it('fails over a buffered read when the direct body connection drops', async () => {
-  const { target, transport, send } = fake();
-  target.mockResolvedValueOnce(brokenBody());
-  send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
-  await expect(
-    transport.withResponse(PATH, { timeoutMs: 8_000 }, readMindroomJson)
-  ).resolves.toEqual({ carrier: 'matrix' });
-  expect(target).toHaveBeenCalledTimes(1);
-  expect(send).toHaveBeenCalledTimes(1);
-});
+it.each([{}, replayablePost])(
+  'fails over a buffered replayable request when the direct body drops (%j)',
+  async (init) => {
+    const { target, transport, send } = fake();
+    target.mockResolvedValueOnce(brokenBody());
+    send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
+    await expect(
+      transport.withResponse(RPC, { timeoutMs: 8_000, ...init }, readMindroomJson)
+    ).resolves.toEqual({ carrier: 'matrix' });
+    expect(target).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('reports an unknown mutation outcome when a successful direct response body drops', async () => {
   const { target, transport, send } = fake();

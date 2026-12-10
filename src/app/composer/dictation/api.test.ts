@@ -63,6 +63,7 @@ describe('DictationClient', () => {
       `/api/dictation/v1/transcribe?room_id=${encodeURIComponent('!room:example.org')}`
     );
     expect(init?.method).toBe('POST');
+    expect(init?.idempotent).toBe(true);
     expect(init?.timeoutMs).toBe(DICTATION_TRANSCRIBE_TIMEOUT_MS);
     const form = init?.body as FormData;
     expect(form).toBeInstanceOf(FormData);
@@ -145,7 +146,7 @@ describe('DictationClient transcribe deadlines with bare ClientSessions', () => 
     expect(error).toMatchObject(
       status === 429
         ? { status: 429, message: 'MindRoom answered 429 to /api/dictation/v1/transcribe.' }
-        : { name: 'MindroomServerError', status: 0, outcomeUnknown: true }
+        : { name: 'MindroomServerError', status: 0, outcomeUnknown: false }
     );
   });
 

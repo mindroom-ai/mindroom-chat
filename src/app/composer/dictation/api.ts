@@ -119,6 +119,7 @@ export class DictationClient {
     if (opts.prompt) form.append('prompt', opts.prompt);
     return this.sendJson<DictationTranscribeResult>(`/transcribe${query}`, {
       method: 'POST',
+      idempotent: true,
       body: form,
       signal,
       timeoutMs: DICTATION_TRANSCRIBE_TIMEOUT_MS,
