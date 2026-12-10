@@ -574,7 +574,6 @@ describe('pending submissions', () => {
         submissionId: id,
         batch: { fileItems: [item] },
         projection: { origin: 'all-threads', paneOpened: true },
-        composerAlreadyReset: true,
       });
       clearPendingSubmission(mx as never, id, owner);
     });

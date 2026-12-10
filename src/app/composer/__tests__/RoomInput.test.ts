@@ -6099,6 +6099,164 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
+  it.for(['remove', 'cancel', 'dispatch'] as const)(
+    'keeps the queue moving and protects a claimed compressed file on %s',
+    async (outcome, { onTestFinished }) => {
+      const store = createStore();
+      const first = new File(['first'], 'first.txt', { type: 'text/plain' });
+      stageUploadItems(store, [createUploadItem(first)]);
+      const firstUpload = createDeferred<{ content_uri: string }>();
+      store.set(roomUploadAtomFamily(first), { promise: firstUpload.promise });
+      const { renderer } = await renderRoomInput(store, { threadId: '$existing' });
+      onTestFinished(async () => act(async () => renderer.unmount()));
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+
+      const source = new File(['original'], 'original.png', { type: 'image/png' });
+      const compressed = new File(['img'], 'compressed.webp', { type: 'image/webp' });
+      const item = createUploadItem(compressed, {
+        compression: { status: 'compressed', originalSize: source.size, sourceFile: source },
+      });
+      const card = () =>
+        renderer.root
+          .findAllByType(UploadCardRenderer)
+          .find(({ props }) => props.fileItem.file === compressed)!;
+      await act(async () => stageUploadItems(store, [item], [compressed]));
+      expect(card().props.canUseOriginal).toBe(true);
+      const useOriginal = card().props.onUseOriginal;
+      if (outcome !== 'remove') {
+        stageComposerText('Second caption');
+        resetEditorOnNextSend();
+      }
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      const queuedId = renderer.root.findAllByType(PendingSubmissionPane)[1]!.props.submissionId;
+      const queued = readPendingSubmission(mxState as never, queuedId);
+      expect(queued?.orderedFiles).toEqual([compressed]);
+      expect(card().props.canUseOriginal).toBe(false);
+      // Ignore a stale card callback, not just the visible control.
+      await act(async () => useOriginal(item));
+      expect(card().props.fileItem).toBe(item);
+
+      stageComposerText('Third message');
+      resetEditorOnNextSend();
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      if (outcome === 'remove') {
+        await act(async () => card().props.onRemove(compressed));
+      } else if (outcome === 'cancel') {
+        await act(async () => queued?.cancel?.());
+        expect(card().props.canUseOriginal).toBe(true);
+      }
+      const fileSend = createDeferred<{ event_id: string }>();
+      if (outcome === 'dispatch') {
+        mxState.sendMessage
+          .mockResolvedValueOnce({ event_id: '$first' })
+          .mockReturnValueOnce(fileSend.promise);
+      }
+      await act(async () => firstUpload.resolve({ content_uri: 'mxc://mindroom/first' }));
+      if (outcome === 'dispatch') {
+        expect(card().props.canUseOriginal).toBe(false);
+        await act(async () => fileSend.resolve({ event_id: '$compressed' }));
+      }
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body?: string }).body)
+      ).toEqual(
+        outcome === 'dispatch'
+          ? ['first.txt', 'compressed.webp', 'Second caption', 'Third message']
+          : ['first.txt', 'Third message']
+      );
+      expect(readPendingSubmission(mxState as never, queuedId)).toBeUndefined();
+    }
+  );
+
+  it.for(['finish', 'cancel'] as const)(
+    'preserves newer typing when an attachment-only All Threads send queues and then %s',
+    async (outcome, { onTestFinished }) => {
+      const store = createStore();
+      const editor = createEditor();
+      const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+      const promote = vi.fn(() => false);
+      const Dock = () => {
+        const [id, setId] = React.useState<string>();
+        const pendingThread = {
+          open: (submissionId: string) => {
+            setId(submissionId);
+            return true;
+          },
+          dismiss: () => setId(undefined),
+          promote,
+        };
+        return React.createElement(
+          Provider,
+          { store },
+          id &&
+            React.createElement(PendingSubmissionPane, {
+              mx: mxState as never,
+              submissionId: id,
+              pane: pendingThread,
+            }),
+          createRoomInputTree(store, {
+            editor,
+            stagedDraftKey,
+            pendingThread,
+            visiblePendingThreadId: id,
+          })
+        );
+      };
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(React.createElement(Dock));
+      });
+      onTestFinished(async () => act(async () => renderer.unmount()));
+      const sidecar = createDeferred<{ content_uri: string }>();
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockReturnValueOnce(sidecar.promise).mockReturnValueOnce(upload.promise);
+      stageComposerText(LONG_QUESTION);
+      resetEditorOnNextSend();
+      let first!: Promise<void>;
+      await act(async () => {
+        first = getPrimarySendButton(renderer).props.onClick();
+      });
+      expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+      stageComposerText('');
+      const attachment = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      await act(async () => fileInputState.onDrop?.([attachment]));
+      let second!: Promise<void>;
+      await act(async () => {
+        second = getPrimarySendButton(renderer).props.onClick();
+      });
+      const pane = renderer.root.findByType(PendingSubmissionPane);
+      const { submissionId } = pane.props;
+      const back = pane.findAllByType(Chip).find(({ props }) => props.children === 'Back')!;
+      await act(async () => back.props.onClick());
+      stageComposerText('New draft');
+      editorOutputState.emptyEditor = false;
+      act(() => customEditorState.props!.onChange?.());
+      const resetCount = editorMocks.resetEditor.mock.calls.length;
+      await act(async () => {
+        upload.resolve({ content_uri: 'mxc://mindroom/notes' });
+        await second;
+      });
+      const queued = readPendingSubmission(mxState as never, submissionId);
+      expect(queued).toMatchObject({ orderedFiles: [attachment], captionPreview: '' });
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      if (outcome === 'cancel') await act(async () => queued?.cancel?.());
+      await act(async () => {
+        sidecar.resolve({ content_uri: 'mxc://mindroom/sidecar' });
+        await first;
+      });
+      expect(editorMocks.resetEditor).toHaveBeenCalledTimes(resetCount);
+      expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+      expect(getEditorText()).toBe('New draft');
+      expect(store.get(roomIdToMsgDraftAtomFamily(stagedDraftKey))).toEqual([
+        { type: 'paragraph', children: [{ text: 'New draft' }] },
+      ]);
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(outcome === 'finish' ? 2 : 1);
+      if (outcome === 'finish') {
+        expect(mxState.sendMessage.mock.lastCall?.[1]).toMatchObject({ body: attachment.name });
+      }
+      expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+    }
+  );
+
   it.for(['switch destinations', 'leave Home and return'] as const)(
     'recovers a deferred failure after Back and %s',
     async (next, { onTestFinished }) => {

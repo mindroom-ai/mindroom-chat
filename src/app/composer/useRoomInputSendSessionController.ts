@@ -555,12 +555,17 @@ const releaseQueuedSends = (sendSlot: SendSlot) => {
   const session = sendSlot.session;
   if (sendSlot.queued.length === 0) return;
   if (!session) {
-    sendSlot.queued.shift()?.start();
-    notifySlot(sendSlot);
+    // A queued send can lose its last file before its turn. Keep going until one starts.
+    while (!sendSlot.session && sendSlot.queued.length > 0) {
+      sendSlot.queued.shift()?.start();
+    }
+    if (!sendSlot.session) sendSlot.unpark?.();
   } else if (isSessionStalled(session)) {
     sendSlot.queued.splice(0).forEach(({ start }) => start());
-    notifySlot(sendSlot);
+  } else {
+    return;
   }
+  notifySlot(sendSlot);
 };
 
 export const useRoomInputSendSessionController = ({
@@ -1055,6 +1060,7 @@ export const useRoomInputSendSessionController = ({
         if (composerAlreadyReset && composerFallback) {
           restoreText(targetComposerContext, composerFallback);
         }
+        if (queuedFiles && rootModel) restoreRootModelDraft?.(context?.room ?? room, rootModel);
         if (submissionId) clearPendingSubmission(mx, submissionId);
         onTextConsumed?.();
       };
@@ -1069,7 +1075,8 @@ export const useRoomInputSendSessionController = ({
           busy.session?.orderedFiles.forEach((file) => heldFiles.add(file));
           busy.queued.forEach(({ files }) => files?.forEach((file) => heldFiles.add(file)));
         }
-        return (batch?.fileItems ?? staged).filter(
+        // Prepared batches can outlive a card's removal while waiting in the queue.
+        return (queuedFiles ? staged : (batch?.fileItems ?? staged)).filter(
           (item) =>
             isUploadItemReady(item) &&
             !heldFiles.has(item.file) &&
@@ -1094,7 +1101,8 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         const queuedId = projection ? submissionId : undefined;
-        const files = queuedId ? selectCandidates().map((item) => item.file) : undefined;
+        const queuedItems = queuedId ? selectCandidates() : undefined;
+        const files = queuedItems?.map((item) => item.file);
         // Repeated presses without new text or files do not create a submission.
         if (!textContent && !(files?.length ?? batch?.fileItems.length)) {
           restoreResetFallback();
@@ -1106,8 +1114,10 @@ export const useRoomInputSendSessionController = ({
         }
         // The composer takes the message now, as it does any message; the reply draft the earlier
         // message took stays with that one.
-        const nextFallback = composerFallback ?? structuredClone(editor.children);
-        if (!composerAlreadyReset) {
+        const nextFallback = textContent
+          ? (composerFallback ?? structuredClone(editor.children))
+          : undefined;
+        if (textContent && !composerAlreadyReset) {
           resetEditor(editor);
           resetEditorHistory(editor);
           sendTypingStatus(false);
@@ -1152,11 +1162,16 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         // Otherwise it follows the message still going out, in order.
+        const releaseClaim = () => {
+          if (files?.length) attachments.clearEnrollment(files);
+        };
         const queued: SendSlot['queued'][number] = {
           submissionId: queuedId,
           files,
           skipFiles: [...(skipFiles ?? [])],
           start: () => {
+            // The active session takes over enrollment synchronously, if the file is still staged.
+            releaseClaim();
             activeSlot
               .start?.(
                 {
@@ -1187,17 +1202,19 @@ export const useRoomInputSendSessionController = ({
           },
         };
         activeSlot.queued.push(queued);
+        if (queuedItems?.length) attachments.enroll(queuedItems);
         if (queuedId && projection) {
           const cancel = (accountExit = false) => {
             const index = activeSlot.queued.indexOf(queued);
             if (index === -1) return;
             activeSlot.queued.splice(index, 1);
+            releaseClaim();
             if (files?.length) {
               // Older callers may still read the board when their turn comes.
               activeSlot.queued.forEach((entry) => entry.skipFiles.push(...files));
             }
             clearPendingSubmission(mx, queuedId);
-            if (textContent) restoreText(targetComposerContext, nextFallback);
+            if (nextFallback) restoreText(targetComposerContext, nextFallback);
             if (!accountExit && nextRootModel) {
               restoreRootModelDraft?.(nextContext.room, nextRootModel);
             }
