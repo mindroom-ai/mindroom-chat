@@ -2,21 +2,14 @@ import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../protocol/silentScheduleRun';
+import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../seenThreadRoots';
 import { getOptimisticReceiptUnreadInfo, getRoomUnreadAction } from './roomToUnread';
-
-// Thread roots opened on this device (`isSeenThreadRoot`), by event ID.
-const seenRoots = new Set<string>();
-vi.mock('../seenThreadRoots', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../seenThreadRoots')>()),
-  isSeenThreadRoot: (_userId: string, _roomId: string, eventId: string | undefined) =>
-    !!eventId && seenRoots.has(eventId),
-}));
-
-afterEach(() => seenRoots.clear());
 
 const ROOM_ID = '!room:example.org';
 const THREAD_ID = '$thread-root';
 const USER_ID = '@alice:example.org';
+
+afterEach(() => clearSeenThreadRoots(USER_ID));
 
 const makeMessageEvent = (eventId: string, sender = '@bob:example.org') =>
   new MatrixEvent({
@@ -296,7 +289,8 @@ describe('getRoomUnreadAction', () => {
 // A thread receipt reads only its thread on the server, so a root opened on this device stays in
 // the main-timeline count, though the client counts it as read (seen thread roots).
 describe('getRoomUnreadAction for roots opened on this device', () => {
-  const seen = (...eventIds: string[]) => eventIds.forEach((eventId) => seenRoots.add(eventId));
+  const seen = (...ids: string[]) =>
+    ids.forEach((id) => rememberSeenThreadRoot(USER_ID, ROOM_ID, makeMessageEvent(id), 0));
 
   it('leaves the room read when the main count is a root opened on this device', () => {
     seen('$root');
@@ -316,6 +310,21 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
       type: 'DELETE',
       roomId: ROOM_ID,
     });
+  });
+
+  it.each([true, false])('reconciles an off-window seen standalone root (loaded: %s)', (loaded) => {
+    seen(THREAD_ID);
+    const room = makeRoom({
+      events: [],
+      knownEvents: loaded ? [makeMessageEvent(THREAD_ID)] : [],
+      total: 1,
+    });
+
+    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual(
+      loaded
+        ? { type: 'DELETE', roomId: ROOM_ID }
+        : { type: 'PUT', unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 0 } }
+    );
   });
 
   it('keeps the thread counts when the main count is a root opened on this device', () => {

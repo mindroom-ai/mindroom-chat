@@ -28,7 +28,7 @@ import {
   reactionOrEditEvent,
   roomHaveUnread,
 } from '../room';
-import { onSeenThreadRootsChange } from '../seenThreadRoots';
+import { isSeenThreadRoot, onSeenThreadRootsChange } from '../seenThreadRoots';
 import {
   effectiveIgnoredThreadsAtom,
   type IgnoredThreadEntry,
@@ -265,26 +265,34 @@ export const useBindRoomToUnreadAtom = (
         if (pendingCounts.has(room.roomId)) update(room);
       });
     };
-    const stopWatchingRooms = new Map<Room, () => void>();
+    const stopWatchingRooms = new Map<string, () => void>();
     const watchRoom = (room: Room) => {
-      if (stopWatchingRooms.has(room)) return;
+      const { roomId } = room;
+      if (stopWatchingRooms.has(roomId)) return;
+      const hasMainUnread = () =>
+        (room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0) > 0 ||
+        (room.getRoomUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0) > 0;
       const onCounts = () => updateAfterCounts(room);
       const onThread = (thread?: Thread) => {
-        if (
-          thread?.rootEvent &&
-          ((room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0) > 0 ||
-            (room.getRoomUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0) > 0)
-        ) {
-          updateAfterCounts(room);
-        }
+        if (thread?.rootEvent && hasMainUnread()) updateAfterCounts(room);
+      };
+      const onKnownEvents = (_room: Room, eventIds: readonly string[]) => {
+        if (!hasMainUnread()) return;
+        const ignored = getIgnored(roomId);
+        const userId = mx.getUserId();
+        const isSuppressedRoot = (id: string) =>
+          ignored?.has(id) || (!!userId && isSeenThreadRoot(userId, roomId, id));
+        if (eventIds.some(isSuppressedRoot)) updateAfterCounts(room);
       };
       room.on(RoomEvent.UnreadNotifications, onCounts);
       room.on(ThreadEvent.New, onThread);
       room.on(ThreadEvent.Update, onThread);
-      stopWatchingRooms.set(room, () => {
+      room.on(RoomEvent.KnownEventsChanged, onKnownEvents);
+      stopWatchingRooms.set(roomId, () => {
         room.removeListener(RoomEvent.UnreadNotifications, onCounts);
         room.removeListener(ThreadEvent.New, onThread);
         room.removeListener(ThreadEvent.Update, onThread);
+        room.removeListener(RoomEvent.KnownEventsChanged, onKnownEvents);
       });
     };
     initialRooms.forEach(watchRoom);
@@ -342,7 +350,11 @@ export const useBindRoomToUnreadAtom = (
       watchRoom(room);
       update(room);
     };
-    const handleDeleteRoom = (roomId: string) => setEntry(roomId, { type: 'DELETE', roomId });
+    const handleDeleteRoom = (roomId: string) => {
+      stopWatchingRooms.get(roomId)?.();
+      stopWatchingRooms.delete(roomId);
+      setEntry(roomId, { type: 'DELETE', roomId });
+    };
     // Muting a room, or unmuting it, changes whether its unread messages show.
     const handleAccountData = (event: MatrixEvent) => {
       if (matchesEnum(event.getType(), EventType.PushRules)) resetAll(mx.getRooms());

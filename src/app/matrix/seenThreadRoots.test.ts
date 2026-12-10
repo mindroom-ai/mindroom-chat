@@ -60,6 +60,17 @@ describe('seen thread roots', () => {
     expect([...values.values()].join('')).not.toContain(ROOM);
   });
 
+  it('returns only seen root IDs in the requested room strictly after the read time', async () => {
+    const store = await load();
+    store.rememberSeenThreadRoot(ME, ROOM, root('$older', 3000), 0);
+    store.rememberSeenThreadRoot(ME, ROOM, root('$at-marker', 4000), 0);
+    store.rememberSeenThreadRoot(ME, ROOM, root('$newer', 5000), 0);
+    store.rememberSeenThreadRoot(ME, '!other:example.org', root('$other', 6000), 0);
+
+    expect(store.getSeenThreadRootIdsAfter(ME, ROOM, 4000)).toEqual(['$newer']);
+    expect(store.getSeenThreadRootIdsAfter(ME, ROOM, 5000)).toEqual([]);
+  });
+
   it("keeps another tab's roots when it records one of its own", async () => {
     const first = await load();
     vi.resetModules();

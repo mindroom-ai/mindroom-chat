@@ -152,6 +152,12 @@ export const isSeenThreadRoot = (
 export const countSeenThreadRootsAfter = (userId: string, roomId: string, ts: number): number =>
   Object.values(cached(userId)[roomId] ?? {}).filter((rootTs) => rootTs > ts).length;
 
+/** IDs of seen roots newer than the user's main-timeline read time. */
+export const getSeenThreadRootIdsAfter = (userId: string, roomId: string, ts: number): string[] =>
+  Object.entries(cached(userId)[roomId] ?? {})
+    .filter(([, rootTs]) => rootTs > ts)
+    .map(([id]) => id);
+
 /**
  * Remembers that the user opened the thread of `root`, and forgets the roots their receipts have
  * read since: those older than `readTs`, when they last read the main timeline.

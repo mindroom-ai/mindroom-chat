@@ -40,7 +40,7 @@ import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
 import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
-import { countSeenThreadRootsAfter } from './seenThreadRoots';
+import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
 import { getSyncedEdit } from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
@@ -877,9 +877,13 @@ export const getSuppressedMainUnreadCounts = (
       classifyRoot(thread.rootEvent);
       if (saturated()) return { total: 0, highlight: 0 };
     }
-    for (const rootId of ignoredRootIds ?? []) {
+    for (const rootId of [
+      ...(ignoredRootIds ?? []),
+      ...getSeenThreadRootIdsAfter(selfId, room.roomId, readTs),
+    ]) {
       if (seenIds.has(rootId)) continue;
       classifyRoot(room.findEventById?.(rootId));
+      seenIds.add(rootId); // Deduplicate lookups even when the root is unloaded.
       if (saturated()) return { total: 0, highlight: 0 };
     }
   }
