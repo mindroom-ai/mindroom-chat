@@ -139,7 +139,7 @@ vi.mock('./useRoomViewThreadState', async () => {
       state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
       state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
       const pendingPane = usePendingThreadPane(
-        mx as never,
+        mx,
         room.roomId,
         !state.thread && !opts.pendingPaneDisabled,
         (_roomId, eventId) => {
