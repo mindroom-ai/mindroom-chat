@@ -579,6 +579,39 @@ it.each([false, true])(
   }
 );
 
+it('keeps rewrite on direct after a headerless dictation hedge wins', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake();
+  const status = '/api/composer/v1/status';
+  const dictation = '/api/dictation/v1/transcribe';
+  const nextDictation = `${dictation}?room_id=!room%3Aexample.org`;
+  send.mockImplementation(async (path) =>
+    path.startsWith(dictation)
+      ? Response.json({ text: 'Dictated' })
+      : new Response(null, { status: 404 })
+  );
+  target
+    .mockResolvedValueOnce(Response.json({ enabled: true }))
+    .mockReturnValueOnce(new Promise(() => undefined))
+    .mockResolvedValueOnce(Response.json({ text: 'Edited' }));
+
+  await expect(transport.request(status)).resolves.toEqual({ enabled: true });
+  const first = transport.request(dictation, replayablePost);
+  await vi.advanceTimersByTimeAsync(8_000);
+  await expect(first).resolves.toEqual({ text: 'Dictated' });
+
+  await expect(transport.request(RPC, replayablePost)).resolves.toEqual({ text: 'Edited' });
+  const next = transport.request(nextDictation, replayablePost);
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(next).resolves.toEqual({ text: 'Dictated' });
+  expect(target).toHaveBeenCalledTimes(3);
+  expect(send.mock.calls.map(([path]) => path)).toEqual([dictation, nextDictation]);
+
+  window.dispatchEvent(new Event('online'));
+  await expect(transport.request(dictation, replayablePost)).resolves.toEqual({ plugins: [] });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it.each([false, true])(
   'cancels a replayable POST without demoting direct (discovery started: %s)',
   async (discovering) => {

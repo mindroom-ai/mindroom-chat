@@ -108,6 +108,8 @@ export class MindroomTransport {
 
   private retryAt = 0;
 
+  private readonly hedgeBackoffs = new Map<string, number>();
+
   private disposed = false;
 
   private readonly lastRequests = new Set<() => Promise<unknown>>();
@@ -134,14 +136,29 @@ export class MindroomTransport {
     this.matrix?.update?.(target);
   }
 
-  private resetBackoff = () => {
+  private resetDirectBackoff() {
     this.backoff = 0;
     this.retryAt = 0;
+  }
+
+  private resetBackoff = () => {
+    this.resetDirectBackoff();
+    this.hedgeBackoffs.clear();
   };
 
   private advanceBackoff() {
     this.retryAt = Date.now() + BACKOFF_MS[this.backoff]!;
     this.backoff = Math.min(this.backoff + 1, BACKOFF_MS.length - 1);
+  }
+
+  private backOffAfterHedge(operation: string) {
+    const now = Date.now();
+    if (now < Math.max(this.retryAt, this.hedgeBackoffs.get(operation) ?? 0)) return;
+    for (const [key, retryAt] of this.hedgeBackoffs) {
+      if (retryAt <= now) this.hedgeBackoffs.delete(key);
+    }
+    // A hedge only proved that Matrix served this operation, not that direct is down.
+    this.hedgeBackoffs.set(operation, now + BACKOFF_MS[0]!);
   }
 
   send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
@@ -187,7 +204,9 @@ export class MindroomTransport {
           : undefined;
       if (bytes) init = { ...init, body: bytes.slice() };
     }
-    const backedOff = canFallback && Date.now() < this.retryAt;
+    const operation = `${(init.method ?? 'GET').toUpperCase()} ${routePath}`;
+    const hedgeRetryAt = replayable ? (this.hedgeBackoffs.get(operation) ?? 0) : 0;
+    const backedOff = canFallback && Date.now() < Math.max(this.retryAt, hedgeRetryAt);
     const sendMatrix = (signal = init.signal) => {
       if (!this.matrix || carrier === 'direct' || requiresIntegrity) throw noDirect();
       // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
@@ -232,7 +251,7 @@ export class MindroomTransport {
           },
           () => {
             attempt.succeeded = false;
-            if (!attempt.headersReceived && Date.now() >= this.retryAt) this.advanceBackoff();
+            if (!attempt.headersReceived) this.backOffAfterHedge(operation);
           }
         );
       } else {
@@ -241,7 +260,10 @@ export class MindroomTransport {
         result = await sendDirect(init.signal, canFallback ? matrixRead : undefined);
       }
       // Only a direct success that survived the race can restore the direct route.
-      if (attempt.succeeded && !init.signal?.aborted) this.resetBackoff();
+      if (attempt.succeeded && !init.signal?.aborted) {
+        this.resetDirectBackoff();
+        this.hedgeBackoffs.delete(operation);
+      }
       return result;
     }
     let response: Response;
