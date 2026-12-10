@@ -221,7 +221,8 @@ const ofClient = <T>(map: WeakMap<MatrixClient, T>, mx: MatrixClient, create: ()
   if (!map.has(mx)) map.set(mx, create());
   return map.get(mx) as T;
 };
-const parkedSlotsOf = (mx: MatrixClient) => ofClient(parkedSlots, mx, () => new Map());
+const parkedSlotsOf = (mx: MatrixClient) =>
+  ofClient(parkedSlots, mx, () => new Map<string, SendSlot>());
 // Per client: the composers to tell when a slot parks for another composer, so a mounted one can
 // take it over.
 const parkListeners = new WeakMap<MatrixClient, Set<() => void>>();
