@@ -75,6 +75,7 @@ const makeRoom = (roomId = '!desk:example.org') => {
     events: [] as MatrixEvent[],
     read: undefined as MatrixEvent | undefined,
   };
+  const liveTimeline = { getEvents: () => state.events };
   return Object.assign(new EventEmitter(), {
     roomId,
     state,
@@ -86,7 +87,7 @@ const makeRoom = (roomId = '!desk:example.org') => {
     getRoomUnreadNotificationCount: (type: 'total' | 'highlight' = 'total') => state.main[type],
     getThreadUnreadNotificationCount: (threadId: string, type: 'total' | 'highlight' = 'total') =>
       threadId === THREAD_ID ? state.thread[type] : 0,
-    getLiveTimeline: () => ({ getEvents: () => state.events }),
+    getLiveTimeline: () => liveTimeline,
     getEventReadUpTo: () => state.read?.getId() ?? null,
     getReadReceiptForUserId: () =>
       state.read && { eventId: state.read.getId(), data: { ts: state.read.getTs() } },
@@ -157,6 +158,33 @@ describe('useBindRoomToUnreadAtom', () => {
     ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
     await afterCounts();
     expect(entry()?.total).toBe(2);
+  });
+
+  it('reconciles an ignored root when pagination prepends it to the live timeline', async () => {
+    const room = makeRoom();
+    room.state.main.total = 1;
+    const { mx, store, entry } = setUp(room);
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()?.total).toBe(1);
+
+    const root = message(THREAD_ID, room.roomId);
+    room.getUnreadNotificationCount.mockClear();
+    mx.emit(RoomEvent.Timeline, root, room, true, false, {
+      liveEvent: false,
+      timeline: { getEvents: () => [root] },
+    });
+    await afterCounts();
+    expect(room.getUnreadNotificationCount).not.toHaveBeenCalled();
+
+    room.state.events.unshift(root);
+    mx.emit(RoomEvent.Timeline, root, room, true, false, {
+      liveEvent: false,
+      timeline: room.getLiveTimeline(),
+    });
+    expect(entry()?.total).toBe(1);
+    await afterCounts();
+    expect(entry()).toBeUndefined();
   });
 
   it('subtracts an ignored thread only once when its receipt echoes', async () => {

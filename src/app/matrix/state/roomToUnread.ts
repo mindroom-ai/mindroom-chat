@@ -16,6 +16,7 @@ import {
   NotificationCountType,
   type Room,
   RoomEvent,
+  type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { RoomToUnread, Unread, UnreadInfo } from '../types/room';
@@ -290,15 +291,24 @@ export const useBindRoomToUnreadAtom = (
       if (reason !== 'forget') scheduleRoom(roomId);
     });
 
-    const handleTimeline = (
-      event: MatrixEvent,
-      room: Room | undefined,
-      toStartOfTimeline: boolean | undefined,
-      _removed: boolean,
-      data: { liveEvent?: boolean }
+    const handleTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+      event,
+      room,
+      toStartOfTimeline,
+      removed,
+      data
     ) => {
-      if (!room || toStartOfTimeline || !data.liveEvent || reactionOrEditEvent(event)) return;
-      update(room);
+      if (!room || removed || reactionOrEditEvent(event)) return;
+      if (toStartOfTimeline) {
+        if (data.timeline !== room.getLiveTimeline()) return;
+        // A newly loaded ignored root can be reconciled even if the counts did not change.
+        const eventId = event.getId();
+        if (eventId && store.get(effectiveIgnoredThreadsAtom)[room.roomId]?.[eventId]) {
+          updateAfterCounts(room);
+        }
+      } else if (data.liveEvent) {
+        update(room);
+      }
     };
     const handleReceipt = (event: MatrixEvent, room: Room) => {
       const userId = mx.getUserId();

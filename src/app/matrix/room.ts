@@ -787,9 +787,9 @@ export const roomHaveUnread = (
 };
 
 /**
- * Counts to remove from the main timeline's server counts for events the client doesn't show as
- * unread. Reconcile only loaded events after the read boundary, preserving a count for every
- * loaded unread notification before subtracting any confirmed suppression.
+ * Counts to remove from the main timeline's notification counts for events the client doesn't
+ * show as unread. Reconcile only loaded events after the read boundary, preserving a count for
+ * every loaded unread notification before subtracting any confirmed suppression.
  */
 export const getSuppressedMainUnreadCounts = (
   mx: MatrixClient,
@@ -803,6 +803,7 @@ export const getSuppressedMainUnreadCounts = (
   const timeline = room.getLiveTimeline().getEvents();
   const readUpToId = room.getEventReadUpTo(selfId);
   const readTs = getMainTimelineReadTs(room, selfId);
+  const encryptedRoom = room.hasEncryptionStateEvent?.();
   const loadedUnread = { total: 0, highlight: 0 };
   const loadedSuppressed = { total: 0, highlight: 0 };
 
@@ -822,6 +823,14 @@ export const getSuppressedMainUnreadCounts = (
       if (!isSilentScheduledEvent(event, room)) break;
       continue;
     }
+    // The encrypted-room recount already excludes these, even when using sync-gap counts.
+    if (
+      encryptedRoom &&
+      event.isEncrypted() &&
+      !event.isDecryptionFailure() &&
+      isSilentScheduledEvent(event, room)
+    )
+      continue;
     const actions = mx.getPushActionsForEvent?.(event);
     if (!actions?.notify) continue;
     const counts =

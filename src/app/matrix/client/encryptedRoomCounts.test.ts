@@ -15,6 +15,7 @@ import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { getRoomUnreadAction } from '../state/roomToUnread';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
@@ -797,19 +798,26 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
   });
 
-  it('deducts a decrypted silent-scheduled event from the server count after a sync gap', async () => {
+  it('deducts a decrypted silent-scheduled event only once after a sync gap', async () => {
     const f = await fixture(true);
+    f.serverHolds([plain('$unread', OTHER, 100)]);
     await f.deliver([encrypted('$silent', AGENT, 110)], [readMain('$read', 60)], {
       limited: true,
-      counts: { room: 3 },
+      counts: { room: 2 },
     });
-    expect(f.totalCount()).toBe(3);
-    await f.decrypt(f.find('$silent'), {
+    expect(f.totalCount()).toBe(2);
+    const event = f.find('$silent');
+    await f.decrypt(event, {
       msgtype: 'm.text',
       body: 'Silent schedule audit',
       'io.mindroom.silent_scheduled': true,
     });
-    expect(f.totalCount()).toBe(2);
+    expect(f.mx.getPushActionsForEvent(event)?.notify).toBe(true);
+    expect(f.totalCount()).toBe(1);
+    expect(getRoomUnreadAction(f.mx, f.room())).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM, total: 1, highlight: 0 },
+    });
   });
 
   it('count a thread the server counts whose events the device does not hold', async () => {
