@@ -68,6 +68,11 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(`$${price}$`, 0)).toBeNull();
   });
 
+  it.each(['5', '5–10'])('does not pair a currency word after $%s with a later rate', (amount) => {
+    const source = `It costs $${amount} USD; rate in **$/unit**.`;
+    expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
+  });
+
   it.each(['**$5-10/mo** —$', '***$5 USD**,$', '___$5__,$', '~~$5~~/$', String.raw`\****$5*** +$`])(
     'keeps completed formatted prices literal in %j',
     (source) => {
@@ -99,6 +104,8 @@ describe('inline dollar math currency veto', () => {
 
   it.each([
     '1 - 2 = -1',
+    '1/xy + 1',
+    String.raw`5\text{ USD}`,
     '5-10/x',
     '2x + 3y',
     String.raw`2 \int_0^1 x\, dx`,

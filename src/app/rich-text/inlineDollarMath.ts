@@ -4,11 +4,10 @@ const CURRENCY_AMOUNT = /(?:\.[0-9]{2,}|(?:[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]+)(?
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 const RATE_SUFFIX = /\/[A-Za-z]{2}[A-Za-z0-9-]*/;
 const RATE_SUFFIX_START = new RegExp(`^${RATE_SUFFIX.source}`);
-const CURRENCY_WORD = /(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN|bucks?|cents?|dollars?)/;
-const CURRENCY_UNIT = new RegExp(`^(?:${CURRENCY_WORD.source}|${RATE_SUFFIX.source})$`, 'i');
+const RATE_SUFFIX_FULL = new RegExp(`^${RATE_SUFFIX.source}$`);
 const CURRENCY_RANGE_START = new RegExp(String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}`);
-const CURRENCY_RANGE = new RegExp(`${CURRENCY_RANGE_START.source}(?:${RATE_SUFFIX.source})?$`);
-const FORMATTED_CURRENCY_WORD = new RegExp(String.raw`^\s+${CURRENCY_WORD.source}\b`, 'i');
+const CURRENCY_WORD_START =
+  /^(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN|bucks?|cents?|dollars?)\b/i;
 const REGIONAL_DOLLAR_PREFIX_REG =
   /(?:^|[^A-Za-z\\{])(?:US|CA|AU|NZ|HK|SG|MX|NT|TW|USD|CAD|AUD|NZD|HKD|SGD|MXN)$/;
 
@@ -19,10 +18,7 @@ const isBackslashEscaped = (source: string, pos: number): boolean => {
 };
 
 const completedFormattedPrice = (source: string, start: number, afterAmount: string): boolean => {
-  const rest = afterAmount
-    .replace(CURRENCY_RANGE_START, '')
-    .replace(RATE_SUFFIX_START, '')
-    .replace(FORMATTED_CURRENCY_WORD, '');
+  const rest = afterAmount.replace(CURRENCY_RANGE_START, '').replace(RATE_SUFFIX_START, '');
   const marker = rest.charAt(0);
   if (!marker || !'*_~'.includes(marker)) return false;
   let closeSize = 1;
@@ -42,7 +38,14 @@ const isCurrencyLikeInlineMath = (content: string, source: string, start: number
   if (!amount) return false;
   const afterAmount = content.slice(amount[0].length);
   const trimmed = afterAmount.trim();
-  if (trimmed === '' || CURRENCY_UNIT.test(trimmed) || CURRENCY_RANGE.test(trimmed)) return true;
+  const afterRange = trimmed.replace(CURRENCY_RANGE_START, '');
+  const afterRangeTrimmed = afterRange.trimStart();
+  if (
+    afterRangeTrimmed === '' ||
+    CURRENCY_WORD_START.test(afterRangeTrimmed) ||
+    RATE_SUFFIX_FULL.test(afterRange)
+  )
+    return true;
   const last = content.charAt(content.length - 1);
   return (
     completedFormattedPrice(source, start, afterAmount) ||
