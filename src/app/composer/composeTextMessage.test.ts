@@ -306,6 +306,42 @@ describe('copy agent Markdown, paste it, and send', () => {
   // The backend preserves dollar delimiters, while the composer sends Matrix math HTML.
   const matrixMathHtml = new Map([
     [
+      'italicized numeric multiplication with a labeled expression',
+      '<p><em>Compute <span data-mx-maths="2* (3+4)=14">2* (3+4)=14</span>.</em></p>',
+    ],
+    [
+      'italicized numeric multiplication with a variable',
+      '<p><em>Evaluate <span data-mx-maths="2* (x+1)">2* (x+1)</span>.</em></p>',
+    ],
+    [
+      'italicized numeric multiplication beside the opener',
+      '<p><em><span data-mx-maths="2* (x+1)">2* (x+1)</span></em></p>',
+    ],
+    ['ratio with a leading decimal', '<p>The ratio is <span data-mx-maths=".5/x">.5/x</span>.</p>'],
+    ['integer divided by a single letter', '<p><span data-mx-maths="5/x">5/x</span></p>'],
+    ['decimal divided by a single letter', '<p><span data-mx-maths="0.5/x">0.5/x</span></p>'],
+    [
+      'leading two-place decimal divided by a single letter',
+      '<p><span data-mx-maths=".50/x">.50/x</span></p>',
+    ],
+    ['leading one-place decimal', '<p><span data-mx-maths=".5">.5</span></p>'],
+    [
+      'parenthesized variable matching a currency prefix',
+      '<p>(<span data-mx-maths="2 + CA">2 + CA</span>)</p>',
+    ],
+    [
+      'two-letter variable before trailing prose',
+      '<p><span data-mx-maths="2 + AR">2 + AR</span> square units</p>',
+    ],
+    [
+      'ISO currency prefix before a mismatched bracket',
+      '<p><span data-mx-maths="5 (all in USD">5 (all in USD</span>]</p>',
+    ],
+    [
+      'bold price with a currency word before inline math',
+      '<p><strong>$5 USD</strong> and <span data-mx-maths="x">x</span></p>',
+    ],
+    [
       'inline and block math preserved',
       '<p>Euler <span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span> and</p>\n' +
         '<div data-mx-maths="x^2">x^2</div>',

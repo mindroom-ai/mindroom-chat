@@ -84,7 +84,22 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(source, 0, end + 3)).toBeNull();
   });
 
-  it.each(['***', '___', '**', '__', '~~', '*', '_'])(
+  it('only reads a bare regional currency suffix inside the exclusive limit', () => {
+    const iso = '$5 in USD$]';
+    const isoEnd = iso.indexOf('$', 1) + 1;
+    expect(matchInlineDollar(iso, 0, isoEnd)).toBeNull();
+    expect(matchInlineDollar(iso, 0, isoEnd + 1)).toEqual({ end: isoEnd, content: '5 in USD' });
+
+    const regional = '$5 (all in US$)';
+    const regionEnd = regional.indexOf('$', 1) + 1;
+    expect(matchInlineDollar(regional, 0, regionEnd)).toEqual({
+      end: regionEnd,
+      content: '5 (all in US',
+    });
+    expect(matchInlineDollar(regional, 0, regionEnd + 1)).toBeNull();
+  });
+
+  it.each(['***', '___', '**', '__', '~~'])(
     'lets Markdown close a %s-formatted price',
     (marker) => {
       expect(matchInlineDollar(`${marker}$2${marker}$`, marker.length)).toBeNull();
@@ -95,6 +110,25 @@ describe('inline dollar math currency veto', () => {
   );
 
   it.each([
+    ['Rates: $5–10 per seat (all prices in US$).', 7],
+    ['Rates: $5-10 per seat (all prices in US$).', 7],
+    ['**Was $10, now $5** — USD$ per seat.', 15],
+    ['***$10** foo*$', 3],
+    ['\\****$5** foo$', 5],
+    ['**$5/month usd** then xy$', 2],
+    ['**$5-10 DoLLaRs** then xy$', 2],
+  ])('leaves a formatted price before %j as currency', (source, start) => {
+    expect(matchInlineDollar(source, start)).toBeNull();
+  });
+
+  it.each([
+    '$5–10 per item$',
+    '$5 in USD$.',
+    '$5 (all in USD$)',
+    '$5 in USD$ per seat',
+    '$5 (a (b) in US$)',
+    '$5 (a \\) in US$)',
+    '$5 [a in CA$]',
     '$1234$',
     '$1,000.00$',
     '$1.000,00$',
@@ -146,6 +180,26 @@ describe('inline dollar math currency veto', () => {
   });
 
   it.each([
+    ['*Compute $2* (3+4)=14$.*', 9, '2* (3+4)=14'],
+    ['*Evaluate $2* (x+1)$.*', 10, '2* (x+1)'],
+    ['*$2* (x+1)$*', 1, '2* (x+1)'],
+    ['The ratio is $.5/x$.', 13, '.5/x'],
+    ['$5/x$', 0, '5/x'],
+    ['$0.5/x$', 0, '0.5/x'],
+    ['$.50/x$', 0, '.50/x'],
+    ['$.5$', 0, '.5'],
+    ['($2 + CA$)', 1, '2 + CA'],
+    ['$2 + AR$ square units', 0, '2 + AR'],
+    ['$5 (all in USD$]', 0, '5 (all in USD'],
+    ['$1/n$', 0, '1/n'],
+    ['$5-10=-5$', 0, '5-10=-5'],
+    ['$2 + CA$', 0, '2 + CA'],
+    ['$5 (a) in US$)', 0, '5 (a) in US'],
+    ['$5 \\(all in USD$)', 0, '5 \\(all in USD'],
+    ['****$5** foo$', 4, '5** foo'],
+    ['\\*****$5** foo$', 6, '5** foo'],
+    ['**Label $5** foo$', 8, '5** foo'],
+    ['**$5 USDT** foo$', 2, '5 USDT** foo'],
     ['*$2*(x+1)$*', 1, '2*(x+1)'],
     ['*Compute $2*(3+4)=14$.*', 9, '2*(3+4)=14'],
     ['_Binary: $1011_{2}$._', 9, '1011_{2}'],
