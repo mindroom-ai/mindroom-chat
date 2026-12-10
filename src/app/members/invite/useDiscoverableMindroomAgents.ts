@@ -136,20 +136,25 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
   const primaryResults = useRosters(mx, viewerId, primary);
   const fallback = useMemo(() => {
     if (pending || !viewerId) return [];
-    // Wait for a matching primary route, then fall back only if it didn't return a valid roster.
+    // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.
     const coveredOrigins = new Set(
-      primary.flatMap(({ directOrigin }, i) =>
-        directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
+      primary.flatMap(({ hasMatrix, directOrigin }, i) =>
+        !hasMatrix && directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
       )
     );
     const installations = new Set<string>();
-    if (roomTransport?.hasMatrix && !roomTransport.directOrigin && !primaryResults[0]?.failed) {
+    if (roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
       installations.add(installationKey(mx, viewerId, roomId, roomTransport));
     }
     const routes: MindroomTransport[] = [];
     for (const [id, route] of roomMap) {
       if (!route.hasMatrix) continue;
-      if (id === roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed) continue;
+      if (
+        id === roomId &&
+        roomTransport?.hasMatrix &&
+        (!roomTransport.directOrigin || !primaryResults[0]?.failed)
+      )
+        continue;
       if (route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
       const key = installationKey(mx, viewerId, id, route);
       if (installations.has(key)) continue;

@@ -11,6 +11,7 @@ import { MindroomTransport } from '../../computer/mindroomTransport';
 import { disposeMindroomTransports } from '../../computer/mindroomTransportLifecycle';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { matrixPeerKey, type MindroomRequestInit } from '../../lib/mindroomHttp';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
@@ -279,6 +280,51 @@ it('discovers distinct bound routers behind the same unsupported deployment URL'
   expect(matrixSend.mock.contexts).toEqual([
     expect.objectContaining({ target: expect.objectContaining({ roomId: first.roomId }) }),
     expect.objectContaining({ target: expect.objectContaining({ roomId: second.roomId }) }),
+  ]);
+});
+
+it('discovers a distinct bound router when the hybrid primary succeeds over Matrix', async () => {
+  const mx = client();
+  const room = addRoom(mx, 'current', agent);
+  const sibling = addRoom(mx, 'sibling', agent);
+  const other = addRoom(mx, 'other', OTHER_AGENT);
+  bindRouter(room, agent);
+  bindRouter(sibling, agent);
+  bindRouter(other, OTHER_AGENT);
+  send.mockRejectedValueOnce(new MindroomServerError('Offline', 0));
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async (_path, init) =>
+      Response.json(init?.background ? agents() : { agents: [] })
+    );
+  const { result } = mount(mx, room, { apiUrl: DEPLOYMENT });
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(2));
+  expect(matrixSend.mock.contexts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ target: expect.objectContaining({ roomId: room.roomId }) }),
+      expect.objectContaining({ target: expect.objectContaining({ roomId: other.roomId }) }),
+    ])
+  );
+});
+
+it('uses a sibling room instead of reprobing a failed Matrix-only primary', async () => {
+  const mx = client();
+  const room = addRoom(mx, 'current', agent);
+  const sibling = addRoom(mx, 'sibling', agent);
+  bindRouter(room, agent);
+  bindRouter(sibling, agent);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(agents()));
+  const { result } = mount(mx, room);
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(matrixSend.mock.contexts).toMatchObject([
+    { target: { roomId: room.roomId } },
+    { target: { roomId: sibling.roomId } },
   ]);
 });
 
