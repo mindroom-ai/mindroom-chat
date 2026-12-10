@@ -175,8 +175,11 @@ it('closes the locally owned sign-out confirmation and reveals the retry compose
 });
 
 it('keeps a pending sign-out and its notice in place', async () => {
-  const pending = Promise.withResolvers<never>();
-  vi.mocked(logoutClient).mockReturnValueOnce(pending.promise);
+  let rejectLogout!: (error: Error) => void;
+  const pending = new Promise<void>((_resolve, reject) => {
+    rejectLogout = reject;
+  });
+  vi.mocked(logoutClient).mockReturnValueOnce(pending);
   const { store } = await act(async () => mount(<LocalLogoutCover />));
   const dialog = screen.getByRole('dialog', { name: 'Logout' });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Logout' }));
@@ -188,7 +191,7 @@ it('keeps a pending sign-out and its notice in place', async () => {
   expectRoute(initialRoute);
 
   await act(async () => {
-    pending.reject(new Error('Test sign-out error'));
+    rejectLogout(new Error('Test sign-out error'));
   });
   jump(dialog);
   expect(screen.queryByRole('dialog', { name: 'Logout' })).toBeNull();
