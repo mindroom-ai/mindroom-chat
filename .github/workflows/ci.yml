@@ -24,13 +24,13 @@ concurrency:
 jobs:
   typecheck:
     name: Type check
-    # Trusted pushes and same-repo PRs use Blacksmith runners.
+    # Trusted pushes and same-repo PRs use AWS self-hosted runners (Spot on attempt 1, On-Demand on rerun).
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        'blacksmith-4vcpu-ubuntu-2404' ||
+        (github.run_attempt == '1' && 'aws-4vcpu-spot' || 'aws-4vcpu') ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 15
@@ -80,13 +80,13 @@ jobs:
 
   lint:
     name: Lint
-    # Trusted pushes and same-repo PRs use Blacksmith runners.
+    # Trusted pushes and same-repo PRs use AWS self-hosted runners (Spot on attempt 1, On-Demand on rerun).
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        'blacksmith-16vcpu-ubuntu-2404' ||
+        (github.run_attempt == '1' && 'aws-16vcpu-spot' || 'aws-16vcpu') ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 20
@@ -113,13 +113,13 @@ jobs:
 
   unit:
     name: Unit tests (shard ${{ matrix.shard }}/3)${{ matrix.node != 24 && format(' on Node {0}', matrix.node) || '' }}
-    # Trusted pushes and same-repo PRs use Blacksmith runners.
+    # Trusted pushes and same-repo PRs use AWS self-hosted runners (Spot on attempt 1, On-Demand on rerun).
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        'blacksmith-8vcpu-ubuntu-2404' ||
+        (github.run_attempt == '1' && 'aws-8vcpu-spot' || 'aws-8vcpu') ||
         'ubuntu-24.04'
       }}
     strategy:
@@ -147,13 +147,13 @@ jobs:
 
   e2e:
     name: End-to-end smoke specs
-    # Trusted pushes and same-repo PRs use Blacksmith runners.
+    # Trusted pushes and same-repo PRs use AWS self-hosted runners (Spot on attempt 1, On-Demand on rerun).
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        'blacksmith-4vcpu-ubuntu-2404' ||
+        (github.run_attempt == '1' && 'aws-4vcpu-spot' || 'aws-4vcpu') ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 25
