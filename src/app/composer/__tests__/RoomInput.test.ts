@@ -6157,11 +6157,7 @@ describe("RoomInput as Home's ask field", () => {
     await act(async () => renderer.update(React.createElement(Dock, { roomId: OTHER_ROOM_ID })));
 
     expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
-    expect(
-      renderer.root.find(
-        (node) => node.type === 'div' && node.props['data-pending-submission'] === 'row'
-      )
-    ).toBeTruthy();
+    expect(renderer.root.findByType(PendingSubmissionPane).props.pane).toBeUndefined();
     expect(renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length).toBeGreaterThan(
       0
     );
