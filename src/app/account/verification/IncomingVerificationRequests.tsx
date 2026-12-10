@@ -31,7 +31,7 @@ export function IncomingVerificationRequests() {
     close();
   };
   return (
-    <SecurityOverlay onClose={dismiss}>
+    <SecurityOverlay onClose={dismiss} blockNoticeJump>
       <VerificationRequestDialog request={shown} onClose={close} />
     </SecurityOverlay>
   );

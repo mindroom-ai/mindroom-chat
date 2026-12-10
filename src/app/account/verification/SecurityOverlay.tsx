@@ -18,6 +18,8 @@ type SecurityOverlayProps = {
    * the dialog.
    */
   dismissible?: boolean;
+  /** Keep the dialog open on a notice jump, e.g. when closing would cancel verification. */
+  blockNoticeJump?: boolean;
   children: ReactNode;
 };
 
@@ -26,8 +28,13 @@ type SecurityOverlayProps = {
  * on its backdrop closes like Escape does. One outside the layer, such as in a popover opened from
  * inside, neither closes nor is blocked.
  */
-export function SecurityOverlay({ onClose, dismissible = true, children }: SecurityOverlayProps) {
-  useNoticeCoverDismiss(onClose, dismissible);
+export function SecurityOverlay({
+  onClose,
+  dismissible = true,
+  blockNoticeJump = false,
+  children,
+}: SecurityOverlayProps) {
+  useNoticeCoverDismiss(onClose, dismissible && !blockNoticeJump);
   // The trap reads its options once; the refs carry later changes and the layer.
   const dismissibleRef = useRef(dismissible);
   dismissibleRef.current = dismissible;

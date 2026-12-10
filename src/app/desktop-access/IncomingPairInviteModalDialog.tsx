@@ -310,6 +310,7 @@ export function IncomingPairInviteModalDialog({
     <>
       <Modal500
         requestClose={handleClose}
+        blockNoticeJump
         fitContent
         narrow={!showLimits}
         className={classNames(css.ModalDialog, showLimits && css.ModalDialogLimits)}
