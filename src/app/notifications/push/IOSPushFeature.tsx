@@ -31,7 +31,6 @@ import {
   getOrCreateIOSPushProfileTag,
   getStoredIOSPushProfileTag,
   IOS_PUSH_ACCOUNT_KEY,
-  isNativeAndroidPushPlatform,
   isNativePushPlatform,
   reconcileIOSPushNativeState,
   registerIOSPush,
@@ -45,6 +44,7 @@ import {
 } from './nativeNotificationAvatars';
 import {
   checkNativePushPermission,
+  isNativeAndroidPushPlatform,
   markNativePushPermissionAttempted,
   requestNativePushPermission,
   subscribeToNativePushPermissionResult,

@@ -12,7 +12,6 @@ import {
   getIOSPushEnabled,
   getStoredIOSPushToken,
   isNativeAndroidPushConfigured,
-  isNativeAndroidPushPlatform,
   isNativePushPlatform,
   resetNativeAndroidPushConfiguredCache,
   migrateLegacyIOSPushEnabled,
@@ -23,6 +22,7 @@ import {
   setIOSPushEnabled,
   upsertIOSPushPusher,
 } from './iosPush';
+import { isNativeAndroidPushPlatform } from './nativePushPermission';
 import type { ClientConfig } from '../../config/useClientConfig';
 import { cloudflareAccessAllowsPush, hasCloudflareAccess } from '../../native/cloudflareAccess';
 import { SESSION_STORE_KEY } from '../../matrix/session/sessions';

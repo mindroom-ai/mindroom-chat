@@ -60,6 +60,10 @@ export const markNativePushPermissionAttempted = (): void => {
 
 const resultListeners = new Set<(permission: NativePushPermission) => void>();
 
+const publishNativePushPermissionResult = (permission: NativePushPermission): void => {
+  resultListeners.forEach((listener) => listener(permission));
+};
+
 export const subscribeToNativePushPermissionResult = (
   listener: (permission: NativePushPermission) => void
 ): (() => void) => {
@@ -88,10 +92,16 @@ export const requestNativePushPermission = async (
   } else {
     const current = await checkNativePushPermission();
     if (inFlightRequest) return inFlightRequest;
-    if (current === 'granted') return current;
+    if (current === 'granted') {
+      publishNativePushPermissionResult(current);
+      return current;
+    }
     // iOS does not re-prompt. On Android, Capacitor may cache "denied" after Back even
     // though the OS can still show the dialog in response to this explicit tap.
-    if (!isNativeAndroidPushPlatform() && current !== 'prompt') return current;
+    if (!isNativeAndroidPushPlatform() && current !== 'prompt') {
+      publishNativePushPermissionResult(current);
+      return current;
+    }
     markNativePushPermissionAttempted();
   }
 
@@ -100,7 +110,7 @@ export const requestNativePushPermission = async (
     const resolved = await resolveAndroidPushPermission(
       parseNativePushPermission(permissions?.receive)
     );
-    resultListeners.forEach((listener) => listener(resolved));
+    publishNativePushPermissionResult(resolved);
     return resolved;
   })().finally(() => {
     inFlightRequest = undefined;

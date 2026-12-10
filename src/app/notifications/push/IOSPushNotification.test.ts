@@ -73,7 +73,6 @@ vi.mock('./useIOSPushEnabled', () => ({
 
 vi.mock('./iosPush', () => ({
   disableIOSPushPusher: vi.fn().mockResolvedValue(undefined),
-  isNativeAndroidPushPlatform: () => nativeState.native && nativeState.android,
   isNativeIOSPlatform: () => nativeState.native && !nativeState.android,
   isNativePushPlatform: () => nativeState.native,
   resolveIOSPushConfig: vi.fn(() => (nativeState.native ? {} : undefined)),
@@ -82,6 +81,7 @@ vi.mock('./iosPush', () => ({
 
 vi.mock('./nativePushPermission', () => ({
   checkNativePushPermission: vi.fn().mockResolvedValue('prompt'),
+  isNativeAndroidPushPlatform: () => nativeState.native && nativeState.android,
   requestNativePushPermission: vi.fn().mockResolvedValue('prompt'),
   subscribeToNativePushPermissionResult: () => () => undefined,
 }));

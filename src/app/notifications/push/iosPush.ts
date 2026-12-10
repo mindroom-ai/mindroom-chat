@@ -23,13 +23,6 @@ import {
   type NativePushPermission,
 } from './nativePushPermission';
 
-export {
-  checkNativePushPermission as checkIOSPushPermission,
-  requestNativePushPermission as requestIOSPushPermission,
-  isNativeAndroidPushPlatform,
-  type NativePushPermission,
-} from './nativePushPermission';
-
 /**
  * The notification category of every push. The Apple Watch app shows its own long look for it
  * when watchOS forwards a push from the iPhone (approve, answer, listen, reply).

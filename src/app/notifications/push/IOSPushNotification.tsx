@@ -16,13 +16,13 @@ import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { cloudflareAccessAllowsPush } from '../../native/cloudflareAccess';
 import {
   disableIOSPushPusher,
-  isNativeAndroidPushPlatform,
   isNativePushPlatform,
   resolveIOSPushConfig,
   setIOSPushEnabled,
 } from './iosPush';
 import {
   checkNativePushPermission,
+  isNativeAndroidPushPlatform,
   requestNativePushPermission,
   subscribeToNativePushPermissionResult,
   type NativePushPermission,

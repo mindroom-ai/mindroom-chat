@@ -121,10 +121,23 @@ describe('Android permission', () => {
   });
 });
 
-it('does not request again after an iOS denial', async () => {
-  checkPermissions.mockResolvedValue({ receive: 'denied' });
-  await expect(requestNativePushPermission()).resolves.toBe('denied');
-  expect(requestPermissions).not.toHaveBeenCalled();
+it.each([
+  ['granted', 'android'],
+  ['denied', 'ios'],
+] as const)('publishes a manual %s result on %s without prompting', async (receive, platform) => {
+  vi.mocked(Capacitor.getPlatform).mockReturnValue(platform);
+  checkPermissions.mockResolvedValue({ receive });
+  const listener = vi.fn();
+  const unsubscribe = subscribeToNativePushPermissionResult(listener);
+  try {
+    await expect(checkNativePushPermission()).resolves.toBe(receive);
+    expect(listener).not.toHaveBeenCalled();
+    await expect(requestNativePushPermission('manual')).resolves.toBe(receive);
+    expect(requestPermissions).not.toHaveBeenCalled();
+    expect(listener).toHaveBeenCalledExactlyOnceWith(receive);
+  } finally {
+    unsubscribe();
+  }
 });
 
 it.each(['read throws', 'write throws', 'write lost'] as const)(
