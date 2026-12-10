@@ -12,8 +12,6 @@ import {
 } from 'react';
 import { Direction, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { useRoomUnread } from '../matrix/state/useUnread';
-import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
@@ -32,6 +30,7 @@ import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import {
@@ -44,6 +43,7 @@ import {
   offersJumpToUnread,
   UnreadActions,
   useMarkRoomAsRead,
+  useRoomTimelineUnread,
   useShownInScrollArea,
 } from './roomTimelineUnread';
 import { loadedRangeOfRows, rowIndexOfLoaded, type RenderedRoomRows } from './membershipFolds';
@@ -106,7 +106,12 @@ export function RoomRowsTimeline({
     (event: MatrixEvent) => isHiddenByThreadIgnoreId(event.getId() ?? ''),
     [isHiddenByThreadIgnoreId]
   );
-  const roomUnread = !!useRoomUnread(room.roomId, roomToUnreadAtom);
+  const roomUnread = useRoomTimelineUnread(
+    mx,
+    room,
+    state.unreadInfo,
+    showThreadRepliesInRoom || isIgnoredFilterActive(threadIndex.effectiveThreadFilterState)
+  );
   const viewKey = `${room.roomId}|`;
   const findScopeKey = `${viewKey}|${viewMode}`;
   const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);

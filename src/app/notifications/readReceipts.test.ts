@@ -296,9 +296,7 @@ describe('markRoomAndThreadsAsRead', () => {
       const local = makeMessageEvent('$main', 2);
       const room = {
         ...makeRoom(state === 'unloaded' ? [] : [local]),
-        threadNotifications: new Map(
-          state === 'thread counts' ? [[THREAD_ID, { highlight: 1 }]] : []
-        ),
+        hasThreadUnreadNotification: () => state === 'thread counts',
         getUnreadNotificationCount: () => (state === 'stale aggregate' ? 2 : 0),
         getReadReceiptForUserId: () => ({ eventId: '$main', data: { ts: 2 } }),
       };

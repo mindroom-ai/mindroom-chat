@@ -454,18 +454,6 @@ const latestRoomEvent = (room: Room): MatrixEvent | undefined => {
   return latest;
 };
 
-const hasUnreadThreads = (room: Room): boolean => {
-  if (room.hasThreadUnreadNotification) return room.hasThreadUnreadNotification();
-  // Older clients without the SDK helper can still hold counts for unloaded threads.
-  const { threadNotifications } = room as unknown as {
-    threadNotifications?: ReadonlyMap<string, Partial<Record<NotificationCountType, number>>>;
-  };
-  for (const { total, highlight } of threadNotifications?.values() ?? []) {
-    if ((total ?? 0) > 0 || (highlight ?? 0) > 0) return true;
-  }
-  return false;
-};
-
 const fetchLatestRoomEvent = async (
   mx: MatrixClient,
   roomId: string
@@ -496,7 +484,7 @@ export const markRoomAndThreadsAsRead = async (
   const userId = mx.getUserId();
   const needsServerHead =
     !localLatest ||
-    hasUnreadThreads(room) ||
+    (room.hasThreadUnreadNotification?.() ?? false) ||
     (((room.getUnreadNotificationCount?.(NotificationCountType.Total) ?? 0) > 0 ||
       (room.getUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0) > 0) &&
       !!userId &&
