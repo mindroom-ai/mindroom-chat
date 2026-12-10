@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'node:events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
+import { ClientEvent, SyncState } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useClientConfig, type ClientConfig } from '../config/useClientConfig';
@@ -43,7 +45,7 @@ const showWelcome = async ({
     </Provider>
   );
   await act(async () => undefined);
-  return view;
+  return { ...view, store };
 };
 
 const region = () => screen.queryByRole('region', { name: TITLE });
@@ -52,17 +54,22 @@ const assertHidden = () => {
   expect(screen.queryByRole('link', { name: 'Create a room' })).toBeNull();
 };
 
-const account = (userId: string) =>
-  ({
+const mockAccount = (userId: string) => {
+  const mx = Object.assign(new EventEmitter(), {
     getSafeUserId: () => userId,
     getHomeserverUrl: () => ORIGIN,
     getAccessToken: () => 'matrix-token',
     getOpenIdToken,
-  }) as unknown as ReturnType<typeof useMatrixClient>;
+    getSyncState: () => SyncState.Prepared,
+    getSyncStateData: vi.fn(() => ({ fromCache: false })),
+  });
+  vi.mocked(useMatrixClient).mockReturnValue(mx as unknown as ReturnType<typeof useMatrixClient>);
+  return mx;
+};
 
 beforeEach(() => {
   vi.mocked(useClientConfig).mockReturnValue({ sidebar: { mindRoomProvisioningUrl: ORIGIN } });
-  vi.mocked(useMatrixClient).mockReturnValue(account(USER_ID));
+  mockAccount(USER_ID);
   connections.mockResolvedValue({ connections: [] });
 });
 
@@ -85,6 +92,27 @@ describe('Local MindRoom welcome card', () => {
       undefined,
       expect.any(AbortSignal)
     );
+  });
+
+  it.each([true, false])('waits for live sync before probing (joined: %s)', async (joined) => {
+    const mx = mockAccount(USER_ID);
+    mx.getSyncStateData.mockReturnValue({ fromCache: true });
+    const { store } = await showWelcome();
+    assertHidden();
+    expect(getOpenIdToken).not.toHaveBeenCalled();
+    expect(connections).not.toHaveBeenCalled();
+
+    await act(async () => {
+      // Room updates from the response are applied before the SDK reports live Prepared.
+      if (joined) store.set(allRoomsAtom, { type: 'PUT', roomId: '!joined:example.test' });
+      mx.getSyncStateData.mockReturnValue({ fromCache: false });
+      mx.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Prepared, mx.getSyncStateData());
+    });
+
+    if (joined) assertHidden();
+    else expect(region()).not.toBeNull();
+    expect(getOpenIdToken).toHaveBeenCalledTimes(joined ? 0 : 1);
+    expect(connections).toHaveBeenCalledTimes(joined ? 0 : 1);
   });
 
   it('appears when all connections were revoked', async () => {
@@ -179,7 +207,7 @@ describe('Local MindRoom welcome card', () => {
     assertHidden();
     expect(getOpenIdToken).toHaveBeenCalledOnce();
 
-    vi.mocked(useMatrixClient).mockReturnValue(account('@another:example.test'));
+    mockAccount('@another:example.test');
     await showWelcome();
     expect(region()).not.toBeNull();
   });

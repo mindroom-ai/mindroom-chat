@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
+import { SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ClientConfig, useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -36,6 +37,7 @@ const account = {
   getAccessToken: () => 'access-token',
   getCrypto: () => undefined,
   getOpenIdToken: vi.fn(async () => ({ access_token: 'openid-token' })),
+  getSyncState: () => SyncState.Syncing,
 };
 
 const showWelcome = async (sidebar: ClientConfig['sidebar']): Promise<void> => {

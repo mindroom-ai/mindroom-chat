@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useClientConfig } from '../config/useClientConfig';
 import { copyToClipboard } from '../lib/dom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { welcomeSetupDismissedStorageKey } from '../preferences/accountStorageKeys';
 import { getConnectPath, getHomeCreatePath, getHomeJoinPath } from '../routes/pathUtils';
@@ -61,7 +62,7 @@ function SetupCard({ onDismiss }: { onDismiss: () => void }) {
             <Text id={headingId} as="h2" size="H5">
               {t(`${strings}.title`)}
             </Text>
-            <Text size="T200" priority="300">
+            <Text size="T200" className={css.Subtitle}>
               {t(`${strings}.subtitle`)}
             </Text>
           </Box>
@@ -118,7 +119,7 @@ function SetupCard({ onDismiss }: { onDismiss: () => void }) {
           />
         </Box>
       </Box>
-      <Text size="T200" priority="300" align="Center">
+      <Text size="T200" align="Center" className={css.MatrixFallback}>
         <Trans
           i18nKey={`${strings}.matrixFallback`}
           components={{
@@ -193,7 +194,9 @@ export function LocalMindroomSetup({ hasAgents }: { hasAgents: boolean }) {
   const { sidebar } = useClientConfig();
   const offered = useShowLocalMindroom();
   const joinedRooms = useAtomValue(allRoomsAtom);
-  if (!offered || hasAgents || joinedRooms.length !== 0) return null;
+  // An empty cached room list can be missing rooms joined on another device.
+  const synced = useServerSyncApplied(mx);
+  if (!offered || !synced || hasAgents || joinedRooms.length !== 0) return null;
 
   const userId = mx.getSafeUserId();
   const { provisioningBaseUrl } = resolveProvisioningRequest({

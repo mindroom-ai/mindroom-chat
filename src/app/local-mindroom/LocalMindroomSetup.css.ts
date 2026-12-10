@@ -14,6 +14,11 @@ export const Card = style({
   '@media': { 'screen and (max-width: 750px)': { padding: config.space.S400 } },
 });
 
+// Mute the text against its own surface, keeping small text above 4.5:1 in every palette.
+export const Subtitle = style({
+  color: `color-mix(in srgb, ${color.SurfaceVariant.OnContainer} 88%, ${color.SurfaceVariant.Container})`,
+});
+
 export const Badge = style({
   display: 'grid',
   placeItems: 'center',
@@ -41,6 +46,11 @@ export const CopyStatus = style({
 });
 
 export const Divider = style({ borderBlockStart: hairline });
+
+// Use a muted color, not group opacity, so the primary-colored links keep their contrast.
+export const MatrixFallback = style({
+  color: `color-mix(in srgb, ${color.Surface.OnContainer} 88%, ${color.Surface.Container})`,
+});
 
 export const Link = style({
   color: color.Primary.Main,
