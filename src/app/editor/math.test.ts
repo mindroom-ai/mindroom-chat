@@ -55,6 +55,14 @@ describe('editor math markdown integration', () => {
     expect(customHtml).toBe('<p>$5-10$ and $5–10$ and $5-$10$</p>');
   });
 
+  it('keeps a bold price range before a regional dollar literal', () => {
+    const customHtml = trimCustomHtml(
+      toMatrixCustomHTML([paragraph('**Tickets: $15–25** (US$).')], markdownOutputOptions)
+    );
+
+    expect(customHtml).toBe('<p><strong>Tickets: $15–25</strong> (US$).</p>');
+  });
+
   it('still treats numeric-leading expressions as math during compose', () => {
     const customHtml = trimCustomHtml(
       toMatrixCustomHTML([paragraph('$2sin(x)$')], markdownOutputOptions)
@@ -102,14 +110,16 @@ describe('editor math markdown integration', () => {
     ]);
   });
 
-  it('round-trips imported inline math with a terminal differential', () => {
-    const latex = '2 \\int_0^1 x dx';
-    const html = `<p>Formula: <span data-mx-maths="${latex}">${latex}</span></p>`;
-    const nodes = htmlToEditorInput(html, true);
+  it.each([String.raw`2 \int_0^1 x dx`, String.raw`1 \le xyz \le 8`, '1 ft = 30.48 cm'])(
+    'round-trips imported numeric-leading inline math: %s',
+    (latex) => {
+      const html = `<p>Formula: <span data-mx-maths="${latex}">${latex}</span></p>`;
+      const nodes = htmlToEditorInput(html, true);
 
-    expect(toPlainText(nodes).trim()).toBe(`Formula: $${latex}$`);
-    expect(trimCustomHtml(toMatrixCustomHTML(nodes, markdownOutputOptions))).toBe(html);
-  });
+      expect(toPlainText(nodes).trim()).toBe(`Formula: $${latex}$`);
+      expect(trimCustomHtml(toMatrixCustomHTML(nodes, markdownOutputOptions))).toBe(html);
+    }
+  );
 
   it('emits display math inside a blockquote and imports it back', () => {
     const customHtml = trimCustomHtml(

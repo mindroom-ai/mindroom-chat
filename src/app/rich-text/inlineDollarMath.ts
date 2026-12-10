@@ -1,5 +1,4 @@
 const DOLLAR_WHITESPACE = /\s/;
-const ASCII_LETTER = /[A-Za-z]/;
 const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const CURRENCY_AMOUNT = /(?:\.[0-9]{2,}|(?:[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]+)(?:[.,][0-9]+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
@@ -10,6 +9,8 @@ const CURRENCY_UNIT = new RegExp(`^(?:${CURRENCY_WORD.source}|${RATE_SUFFIX.sour
 const CURRENCY_RANGE_START = new RegExp(String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}`);
 const CURRENCY_RANGE = new RegExp(`${CURRENCY_RANGE_START.source}(?:${RATE_SUFFIX.source})?$`);
 const FORMATTED_CURRENCY_WORD = new RegExp(String.raw`^\s+${CURRENCY_WORD.source}\b`, 'i');
+const REGIONAL_DOLLAR_PREFIX_REG =
+  /(?:^|[^A-Za-z\\{])(?:US|CA|AU|NZ|HK|SG|MX|NT|TW|USD|CAD|AUD|NZD|HKD|SGD|MXN)$/;
 
 const isBackslashEscaped = (source: string, pos: number): boolean => {
   let start = pos;
@@ -36,49 +37,20 @@ const completedFormattedPrice = (source: string, start: number, afterAmount: str
   return marker === '~' ? openSize === 2 : closeSize <= openSize && openSize <= 3;
 };
 
-const hasLooseProseWords = (text: string): boolean => {
-  let depth = 0;
-  let pos = 0;
-  let twoLetterWords = 0;
-  while (pos < text.length) {
-    const char = text.charAt(pos);
-    if (char === '\\') {
-      pos += 1;
-      if (!ASCII_LETTER.test(text.charAt(pos))) pos += 1;
-      else while (ASCII_LETTER.test(text.charAt(pos))) pos += 1;
-      continue;
-    }
-    if (char === '{') depth += 1;
-    else if (char === '}') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && DOLLAR_WHITESPACE.test(char)) {
-      while (DOLLAR_WHITESPACE.test(text.charAt(pos))) pos += 1;
-      const start = pos;
-      while (ASCII_LETTER.test(text.charAt(pos))) pos += 1;
-      const size = pos - start;
-      if (pos === text.length || !'(_^'.includes(text.charAt(pos))) {
-        const isDifferential =
-          size === 2 && text[start] === 'd' && /[a-z]/.test(text.charAt(start + 1));
-        if (size === 2 && !isDifferential) twoLetterWords += 1;
-        if (size >= 3 || twoLetterWords >= 2) return true;
-      }
-      continue;
-    }
-    pos += 1;
-  }
-  return false;
-};
-
 const isCurrencyLikeInlineMath = (content: string, source: string, start: number): boolean => {
   const amount = CURRENCY_AMOUNT_START.exec(content);
   if (!amount) return false;
   const afterAmount = content.slice(amount[0].length);
   const trimmed = afterAmount.trim();
   if (trimmed === '' || CURRENCY_UNIT.test(trimmed) || CURRENCY_RANGE.test(trimmed)) return true;
+  const last = content.charAt(content.length - 1);
   return (
     completedFormattedPrice(source, start, afterAmount) ||
-    ('/([{'.includes(content.charAt(content.length - 1)) &&
-      !isBackslashEscaped(content, content.length - 1)) ||
-    hasLooseProseWords(afterAmount)
+    ('/({'.includes(last) && !isBackslashEscaped(content, content.length - 1)) ||
+    (last === '[' &&
+      content.length >= 2 &&
+      DOLLAR_WHITESPACE.test(content.charAt(content.length - 2))) ||
+    REGIONAL_DOLLAR_PREFIX_REG.test(content)
   );
 };
 

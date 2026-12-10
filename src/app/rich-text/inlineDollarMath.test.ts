@@ -75,7 +75,7 @@ describe('inline dollar math currency veto', () => {
     }
   );
 
-  it.each(['/', '(', '[', '{'])(
+  it.each(['/', '(', '{'])(
     'rejects a price ending in unescaped rate/group punctuation %j',
     (punctuation) => {
       expect(matchInlineDollar(`$5 + ${punctuation}$`, 0)).toBeNull();
@@ -84,12 +84,18 @@ describe('inline dollar math currency veto', () => {
     }
   );
 
-  it.each(['5 for 2', '5 in US', '5\u2009items', String.raw`5 \{ items \}`, '5 } items'])(
-    'rejects loose prose outside TeX groups: %s',
-    (content) => {
-      expect(matchInlineDollar(`$${content}$`, 0)).toBeNull();
-    }
-  );
+  it.each([
+    '**Tickets: $15–25** (US$).',
+    'Budget: **up to $5** (US$/seat).',
+    '$5 in US$',
+    '$5 (CAD$)',
+  ])('does not close math at a regional dollar in %j', (source) => {
+    expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
+  });
+
+  it.each([' ', '\u00a0'])('keeps currency literal before a bracket after %j', (space) => {
+    expect(matchInlineDollar(`$5${space}[$/unit]`, 0)).toBeNull();
+  });
 
   it.each([
     '1 - 2 = -1',
@@ -100,6 +106,14 @@ describe('inline dollar math currency veto', () => {
     String.raw`2 \int_0^1 \int_0^1 xy\, dx\, dy`,
     '1 + 2 xy',
     String.raw`10 \text{{ sample words} in braces}`,
+    String.raw`2(ab + bc + ca)\,\mathrm{cm}^2`,
+    String.raw`1 \le xyz \le 8`,
+    '1 ft = 30.48 cm',
+    String.raw`2 \cdot AB \cdot CD`,
+    '2 sin x',
+    String.raw`2x \in ]0,\,1[`,
+    String.raw`2 \in \left[0;\,3\right[`,
+    '2 + us',
     '2 sin(x) + log_2 x + abc^2',
   ])('preserves numeric-leading math: %s', (content) => {
     expect(matchInlineDollar(`$${content}$`, 0)).toEqual({ end: content.length + 2, content });

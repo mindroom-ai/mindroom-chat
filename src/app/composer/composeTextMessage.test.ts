@@ -324,6 +324,13 @@ describe('copy agent Markdown, paste it, and send', () => {
       '<p>See <em><span data-mx-maths="2* (x+1)">2* (x+1)</span></em> and ' +
         '<span data-mx-maths="2\\sin(x)">2\\sin(x)</span>.</p>',
     ],
+    [
+      'algebraic numeric inline math preserved',
+      String.raw`<p>Surface area <span data-mx-maths="2(ab + bc + ca)\,\mathrm{cm}^2">2(ab + bc + ca)\,\mathrm{cm}^2</span>, ` +
+        String.raw`bounds <span data-mx-maths="1 \le xyz \le 8">1 \le xyz \le 8</span>, ` +
+        String.raw`interval <span data-mx-maths="2x \in ]0,\,1[">2x \in ]0,\,1[</span>, ` +
+        'and <span data-mx-maths="1 ft = 30.48 cm">1 ft = 30.48 cm</span>.</p>',
+    ],
   ]);
 
   it.each(parity.cases)('matches the backend fixture: $name', ({ md, html, name }) => {
