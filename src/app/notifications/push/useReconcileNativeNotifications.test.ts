@@ -174,11 +174,8 @@ describe('useReconcileNativeNotifications', () => {
     const renderer = await mount();
 
     expect(native.reconciled).toEqual([['tag-a']]);
-    // The device remembers the OS permission, but no account cleanup was noted down.
-    expect([...storage.keys()]).toEqual([
-      ...storedBefore,
-      'mindroom_native_push_permission_attempted',
-    ]);
+    // What is owed is read from the accounts themselves: storage is as it was.
+    expect([...storage.keys()]).toEqual(storedBefore);
     renderer.unmount();
   });
 

@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import * as CapacitorCore from '@capacitor/core';
 const { Capacitor } = CapacitorCore;
-import { PushNotifications, type PermissionStatus } from '@capacitor/push-notifications';
+import { PushNotifications } from '@capacitor/push-notifications';
 import {
   buildIOSPushPusherRequest,
-  checkIOSPushPermission,
   clearIOSPushState,
   disableIOSPushPusher,
   findIOSPushAccount,
@@ -15,11 +14,9 @@ import {
   isNativeAndroidPushConfigured,
   isNativeAndroidPushPlatform,
   isNativePushPlatform,
-  resetIOSPushPermissionCache,
   resetNativeAndroidPushConfiguredCache,
   migrateLegacyIOSPushEnabled,
   reconcileIOSPushNativeState,
-  requestIOSPushPermission,
   resolveEffectiveIOSPushFormat,
   resolveIOSPushConfig,
   resolveNativePushConfig,
@@ -50,8 +47,6 @@ vi.mock('../../native/nativeNotifications', () => ({
   isNativeNotificationsAvailable: vi.fn(() => false),
   reconcileNativeNotificationAccounts: vi.fn(async () => undefined),
 }));
-
-beforeEach(resetIOSPushPermissionCache);
 
 describe('resolveIOSPushConfig', () => {
   const originalWindow = globalThis.window;
@@ -626,11 +621,7 @@ describe('resolveIOSPushConfig', () => {
 
         await reconcileIOSPushNativeState();
 
-        // The device remembers the OS permission, not anything about the removal.
-        expect([...storage.keys()]).toEqual([
-          ...before,
-          'mindroom_native_push_permission_attempted',
-        ]);
+        expect([...storage.keys()]).toEqual(before);
         warn.mockRestore();
       });
     });
@@ -993,29 +984,6 @@ describe('upsertIOSPushPusher', () => {
   });
 });
 
-it('does not treat missing or unrecognized native permission as a fresh prompt', async () => {
-  vi.mocked(PushNotifications.checkPermissions)
-    .mockResolvedValueOnce({} as never)
-    .mockResolvedValueOnce({ receive: 'unrecognized' } as never);
-  await expect(checkIOSPushPermission()).resolves.toBe('unknown');
-  await expect(checkIOSPushPermission()).resolves.toBe('unknown');
-});
-
-it('does not publish an old check after the dialog grants permission', async () => {
-  let answer!: (status: PermissionStatus) => void;
-  vi.mocked(PushNotifications.checkPermissions)
-    .mockReturnValueOnce(
-      new Promise((resolve) => {
-        answer = resolve;
-      })
-    )
-    .mockResolvedValueOnce({ receive: 'prompt' });
-  const check = checkIOSPushPermission();
-  await expect(requestIOSPushPermission()).resolves.toBe('granted');
-  answer({ receive: 'prompt' });
-  await expect(check).resolves.toBe('granted');
-});
-
 describe('Android FCM push support', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1157,53 +1125,6 @@ describe('Android FCM push support', () => {
     resetNativeAndroidPushConfiguredCache();
     isConfigured.mockRejectedValueOnce(new Error('plugin error'));
     await expect(isNativeAndroidPushConfigured()).resolves.toBe(false);
-
-    registerSpy.mockRestore();
-    resetNativeAndroidPushConfiguredCache();
-  });
-
-  it('fails safe when the Android rationale probe fails', async () => {
-    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
-    vi.spyOn(Capacitor, 'isPluginAvailable').mockReturnValue(true);
-    vi.spyOn(CapacitorCore, 'registerPlugin').mockReturnValue({
-      shouldShowPermissionRationale: vi.fn().mockRejectedValue(new Error('Unavailable')),
-    });
-    vi.mocked(PushNotifications.checkPermissions).mockResolvedValueOnce({ receive: 'prompt' });
-
-    try {
-      await expect(checkIOSPushPermission()).resolves.toBe('prompt-with-rationale');
-    } finally {
-      resetNativeAndroidPushConfiguredCache();
-    }
-  });
-
-  it('reports denied on Android when OS notifications are disabled despite Capacitor returning granted', async () => {
-    resetNativeAndroidPushConfiguredCache();
-    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
-    vi.spyOn(Capacitor, 'isPluginAvailable').mockImplementation(
-      (name) => name === 'MindRoomPushConfig'
-    );
-    const areNotificationsEnabled = vi
-      .fn()
-      .mockResolvedValueOnce({ enabled: false })
-      .mockResolvedValueOnce({ enabled: false })
-      .mockResolvedValueOnce({ enabled: true });
-    const registerSpy = vi
-      .spyOn(CapacitorCore, 'registerPlugin')
-      .mockReturnValue({ isConfigured: vi.fn(), areNotificationsEnabled });
-
-    await expect(checkIOSPushPermission()).resolves.toBe('denied');
-    vi.mocked(PushNotifications.checkPermissions).mockResolvedValueOnce({ receive: 'prompt' });
-    await expect(requestIOSPushPermission()).resolves.toBe('denied');
-    await expect(checkIOSPushPermission()).resolves.toBe('granted');
-    expect(areNotificationsEnabled).toHaveBeenCalledTimes(3);
-
-    // On iOS, never query Android MindRoomPushConfig.areNotificationsEnabled.
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-    await expect(checkIOSPushPermission()).resolves.toBe('granted');
-    expect(areNotificationsEnabled).toHaveBeenCalledTimes(3);
 
     registerSpy.mockRestore();
     resetNativeAndroidPushConfiguredCache();

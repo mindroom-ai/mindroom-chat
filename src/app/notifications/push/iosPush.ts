@@ -9,7 +9,6 @@ import {
   type StoredSession,
 } from '../../matrix/session/sessions';
 import {
-  getMindRoomPushConfigPlugin,
   isNativeAndroidPushConfigured,
   resetNativeAndroidPushConfiguredCache,
 } from '../../native/androidPushConfig';
@@ -18,6 +17,18 @@ import {
   isNativeNotificationsAvailable,
   reconcileNativeNotificationAccounts,
 } from '../../native/nativeNotifications';
+import {
+  checkNativePushPermission,
+  isNativeAndroidPushPlatform,
+  type NativePushPermission,
+} from './nativePushPermission';
+
+export {
+  checkNativePushPermission as checkIOSPushPermission,
+  requestNativePushPermission as requestIOSPushPermission,
+  isNativeAndroidPushPlatform,
+  type NativePushPermission,
+} from './nativePushPermission';
 
 /**
  * The notification category of every push. The Apple Watch app shows its own long look for it
@@ -53,9 +64,6 @@ type MatrixPusherRequest = Omit<IPusherRequest, 'data'> & {
 };
 type MatrixPusherClient = Pick<MatrixClient, 'setPusher' | 'getHomeserverUrl'>;
 
-export type NativePushPermission =
-  'prompt' | 'prompt-with-rationale' | 'granted' | 'denied' | 'unknown';
-
 export type NativePushPlatform = 'ios' | 'android';
 
 export type IOSPushFormat = 'event_id_only' | 'full';
@@ -76,8 +84,6 @@ export const IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX = 'mindroom_ios_push_';
 const PUSH_TOKEN_STORAGE_KEY = `${IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX}token`;
 const PUSH_PROFILE_TAG_STORAGE_KEY = `${IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX}profile_tag`;
 const PUSH_ENABLED_STORAGE_KEY = `${IOS_PUSH_LOCAL_STORAGE_KEY_PREFIX}enabled`;
-// The device has been asked, or the OS already has a decision. Kept across sign-out.
-const PUSH_PERMISSION_ATTEMPTED_KEY = 'mindroom_native_push_permission_attempted';
 const LEGACY_SETTINGS_STORAGE_KEY = 'settings';
 export const IOS_PUSH_STATE_EVENT = 'mindroom-ios-push-state-changed';
 
@@ -183,9 +189,6 @@ export const migrateLegacyIOSPushEnabled = (): void => {
 
 export const isNativeIOSPlatform = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
-
-export const isNativeAndroidPushPlatform = (): boolean =>
-  Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
 export const isNativePushPlatform = (): boolean =>
   isNativeIOSPlatform() || isNativeAndroidPushPlatform();
@@ -355,136 +358,6 @@ const disablePusherByToken = async (mx: MatrixPusherClient, appId: string, token
   } as unknown as IPusherRequest);
 };
 
-const parseNativePushPermission = (receive: unknown): NativePushPermission => {
-  if (
-    receive === 'prompt' ||
-    receive === 'prompt-with-rationale' ||
-    receive === 'granted' ||
-    receive === 'denied'
-  ) {
-    return receive;
-  }
-  return 'unknown';
-};
-
-const resolveAndroidPushPermission = async (
-  permission: NativePushPermission
-): Promise<NativePushPermission> => {
-  if (!isNativeAndroidPushPlatform() || !Capacitor.isPluginAvailable('MindRoomPushConfig')) {
-    return permission;
-  }
-  try {
-    if (permission === 'granted') {
-      const result = await getMindRoomPushConfigPlugin().areNotificationsEnabled();
-      if (result?.enabled === false) return 'denied';
-    } else if (permission === 'prompt') {
-      // Capacitor may report a fresh prompt after a grant is revoked in Android Settings.
-      const result = await getMindRoomPushConfigPlugin().shouldShowPermissionRationale?.();
-      if (result?.shouldShowRationale === true) return 'prompt-with-rationale';
-    }
-  } catch {
-    // A failed rationale probe must not turn a possible opt-out into another automatic prompt.
-    if (permission === 'prompt') return 'prompt-with-rationale';
-  }
-  return permission;
-};
-
-let permission: NativePushPermission | undefined;
-let permissionRead = 0;
-let publishedRead = 0;
-let requestRead = 0;
-let permissionRequest: Promise<NativePushPermission> | undefined;
-const permissionListeners = new Set<() => void>();
-
-/** Clears the in-memory permission cache between tests, not the persisted attempt. */
-export const resetIOSPushPermissionCache = (): void => {
-  permission = undefined;
-  permissionRead = 0;
-  publishedRead = 0;
-  requestRead = 0;
-  permissionRequest = undefined;
-};
-
-export const getIOSPushPermission = () => permission;
-
-export const subscribeToIOSPushPermission = (listener: () => void): (() => void) => {
-  permissionListeners.add(listener);
-  return () => {
-    permissionListeners.delete(listener);
-  };
-};
-
-const recordPermissionAttempt = (automatic = false): boolean => {
-  try {
-    const storage = window.localStorage;
-    if (automatic && storage.getItem(PUSH_PERMISSION_ATTEMPTED_KEY) !== null) return false;
-    storage.setItem(PUSH_PERMISSION_ATTEMPTED_KEY, '1');
-    return !automatic || storage.getItem(PUSH_PERMISSION_ATTEMPTED_KEY) === '1';
-  } catch {
-    // Without a persistent marker an automatic prompt could nag on every launch.
-    return !automatic;
-  }
-};
-
-const publishPermission = (read: number, next: NativePushPermission): NativePushPermission => {
-  if (next === 'granted' || next === 'denied' || next === 'prompt-with-rationale') {
-    recordPermissionAttempt();
-  }
-  // An older check may show that the OS had made a decision, but not what it is now.
-  if (read < publishedRead && permission !== undefined) return permission;
-  publishedRead = read;
-  if (permission !== next) {
-    permission = next;
-    permissionListeners.forEach((listener) => listener());
-  }
-  return next;
-};
-
-export const checkIOSPushPermission = async (): Promise<NativePushPermission> => {
-  if (permissionRequest) return permissionRequest;
-  const read = ++permissionRead;
-  const permissions = await PushNotifications.checkPermissions();
-  const next = await resolveAndroidPushPermission(parseNativePushPermission(permissions?.receive));
-  return permissionRequest ?? publishPermission(read, next);
-};
-
-export const requestIOSPushPermission = async (
-  mode: 'manual' | 'automatic' = 'manual'
-): Promise<NativePushPermission> => {
-  if (permissionRequest) return permissionRequest;
-  if (mode === 'manual') {
-    const before = requestRead;
-    await checkIOSPushPermission();
-    if (permissionRequest) return permissionRequest;
-    const current = permission ?? 'unknown';
-    // A dialog that started during the check already answered this tap, even if dismissed.
-    if (before !== requestRead || (current !== 'prompt' && current !== 'prompt-with-rationale'))
-      return current;
-  } else if (permission !== 'prompt') {
-    return permission ?? 'unknown';
-  }
-
-  if (!recordPermissionAttempt(mode === 'automatic')) return 'prompt';
-
-  const read = ++permissionRead;
-  requestRead = read;
-  permissionRequest = (async () => {
-    try {
-      const permissions = await PushNotifications.requestPermissions();
-      return publishPermission(
-        read,
-        await resolveAndroidPushPermission(parseNativePushPermission(permissions?.receive))
-      );
-    } catch (error) {
-      publishPermission(read, 'unknown');
-      throw error;
-    }
-  })().finally(() => {
-    permissionRequest = undefined;
-  });
-  return permissionRequest;
-};
-
 export const registerIOSPush = async (): Promise<void> => {
   await PushNotifications.register();
 };
@@ -561,7 +434,7 @@ export const reconcileIOSPushNativeState = async (options?: {
       await reconcileNativeNotificationAccounts([]);
       return;
     }
-    const permission = options?.permission ?? (await checkIOSPushPermission());
+    const permission = options?.permission ?? (await checkNativePushPermission());
     // iOS allows or denies notifications to the whole app, so to every account.
     await reconcileNativeNotificationAccounts(
       permission === 'granted' ? getAllowedNativeNotificationAccountTags(options?.clientConfig) : []

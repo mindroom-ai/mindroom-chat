@@ -13,21 +13,17 @@ import {
   syncNativeNotificationAvatars,
 } from '../../native/nativeNotifications';
 import {
-  checkIOSPushPermission,
   clearIOSPushState,
-  getIOSPushEnabled,
-  getIOSPushPermission,
   disableIOSPushPusher,
   getOrCreateIOSPushProfileTag,
   reconcileIOSPushNativeState,
   registerIOSPush,
-  resetIOSPushPermissionCache,
   setIOSPushEnabled,
   upsertIOSPushPusher,
-  type NativePushPermission,
 } from './iosPush';
 import { collectJoinedMemberAvatars, NativeIOSPushFeature } from './IOSPushFeature';
 import { IOSPushNotification } from './IOSPushNotification';
+import type { NativePushPermission } from './nativePushPermission';
 
 type RoomMemberStub = {
   userId: string;
@@ -300,7 +296,6 @@ describe('NativeIOSPushFeature', () => {
   beforeEach(() => {
     state.clientConfig = pushClientConfig({ profileTag: 'shared-deployment-profile-tag' });
     localStorage.clear();
-    resetIOSPushPermissionCache();
   });
 
   afterEach(() => {
@@ -351,73 +346,80 @@ describe('NativeIOSPushFeature', () => {
       renderer.root.findByType('button').props.onClick();
     });
 
-  it('prompts once before first sync, shares the request with Settings, and registers on grant', async () => {
+  it('auto-prompts before first sync and registers and shares on grant, despite older checks', async () => {
     state.signInRequired = false;
     state.permission = 'prompt';
     const answer = holdPrompt();
     const renderer = await mount(true);
     expect(requests).toHaveBeenCalledOnce();
-    expect(localStorage.getItem(attemptKey)).toBe('1');
-    await tapTile(renderer);
-    expect(requests).toHaveBeenCalledOnce();
     expect(registerIOSPush).not.toHaveBeenCalled();
 
+    let answerStaleCheck!: (status: PermissionStatus) => void;
+    const stale = new Promise<PermissionStatus>((resolve) => {
+      answerStaleCheck = resolve;
+    });
+    vi.mocked(PushNotifications.checkPermissions)
+      .mockReturnValueOnce(stale)
+      .mockReturnValueOnce(stale);
+    await act(async () => state.onAppStateChange?.({ isActive: true }));
     await act(async () => answer('granted'));
+    await act(async () => answerStaleCheck({ receive: 'prompt' }));
+
     expect(registerIOSPush).toHaveBeenCalledOnce();
-    expect(setIOSPushEnabled).toHaveBeenCalledExactlyOnceWith(true, 's1');
-    expect(syncNativeNotificationAccount).toHaveBeenCalledWith(
+    expect(syncNativeNotificationAccount).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ accountTag: 'tag-s1' })
     );
+    expect(reconcileIOSPushNativeState).toHaveBeenLastCalledWith(reconcileWith('granted'));
     expect(renderer.root.findByType('button').props['aria-checked']).toBe(true);
     expect(syncNativeNotificationAvatars).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
 
-  it.each(['prompt', 'denied'] as const)(
-    'defers while inactive and never auto-prompts again after %s',
-    async (answer) => {
-      state.signInRequired = false;
-      state.nativeNotificationsAvailable = false;
-      state.permission = 'prompt';
-      state.appActive = false;
-      requests.mockResolvedValueOnce({ receive: answer });
-      const renderer = await mount();
-      expect(requests).not.toHaveBeenCalled();
-      expect(localStorage.getItem(attemptKey)).toBeNull();
-
-      await act(async () => state.onAppStateChange?.({ isActive: true }));
-      expect(requests).toHaveBeenCalledOnce();
-      act(() => renderer.unmount());
-      await clearIOSPushState('s1');
-      state.activeSession = { sessionId: 's2' };
-      state.appActive = true;
-      const next = await mount();
-      expect(requests).toHaveBeenCalledOnce();
-      expect(registerIOSPush).not.toHaveBeenCalled();
-      expect(setIOSPushEnabled).not.toHaveBeenCalled();
-      expect(getIOSPushEnabled('s1')).toBe(true);
-      act(() => next.unmount());
-    }
-  );
-
-  it('skips auto-prompt with unwritable storage but permits a manual grant', async () => {
+  it('registers after a Settings tap retries an Android prompt dismissed with Back', async () => {
+    state.nativeAndroid = true;
+    state.nativeNotificationsAvailable = false;
     state.signInRequired = false;
     state.permission = 'prompt';
-    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('Blocked');
-    });
+    const dismiss = holdPrompt();
+    const renderer = await mount(true);
     try {
-      const answer = holdPrompt();
-      const renderer = await mount(true);
-      expect(requests).not.toHaveBeenCalled();
-      await tapTile(renderer);
       expect(requests).toHaveBeenCalledOnce();
-      await act(async () => answer('granted'));
+      // Capacitor caches denied even though Back did not make an OS permission decision.
+      await act(async () => dismiss('denied'));
+      expect(registerIOSPush).not.toHaveBeenCalled();
+      expect(renderer.root.findByType('button').props['aria-checked']).toBe(false);
+
+      const allow = holdPrompt();
+      await tapTile(renderer);
+      expect(requests).toHaveBeenCalledTimes(2);
+      await act(async () => allow('granted'));
       expect(registerIOSPush).toHaveBeenCalledOnce();
-      act(() => renderer.unmount());
+      expect(setIOSPushEnabled).toHaveBeenCalledExactlyOnceWith(true, 's1');
+      expect(renderer.root.findByType('button').props['aria-checked']).toBe(true);
     } finally {
-      storage.mockRestore();
+      act(() => renderer.unmount());
     }
+  });
+
+  it('defers while inactive and remembers the automatic attempt across sign-out', async () => {
+    state.signInRequired = false;
+    state.nativeNotificationsAvailable = false;
+    state.permission = 'prompt';
+    state.appActive = false;
+    const renderer = await mount();
+    expect(requests).not.toHaveBeenCalled();
+    expect(localStorage.getItem(attemptKey)).toBeNull();
+
+    await act(async () => state.onAppStateChange?.({ isActive: true }));
+    expect(requests).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+    await clearIOSPushState('s1');
+    state.activeSession = { sessionId: 's2' };
+    state.appActive = true;
+    const next = await mount();
+    expect(requests).toHaveBeenCalledOnce();
+    expect(registerIOSPush).not.toHaveBeenCalled();
+    act(() => next.unmount());
   });
 
   it.each(['granted', 'prompt'] as const)(
@@ -445,50 +447,35 @@ describe('NativeIOSPushFeature', () => {
     }
   );
 
-  it('honors an Android Settings revocation on upgrade even if Capacitor reports prompt', async () => {
+  it('does not auto-prompt after an Android Settings revocation with rationale', async () => {
     state.nativeAndroid = true;
     state.nativeNotificationsAvailable = false;
     state.signInRequired = false;
     state.permission = 'prompt';
     state.androidRationale = true;
-    expect(localStorage.getItem(attemptKey)).toBeNull();
-
-    const answer = holdPrompt();
-    const renderer = await mount(true);
-    expect(getIOSPushPermission()).toBe('prompt-with-rationale');
+    const renderer = await mount();
     expect(requests).not.toHaveBeenCalled();
+    expect(registerIOSPush).not.toHaveBeenCalled();
     expect(localStorage.getItem(attemptKey)).toBe('1');
-
-    await tapTile(renderer);
-    expect(requests).toHaveBeenCalledOnce();
-    await act(async () => answer('granted'));
-    expect(registerIOSPush).toHaveBeenCalledOnce();
     act(() => renderer.unmount());
   });
 
-  it.each(['Android', 'iOS'])(
-    'remembers the prior OS grant on %s without a rationale signal',
-    async (platform) => {
-      state.nativeAndroid = platform === 'Android';
-      state.nativeNotificationsAvailable = !state.nativeAndroid;
-      state.signInRequired = false;
-      expect(localStorage.getItem(attemptKey)).toBeNull();
-      const first = await mount();
-      expect(registerIOSPush).toHaveBeenCalledOnce();
-      expect(requests).not.toHaveBeenCalled();
-      expect(localStorage.getItem(attemptKey)).toBe('1');
-      act(() => first.unmount());
+  it('does not auto-prompt when a prior grant has been revoked without rationale', async () => {
+    state.nativeAndroid = true;
+    state.nativeNotificationsAvailable = false;
+    state.signInRequired = false;
+    const first = await mount();
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(attemptKey)).toBe('1');
+    act(() => first.unmount());
 
-      // A cold launch after the user revoked permission in OS Settings.
-      resetIOSPushPermissionCache();
-      state.permission = 'prompt';
-      const next = await mount();
-      expect(getIOSPushPermission()).toBe('prompt');
-      expect(requests).not.toHaveBeenCalled();
-      expect(registerIOSPush).toHaveBeenCalledOnce();
-      act(() => next.unmount());
-    }
-  );
+    // A cold launch after revocation: Capacitor can still report a fresh prompt.
+    state.permission = 'prompt';
+    const next = await mount();
+    expect(requests).not.toHaveBeenCalled();
+    expect(registerIOSPush).toHaveBeenCalledOnce();
+    act(() => next.unmount());
+  });
 
   it.each(['s1', 's2'])('uses a pending grant only for the new mount of %s', async (sessionId) => {
     state.signInRequired = false;
@@ -872,45 +859,6 @@ describe('NativeIOSPushFeature', () => {
     }
   );
 
-  it.each(['denied', 'granted'] as const)(
-    'waits for a live %s result before using a cached grant',
-    async (receive) => {
-      state.signInRequired = false;
-      await expect(checkIOSPushPermission()).resolves.toBe('granted');
-      let answer!: () => void;
-      state.permissionPending = new Promise<void>((resolve) => {
-        answer = resolve;
-      });
-      state.permission = receive;
-
-      const renderer = await mount();
-      expect(registerIOSPush).not.toHaveBeenCalled();
-      expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
-
-      await act(async () => answer());
-      const expected = receive === 'granted' ? 1 : 0;
-      expect(registerIOSPush).toHaveBeenCalledTimes(expected);
-      expect(syncNativeNotificationAccount).toHaveBeenCalledTimes(expected);
-      act(() => renderer.unmount());
-    }
-  );
-
-  it('does not use a cached grant if the live check fails', async () => {
-    state.signInRequired = false;
-    await checkIOSPushPermission();
-    vi.mocked(PushNotifications.checkPermissions).mockRejectedValueOnce(new Error('Unavailable'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const renderer = await mount();
-      expect(warn).toHaveBeenCalledOnce();
-      expect(registerIOSPush).not.toHaveBeenCalled();
-      expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
-      act(() => renderer.unmount());
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
   it('requires a fresh Android permission check when push is re-enabled', async () => {
     state.nativeAndroid = true;
     state.nativeNotificationsAvailable = false;
@@ -933,7 +881,7 @@ describe('NativeIOSPushFeature', () => {
     act(() => renderer.unmount());
   });
 
-  it('leaves the native accounts alone until the first permission check answers', async () => {
+  it('waits for the live permission before registering or touching native accounts', async () => {
     state.signInRequired = false;
     state.hasCompletedInitialSync = true;
     state.rooms = [agentRoom()];
@@ -944,11 +892,13 @@ describe('NativeIOSPushFeature', () => {
     });
 
     const renderer = await mount();
+    expect(registerIOSPush).not.toHaveBeenCalled();
     expect(reconcileIOSPushNativeState).not.toHaveBeenCalled();
     expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
     expect(syncNativeNotificationAvatars).not.toHaveBeenCalled();
 
     await act(async () => answer());
+    expect(registerIOSPush).toHaveBeenCalledOnce();
     expect(reconcileIOSPushNativeState).toHaveBeenCalledTimes(1);
     expect(reconcileIOSPushNativeState).toHaveBeenCalledWith(reconcileWith('granted'));
     expect(syncNativeNotificationAccount).toHaveBeenCalledTimes(1);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useTranslation } from 'react-i18next';
@@ -15,16 +15,18 @@ import { getActiveSession } from '../../matrix/session/sessions';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { cloudflareAccessAllowsPush } from '../../native/cloudflareAccess';
 import {
-  checkIOSPushPermission,
   disableIOSPushPusher,
-  getIOSPushPermission,
   isNativeAndroidPushPlatform,
   isNativePushPlatform,
-  requestIOSPushPermission,
   resolveIOSPushConfig,
   setIOSPushEnabled,
-  subscribeToIOSPushPermission,
 } from './iosPush';
+import {
+  checkNativePushPermission,
+  requestNativePushPermission,
+  subscribeToNativePushPermissionResult,
+  type NativePushPermission,
+} from './nativePushPermission';
 import { useIOSPushEnabled, useNativeAndroidPushConfigured } from './useIOSPushEnabled';
 
 /** The explanation under the switch: what push does, the device's state, and the last failure. */
@@ -64,28 +66,42 @@ function IOSPushNotificationTile() {
     () => resolveIOSPushConfig(clientConfig, sessionId, language),
     [clientConfig, language, sessionId]
   );
-  const permission = useSyncExternalStore(subscribeToIOSPushPermission, getIOSPushPermission);
-
-  const refreshPermission = useCallback(() => {
-    checkIOSPushPermission().catch(() => undefined);
-  }, []);
+  const [permission, setPermission] = useState<NativePushPermission>();
 
   useEffect(() => {
-    refreshPermission();
-    if (!Capacitor.isNativePlatform()) return undefined;
-    const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive) refreshPermission();
+    let disposed = false;
+    let latestCheck = 0;
+    const unsubscribe = subscribeToNativePushPermissionResult((resolved) => {
+      if (disposed) return;
+      latestCheck += 1;
+      setPermission(resolved);
     });
-    return () => {
-      handle.then((listener) => listener.remove()).catch(() => undefined);
+    const refreshPermission = () => {
+      if (disposed) return;
+      const check = ++latestCheck;
+      const update = (next: NativePushPermission | undefined) => {
+        if (!disposed && check === latestCheck) setPermission(next);
+      };
+      checkNativePushPermission().then(update, () => update(undefined));
     };
-  }, [refreshPermission]);
+    refreshPermission();
+    const handle = Capacitor.isNativePlatform()
+      ? NativeApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) refreshPermission();
+        })
+      : undefined;
+    return () => {
+      disposed = true;
+      unsubscribe();
+      handle?.then((listener) => listener.remove()).catch(() => undefined);
+    };
+  }, []);
 
   const [toggleState, toggle] = useAsyncCallback<void, unknown, [boolean]>(
     useCallback(
       async (next: boolean) => {
         if (next) {
-          const current = await requestIOSPushPermission();
+          const current = await requestNativePushPermission('manual');
           if (!alive() || !sessionId || getActiveSession()?.sessionId !== sessionId) return;
           if (current !== 'granted') throw new Error('Notification permission was not granted.');
           setIOSPushEnabled(true, sessionId);
