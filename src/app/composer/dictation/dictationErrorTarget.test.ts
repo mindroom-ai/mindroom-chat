@@ -73,6 +73,36 @@ it('shows member names in a title drawn from the thread root', () => {
   });
 });
 
+it('shows member names in a thread summary where member lookup is available', () => {
+  const id = '$review-summary';
+  const member = new RoomMember(roomId, '@reviewer:example.org');
+  member.rawDisplayName = 'Example Reviewer';
+  const getMember = (id: string) => (id === member.userId ? member : null);
+  const target = (...rooms: Partial<Room>[]) =>
+    resolveErrorTarget({
+      mx: client(...rooms),
+      ownerKey: getRoomInputDraftKey(userId, roomId, id),
+      roomId,
+      threadId: id,
+    });
+  storeThreadSummaryInState(createSessionId(baseUrl, userId), roomId, id, {
+    summaryText: '  Notes for @reviewer:example.org \u202Eapproved  ',
+  });
+
+  expect(target({ roomId, getThread: () => null, getMember })).toMatchObject({
+    threadTitle: 'Notes for Example Reviewer <U+202E>approved',
+  });
+  expect(target({ roomId, getMember })).toMatchObject({
+    threadTitle: 'Notes for Example Reviewer <U+202E>approved',
+  });
+  expect(target({ roomId, getThread: () => null })).toMatchObject({
+    threadTitle: 'Notes for @reviewer:example.org <U+202E>approved',
+  });
+  expect(target()).toMatchObject({
+    threadTitle: 'Notes for @reviewer:example.org <U+202E>approved',
+  });
+});
+
 it('falls back to the cached title when a room with bundled previews has no getThread', () => {
   const root = new MatrixEvent({
     event_id: threadId,

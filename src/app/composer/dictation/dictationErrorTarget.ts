@@ -27,7 +27,11 @@ const resolveThreadTitle = (
   const room = mx.getRoom?.(roomId);
   if (!room || typeof room.getThread !== 'function') {
     const summary = preferredSummaryInfo?.summaryText?.trim();
-    return summary ? revealDirectionControls(summary) : undefined;
+    if (!summary) return undefined;
+    const title = revealDirectionControls(summary);
+    return typeof room?.getMember === 'function'
+      ? replaceMatrixUserIdsWithDisplayNames(room, title)
+      : title;
   }
   const thread = room.getThread(threadId);
   const presentation = resolveThreadPrimaryPresentation({
@@ -40,7 +44,9 @@ const resolveThreadTitle = (
   const summaryText = presentation.summaryText?.trim() || undefined;
   const title = getThreadPrimarySummaryText({ ...presentation, summaryText }, i18n.t)?.trim();
   if (!title) return undefined;
-  return summaryText ? title : replaceMatrixUserIdsWithDisplayNames(room, title);
+  return typeof room.getMember === 'function'
+    ? replaceMatrixUserIdsWithDisplayNames(room, title)
+    : title;
 };
 
 export const resolveErrorTarget = ({

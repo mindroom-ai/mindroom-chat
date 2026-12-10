@@ -24,6 +24,7 @@ import {
 } from '../useRoomInputSendSessionController';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
 import {
+  ALL_THREADS_SCOPE_KEY,
   composersHoldUnsavedWork,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
@@ -2317,6 +2318,81 @@ describe('dictationSendHandoff', () => {
     expect(s2.session.reset).toHaveBeenCalled();
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
   });
+
+  it.each(['success', 'failure', 'account switch'])(
+    'keeps the All Threads destination pinned until a deferred voice caption settles (%s)',
+    async (outcome) => {
+      const store = createStore();
+      const room = makeRoom('!design:example.org', 'Design');
+      const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', ALL_THREADS_SCOPE_KEY);
+      const destination = spaceThreadsDestinationAtomFamily(ownerKey);
+      const draft = roomIdToMsgDraftAtomFamily(ownerKey);
+      const caption = makeDoc('Review notes');
+      const captionGate = deferred<void>();
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture();
+      const journalId = 'journal-all-threads-voice-caption';
+      const send = makeMockSession('recording', journalId, voiceAudio);
+      const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+        options?.onUploadSent?.(voiceItem.file);
+        await captionGate.promise;
+        if (outcome === 'failure') throw new Error('Trailing caption failed');
+      });
+      // The mounted editor does not flush the restored text to the draft atom immediately.
+      const restoreText = vi.fn();
+      const unregister = registerMountedDictationOwner(store, ownerKey, {
+        insertDictatedText: vi.fn(),
+        restoreText,
+        restoreReplyDraft: vi.fn(),
+        restoreAttachments: vi.fn(),
+        onCommandProblem: vi.fn(),
+        onNoSpeech: vi.fn(),
+      });
+
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          ownerKey,
+          session: send.session,
+          docSnapshot: caption,
+          prepareAttachmentsForSend: async (_room, items) => items,
+          sessions: { startSendSession, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem: async () => 'mxc://example.org/voice',
+        })
+      );
+      await failFinish(send);
+      getDetached(store, ownerKey)!.sendAsVoice();
+      await vi.waitFor(() => expect(mocks.deleteCapture).toHaveBeenCalledWith(journalId));
+      expect(send.session.completeVoiceFallback).toHaveBeenCalledTimes(1);
+      expect(getDetached(store, ownerKey)).toMatchObject({ roomId: room.roomId, status: 'sending' });
+      expect(store.get(draft)).toEqual([]);
+      expect(store.get(destination)).toBeUndefined();
+
+      if (outcome === 'account switch') {
+        forgetComposerStateOfSession(store);
+        expect(getDetached(store, ownerKey)).toBeUndefined();
+        expect(send.session.reset).toHaveBeenCalledTimes(1);
+      } else if (outcome === 'success') {
+        // If an empty draft has a saved destination, release it once the caption succeeds.
+        store.set(destination, room.roomId);
+      }
+      await act(async () => captionGate.resolve());
+
+      expect(getDetached(store, ownerKey)).toBeUndefined();
+      expect(store.get(draft)).toEqual([]);
+      expect(mocks.deleteCapture).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseCapture).not.toHaveBeenCalled();
+      if (outcome === 'failure') {
+        expect(restoreText).toHaveBeenCalledExactlyOnceWith(caption);
+        expect(store.get(destination)).toBe(room.roomId);
+      } else {
+        expect(restoreText).not.toHaveBeenCalled();
+        expect(store.get(destination)).toBeUndefined();
+      }
+      unregister();
+    }
+  );
 
   it('keeps entry failed and journal intact when startSendSession resolves without sending voiceItem', async () => {
     const store = createStore();

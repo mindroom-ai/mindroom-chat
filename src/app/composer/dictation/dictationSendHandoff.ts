@@ -810,6 +810,7 @@ export const startDetachedDictationSend = (
       sendStaged = preparedStaged.items;
     }
 
+    const holdPinForCaption = Boolean(destinationAtom && isDeferredSend && textContent);
     let voiceItem: TUploadItem | undefined;
     let voiceCommitted = false;
     try {
@@ -836,7 +837,9 @@ export const startDetachedDictationSend = (
       const commitVoice = () => {
         if (voiceCommitted) return;
         voiceCommitted = true;
-        removeEntry();
+        // Don't restore on account switch when the in-flight caption may already be sent.
+        if (holdPinForCaption) sendSessionOwnsDraft = true;
+        else removeEntry();
         clearMatchingError();
         if (textContent) input.dismissLostNotices?.();
         settleJournal(session.completeVoiceFallback().journalId ?? journalId);
@@ -862,6 +865,7 @@ export const startDetachedDictationSend = (
       }
 
       let keepFailedOnError = false;
+      let restoredCaption = false;
       try {
         await input.sessions.startSendSession({
           ...buildSendSessionBase(liveRoom, textContent),
@@ -898,10 +902,12 @@ export const startDetachedDictationSend = (
             abortDetachedSend();
           }
         } else if (textContent && isLive()) {
+          restoredCaption = true;
           restoreTextFragment(mergedFallback);
         }
       } finally {
-        releaseEmptyDraftDestination();
+        if (holdPinForCaption && voiceCommitted) removeEntry();
+        if (!restoredCaption) releaseEmptyDraftDestination();
         if (sameAccount() && !keepFailedOnError) ask?.onSendingChange?.(false);
       }
     } finally {
