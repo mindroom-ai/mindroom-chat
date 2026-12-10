@@ -10,6 +10,8 @@ const CURRENCY_WORD_START =
   /^(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN|bucks?|cents?|dollars?)\b/i;
 const REGIONAL_DOLLAR_PREFIX_REG =
   /(?:^|[^A-Za-z\\{])(?:US|CA|AU|NZ|HK|SG|MX|NT|TW|USD|CAD|AUD|NZD|HKD|SGD|MXN)$/;
+const TRAILING_OPENER_BEFORE_DOLLAR =
+  /[\s([{\u2014\u2013](?:\*{1,3}|_{1,3}|~{1,2}|["'\u201c\u2018])$/;
 
 const isBackslashEscaped = (source: string, pos: number): boolean => {
   let start = pos;
@@ -53,7 +55,8 @@ const isCurrencyLikeInlineMath = (content: string, source: string, start: number
     (last === '[' &&
       content.length >= 2 &&
       DOLLAR_WHITESPACE.test(content.charAt(content.length - 2))) ||
-    REGIONAL_DOLLAR_PREFIX_REG.test(content)
+    REGIONAL_DOLLAR_PREFIX_REG.test(content) ||
+    TRAILING_OPENER_BEFORE_DOLLAR.test(content)
   );
 };
 

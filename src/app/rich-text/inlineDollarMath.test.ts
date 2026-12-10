@@ -73,6 +73,26 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
   });
 
+  it.each([
+    ['It costs $5-10 per seat; rate in **$/unit**.', null],
+    ['Tickets are $15–25 each; see **$/seat** pricing.', null],
+    ['Plans run $10-20/mo, i.e. **$/month**.', null],
+    ['Budget $5-10k per month; rate **$/unit**.', null],
+    [String.raw`Price is $5 and **$\frac{1}{2}$**`, String.raw`\frac{1}{2}`],
+    [String.raw`Price is $5 and *$\pi$*`, String.raw`\pi`],
+    ['Price is $5 and "$/unit"', null],
+  ])('does not consume a dollar after an inline opener in %j', (source, followingMath) => {
+    const start = source.indexOf('$');
+    expect(matchInlineDollar(source, start)).toBeNull();
+    if (followingMath !== null) {
+      const nextStart = source.indexOf('$', start + 1);
+      expect(matchInlineDollar(source, nextStart)).toEqual({
+        end: nextStart + followingMath.length + 2,
+        content: followingMath,
+      });
+    }
+  });
+
   it.each(['**$5-10/mo** —$', '***$5 USD**,$', '___$5__,$', '~~$5~~/$', String.raw`\****$5*** +$`])(
     'keeps completed formatted prices literal in %j',
     (source) => {
@@ -104,6 +124,14 @@ describe('inline dollar math currency veto', () => {
 
   it.each([
     '1 - 2 = -1',
+    '10 - 5 = 5',
+    '2^*',
+    '1 + x^*',
+    '2 * 3',
+    '10"',
+    "10'",
+    String.raw`1 + \*`,
+    String.raw`0 \to \ast`,
     '1/xy + 1',
     String.raw`5\text{ USD}`,
     '5-10/x',
