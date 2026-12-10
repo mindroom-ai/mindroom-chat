@@ -16,6 +16,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ContainerColor } from '../../ui/styles/ContainerColor.css';
 import { describeError } from '../../lib/describeError';
 import { ErrorDetail } from '../../ui/ErrorDetail';
+import { useBlockNoticeJump } from '../../ui/noticeSlots';
 
 /** Short authentication strings: the seven emoji (spec: "Short Authentication String (SAS) verification"). */
 const SAS_VERIFICATION = 'm.sas.v1';
@@ -387,6 +388,7 @@ type VerificationRequestDialogProps = {
 export function VerificationRequestDialog({ request, onClose }: VerificationRequestDialogProps) {
   const { t } = useTranslation();
   useRequestUpdates(request);
+  useBlockNoticeJump(request.pending);
 
   const close = () => {
     cancelPendingVerification(request);

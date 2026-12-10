@@ -4,11 +4,18 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Overlay, OverlayCenter } from 'folds';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { CryptoEvent, VerificationPhase } from 'matrix-js-sdk/lib/crypto-api';
+import {
+  CryptoEvent,
+  VerificationPhase,
+  VerificationRequestEvent,
+  type VerificationRequest,
+} from 'matrix-js-sdk/lib/crypto-api';
 import { type ReactNode, useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LogoutDialog } from '../account/LogoutDialog';
+import { recoveryDialogAtom } from '../account/encryption/recoveryDialog';
+import { RecoveryDialogRenderer } from '../account/encryption/RecoveryDialogRenderer';
 import { logoutClient } from '../account/lifecycle/sessionLifecycle';
 import { IncomingVerificationRequests } from '../account/verification/IncomingVerificationRequests';
 import { DictationSendErrorNotice } from '../composer/dictation/DictationSendErrorNotice';
@@ -29,6 +36,12 @@ vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('../account/lifecycle/sessionLifecycle', () => ({ logoutClient: vi.fn() }));
+vi.mock('../account/encryption/recoveryState', () => ({
+  useRecoveryState: () => ({
+    kind: 'locked',
+    key: { keyId: 'test-key', keyContent: {}, hasPassphrase: true },
+  }),
+}));
 vi.mock('../desktop-access/desktopAccessController', () => ({
   useDesktopAccessSnapshot: () => ({}),
 }));
@@ -65,11 +78,16 @@ function LocalLogoutCover() {
   );
 }
 
-function mount(cover: ReactNode) {
+function mount(cover: ReactNode, requestOwnUserVerification?: () => Promise<VerificationRequest>) {
   const events = Object.assign(new EventEmitter(), {
     getUserId: () => userId,
+    getSafeUserId: () => userId,
     getDeviceId: () => 'DESK',
-    getCrypto: () => undefined,
+    getCrypto: () =>
+      requestOwnUserVerification && {
+        requestOwnUserVerification,
+        getUserDeviceInfo: () => Promise.resolve(new Map()),
+      },
   });
   const client = events as unknown as MatrixClient;
   const store = createStore();
@@ -162,6 +180,49 @@ it('leaves an incoming verification pending when the notice is clicked', () => {
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+it('blocks a notice jump while opening and waiting for a recovery verification', async () => {
+  const cancel = vi.fn(async () => undefined);
+  const request = Object.assign(new EventEmitter(), {
+    phase: VerificationPhase.Requested,
+    pending: true,
+    initiatedByMe: true,
+    otherUserId: userId,
+    otherDeviceId: 'PHONE',
+    cancel,
+  });
+  let resolveRequest!: (value: VerificationRequest) => void;
+  const starting = new Promise<VerificationRequest>((resolve) => {
+    resolveRequest = resolve;
+  });
+  const { store } = mount(<RecoveryDialogRenderer />, () => starting);
+  act(() => store.set(recoveryDialogAtom, 'unlock'));
+  const verify = screen.getByRole('button', { name: 'Verify with another device instead' });
+  fireEvent.click(verify);
+  jump(screen.getByRole('dialog'));
+  expect(verify.isConnected).toBe(true);
+  expect(store.get(detachedDictationErrorAtom)).toBe(failure);
+  expectRoute(initialRoute);
+
+  await act(async () => resolveRequest(request as unknown as VerificationRequest));
+  const dialog = screen.getByRole('dialog', { name: /device verification/i });
+  jump(dialog);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(dialog.isConnected).toBe(true);
+  expect(store.get(detachedDictationErrorAtom)).toBe(failure);
+  expectRoute(initialRoute);
+
+  act(() => {
+    request.pending = false;
+    request.phase = VerificationPhase.Done;
+    request.emit(VerificationRequestEvent.Change);
+  });
+  jump(dialog);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+  expectRoute(retryRoute);
 });
 
 it('closes the locally owned sign-out confirmation and reveals the retry composer', async () => {

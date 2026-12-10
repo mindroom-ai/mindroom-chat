@@ -460,7 +460,6 @@ export function DeviceSettings({ trust }: { trust: OwnDeviceTrust | undefined })
       {prompt}
       {verification && (
         <SecurityOverlay
-          blockNoticeJump
           onClose={() => {
             cancelPendingVerification(verification);
             setVerification(undefined);

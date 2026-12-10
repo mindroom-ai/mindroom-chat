@@ -66,17 +66,22 @@ type NoticeCover = { canClose: () => boolean; close: () => void };
 export const noticeCoversAtom = atom<readonly NoticeCover[]>([]);
 
 /** Register a safe close action for notice jumps, or block jumps while the cover is open. */
-export function useNoticeCoverDismiss(close: () => void, dismissible = true) {
+export function useNoticeCoverDismiss(close: (() => void) | undefined, dismissible = true) {
   const latest = useLatestRef({ close, dismissible });
   const setCovers = useSetAtom(noticeCoversAtom);
   useLayoutEffect(() => {
     const cover = {
       canClose: () => latest.current.dismissible,
-      close: () => latest.current.close(),
+      close: () => latest.current.close?.(),
     };
     setCovers((covers) => [...covers, cover]);
     return () => setCovers((covers) => covers.filter((entry) => entry !== cover));
   }, [latest, setCovers]);
+}
+
+/** Protect a step inside a cover without changing the owner's explicit close action. */
+export function useBlockNoticeJump(blocked: boolean) {
+  useNoticeCoverDismiss(undefined, !blocked);
 }
 
 /** Check every lock first: closing an ancestor could discard a locked step in a nested cover. */
