@@ -95,6 +95,17 @@ describe('live reply Markdown', () => {
     );
   });
 
+  it.each([
+    [
+      'Seats cost $5-10/seat (**CA$/seat**).',
+      '<p>Seats cost $5-10/seat (<strong>CA$/seat</strong>).</p>\n',
+    ],
+    ['Rates: $5/seat (**US$/seat**).', '<p>Rates: $5/seat (<strong>US$/seat</strong>).</p>\n'],
+    ['Cost $5 (**US$**) only.', '<p>Cost $5 (<strong>US$</strong>) only.</p>\n'],
+  ])('preserves bold regional currency in %j', (md, html) => {
+    expect(renderLiveMarkdown(md)).toBe(html);
+  });
+
   it('preserves multiplication inside triply emphasized inline math', () => {
     expect(renderLiveMarkdown('***$5*2$***')).toBe('<p><em><strong>$5*2$</strong></em></p>\n');
   });

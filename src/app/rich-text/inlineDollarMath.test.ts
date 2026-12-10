@@ -63,6 +63,7 @@ describe('inline dollar math currency veto', () => {
       expect(matchInlineDollar(`${marker}$2${marker}$`, marker.length)).toBeNull();
       expect(matchInlineDollar(`${marker}$2${marker} [+3]/$`, marker.length)).toBeNull();
       expect(matchInlineDollar(`${marker}$2/month${marker} (US$/month)`, marker.length)).toBeNull();
+      expect(matchInlineDollar(`${marker}$2/unit${marker} +$)`, marker.length)).toBeNull();
     }
   );
 
@@ -87,6 +88,9 @@ describe('inline dollar math currency veto', () => {
     '$12 ($/unit)',
     '$12 [$/unit]',
     '$12 {$/unit}',
+    '$10 [__CA$/unit__]',
+    '$10 (~~ABC$~~)',
+    '$5 + \\\\(x$',
     '$12\\\\/$',
     '$12 for a sample$',
     '$10 (tax + fees)$',
@@ -115,8 +119,15 @@ describe('inline dollar math currency veto', () => {
     ['$1 - 2 = -1$', 0, '1 - 2 = -1'],
     ['$5-10/x$', 0, '5-10/x'],
     ['$5-10/hr (x+1)$', 0, '5-10/hr (x+1)'],
+    ['$5-10/hr (x + 1)\\, \\times 3$', 0, '5-10/hr (x + 1)\\, \\times 3'],
+    ['$5 + \\(x$', 0, '5 + \\(x'],
+    ['$5 + \\[x$', 0, '5 + \\[x'],
+    ['$2*x$', 0, '2*x'],
+    ['$2_n$', 0, '2_n'],
+    ['$2(a + b)$', 0, '2(a + b)'],
     ['$2 sin(x) + ab_i + cd^2$', 0, '2 sin(x) + ab_i + cd^2'],
     ['$2 \\int_0^1 x dx$', 0, '2 \\int_0^1 x dx'],
+    ['$2 \\int_0^1 x\\, dx$', 0, '2 \\int_0^1 x\\, dx'],
     ['$2 \\oint_C x dx$', 0, '2 \\oint_C x dx'],
     ['$2 e^x dx$', 0, '2 e^x dx'],
     ['$2 x^2 dx$', 0, '2 x^2 dx'],
