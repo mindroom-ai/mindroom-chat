@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
+import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   beginDictationJournal,
@@ -12,7 +13,8 @@ import {
   type RecoveredDictationJournal,
 } from '../capture/captureJournal';
 import { ClientSessions } from '../../computer/clientSessions';
-import { MindroomTransport } from '../../computer/mindroomTransport';
+import { MindroomTransport, mindroomTransport } from '../../computer/mindroomTransport';
+import { closeClient } from '../../matrix/client/closeClient';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import {
@@ -1184,49 +1186,66 @@ describe('createDictationSession', () => {
     expect(send).toHaveBeenCalledTimes(25);
   });
 
-  it('carries 429 Retry-After from a Finish refinement into the next replacement session', async () => {
-    const rateBudget = createDictationRateBudget();
+  it('honors Retry-After across hybrid room routes to the same direct server', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
     let clock = 20_000;
     const sleepDelays: number[] = [];
     const sleep = async (ms: number) => {
       sleepDelays.push(ms);
       clock += ms;
     };
+    const startInRoom = async (roomId: string) => {
+      const transport = mindroomTransport(mx, { directOrigin, matrix: { scope: 'room', roomId } });
+      const rig = createFakeCaptureRig();
+      const session = createDictationSession({
+        client: new DictationClient(transport),
+        roomId,
+        captureFactory: rig.captureFactory,
+        loadVad: async () => makeVad(),
+        now: () => clock,
+        sleep,
+      });
+      expect(await session.start()).toBe(true);
+      return { rig, session };
+    };
 
-    // Session 1: live rolling fails open, both primaries succeed, Finish refinement hits 429 (3000 ms).
-    let s1Calls = 0;
-    const { rig: rig1, session: session1 } = await startTestSession(
-      async () => {
-        s1Calls += 1;
-        if (s1Calls === 1) return { text: 'First.', seconds: 1.0 };
-        if (s1Calls === 2) throw new DictationApiError('Unavailable', 503, 'unavailable');
-        if (s1Calls === 3) return { text: 'Second.', seconds: 1.0 };
-        throw new DictationApiError('Rate limited', 429, 'too-many-requests', 3000);
-      },
-      { rateBudget, now: () => clock, sleep }
-    );
-    pushSpeechAndPause(rig1.pushFrame);
-    await flushMicrotasks(25);
-    pushSpeechAndPause(rig1.pushFrame);
-    await flushMicrotasks(40);
-    await expect(session1.finish()).resolves.toEqual({
-      status: 'completed',
-      text: 'First. Second.',
-    });
-    expect(sleepDelays).toEqual([]);
+    const transcript = (text: string) => Response.json({ text, seconds: 1 });
+    const send = vi.spyOn(ClientSessions.prototype, 'send');
+    // Live refinement fails open; both primaries succeed, then Finish refinement hits 429.
+    send
+      .mockRejectedValue(new Error('Unexpected direct request'))
+      .mockResolvedValueOnce(transcript('First.'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(transcript('Second.'))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '3' } }))
+      .mockResolvedValueOnce(transcript('Next turn.'));
 
-    // Replacement Session 2 starts immediately; its first primary waits the remaining 3000 ms cooldown.
-    const { rig: rig2, session: session2 } = await startTestSession(
-      async () => ({ text: 'Next turn.', seconds: 1.0 }),
-      { rateBudget, now: () => clock, sleep }
-    );
-    pushSpeechAndPause(rig2.pushFrame);
-    await flushMicrotasks(25);
-    await expect(session2.finish()).resolves.toEqual({
-      status: 'completed',
-      text: 'Next turn.',
-    });
-    expect(sleepDelays).toEqual([3000]);
+    try {
+      const { rig: rig1, session: session1 } = await startInRoom('!first:example.org');
+      pushSpeechAndPause(rig1.pushFrame);
+      await vi.waitFor(() => expect(session1.getSnapshot().completedSegments).toBe(1));
+      pushSpeechAndPause(rig1.pushFrame);
+      await vi.waitFor(() => expect(session1.getSnapshot().completedSegments).toBe(2));
+      await expect(session1.finish()).resolves.toEqual({
+        status: 'completed',
+        text: 'First. Second.',
+      });
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(sleepDelays).toEqual([]);
+
+      const { rig: rig2, session: session2 } = await startInRoom('!second:example.org');
+      pushSpeechAndPause(rig2.pushFrame);
+      await expect(session2.finish()).resolves.toEqual({ status: 'completed', text: 'Next turn.' });
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(send).toHaveBeenLastCalledWith(
+        '/api/dictation/v1/transcribe?room_id=!second%3Aexample.org',
+        expect.any(Object),
+        expect.any(Function)
+      );
+      expect(sleepDelays).toEqual([3000]);
+    } finally {
+      closeClient(mx);
+    }
   });
 
   it('updates preview cleanly when seg2 arrives mid-flight and chains [0..2] automatically', async () => {

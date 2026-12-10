@@ -125,6 +125,11 @@ export class MindroomTransport {
     return this.matrix !== undefined;
   }
 
+  /** Shared by direct and hybrid routes for the same Matrix client and origin. */
+  get directSessionIdentity(): object | undefined {
+    return this.direct;
+  }
+
   updateMatrixTarget(target: MatrixHttpTargetSpec) {
     this.matrix?.update?.(target);
   }

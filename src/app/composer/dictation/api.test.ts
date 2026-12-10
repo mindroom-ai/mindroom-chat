@@ -1,5 +1,7 @@
+import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientSessions, MindroomServerError } from '../../computer/clientSessions';
+import { mindroomTransport } from '../../computer/mindroomTransport';
 import type { MindroomFetch } from '../../lib/mindroomHttp';
 import {
   DICTATION_STATUS_CACHE_TTL_MS,
@@ -101,6 +103,32 @@ describe('DictationClient', () => {
     expect(readRetryAfterMs(new Date(Date.now() + 10_000).toUTCString())).toBeGreaterThan(5000);
     expect(readRetryAfterMs('invalid')).toBeUndefined();
     expect(new DictationApiError('fail', 503, 'unavailable').code).toBe('unavailable');
+  });
+
+  it('scopes rate budgets to the direct account and origin, or to the pinned Matrix peer', () => {
+    const options = { baseUrl: 'https://example.org', userId: '@viewer:example.org' };
+    const mx = createClient(options);
+    const other = createClient({ ...options, userId: '@other:example.org' });
+    const directOrigin = 'https://mindroom.example.org';
+    const matrix = {
+      scope: 'agent' as const,
+      roomId: '!room:example.org',
+      agentUserId: '@mindroom_first:example.org',
+    };
+    const budgetFor = (client: MatrixClient, target: Parameters<typeof mindroomTransport>[1]) =>
+      new DictationClient(mindroomTransport(client, target)).rateBudget;
+
+    const direct = budgetFor(mx, { directOrigin });
+    expect(budgetFor(mx, { directOrigin, matrix })).toBe(direct);
+    expect(budgetFor(mx, { directOrigin: 'https://other.example.org' })).not.toBe(direct);
+    expect(budgetFor(other, { directOrigin })).not.toBe(direct);
+
+    const pinned = budgetFor(mx, { matrix });
+    expect(pinned).not.toBe(direct);
+    expect(budgetFor(mx, { matrix })).toBe(pinned);
+    expect(
+      budgetFor(mx, { matrix: { ...matrix, agentUserId: '@mindroom_second:example.org' } })
+    ).not.toBe(pinned);
   });
 });
 
