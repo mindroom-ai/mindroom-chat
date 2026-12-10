@@ -160,7 +160,7 @@ it('leaves an incoming verification pending when the notice is clicked', () => {
   expect(store.get(detachedDictationErrorAtom)).toBe(failure);
   expectRoute(initialRoute);
 
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   expect(cancel).toHaveBeenCalledOnce();
 });
 
