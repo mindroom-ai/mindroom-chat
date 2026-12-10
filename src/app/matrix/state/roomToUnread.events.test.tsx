@@ -160,32 +160,36 @@ describe('useBindRoomToUnreadAtom', () => {
     expect(entry()?.total).toBe(2);
   });
 
-  it('reconciles an ignored root when pagination prepends it to the live timeline', async () => {
-    const room = makeRoom();
-    room.state.main.total = 1;
-    const { mx, store, entry } = setUp(room);
-    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
-    await afterCounts();
-    expect(entry()?.total).toBe(1);
+  it.each(['ignored', 'seen'])(
+    'reconciles a previously %s root when pagination prepends it to the live timeline',
+    async (kind) => {
+      const room = makeRoom();
+      room.state.main.total = 1;
+      const root = message(THREAD_ID, room.roomId);
+      if (kind === 'seen') rememberSeenThreadRoot(USER_ID, room.roomId, root, 0);
+      const { mx, store, entry } = setUp(room);
+      if (kind === 'ignored') ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+      await afterCounts();
+      expect(entry()?.total).toBe(1);
 
-    const root = message(THREAD_ID, room.roomId);
-    room.getUnreadNotificationCount.mockClear();
-    mx.emit(RoomEvent.Timeline, root, room, true, false, {
-      liveEvent: false,
-      timeline: { getEvents: () => [root] },
-    });
-    await afterCounts();
-    expect(room.getUnreadNotificationCount).not.toHaveBeenCalled();
+      room.getUnreadNotificationCount.mockClear();
+      mx.emit(RoomEvent.Timeline, root, room, true, false, {
+        liveEvent: false,
+        timeline: { getEvents: () => [root] },
+      });
+      await afterCounts();
+      expect(room.getUnreadNotificationCount).not.toHaveBeenCalled();
 
-    room.state.events.unshift(root);
-    mx.emit(RoomEvent.Timeline, root, room, true, false, {
-      liveEvent: false,
-      timeline: room.getLiveTimeline(),
-    });
-    expect(entry()?.total).toBe(1);
-    await afterCounts();
-    expect(entry()).toBeUndefined();
-  });
+      room.state.events.unshift(root);
+      mx.emit(RoomEvent.Timeline, root, room, true, false, {
+        liveEvent: false,
+        timeline: room.getLiveTimeline(),
+      });
+      expect(entry()?.total).toBe(1);
+      await afterCounts();
+      expect(entry()).toBeUndefined();
+    }
+  );
 
   it('subtracts an ignored thread only once when its receipt echoes', async () => {
     const room = makeRoom();
@@ -222,9 +226,13 @@ describe('useBindRoomToUnreadAtom', () => {
     expect(entry()).toBeUndefined();
   });
 
-  it.each([true, false])(
-    'prunes seen roots after a room receipt (server lookup succeeds: %s)',
-    async (ok) => {
+  it.each([
+    { lookupOk: true, postOk: true },
+    { lookupOk: false, postOk: true },
+    { lookupOk: true, postOk: false },
+  ])(
+    'prunes seen roots only after a successful room receipt (lookup: $lookupOk, POST: $postOk)',
+    async ({ lookupOk, postOk }) => {
       const room = makeRoom();
       const root = message(THREAD_ID, room.roomId);
       room.state.events = [root];
@@ -233,13 +241,13 @@ describe('useBindRoomToUnreadAtom', () => {
       rememberSeenThreadRoot(USER_ID, room.roomId, root, 0);
       const { mx, entry, emitReceipt } = setUp(room);
       const createMessagesRequest = vi.fn().mockResolvedValue({ chunk: [] });
-      if (!ok) createMessagesRequest.mockRejectedValue(new Error('Offline'));
+      if (!lookupOk) createMessagesRequest.mockRejectedValue(new Error('Offline'));
       const sendReadReceipt = vi.fn(
         (target: MatrixEvent, _type: ReceiptType, unthreaded: boolean) => {
           expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(true);
           room.state.read = target;
           emitReceipt(target, unthreaded);
-          return Promise.resolve();
+          return postOk ? Promise.resolve() : Promise.reject(new Error('Receipt POST failed'));
         }
       );
       Object.assign(mx, { createMessagesRequest, sendReadReceipt });
@@ -247,9 +255,13 @@ describe('useBindRoomToUnreadAtom', () => {
       await markRoomAndThreadsAsRead(mx as never, room.roomId, false);
 
       expect(sendReadReceipt).toHaveBeenCalledExactlyOnceWith(root, ReceiptType.Read, true);
-      expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(false);
+      expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(!postOk);
+      const key = `mindroom.seenThreadRoots:${encodeURIComponent(USER_ID)}`;
+      expect(localStorage.getItem(key)).toBe(
+        postOk ? null : JSON.stringify({ [room.roomId]: { [THREAD_ID]: root.getTs() } })
+      );
       // A lookup failure sends the best-effort receipt without claiming the server's counts cleared.
-      expect(entry()).toEqual(ok ? undefined : { total: 3, highlight: 0 });
+      expect(entry()).toEqual(lookupOk ? undefined : { total: 3, highlight: 0 });
     }
   );
 

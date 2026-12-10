@@ -14,6 +14,7 @@ import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
+import { roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { getRoomUnreadAction } from '../state/roomToUnread';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
@@ -798,27 +799,44 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
   });
 
-  it('deducts a decrypted silent-scheduled event only once after a sync gap', async () => {
-    const f = await fixture(true);
-    f.serverHolds([plain('$unread', OTHER, 100)]);
-    await f.deliver([encrypted('$silent', AGENT, 110)], [readMain('$read', 60)], {
-      limited: true,
-      counts: { room: 2 },
-    });
-    expect(f.totalCount()).toBe(2);
-    const event = f.find('$silent');
-    await f.decrypt(event, {
-      msgtype: 'm.text',
-      body: 'Silent schedule audit',
-      'io.mindroom.silent_scheduled': true,
-    });
-    expect(f.mx.getPushActionsForEvent(event)?.notify).toBe(true);
-    expect(f.totalCount()).toBe(1);
-    expect(getRoomUnreadAction(f.mx, f.room())).toEqual({
-      type: 'PUT',
-      unreadInfo: { roomId: ROOM, total: 1, highlight: 0 },
-    });
-  });
+  it.each([false, true])(
+    'deducts only counted silent-scheduled events after a sync gap (muted: %s)',
+    async (muted) => {
+      const f = await fixture(true);
+      f.serverHolds([plain('$unread', OTHER, 100)]);
+      if (muted) {
+        const global = f.mx.pushRules!.global;
+        f.mx.setPushRules({
+          global: {
+            ...global,
+            override: [
+              { rule_id: ROOM, default: false, enabled: true, ...roomMuteRule(ROOM) },
+              ...(global.override ?? []),
+            ],
+          },
+        });
+      }
+      // If the room was muted after $unread, the server never counted $silent.
+      const serverTotal = muted ? 1 : 2;
+      await f.deliver([encrypted('$silent', AGENT, 110)], [readMain('$read', 60)], {
+        limited: true,
+        counts: { room: serverTotal },
+      });
+      expect(f.totalCount()).toBe(serverTotal);
+      const event = f.find('$silent');
+      await f.decrypt(event, {
+        msgtype: 'm.text',
+        body: 'Silent schedule audit',
+        'io.mindroom.silent_scheduled': true,
+      });
+      expect(f.mx.getPushActionsForEvent(event)?.notify).toBe(!muted);
+      expect(f.totalCount()).toBe(1);
+      expect(getRoomUnreadAction(f.mx, f.room())).toEqual({
+        type: 'PUT',
+        unreadInfo: { roomId: ROOM, total: 1, highlight: 0 },
+      });
+    }
+  );
 
   it('count a thread the server counts whose events the device does not hold', async () => {
     const f = await fixture(true);

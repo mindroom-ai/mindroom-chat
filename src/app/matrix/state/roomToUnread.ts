@@ -145,8 +145,7 @@ const computeUnreadInfo = (
     highlight -= suppressed.highlight;
   }
 
-  total = Math.max(0, total);
-  return { roomId: room.roomId, total, highlight: Math.min(total, Math.max(0, highlight)) };
+  return { roomId: room.roomId, total: Math.max(0, total), highlight: Math.max(0, highlight) };
 };
 
 /**
@@ -300,12 +299,8 @@ export const useBindRoomToUnreadAtom = (
     ) => {
       if (!room || removed || reactionOrEditEvent(event)) return;
       if (toStartOfTimeline) {
-        if (data.timeline !== room.getLiveTimeline()) return;
-        // A newly loaded ignored root can be reconciled even if the counts did not change.
-        const eventId = event.getId();
-        if (eventId && store.get(effectiveIgnoredThreadsAtom)[room.roomId]?.[eventId]) {
-          updateAfterCounts(room);
-        }
+        // Backfill can change which main-timeline counts are suppressed without a count event.
+        if (data.timeline === room.getLiveTimeline()) updateAfterCounts(room);
       } else if (data.liveEvent) {
         update(room);
       }

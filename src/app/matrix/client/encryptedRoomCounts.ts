@@ -171,18 +171,8 @@ const countContext = (
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (!event || event.getId() === threadId) continue;
-    if (isSilentScheduledEvent(event, room)) {
-      if (
-        !pastRead &&
-        event.getTs() > readTs &&
-        event.isEncrypted() &&
-        !event.isDecryptionFailure() &&
-        isCountedEvent(event, userId)
-      )
-        counts.serverOnly += 1;
-      continue;
-    }
-    const streamed = isStreamedReply(event);
+    const silent = isSilentScheduledEvent(event, room);
+    const streamed = !silent && isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
       if (edit && !isSilentScheduledEvent(edit, room) && edit.getTs() > readTs)
@@ -192,13 +182,19 @@ const countContext = (
     // summary notice or follow-up) was read, so keep scanning for streamed replies while stopping
     // non-streamed counting once we reach readTs.
     if (event.getTs() <= readTs) {
-      pastRead = true;
+      if (!silent) pastRead = true;
       continue;
     }
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
-    const actions = mx.getPushActionsForEvent(event);
+    const actions = silent ? undefined : mx.getPushActionsForEvent(event);
     add(counts, actions);
-    if (!actions?.notify && event.isEncrypted() && !event.isDecryptionFailure()) {
+    // Only debit a notification if the push rules would notify for the original ciphertext.
+    if (
+      !actions?.notify &&
+      event.isEncrypted() &&
+      !event.isDecryptionFailure() &&
+      mx.getPushActionsForEvent(new MatrixEvent({ ...event.event }))?.notify
+    ) {
       counts.serverOnly += 1;
     }
   }

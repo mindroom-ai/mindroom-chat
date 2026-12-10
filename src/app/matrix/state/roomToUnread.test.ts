@@ -129,6 +129,20 @@ describe('getRoomUnreadAction', () => {
     });
   });
 
+  it('preserves a highlight-only thread notification when the main timeline is read', () => {
+    const room = makeRoom({
+      events: [makeMessageEvent('$main')],
+      readUpToEventId: '$main',
+      highlight: 1,
+      roomHighlight: 0,
+      threadHighlight: 1,
+    });
+    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, total: 0, highlight: 1 },
+    });
+  });
+
   it('deletes a room unread entry once the room is fully read', () => {
     const latestEvent = makeMessageEvent('$main');
     const room = makeRoom({

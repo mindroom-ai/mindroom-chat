@@ -508,6 +508,11 @@ export const markRoomAndThreadsAsRead = async (
   if (!target) return;
   const sendReceipt = () =>
     mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true);
-  await send(remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
+  try {
+    await (remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
+  } catch {
+    // The SDK echoes even a failed receipt locally. Keep the seen roots for the next reload.
+    return;
+  }
   if (userId) forgetReadThreadRoots(userId, roomId, getMainTimelineReadTs(room, userId));
 };
