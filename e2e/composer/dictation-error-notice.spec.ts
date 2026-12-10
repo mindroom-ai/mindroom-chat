@@ -45,3 +45,48 @@ for (const place of ['drawer', 'sheet'] as const) {
     });
   }
 }
+
+const narrowViewport = { width: 340, height: 640 };
+test.describe('live dictation in a narrow rail-only drawer', () => {
+  test.use({ viewport: narrowViewport });
+
+  for (const direction of ['ltr', 'rtl'] as const) {
+    test(`keeps Discard tappable for failed German dictation (${direction})`, async ({ page }) => {
+      await page.goto(`/e2e/fixtures/dictation-error-notice.html?live&${direction}`);
+
+      await expect(page.locator('html')).toHaveAttribute('dir', direction);
+      const panel = page.locator('#phone-nav-drawer');
+      await expect(panel.getByRole('navigation')).toBeVisible();
+      await expect(panel.locator('[data-nav-slot]:empty')).toHaveCount(1);
+      const pill = panel.getByTestId('live-dictation-indicator');
+      await expect(
+        pill.getByText('Diktat erfordert Aufmerksamkeit', { exact: true })
+      ).toBeVisible();
+      const discard = pill.getByRole('button', { name: 'Diktat verwerfen', exact: true });
+      await expect(discard).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+      const bounds = (await panel.boundingBox())!;
+      expect(bounds.width).toBeLessThanOrEqual(narrowViewport.width - 56);
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(narrowViewport.width);
+      expect(bounds.y).toBeGreaterThanOrEqual(0);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(narrowViewport.height);
+      for (const [name, element] of [
+        ['Discard', discard],
+        ['Pill', pill],
+      ] as const) {
+        const box = (await element.boundingBox())!;
+        expect(box.x, `${name} left edge must clear the drawer edge`).toBeGreaterThan(bounds.x);
+        expect(box.x + box.width, `${name} right edge must clear the drawer edge`).toBeLessThan(
+          bounds.x + bounds.width
+        );
+        expect(box.y).toBeGreaterThan(bounds.y);
+        expect(box.y + box.height).toBeLessThan(bounds.y + bounds.height);
+      }
+
+      await discard.click();
+      await expect(pill).toHaveCount(0);
+    });
+  }
+});
