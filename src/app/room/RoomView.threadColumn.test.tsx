@@ -2,7 +2,14 @@
 import { useEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { createClient, EventStatus, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  type UploadResponse,
+} from 'matrix-js-sdk';
 import { Editable, Slate } from 'slate-react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -505,7 +512,7 @@ it.each([
     cancel: vi.fn(),
   };
   act(() => {
-    store.set(roomUploadAtomFamily(file), { promise: new Promise(() => {}) });
+    store.set(roomUploadAtomFamily(file), { promise: new Promise<UploadResponse>(() => {}) });
     publishPendingSubmission(store, mx, pending, owner);
     expect(actions.open(id)).toBe(true);
   });

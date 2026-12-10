@@ -6180,7 +6180,7 @@ describe("RoomInput as Home's ask field", () => {
       expect(action('Cancel')).toBeTruthy();
       if (home) {
         expect(store.get(pendingAtom)).toMatchObject({ submissionId });
-        await act(async () => renderer.update(null));
+        await act(async () => renderer.update(React.createElement(React.Fragment)));
         expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
         expect(store.get(pendingAtom)).toBeUndefined();
         expect(store.get(homeDraft())).toEqual([
