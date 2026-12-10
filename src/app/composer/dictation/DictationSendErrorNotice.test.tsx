@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { phoneDrawerOpenAtom } from '../../members/useMembersDrawer';
 import { phoneNavDrawerOpenAtom, phoneSheetOpenAtom } from '../../navigation/phoneNavDrawer';
+import { useHistoryStackRecorder } from '../../routes/historyStack';
+import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
 import { dialogNoticeSlotsAtom, NoticeSlot, pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
@@ -25,9 +27,15 @@ const client = {
 } as unknown as MatrixClient;
 
 function Address() {
+  useHistoryStackRecorder(undefined);
   const { pathname, search, state } = useLocation();
   const drawerClosed = (state as { phoneNavDrawerClosed?: boolean } | null)?.phoneNavDrawerClosed;
-  return <output data-drawer-closed={drawerClosed}>{pathname + search}</output>;
+  const exitTarget = getRoomThreadExitTargetFromHistoryState({ usr: state });
+  return (
+    <output data-drawer-closed={drawerClosed} data-exit-path={exitTarget?.exitPath}>
+      {pathname + search}
+    </output>
+  );
 }
 
 function setup(
@@ -106,6 +114,7 @@ describe('DictationSendErrorNotice', () => {
     if (target.kind === 'home' || target.kind === 'allThreads' || target.kind === 'spaceThreads') {
       expect(address.dataset.drawerClosed).toBe('true');
     }
+    if (target.kind === 'fork') expect(address.dataset.exitPath).toBe('/activity/');
     expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
     expect(screen.queryByRole('alert')).toBeNull();
   });

@@ -11,7 +11,9 @@ import {
   phoneNavDrawerOpenAtom,
   phoneSheetOpenAtom,
 } from '../../navigation/phoneNavDrawer';
+import { navigateToRoomThread } from '../../navigation/threadNavigation';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { currentHistoryLocation } from '../../routes/historyStack';
 import {
   getHomePath,
   getSpaceThreadsPath,
@@ -79,12 +81,22 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
         break;
       case 'fork': {
         const { roomId, forkFrom } = target;
-        const { roomId: forkRoom, threadId, eventId: forkAt } = forkFrom;
-        navigatePath(
-          forkRoom && forkRoom !== roomId
-            ? withSearchParam(roomPath(roomId), { forkRoom, forkThread: threadId, forkAt })
-            : withSearchParam(roomPath(roomId, forkAt), { threadId, forkAt })
-        );
+        const forkRoom = forkFrom.roomId ?? roomId;
+        const forkAt = forkFrom.eventId;
+        const isCrossRoom = forkRoom !== roomId;
+        navigateToRoomThread({
+          roomId,
+          threadId: forkFrom.threadId,
+          eventId: isCrossRoom ? undefined : forkAt,
+          navigateRoomThreadDirect: (destRoomId, threadId, eventId, opts) =>
+            navigatePath(
+              isCrossRoom
+                ? withSearchParam(roomPath(destRoomId), { forkRoom, forkThread: threadId, forkAt })
+                : withSearchParam(roomPath(destRoomId, eventId), { threadId, forkAt }),
+              opts
+            ),
+          location: currentHistoryLocation(),
+        });
         break;
       }
       case 'room':

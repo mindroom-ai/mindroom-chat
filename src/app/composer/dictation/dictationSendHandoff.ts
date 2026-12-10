@@ -379,23 +379,26 @@ export const startDetachedDictationSend = (
   };
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
-    if (hasDocContent(fragment)) restoreTextFragment(fragment);
-    const owner = getMountedOwner(store, ownerKey);
-    if (replyDraft) {
-      if (owner) owner.restoreReplyDraft(replyDraft);
-      else input.restoreReplyDraft(replyDraft);
+    try {
+      if (hasDocContent(fragment)) restoreTextFragment(fragment);
+      const owner = getMountedOwner(store, ownerKey);
+      if (replyDraft) {
+        if (owner) owner.restoreReplyDraft(replyDraft);
+        else input.restoreReplyDraft(replyDraft);
+      }
+      if (input.rootModel) {
+        input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
+      }
+      const activeStaged = getActiveStaged();
+      if (activeStaged.length > 0 && owner) {
+        if (destinationAtom) store.set(destinationAtom, roomId);
+        owner.restoreAttachments(roomId, activeStaged);
+      }
+      clearEnrollments();
+    } finally {
+      removeEntry();
+      clearMatchingError();
     }
-    if (input.rootModel) {
-      input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
-    }
-    const activeStaged = getActiveStaged();
-    if (activeStaged.length > 0 && owner) {
-      if (destinationAtom) store.set(destinationAtom, roomId);
-      owner.restoreAttachments(roomId, activeStaged);
-    }
-    clearEnrollments();
-    removeEntry();
-    clearMatchingError();
     ask?.onSendingChange?.(false);
   };
 

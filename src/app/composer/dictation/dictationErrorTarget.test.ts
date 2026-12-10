@@ -1,4 +1,4 @@
-import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, RoomMember, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
 import i18n from '../../i18n/i18n';
@@ -50,6 +50,26 @@ it('gets the title of a cross-room fork from the source thread', () => {
     roomId,
     forkFrom,
     threadTitle: 'Release <U+202E>checklist',
+  });
+});
+
+it('shows member names in a title drawn from the thread root', () => {
+  const id = '$review';
+  const member = new RoomMember(roomId, '@reviewer:example.org');
+  member.rawDisplayName = 'Example Reviewer';
+  const root = new MatrixEvent({
+    event_id: id,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Can @reviewer:example.org check this?' },
+  });
+  const mx = client({
+    roomId,
+    getThread: () => null,
+    findEventById: () => root,
+    getMember: (id) => (id === member.userId ? member : null),
+  });
+  expect(resolveErrorTarget({ mx, ownerKey, roomId, threadId: id })).toMatchObject({
+    threadTitle: 'Can Example Reviewer check this?',
   });
 });
 

@@ -4,6 +4,7 @@ import {
   resolveThreadPrimaryPresentation,
 } from '../../event-store/threads/threadPresentation';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
+import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import i18n from '../../i18n/i18n';
 import { createSessionId } from '../../matrix/session/sessions';
@@ -37,7 +38,9 @@ const resolveThreadTitle = (
     preferredSummaryInfo,
   });
   const summaryText = presentation.summaryText?.trim() || undefined;
-  return getThreadPrimarySummaryText({ ...presentation, summaryText }, i18n.t)?.trim() || undefined;
+  const title = getThreadPrimarySummaryText({ ...presentation, summaryText }, i18n.t)?.trim();
+  if (!title) return undefined;
+  return summaryText ? title : replaceMatrixUserIdsWithDisplayNames(room, title);
 };
 
 export const resolveErrorTarget = ({

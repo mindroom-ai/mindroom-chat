@@ -1666,6 +1666,31 @@ describe('dictationSendHandoff', () => {
     }
   );
 
+  it('cleans up the detached send and notice when restoring the draft throws', async () => {
+    const store = createStore();
+    const send = makeMockSession();
+    const input = makeStartInput({
+      store,
+      session: send.session,
+      docSnapshot: makeDoc('Typed before dictating'),
+      sessions: {
+        startSendSession: vi.fn(async () => undefined),
+        restoreText: () => {
+          throw new Error('Could not restore draft');
+        },
+      },
+    });
+    startDetachedDictationSend(input);
+    await failFinish(send);
+    expect(store.get(detachedDictationErrorAtom)?.ownerKey).toBe(input.ownerKey);
+
+    await expect(getDetached(store, input.ownerKey)!.discard()).rejects.toThrow(
+      'Could not restore draft'
+    );
+    expect(getDetached(store, input.ownerKey)).toBeUndefined();
+    expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+  });
+
   it('does not leave a destination for a dictation-only send on account switch', async () => {
     const store = createStore();
     const room = makeRoom();
