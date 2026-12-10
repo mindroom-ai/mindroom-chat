@@ -319,6 +319,14 @@ describe('copy agent Markdown, paste it, and send', () => {
       '<p><span data-mx-maths="2 \\int_0^1 x\\, dx">2 \\int_0^1 x\\, dx</span></p>',
     ],
     [
+      'inline integral equation preserves TeX spacing',
+      '<p><span data-mx-maths="2 \\int x\\, dx = x^2 + C">2 \\int x\\, dx = x^2 + C</span></p>',
+    ],
+    [
+      'inline TeX operator with multiletter variables',
+      '<p><span data-mx-maths="2 \\times xy">2 \\times xy</span></p>',
+    ],
+    [
       'inline arithmetic with a billing unit preserves TeX spacing',
       '<p>Calculate <span data-mx-maths="100 - 10/hr \\, \\times 3">100 - 10/hr \\, \\times 3</span>.</p>',
     ],

@@ -3,11 +3,14 @@ import { findDisplayLatexBlockMatch, tokenizeTextWithLatex } from './math';
 import { cpuNow } from '../../test/utils/cpuNow';
 
 describe('inline math', () => {
-  it('tokenizes numeric-leading integrals with a terminal differential', () => {
-    expect(tokenizeTextWithLatex('$2 \\int_0^1 x dx$')).toEqual([
-      { type: 'math', content: '2 \\int_0^1 x dx', displayMode: false },
-    ]);
-  });
+  it.each(['2 \\int_0^1 x dx', '2 \\int x dx = x^2 + C', '2 \\times xy'])(
+    'tokenizes numeric-leading TeX as inline math: %s',
+    (content) => {
+      expect(tokenizeTextWithLatex(`$${content}$`)).toEqual([
+        { type: 'math', content, displayMode: false },
+      ]);
+    }
+  );
 
   it.each(['Plans cost $5-10/mo (US$/mo).', 'Seats cost $5-10/user (US$/user).'])(
     'does not pair dollars in a billed price range and per-dollar suffix: %s',

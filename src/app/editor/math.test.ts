@@ -66,13 +66,16 @@ describe('editor math markdown integration', () => {
     }
   );
 
-  it.each(['2sin(x)', '1 - 2 = -1'])('emits Matrix math for $%s$', (latex) => {
-    const customHtml = trimCustomHtml(
-      toMatrixCustomHTML([paragraph(`$${latex}$`)], markdownOutputOptions)
-    );
+  it.each(['2sin(x)', '1 - 2 = -1', '2 \\int x dx = x^2 + C', '2 \\times xy'])(
+    'emits Matrix math for $%s$',
+    (latex) => {
+      const customHtml = trimCustomHtml(
+        toMatrixCustomHTML([paragraph(`$${latex}$`)], markdownOutputOptions)
+      );
 
-    expect(customHtml).toBe(`<p><span data-mx-maths="${latex}">${latex}</span></p>`);
-  });
+      expect(customHtml).toBe(`<p><span data-mx-maths="${latex}">${latex}</span></p>`);
+    }
+  );
 
   it('keeps brackets inside math in a link label', () => {
     const customHtml = trimCustomHtml(

@@ -3,7 +3,6 @@ const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const ASCII_LETTER = /[A-Za-z]/;
 const FORMATTING_MARKERS = ['***', '___', '**', '__', '~~', '*', '_'];
 const SCRIPTED_VARIABLE = /^[A-Za-z](?:[\^_](?:[A-Za-z0-9]|\{[^{}]+\}))+$/;
-const INTEGRAL_COMMANDS = new Set(['int', 'iint', 'iiint', 'oint', 'oiint', 'oiiint']);
 const COEFFICIENT_GROUP = /^\([ \t]*[A-Za-z0-9]+(?:[ \t]*[-+*/=][ \t]*[A-Za-z0-9]+)+[ \t]*\)/;
 const CURRENCY_AMOUNT = /(?:\.\d+|(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
@@ -41,8 +40,7 @@ const isTerminalDifferential = (
   text: string,
   pos: number,
   wordEnd: number,
-  wsStart: number,
-  hasIntegral: boolean
+  wsStart: number
 ): boolean => {
   const variable = text.charAt(pos + 1);
   if (
@@ -54,7 +52,6 @@ const isTerminalDifferential = (
   ) {
     return false;
   }
-  if (hasIntegral) return true;
   let tokenStart = wsStart;
   while (tokenStart > 0 && !ASCII_WHITESPACE.test(text.charAt(tokenStart - 1))) {
     tokenStart -= 1;
@@ -69,15 +66,15 @@ const isTerminalDifferential = (
 
 const hasLooseProseWord = (text: string): boolean => {
   let depth = 0;
-  let hasIntegral = false;
+  let hasProse = false;
   // An arithmetic group attached to a coefficient is not a spaced price annotation.
   const group = COEFFICIENT_GROUP.exec(text);
   for (let pos = group?.[0].length ?? 0; pos < text.length;) {
     const char = text[pos];
     if (char === '\\') {
-      // Skip a TeX control word or one escaped character.
       const end = skipAsciiLetters(text, pos + 1);
-      if (depth === 0) hasIntegral ||= INTEGRAL_COMMANDS.has(text.slice(pos + 1, end));
+      // A multi-letter TeX command overrides loose prose, even inside a group.
+      if (end - pos > 2) return false;
       pos = Math.max(pos + 2, end);
       continue;
     }
@@ -90,15 +87,15 @@ const hasLooseProseWord = (text: string): boolean => {
       } while (ASCII_WHITESPACE.test(text.charAt(pos)));
       const wordEnd = skipAsciiLetters(text, pos);
       if (wordEnd - pos >= 2 && !/[(_^]/.test(text.charAt(wordEnd))) {
-        // A terminal differential needs an integral command or a preceding scripted variable.
-        return !isTerminalDifferential(text, pos, wordEnd, wsStart, hasIntegral);
+        // Without a control word, a terminal differential needs a preceding scripted variable.
+        hasProse ||= !isTerminalDifferential(text, pos, wordEnd, wsStart);
       }
       pos = wordEnd;
       continue;
     }
     pos += 1;
   }
-  return false;
+  return hasProse;
 };
 
 const isCurrencyLikeInlineMath = (content: string, source: string, start: number): boolean => {
