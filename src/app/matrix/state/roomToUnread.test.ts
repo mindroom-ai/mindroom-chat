@@ -203,19 +203,23 @@ describe('getRoomUnreadAction', () => {
     }
   );
 
-  it.each([SILENT_SCHEDULE_RUN_EVENT_TYPE, 'm.room.encrypted'])(
-    'drops counted hidden reference events of type %s',
-    (type) => {
+  it.each([
+    { type: SILENT_SCHEDULE_RUN_EVENT_TYPE, keepsCount: false },
+    { type: 'm.room.encrypted', keepsCount: true },
+  ])(
+    'reconciles a notifying reference of type $type (keeps count: $keepsCount)',
+    ({ type, keepsCount }) => {
       const event = new MatrixEvent({
         ...makeMessageEvent('$hidden').event,
         type,
         content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: '$target' } },
       });
       const room = makeRoom({ events: [event], total: 1 });
-      expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
-        type: 'DELETE',
-        roomId: ROOM_ID,
-      });
+      expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual(
+        keepsCount
+          ? { type: 'PUT', unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 0 } }
+          : { type: 'DELETE', roomId: ROOM_ID }
+      );
     }
   );
 });
