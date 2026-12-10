@@ -177,7 +177,7 @@ const clients: MatrixClient[] = [];
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
 
-const fixture = async (keep: boolean) => {
+const fixture = async (keep: boolean, store = new MemoryStore()) => {
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
@@ -186,7 +186,7 @@ const fixture = async (keep: boolean) => {
     baseUrl: 'https://example.org',
     userId: ME,
     accessToken: 'token',
-    store: new MemoryStore(),
+    store,
     fetchFn: async (input) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       if (path.endsWith('/versions')) return json({ versions: ['v1.4'], unstable_features: {} });
@@ -850,6 +850,52 @@ describe('unread counts of an encrypted room', () => {
       });
     }
   );
+
+  it('preserves silent-event reconciliation when replaying the same saved push rules', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(90);
+    const liveStore = new MemoryStore();
+    const live = new SyncAccumulator();
+    vi.spyOn(liveStore, 'setSyncData').mockImplementation((batch) => {
+      live.accumulate(batch);
+      return Promise.resolve();
+    });
+    const f = await fixture(true, liveStore);
+    await f.deliver([], [], { rules: f.mx.pushRules! });
+    now.mockReturnValue(110);
+    const silent = {
+      msgtype: 'm.text',
+      body: 'Silent schedule audit',
+      'io.mindroom.silent_scheduled': true,
+    };
+    await f.deliver([encrypted('$silent', AGENT, 110)], [readMain('$read', 60)], {
+      limited: true,
+      counts: { room: 2 },
+    });
+    await f.decrypt(f.find('$silent'), silent);
+    expect(f.totalCount()).toBe(1);
+    f.mx.stopClient();
+
+    const saved = structuredClone(live.getJSON(true));
+    now.mockReturnValue(200);
+    const reloaded = new SyncAccumulator();
+    reloaded.accumulate(
+      {
+        next_batch: saved.nextBatch,
+        account_data: { events: saved.accountData },
+        rooms: saved.roomsData,
+      },
+      true
+    );
+    const replayStore = new MemoryStore();
+    vi.spyOn(replayStore, 'getSavedSync').mockResolvedValue(reloaded.getJSON());
+    const restored = await fixture(true, replayStore);
+    await restored.decrypt(restored.find('$silent'), silent);
+    expect(restored.room().serverUnreadNotifications?.notification_count).toBe(2);
+    expect(getRoomUnreadAction(restored.mx, restored.room())).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM, total: 1, highlight: 0 },
+    });
+  });
 
   it('count a thread the server counts whose events the device does not hold', async () => {
     const f = await fixture(true);
