@@ -15,6 +15,7 @@ import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
 import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
+import { readPendingSubmission, usePendingSubmission } from './pendingSubmissions';
 import { parseLongTextJsonSidecar } from '../matrix/protocol/longText';
 import { threadForkContent, type ThreadForkRef } from '../event-store/threads/threadFork';
 import {
@@ -125,6 +126,7 @@ const buildFileContent: BuildUploadMessageContent = async (fileItem, mxc) => ({
 const TestHarness = ({
   onReady,
   onRoomMessageSent,
+  retryUpload,
   mx,
   editor,
   sendTypingStatus,
@@ -137,6 +139,7 @@ const TestHarness = ({
   roomId = '!room:example.org',
   buildUploadMessageContent = buildFileContent,
 }: {
+  retryUpload?: (item: TUploadItem) => void;
   onReady: (api: HarnessApi) => void;
   onRoomMessageSent?: (eventId: string) => boolean | void;
   mx: {
@@ -224,6 +227,7 @@ const TestHarness = ({
 
   const controller = useRoomInputSendSessionController({
     mx: mx as never,
+    retryUpload,
     room: {
       roomId,
       getEventForTxnId: mx.getEventForTxnId,
@@ -266,6 +270,7 @@ const TestHarness = ({
 const renderHarness = (
   options: {
     threadId?: string;
+    retryUpload?: (item: TUploadItem) => void;
     forkFrom?: ThreadForkRef;
     onRoomMessageSent?: (eventId: string) => boolean | void;
     takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
@@ -308,6 +313,7 @@ const renderHarness = (
     clearReplyDraft,
     restoreComposerFallbackForRoom,
     onRoomMessageSent: options.onRoomMessageSent,
+    retryUpload: options.retryUpload,
     forkFrom: options.forkFrom,
     takeRootModelDraft: options.takeRootModelDraft,
     buildUploadMessageContent: options.buildUploadMessageContent,
@@ -414,6 +420,155 @@ const renderHarness = (
     },
   };
 };
+
+describe('pending submissions', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const id = 'send-at-press';
+  const start = (api: HarnessApi, body = 'caption', open = () => true) => {
+    const file = createFile('queued.txt');
+    api.selectedFilesRef.current = [createUploadItem(file)];
+    api.uploadsRef.current = [loadingUpload(file)];
+    const promote = vi.fn(() => true);
+    const started = act(async () =>
+      api.startSendSession({
+        submissionId: id,
+        textContent: { msgtype: 'm.text', body },
+        projection: { origin: 'room', thread: { open, promote } },
+      })
+    );
+    return { file, promote, started };
+  };
+  const changeUpload = (api: HarnessApi, upload: Upload) => {
+    api.uploadsRef.current = [upload];
+    const uploadAtom = roomUploadAtomFamily(upload.file);
+    if (upload.status === UploadStatus.Error)
+      getDefaultStore().set(uploadAtom, { error: upload.error });
+    if (upload.status === UploadStatus.Success)
+      getDefaultStore().set(uploadAtom, { mxc: upload.mxc });
+  };
+
+  it('fences cancellation before a ready upload can wake the sender and restores the captured draft once', async () => {
+    const { api, editor, mx, unmount } = renderHarness({ threadId: '$existing' });
+    const { file, started } = start(api);
+    await started;
+    const pending = readPendingSubmission(mx as never, id);
+    expect(pending).toMatchObject({
+      captionPreview: 'caption',
+      mode: 'existing-thread',
+      phase: 'uploading',
+      orderedFiles: [file],
+    });
+    editor.children = [{ type: 'paragraph', children: [{ text: 'newer text' }] }];
+    await act(async () => {
+      changeUpload(api, successUpload(file));
+      pending?.cancel?.();
+      pending?.cancel?.();
+    });
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(editor, [
+      { type: 'paragraph', children: [{ text: 'caption draft' }] },
+    ]);
+    expect(api.clearEnrollment).toHaveBeenCalledExactlyOnceWith([file]);
+    expect(api.selectedFilesRef.current.map(({ file: staged }) => staged)).toEqual([file]);
+    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+    unmount();
+  });
+
+  it('ignores a stale Cancel after the first Matrix call and sends the same marked multipart submission', async () => {
+    const { api, mx, unmount } = renderHarness();
+    const root = createDeferred<{ event_id: string }>();
+    mx.sendMessage.mockReturnValueOnce(root.promise);
+    const { file, promote, started } = start(api);
+    await started;
+    const cancel = readPendingSubmission(mx as never, id)?.cancel;
+    await act(async () => {
+      changeUpload(api, successUpload(file));
+    });
+    expect(mx.sendMessage).toHaveBeenCalledTimes(1);
+    expect(readPendingSubmission(mx as never, id)).toMatchObject({
+      firstSendStarted: true,
+      cancel: undefined,
+    });
+    cancel?.();
+    await act(async () => root.resolve({ event_id: '$real-root' }));
+    expect(promote).toHaveBeenCalledExactlyOnceWith(id, '!room:example.org', '$real-root');
+    expect(mx.sendMessage.mock.calls.map(([, content]) => content)).toMatchObject([
+      { body: file.name, 'io.mindroom.submission': { id, more: true } },
+      {
+        body: 'caption',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$real-root' },
+        'io.mindroom.submission': { id, more: false },
+      },
+    ]);
+    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+    unmount();
+  });
+
+  it('keeps a failed upload alive without its composer while watched, then restores held text when dismissed', async () => {
+    const { api, mx, unmount, restoreComposerFallbackForRoom } = renderHarness();
+    const { file, started } = start(
+      api,
+      createPasteMarker({ id: 'paste-a3f19c', chars: 11, fileName: 'mindroom-paste-a3f19c.txt' })
+    );
+    await started;
+    const Watcher = () => {
+      usePendingSubmission(mx as never, id, true);
+      return null;
+    };
+    let pane!: ReturnType<typeof create>;
+    await act(async () => {
+      pane = create(React.createElement(Watcher));
+    });
+    unmount();
+    await act(async () => {
+      changeUpload(api, prepErrorUpload(file));
+    });
+    expect(readPendingSubmission(mx as never, id)).toMatchObject({
+      phase: 'failed',
+      canSendTextOnly: false,
+      sendTextOnly: undefined,
+    });
+    expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
+    await act(async () => pane.unmount());
+    expect(restoreComposerFallbackForRoom).toHaveBeenCalledExactlyOnceWith(
+      '!room:example.org',
+      [{ type: 'paragraph', children: [{ text: 'caption draft' }] }],
+      undefined
+    );
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+  });
+
+  it('can retry the upload or cancel text-only during its sidecar await without posting it', async () => {
+    const retryUpload = vi.fn();
+    const { api, mx, unmount } = renderHarness({ retryUpload });
+    const { file, started } = start(api, 'large caption '.repeat(5000));
+    await started;
+    await act(async () => changeUpload(api, prepErrorUpload(file)));
+    const pending = readPendingSubmission(mx as never, id);
+    expect(pending).toMatchObject({ phase: 'failed', canSendTextOnly: true });
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    await act(async () => pending?.retry?.());
+    expect(retryUpload).toHaveBeenCalledExactlyOnceWith(createUploadItem(file));
+
+    const sidecar = createDeferred<{ content_uri: string }>();
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
+    expect(mx.uploadContent).toHaveBeenCalledTimes(1);
+    expect(readPendingSubmission(mx as never, id)).toMatchObject({
+      firstSendStarted: false,
+      orderedFiles: [],
+    });
+    await act(async () => {
+      readPendingSubmission(mx as never, id)?.cancel?.();
+      sidecar.resolve({ content_uri: 'mxc://mindroom/sidecar' });
+    });
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+    unmount();
+  });
+});
 
 describe('useRoomInputSendSessionController after its composer unmounts', () => {
   /**

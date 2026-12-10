@@ -15,6 +15,11 @@ import {
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
+import type { RoomInput } from '../../composer/RoomInput';
+import {
+  clearPendingSubmission,
+  publishPendingSubmission,
+} from '../../composer/pendingSubmissions';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
@@ -31,18 +36,25 @@ vi.mock('../../matrix/hooks/useRoomThreadMode', () => ({
   useRoomThreadMode: (roomId: string) => (roomId === '!room-mode' ? 'room' : undefined),
 }));
 
+const composer = vi.hoisted(() => ({
+  pendingThread: undefined as ComponentProps<typeof RoomInput>['pendingThread'],
+}));
+
 vi.mock('../../composer/RoomInput', () => ({
   RoomInput: ({
     roomId,
     stagedDraftKey,
     threadingEnabled,
     onRoomMessageSent,
+    pendingThread,
   }: {
     roomId: string;
     stagedDraftKey: string;
     threadingEnabled: boolean;
     onRoomMessageSent: (eventId: string) => void;
+    pendingThread: ComponentProps<typeof RoomInput>['pendingThread'];
   }) => {
+    composer.pendingThread = pendingThread;
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
     return (
       <>
@@ -121,6 +133,39 @@ afterEach(() => {
   cleanup();
   clearAllThreadsLastDestinationStore(ME);
   localStorage.clear();
+});
+
+it('keeps the All Threads pane local, with no promotion after its destination disappears', () => {
+  const store = createStore();
+  const { dock, onThreadCreated } = makeDock(store);
+  const view = render(dock(['!alpha', '!beta']));
+  const commands = composer.pendingThread!;
+  const pending = {
+    submissionId: 'all-threads-pending',
+    origin: 'all-threads' as const,
+    roomId: '!alpha',
+    composerContext: { roomId: '!alpha' },
+    mode: 'auto-thread-upload-root' as const,
+    captionPreview: 'Uploading from All Threads',
+    orderedFiles: [],
+    phase: 'uploading' as const,
+    firstSendStarted: false,
+    canSendTextOnly: false,
+    cancel: vi.fn(),
+  };
+  const owner = { onAccountExit: vi.fn() };
+  act(() => {
+    publishPendingSubmission(store, client, pending, owner);
+    commands.open(pending.submissionId);
+  });
+  expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
+  expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
+  view.rerender(dock(['!beta']));
+  expect(screen.queryByRole('heading', { name: 'Starting thread' })).toBeNull();
+  expect(commands.promote(pending.submissionId, '!alpha', '$root')).toBe(false);
+  expect(onThreadCreated).not.toHaveBeenCalled();
+  expect(pending.cancel).not.toHaveBeenCalled();
+  act(() => clearPendingSubmission(client, pending.submissionId));
 });
 
 it('offers and sends only to surviving destinations after the chosen room is excluded', () => {

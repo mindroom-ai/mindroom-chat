@@ -568,6 +568,7 @@ export const useRoomInputSendSessionController = ({
   stagedDraftKey,
 }: UseRoomInputSendSessionControllerOptions): {
   hasActiveSendSession: () => boolean;
+  pendingSubmissionIds: readonly string[];
   /** A send this composer took over from one that unmounted is still going out. */
   joinedSendPending: boolean;
   processSendSession: () => Promise<void>;
@@ -628,6 +629,8 @@ export const useRoomInputSendSessionController = ({
         textContent,
         getTextRelationForSendSession(session)
       );
+      const awaitRootConfirmation =
+        session.projection?.paneOpened && !session.rootEventId && !relation;
       const markedContent = withSubmissionMarker(session, content, undefined);
       // Content too large for one event goes as a long-text sidecar, as MindRoom's long replies do.
       // A failed upload throws before anything is sent, so the text returns to the composer.
@@ -681,7 +684,7 @@ export const useRoomInputSendSessionController = ({
         if (session.rootEventId) session.publish?.('sent');
       };
 
-      if (!session.projection?.paneOpened && localEventId === `~${session.roomId}:${txnId}`) {
+      if (!awaitRootConfirmation && localEventId === `~${session.roomId}:${txnId}`) {
         if (!relation && session.sentFiles.size === 0) {
           session.onLocalEchoCreated?.(localEventId, session.room);
         }
@@ -691,7 +694,7 @@ export const useRoomInputSendSessionController = ({
       const sent = sendPromise.then((response) => {
         notifyRoomMessageSent(response.event_id);
       });
-      if (localEvent && !session.projection?.paneOpened) {
+      if (localEvent && !awaitRootConfirmation) {
         // The message has its own row from here on: pending, then sent, or "Not sent" with Retry
         // and Delete. So the session does not wait for the server, and the client's queue sends
         // the next message after this one.
@@ -699,7 +702,7 @@ export const useRoomInputSendSessionController = ({
       } else {
         // Without a row of its own, a failed text goes back to the composer.
         await sent.catch((error: unknown) => {
-          if (session.projection?.paneOpened) discardFailedLocalEcho(mx, localEvent);
+          if (awaitRootConfirmation) discardFailedLocalEcho(mx, localEvent);
           throw error;
         });
       }
@@ -840,7 +843,7 @@ export const useRoomInputSendSessionController = ({
               clearSendSession(sendSlot);
             } else {
               const failed = uploads.find(
-                (upload) =>
+                (upload): upload is Extract<Upload, { status: UploadStatus.Error }> =>
                   upload.status === UploadStatus.Error && session.orderedFiles.includes(upload.file)
               );
               session.publish?.(stalled ? 'failed' : 'uploading', session.error ?? failed?.error);
@@ -858,7 +861,11 @@ export const useRoomInputSendSessionController = ({
               await sendSessionText(session);
             } catch (error) {
               if (session.cancelled) return;
-              if (session.projection?.paneOpened && !(error instanceof BeforeSendRefusedError)) {
+              if (
+                session.projection?.paneOpened &&
+                !session.rootEventId &&
+                !(error instanceof BeforeSendRefusedError)
+              ) {
                 session.holdTextOnFailure = true;
                 session.blockedRoot = true;
                 session.error = error;

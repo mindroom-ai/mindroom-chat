@@ -11,6 +11,7 @@ import { MatrixError, RelationType, Room } from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
+import { readPendingSubmission } from '../pendingSubmissions';
 import { RoomInput } from '../RoomInput';
 import { UploadBoardHeader } from '../upload/UploadBoard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
@@ -250,7 +251,8 @@ vi.mock('slate-react', () => ({
   },
 }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('folds')>();
   const Wrapper = ({ children }: { children?: React.ReactNode }) =>
     React.createElement('div', null, children);
   const Button = ({
@@ -265,6 +267,7 @@ vi.mock('folds', () => {
   }) => React.createElement('button', { ...props, onClick, ref }, children);
 
   return {
+    ...actual,
     Box: Wrapper,
     Button,
     Dialog: Wrapper,
@@ -287,8 +290,9 @@ vi.mock('folds', () => {
     Tooltip: () => null,
     TooltipProvider: ({ children }: { children: (triggerRef: () => void) => React.ReactNode }) =>
       children(() => undefined),
-    color: { Critical: { Main: 'red' }, Warning: { Main: 'amber' } },
+    color: { ...actual.color, Critical: { Main: 'red' }, Warning: { Main: 'amber' } },
     config: {
+      ...actual.config,
       space: new Proxy(
         {},
         {
@@ -1041,6 +1045,7 @@ const createRoomInputTree = (
     encryptedRoom?: boolean;
     forkFrom?: ThreadForkRef;
     stagedDraftKey?: string;
+    pendingThread?: React.ComponentProps<typeof RoomInput>['pendingThread'];
     onRestoreDestination?: (roomId: string) => void;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
     view?: string;
@@ -1060,6 +1065,7 @@ const createRoomInputTree = (
     stagedDraftKey:
       props?.stagedDraftKey ??
       (props?.ask ? getHomeAskDraftKey(mxState.getUserId() ?? '') : undefined),
+    pendingThread: props?.pendingThread,
     onRestoreDestination: props?.onRestoreDestination,
     ask: props?.ask,
   });
@@ -5970,6 +5976,121 @@ describe("RoomInput as Home's ask field", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each(['cancel', 'permission revoked', 'success'] as const)(
+    'publishes before deferred encryption resolves and cleans up on %s',
+    async (outcome) => {
+      const store = createStore();
+      const open = vi.fn((_id: string) => true);
+      const promote = vi.fn(() => true);
+      const canSend = vi.fn(() => true);
+      const { renderer } = await renderRoomInput(store, {
+        encryptedRoom: true,
+        ask: askProps({ canSend }),
+        pendingThread: { open, promote },
+      });
+      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      await act(async () => {
+        fileInputState.onDrop?.([file]);
+      });
+      stageComposerText('Original question');
+      resetEditorOnNextSend();
+      const encrypt = encryptionState.encryptAttachment.getMockImplementation()!;
+      const encryptGate = createDeferred<void>();
+      encryptionState.encryptAttachment.mockImplementationOnce(async (data) => {
+        await encryptGate.promise;
+        return encrypt(data);
+      });
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      const id = open.mock.calls[0]?.[0];
+      expect(id).toBeTruthy();
+      expect(readPendingSubmission(mxState as never, id)).toMatchObject({
+        origin: 'home-ask',
+        phase: 'uploading',
+        captionPreview: 'Original question',
+        orderedFiles: [file],
+      });
+      expect(mxState.uploadContent).not.toHaveBeenCalled();
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      if (outcome === 'cancel') {
+        await act(async () => {
+          readPendingSubmission(mxState as never, id)?.cancel?.();
+          await sending;
+        });
+        await act(async () => encryptGate.resolve());
+        expect(mxState.uploadContent).not.toHaveBeenCalled();
+      } else {
+        await act(async () => encryptGate.resolve());
+        const [encrypted] = readPendingSubmission(mxState as never, id)?.orderedFiles ?? [];
+        expect(encrypted).toBeTruthy();
+        expect(encrypted).not.toBe(file);
+        expect(mxState.uploadContent).toHaveBeenCalledWith(
+          encrypted,
+          expect.objectContaining({ includeFilename: false })
+        );
+        if (outcome === 'permission revoked') canSend.mockReturnValue(false);
+        await act(async () => {
+          upload.resolve({ content_uri: 'mxc://mindroom/notes' });
+          await sending;
+        });
+      }
+      expect(readPendingSubmission(mxState as never, id)).toBeUndefined();
+      if (outcome === 'success') {
+        expect(promote).toHaveBeenCalledTimes(1);
+        expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toMatchObject([
+          { file: { url: 'mxc://mindroom/notes' }, 'io.mindroom.submission': { id, more: true } },
+          { body: 'Original question', 'io.mindroom.submission': { id, more: false } },
+        ]);
+      } else {
+        expect(promote).not.toHaveBeenCalled();
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+        expect(editorMocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+      }
+      await act(async () => renderer.unmount());
+    }
+  );
+
+  it.each([{ threadId: '$existing' }, { threadingEnabled: false }])(
+    'keeps a queued caption and its follow-up visible below the editor in %j',
+    async (context) => {
+      const store = createStore();
+      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      stageUploadItems(store, [createUploadItem(file)], []);
+      const upload = createDeferred<{ content_uri: string }>();
+      store.set(roomUploadAtomFamily(file), { promise: upload.promise });
+      const { renderer } = await renderRoomInput(store, context);
+      stageComposerText('Captured caption');
+      resetEditorOnNextSend();
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      stageComposerText('Queued follow-up');
+      resetEditorOnNextSend();
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      const rows = renderer.root.findAll(
+        (node) => node.type === 'div' && node.props['data-pending-submission'] === 'row'
+      );
+      expect(rows).toHaveLength(2);
+      expect(
+        rows[0]?.findAll((node) => node.props.children === 'Captured caption').length
+      ).toBeGreaterThan(0);
+      expect(
+        rows[1]?.findAll((node) => node.props.children === 'Queued follow-up').length
+      ).toBeGreaterThan(0);
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/notes' }));
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body?: string }).body)
+      ).toEqual(['notes.txt', 'Captured caption', 'Queued follow-up']);
+      expect(
+        renderer.root.findAll((node) => node.props['data-pending-submission'] === 'row')
+      ).toHaveLength(0);
+      await act(async () => renderer.unmount());
+    }
+  );
 
   it('ignores Enter and Send button clicks while a deferred attachment upload is pending', async () => {
     const spaceKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');

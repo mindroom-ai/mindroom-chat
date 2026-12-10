@@ -58,9 +58,11 @@ const state = vi.hoisted(() => ({
 vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
 vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('folds')>();
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
+    ...actual,
     Box: passthrough,
     Button: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
     Icon: () => null,
@@ -68,8 +70,13 @@ vi.mock('folds', () => {
     Icons: {},
     PopOut: () => null,
     Text: passthrough,
-    color: { Primary: {}, Warning: {}, Critical: {} },
-    config: { space: {}, radii: {}, borderWidth: {} },
+    color: { ...actual.color, Primary: {}, Warning: {}, Critical: {} },
+    config: {
+      ...actual.config,
+      space: {},
+      radii: {},
+      borderWidth: {},
+    },
   };
 });
 vi.mock('../editor/utils', () => ({

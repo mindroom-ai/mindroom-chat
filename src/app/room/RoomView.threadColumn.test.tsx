@@ -39,6 +39,8 @@ import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayer
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import { PanelRow } from '../members/PanelRow';
+import { clearPendingSubmission, publishPendingSubmission } from '../composer/pendingSubmissions';
+import { roomUploadAtomFamily } from '../composer/roomInputDrafts';
 import type { RoomInputProps } from '../composer/RoomInput';
 import type { RoomHeaderSlotComponent } from '../plugins/registry';
 import { runShortcut } from '../shortcuts/useShortcut';
@@ -75,6 +77,7 @@ const state = vi.hoisted(() => ({
   viewRenders: 0,
   coverMounts: 0,
   // The room composer's report of a sent room message.
+  pendingThread: undefined as RoomInputProps['pendingThread'],
   roomMessageSent: undefined as ((eventId: string) => boolean | void) | undefined,
   // Whether the thread's view took the focus as each thread opened in it, as ThreadView reads it.
   openFocus: [] as [string, boolean | undefined][],
@@ -351,9 +354,15 @@ vi.mock('../composer/RoomInput', async () => {
   const { useFileDropZone } = await import('../lib/hooks/useFileDrop');
   const dropToRoom = () => state.dropped.push('room');
   return {
-    RoomInput: ({ editor, fileDropContainerRef, onRoomMessageSent }: RoomInputProps) => {
+    RoomInput: ({
+      editor,
+      fileDropContainerRef,
+      onRoomMessageSent,
+      pendingThread,
+    }: RoomInputProps) => {
       useFileDropZone(fileDropContainerRef, dropToRoom);
       state.roomMessageSent = onRoomMessageSent;
+      state.pendingThread = pendingThread;
       return (
         <Slate editor={editor} initialValue={[{ type: 'paragraph', children: [{ text: '' }] }]}>
           <Editable aria-label="Message" />
@@ -465,6 +474,55 @@ const slotInColumn = () => {
   expect(within(header).getByTestId('room-header')).toBeDefined();
   return !!screen.queryByTestId('thread-column')?.contains(header);
 };
+
+it.each([
+  ['beside', ScreenSize.Desktop, undefined],
+  ['full', ScreenSize.Desktop, 'true'],
+  ['beside', ScreenSize.Mobile, 'true'],
+] as const)('shows a locked pending thread in the %s column at %s', (layout, size, filled) => {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  state.thread = undefined;
+  const store = getDefaultStore();
+  renderView({}, size);
+  const actions = state.pendingThread!;
+  const id = `pending-${layout}-${size}`;
+  const file = new File(['1234'], 'attachment.txt');
+  const owner = { onAccountExit: vi.fn() };
+  const pending = {
+    submissionId: id,
+    origin: 'room' as const,
+    roomId: room.roomId,
+    composerContext: { roomId: room.roomId },
+    mode: 'auto-thread-upload-root' as const,
+    captionPreview: 'Pending caption',
+    orderedFiles: [file],
+    phase: 'uploading' as const,
+    firstSendStarted: false,
+    canSendTextOnly: false,
+    cancel: vi.fn(),
+  };
+  act(() => {
+    store.set(roomUploadAtomFamily(file), { promise: new Promise(() => {}) });
+    publishPendingSubmission(store, mx, pending, owner);
+    expect(actions.open(id)).toBe(true);
+  });
+  const pane = screen.getByTestId('thread-column');
+  expect(pane.dataset.filled).toBe(filled);
+  expect(within(pane).getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
+  expect(within(pane).queryByLabelText('Reply')).toBeNull();
+  act(() => store.set(roomUploadAtomFamily(file), { progress: { loaded: 2, total: 4 } }));
+  expect(within(pane).getByText('50%')).toBeTruthy();
+
+  fireEvent.click(within(pane).getByRole('button', { name: 'Back' }));
+  expect(screen.queryByTestId('thread-column')).toBeNull();
+  expect(pending.cancel).not.toHaveBeenCalled();
+  act(() => {
+    publishPendingSubmission(store, mx, { ...pending, phase: 'sent', rootEventId: '$late' }, owner);
+    expect(actions.promote(id, room.roomId, '$late')).toBe(false);
+    clearPendingSubmission(mx, id);
+  });
+  expect(state.thread).toBeUndefined();
+});
 
 it("shows the plugins' header slot once, under the header people see, as the column fills the page and goes back", () => {
   localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));

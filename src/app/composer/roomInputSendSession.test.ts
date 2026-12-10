@@ -40,6 +40,32 @@ const plainReplyDraft = (eventId = '$reply'): IReplyDraft => ({
 });
 
 describe('roomInputSendSession', () => {
+  it('holds a new thread caption for the pane on upload or root send failure only when requested', () => {
+    const root = createFile('root.png');
+    const other = createFile('other.png');
+    const files = [root, other];
+    const uploads = [errorUpload(root), successUpload(other)];
+    const make = (holdTextOnFailure?: boolean) =>
+      createRoomInputSendSessionState({
+        files,
+        hasText: true,
+        submissionId: 'captured-at-send',
+        holdTextOnFailure,
+      });
+    const held = make(true);
+    const ordinary = make();
+    expect(held.submissionId).toBe('captured-at-send');
+    expect(resolveRoomInputSendStep(held, uploads, files)).toEqual({ kind: 'wait' });
+    expect(isRoomInputSendSessionStalled(held, uploads, files)).toBe(true);
+    expect(
+      isRoomInputSendSessionStalled(held, [errorUpload(root), loadingUpload(other)], files)
+    ).toBe(false);
+    expect(resolveRoomInputSendStep(ordinary, uploads, files)).toEqual({ kind: 'send-text' });
+    for (const session of [held, ordinary]) session.blockedRoot = true;
+    expect(resolveRoomInputSendStep(held, uploads, files)).toEqual({ kind: 'wait' });
+    expect(resolveRoomInputSendStep(ordinary, uploads, files)).toEqual({ kind: 'send-text' });
+  });
+
   it('sends attachments first and the caption last for text plus attachments', () => {
     const first = createFile('first.png');
     const second = createFile('second.png');

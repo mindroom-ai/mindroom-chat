@@ -13,6 +13,7 @@ import {
 } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearPendingSubmission, publishPendingSubmission } from '../composer/pendingSubmissions';
 import type { RoomInput } from '../composer/RoomInput';
 import {
   clearRoomInputDrafts,
@@ -496,6 +497,50 @@ describe('HomeAsk', () => {
     fireEvent.click(screen.getAllByRole('menuitemradio')[0]!);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Helper answers' }));
     expect(screen.queryByTestId('room-input')).toBeNull();
+  });
+
+  it('promotes only the selected Home pane, never a submission dismissed with Back', () => {
+    const eng = makeRoom('!eng', 'Engineering', [HELPER]);
+    const mx = makeClient([eng]) as unknown as ReturnType<typeof makeClient> & MatrixClient;
+    const store = createStore();
+    renderAsk(mx, [helperAgent], store);
+    const owner = { onAccountExit: vi.fn() };
+    const pending = {
+      submissionId: 'home-pending',
+      origin: 'home-ask' as const,
+      roomId: eng.roomId,
+      composerContext: { roomId: eng.roomId },
+      mode: 'auto-thread-upload-root' as const,
+      captionPreview: 'Question while uploading',
+      orderedFiles: [],
+      phase: 'uploading' as const,
+      firstSendStarted: false,
+      canSendTextOnly: false,
+      cancel: vi.fn(),
+    };
+    const commands = lastRoomInputProps.current!.pendingThread!;
+    act(() => {
+      publishPendingSubmission(store, mx, pending, owner);
+      commands.open(pending.submissionId);
+    });
+    expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(pending.cancel).not.toHaveBeenCalled();
+    expect(commands.promote(pending.submissionId, eng.roomId, '$late')).toBe(false);
+    expect(navigateRoomThreadDirect).not.toHaveBeenCalled();
+
+    const next = { ...pending, submissionId: 'home-selected' };
+    act(() => {
+      clearPendingSubmission(mx, pending.submissionId);
+      publishPendingSubmission(store, mx, next, owner);
+      commands.open(next.submissionId);
+    });
+    act(() =>
+      publishPendingSubmission(store, mx, { ...next, phase: 'sent', rootEventId: '$real' }, owner)
+    );
+    expect(commands.promote(next.submissionId, eng.roomId, '$real')).toBe(false);
+    expect(navigateRoomThreadDirect).toHaveBeenCalledExactlyOnceWith(eng.roomId, '$real');
+    act(() => clearPendingSubmission(mx, next.submissionId));
   });
 
   it('wires drop zone ref, room thread mode, onRoomMessageSent handoff, and freezes/restores destination on staged files', () => {

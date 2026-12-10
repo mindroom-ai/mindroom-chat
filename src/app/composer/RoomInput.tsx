@@ -924,7 +924,7 @@ export function RoomInput({
           let cancelled = false;
           let abort: (() => void) | undefined;
           const aborted = new Promise<undefined>((resolve) => {
-            abort = resolve;
+            abort = () => resolve(undefined);
           });
           let choose: ((action: 'retry' | 'text-only') => void) | undefined;
           const cancel = () => {
