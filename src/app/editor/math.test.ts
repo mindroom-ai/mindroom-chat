@@ -55,6 +55,15 @@ describe('editor math markdown integration', () => {
     expect(customHtml).toBe('<p>$5-10$ and $5–10$ and $5-$10$</p>');
   });
 
+  it('leaves billed price ranges before a per-dollar suffix as text', () => {
+    const message = 'Plans cost $5-10/mo (US$/mo).';
+    const customHtml = trimCustomHtml(
+      toMatrixCustomHTML([paragraph(message)], markdownOutputOptions)
+    );
+
+    expect(customHtml).toBe(`<p>${message}</p>`);
+  });
+
   it.each(['2sin(x)', '1 - 2 = -1'])('emits Matrix math for $%s$', (latex) => {
     const customHtml = trimCustomHtml(
       toMatrixCustomHTML([paragraph(`$${latex}$`)], markdownOutputOptions)
@@ -102,13 +111,16 @@ describe('editor math markdown integration', () => {
     ]);
   });
 
-  it('round-trips imported inline math with a terminal differential', () => {
-    const html = '<p>Formula: <span data-mx-maths="2 e^x dx">2 e^x dx</span></p>';
-    const nodes = htmlToEditorInput(html, true);
+  it.each(['2 e^x dx', '2 \\int_0^1 x dx'])(
+    'round-trips imported inline math with a terminal differential: %s',
+    (latex) => {
+      const html = `<p>Formula: <span data-mx-maths="${latex}">${latex}</span></p>`;
+      const nodes = htmlToEditorInput(html, true);
 
-    expect(toPlainText(nodes).trim()).toBe('Formula: $2 e^x dx$');
-    expect(trimCustomHtml(toMatrixCustomHTML(nodes, markdownOutputOptions))).toBe(html);
-  });
+      expect(toPlainText(nodes).trim()).toBe(`Formula: $${latex}$`);
+      expect(trimCustomHtml(toMatrixCustomHTML(nodes, markdownOutputOptions))).toBe(html);
+    }
+  );
 
   it('emits display math inside a blockquote and imports it back', () => {
     const customHtml = trimCustomHtml(

@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { findDisplayLatexBlockMatch, tokenizeTextWithLatex } from './math';
 import { cpuNow } from '../../test/utils/cpuNow';
 
+describe('inline math', () => {
+  it('tokenizes numeric-leading integrals with a terminal differential', () => {
+    expect(tokenizeTextWithLatex('$2 \\int_0^1 x dx$')).toEqual([
+      { type: 'math', content: '2 \\int_0^1 x dx', displayMode: false },
+    ]);
+  });
+
+  it('does not pair dollars in a billed price range and per-dollar suffix', () => {
+    const content = 'Plans cost $5-10/mo (US$/mo).';
+    expect(tokenizeTextWithLatex(content)).toEqual([{ type: 'text', content }]);
+  });
+});
+
 describe('display math', () => {
   it('rejects unclosed $$ openers without rescanning the rest of the text', () => {
     expect(tokenizeTextWithLatex('a\n$$x\n`b`\n$$\ny\n$$')).toEqual([

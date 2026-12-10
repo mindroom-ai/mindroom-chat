@@ -3,10 +3,16 @@ const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const ASCII_LETTER = /[A-Za-z]/;
 const FORMATTING_MARKERS = ['***', '___', '**', '__', '~~', '*', '_'];
 const SCRIPTED_VARIABLE = /^[A-Za-z](?:[\^_](?:[A-Za-z0-9]|\{[^{}]+\}))+$/;
-const CURRENCY_AMOUNT_START = /^(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?/;
+const INTEGRAL_COMMANDS = new Set(['int', 'iint', 'iiint', 'oint', 'oiint', 'oiiint']);
+const CURRENCY_AMOUNT = /(?:\.\d+|(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)/;
+const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 const CURRENCY_UNIT =
   /^(?:(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN)\b|(?:bucks?|cents?|dollars?)\b|\/[A-Za-z][A-Za-z0-9-]*$)/i;
-const CURRENCY_RANGE = /^[-–]\s*\\?\$?(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?$/;
+// Veto a bare range or a range with an explicit billing unit.
+const CURRENCY_RANGE = new RegExp(
+  String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}(?:$|/(?:hr|hour|day|wk|week|mo|month|yr|year)(?=$|\s))`,
+  'i'
+);
 
 const isEscaped = (source: string, pos: number): boolean => {
   let start = pos;
@@ -30,11 +36,14 @@ const trimAsciiWhitespace = (text: string): string => {
 
 const hasLooseProse = (text: string): boolean => {
   let depth = 0;
+  let hasIntegral = false;
   for (let pos = 0; pos < text.length;) {
     const char = text[pos];
     if (char === '\\') {
       // Skip a TeX control word or one escaped character.
-      pos = Math.max(pos + 2, skipAsciiLetters(text, pos + 1));
+      const end = skipAsciiLetters(text, pos + 1);
+      if (depth === 0) hasIntegral ||= INTEGRAL_COMMANDS.has(text.slice(pos + 1, end));
+      pos = Math.max(pos + 2, end);
       continue;
     }
     if (char === '{') depth += 1;
@@ -46,7 +55,7 @@ const hasLooseProse = (text: string): boolean => {
       } while (ASCII_WHITESPACE.test(text.charAt(pos)));
       const end = skipAsciiLetters(text, pos);
       if (end - pos >= 2 && !/[(_^]/.test(text.charAt(end))) {
-        // Exempt only a terminal differential immediately after a scripted variable.
+        // A terminal differential needs an explicit integral or a preceding scripted variable.
         const variable = text.charAt(pos + 1);
         if (
           end !== text.length ||
@@ -57,9 +66,15 @@ const hasLooseProse = (text: string): boolean => {
         ) {
           return true;
         }
+        if (hasIntegral) return false;
         let tokenStart = wsStart;
         while (tokenStart > 0 && !ASCII_WHITESPACE.test(text.charAt(tokenStart - 1))) {
           tokenStart -= 1;
+          if (text[tokenStart] === '}') {
+            // Spaces inside a non-nested braced script do not end the token.
+            tokenStart = tokenStart > 0 ? text.lastIndexOf('{', tokenStart - 1) : -1;
+            if (tokenStart < 0) return true;
+          }
         }
         if (!SCRIPTED_VARIABLE.test(text.slice(tokenStart, wsStart))) return true;
       }
@@ -100,11 +115,7 @@ export const matchInlineDollar = (
   if (!(start >= 0 && start < endLimit) || source[start] !== '$') return null;
   const before = source.charAt(start - 1);
   if (before === '$' || ASCII_ALPHANUMERIC.test(before) || isEscaped(source, start)) return null;
-  if (
-    start + 1 >= endLimit ||
-    source[start + 1] === '$' ||
-    ASCII_WHITESPACE.test(source.charAt(start + 1))
-  ) {
+  if (start + 1 >= endLimit || source[start + 1] === '$' || /\s/.test(source.charAt(start + 1))) {
     return null;
   }
 
@@ -123,7 +134,7 @@ export const matchInlineDollar = (
       const after = source.charAt(pos + 1);
       if (after === '$' || ASCII_ALPHANUMERIC.test(after)) return null;
     }
-    if (pos === start + 1 || ASCII_WHITESPACE.test(source.charAt(pos - 1))) return null;
+    if (pos === start + 1 || /\s/.test(source.charAt(pos - 1))) return null;
     const content = source.slice(start + 1, pos);
     return isCurrencyLikeInlineMath(content, source, start) ? null : { end: pos + 1, content };
   }
