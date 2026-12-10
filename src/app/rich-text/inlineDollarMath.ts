@@ -8,9 +8,9 @@ const CURRENCY_AMOUNT = /(?:\.\d+|(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 const CURRENCY_UNIT =
   /^(?:(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN)\b|(?:bucks?|cents?|dollars?)\b|\/[A-Za-z][A-Za-z0-9-]*$)/i;
-// Veto a bare range or a range with an explicit billing unit.
+// A billing suffix can end the span or introduce a parenthetical price annotation.
 const CURRENCY_RANGE = new RegExp(
-  String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}(?:$|/(?:hr|hour|day|wk|week|mo|month|yr|year)(?=$|\s))`,
+  String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}(?:$|/(?:hr|hour|day|wk|week|mo|month|yr|year)(?=$|\s+\())`,
   'i'
 );
 
