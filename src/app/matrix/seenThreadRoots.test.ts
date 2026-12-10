@@ -22,7 +22,7 @@ beforeEach(() => {
   values.clear();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
+    setItem: vi.fn((key: string, value: string) => values.set(key, value)),
     removeItem: (key: string) => values.delete(key),
   });
   vi.resetModules();
@@ -58,6 +58,17 @@ describe('seen thread roots', () => {
     expect(store.isSeenThreadRoot(ME, ROOM, '$late')).toBe(false);
     // A room with nothing left keeps no record.
     expect([...values.values()].join('')).not.toContain(ROOM);
+  });
+
+  it('returns only seen root IDs in the requested room strictly after the read time', async () => {
+    const store = await load();
+    store.rememberSeenThreadRoot(ME, ROOM, root('$older', 3000), 0);
+    store.rememberSeenThreadRoot(ME, ROOM, root('$at-marker', 4000), 0);
+    store.rememberSeenThreadRoot(ME, ROOM, root('$newer', 5000), 0);
+    store.rememberSeenThreadRoot(ME, '!other:example.org', root('$other', 6000), 0);
+
+    expect(store.getSeenThreadRootIdsAfter(ME, ROOM, 4000)).toEqual(['$newer']);
+    expect(store.getSeenThreadRootIdsAfter(ME, ROOM, 5000)).toEqual([]);
   });
 
   it("keeps another tab's roots when it records one of its own", async () => {
@@ -96,9 +107,28 @@ describe('seen thread roots', () => {
     seen.rememberSeenThreadRoot(ME, ROOM, root('$old', 10), 0);
     seen.rememberSeenThreadRoot(ME, ROOM, root('$new', 30), 20);
 
-    expect(told.mock.calls).toEqual([[ROOM, '$old'], [ROOM]]);
+    expect(told.mock.calls).toEqual([
+      [ROOM, '$old', 'remember'],
+      [ROOM, undefined, 'remember'],
+    ]);
     expect(seen.isSeenThreadRoot(ME, ROOM, '$old')).toBe(false);
     expect(seen.isSeenThreadRoot(ME, ROOM, '$new')).toBe(true);
+  });
+
+  it('does not write or notify when remembering or pruning would leave the record unchanged', async () => {
+    const seen = await load();
+    const event = root('$mine', 10);
+    seen.rememberSeenThreadRoot(ME, ROOM, event, 0);
+    const told = vi.fn();
+    seen.onSeenThreadRootsChange(told);
+
+    seen.rememberSeenThreadRoot(ME, ROOM, event, 0);
+    seen.forgetReadThreadRoots(ME, ROOM, 5);
+    expect(localStorage.setItem).toHaveBeenCalledTimes(1);
+    expect(told).not.toHaveBeenCalled();
+
+    seen.forgetReadThreadRoots(ME, ROOM, 10);
+    expect(told).toHaveBeenCalledExactlyOnceWith(ROOM, undefined, 'forget');
   });
 
   describe("another tab's write", () => {
@@ -132,19 +162,19 @@ describe('seen thread roots', () => {
       expect(seen.isSeenThreadRoot(ME, ROOM, '$theirs')).toBe(true);
       expect(seen.isSeenThreadRoot(ME, OTHER_ROOM, '$far')).toBe(true);
       expect(told.mock.calls).toEqual([
-        [ROOM, '$theirs'],
-        [OTHER_ROOM, '$far'],
+        [ROOM, '$theirs', 'storage'],
+        [OTHER_ROOM, '$far', 'storage'],
       ]);
 
       // Only the room whose record changed is told of.
       told.mockClear();
       otherTabWrites(page, { [ROOM]: { $mine: 10, $theirs: 20 } });
-      expect(told.mock.calls).toEqual([[OTHER_ROOM]]);
+      expect(told.mock.calls).toEqual([[OTHER_ROOM, undefined, 'storage']]);
       expect(seen.isSeenThreadRoot(ME, OTHER_ROOM, '$far')).toBe(false);
 
       told.mockClear();
       otherTabWrites(page, { [ROOM]: { $mine: 10, $theirs: 20, $one: 40, $two: 50 } });
-      expect(told.mock.calls).toEqual([[ROOM]]);
+      expect(told.mock.calls).toEqual([[ROOM, undefined, 'storage']]);
     });
 
     it('forgets what the other tab removed: a sign-out there, or all of the storage cleared', async () => {

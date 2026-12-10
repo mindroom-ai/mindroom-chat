@@ -40,7 +40,7 @@ import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
 import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
-import { countSeenThreadRootsAfter } from './seenThreadRoots';
+import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
 import { getSyncedEdit } from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
@@ -759,7 +759,11 @@ const isUnreadWorthy = (mEvent: MatrixEvent, room: Room): boolean =>
  * unread message (see `isMainTimelineMessageUnread`) before our read position or our own last
  * message.
  */
-export const roomHaveUnread = (client: MatrixClient, room: Room): boolean => {
+export const roomHaveUnread = (
+  client: MatrixClient,
+  room: Room,
+  ignoredRootIds?: ReadonlySet<string>
+): boolean => {
   const selfId = client.getUserId();
   if (!selfId) return false;
   const timeline = room.getLiveTimeline().getEvents();
@@ -769,46 +773,139 @@ export const roomHaveUnread = (client: MatrixClient, room: Room): boolean => {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const event = timeline[index];
     if (!event) continue;
-    if (readUpToId && event.getId() === readUpToId) return false;
+    const eventId = event.getId();
+    if (readUpToId && eventId === readUpToId) return false;
     if (!isUnreadWorthy(event, room)) continue;
     if (event.getSender() === selfId) return false;
     readTs ??= getMainTimelineReadTs(room, selfId);
     // The timeline is in order, so everything older was read too.
     if (event.getTs() <= readTs) return false;
+    if (eventId && ignoredRootIds?.has(eventId)) continue;
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return true;
   }
   return false;
 };
 
 /**
- * Whether everything the server counts as unread in the room's main timeline is read by this
- * client's rule (`isMainTimelineMessageUnread`): roots the user opened on this device, which a
- * thread receipt does not read on the server.
- *
- * The walk goes back from the newest loaded event to the user's read position or own last
- * message, and stops at the first message that is unread by the client's rule. The read ones
- * that notified must cover the whole count: the history not loaded may hold the rest.
+ * Counts to remove from the main timeline's notification counts for events the client doesn't
+ * show as unread. Reconcile only loaded events after the read boundary, preserving a count for
+ * every loaded unread notification before subtracting any confirmed suppression.
  */
-export const isMainUnreadCountRead = (mx: MatrixClient, room: Room): boolean => {
+export const getSuppressedMainUnreadCounts = (
+  mx: MatrixClient,
+  room: Room,
+  ignoredRootIds?: ReadonlySet<string>
+): { total: number; highlight: number } => {
   const selfId = mx.getUserId();
-  // Optional calls: room and client stand-ins in tests often have no counts or push actions.
-  const counted = room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0;
-  if (!selfId || counted === 0) return false;
+  const roomTotal = room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0;
+  const roomHighlight = room.getRoomUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0;
+  if (!selfId || (roomTotal === 0 && roomHighlight === 0)) return { total: 0, highlight: 0 };
   const timeline = room.getLiveTimeline().getEvents();
   const readUpToId = room.getEventReadUpTo(selfId);
   const readTs = getMainTimelineReadTs(room, selfId);
-  let read = 0;
+  const encryptedRoom = room.hasEncryptionStateEvent?.();
+  const loadedUnread = { total: 0, highlight: 0 };
+  const loadedSuppressed = { total: 0, highlight: 0 };
+  const saturated = () =>
+    loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight;
+  const affectsMainUnread = (event: MatrixEvent) =>
+    event.getStateKey() === undefined &&
+    !event.isRedacted() &&
+    !matchesEnum(event.getType(), EventType.RoomRedaction) &&
+    relationType(event) !== RelationType.Thread &&
+    !reactionOrEditEvent(event);
 
-  for (let index = timeline.length - 1; index >= 0 && read < counted; index -= 1) {
+  // Also reports an own message that ends the live-timeline walk.
+  const classify = (event: MatrixEvent): boolean => {
+    if (!affectsMainUnread(event)) return false;
+    if (event.getSender() === selfId) return !isSilentScheduledEvent(event, room);
+    // encryptedRoomCounts already excludes silent scheduled events from local encrypted counts
+    // and keeps sync-gap fallback counts conservative.
+    if (
+      encryptedRoom &&
+      event.isEncrypted() &&
+      !event.isDecryptionFailure() &&
+      isSilentScheduledEvent(event, room)
+    )
+      return false;
+    const actions = mx.getPushActionsForEvent?.(event);
+    if (!actions?.notify) return false;
+    // Visibility and notification counts differ: an RTC ring is a hidden reference that notifies.
+    const eventId = event.getId();
+    const counts =
+      !isSilentScheduledEvent(event, room) &&
+      !(eventId && ignoredRootIds?.has(eventId)) &&
+      isMainTimelineMessageUnread(room, event, selfId, readTs)
+        ? loadedUnread
+        : loadedSuppressed;
+    counts.total += 1;
+    if (actions.tweaks?.highlight) counts.highlight += 1;
+    return false;
+  };
+
+  const seenIds = new Set<string>();
+  let reachedReadBoundary = false;
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const event = timeline[index];
     if (!event) continue;
-    if (event.getId() === readUpToId || event.getTs() <= readTs) break;
-    if (!isUnreadWorthy(event, room)) continue;
-    if (event.getSender() === selfId) break;
-    if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return false;
-    if (mx.getPushActionsForEvent?.(event)?.notify) read += 1;
+    const eventId = event.getId();
+    if (eventId === readUpToId || event.getTs() <= readTs) {
+      reachedReadBoundary = true;
+      break;
+    }
+    if (eventId) {
+      if (seenIds.has(eventId)) continue;
+      seenIds.add(eventId);
+    }
+    if (classify(event)) {
+      reachedReadBoundary = true;
+      break;
+    }
+    if (saturated()) return { total: 0, highlight: 0 };
   }
-  return read >= counted;
+
+  if (!reachedReadBoundary) {
+    // A limited sync can leave a root outside the live window but in the thread list or cache.
+    const threads = room.getThreads?.() ?? [];
+    // Thread-list order follows reply activity, not the roots' timestamps.
+    let offWindowReadTs = readTs;
+    for (const { rootEvent: root } of threads) {
+      if (
+        root?.getSender() === selfId &&
+        affectsMainUnread(root) &&
+        !isSilentScheduledEvent(root, room)
+      ) {
+        offWindowReadTs = Math.max(offWindowReadTs, root.getTs());
+      }
+    }
+    const classifyRoot = (root: MatrixEvent | undefined) => {
+      const id = root?.getId();
+      if (!root || !id || seenIds.has(id) || id === readUpToId) return;
+      if (root.getTs() <= offWindowReadTs || root.getSender() === selfId) return;
+      seenIds.add(id);
+      classify(root);
+    };
+    for (const thread of threads) {
+      classifyRoot(thread.rootEvent);
+      if (saturated()) return { total: 0, highlight: 0 };
+    }
+    for (const rootId of [
+      ...(ignoredRootIds ?? []),
+      ...getSeenThreadRootIdsAfter(selfId, room.roomId, offWindowReadTs),
+    ]) {
+      if (seenIds.has(rootId)) continue;
+      classifyRoot(room.findEventById?.(rootId));
+      seenIds.add(rootId); // Deduplicate lookups even when the root is unloaded.
+      if (saturated()) return { total: 0, highlight: 0 };
+    }
+  }
+  return {
+    total: Math.min(loadedSuppressed.total, Math.max(0, roomTotal - loadedUnread.total)),
+    highlight: Math.min(
+      loadedSuppressed.highlight,
+      Math.max(0, roomHighlight - loadedUnread.highlight)
+    ),
+  };
 };
 
 /** How opening a thread reads its root; see `getThreadRootReadAction`. */

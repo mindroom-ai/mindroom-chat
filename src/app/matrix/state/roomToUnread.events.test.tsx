@@ -3,14 +3,36 @@ import { EventEmitter } from 'events';
 import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { ReactNode } from 'react';
-import { ClientEvent, MatrixEvent, ReceiptType, RelationType, RoomEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEvent,
+  ReceiptType,
+  RelationType,
+  RoomEvent,
+  ThreadEvent,
+} from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
-import { describe, expect, it, vi } from 'vitest';
-import { markThreadAsRead, markThreadFinishAsRead } from '../../notifications/readReceipts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  markRoomAndThreadsAsRead,
+  markThreadAsRead,
+  markThreadFinishAsRead,
+} from '../../notifications/readReceipts';
+import {
+  ignoredThreadsAccountAtom,
+  ignoreThread,
+  pendingIgnoredThreadsAtom,
+  unignoreThread,
+} from '../../preferences/roamingIgnoredThreads';
+import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '../seenThreadRoots';
+import { roomToParentsAtom } from './roomToParents';
 import { roomToUnreadAtom, sendOwnReceipt, useBindRoomToUnreadAtom } from './roomToUnread';
 
 const USER_ID = '@reader:example.org';
 const THREAD_ID = '$root';
+const IGNORE = { ignored_at: 2, watermark_ts: 1 };
+
+afterEach(() => clearSeenThreadRoots(USER_ID));
 
 const message = (eventId: string, roomId: string) =>
   new MatrixEvent({
@@ -58,8 +80,13 @@ const makeRoom = (roomId = '!desk:example.org') => {
     thread: { total: 0, highlight: 0 },
     membership: 'join',
     events: [] as MatrixEvent[],
+    knownEvents: new Map<string, MatrixEvent>(),
+    threads: [] as { rootEvent?: MatrixEvent }[],
+    read: undefined as MatrixEvent | undefined,
   };
-  return Object.assign(new EventEmitter(), {
+  const liveTimeline = { getEvents: () => state.events };
+  const room = new EventEmitter();
+  return Object.assign(room, {
     roomId,
     state,
     getMyMembership: () => state.membership,
@@ -70,32 +97,253 @@ const makeRoom = (roomId = '!desk:example.org') => {
     getRoomUnreadNotificationCount: (type: 'total' | 'highlight' = 'total') => state.main[type],
     getThreadUnreadNotificationCount: (threadId: string, type: 'total' | 'highlight' = 'total') =>
       threadId === THREAD_ID ? state.thread[type] : 0,
-    getLiveTimeline: () => ({ getEvents: () => state.events }),
-    getEventReadUpTo: () => null,
+    getLiveTimeline: () => liveTimeline,
+    findEventById: (id: string) => state.knownEvents.get(id),
+    addKnownEvent: (event: MatrixEvent) => {
+      const id = event.getId();
+      if (!id) return;
+      state.knownEvents.set(id, event);
+      room.emit(RoomEvent.KnownEventsChanged, room, [id]);
+    },
+    getEventReadUpTo: () => state.read?.getId() ?? null,
+    getReadReceiptForUserId: () =>
+      state.read && { eventId: state.read.getId(), data: { ts: state.read.getTs() } },
+    getThreads: () => state.threads,
+    threadsTimelineSets: [{}],
+    hasThreadUnreadNotification: () => state.thread.total > 0,
   });
 };
 
-const setUp = (room = makeRoom()) => {
+const setUp = (room = makeRoom(), ...otherRooms: ReturnType<typeof makeRoom>[]) => {
+  const rooms = [room, ...otherRooms];
   const mx = Object.assign(new EventEmitter(), {
-    getRooms: () => [room],
+    getRooms: () => rooms,
+    getRoom: (roomId: string) => rooms.find((found) => found.roomId === roomId),
+    getPushActionsForEvent: () => ({ notify: true }),
     getUserId: () => USER_ID,
   });
   const store = createStore();
+  store.set(ignoredThreadsAccountAtom, { userId: USER_ID, rooms: {} });
+  store.set(pendingIgnoredThreadsAtom, { userId: USER_ID, deviceId: 'dev1', edits: {} });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>{children}</Provider>
   );
   const { unmount } = renderHook(() => useBindRoomToUnreadAtom(mx as never), { wrapper });
   const entry = (roomId = room.roomId) => store.get(roomToUnreadAtom).get(roomId);
   /** Announces a read receipt of the user on the event. */
-  const emitReceipt = (event = message('$read', room.roomId)) =>
-    mx.emit(RoomEvent.Receipt, synthesizeReceipt(USER_ID, event, ReceiptType.Read), room);
-  return { mx, room, entry, emitReceipt, unmount };
+  const emitReceipt = (event = message('$read', room.roomId), unthreaded = false) =>
+    mx.emit(
+      RoomEvent.Receipt,
+      synthesizeReceipt(USER_ID, event, ReceiptType.Read, unthreaded),
+      room
+    );
+  return { mx, room, store, entry, emitReceipt, unmount };
 };
 
 /** Lets the recount that waits for the end of a burst of count changes run. */
 const afterCounts = () => Promise.resolve();
 
 describe('useBindRoomToUnreadAtom', () => {
+  it('recomputes only the rooms whose ignores change, including their Space aggregate', async () => {
+    const room = makeRoom();
+    room.state.events = [message(THREAD_ID, room.roomId)];
+    room.state.thread = { total: 2, highlight: 1 };
+    const other = makeRoom('!other:example.org');
+    const { store, entry, unmount } = setUp(room, other);
+    const spaceId = '!space:example.org';
+    store.set(roomToParentsAtom, {
+      type: 'INITIALIZE',
+      roomToParents: new Map([[room.roomId, new Set([spaceId])]]),
+      chatRooms: [],
+    });
+    ignoreThread(store, other.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    other.getUnreadNotificationCount.mockClear();
+
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()).toBeUndefined();
+    expect(entry(spaceId)).toBeUndefined();
+    expect(other.getUnreadNotificationCount).not.toHaveBeenCalled();
+
+    // Both Stop ignoring and a wake remove the effective ignore via unignoreThread.
+    unignoreThread(store, room.roomId, THREAD_ID);
+    await afterCounts();
+    expect(entry()).toEqual({ total: 2, highlight: 1 });
+    expect(entry(spaceId)).toEqual({ total: 2, highlight: 1, from: new Set([room.roomId]) });
+
+    unmount();
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()?.total).toBe(2);
+  });
+
+  it.each([
+    { kind: 'ignored', source: 'pagination', toStart: true },
+    { kind: 'seen', source: 'pagination', toStart: true },
+    { kind: 'ignored', source: 'cache hydration', toStart: false },
+  ])(
+    'reconciles a previously $kind root when $source inserts it into the live timeline',
+    async ({ kind, toStart }) => {
+      const room = makeRoom();
+      room.state.main.total = 1;
+      const root = message(THREAD_ID, room.roomId);
+      if (kind === 'seen') rememberSeenThreadRoot(USER_ID, room.roomId, root, 0);
+      const { mx, store, entry } = setUp(room);
+      if (kind === 'ignored') ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+      await afterCounts();
+      expect(entry()?.total).toBe(1);
+
+      room.getUnreadNotificationCount.mockClear();
+      mx.emit(RoomEvent.Timeline, root, room, toStart, false, {
+        liveEvent: false,
+        timeline: { getEvents: () => [root] },
+      });
+      await afterCounts();
+      expect(room.getUnreadNotificationCount).not.toHaveBeenCalled();
+
+      // The SDK also reports liveEvent: false for addLiveEvents({ fromCache: true }).
+      if (toStart) room.state.events.unshift(root);
+      else room.state.events.push(root);
+      mx.emit(RoomEvent.Timeline, root, room, toStart, false, {
+        liveEvent: false,
+        timeline: room.getLiveTimeline(),
+      });
+      expect(entry()?.total).toBe(1);
+      await afterCounts();
+      expect(entry()).toBeUndefined();
+    }
+  );
+
+  it.each([ThreadEvent.New, ThreadEvent.Update, 'thread list pagination'])(
+    'recounts an ignored root loaded outside the live timeline by %s',
+    async (source) => {
+      const room = makeRoom();
+      room.state.main.total = 1;
+      const { mx, store, entry, unmount } = setUp(room);
+      ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+      await afterCounts();
+      expect(entry()?.total).toBe(1);
+
+      const rootEvent = message(THREAD_ID, room.roomId);
+      const thread = { rootEvent };
+      if (source === 'thread list pagination') {
+        mx.emit(RoomEvent.Timeline, rootEvent, room, true, false, {
+          liveEvent: false,
+          timeline: { getTimelineSet: () => room.threadsTimelineSets[0] },
+        });
+      } else {
+        room.emit(source, thread);
+      }
+      room.state.threads.push(thread);
+      expect(entry()?.total).toBe(1);
+      await afterCounts();
+      expect(entry()).toBeUndefined();
+
+      unmount();
+      expect(room.listenerCount(ThreadEvent.New)).toBe(0);
+      expect(room.listenerCount(ThreadEvent.Update)).toBe(0);
+    }
+  );
+
+  it.each(['ignored', 'seen'])(
+    'recounts a restored %s standalone root on KnownEventsChanged',
+    async (kind) => {
+      const room = makeRoom();
+      room.state.main.total = 1;
+      const root = message(THREAD_ID, room.roomId);
+      if (kind === 'seen') rememberSeenThreadRoot(USER_ID, room.roomId, root, 0);
+      const { store, entry } = setUp(room);
+      if (kind === 'ignored') ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+      await afterCounts();
+      expect(entry()?.total).toBe(1);
+
+      room.getUnreadNotificationCount.mockClear();
+      room.addKnownEvent(message('$unrelated', room.roomId));
+      await afterCounts();
+      expect(room.getUnreadNotificationCount).not.toHaveBeenCalled();
+
+      room.addKnownEvent(root);
+      expect(entry()?.total).toBe(1);
+      await afterCounts();
+      expect(entry()).toBeUndefined();
+    }
+  );
+
+  it('subtracts an ignored thread only once when its receipt echoes', async () => {
+    const room = makeRoom();
+    room.state.thread.total = 2;
+    room.state.main.total = 3;
+    const { entry, emitReceipt, store } = setUp(room);
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()?.total).toBe(3);
+
+    sendOwnReceipt(() => emitReceipt(threadReply('$read', room.roomId, '@writer:example.org', 2)));
+    expect(entry()?.total).toBe(3);
+  });
+
+  it('reconciles roots seen in this tab and another without a room event', async () => {
+    const room = makeRoom();
+    const first = message('$first', room.roomId);
+    const second = message('$second', room.roomId);
+    room.state.events = [first, second];
+    room.state.main.total = 2;
+    rememberSeenThreadRoot(USER_ID, room.roomId, message('$offscreen', room.roomId), 0);
+    const { entry } = setUp(room);
+    expect(entry()?.total).toBe(2);
+
+    rememberSeenThreadRoot(USER_ID, room.roomId, first, 0);
+    await afterCounts();
+    expect(entry()?.total).toBe(1);
+
+    const key = `mindroom.seenThreadRoots:${encodeURIComponent(USER_ID)}`;
+    const newValue = JSON.stringify({ [room.roomId]: { $offscreen: 1, $first: 1, $second: 1 } });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    await afterCounts();
+    expect(entry()).toBeUndefined();
+  });
+
+  it.each([
+    { lookupOk: true, postOk: true },
+    { lookupOk: false, postOk: true },
+    { lookupOk: true, postOk: false },
+  ])(
+    'prunes seen roots only after a successful room receipt (lookup: $lookupOk, POST: $postOk)',
+    async ({ lookupOk, postOk }) => {
+      const room = makeRoom();
+      const root = message(THREAD_ID, room.roomId);
+      room.state.events = [root];
+      room.state.main.total = 1;
+      room.state.thread.total = 2;
+      rememberSeenThreadRoot(USER_ID, room.roomId, root, 0);
+      const { mx, entry, emitReceipt } = setUp(room);
+      const createMessagesRequest = vi.fn().mockResolvedValue({ chunk: [] });
+      if (!lookupOk) createMessagesRequest.mockRejectedValue(new Error('Offline'));
+      const sendReadReceipt = vi.fn(
+        (target: MatrixEvent, _type: ReceiptType, unthreaded: boolean) => {
+          expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(true);
+          room.state.read = target;
+          emitReceipt(target, unthreaded);
+          return postOk ? Promise.resolve() : Promise.reject(new Error('Receipt POST failed'));
+        }
+      );
+      Object.assign(mx, { createMessagesRequest, sendReadReceipt });
+
+      await markRoomAndThreadsAsRead(mx as never, room.roomId, false);
+
+      expect(sendReadReceipt).toHaveBeenCalledExactlyOnceWith(root, ReceiptType.Read, true);
+      expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(!postOk);
+      const key = `mindroom.seenThreadRoots:${encodeURIComponent(USER_ID)}`;
+      expect(localStorage.getItem(key)).toBe(
+        postOk ? null : JSON.stringify({ [room.roomId]: { [THREAD_ID]: root.getTs() } })
+      );
+      // A lookup failure sends the best-effort receipt without claiming the server's counts cleared.
+      expect(entry()).toEqual(lookupOk ? undefined : { total: 3, highlight: 0 });
+    }
+  );
+
   it('lists a room for a new message without a count, at once', () => {
     const { mx, room, entry } = setUp();
     expect(entry()).toBeUndefined();
@@ -331,13 +579,17 @@ describe('useBindRoomToUnreadAtom', () => {
     expect(entry(later.roomId)).toEqual({ total: 2, highlight: 0 });
   });
 
-  it('leaves a deleted room out after a count change before the deletion', async () => {
+  it('unsubscribes a deleted room and cancels its pending recount', async () => {
     const { mx, room, entry } = setUp();
     room.state.main.total = 1;
     room.emit(RoomEvent.UnreadNotifications, room.state.main);
     mx.emit(ClientEvent.DeleteRoom, room.roomId);
     await afterCounts();
     expect(entry()).toBeUndefined();
+    expect(room.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+    expect(room.listenerCount(RoomEvent.KnownEventsChanged)).toBe(0);
+    expect(room.listenerCount(ThreadEvent.New)).toBe(0);
+    expect(room.listenerCount(ThreadEvent.Update)).toBe(0);
   });
 
   it('counts nothing after it stops', async () => {

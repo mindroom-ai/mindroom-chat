@@ -3,6 +3,7 @@ import {
   EventStatus,
   type MatrixClient,
   MatrixEvent,
+  NotificationCountType,
   ReceiptType,
   RelationType,
   type Room,
@@ -75,7 +76,8 @@ const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
     isConfirmedReply(summary, room) &&
     !events.some((event) => event.getId() === summary.getId());
   const tail = hasSummary ? newer(loaded, summary) : loaded;
-  let latest = tail && isConfirmedReply(tail, room) ? newer(tail, finishingEditOf(tail, thread)) : tail;
+  let latest =
+    tail && isConfirmedReply(tail, room) ? newer(tail, finishingEditOf(tail, thread)) : tail;
   for (const event of summary ? [...events, summary] : events) {
     if (event === tail) continue;
     const finish = isConfirmedReply(event, room)
@@ -452,10 +454,24 @@ const latestRoomEvent = (room: Room): MatrixEvent | undefined => {
   return latest;
 };
 
+const fetchLatestRoomEvent = async (
+  mx: MatrixClient,
+  roomId: string
+): Promise<{ ok: true; event: MatrixEvent | undefined } | { ok: false }> => {
+  if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
+  try {
+    const response = await mx.createMessagesRequest(roomId, null, 1, Direction.Backward);
+    const raw = response.chunk?.[0];
+    const event = raw ? (mx.getEventMapper?.()(raw) ?? new MatrixEvent(raw)) : undefined;
+    return { ok: true, event: isConfirmed(event) ? event : undefined };
+  } catch {
+    return { ok: false };
+  }
+};
+
 /**
- * Reads the whole room, threads included: an unthreaded receipt on the newest event the client
- * knows of, in the main timeline or any thread. It is sent even when the main timeline is
- * already read, since only an unthreaded receipt clears the threads.
+ * Reads the whole room, threads included, with an unthreaded receipt. Check the server's newest
+ * event when unread counts may come from events the client hasn't loaded.
  */
 export const markRoomAndThreadsAsRead = async (
   mx: MatrixClient,
@@ -464,11 +480,27 @@ export const markRoomAndThreadsAsRead = async (
 ): Promise<void> => {
   const room = mx.getRoom(roomId);
   if (!room) return;
-  const target = latestRoomEvent(room);
+  const localLatest = latestRoomEvent(room);
+  const userId = mx.getUserId();
+  const needsServerHead =
+    !localLatest ||
+    (room.hasThreadUnreadNotification?.() ?? false) ||
+    (((room.getUnreadNotificationCount?.(NotificationCountType.Total) ?? 0) > 0 ||
+      (room.getUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0) > 0) &&
+      !!userId &&
+      localLatest.getTs() <= getMainTimelineReadTs(room, userId));
+  const remote = needsServerHead ? await fetchLatestRoomEvent(mx, roomId) : undefined;
+  const latestLocal = needsServerHead ? latestRoomEvent(room) : localLatest;
+  // A live event can arrive during the lookup. The server head wins a tie with a local event.
+  const target = newer(latestLocal, remote?.ok ? remote.event : undefined);
   if (!target) return;
-  await send(
-    sendOwnReceipt(() =>
-      mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true)
-    )
-  );
+  const sendReceipt = () =>
+    mx.sendReadReceipt(inRoom(target, roomId), receiptTypeFor(hideActivity), true);
+  try {
+    await (remote?.ok === false ? sendReceipt() : sendOwnReceipt(sendReceipt));
+  } catch {
+    // The SDK echoes even a failed receipt locally. Keep the seen roots for the next reload.
+    return;
+  }
+  if (userId) forgetReadThreadRoots(userId, roomId, target.getTs());
 };
