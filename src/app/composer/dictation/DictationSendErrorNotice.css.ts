@@ -9,7 +9,7 @@ export const Card = style({
   alignItems: 'center',
   gap: config.space.S100,
   padding: config.space.S200,
-  maxInlineSize: toRem(440),
+  maxInlineSize: `min(100%, ${toRem(440)})`,
 });
 
 export const JumpButton = style({

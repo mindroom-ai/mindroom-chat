@@ -1631,7 +1631,19 @@ describe('dictationSendHandoff', () => {
         getRoom: (id: string) => (id === room.roomId ? room : null),
       } as unknown as MatrixClient;
       startDetachedDictationSend(
-        makeStartInput({ store, mx, room, session: send.session, ownerKey })
+        makeStartInput({
+          store,
+          mx,
+          room,
+          session: send.session,
+          ownerKey,
+          sessions: {
+            startSendSession: async (options) => {
+              options?.onTextConsumed?.();
+            },
+            restoreText: vi.fn(),
+          },
+        })
       );
       expect(store.get(destination)).toBeUndefined();
       expect(store.get(hasDraft)).toBe(true);

@@ -303,6 +303,7 @@ export const startDetachedDictationSend = (
   let createdThreadId: string | undefined;
   let aborted = false;
   let accountRestored = false;
+  let sendSessionOwnsDraft = false;
   const journalId = session.getJournalId();
   let currentEntry!: DetachedDictationSend;
   const isLive = () => !aborted && sameAccount();
@@ -362,7 +363,7 @@ export const startDetachedDictationSend = (
   };
 
   const restoreDocOnAccountSwitch = () => {
-    if (accountRestored || !hasDocContent(input.docSnapshot)) return;
+    if (accountRestored || sendSessionOwnsDraft || !hasDocContent(input.docSnapshot)) return;
     accountRestored = true;
     if (input.ownUserId && listSessions().some((entry) => entry.userId === input.ownUserId)) {
       if (destinationAtom) store.set(destinationAtom, roomId);
@@ -694,7 +695,8 @@ export const startDetachedDictationSend = (
     if (input.rootModel && !effectiveRootModel) {
       input.restoreRootModelDraft?.(liveRoom, input.rootModel);
     }
-    removeEntry();
+    // All Threads needs the entry's room pin until the send controller reports the message.
+    if (!destinationAtom) removeEntry();
     clearMatchingError();
     if (textContent) input.dismissLostNotices?.();
 
@@ -702,8 +704,14 @@ export const startDetachedDictationSend = (
     const onTextConsumed = () => {
       if (textConsumed) return;
       textConsumed = true;
+      if (destinationAtom) {
+        removeEntry();
+        releaseEmptyDraftDestination();
+      }
       settleJournal();
     };
+    // After handoff the send controller, not account-switch cleanup, owns draft restoration.
+    sendSessionOwnsDraft = true;
     try {
       await input.sessions.startSendSession({
         ...buildSendSessionBase(liveRoom, textContent),
