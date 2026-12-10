@@ -43,12 +43,15 @@ concurrency:
 jobs:
   agent-contract:
     name: Real-backend contract specs (shard ${{ matrix.shard }}/4)
+    # AWS pools match the full label set, including the three self-hosted defaults.
     runs-on: >-
       ${{
         (github.repository == 'mindroom-ai/mindroom-chat' || github.repository == 'mindroom-ai/mindroom')
         && github.event_name != 'workflow_dispatch'
         && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        && (github.run_attempt == '1' && 'aws-4vcpu-spot' || 'aws-4vcpu')
+        && (github.run_attempt == '1'
+          && fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu-spot"]')
+          || fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]'))
         || 'ubuntu-24.04'
       }}
     strategy:

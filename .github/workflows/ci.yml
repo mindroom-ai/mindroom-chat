@@ -21,6 +21,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# AWS pools match the full label set, including the three self-hosted defaults.
 jobs:
   typecheck:
     name: Type check
@@ -30,7 +31,9 @@ jobs:
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        (github.run_attempt == '1' && 'aws-4vcpu-spot' || 'aws-4vcpu') ||
+        (github.run_attempt == '1' &&
+          fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu-spot"]') ||
+          fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]')) ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 15
@@ -72,10 +75,11 @@ jobs:
           echo "=== Strict check ==="
           cat "$logs/strict.log"
           exit "$status"
-      - name: License check
+      - name: License and workflow checks
         if: ${{ !cancelled() }}
         run: |
           node --test scripts/license-check.test.mjs
+          node --test scripts/ci-workflows.test.mjs
           npm run check:licenses
 
   lint:
@@ -86,7 +90,9 @@ jobs:
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        (github.run_attempt == '1' && 'aws-16vcpu-spot' || 'aws-16vcpu') ||
+        (github.run_attempt == '1' &&
+          fromJSON('["self-hosted", "linux", "x64", "aws-16vcpu-spot"]') ||
+          fromJSON('["self-hosted", "linux", "x64", "aws-16vcpu"]')) ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 20
@@ -119,7 +125,9 @@ jobs:
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        (github.run_attempt == '1' && 'aws-8vcpu-spot' || 'aws-8vcpu') ||
+        (github.run_attempt == '1' &&
+          fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu-spot"]') ||
+          fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu"]')) ||
         'ubuntu-24.04'
       }}
     strategy:
@@ -153,7 +161,9 @@ jobs:
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        (github.run_attempt == '1' && 'aws-4vcpu-spot' || 'aws-4vcpu') ||
+        (github.run_attempt == '1' &&
+          fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu-spot"]') ||
+          fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]')) ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 25

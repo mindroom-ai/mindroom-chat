@@ -99,22 +99,27 @@ jobs:
               return "rerun-failed-jobs"
 
           def main():
-              repo_url = f"{API}/repos/{os.environ['REPO']}"
+              repo = os.environ["REPO"]
+              repo_url = f"{API}/repos/{repo}"
               run_id = os.environ["RUN_ID"]
               run_url = f"{repo_url}/actions/runs/{run_id}"
               description = f"{os.environ['WORKFLOW_NAME']} run {run_id}"
               head_branch = os.environ["HEAD_BRANCH"]
 
-              if os.environ["EVENT_NAME"] == "pull_request" and head_branch:
+              # An older rerun could cancel a newer run in the same concurrency group.
+              event_name = os.environ["EVENT_NAME"]
+              if event_name in ("pull_request", "push") and head_branch:
                   workflow_id = os.environ["WORKFLOW_ID"]
                   created_at = os.environ["CREATED_AT"]
-                  query = urllib.parse.urlencode({"branch": head_branch, "event": "pull_request", "per_page": 10})
+                  query = urllib.parse.urlencode({"branch": head_branch, "event": event_name, "per_page": 10})
                   data, _ = request(f"{repo_url}/actions/workflows/{workflow_id}/runs?{query}")
                   if any(
-                      str(run["id"]) != run_id and run["created_at"] > created_at
+                      str(run["id"]) != run_id
+                      and run["created_at"] > created_at
+                      and (run.get("head_repository") or {}).get("full_name") == repo
                       for run in data["workflow_runs"]
                   ):
-                      print(f"Skipping {description}: a newer PR run exists")
+                      print(f"Skipping {description}: a newer run exists on the same branch and repository")
                       return
 
               failed_jobs = [
