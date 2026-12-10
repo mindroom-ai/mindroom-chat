@@ -102,6 +102,14 @@ describe('editor math markdown integration', () => {
     ]);
   });
 
+  it('round-trips imported inline math with a terminal differential', () => {
+    const html = '<p>Formula: <span data-mx-maths="2 e^x dx">2 e^x dx</span></p>';
+    const nodes = htmlToEditorInput(html, true);
+
+    expect(toPlainText(nodes).trim()).toBe('Formula: $2 e^x dx$');
+    expect(trimCustomHtml(toMatrixCustomHTML(nodes, markdownOutputOptions))).toBe(html);
+  });
+
   it('emits display math inside a blockquote and imports it back', () => {
     const customHtml = trimCustomHtml(
       toMatrixCustomHTML([paragraph('> $$\\frac{a}{b}$$')], markdownOutputOptions)

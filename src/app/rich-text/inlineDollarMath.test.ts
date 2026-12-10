@@ -55,10 +55,13 @@ describe('inline dollar math boundaries', () => {
 });
 
 describe('inline dollar math currency veto', () => {
-  it.each(['**', '__', '~~', '*', '_'])('lets Markdown close a %s-formatted price', (marker) => {
-    expect(matchInlineDollar(`${marker}$2${marker}$`, marker.length)).toBeNull();
-    expect(matchInlineDollar(`${marker}$2${marker} [+3]/$`, marker.length)).toBeNull();
-  });
+  it.each(['***', '___', '**', '__', '~~', '*', '_'])(
+    'lets Markdown close a %s-formatted price',
+    (marker) => {
+      expect(matchInlineDollar(`${marker}$2${marker}$`, marker.length)).toBeNull();
+      expect(matchInlineDollar(`${marker}$2${marker} [+3]/$`, marker.length)).toBeNull();
+    }
+  );
 
   it.each([
     '$1234$',
@@ -78,6 +81,13 @@ describe('inline dollar math currency veto', () => {
     '$12 {$/unit}',
     '$12\\\\/$',
     '$12 for a sample$',
+    '$10 for e^x dx$',
+    '$10 + 5 per item$',
+    '$10 do$',
+    '$10 dx$',
+    '$2 e^x + dx$',
+    '$2 e^x dX$',
+    '$2 e^x dx + 1$',
     '$12} prose$',
     '$12\\{ prose$',
   ])('leaves %j as currency or prose', (source) => {
@@ -88,8 +98,13 @@ describe('inline dollar math currency veto', () => {
     ['*$2*3$*', 1, '2*3'],
     ['*$2**3$*', 1, '2**3'],
     ['**$2* (3)$**', 2, '2* (3)'],
+    ['***$5*2$***', 3, '5*2'],
     ['$1 - 2 = -1$', 0, '1 - 2 = -1'],
     ['$2 sin(x) + ab_i + cd^2$', 0, '2 sin(x) + ab_i + cd^2'],
+    ['$2 e^x dx$', 0, '2 e^x dx'],
+    ['$2 x^2 dx$', 0, '2 x^2 dx'],
+    ['$2 e^{-x} dx$', 0, '2 e^{-x} dx'],
+    ['$2 x_i dx$', 0, '2 x_i dx'],
     ['$2 \\text{{sample words} and more}$', 0, '2 \\text{{sample words} and more}'],
     ['$2 \\alpha + x$', 0, '2 \\alpha + x'],
     ['$2\\/$', 0, '2\\/'],

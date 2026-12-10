@@ -1,7 +1,8 @@
 const ASCII_WHITESPACE = /[ \t\n\r\f\v]/;
 const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const ASCII_LETTER = /[A-Za-z]/;
-const FORMATTING_MARKERS = ['**', '__', '~~', '*', '_'];
+const FORMATTING_MARKERS = ['***', '___', '**', '__', '~~', '*', '_'];
+const SCRIPTED_VARIABLE = /^[A-Za-z](?:[\^_](?:[A-Za-z0-9]|\{[^{}]+\}))+$/;
 const CURRENCY_AMOUNT_START = /^(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?/;
 const CURRENCY_UNIT =
   /^(?:(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN)\b|(?:bucks?|cents?|dollars?)\b|\/[A-Za-z][A-Za-z0-9-]*$)/i;
@@ -39,11 +40,29 @@ const hasLooseProse = (text: string): boolean => {
     if (char === '{') depth += 1;
     else if (char === '}') depth = Math.max(0, depth - 1);
     else if (depth === 0 && ASCII_WHITESPACE.test(text.charAt(pos))) {
+      const wsStart = pos;
       do {
         pos += 1;
       } while (ASCII_WHITESPACE.test(text.charAt(pos)));
       const end = skipAsciiLetters(text, pos);
-      if (end - pos >= 2 && !/[(_^]/.test(text.charAt(end))) return true;
+      if (end - pos >= 2 && !/[(_^]/.test(text.charAt(end))) {
+        // Exempt only a terminal differential immediately after a scripted variable.
+        const variable = text.charAt(pos + 1);
+        if (
+          end !== text.length ||
+          end - pos !== 2 ||
+          text[pos] !== 'd' ||
+          variable < 'a' ||
+          variable > 'z'
+        ) {
+          return true;
+        }
+        let tokenStart = wsStart;
+        while (tokenStart > 0 && !ASCII_WHITESPACE.test(text.charAt(tokenStart - 1))) {
+          tokenStart -= 1;
+        }
+        if (!SCRIPTED_VARIABLE.test(text.slice(tokenStart, wsStart))) return true;
+      }
       pos = end;
       continue;
     }
