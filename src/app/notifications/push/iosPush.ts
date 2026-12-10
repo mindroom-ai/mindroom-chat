@@ -16,6 +16,7 @@ import { cloudflareAccessAllowsPush, hasCloudflareAccess } from '../../native/cl
 import {
   isNativeNotificationsAvailable,
   reconcileNativeNotificationAccounts,
+  setNativeNotificationBadgeCount,
 } from '../../native/nativeNotifications';
 import {
   checkNativePushPermission,
@@ -424,7 +425,12 @@ export const reconcileIOSPushNativeState = async (options?: {
   try {
     // Signed out, nothing is shared, whatever iOS and the deployment allow.
     if (listSessions().length === 0) {
-      await reconcileNativeNotificationAccounts([]);
+      const badgeCleared = setNativeNotificationBadgeCount(0).catch(() => undefined);
+      try {
+        await reconcileNativeNotificationAccounts([]);
+      } finally {
+        await badgeCleared;
+      }
       return;
     }
     const permission = options?.permission ?? (await checkNativePushPermission());
@@ -439,8 +445,8 @@ export const reconcileIOSPushNativeState = async (options?: {
 };
 
 /**
- * Removes the account's push state. Resolves once the app has answered the removal of what the
- * account shares with the notification extension, so that a sign-out does not reload under it.
+ * Removes the account's push state. Waits for the native reconciliation, including clearing the
+ * badge if this was the last account, so that a sign-out does not reload under it.
  */
 export const clearIOSPushState = async (sessionId?: string): Promise<void> => {
   const storageKeys = [

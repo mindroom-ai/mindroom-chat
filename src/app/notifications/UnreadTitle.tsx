@@ -1,7 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { App as NativeApp } from '@capacitor/app';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { desktopBridge } from '../lib/nativeShell';
+import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import type { RoomToUnread } from '../matrix/types/room';
+import {
+  isNativeNotificationsAvailable,
+  setNativeNotificationBadgeCount,
+} from '../native/nativeNotifications';
 import { navigationRoomToUnreadAtom } from './navigationUnread';
 
 /** Notifications across the rooms the navigation shows; Space entries only repeat their rooms. */
@@ -24,6 +30,11 @@ export const titleWithCount = (base: string, count: number): string =>
 export function UnreadTitleFeature() {
   const count = countRoomNotifications(useAtomValue(navigationRoomToUnreadAtom));
   const base = useRef<string>(undefined);
+  const { hasCompletedInitialSync } = useClientStartupContext();
+  const shouldSyncNativeBadge = hasCompletedInitialSync && isNativeNotificationsAvailable();
+  const syncNativeBadge = useEffectEvent(() => {
+    void setNativeNotificationBadgeCount(count).catch(() => undefined);
+  });
 
   useEffect(() => {
     base.current = document.title;
@@ -37,6 +48,23 @@ export function UnreadTitleFeature() {
     if (base.current !== undefined) document.title = titleWithCount(base.current, count);
     desktopBridge()?.setBadge(count);
   }, [count]);
+
+  useEffect(() => {
+    if (shouldSyncNativeBadge) syncNativeBadge();
+  }, [count, shouldSyncNativeBadge]);
+
+  useEffect(() => {
+    if (!shouldSyncNativeBadge) return undefined;
+    let disposed = false;
+    // A background push can change the iOS badge without changing the visible count.
+    const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive && !disposed) syncNativeBadge();
+    }).catch(() => undefined);
+    return () => {
+      disposed = true;
+      void handle.then((listener) => listener?.remove()).catch(() => undefined);
+    };
+  }, [shouldSyncNativeBadge]);
 
   return null;
 }
