@@ -32,6 +32,7 @@ import {
   roomUploadAtomFamily,
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasContentDraftAtom,
+  spaceThreadsHasDraftAtom,
   type DetachedDictationError,
   type DetachedDictationSend,
   type IReplyDraft,
@@ -346,6 +347,18 @@ export const startDetachedDictationSend = (
     const next = new Map(current);
     next.delete(ownerKey);
     store.set(detachedDictationSendsAtom, next);
+  };
+
+  const releaseEmptyDraftDestination = () => {
+    // An unmounted composer doesn't get onRoomMessageSent after its last file is consumed.
+    if (
+      destinationAtom &&
+      isLive() &&
+      store.get(destinationAtom) === roomId &&
+      !store.get(spaceThreadsHasDraftAtom(ownerKey))
+    ) {
+      store.set(destinationAtom, undefined);
+    }
   };
 
   const restoreDocOnAccountSwitch = () => {
@@ -708,6 +721,7 @@ export const startDetachedDictationSend = (
       }
       onTextConsumed();
     } finally {
+      releaseEmptyDraftDestination();
       if (sameAccount()) ask?.onSendingChange?.(false);
     }
   };
@@ -869,6 +883,7 @@ export const startDetachedDictationSend = (
           restoreTextFragment(mergedFallback);
         }
       } finally {
+        releaseEmptyDraftDestination();
         if (sameAccount() && !keepFailedOnError) ask?.onSendingChange?.(false);
       }
     } finally {

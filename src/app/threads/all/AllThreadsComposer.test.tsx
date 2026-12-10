@@ -7,9 +7,11 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
+  DictationFinishResult,
   DictationSession,
   DictationSnapshot,
 } from '../../composer/dictation/dictationSession';
+import { startDetachedDictationSend } from '../../composer/dictation/dictationSendHandoff';
 import {
   ALL_THREADS_SCOPE_KEY,
   detachedDictationSendsAtom,
@@ -23,6 +25,7 @@ import {
   spaceThreadsHasDraftAtom,
   type DetachedDictationSend,
 } from '../../composer/roomInputDrafts';
+import type { StartRoomInputSendSessionOptions } from '../../composer/useRoomInputSendSessionController';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
@@ -352,6 +355,111 @@ it('pins a detached send through audience changes but ranks afresh on return to 
   render(dock(audienceRooms, audienceRooms, beta, 'include'));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
 });
+
+it.each([
+  ['no draft', undefined, '!alpha'],
+  ['a new draft', 'A later note', '!beta'],
+] as const)(
+  'restores the right destination when a detached file send finishes unmounted with %s',
+  async (_case, laterDraft, expectedRoomId) => {
+    const store = createStore();
+    const { dock, onThreadCreated } = makeDock(store);
+    const view = render(dock(audienceRooms));
+    fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+    const room = makeFakeRoom('!beta', 'Beta');
+    const mx = {
+      getRoom: (id: string) => (id === room.roomId ? room : null),
+    } as unknown as MatrixClient;
+    const composerContext = { roomId: room.roomId, threadId: undefined };
+    const file = new File(['sample'], 'notes.txt');
+    const item = {
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    };
+    const uploads = roomIdToUploadItemsAtomFamily(draftKey);
+    act(() => {
+      store.set(uploads, { type: 'PUT', item });
+      keepStagedFileNames(draftKey, [item], store);
+    });
+
+    let finish!: (result: DictationFinishResult) => void;
+    const finishing = new Promise<DictationFinishResult>((resolve) => {
+      finish = resolve;
+    });
+    const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+      // A lifecycle-complete send consumes its staged file without notifying an unmounted dock.
+      store.set(uploads, { type: 'DELETE', item });
+      keepStagedFileNames(draftKey, [], store);
+      options?.onTextConsumed?.();
+    });
+    act(() => {
+      startDetachedDictationSend({
+        store,
+        mx,
+        ownerKey: draftKey,
+        draftKey,
+        roomName: room.name,
+        sendContext: {
+          ...composerContext,
+          room,
+          replyDraft: undefined,
+          threadingEnabled: true,
+          signalBridgedRoom: false,
+        },
+        composerContext,
+        session: {
+          ...makeDetachedSend().session,
+          getJournalId: () => undefined,
+          finish: () => finishing,
+        },
+        docSnapshot: [],
+        savedSelection: null,
+        pendingMarks: null,
+        stagedSnapshot: [item],
+        tracksEnrollment: false,
+        midTurnMode: 'auto',
+        explicitMidTurnMode: false,
+        isMarkdown: false,
+        ownUserId: ME,
+        parseCommands: false,
+        commandsSnapshot: {},
+        mindroomCommands: [],
+        attachments: {
+          snapshot: () => ({ staged: store.get(uploads), enrolled: [], uploads: [] }),
+          append: vi.fn(),
+          remove: vi.fn(),
+          release: vi.fn(),
+          enroll: vi.fn(),
+          clearEnrollment: vi.fn(),
+          protectPasteItems: () => () => undefined,
+          subscribe: () => () => undefined,
+        },
+        prepareAttachmentsForSend: async (_room, items) => items,
+        sessions: { startSendSession, restoreText: vi.fn() },
+        restoreReplyDraft: vi.fn(),
+      });
+    });
+    if (laterDraft) {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), {
+        target: { value: laterDraft },
+      });
+    }
+    view.unmount();
+    await act(async () => finish({ status: 'completed', text: 'Dictated note' }));
+    expect(startSendSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        batch: { fileItems: [item] },
+        completeWithinCall: true,
+      })
+    );
+    expect(onThreadCreated).not.toHaveBeenCalled();
+
+    render(dock(audienceRooms, audienceRooms, agentRoom, 'include'));
+    expect(screen.getByRole('button', { name: `Send to ${expectedRoomId}` })).toBeTruthy();
+  }
+);
 
 it('keeps retry and confirmed discard reachable in a scope that excludes the send destination', async () => {
   const store = createStore();
