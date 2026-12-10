@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionId } from '../../matrix/session/sessions';
-import { recordCanvas, type CanvasListEntry } from '../canvasIndexStore';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { listCanvases, recordCanvas, type CanvasListEntry } from '../canvasIndexStore';
 import { saveCanvasState } from '../../messages/canvas/canvasStateStore';
 import { PINNED_CANVASES_TYPE } from '../pinnedCanvases';
 import { Canvases } from './Canvases';
@@ -25,7 +27,6 @@ const mocks = vi.hoisted(() => ({
   navigateRoomThread: vi.fn(),
   setAccountData: vi.fn(),
   load: vi.fn(),
-  recordEvent: vi.fn(),
   requestOpen: vi.fn(),
   cancelOpen: vi.fn(),
   rooms: new Map<string, { membership: string; name: string }>(),
@@ -46,7 +47,7 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => {
             roomId,
             name: room.name,
             getMyMembership: () => room.membership,
-            getMember: () => ({ rawDisplayName: 'Planner' }),
+            getMember: () => ({ rawDisplayName: 'Planner', membership: room.membership }),
           }
         : null;
     },
@@ -77,7 +78,6 @@ vi.mock('../../matrix/room', () => ({
 vi.mock('../canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvasIndex')>()),
   loadCanvasEvent: mocks.load,
-  recordCanvasEvent: mocks.recordEvent,
 }));
 // The sidebar's thread names: the thread's summary, or its first message.
 vi.mock('../../event-store/threads/recentThreadViewModel', () => ({
@@ -122,6 +122,29 @@ const entry = (overrides: Partial<CanvasListEntry>): CanvasListEntry => ({
   ...overrides,
 });
 
+const pinRoom = '!other:example.org';
+const pinnedEvent = (sender = AGENT) =>
+  new MatrixEvent({
+    type: 'm.room.message',
+    event_id: '$elsewhere',
+    room_id: pinRoom,
+    sender,
+    origin_server_ts: 1,
+    content: {
+      msgtype: 'm.notice',
+      body: 'Canvas: Shared plan',
+      'io.mindroom.ui_action': {
+        version: 1,
+        action: 'show_canvas',
+        requester_id: VIEWER,
+        agent_user_id: sender,
+        room_id: pinRoom,
+        thread_id: null,
+        canvas: { title: 'Shared plan', html: '<p>Plan</p>' },
+      },
+    },
+  });
+
 let root: Root | undefined;
 let container: HTMLDivElement;
 
@@ -159,7 +182,6 @@ beforeEach(() => {
     mocks.navigateRoom,
     mocks.navigateRoomThread,
     mocks.load,
-    mocks.recordEvent,
     mocks.requestOpen,
     mocks.cancelOpen,
   ].forEach((mock) => mock.mockReset());
@@ -169,6 +191,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root?.unmount());
+  setKnownMindroomAgents(VIEWER, new Set());
   container.remove();
 });
 
@@ -294,8 +317,7 @@ describe('Canvases', () => {
   });
 
   it('fetches and lists a canvas pinned on another device, once', async () => {
-    const fetched = { getId: () => '$elsewhere' } as MatrixEvent;
-    mocks.load.mockResolvedValue(fetched);
+    mocks.load.mockResolvedValue(pinnedEvent());
     mocks.pins = {
       canvases: [
         { room_id: '!other:example.org', event_id: '$elsewhere' },
@@ -305,13 +327,27 @@ describe('Canvases', () => {
     await render();
     expect(mocks.load).toHaveBeenCalledTimes(1);
     expect(mocks.load.mock.calls[0]![2]).toBe('$elsewhere');
-    expect(mocks.recordEvent).toHaveBeenCalledWith(expect.anything(), fetched);
+    await waitFor(() => expect(titles()).toEqual(['Shared plan']));
     await act(async () => recordCanvas(SESSION, entry({ canvasId: '$other-change' })));
     await act(async () => {
       await new Promise((resolve) => {
         setTimeout(resolve, 150);
       });
     });
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists a remotely pinned custom-agent canvas that was fetched before discovery', async () => {
+    const sender = '@planner:example.org';
+    mocks.load.mockResolvedValue(pinnedEvent(sender));
+    mocks.pins = { canvases: [{ room_id: pinRoom, event_id: '$elsewhere' }] };
+
+    await render();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    expect(await listCanvases(SESSION)).toEqual([]);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
+    await waitFor(() => expect(titles()).toEqual(['Shared plan']));
     expect(mocks.load).toHaveBeenCalledTimes(1);
   });
 

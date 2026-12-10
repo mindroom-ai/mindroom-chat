@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
-import { KnownMembership, type Room } from 'matrix-js-sdk';
+import { KnownMembership, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -111,20 +111,40 @@ export function Canvases() {
   // Coming back here abandons a canvas this page asked a room to open.
   useEffect(() => cancelCanvasOpen(), []);
 
-  // A canvas pinned on another device may be missing here; it is fetched and listed once.
-  const fetched = useRef(new Set<string>());
+  // A pin's event may not be on any timeline. Keep its fetch until the index accepts it so
+  // discovery can make it eligible without another Matrix request.
+  const fetched = useRef<{
+    client: MatrixClient;
+    events: Map<string, Promise<MatrixEvent | undefined> | null>;
+  }>();
   useEffect(() => {
-    if (!entries) return;
-    pins.forEach((pin) => {
-      const room = mx.getRoom(pin.roomId);
-      if (!room || fetched.current.has(pin.canvasId)) return;
-      if (entries.some((entry) => entry.canvasId === pin.canvasId)) return;
-      fetched.current.add(pin.canvasId);
-      loadCanvasEvent(mx, room, pin.canvasId)
-        .then((event) => event && recordCanvasEvent(mx, event))
+    if (!entries) return undefined;
+    if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
+    const { events } = fetched.current;
+    let active = true;
+    for (const { roomId, canvasId } of pins) {
+      if (entries.some((entry) => entry.canvasId === canvasId)) {
+        // Never backfill an old copy after a previously indexed canvas is deleted.
+        events.set(canvasId, null);
+        continue;
+      }
+      const room = mx.getRoom(roomId);
+      if (!room) continue;
+      if (!events.has(canvasId)) events.set(canvasId, loadCanvasEvent(mx, room, canvasId));
+      events
+        .get(canvasId)
+        ?.then((event) => {
+          if (!active) return undefined;
+          const write = event && recordCanvasEvent(mx, event);
+          if (!event || write) events.set(canvasId, null);
+          return write;
+        })
         .catch(() => undefined);
-    });
-  }, [mx, entries, pins]);
+    }
+    return () => {
+      active = false;
+    };
+  }, [mx, entries, pins, trustVersion]);
 
   const rows = useMemo(() => {
     void trustVersion;
