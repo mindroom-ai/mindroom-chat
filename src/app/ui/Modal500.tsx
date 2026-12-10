@@ -8,7 +8,6 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { setOverlayOpener } from '../lib/overlayFocus';
-import { useNoticeCoverDismiss } from './noticeSlots';
 import * as css from './Modal500.css';
 
 interface Modal500Props {
@@ -17,8 +16,6 @@ interface Modal500Props {
   /** For a lazy dialog, let overlay focus restore the actual trigger, not the prior focus. */
   opener?: HTMLElement;
   closeDisabled?: boolean;
-  /** Keep the dialog open on a notice jump, e.g. when closing would decline an invite. */
-  blockNoticeJump?: boolean;
   /**
    * On phones, fill the screen instead of floating inside a margin. Personal settings keep the
    * margin; the other large dialogs (room and space settings, the account switcher, creating a
@@ -75,14 +72,12 @@ export function Modal500({
   requestClose,
   opener,
   closeDisabled = false,
-  blockNoticeJump = false,
   fillPhoneScreen = false,
   fitContent = false,
   narrow = false,
   className,
   children,
 }: Modal500Props) {
-  useNoticeCoverDismiss(requestClose, !closeDisabled && !blockNoticeJump);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const fullScreen = phone && fillPhoneScreen;
   const modalRef = useModalRef(opener);

@@ -4,7 +4,6 @@ import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
-import { useNoticeCoverDismiss } from '../ui/noticeSlots';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
 import { createSessionRequestClient, logoutStoredSession } from './lifecycle/initMatrix';
@@ -70,7 +69,6 @@ export function LogoutDialog({ handleClose, session, ref }: LogoutDialogProps) {
   const alive = useAlive();
   const [risk, setRisk] = useState<EncryptionRisk>('none');
   const [loggingOut, setLoggingOut] = useState(false);
-  useNoticeCoverDismiss(handleClose, !loggingOut);
   const [error, setError] = useState<{ logoutError: unknown }>();
 
   useEffect(() => {

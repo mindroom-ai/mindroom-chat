@@ -8,7 +8,6 @@ import {
   cancelPendingVerification,
 } from '../verification/VerificationRequestDialog';
 import { ErrorDetail } from '../../ui/ErrorDetail';
-import { useBlockNoticeJump } from '../../ui/noticeSlots';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { describeError } from '../../lib/describeError';
@@ -39,9 +38,6 @@ export function RecoveryUnlockDialog({
   const [unlocked, setUnlocked] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState<{ failure: unknown }>();
-
-  // Once the request arrives, VerificationRequestDialog takes over the jump guard.
-  useBlockNoticeJump(requesting);
 
   // Escape or a press beside the dialog closes it without its own Close: a request still in flight
   // ends for the other device too.

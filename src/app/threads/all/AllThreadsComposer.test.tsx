@@ -6,8 +6,10 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { DictationSession } from '../../composer/dictation/dictationSession';
 import {
   ALL_THREADS_SCOPE_KEY,
+  detachedDictationSendsAtom,
   getSpaceThreadsDraftKey,
   keepStagedFileNames,
   readKeptFileNames,
@@ -282,4 +284,38 @@ it('keeps the selected human room pinned in Agents only when a send leaves a sta
   expect(store.get(uploads)).toHaveLength(1);
   expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBe('!beta');
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+});
+
+it('keeps the automatic destination through detached dictation failure even when the audience changes', () => {
+  const store = createStore();
+  const destination = spaceThreadsDestinationAtomFamily(draftKey);
+  const { dock } = makeDock(store);
+  const view = render(dock(audienceRooms));
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+  expect(store.get(destination)).toBeUndefined();
+
+  const entry = {
+    ownerKey: draftKey,
+    roomId: '!alpha',
+    roomName: 'Alpha',
+    session: {} as DictationSession,
+    retryAndSend: vi.fn(),
+    sendAsVoice: vi.fn(),
+    insertPartial: vi.fn(),
+    discard: vi.fn(async () => undefined),
+    abort: vi.fn(),
+  };
+  act(() => {
+    store.set(destination, entry.roomId);
+    store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'sending' }]]));
+  });
+  expect(store.get(hasDraftAtom)).toBe(true);
+  const beta = makeFakeRoom('!beta', 'Beta', { hasAgent: true });
+  view.rerender(dock(audienceRooms, audienceRooms, beta, 'include'));
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+
+  act(() =>
+    store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'failed' }]]))
+  );
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
 });

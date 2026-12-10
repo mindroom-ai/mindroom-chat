@@ -1,4 +1,3 @@
-import i18n from 'i18next';
 import type { createStore } from 'jotai';
 import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import {
@@ -11,15 +10,10 @@ import {
 } from 'slate';
 import { createParagraphElement, isEmptyEditor, withInlineElements } from '../../editor/utils';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
-import {
-  getThreadPrimarySummaryText,
-  resolveThreadPrimaryPresentation,
-} from '../../event-store/threads/threadPresentation';
-import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
-import { createSessionId, listSessions } from '../../matrix/session/sessions';
+import { listSessions } from '../../matrix/session/sessions';
 import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
@@ -31,14 +25,14 @@ import {
   type RoomInputAttachmentAccess,
 } from '../roomInputAttachmentAccess';
 import {
-  ALL_THREADS_SCOPE_KEY,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   parseSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomUploadAtomFamily,
+  spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasDraftAtom,
   type DetachedDictationError,
-  type DetachedDictationErrorTarget,
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
@@ -54,6 +48,7 @@ import {
 import { deleteCapture, releaseCapture } from '../capture/captureJournal';
 import { captureAccountGuard, trackCaptureDiscard } from '../capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictationSession';
+import { resolveErrorTarget } from './dictationErrorTarget';
 import { insertDictatedText } from './insertDictatedText';
 
 export {
@@ -289,63 +284,6 @@ export const handoffComposerDictationSend = (
   });
 };
 
-const resolveThreadTitle = (
-  mx: MatrixClient,
-  roomId: string,
-  threadId: string
-): string | undefined => {
-  const room = mx.getRoom?.(roomId);
-  const thread = room?.getThread?.(threadId);
-  const baseUrl = mx.getHomeserverUrl?.();
-  const userId = mx.getUserId?.();
-  const sessionId = baseUrl && userId ? createSessionId(baseUrl, userId) : undefined;
-  const preferredSummaryInfo = getThreadSummaryStateSnapshot(sessionId, roomId).get(threadId);
-  const presentation = room
-    ? resolveThreadPrimaryPresentation({
-        room,
-        thread,
-        rootEvent: thread?.rootEvent ?? room.findEventById?.(threadId),
-        threadRootId: threadId,
-        preferredSummaryInfo,
-      })
-    : { summaryText: preferredSummaryInfo?.summaryText, rootPreviewText: undefined };
-  const summaryText = presentation.summaryText?.trim() || undefined;
-  return getThreadPrimarySummaryText({ ...presentation, summaryText }, i18n.t)?.trim() || undefined;
-};
-
-const resolveErrorTarget = ({
-  mx,
-  ask,
-  ownerKey,
-  forkFrom,
-  sendContext: { roomId, threadId },
-}: StartDetachedDictationSendInput): DetachedDictationErrorTarget => {
-  if (ask) return { kind: 'home' };
-  const spaceId = parseSpaceThreadsDraftKey(ownerKey);
-  if (spaceId === ALL_THREADS_SCOPE_KEY) return { kind: 'allThreads' };
-  if (spaceId !== undefined) {
-    return {
-      kind: 'spaceThreads',
-      spaceId,
-      spaceName: mx.getRoom?.(spaceId)?.name?.trim() || undefined,
-    };
-  }
-  if (forkFrom) {
-    const threadTitle = resolveThreadTitle(mx, forkFrom.roomId ?? roomId, forkFrom.threadId);
-    return { kind: 'fork', roomId, forkFrom, threadTitle };
-  }
-  if (threadId) {
-    return {
-      kind: 'thread',
-      roomId,
-      threadId,
-      threadTitle: resolveThreadTitle(mx, roomId, threadId),
-    };
-  }
-  // An upload can create a thread for the send, but the retry still lives in the original composer.
-  return { kind: 'room', roomId };
-};
-
 /** Hands a recording/paused dictation session off to finish and send in the background. */
 export const startDetachedDictationSend = (
   input: StartDetachedDictationSendInput
@@ -353,6 +291,10 @@ export const startDetachedDictationSend = (
   const { store, mx, ownerKey, sendContext, composerContext, session, ask, attachments } = input;
   const { roomId, replyDraft } = sendContext;
   const sameAccount = captureAccountGuard(store);
+  const destinationAtom =
+    parseSpaceThreadsDraftKey(ownerKey) === undefined
+      ? undefined
+      : spaceThreadsDestinationAtomFamily(ownerKey);
   const isDeferredSend = Boolean(ask || input.prepareAttachmentsForSend);
   let currentStaged = input.stagedSnapshot;
   const enrolledFileRefs = new Set(currentStaged.map((item) => item.file));
@@ -398,12 +340,22 @@ export const startDetachedDictationSend = (
     }
   };
 
-  const removeEntry = () => {
+  const removeEntry = (restoringText = false) => {
     const current = store.get(detachedDictationSendsAtom);
     if (current.get(ownerKey) !== currentEntry) return;
     const next = new Map(current);
     next.delete(ownerKey);
     store.set(detachedDictationSendsAtom, next);
+    // Release the pin even if its composer is no longer mounted, but not a restored draft's pin.
+    if (
+      destinationAtom &&
+      !restoringText &&
+      sameAccount() &&
+      store.get(destinationAtom) === roomId &&
+      !store.get(spaceThreadsHasDraftAtom(ownerKey))
+    ) {
+      store.set(destinationAtom, undefined);
+    }
   };
 
   const restoreDocOnAccountSwitch = () => {
@@ -421,10 +373,11 @@ export const startDetachedDictationSend = (
   };
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
-    removeEntry();
+    const restoringText = hasDocContent(fragment);
+    removeEntry(restoringText);
     clearMatchingError();
     const owner = getMountedOwner(store, ownerKey);
-    if (hasDocContent(fragment)) restoreTextFragment(fragment);
+    if (restoringText) restoreTextFragment(fragment);
     if (replyDraft) {
       if (owner) owner.restoreReplyDraft(replyDraft);
       else input.restoreReplyDraft(replyDraft);
@@ -487,7 +440,14 @@ export const startDetachedDictationSend = (
       ownerKey,
       roomName: input.roomName,
       kind,
-      target: resolveErrorTarget(input),
+      target: resolveErrorTarget({
+        mx,
+        ownerKey,
+        roomId,
+        threadId: sendContext.threadId,
+        forkFrom: input.forkFrom,
+        isHomeAsk: ask !== undefined,
+      }),
     });
   };
 
@@ -962,6 +922,7 @@ export const startDetachedDictationSend = (
     restoreDocOnAccountSwitch();
   }
 
+  if (destinationAtom && sameAccount()) store.set(destinationAtom, roomId);
   const entry = setEntryStatus('sending');
   const finishPromise = session.finish();
   void finishPromise.then(handleFinishResult, () => handleFinishResult({ status: 'cancelled' }));

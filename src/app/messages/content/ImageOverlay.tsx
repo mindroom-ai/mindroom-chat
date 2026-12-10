@@ -7,10 +7,7 @@ import { revealDirectionControls } from '../../ui/directional';
 import { ImageViewer } from '../viewers/ImageViewer';
 import { useViewerFrame, viewerTrapOptions } from './viewerFrame';
 import { PINCH_SURFACE_ATTRIBUTE } from '../../theme/usePinchToZoom';
-import {
-  imageViewerNavigationCloseAtom,
-  imageViewerOpenAtom,
-} from '../../navigation/imageViewerState';
+import { imageViewerOpenAtom } from '../../navigation/imageViewerState';
 import {
   isInteractiveSwipeActive,
   wasInteractiveSwipeAbortedEvent,
@@ -43,7 +40,6 @@ const withoutViewerMarker = (state: HistoryState): Record<string, unknown> => {
  */
 const useViewerHistoryEntry = (open: boolean, close: () => void) => {
   const closeRef = useLatestRef(close);
-  const setNavigationClose = useSetAtom(imageViewerNavigationCloseAtom);
   useEffect(() => {
     if (!open) return undefined;
     const { history } = window;
@@ -52,14 +48,10 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
       ''
     );
     let consumed = false;
-    let navigateOnPop: (() => void) | undefined;
 
     const handlePopState = () => {
       consumed = true;
-      const navigate = navigateOnPop;
-      navigateOnPop = undefined;
       closeRef.current();
-      navigate?.();
     };
     const handlePageHide = () => {
       if (consumed) return;
@@ -68,32 +60,15 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
         history.replaceState(withoutViewerMarker(history.state as HistoryState), '');
       }
     };
-    const closeForNavigation = (navigate: () => void) => {
-      if (navigateOnPop) return;
-      if (!consumed && hasViewerMarker(history.state as HistoryState)) {
-        // Pop before pushing the destination, so Back returns to the source only once.
-        navigateOnPop = navigate;
-        history.back();
-      } else {
-        closeRef.current();
-        navigate();
-      }
-    };
-    setNavigationClose(() => closeForNavigation);
 
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('pagehide', handlePageHide);
     return () => {
-      setNavigationClose((current: typeof closeForNavigation | undefined) =>
-        current === closeForNavigation ? undefined : current
-      );
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('pagehide', handlePageHide);
-      if (!consumed && !navigateOnPop && hasViewerMarker(history.state as HistoryState)) {
-        history.back();
-      }
+      if (!consumed && hasViewerMarker(history.state as HistoryState)) history.back();
     };
-  }, [open, closeRef, setNavigationClose]);
+  }, [open, closeRef]);
 };
 
 /** While `open`, the edge swipes leave the page alone (navigation/useEdgeSwipe.ts). */

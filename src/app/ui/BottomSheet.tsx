@@ -13,7 +13,6 @@ import { holdModalSheet } from '../lib/portalOverlay';
 import { DialogCloseButton } from './DialogChrome';
 import { PageScroll } from './page/PageScroll';
 import { Header, Modal } from './glass/GlassPrimitives';
-import { useNoticeCoverDismiss } from './noticeSlots';
 import * as css from './BottomSheet.css';
 
 type BottomSheetProps = {
@@ -51,7 +50,6 @@ export function BottomSheet({
   fitContent,
   children,
 }: BottomSheetProps) {
-  useNoticeCoverDismiss(requestClose);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [menus, setMenus] = useState<HTMLDivElement | null>(null);
   // Modal to assistive tech too: what is outside the sheet (and its menus) is hidden and inert.

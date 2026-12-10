@@ -1,5 +1,4 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
-import { useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { autoDiscovery, type AutoDiscoveryInfo } from '../matrix/cs-api';
 import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
@@ -15,7 +14,6 @@ import { CreateRoomModalRenderer } from '../rooms/create/CreateRoomModal';
 import { CreateSpaceModalRenderer } from '../spaces/create/CreateSpaceModal';
 import { UserRoomProfileRenderer } from '../members/profile/UserRoomProfileRenderer';
 import { CommandPaletteRenderer } from '../command-palette/CommandPaletteRenderer';
-import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
 import { ShortcutRoot } from './shortcuts/ShortcutRoot';
 import { EncryptionRecoveryPrompt } from '../account/encryption/EncryptionRecoveryPrompt';
 import { RecoveryDialogRenderer } from '../account/encryption/RecoveryDialogRenderer';
@@ -65,7 +63,6 @@ const useSessionDiscoveryInfo = (mx: MatrixClient): AutoDiscoveryInfo => {
 export function ClientShell({ children }: { children: ReactNode }) {
   const notificationPreferences = useRoomsNotificationPreferences();
   const discoveryInfo = useSessionDiscoveryInfo(useMatrixClient());
-  const setPalette = useSetAtom(commandPaletteOpenAtom);
 
   return (
     <AutoDiscoveryInfoProvider value={discoveryInfo}>
@@ -89,7 +86,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <TourOffer />
           <ContextualTipNotice />
           <ModeratorGrantErrorNotice />
-          <DictationSendErrorNotice onNavigate={() => setPalette(undefined)} />
+          <DictationSendErrorNotice />
           <ThreadIgnoreUndoNotice />
           <ThreadResolveUndoNotice />
           <MacAppOffer />

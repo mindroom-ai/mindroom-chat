@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
-import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DictationSendErrorNotice } from '../../composer/dictation/DictationSendErrorNotice';
-import { detachedDictationErrorAtom } from '../../composer/roomInputDrafts';
-import { DialogNoticeSlot } from '../../ui/noticeSlots';
 import { hasServerEncryptionSetup } from '../devices/serverEncryptionSetup';
 import { isRecoveryPromptSnoozed, recoveryDialogAtom } from './recoveryDialog';
 import { RecoveryDialogRenderer } from './RecoveryDialogRenderer';
@@ -19,30 +15,24 @@ const client = vi.hoisted(() => ({ getSafeUserId: () => '@alice:example.org' }))
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('./recoveryState', () => ({ useRecoveryState: vi.fn() }));
 vi.mock('../devices/serverEncryptionSetup', () => ({ hasServerEncryptionSetup: vi.fn() }));
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
+vi.mock('../verification/SecurityOverlay', () => ({
+  SecurityOverlay: ({
+    children,
+    onClose,
+    dismissible = true,
+  }: {
+    children: React.ReactNode;
+    onClose: () => void;
+    dismissible?: boolean;
+  }) => (
+    <div data-testid="overlay" data-dismissible={String(dismissible)}>
+      <button type="button" onClick={onClose}>
+        overlay-close
+      </button>
+      {children}
+    </div>
+  ),
 }));
-vi.mock('../verification/SecurityOverlay', async (importOriginal) => {
-  const { SecurityOverlay } =
-    await importOriginal<typeof import('../verification/SecurityOverlay')>();
-  return {
-    SecurityOverlay: ({
-      children,
-      onClose,
-      dismissible = true,
-    }: React.ComponentProps<typeof SecurityOverlay>) => (
-      <SecurityOverlay onClose={onClose} dismissible={dismissible}>
-        <div data-testid="overlay" data-dismissible={String(dismissible)}>
-          <button type="button" onClick={onClose}>
-            overlay-close
-          </button>
-          {children}
-          <DialogNoticeSlot />
-        </div>
-      </SecurityOverlay>
-    ),
-  };
-});
 vi.mock('../verification/SecurityDialog', () => ({
   SecurityDialog: ({ title, children }: { title: string; children: React.ReactNode }) => (
     <section aria-label={title}>{children}</section>
@@ -179,17 +169,6 @@ const click = async (name: string) => {
   });
 };
 
-function RecoveryCoverWithNotice() {
-  const { pathname } = useLocation();
-  return (
-    <>
-      <RecoveryDialogRenderer />
-      <DictationSendErrorNotice />
-      <output>{pathname}</output>
-    </>
-  );
-}
-
 beforeEach(() => {
   localStorage.clear();
   recoveryState.mockReturnValue(LOCKED);
@@ -312,50 +291,6 @@ describe('RecoveryDialogRenderer', () => {
     await click('setup-keep-open');
     expect(screen.getByTestId('overlay').dataset.dismissible).toBe('false');
   });
-
-  it.each([false, true])(
-    'coordinates a dictation jump with recovery (keep open: %s)',
-    async (keepOpen) => {
-      const store = createStore();
-      recoveryState.mockReturnValue(NONE);
-      store.set(recoveryDialogAtom, 'setup');
-      const failure = {
-        ownerKey: 'draft',
-        roomName: 'Design',
-        kind: 'failed',
-        target: { kind: 'allThreads' },
-      } as const;
-      store.set(detachedDictationErrorAtom, failure);
-      await act(async () =>
-        render(
-          <Provider store={store}>
-            <MemoryRouter initialEntries={['/activity/']}>
-              <RecoveryCoverWithNotice />
-            </MemoryRouter>
-          </Provider>
-        )
-      );
-
-      if (keepOpen) await click('setup-keep-open');
-      const label = 'Could not finish dictated message. Open All threads';
-      const jump = within(screen.getByTestId('overlay')).getByRole('button', { name: label });
-      fireEvent.click(jump);
-
-      if (keepOpen) {
-        expect(store.get(recoveryDialogAtom)).toBe('setup');
-        expect(isRecoveryPromptSnoozed('@alice:example.org')).toBe(false);
-        expect(store.get(detachedDictationErrorAtom)).toBe(failure);
-        expect(screen.getByRole('status').textContent).toBe('/activity/');
-        await click('setup-cancel');
-        await click(label);
-      }
-      expect(store.get(recoveryDialogAtom)).toBeUndefined();
-      expect(isRecoveryPromptSnoozed('@alice:example.org')).toBe(true);
-      expect(screen.queryByTestId('overlay')).toBeNull();
-      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
-      expect(screen.getByRole('status').textContent).toBe('/threads/');
-    }
-  );
 
   it('renders nothing for unlock until the state carries a key', async () => {
     recoveryState.mockReturnValue({ kind: 'unknown' });

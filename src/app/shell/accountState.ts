@@ -47,10 +47,7 @@ import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { incomingPairInviteAtom } from '../desktop-access/incomingPairInviteAtom';
-import {
-  imageViewerNavigationCloseAtom,
-  imageViewerOpenAtom,
-} from '../navigation/imageViewerState';
+import { imageViewerOpenAtom } from '../navigation/imageViewerState';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import {
   phoneNavDrawerOpenAtom,
@@ -71,7 +68,6 @@ import {
   dialogNoticeSlotsAtom,
   drawerNoticeSlotAtom,
   listNoticeSlotAtom,
-  noticeCoversAtom,
   pageNoticeSlotAtom,
   sheetNoticeSlotAtom,
 } from '../ui/noticeSlots';
@@ -179,7 +175,6 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(helpMenuOpenAtom),
   toInitial(tourAtom),
   toInitial(imageViewerOpenAtom),
-  toInitial(imageViewerNavigationCloseAtom),
   toInitial(phoneNavDrawerOpenAtom),
   toInitial(phoneNavSlotAtom),
   toInitial(phoneNavSectionRootAtom),
@@ -196,7 +191,6 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(drawerNoticeSlotAtom),
   toInitial(sheetNoticeSlotAtom),
   toInitial(dialogNoticeSlotsAtom),
-  toInitial(noticeCoversAtom),
 ];
 
 /** Forgets everything {@link ACCOUNT_STATE} lists. */

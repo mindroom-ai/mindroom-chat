@@ -48,10 +48,7 @@ function useServerCheck(enabled: boolean): [ServerCheck, () => void, () => void]
   return [check, () => setAttempt((count) => count + 1), () => setCheck('existing')];
 }
 
-type OpenDialogProps = {
-  dialog: RecoveryDialog;
-  onChange: (dialog?: RecoveryDialog) => void;
-};
+type OpenDialogProps = { dialog: RecoveryDialog; onChange: (dialog?: RecoveryDialog) => void };
 
 /**
  * One open recovery flow. It stays mounted from the first dialog to the close, so the key it

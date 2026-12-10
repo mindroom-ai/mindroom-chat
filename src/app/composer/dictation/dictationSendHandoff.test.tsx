@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import React, { useRef } from 'react';
-import i18n from 'i18next';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore } from 'jotai';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -9,7 +8,6 @@ import { createEditor, Node, Transforms, type Descendant, type Editor } from 'sl
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
-import french from '../../i18n/locales/fr.json';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
@@ -33,8 +31,11 @@ import {
   getHomeAskDraftKey,
   getRoomInputDraftKey,
   getSpaceThreadsDraftKey,
+  restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   roomUploadAtomFamily,
+  spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasDraftAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
 import { createBrowserCaptureFactory } from './dictationAudioCapture';
@@ -79,7 +80,8 @@ vi.mock('../capture/captureJournal', async (importOriginal) => ({
   releaseCapture: (id: string) => mocks.releaseCapture(id),
 }));
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${Object.values(params).join(':')}` : key,
@@ -759,7 +761,7 @@ describe('dictationSendHandoff', () => {
     });
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'composer.dictation.noticeFailed. composer.dictation.noticeOpen:Release checklist',
+        name: 'composer.dictation.noticeFailed composer.dictation.noticeOpen:Release checklist',
       })
     );
     expect(screen.getByRole('status').textContent).toBe(
@@ -1554,6 +1556,7 @@ describe('dictationSendHandoff', () => {
     });
     const room = Object.assign(makeRoom('!r1:example.org', 'Design'), {
       findEventById: () => root,
+      getThread: () => undefined,
     });
     const keyA = getRoomInputDraftKey('@alice:example.org', room.roomId, '$threadA');
     const replyDraft: IReplyDraft = { userId: '@bob:example.org', eventId: '$ev1', body: 'Orig' };
@@ -1608,102 +1611,73 @@ describe('dictationSendHandoff', () => {
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
   });
 
-  it('localizes a voice-root fallback in French without translating user-written text', async () => {
-    const store = createStore();
-    const room = makeRoom('!design:example.org', 'Design');
-    i18n.addResourceBundle('fr', 'translation', french);
-    await i18n.changeLanguage('fr');
-    try {
-      const cases = [
-        [{ msgtype: 'm.audio', 'm.voice': {}, 'm.audio': { duration: 1200 } }, 'Message vocal'],
-        [{ msgtype: 'm.text', body: 'Voice message' }, 'Voice message'],
-      ] as const;
-      for (const [content, threadTitle] of cases) {
-        const threadId = '$root';
-        const root = new MatrixEvent({ event_id: threadId, type: 'm.room.message', content });
-        const roomWithRoot = Object.assign(room, { findEventById: () => root });
-        const send = makeMockSession();
-        const input = makeStartInput({ store, room: roomWithRoot, session: send.session });
-        startDetachedDictationSend({
-          ...input,
-          ownerKey: getRoomInputDraftKey('@alice:example.org', room.roomId, threadId),
-          sendContext: { ...input.sendContext, threadId },
-        });
-        await failFinish(send);
-        expect(store.get(detachedDictationErrorAtom)?.target).toEqual({
-          kind: 'thread',
-          roomId: room.roomId,
-          threadId,
-          threadTitle,
-        });
+  it.each([
+    [getAllThreadsScopeKey(ALL_THREADS_SCOPE), { kind: 'allThreads' }, 'retry'],
+    [
+      '!engineering:example.org',
+      { kind: 'spaceThreads', spaceId: '!engineering:example.org' },
+      'discard',
+    ],
+  ] as const)(
+    'pins a detached send to its room for the %s composer',
+    async (scopeKey, target, action) => {
+      const store = createStore();
+      const room = makeRoom('!design:example.org', 'Design');
+      const send = makeMockSession();
+      const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', scopeKey);
+      const destination = spaceThreadsDestinationAtomFamily(ownerKey);
+      const hasDraft = spaceThreadsHasDraftAtom(ownerKey);
+      const mx = {
+        getRoom: (id: string) => (id === room.roomId ? room : null),
+      } as unknown as MatrixClient;
+      startDetachedDictationSend(
+        makeStartInput({ store, mx, room, session: send.session, ownerKey })
+      );
+      expect(store.get(destination)).toBe(room.roomId);
+      expect(store.get(hasDraft)).toBe(true);
+      await failFinish(send);
+      expect(store.get(destination)).toBe(room.roomId);
+      expect(store.get(hasDraft)).toBe(true);
+      expect(store.get(detachedDictationErrorAtom)).toMatchObject({ ownerKey, target });
+
+      const failed = getDetached(store, ownerKey)!;
+      if (action === 'discard') {
+        await failed.discard();
+      } else {
+        failed.retryAndSend();
+        send.resolveRetry({ status: 'completed', text: 'Release notes' });
+        await vi.waitFor(() => expect(store.get(hasDraft)).toBe(false));
       }
-    } finally {
-      await i18n.changeLanguage('en');
-      i18n.removeResourceBundle('fr', 'translation');
+      expect(store.get(hasDraft)).toBe(false);
+      expect(store.get(destination)).toBeUndefined();
     }
-  });
+  );
 
-  it('targets the app-wide All threads composer rather than its send destination', async () => {
+  it('keeps the destination when discarding restores a typed draft', async () => {
     const store = createStore();
-    const room = makeRoom('!design:example.org', 'Design');
+    const room = makeRoom();
     const send = makeMockSession();
-    const ownerKey = getSpaceThreadsDraftKey(
-      '@alice:example.org',
-      getAllThreadsScopeKey(ALL_THREADS_SCOPE)
-    );
-    startDetachedDictationSend(makeStartInput({ store, room, session: send.session, ownerKey }));
-    await failFinish(send);
-
-    expect(store.get(detachedDictationErrorAtom)).toMatchObject({
-      ownerKey,
-      target: { kind: 'allThreads' },
-    });
-  });
-
-  it('resolves a space composer name and a fork title from their own rooms, not the send destination', async () => {
-    const store = createStore();
-    const room = makeRoom('!design:example.org', 'Design');
-    const space = makeRoom('!engineering:example.org', '  Engineering  ');
-    const root = new MatrixEvent({
-      type: 'm.room.message',
-      content: { msgtype: 'm.text', body: 'Release \u202Echecklist' },
-    });
-    const source = Object.assign(makeRoom('!notes:example.org', 'Notes'), {
-      findEventById: () => root,
-    });
-    const mx = {
-      getRoom: (id: string) => [room, space, source].find((r) => r.roomId === id) ?? null,
-    } as unknown as MatrixClient;
-
-    const spaceSend = makeMockSession();
+    const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', '!engineering:example.org');
     startDetachedDictationSend(
       makeStartInput({
         store,
-        mx,
         room,
-        session: spaceSend.session,
-        ownerKey: getSpaceThreadsDraftKey('@alice:example.org', space.roomId),
+        session: send.session,
+        ownerKey,
+        docSnapshot: makeDoc('Typed before dictating'),
+        sessions: {
+          startSendSession: vi.fn(async () => undefined),
+          restoreText: (_context, fragment) => restoreTextToDraft(store, ownerKey, fragment),
+        },
       })
     );
-    await failFinish(spaceSend);
-    expect(store.get(detachedDictationErrorAtom)?.target).toEqual({
-      kind: 'spaceThreads',
-      spaceId: space.roomId,
-      spaceName: 'Engineering',
-    });
+    await failFinish(send);
+    await getDetached(store, ownerKey)!.discard();
 
-    const forkSend = makeMockSession();
-    const forkFrom = { roomId: source.roomId, threadId: '$release', eventId: '$notes' };
-    startDetachedDictationSend(
-      makeStartInput({ store, mx, room, session: forkSend.session, forkFrom })
+    expect(store.get(spaceThreadsDestinationAtomFamily(ownerKey))).toBe(room.roomId);
+    expect(store.get(roomIdToMsgDraftAtomFamily(ownerKey))).toEqual(
+      makeDoc('Typed before dictating')
     );
-    await failFinish(forkSend);
-    expect(store.get(detachedDictationErrorAtom)?.target).toEqual({
-      kind: 'fork',
-      roomId: room.roomId,
-      forkFrom,
-      threadTitle: 'Release <U+202E>checklist',
-    });
   });
 
   it('retains journal across transcription and retries, deleting only after send, fallback save, partial insert, or confirmed discard', async () => {
