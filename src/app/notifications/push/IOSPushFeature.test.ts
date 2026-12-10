@@ -5,6 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { PushNotifications, type PermissionStatus } from '@capacitor/push-notifications';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KnownMembership, RoomMemberEvent, RoomStateEvent, type MatrixClient } from 'matrix-js-sdk';
+import type { ClientConfig, NativePushClientConfig } from '../../config/useClientConfig';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import {
   storeNativeNotificationAvatar,
@@ -41,7 +42,16 @@ type RoomStub = {
   getJoinedMembers: () => RoomMemberStub[];
 };
 
-type PushConfigStub = { appId: string; format: 'full' | 'event_id_only'; profileTag?: string };
+const pushClientConfig = (overrides: NativePushClientConfig = {}): ClientConfig => {
+  const push = {
+    enabled: true,
+    appId: 'chat.example',
+    gatewayUrl: 'https://push.example',
+    format: 'full',
+    ...overrides,
+  };
+  return { push: { ios: push, android: push } };
+};
 
 const joinedMember = (userId: string, mxcUrl: string | null = null): RoomMemberStub => ({
   userId,
@@ -60,15 +70,11 @@ const state = vi.hoisted(() => {
   const storedTags = new Map<string, string>();
   // Typed wider than their first values, which tests replace.
   const initial: {
-    pushConfig: PushConfigStub | undefined;
+    clientConfig: ClientConfig;
     permission: PermissionStatus['receive'];
     activeSession?: { sessionId: string; accessToken?: string };
   } = {
-    pushConfig: {
-      appId: 'chat.example',
-      format: 'full',
-      profileTag: 'shared-deployment-profile-tag',
-    },
+    clientConfig: {},
     permission: 'granted',
     activeSession: { sessionId: 's1', accessToken: 'session-token-v1' },
   };
@@ -116,7 +122,6 @@ const state = vi.hoisted(() => {
         listeners.get(event)?.delete(listener);
       }),
     },
-    clientConfig: {},
   };
 });
 
@@ -171,6 +176,7 @@ vi.mock('@capacitor/push-notifications', () => ({
       return { receive: state.permission };
     }),
     requestPermissions: vi.fn(async () => ({ receive: state.permission })),
+    register: vi.fn(async () => undefined),
     addListener: vi.fn(async (event: string, listener: (payload: unknown) => void) => {
       if (event === 'registration') {
         state.onRegistration = listener;
@@ -182,28 +188,30 @@ vi.mock('@capacitor/push-notifications', () => ({
   },
 }));
 
-vi.mock('./iosPush', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./iosPush')>()),
-  disableIOSPushPusher: vi.fn(async () => undefined),
-  getStoredIOSPushProfileTag: vi.fn((sessionId?: string) =>
-    sessionId ? state.storedTags.get(sessionId) : undefined
-  ),
-  getOrCreateIOSPushProfileTag: vi.fn((sessionId?: string) => {
-    const key = sessionId ?? 'default';
-    const existing = state.storedTags.get(key);
-    if (existing) return existing;
-    const tag = `tag-${key}`;
-    if (!state.tagStorageFails) state.storedTags.set(key, tag);
-    return tag;
-  }),
-  reconcileIOSPushNativeState: vi.fn(async () => undefined),
-  registerIOSPush: vi.fn(async () => undefined),
-  resolveEffectiveIOSPushFormat: (pushConfig: { format: 'full' | 'event_id_only' }) =>
-    state.hasCloudflareAccess ? 'event_id_only' : pushConfig.format,
-  resolveIOSPushConfig: () => state.pushConfig,
-  setIOSPushEnabled: vi.fn(),
-  upsertIOSPushPusher: vi.fn(async () => undefined),
-}));
+vi.mock('./iosPush', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./iosPush')>();
+  return {
+    ...actual,
+    disableIOSPushPusher: vi.fn(async () => undefined),
+    getStoredIOSPushProfileTag: vi.fn((sessionId?: string) =>
+      sessionId ? state.storedTags.get(sessionId) : undefined
+    ),
+    getOrCreateIOSPushProfileTag: vi.fn((sessionId?: string) => {
+      const key = sessionId ?? 'default';
+      const existing = state.storedTags.get(key);
+      if (existing) return existing;
+      const tag = `tag-${key}`;
+      if (!state.tagStorageFails) state.storedTags.set(key, tag);
+      return tag;
+    }),
+    reconcileIOSPushNativeState: vi.fn(async () => undefined),
+    registerIOSPush: vi.fn(actual.registerIOSPush),
+    resolveEffectiveIOSPushFormat: (pushConfig: { format: 'full' | 'event_id_only' }) =>
+      state.hasCloudflareAccess ? 'event_id_only' : pushConfig.format,
+    setIOSPushEnabled: vi.fn(),
+    upsertIOSPushPusher: vi.fn(async () => undefined),
+  };
+});
 
 vi.mock('./useIOSPushEnabled', () => ({
   useIOSPushEnabled: () => state.pushEnabled,
@@ -290,6 +298,7 @@ const reconcileWith = (permission: NativePushPermission) => ({
 
 describe('NativeIOSPushFeature', () => {
   beforeEach(() => {
+    state.clientConfig = pushClientConfig({ profileTag: 'shared-deployment-profile-tag' });
     localStorage.clear();
     resetIOSPushPermissionCache();
   });
@@ -298,11 +307,6 @@ describe('NativeIOSPushFeature', () => {
     state.signInRequired = true;
     state.pushAllowed = true;
     state.pushEnabled = true;
-    state.pushConfig = {
-      appId: 'chat.example',
-      format: 'full',
-      profileTag: 'shared-deployment-profile-tag',
-    };
     state.hasCloudflareAccess = false;
     state.nativeNotificationsAvailable = true;
     state.nativeAndroid = false;
@@ -396,7 +400,7 @@ describe('NativeIOSPushFeature', () => {
     }
   );
 
-  it('skips auto-prompt with unwritable storage but permits manual grant and granted retries', async () => {
+  it('skips auto-prompt with unwritable storage but permits a manual grant', async () => {
     state.signInRequired = false;
     state.permission = 'prompt';
     const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -410,13 +414,36 @@ describe('NativeIOSPushFeature', () => {
       expect(requests).toHaveBeenCalledOnce();
       await act(async () => answer('granted'));
       expect(registerIOSPush).toHaveBeenCalledOnce();
-      await act(async () => state.onAppStateChange?.({ isActive: true }));
-      expect(registerIOSPush).toHaveBeenCalledTimes(2);
       act(() => renderer.unmount());
     } finally {
       storage.mockRestore();
     }
   });
+
+  it.each(['granted', 'prompt'] as const)(
+    'settles with %s permission when a new push tag cannot be saved',
+    async (receive) => {
+      state.clientConfig = pushClientConfig();
+      state.signInRequired = false;
+      state.permission = receive;
+      const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('Blocked');
+      });
+      // Keep a regression from looping indefinitely: the feature should never start this check.
+      vi.mocked(PushNotifications.checkPermissions)
+        .mockResolvedValueOnce({ receive })
+        .mockImplementationOnce(() => new Promise(() => {}));
+      try {
+        const renderer = await mount();
+        expect(PushNotifications.checkPermissions).toHaveBeenCalledOnce();
+        expect(PushNotifications.register).toHaveBeenCalledTimes(receive === 'granted' ? 1 : 0);
+        expect(requests).not.toHaveBeenCalled();
+        act(() => renderer.unmount());
+      } finally {
+        storage.mockRestore();
+      }
+    }
+  );
 
   it('honors an Android Settings revocation on upgrade even if Capacitor reports prompt', async () => {
     state.nativeAndroid = true;
@@ -598,9 +625,10 @@ describe('NativeIOSPushFeature', () => {
     const handedOver = JSON.stringify([
       vi.mocked(syncNativeNotificationAccount).mock.calls,
       vi.mocked(syncNativeNotificationAvatars).mock.calls,
-      vi.mocked(reconcileIOSPushNativeState).mock.calls,
     ]);
     expect(handedOver).not.toMatch(/token|https:/i);
+    // Reconciliation receives the deployment config, which can contain a gateway URL.
+    expect(JSON.stringify(vi.mocked(reconcileIOSPushNativeState).mock.calls)).not.toMatch(/token/i);
     renderer.unmount();
   });
 
@@ -647,7 +675,7 @@ describe('NativeIOSPushFeature', () => {
     state.signInRequired = false;
     state.hasCompletedInitialSync = true;
     state.rooms = [agentRoom()];
-    state.pushConfig = { appId: 'chat.example', format: 'full' };
+    state.clientConfig = pushClientConfig();
     state.hasCloudflareAccess = true;
     state.storedTags.set('s1', 'tag-s1');
 
@@ -792,7 +820,7 @@ describe('NativeIOSPushFeature', () => {
     state.rooms = [agentRoom()];
 
     // Push unconfigured with no stored tag: neither syncs nor mints a tag
-    state.pushConfig = undefined;
+    state.clientConfig = {};
     const renderer = await mount();
     expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
     expect(syncNativeNotificationAvatars).not.toHaveBeenCalled();
@@ -800,7 +828,7 @@ describe('NativeIOSPushFeature', () => {
     expect(reconcileIOSPushNativeState).toHaveBeenLastCalledWith(reconcileWith('granted'));
 
     // Configure & enable push: syncs account and avatars
-    state.pushConfig = { appId: 'chat.example', format: 'full' };
+    state.clientConfig = pushClientConfig();
     await rerender(renderer);
     expect(syncNativeNotificationAccount).toHaveBeenCalledTimes(1);
     expect(syncNativeNotificationAvatars).toHaveBeenCalledTimes(1);
@@ -932,7 +960,7 @@ describe('NativeIOSPushFeature', () => {
     state.signInRequired = false;
     state.hasCompletedInitialSync = true;
     state.rooms = [agentRoom()];
-    state.pushConfig = { appId: 'chat.example', format: 'event_id_only' };
+    state.clientConfig = pushClientConfig({ format: 'event_id_only' });
     state.storedTags.set('s1', 'tag-s1');
 
     const renderer = await mount();
@@ -942,7 +970,7 @@ describe('NativeIOSPushFeature', () => {
     expect(reconcileIOSPushNativeState).toHaveBeenLastCalledWith(reconcileWith('granted'));
 
     // Full pushes again: the account and its avatars are shared.
-    state.pushConfig = { appId: 'chat.example', format: 'full' };
+    state.clientConfig = pushClientConfig();
     await rerender(renderer);
     expect(syncNativeNotificationAccount).toHaveBeenCalledTimes(1);
     expect(syncNativeNotificationAvatars).toHaveBeenCalledTimes(1);
@@ -953,13 +981,15 @@ describe('NativeIOSPushFeature', () => {
     state.signInRequired = false;
     state.hasCompletedInitialSync = true;
     state.rooms = [agentRoom()];
-    state.permission = 'prompt';
+    state.permission = 'denied';
 
     const renderer = await mount();
     expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
     expect(syncNativeNotificationAvatars).not.toHaveBeenCalled();
 
-    // Allowed in iOS Settings (or in the system prompt) while the app was not active.
+    expect(PushNotifications.register).not.toHaveBeenCalled();
+
+    // Allowed in iOS Settings while the app was not active.
     state.permission = 'granted';
     const checksBefore = vi.mocked(PushNotifications.checkPermissions).mock.calls.length;
     await act(async () => state.onAppStateChange?.({ isActive: false }));
@@ -967,7 +997,7 @@ describe('NativeIOSPushFeature', () => {
     expect(syncNativeNotificationAccount).not.toHaveBeenCalled();
 
     await act(async () => state.onAppStateChange?.({ isActive: true }));
-    expect(registerIOSPush).toHaveBeenCalledTimes(1);
+    expect(PushNotifications.register).toHaveBeenCalledOnce();
     expect(syncNativeNotificationAccount).toHaveBeenCalledWith({
       accountTag: 'tag-s1',
       userId: '@me:private.example',
@@ -983,6 +1013,11 @@ describe('NativeIOSPushFeature', () => {
       ],
     });
 
+    // An unchanged grant on resume does not register again.
+    await act(async () => state.onAppStateChange?.({ isActive: false }));
+    await act(async () => state.onAppStateChange?.({ isActive: true }));
+    expect(PushNotifications.register).toHaveBeenCalledOnce();
+
     // Withdrawn in iOS Settings: the app reconciles, which removes every account.
     vi.mocked(syncNativeNotificationAccount).mockClear();
     vi.mocked(syncNativeNotificationAvatars).mockClear();
@@ -997,6 +1032,7 @@ describe('NativeIOSPushFeature', () => {
     // Allowed once more: both are shared again, the avatars although they did not change.
     state.permission = 'granted';
     await act(async () => state.onAppStateChange?.({ isActive: true }));
+    expect(PushNotifications.register).toHaveBeenCalledTimes(2);
     expect(syncNativeNotificationAccount).toHaveBeenCalledTimes(1);
     expect(syncNativeNotificationAvatars).toHaveBeenCalledTimes(1);
     renderer.unmount();
@@ -1006,7 +1042,7 @@ describe('NativeIOSPushFeature', () => {
     state.signInRequired = false;
     state.hasCompletedInitialSync = true;
     state.rooms = [agentRoom()];
-    state.pushConfig = { appId: 'chat.example', format: 'full' };
+    state.clientConfig = pushClientConfig();
     state.tagStorageFails = true;
 
     const renderer = await mount();
@@ -1671,7 +1707,12 @@ describe('NativeIOSPushFeature', () => {
 
       // Returning to foreground after granting permission in Android Settings triggers registration.
       await act(async () => state.onAppStateChange?.({ isActive: true }));
-      expect(registerIOSPush).toHaveBeenCalledTimes(1);
+      expect(PushNotifications.register).toHaveBeenCalledOnce();
+
+      // Android retries on a subsequent resume even with permission unchanged.
+      await act(async () => state.onAppStateChange?.({ isActive: false }));
+      await act(async () => state.onAppStateChange?.({ isActive: true }));
+      expect(PushNotifications.register).toHaveBeenCalledTimes(2);
 
       renderer.unmount();
     });

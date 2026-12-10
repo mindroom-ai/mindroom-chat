@@ -84,15 +84,15 @@ export function NativeIOSPushFeature() {
   // The notification extension is part of the iPhone and iPad app only: the Mac app registers
   // for pushes as they do, but has no extension to share accounts and avatars with.
   const nativeNotificationsAvailable = isNativeNotificationsAvailable();
-  // Resolving the config makes a push tag, which only signed-in native accounts need.
-  const pushConfig =
-    native && sessionId ? resolveIOSPushConfig(clientConfig, sessionId, language) : undefined;
-  const configKey = pushConfig ? JSON.stringify(pushConfig) : undefined;
+  const configKey = JSON.stringify(isAndroid ? clientConfig.push?.android : clientConfig.push?.ios);
   const stableConfig = useMemo(
-    () => (configKey ? pushConfig : undefined),
-    // The config object is rebuilt each render; its content decides.
+    () =>
+      native && sessionId
+        ? resolveIOSPushConfig(clientConfig, sessionId, language, isAndroid ? 'android' : 'ios')
+        : undefined,
+    // Key on the deployment config, not the generated tag, which storage may fail to keep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [configKey]
+    [native, sessionId, language, isAndroid, configKey]
   );
   const cachedPermission = useSyncExternalStore(subscribeToIOSPushPermission, getIOSPushPermission);
   const eligible = Boolean(
@@ -106,12 +106,22 @@ export function NativeIOSPushFeature() {
       shouldCheckPermission,
       shouldDisablePusher,
       eligible,
+      isAndroid,
       logTag,
       mx,
       sessionId,
       stableConfig,
     }),
-    [shouldCheckPermission, shouldDisablePusher, eligible, logTag, mx, sessionId, stableConfig]
+    [
+      shouldCheckPermission,
+      shouldDisablePusher,
+      eligible,
+      isAndroid,
+      logTag,
+      mx,
+      sessionId,
+      stableConfig,
+    ]
   );
   const [verifiedRefresh, setVerifiedRefresh] = useState<typeof permissionRefresh>();
   const permission = verifiedRefresh === permissionRefresh ? cachedPermission : undefined;
@@ -137,7 +147,7 @@ export function NativeIOSPushFeature() {
   // Counts the times the app became active while the account was not shared although it should
   // be, as after the app could not store it: each is another try.
   const [accountRetryTick, setAccountRetryTick] = useState(0);
-  // Retry registration on foreground even when the granted snapshot has not changed.
+  // Android retries registration on foreground even when the granted snapshot has not changed.
   const [foregroundTick, setForegroundTick] = useState(0);
   const latest = useLatestRef({
     enabled,
@@ -309,6 +319,7 @@ export function NativeIOSPushFeature() {
       shouldCheckPermission,
       shouldDisablePusher,
       eligible,
+      isAndroid,
       logTag,
       mx,
       sessionId,
@@ -337,7 +348,7 @@ export function NativeIOSPushFeature() {
       const next = getIOSPushPermission();
       // A new grant already triggers registration and account sharing through the store.
       if (foreground && wasGranted && next === 'granted') {
-        setForegroundTick((tick) => tick + 1);
+        if (isAndroid) setForegroundTick((tick) => tick + 1);
         const state = latest.current;
         if (state.richPushEligible) {
           if (state.sharedAccountTag !== getStoredIOSPushProfileTag(sessionId)) {
