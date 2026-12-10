@@ -315,7 +315,7 @@ describe('copy agent Markdown, paste it, and send', () => {
     ],
     [
       'numeric inline math preserved',
-      '<p>Compute <span data-mx-maths="1 - 2 = -1">1 - 2 = -1</span>, ' +
+      '<p>Compute <span data-mx-maths="1 + 2 = 3">1 + 2 = 3</span>, ' +
         '<span data-mx-maths="2x + 3y">2x + 3y</span>, <span data-mx-maths="2 dx">2 dx</span>, ' +
         'and <span data-mx-maths="10 \\text{ km}">10 \\text{ km}</span>.</p>',
     ],
@@ -340,6 +340,19 @@ describe('copy agent Markdown, paste it, and send', () => {
     const expected = sanitizeComposedHtml(matrixMathHtml.get(name) ?? html).trimEnd();
     if (customHtmlEqualsPlainText(expected, md)) expect(sent).not.toHaveProperty('formatted_body');
     else expect(sent?.formatted_body).toBe(expected);
+  });
+
+  it.each([
+    [
+      'Tickets are $5–10; members pay ||$.50||.',
+      '<p>Tickets are $5–10; members pay <span data-mx-spoiler>$.50</span>.</p>',
+    ],
+    [
+      'Tickets are $5–10 ([$/seat calculator](https://example.org)).',
+      '<p>Tickets are $5–10 (<a href="https://example.org">$/seat calculator</a>).</p>',
+    ],
+  ])('sends rich HTML after a literal price range: %s', (source, html) => {
+    expect(pasteAndSend(source)).toMatchObject({ body: source, formatted_body: html });
   });
 
   it.each([

@@ -68,6 +68,17 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(`$${price}$`, 0)).toBeNull();
   });
 
+  it.each([
+    'Rates from **$5–10 per seat**—$/unit.',
+    'Tickets are $5–10; members pay ||$.50||.',
+    'Tickets are $5–10 ([$/seat calculator](https://example.org)).',
+    '$1 - 2 = -1$',
+    '$10 - 5 = 5$',
+    '$5-10/x$',
+  ])('vetoes a range prefix even with trailing content in %j', (source) => {
+    expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
+  });
+
   it.each(['5', '5–10'])('does not pair a currency word after $%s with a later rate', (amount) => {
     const source = `It costs $${amount} USD; rate in **$/unit**.`;
     expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
@@ -93,7 +104,7 @@ describe('inline dollar math currency veto', () => {
     }
   });
 
-  it.each(['**$5-10/mo** —$', '***$5 USD**,$', '___$5__,$', '~~$5~~/$', String.raw`\****$5*** +$`])(
+  it.each(['**$5/mo** —$', '***$5 USD**,$', '___$5__,$', '~~$5~~/$', String.raw`\****$5*** +$`])(
     'keeps completed formatted prices literal in %j',
     (source) => {
       expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
@@ -123,8 +134,9 @@ describe('inline dollar math currency veto', () => {
   });
 
   it.each([
-    '1 - 2 = -1',
-    '10 - 5 = 5',
+    'x - 2 = -1',
+    '(1 - 2) = -1',
+    '1 + 2 = 3',
     '2^*',
     '1 + x^*',
     '2 * 3',
@@ -134,7 +146,6 @@ describe('inline dollar math currency veto', () => {
     String.raw`0 \to \ast`,
     '1/xy + 1',
     String.raw`5\text{ USD}`,
-    '5-10/x',
     '2x + 3y',
     String.raw`2 \int_0^1 x\, dx`,
     String.raw`2\, dx\, dy`,
@@ -172,11 +183,11 @@ describe('inline dollar math currency veto', () => {
 
   it('scans long whitespace and grouped text in linear time', () => {
     const content =
-      '5-' +
-      ' '.repeat(50_000) +
       '1' +
       ',000'.repeat(10_000) +
-      String.raw` + \text{ some words }`.repeat(2_000);
+      ' -' +
+      ' '.repeat(50_000) +
+      String.raw`\text{ some words }`.repeat(2_000);
     const start = cpuNow();
     expect(matchInlineDollar(`$${content}$`, 0)).toEqual({ end: content.length + 2, content });
     expect(cpuNow() - start).toBeLessThan(500);

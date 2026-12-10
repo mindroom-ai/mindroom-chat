@@ -20,7 +20,7 @@ const isBackslashEscaped = (source: string, pos: number): boolean => {
 };
 
 const completedFormattedPrice = (source: string, start: number, afterAmount: string): boolean => {
-  const rest = afterAmount.replace(CURRENCY_RANGE_START, '').replace(RATE_SUFFIX_START, '');
+  const rest = afterAmount.replace(RATE_SUFFIX_START, '');
   const marker = rest.charAt(0);
   if (!marker || !'*_~'.includes(marker)) return false;
   let closeSize = 1;
@@ -40,12 +40,11 @@ const isCurrencyLikeInlineMath = (content: string, source: string, start: number
   if (!amount) return false;
   const afterAmount = content.slice(amount[0].length);
   const trimmed = afterAmount.trim();
-  const afterRange = trimmed.replace(CURRENCY_RANGE_START, '');
-  const afterRangeTrimmed = afterRange.trimStart();
   if (
-    afterRangeTrimmed === '' ||
-    CURRENCY_WORD_START.test(afterRangeTrimmed) ||
-    RATE_SUFFIX_FULL.test(afterRange)
+    trimmed === '' ||
+    CURRENCY_WORD_START.test(trimmed) ||
+    RATE_SUFFIX_FULL.test(trimmed) ||
+    CURRENCY_RANGE_START.test(trimmed)
   )
     return true;
   const last = content.charAt(content.length - 1);
