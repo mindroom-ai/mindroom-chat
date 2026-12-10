@@ -280,20 +280,50 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
     });
   });
 
-  it('preserves the badge for a notifying non-message event', () => {
+  it('preserves the badge and highlight for an RTC ring with a membership reference', () => {
     const callRing = new MatrixEvent({
       event_id: '$ring',
       type: 'org.matrix.msc4075.rtc.notification',
       sender: '@bob:example.org',
       origin_server_ts: 1,
       room_id: ROOM_ID,
-      content: {},
+      content: {
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$call-membership' },
+        notification_type: 'ring',
+        lifetime: 30_000,
+        'm.call.intent': 'audio',
+      },
     });
-    const room = makeRoom({ events: [callRing], total: 1 });
+    const room = makeRoom({ events: [callRing], total: 1, highlight: 1 });
+    const mx = makeClient();
+    mx.getPushActionsForEvent.mockReturnValue({ notify: true, tweaks: { highlight: true } });
 
-    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+    expect(getRoomUnreadAction(mx as never, room as never)).toEqual({
       type: 'PUT',
-      unreadInfo: { roomId: ROOM_ID, highlight: 0, total: 1 },
+      unreadInfo: { roomId: ROOM_ID, highlight: 1, total: 1 },
+    });
+  });
+
+  it('still suppresses a seen root when a newer hidden reference does not notify', () => {
+    seen('$root');
+    const sharedState = new MatrixEvent({
+      event_id: '$canvas-state',
+      type: 'io.mindroom.canvas_state',
+      sender: '@bob:example.org',
+      origin_server_ts: 2,
+      room_id: ROOM_ID,
+      content: {
+        version: 1,
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: '$canvas' },
+      },
+    });
+    const room = makeRoom({ events: [makeMessageEvent('$root'), sharedState], total: 1 });
+    const mx = makeClient();
+    mx.getPushActionsForEvent.mockReturnValueOnce({ notify: false, tweaks: { highlight: false } });
+
+    expect(getRoomUnreadAction(mx as never, room as never)).toEqual({
+      type: 'DELETE',
+      roomId: ROOM_ID,
     });
   });
 

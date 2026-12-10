@@ -834,9 +834,9 @@ export const getSuppressedMainUnreadCounts = (
       continue;
     const actions = mx.getPushActionsForEvent?.(event);
     if (!actions?.notify) continue;
+    // Visibility and notification counts differ: an RTC ring is a hidden reference that notifies.
     const counts =
       !isSilentScheduledEvent(event, room) &&
-      !isHiddenReferenceEvent(event) &&
       !(eventId && ignoredRootIds?.has(eventId)) &&
       isMainTimelineMessageUnread(room, event, selfId, readTs)
         ? loadedUnread
