@@ -116,7 +116,7 @@ export function Canvases() {
   const fetched = useRef<{
     client: MatrixClient;
     events: Map<string, Promise<MatrixEvent | undefined> | null>;
-  }>();
+  }>(undefined);
   useEffect(() => {
     if (!entries) return undefined;
     if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
