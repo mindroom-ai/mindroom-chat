@@ -797,6 +797,21 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
   });
 
+  it('deducts a decrypted silent-scheduled event from the server count after a sync gap', async () => {
+    const f = await fixture(true);
+    await f.deliver([encrypted('$silent', AGENT, 110)], [readMain('$read', 60)], {
+      limited: true,
+      counts: { room: 3 },
+    });
+    expect(f.totalCount()).toBe(3);
+    await f.decrypt(f.find('$silent'), {
+      msgtype: 'm.text',
+      body: 'Silent schedule audit',
+      'io.mindroom.silent_scheduled': true,
+    });
+    expect(f.totalCount()).toBe(2);
+  });
+
   it('count a thread the server counts whose events the device does not hold', async () => {
     const f = await fixture(true);
     await f.deliver(colleagueMessages(6, 20), [readMain('$msg-25', 130)], {

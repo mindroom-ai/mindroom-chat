@@ -170,7 +170,18 @@ const countContext = (
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (!event || event.getId() === threadId || isSilentScheduledEvent(event, room)) continue;
+    if (!event || event.getId() === threadId) continue;
+    if (isSilentScheduledEvent(event, room)) {
+      if (
+        !pastRead &&
+        event.getTs() > readTs &&
+        event.isEncrypted() &&
+        !event.isDecryptionFailure() &&
+        isCountedEvent(event, userId)
+      )
+        counts.serverOnly += 1;
+      continue;
+    }
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);

@@ -759,7 +759,11 @@ const isUnreadWorthy = (mEvent: MatrixEvent, room: Room): boolean =>
  * unread message (see `isMainTimelineMessageUnread`) before our read position or our own last
  * message.
  */
-export const roomHaveUnread = (client: MatrixClient, room: Room): boolean => {
+export const roomHaveUnread = (
+  client: MatrixClient,
+  room: Room,
+  ignoredRootIds?: ReadonlySet<string>
+): boolean => {
   const selfId = client.getUserId();
   if (!selfId) return false;
   const timeline = room.getLiveTimeline().getEvents();
@@ -769,46 +773,73 @@ export const roomHaveUnread = (client: MatrixClient, room: Room): boolean => {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const event = timeline[index];
     if (!event) continue;
-    if (readUpToId && event.getId() === readUpToId) return false;
+    const eventId = event.getId();
+    if (readUpToId && eventId === readUpToId) return false;
     if (!isUnreadWorthy(event, room)) continue;
     if (event.getSender() === selfId) return false;
     readTs ??= getMainTimelineReadTs(room, selfId);
     // The timeline is in order, so everything older was read too.
     if (event.getTs() <= readTs) return false;
+    if (eventId && ignoredRootIds?.has(eventId)) continue;
     if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return true;
   }
   return false;
 };
 
 /**
- * Whether everything the server counts as unread in the room's main timeline is read by this
- * client's rule (`isMainTimelineMessageUnread`): roots the user opened on this device, which a
- * thread receipt does not read on the server.
- *
- * The walk goes back from the newest loaded event to the user's read position or own last
- * message, and stops at the first message that is unread by the client's rule. The read ones
- * that notified must cover the whole count: the history not loaded may hold the rest.
+ * Counts to remove from the main timeline's server counts for events the client doesn't show as
+ * unread. Reconcile only loaded events after the read boundary, preserving a count for every
+ * loaded unread notification before subtracting any confirmed suppression.
  */
-export const isMainUnreadCountRead = (mx: MatrixClient, room: Room): boolean => {
+export const getSuppressedMainUnreadCounts = (
+  mx: MatrixClient,
+  room: Room,
+  ignoredRootIds?: ReadonlySet<string>
+): { total: number; highlight: number } => {
   const selfId = mx.getUserId();
-  // Optional calls: room and client stand-ins in tests often have no counts or push actions.
-  const counted = room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0;
-  if (!selfId || counted === 0) return false;
+  const roomTotal = room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0;
+  const roomHighlight = room.getRoomUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0;
+  if (!selfId || (roomTotal === 0 && roomHighlight === 0)) return { total: 0, highlight: 0 };
   const timeline = room.getLiveTimeline().getEvents();
   const readUpToId = room.getEventReadUpTo(selfId);
   const readTs = getMainTimelineReadTs(room, selfId);
-  let read = 0;
+  const loadedUnread = { total: 0, highlight: 0 };
+  const loadedSuppressed = { total: 0, highlight: 0 };
 
-  for (let index = timeline.length - 1; index >= 0 && read < counted; index -= 1) {
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const event = timeline[index];
     if (!event) continue;
-    if (event.getId() === readUpToId || event.getTs() <= readTs) break;
-    if (!isUnreadWorthy(event, room)) continue;
-    if (event.getSender() === selfId) break;
-    if (isMainTimelineMessageUnread(room, event, selfId, readTs)) return false;
-    if (mx.getPushActionsForEvent?.(event)?.notify) read += 1;
+    const eventId = event.getId();
+    if (eventId === readUpToId || event.getTs() <= readTs) break;
+    if (
+      event.getStateKey() !== undefined ||
+      event.isRedacted() ||
+      relationType(event) === RelationType.Thread ||
+      reactionOrEditEvent(event)
+    )
+      continue;
+    if (event.getSender() === selfId) {
+      if (!isSilentScheduledEvent(event, room)) break;
+      continue;
+    }
+    const actions = mx.getPushActionsForEvent?.(event);
+    if (!actions?.notify) continue;
+    const counts =
+      isUnreadWorthy(event, room) &&
+      !(eventId && ignoredRootIds?.has(eventId)) &&
+      isMainTimelineMessageUnread(room, event, selfId, readTs)
+        ? loadedUnread
+        : loadedSuppressed;
+    counts.total += 1;
+    if (actions.tweaks?.highlight) counts.highlight += 1;
   }
-  return read >= counted;
+  return {
+    total: Math.min(loadedSuppressed.total, Math.max(0, roomTotal - loadedUnread.total)),
+    highlight: Math.min(
+      loadedSuppressed.highlight,
+      Math.max(0, roomHighlight - loadedUnread.highlight)
+    ),
+  };
 };
 
 /** How opening a thread reads its root; see `getThreadRootReadAction`. */

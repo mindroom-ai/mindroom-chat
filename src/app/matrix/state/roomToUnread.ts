@@ -2,12 +2,11 @@
  * Unread state per room, and per Space the sum over the rooms it contains (at any depth).
  * A room is listed while it has notification counts or an unread message by someone else in
  * its main timeline (shown as a dot without a count, unless the room is muted); thread activity
- * alone does not list it, and neither do notices that the thread lists of a room with an agent
- * leave out, or main-timeline counts for roots the user opened on this device
- * (`isMainTimelineMessageUnread`, `isMainUnreadCountRead`).
+ * alone does not list it. Ignored threads and main-timeline messages the client takes as read or
+ * hides from the thread list do not contribute (`getSuppressedMainUnreadCounts`).
  */
 import { useEffect } from 'react';
-import { atom, type WritableAtom, useSetAtom } from 'jotai';
+import { atom, type WritableAtom, useSetAtom, useStore } from 'jotai';
 import {
   ClientEvent,
   EventType,
@@ -20,7 +19,17 @@ import {
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { RoomToUnread, Unread, UnreadInfo } from '../types/room';
-import { getUnreadInfo, isMainUnreadCountRead, reactionOrEditEvent, roomHaveUnread } from '../room';
+import {
+  getSuppressedMainUnreadCounts,
+  getUnreadInfo,
+  reactionOrEditEvent,
+  roomHaveUnread,
+} from '../room';
+import { onSeenThreadRootsChange } from '../seenThreadRoots';
+import {
+  effectiveIgnoredThreadsAtom,
+  type IgnoredThreadEntry,
+} from '../../preferences/roamingIgnoredThreads';
 import { isRecord } from '../../lib/isRecord';
 import { chatRoomParentsAtom, roomToParentsAtom } from './roomToParents';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -98,74 +107,79 @@ type OwnReadReceipt = {
   unthreaded: boolean;
 };
 
+const ignoredRootIdSet = (
+  roomIgnored?: Readonly<Record<string, IgnoredThreadEntry>>
+): ReadonlySet<string> | undefined => {
+  const ids = roomIgnored && Object.keys(roomIgnored);
+  return ids?.length ? new Set(ids) : undefined;
+};
+
+/** Subtract each excluded thread once, then reconcile or clear the main timeline's counts. */
+const computeUnreadInfo = (
+  room: Room,
+  receipts: OwnReadReceipt[],
+  ignoredRootIds?: ReadonlySet<string>,
+  mx?: MatrixClient
+): UnreadInfo => {
+  if (receipts.some((receipt) => receipt.unthreaded)) {
+    return { roomId: room.roomId, highlight: 0, total: 0 };
+  }
+
+  let { total, highlight } = getUnreadInfo(room);
+  const excludedThreadIds = new Set(ignoredRootIds);
+  for (const { threadId } of receipts) {
+    if (threadId && threadId !== MAIN_ROOM_TIMELINE) excludedThreadIds.add(threadId);
+  }
+  for (const threadId of excludedThreadIds) {
+    total -= room.getThreadUnreadNotificationCount?.(threadId, NotificationCountType.Total) ?? 0;
+    highlight -=
+      room.getThreadUnreadNotificationCount?.(threadId, NotificationCountType.Highlight) ?? 0;
+  }
+  if (receipts.some(({ threadId }) => threadId === MAIN_ROOM_TIMELINE)) {
+    total -= room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0;
+    highlight -= room.getRoomUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0;
+  } else if (mx) {
+    const suppressed = getSuppressedMainUnreadCounts(mx, room, ignoredRootIds);
+    total -= suppressed.total;
+    highlight -= suppressed.highlight;
+  }
+
+  total = Math.max(0, total);
+  return { roomId: room.roomId, total, highlight: Math.min(total, Math.max(0, highlight)) };
+};
+
 /**
  * The room's counts once the server applies the user's new receipts: an unthreaded receipt
  * reads everything, a threaded one only its thread or the main timeline.
  */
 export const getOptimisticReceiptUnreadInfo = (
   room: Room,
-  receipts: OwnReadReceipt[]
-): UnreadInfo => {
-  if (receipts.some((receipt) => receipt.unthreaded)) {
-    return { roomId: room.roomId, highlight: 0, total: 0 };
-  }
-
-  let total = room.getUnreadNotificationCount(NotificationCountType.Total) ?? 0;
-  let highlight = room.getUnreadNotificationCount(NotificationCountType.Highlight) ?? 0;
-  new Set(receipts.map((receipt) => receipt.threadId)).forEach((threadId) => {
-    if (!threadId) return;
-    if (threadId === MAIN_ROOM_TIMELINE) {
-      total -= room.getRoomUnreadNotificationCount(NotificationCountType.Total) ?? 0;
-      highlight -= room.getRoomUnreadNotificationCount(NotificationCountType.Highlight) ?? 0;
-      return;
-    }
-    total -= room.getThreadUnreadNotificationCount(threadId, NotificationCountType.Total) ?? 0;
-    highlight -=
-      room.getThreadUnreadNotificationCount(threadId, NotificationCountType.Highlight) ?? 0;
-  });
-
-  return { roomId: room.roomId, highlight: Math.max(0, highlight), total: Math.max(0, total) };
-};
-
-/**
- * The counts without the main timeline's when everything it counts is read by the client's rule
- * (`isMainUnreadCountRead`), as a main receipt would leave them. The smaller of each count stays,
- * so counts a receipt of this client lowered already are not lowered twice.
- */
-const withoutReadMainCounts = (
-  mx: MatrixClient,
-  room: Room,
-  unreadInfo: UnreadInfo
-): UnreadInfo => {
-  if (!isMainUnreadCountRead(mx, room)) return unreadInfo;
-  const threadsOnly = getOptimisticReceiptUnreadInfo(room, [
-    { threadId: MAIN_ROOM_TIMELINE, unthreaded: false },
-  ]);
-  return {
-    roomId: room.roomId,
-    total: Math.min(unreadInfo.total, threadsOnly.total),
-    highlight: Math.min(unreadInfo.highlight, threadsOnly.highlight),
-  };
-};
+  receipts: OwnReadReceipt[],
+  ignoredRootIds?: ReadonlySet<string>
+): UnreadInfo => computeUnreadInfo(room, receipts, ignoredRootIds);
 
 const toUnreadAction = (
   mx: MatrixClient,
   room: Room,
-  roomUnreadInfo: UnreadInfo
+  receipts: OwnReadReceipt[],
+  ignoredRootIds?: ReadonlySet<string>
 ): RoomToUnreadAction => {
   if (!isUnreadTracked(room)) return { type: 'DELETE', roomId: room.roomId };
-  const unreadInfo = withoutReadMainCounts(mx, room, roomUnreadInfo);
+  const unreadInfo = computeUnreadInfo(room, receipts, ignoredRootIds, mx);
   if (unreadInfo.total > 0 || unreadInfo.highlight > 0) return { type: 'PUT', unreadInfo };
   // A muted room pulls no attention: only its counts, which a mute keeps at zero, would show.
-  if (!isRoomMuted(mx.pushRules, room.roomId) && roomHaveUnread(mx, room)) {
+  if (!isRoomMuted(mx.pushRules, room.roomId) && roomHaveUnread(mx, room, ignoredRootIds)) {
     return { type: 'PUT', unreadInfo };
   }
   return { type: 'DELETE', roomId: room.roomId };
 };
 
 /** The unread entry a room should have now. */
-export const getRoomUnreadAction = (mx: MatrixClient, room: Room): RoomToUnreadAction =>
-  toUnreadAction(mx, room, getUnreadInfo(room));
+export const getRoomUnreadAction = (
+  mx: MatrixClient,
+  room: Room,
+  ignoredRootIds?: ReadonlySet<string>
+): RoomToUnreadAction => toUnreadAction(mx, room, [], ignoredRootIds);
 
 /** Set while this client sends a read receipt; see `sendOwnReceipt`. */
 let sendingOwnReceipt = false;
@@ -173,7 +187,7 @@ let sendingOwnReceipt = false;
 /**
  * Runs `send` for this client's receipt at the end of its context. Do not use this for a partial
  * read. The SDK adds the receipt's local echo while `send` runs, and that echo lowers the counts
- * (`getOptimisticReceiptUnreadInfo`): it is ahead of the server. The user's other receipts are
+ * (`computeUnreadInfo`): it is ahead of the server. The user's other receipts are
  * not. One from a sync comes after that sync's counts, which already include it, and the SDK
  * also makes up a receipt for each message of the user's that it loads, though messages after it
  * may still be unread.
@@ -213,14 +227,17 @@ export const useBindRoomToUnreadAtom = (
   unreadAtom: RoomToUnreadAtom = roomToUnreadAtom
 ) => {
   const setUnread = useSetAtom(unreadAtom);
+  const store = useStore();
 
   useEffect(() => {
+    const getIgnored = (roomId: string) =>
+      ignoredRootIdSet(store.get(effectiveIgnoredThreadsAtom)[roomId]);
     const initialRooms = mx.getRooms();
     const resetAll = (rooms: Room[]) =>
       setUnread({
         type: 'RESET',
         unreadInfos: rooms.flatMap((room) => {
-          const action = getRoomUnreadAction(mx, room);
+          const action = getRoomUnreadAction(mx, room, getIgnored(room.roomId));
           return action.type === 'PUT' ? [action.unreadInfo] : [];
         }),
       });
@@ -233,7 +250,8 @@ export const useBindRoomToUnreadAtom = (
       pendingCounts.delete(roomId);
       setUnread(action);
     };
-    const update = (room: Room) => setEntry(room.roomId, getRoomUnreadAction(mx, room));
+    const update = (room: Room) =>
+      setEntry(room.roomId, getRoomUnreadAction(mx, room, getIgnored(room.roomId)));
 
     // Counts can change without a timeline event (another device read the room). A sync sets
     // the two counts of each thread it lists one by one, with an event each, so the room is
@@ -254,6 +272,24 @@ export const useBindRoomToUnreadAtom = (
     };
     initialRooms.forEach(watchCounts);
 
+    const scheduleRoom = (roomId: string) => {
+      const room = mx.getRoom(roomId);
+      if (room) updateAfterCounts(room);
+    };
+    let prevIgnoredByRoom = store.get(effectiveIgnoredThreadsAtom);
+    const stopIgnored = store.sub(effectiveIgnoredThreadsAtom, () => {
+      const next = store.get(effectiveIgnoredThreadsAtom);
+      const prev = prevIgnoredByRoom;
+      prevIgnoredByRoom = next;
+      for (const roomId of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+        if (prev[roomId] !== next[roomId]) scheduleRoom(roomId);
+      }
+    });
+    const stopSeenRoots = onSeenThreadRootsChange((roomId, _eventId, reason) => {
+      // A local prune follows the receipt echo; don't restore stale server counts over it.
+      if (reason !== 'forget') scheduleRoom(roomId);
+    });
+
     const handleTimeline = (
       event: MatrixEvent,
       room: Room | undefined,
@@ -271,9 +307,7 @@ export const useBindRoomToUnreadAtom = (
       if (receipts.length === 0) return;
       setEntry(
         room.roomId,
-        sendingOwnReceipt
-          ? toUnreadAction(mx, room, getOptimisticReceiptUnreadInfo(room, receipts))
-          : getRoomUnreadAction(mx, room)
+        toUnreadAction(mx, room, sendingOwnReceipt ? receipts : [], getIgnored(room.roomId))
       );
     };
     const handleRoom = (room: Room) => {
@@ -294,6 +328,8 @@ export const useBindRoomToUnreadAtom = (
     mx.on(ClientEvent.AccountData, handleAccountData);
     return () => {
       pendingCounts.clear();
+      stopIgnored();
+      stopSeenRoots();
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.Receipt, handleReceipt);
       mx.removeListener(RoomEvent.MyMembership, update);
@@ -304,5 +340,5 @@ export const useBindRoomToUnreadAtom = (
         room.removeListener(RoomEvent.UnreadNotifications, listener)
       );
     };
-  }, [mx, setUnread]);
+  }, [mx, setUnread, store]);
 };

@@ -5,12 +5,27 @@ import { createStore, Provider } from 'jotai';
 import type { ReactNode } from 'react';
 import { ClientEvent, MatrixEvent, ReceiptType, RelationType, RoomEvent } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
-import { describe, expect, it, vi } from 'vitest';
-import { markThreadAsRead, markThreadFinishAsRead } from '../../notifications/readReceipts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  markRoomAndThreadsAsRead,
+  markThreadAsRead,
+  markThreadFinishAsRead,
+} from '../../notifications/readReceipts';
+import {
+  ignoredThreadsAccountAtom,
+  ignoreThread,
+  pendingIgnoredThreadsAtom,
+  unignoreThread,
+} from '../../preferences/roamingIgnoredThreads';
+import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '../seenThreadRoots';
+import { roomToParentsAtom } from './roomToParents';
 import { roomToUnreadAtom, sendOwnReceipt, useBindRoomToUnreadAtom } from './roomToUnread';
 
 const USER_ID = '@reader:example.org';
 const THREAD_ID = '$root';
+const IGNORE = { ignored_at: 2, watermark_ts: 1 };
+
+afterEach(() => clearSeenThreadRoots(USER_ID));
 
 const message = (eventId: string, roomId: string) =>
   new MatrixEvent({
@@ -58,6 +73,7 @@ const makeRoom = (roomId = '!desk:example.org') => {
     thread: { total: 0, highlight: 0 },
     membership: 'join',
     events: [] as MatrixEvent[],
+    read: undefined as MatrixEvent | undefined,
   };
   return Object.assign(new EventEmitter(), {
     roomId,
@@ -71,31 +87,144 @@ const makeRoom = (roomId = '!desk:example.org') => {
     getThreadUnreadNotificationCount: (threadId: string, type: 'total' | 'highlight' = 'total') =>
       threadId === THREAD_ID ? state.thread[type] : 0,
     getLiveTimeline: () => ({ getEvents: () => state.events }),
-    getEventReadUpTo: () => null,
+    getEventReadUpTo: () => state.read?.getId() ?? null,
+    getReadReceiptForUserId: () =>
+      state.read && { eventId: state.read.getId(), data: { ts: state.read.getTs() } },
+    getThreads: () => [],
+    hasThreadUnreadNotification: () => state.thread.total > 0,
   });
 };
 
-const setUp = (room = makeRoom()) => {
+const setUp = (room = makeRoom(), ...otherRooms: ReturnType<typeof makeRoom>[]) => {
+  const rooms = [room, ...otherRooms];
   const mx = Object.assign(new EventEmitter(), {
-    getRooms: () => [room],
+    getRooms: () => rooms,
+    getRoom: (roomId: string) => rooms.find((found) => found.roomId === roomId),
+    getPushActionsForEvent: () => ({ notify: true }),
     getUserId: () => USER_ID,
   });
   const store = createStore();
+  store.set(ignoredThreadsAccountAtom, { userId: USER_ID, rooms: {} });
+  store.set(pendingIgnoredThreadsAtom, { userId: USER_ID, deviceId: 'dev1', edits: {} });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>{children}</Provider>
   );
   const { unmount } = renderHook(() => useBindRoomToUnreadAtom(mx as never), { wrapper });
   const entry = (roomId = room.roomId) => store.get(roomToUnreadAtom).get(roomId);
   /** Announces a read receipt of the user on the event. */
-  const emitReceipt = (event = message('$read', room.roomId)) =>
-    mx.emit(RoomEvent.Receipt, synthesizeReceipt(USER_ID, event, ReceiptType.Read), room);
-  return { mx, room, entry, emitReceipt, unmount };
+  const emitReceipt = (event = message('$read', room.roomId), unthreaded = false) =>
+    mx.emit(
+      RoomEvent.Receipt,
+      synthesizeReceipt(USER_ID, event, ReceiptType.Read, unthreaded),
+      room
+    );
+  return { mx, room, store, entry, emitReceipt, unmount };
 };
 
 /** Lets the recount that waits for the end of a burst of count changes run. */
 const afterCounts = () => Promise.resolve();
 
 describe('useBindRoomToUnreadAtom', () => {
+  it('recomputes only the rooms whose ignores change, including their Space aggregate', async () => {
+    const room = makeRoom();
+    room.state.events = [message(THREAD_ID, room.roomId)];
+    room.state.thread = { total: 2, highlight: 1 };
+    const other = makeRoom('!other:example.org');
+    const { store, entry, unmount } = setUp(room, other);
+    const spaceId = '!space:example.org';
+    store.set(roomToParentsAtom, {
+      type: 'INITIALIZE',
+      roomToParents: new Map([[room.roomId, new Set([spaceId])]]),
+      chatRooms: [],
+    });
+    ignoreThread(store, other.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    other.getUnreadNotificationCount.mockClear();
+
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()).toBeUndefined();
+    expect(entry(spaceId)).toBeUndefined();
+    expect(other.getUnreadNotificationCount).not.toHaveBeenCalled();
+
+    // Both Stop ignoring and a wake remove the effective ignore via unignoreThread.
+    unignoreThread(store, room.roomId, THREAD_ID);
+    await afterCounts();
+    expect(entry()).toEqual({ total: 2, highlight: 1 });
+    expect(entry(spaceId)).toEqual({ total: 2, highlight: 1, from: new Set([room.roomId]) });
+
+    unmount();
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()?.total).toBe(2);
+  });
+
+  it('subtracts an ignored thread only once when its receipt echoes', async () => {
+    const room = makeRoom();
+    room.state.thread.total = 2;
+    room.state.main.total = 3;
+    const { entry, emitReceipt, store } = setUp(room);
+    ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+    await afterCounts();
+    expect(entry()?.total).toBe(3);
+
+    sendOwnReceipt(() => emitReceipt(threadReply('$read', room.roomId, '@writer:example.org', 2)));
+    expect(entry()?.total).toBe(3);
+  });
+
+  it('reconciles roots seen in this tab and another without a room event', async () => {
+    const room = makeRoom();
+    const first = message('$first', room.roomId);
+    const second = message('$second', room.roomId);
+    room.state.events = [first, second];
+    room.state.main.total = 2;
+    rememberSeenThreadRoot(USER_ID, room.roomId, message('$offscreen', room.roomId), 0);
+    const { entry } = setUp(room);
+    expect(entry()?.total).toBe(2);
+
+    rememberSeenThreadRoot(USER_ID, room.roomId, first, 0);
+    await afterCounts();
+    expect(entry()?.total).toBe(1);
+
+    const key = `mindroom.seenThreadRoots:${encodeURIComponent(USER_ID)}`;
+    const newValue = JSON.stringify({ [room.roomId]: { $offscreen: 1, $first: 1, $second: 1 } });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    await afterCounts();
+    expect(entry()).toBeUndefined();
+  });
+
+  it.each([true, false])(
+    'prunes seen roots after a room receipt (server lookup succeeds: %s)',
+    async (ok) => {
+      const room = makeRoom();
+      const root = message(THREAD_ID, room.roomId);
+      room.state.events = [root];
+      room.state.main.total = 1;
+      room.state.thread.total = 2;
+      rememberSeenThreadRoot(USER_ID, room.roomId, root, 0);
+      const { mx, entry, emitReceipt } = setUp(room);
+      const createMessagesRequest = vi.fn().mockResolvedValue({ chunk: [] });
+      if (!ok) createMessagesRequest.mockRejectedValue(new Error('Offline'));
+      const sendReadReceipt = vi.fn(
+        (target: MatrixEvent, _type: ReceiptType, unthreaded: boolean) => {
+          expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(true);
+          room.state.read = target;
+          emitReceipt(target, unthreaded);
+          return Promise.resolve();
+        }
+      );
+      Object.assign(mx, { createMessagesRequest, sendReadReceipt });
+
+      await markRoomAndThreadsAsRead(mx as never, room.roomId, false);
+
+      expect(sendReadReceipt).toHaveBeenCalledExactlyOnceWith(root, ReceiptType.Read, true);
+      expect(isSeenThreadRoot(USER_ID, room.roomId, THREAD_ID)).toBe(false);
+      // A lookup failure sends the best-effort receipt without claiming the server's counts cleared.
+      expect(entry()).toEqual(ok ? undefined : { total: 3, highlight: 0 });
+    }
+  );
+
   it('lists a room for a new message without a count, at once', () => {
     const { mx, room, entry } = setUp();
     expect(entry()).toBeUndefined();

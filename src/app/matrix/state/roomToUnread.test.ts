@@ -1,6 +1,7 @@
 import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../protocol/silentScheduleRun';
 import { getOptimisticReceiptUnreadInfo, getRoomUnreadAction } from './roomToUnread';
 
 // Thread roots opened on this device (`isSeenThreadRoot`), by event ID.
@@ -105,7 +106,7 @@ const makeRoom = ({
 const makeClient = () =>
   ({
     getAccountData: vi.fn(() => undefined),
-    getPushActionsForEvent: vi.fn(() => ({ notify: true })),
+    getPushActionsForEvent: vi.fn(() => ({ notify: true, tweaks: { highlight: false } })),
     getRoomPushRule: vi.fn(() => undefined),
     getUserId: vi.fn(() => USER_ID),
   }) as const;
@@ -166,6 +167,43 @@ describe('getRoomUnreadAction', () => {
       roomId: ROOM_ID,
     });
   });
+
+  it.each([0, 1])(
+    'drops an ignored root and its thread with %i main notifications',
+    (roomTotal) => {
+      const room = makeRoom({
+        events: [makeMessageEvent(THREAD_ID)],
+        total: roomTotal + 2,
+        roomTotal,
+        threadTotal: 2,
+        threadHighlight: 1,
+        highlight: 1,
+        roomHighlight: 0,
+      });
+      expect(
+        getRoomUnreadAction(makeClient() as never, room as never, new Set([THREAD_ID]))
+      ).toEqual({
+        type: 'DELETE',
+        roomId: ROOM_ID,
+      });
+    }
+  );
+
+  it.each([SILENT_SCHEDULE_RUN_EVENT_TYPE, 'm.room.encrypted'])(
+    'drops counted hidden reference events of type %s',
+    (type) => {
+      const event = new MatrixEvent({
+        ...makeMessageEvent('$hidden').event,
+        type,
+        content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: '$target' } },
+      });
+      const room = makeRoom({ events: [event], total: 1 });
+      expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+        type: 'DELETE',
+        roomId: ROOM_ID,
+      });
+    }
+  );
 });
 
 // A thread receipt reads only its thread on the server, so a root opened on this device stays in
@@ -194,32 +232,37 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
       threadTotal: 2,
     });
 
-    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+    const mx = makeClient();
+    mx.getPushActionsForEvent.mockReturnValue({ notify: true, tweaks: { highlight: true } });
+    expect(getRoomUnreadAction(mx as never, room as never)).toEqual({
       type: 'PUT',
       unreadInfo: { roomId: ROOM_ID, highlight: 0, total: 2 },
     });
   });
 
-  it('keeps a main count larger than the opened roots it has loaded', () => {
-    seen('$root');
+  it('subtracts only the loaded opened roots from a larger main count', () => {
+    seen('$root', '$not-loaded');
     const room = makeRoom({ events: [makeMessageEvent('$root')], total: 2 });
 
-    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+    const ignored = new Set(['$ignored-not-loaded']);
+    expect(getRoomUnreadAction(makeClient() as never, room as never, ignored)).toEqual({
       type: 'PUT',
-      unreadInfo: { roomId: ROOM_ID, highlight: 0, total: 2 },
+      unreadInfo: { roomId: ROOM_ID, highlight: 0, total: 1 },
     });
   });
 
-  it('keeps the main count when an unopened root is newer than the opened one', () => {
+  it.each([1, 2])('protects an older unread notification and highlight (total: %i)', (total) => {
     seen('$opened');
     const room = makeRoom({
-      events: [makeMessageEvent('$opened'), makeMessageEvent('$new')],
-      total: 1,
+      events: [makeMessageEvent('$unread'), makeMessageEvent('$opened')],
+      total,
+      highlight: 1,
     });
-
-    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+    const mx = makeClient();
+    mx.getPushActionsForEvent.mockReturnValue({ notify: true, tweaks: { highlight: true } });
+    expect(getRoomUnreadAction(mx as never, room as never)).toEqual({
       type: 'PUT',
-      unreadInfo: { roomId: ROOM_ID, highlight: 0, total: 1 },
+      unreadInfo: { roomId: ROOM_ID, highlight: 1, total: 1 },
     });
   });
 
