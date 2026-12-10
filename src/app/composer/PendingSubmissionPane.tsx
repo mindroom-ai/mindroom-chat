@@ -15,10 +15,12 @@ import * as css from './PendingSubmissionPane.css';
 export function PendingSubmissionPane({
   mx,
   submissionId,
+  context,
   pane,
 }: {
   mx: MatrixClient;
   submissionId: string;
+  context?: { roomId: string; threadId?: string };
   pane?: {
     dismiss: (id: string) => void;
     promote: (id: string, roomId: string, eventId: string) => boolean;
@@ -35,9 +37,16 @@ export function PendingSubmissionPane({
     if (!snapshot) pane?.dismiss(submissionId);
     else if (roomId && rootEventId) pane?.promote(submissionId, roomId, rootEventId);
   }, [pane, roomId, rootEventId, snapshot, submissionId]);
-  if (!snapshot) return null;
+  if (
+    !snapshot ||
+    (context &&
+      (snapshot.composerContext.roomId !== context.roomId ||
+        snapshot.composerContext.threadId !== context.threadId))
+  )
+    return null;
   const { phase, firstSendStarted, cancel, retry, sendTextOnly } = snapshot;
-  if (!pane && (phase === 'sent' || (phase === 'failed' && !retry && !sendTextOnly))) return null;
+  if (!pane && (phase === 'sent' || (phase === 'failed' && !retry && !sendTextOnly && !cancel)))
+    return null;
   return (
     <Surface
       level="panel"

@@ -13,6 +13,7 @@ import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
 import { readPendingSubmission } from '../pendingSubmissions';
 import { RoomInput } from '../RoomInput';
+import { PendingSubmissionPane } from '../PendingSubmissionPane';
 import { UploadBoardHeader } from '../upload/UploadBoard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
 import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
@@ -6070,9 +6071,13 @@ describe("RoomInput as Home's ask field", () => {
       stageComposerText('Queued follow-up');
       resetEditorOnNextSend();
       await act(async () => getPrimarySendButton(renderer).props.onClick());
-      const rows = renderer.root.findAll(
-        (node) => node.type === 'div' && node.props['data-pending-submission'] === 'row'
-      );
+      expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toEqual([]);
+      const rows = renderer.root.findAllByType(PendingSubmissionPane);
+      expect(
+        rows.map(
+          ({ props }) => readPendingSubmission(mxState as never, props.submissionId)?.captionPreview
+        )
+      ).toEqual(['Captured caption', 'Queued follow-up']);
       expect(rows).toHaveLength(2);
       expect(
         rows[0]?.findAll((node) => node.props.children === 'Captured caption').length
@@ -6085,9 +6090,7 @@ describe("RoomInput as Home's ask field", () => {
       expect(
         mxState.sendMessage.mock.calls.map(([, content]) => (content as { body?: string }).body)
       ).toEqual(['notes.txt', 'Captured caption', 'Queued follow-up']);
-      expect(
-        renderer.root.findAll((node) => node.props['data-pending-submission'] === 'row')
-      ).toHaveLength(0);
+      expect(renderer.root.findAllByType(PendingSubmissionPane)).toHaveLength(0);
       await act(async () => renderer.unmount());
     }
   );

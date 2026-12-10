@@ -410,20 +410,24 @@ describe('composer', () => {
       await act(async () => {
         await sendButtonProps.onSend('steer');
       });
-      expect(state.startSendSession).toHaveBeenCalledWith({
-        textContent: undefined,
-        midTurnMode: 'steer',
-        explicitMidTurnMode: true,
-      });
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: undefined,
+          midTurnMode: 'steer',
+          explicitMidTurnMode: true,
+        })
+      );
       state.startSendSession.mockClear();
       await act(async () => {
         await sendButtonProps.onSend();
       });
-      expect(state.startSendSession).toHaveBeenCalledWith({
-        textContent: undefined,
-        midTurnMode: 'queue',
-        explicitMidTurnMode: false,
-      });
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: undefined,
+          midTurnMode: 'queue',
+          explicitMidTurnMode: false,
+        })
+      );
     });
 
     it('disables the Send button menu when staged files all have upload errors', async () => {

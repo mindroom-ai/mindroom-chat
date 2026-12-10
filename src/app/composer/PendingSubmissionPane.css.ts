@@ -12,6 +12,8 @@ export const Pane = style({
 
 export const Row = style({
   marginBlockEnd: config.space.S200,
+  maxBlockSize: 'min(25dvh, 12rem)',
+  overflow: 'auto',
   borderRadius: config.radii.R400,
 });
 

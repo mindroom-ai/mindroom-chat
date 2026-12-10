@@ -108,6 +108,7 @@ type SendSession = RoomInputSendSessionState & {
   projection?: SubmissionProjection;
   publish?: (phase: PendingSubmissionSnapshot['phase'], error?: unknown) => void;
   error?: unknown;
+  releasedFiles?: TUploadContent[];
   /** The thread its root opened (Compact): the session parks for that thread's composer. */
   openedThreadId?: string;
   /**
@@ -127,6 +128,7 @@ type SessionComposer = {
   retryUpload?: (item: TUploadItem) => void;
   /** Puts a caption back: in the editor while it shows `context`, else in its stored draft. */
   restoreText: (context: ComposerContext, fragment: Descendant[]) => void;
+  restoreStoredText?: UseRoomInputSendSessionControllerOptions['restoreComposerFallbackForRoom'];
   /**
    * Reports a sent room message, only while the composer is mounted and shows `context`: true when
    * that opened the message's thread.
@@ -166,17 +168,14 @@ type SendSlot = {
  * opening it can unmount that composer at once, which parks the session for that thread.
  */
 const reportSentFromSession = (session: SendSession, eventId: string) => {
-  if (session.projection?.paneOpened) {
-    if (session.openedThreadId || session.rootEventId !== eventId) return;
-    if (session.projection.thread?.promote(session.submissionId, session.roomId, eventId)) {
-      session.openedThreadId = eventId;
-    }
-    return;
-  }
+  const paneOpened = session.projection?.paneOpened;
+  if (paneOpened && (session.openedThreadId || session.rootEventId !== eventId)) return;
+
   session.openedThreadId = eventId;
-  if (!session.composer.reportSent(session.composerContext, eventId)) {
-    session.openedThreadId = undefined;
-  }
+  const opened = paneOpened
+    ? session.projection?.thread?.promote(session.submissionId, session.roomId, eventId)
+    : session.composer.reportSent(session.composerContext, eventId);
+  if (!opened) session.openedThreadId = undefined;
 };
 
 /**
@@ -250,6 +249,8 @@ export type RoomInputSendContext = {
 export type StartRoomInputSendSessionOptions = {
   submissionId?: string;
   projection?: SubmissionProjection;
+  /** Released by an earlier submission; a queued caption must not claim them. */
+  skipFiles?: TUploadContent[];
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
   /** True when `midTurnMode` was explicitly picked from the Send menu rather than defaulted. */
@@ -466,7 +467,7 @@ const consumeSessionText = (session: SendSession) => {
   callback?.();
 };
 
-const restoreComposerFallback = (session: SendSession) => {
+const restoreComposerFallback = (session: SendSession, accountExit = false) => {
   // A caption that failed before it had a row of its own (its long-text file did not
   // upload, or an earlier upload of a lifecycle-complete send failed) goes back into the
   // composer instead of parking in the session: by then the uploads have left the board, so
@@ -474,7 +475,11 @@ const restoreComposerFallback = (session: SendSession) => {
   session.textPending = false;
   const fragment = session.composerFallback;
   session.composerFallback = undefined;
-  if (fragment) session.composer.restoreText(session.composerContext, fragment);
+  if (fragment) {
+    const { roomId, threadId } = session.composerContext;
+    if (accountExit) session.composer.restoreStoredText?.(roomId, fragment, threadId);
+    else session.composer.restoreText(session.composerContext, fragment);
+  }
   consumeSessionText(session);
 };
 
@@ -797,7 +802,7 @@ export const useRoomInputSendSessionController = ({
   );
 
   const clearSendSession = useCallback(
-    (sendSlot: SendSlot) => {
+    (sendSlot: SendSlot, accountExit = false) => {
       const session = sendSlot.session;
       sendSlot.session = undefined;
       busySlotsOf(mx).delete(sendSlot);
@@ -806,8 +811,11 @@ export const useRoomInputSendSessionController = ({
       sendSlot.adopted = false;
       if (sendSlot.queued.length === 0) sendSlot.unpark?.();
       if (session) {
+        if (session.cancelled || (session.holdTextOnFailure && session.textPending)) {
+          session.releasedFiles ??= session.orderedFiles;
+        }
         if (session.textPending && (session.holdTextOnFailure || session.cancelled)) {
-          restoreComposerFallback(session);
+          restoreComposerFallback(session, accountExit);
         }
         session.composer.attachments.clearEnrollment(session.orderedFiles);
         if (!session.textPending) consumeSessionText(session);
@@ -951,6 +959,7 @@ export const useRoomInputSendSessionController = ({
       {
         submissionId,
         projection,
+        skipFiles,
         textContent,
         midTurnMode,
         explicitMidTurnMode = false,
@@ -974,6 +983,7 @@ export const useRoomInputSendSessionController = ({
         buildUploadMessageContent,
         clearReplyDraft,
         restoreText,
+        restoreStoredText: restoreComposerFallbackForRoom,
         retryUpload,
         reportSent,
         mounted: isMounted,
@@ -1094,6 +1104,7 @@ export const useRoomInputSendSessionController = ({
                 {
                   submissionId,
                   projection,
+                  skipFiles: [...(skipFiles ?? []), ...(existingSession.releasedFiles ?? [])],
                   textContent,
                   midTurnMode: resolvedMidTurnMode,
                   explicitMidTurnMode,
@@ -1157,6 +1168,7 @@ export const useRoomInputSendSessionController = ({
       // A file goes with one send at a time: one another send or background handoff holds stays
       // with that one.
       const heldFiles = new Set([
+        ...(skipFiles ?? []),
         ...[...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? []),
         ...(batch ? [] : enrolled.map((item) => item.file)),
       ]);
@@ -1251,7 +1263,7 @@ export const useRoomInputSendSessionController = ({
         const abort = (accountExit: boolean) => {
           if (!isCurrent()) return;
           session.cancelled = true;
-          clearSendSession(activeSlot);
+          clearSendSession(activeSlot, accountExit);
           if (!accountExit && !activeSlot.processing) releaseQueuedSends(activeSlot);
         };
         const owner = {
@@ -1275,6 +1287,7 @@ export const useRoomInputSendSessionController = ({
           )
             return;
           const files = session.orderedFiles;
+          session.releasedFiles = files;
           session.orderedFiles = [];
           session.blockedRoot = false;
           session.failedFiles.clear();
@@ -1336,7 +1349,10 @@ export const useRoomInputSendSessionController = ({
               firstSendStarted: session.firstSendStarted,
               canSendTextOnly: textOnly,
               error,
-              cancel: !session.firstSendStarted ? cancel : undefined,
+              cancel:
+                !session.firstSendStarted && (phase !== 'failed' || actionable)
+                  ? cancel
+                  : undefined,
               retry:
                 actionable &&
                 (session.blockedRoot || (session.composer.retryUpload && retryableFiles().size > 0))
@@ -1351,11 +1367,18 @@ export const useRoomInputSendSessionController = ({
           !session.projection.paneOpened &&
           waitingOnFiles &&
           session.mode !== 'existing-thread' &&
+          !sendContext.replyDraft &&
+          !textContent?.['m.relates_to'] &&
           !forkStart &&
           session.projection.thread?.open(id)
         ) {
           session.projection = { ...session.projection, paneOpened: true };
           session.holdTextOnFailure = true;
+          // Start any file whose card has not mounted yet before the full-width pane takes over.
+          sendItems.forEach((item) => {
+            const status = uploadByFile.get(item.file)?.status;
+            if (status === UploadStatus.Idle) composer.retryUpload?.(item);
+          });
         }
         session.publish('uploading');
       } else if (submissionId) {
@@ -1398,6 +1421,7 @@ export const useRoomInputSendSessionController = ({
       buildUploadMessageContent,
       clearReplyDraft,
       restoreText,
+      restoreComposerFallbackForRoom,
       retryUpload,
       reportSent,
       isMounted,

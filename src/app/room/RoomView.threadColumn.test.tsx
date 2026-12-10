@@ -34,13 +34,16 @@ import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThre
 import { shownConversationViewsAtom } from '../navigation/conversationView';
 import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import type { ThreadContextBannerProps } from '../threads/ThreadContextBanner';
-import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import {
+  getRoomInputDraftKey,
+  roomIdToMsgDraftAtomFamily,
+  roomUploadAtomFamily,
+} from '../composer/roomInputDrafts';
 import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayerContext';
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import { PanelRow } from '../members/PanelRow';
 import { clearPendingSubmission, publishPendingSubmission } from '../composer/pendingSubmissions';
-import { roomUploadAtomFamily } from '../composer/roomInputDrafts';
 import type { RoomInputProps } from '../composer/RoomInput';
 import type { RoomHeaderSlotComponent } from '../plugins/registry';
 import { runShortcut } from '../shortcuts/useShortcut';

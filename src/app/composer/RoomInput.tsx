@@ -1478,7 +1478,12 @@ export function RoomInput({
       )}
       {[...new Set([deferredSendPending, ...sessions.pendingSubmissionIds])].map((id) =>
         id && id !== visiblePendingThreadId ? (
-          <PendingSubmissionPane key={id} mx={mx} submissionId={id} />
+          <PendingSubmissionPane
+            key={id}
+            mx={mx}
+            submissionId={id}
+            context={{ roomId, threadId: draftThreadId }}
+          />
         ) : null
       )}
       {recorder}

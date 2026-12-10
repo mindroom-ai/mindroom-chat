@@ -113,8 +113,10 @@ export const usePendingSubmission = (mx: MatrixClient, id?: string, pane = false
     () => readPendingSubmission(mx, id)
   );
 
-export const submissionCaption = (content?: IContent) =>
-  typeof content?.body === 'string' ? content.body.trim() : '';
+export const submissionCaption = (content?: IContent) => {
+  const caption = typeof content?.body === 'string' ? content.body.trim() : '';
+  return caption.length > 400 ? `${caption.slice(0, 400)}…` : caption;
+};
 
 export const hasSubmissionPasteMarker = (content?: IContent) =>
   [content?.body, content?.formatted_body].some(

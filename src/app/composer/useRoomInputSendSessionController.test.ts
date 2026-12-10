@@ -474,6 +474,27 @@ describe('pending submissions', () => {
     unmount();
   });
 
+  it('does not let a queued follow-up claim the cancelled submission’s files', async () => {
+    const { api, mx, unmount } = renderHarness({ threadId: '$existing' });
+    const { file, started } = start(api);
+    await started;
+    await act(async () =>
+      api.startSendSession({
+        submissionId: 'follow-up',
+        textContent: { msgtype: 'm.text', body: 'next message' },
+        projection: { origin: 'room' },
+      })
+    );
+    await act(async () => {
+      changeUpload(api, successUpload(file));
+      readPendingSubmission(mx as never, id)?.cancel?.();
+    });
+    expect(sentBodies(mx)).toEqual(['next message']);
+    expect(api.selectedFilesRef.current.map((item) => item.file)).toEqual([file]);
+    expect(readPendingSubmission(mx as never, 'follow-up')).toBeUndefined();
+    unmount();
+  });
+
   it('ignores a stale Cancel after the first Matrix call and sends the same marked multipart submission', async () => {
     const { api, mx, unmount } = renderHarness();
     const root = createDeferred<{ event_id: string }>();
