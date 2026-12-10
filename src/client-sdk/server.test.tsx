@@ -287,6 +287,32 @@ describe('useMindroomServerStatus', () => {
     ]);
   });
 
+  it.each(['request', 'send'] as const)(
+    'does not replay a dispatched SDK %s mutation with an extra idempotent field',
+    async (method) => {
+      const matrix = joinedAgentRoom();
+      const answers = fakeFetch();
+      const found = server(DEPLOYMENT);
+      if (!found) throw new Error('expected a hybrid server');
+      await found.token();
+
+      answers.route.mockImplementationOnce(() => {
+        throw new TypeError('direct connection lost');
+      });
+      const path = '/api/github/request';
+      const init = { method: 'POST', idempotent: true };
+      await expect(found[method](path, init)).rejects.toMatchObject({
+        status: 0,
+        outcomeUnknown: true,
+      });
+      expect(answers.signIns()).toBe(1);
+      expect(answers.routes()).toEqual([`${DEPLOYMENT}${path}`]);
+      expect(answers.last()?.init.method).toBe('POST');
+      expect(matrix.hellos).toHaveLength(0);
+      expect(matrix.requests).toHaveLength(0);
+    }
+  );
+
   it('exposes stable HTTP without a server in a joined Matrix-only room after pending settles', async () => {
     const matrix = joinedAgentRoom();
     const answer = bindingAnswer();
