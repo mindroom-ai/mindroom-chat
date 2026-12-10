@@ -100,14 +100,13 @@ const installationKey = (
   roomId: string,
   route: MindroomTransport
 ) => {
-  if (route.directOrigin) return route.directOrigin;
   const room = mx.getRoom(roomId);
-  if (!room) return route.key;
-  // Use an installation's bound router when available, not its room-local accounts roster.
-  // Legacy rooms have only the same-homeserver agent MXIDs used for Matrix HTTP peer discovery.
+  if (!room) return route.directOrigin ?? route.key;
+  // Distinct bound routers can share a deployment fallback origin.
   const router = roomBoundRoster(room)?.boundUserId;
   if (router && getMxIdServer(router) === getMxIdServer(viewerId)) return router;
-  return joinedModelCandidates(mx, room).sort()[0] ?? route.key;
+  // Legacy rooms without a direct origin use the same-homeserver Matrix HTTP peer candidates.
+  return route.directOrigin ?? joinedModelCandidates(mx, room).sort()[0] ?? route.key;
 };
 
 /** Viewer-authenticated instance rosters for the invite picker's display, not room trust or grants. */
@@ -149,7 +148,8 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
     }
     const routes: MindroomTransport[] = [];
     for (const [id, route] of roomMap) {
-      if (!route.hasMatrix || (id === roomId && roomTransport?.hasMatrix)) continue;
+      if (!route.hasMatrix) continue;
+      if (id === roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed) continue;
       if (route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
       const key = installationKey(mx, viewerId, id, route);
       if (installations.has(key)) continue;

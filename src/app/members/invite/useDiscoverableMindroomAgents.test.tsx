@@ -16,6 +16,7 @@ import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
 import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import { readOpenIdBinding } from '../../matrix/openidAudience';
+import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
 import { useDiscoverableMindroomAgents } from './useDiscoverableMindroomAgents';
 
 const VIEWER = '@alice:example.org';
@@ -62,6 +63,19 @@ const addRoom = (mx: MatrixClient, name: string, carrier?: string, origin?: stri
   vi.spyOn(room, 'loadMembersIfNeeded').mockResolvedValue(true);
   mx.store.storeRoom(room);
   return room;
+};
+
+const bindRouter = (room: Room, router: string) => {
+  const state = { room_id: room.roomId, state_key: '', sender: router };
+  room.currentState.setStateEvents([
+    new MatrixEvent({ ...state, type: 'm.room.create', content: { room_version: '11' } }),
+    new MatrixEvent({
+      ...state,
+      type: 'm.room.power_levels',
+      content: { users: { [router]: 100 } },
+    }),
+    new MatrixEvent({ ...state, type: MINDROOM_ROUTER_STATE_EVENT, content: { user_id: router } }),
+  ]);
 };
 
 const mount = (
@@ -208,10 +222,34 @@ it('waits for the matching primary query and treats an empty 200 as success', as
   expect(matrixSend).not.toHaveBeenCalled();
 });
 
-it('uses a different Matrix room if the current hybrid route returns 404', async () => {
+it('falls back to the current room Matrix carrier when its direct endpoint returns 404', async () => {
   const mx = client();
-  const room = addRoom(mx, 'current', agent, DEPLOYMENT);
-  const carrier = addRoom(mx, 'other', agent, DEPLOYMENT);
+  const room = addRoom(mx, 'current', agent);
+  const primary = deferredResponse();
+  send.mockReturnValueOnce(primary.promise);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents()));
+  const { result } = mount(mx, room, { apiUrl: DEPLOYMENT });
+
+  await act(async () => {});
+  expect(matrixSend).not.toHaveBeenCalled();
+  await act(async () => primary.resolve(new Response(null, { status: 404 })));
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
+    PATH,
+    expect.objectContaining({ carrier: 'matrix', background: true })
+  );
+  expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
+});
+
+it('only probes one Matrix room per bound router after a shared direct endpoint returns 404', async () => {
+  const mx = client();
+  const room = addRoom(mx, 'current', agent);
+  const other = addRoom(mx, 'other', OTHER_AGENT);
+  bindRouter(room, agent);
+  bindRouter(other, agent);
   send.mockResolvedValueOnce(new Response(null, { status: 404 }));
   const matrixSend = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
@@ -221,7 +259,27 @@ it('uses a different Matrix room if the current hybrid route returns 404', async
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
   expect(send).toHaveBeenCalledTimes(1);
   expect(matrixSend).toHaveBeenCalledTimes(1);
-  expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
+});
+
+it('discovers distinct bound routers behind the same unsupported deployment URL', async () => {
+  const mx = client();
+  const first = addRoom(mx, 'first', agent);
+  const second = addRoom(mx, 'second', OTHER_AGENT);
+  bindRouter(first, agent);
+  bindRouter(second, OTHER_AGENT);
+  send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json({ agents: [] }))
+    .mockResolvedValueOnce(Response.json(agents()));
+  const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(matrixSend.mock.contexts).toEqual([
+    expect.objectContaining({ target: expect.objectContaining({ roomId: first.roomId }) }),
+    expect.objectContaining({ target: expect.objectContaining({ roomId: second.roomId }) }),
+  ]);
 });
 
 it('unions a Matrix-only roster with a successful direct roster from the preference', async () => {
