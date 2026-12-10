@@ -7,6 +7,7 @@ export const isMatrixHttpRoute = (path: string, method = 'GET'): boolean => {
   const verb = method.toUpperCase();
   if (!isHttpMethod(verb)) return false;
   if (path === '/api/plugins' || path === '/api/github/status') return verb === 'GET';
+  if (path === '/api/client/agents') return verb === 'GET';
   if (path === '/api/github/request') return verb === 'POST';
   return /^\/api\/(?:plugins\/[^/]+\/.*|client\/triggers|calls\/v1\/rooms\/[^/]+\/agents|rooms\/[^/]+\/(?:workspaces|terminals|agents\/[^/]+\/(?:profile|terminals(?:\/[^/]+)?|workspace\/(?:entry|file|folder|move))|triggers(?:\/[^/]+)?)|composer\/v1\/(?:status|rewrite)|dictation\/v1\/(?:status|transcribe)|call-transcripts\/v1\/(?:rooms\/[^/]+\/call|calls\/[^/]+\/(?:leave|pause|speech)))$/.test(
     path
