@@ -17,6 +17,8 @@ import {
   type Room,
   RoomEvent,
   type RoomEventHandlerMap,
+  type Thread,
+  ThreadEvent,
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { RoomToUnread, Unread, UnreadInfo } from '../types/room';
@@ -263,14 +265,29 @@ export const useBindRoomToUnreadAtom = (
         if (pendingCounts.has(room.roomId)) update(room);
       });
     };
-    const countListeners = new Map<Room, () => void>();
-    const watchCounts = (room: Room) => {
-      if (countListeners.has(room)) return;
-      const listener = () => updateAfterCounts(room);
-      room.on(RoomEvent.UnreadNotifications, listener);
-      countListeners.set(room, listener);
+    const stopWatchingRooms = new Map<Room, () => void>();
+    const watchRoom = (room: Room) => {
+      if (stopWatchingRooms.has(room)) return;
+      const onCounts = () => updateAfterCounts(room);
+      const onThread = (thread?: Thread) => {
+        if (
+          thread?.rootEvent &&
+          ((room.getRoomUnreadNotificationCount?.(NotificationCountType.Total) ?? 0) > 0 ||
+            (room.getRoomUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0) > 0)
+        ) {
+          updateAfterCounts(room);
+        }
+      };
+      room.on(RoomEvent.UnreadNotifications, onCounts);
+      room.on(ThreadEvent.New, onThread);
+      room.on(ThreadEvent.Update, onThread);
+      stopWatchingRooms.set(room, () => {
+        room.removeListener(RoomEvent.UnreadNotifications, onCounts);
+        room.removeListener(ThreadEvent.New, onThread);
+        room.removeListener(ThreadEvent.Update, onThread);
+      });
     };
-    initialRooms.forEach(watchCounts);
+    initialRooms.forEach(watchRoom);
 
     const scheduleRoom = (roomId: string) => {
       const room = mx.getRoom(roomId);
@@ -300,7 +317,13 @@ export const useBindRoomToUnreadAtom = (
       if (!room || removed || reactionOrEditEvent(event)) return;
       if (data.liveEvent && !toStartOfTimeline) {
         update(room);
-      } else if (data.timeline === room.getLiveTimeline()) {
+        return;
+      }
+      const timelineSet = data.timeline?.getTimelineSet?.();
+      if (
+        data.timeline === room.getLiveTimeline() ||
+        (timelineSet && room.threadsTimelineSets?.some((list) => list === timelineSet))
+      ) {
         // Pagination and cache hydration can reveal suppressed roots without a count event.
         updateAfterCounts(room);
       }
@@ -316,7 +339,7 @@ export const useBindRoomToUnreadAtom = (
       );
     };
     const handleRoom = (room: Room) => {
-      watchCounts(room);
+      watchRoom(room);
       update(room);
     };
     const handleDeleteRoom = (roomId: string) => setEntry(roomId, { type: 'DELETE', roomId });
@@ -341,9 +364,7 @@ export const useBindRoomToUnreadAtom = (
       mx.removeListener(ClientEvent.Room, handleRoom);
       mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
       mx.removeListener(ClientEvent.AccountData, handleAccountData);
-      countListeners.forEach((listener, room) =>
-        room.removeListener(RoomEvent.UnreadNotifications, listener)
-      );
+      stopWatchingRooms.forEach((stop) => stop());
     };
   }, [mx, setUnread, store]);
 };

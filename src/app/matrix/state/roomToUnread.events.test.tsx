@@ -3,7 +3,14 @@ import { EventEmitter } from 'events';
 import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { ReactNode } from 'react';
-import { ClientEvent, MatrixEvent, ReceiptType, RelationType, RoomEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEvent,
+  ReceiptType,
+  RelationType,
+  RoomEvent,
+  ThreadEvent,
+} from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -73,6 +80,7 @@ const makeRoom = (roomId = '!desk:example.org') => {
     thread: { total: 0, highlight: 0 },
     membership: 'join',
     events: [] as MatrixEvent[],
+    threads: [] as { rootEvent?: MatrixEvent }[],
     read: undefined as MatrixEvent | undefined,
   };
   const liveTimeline = { getEvents: () => state.events };
@@ -91,7 +99,8 @@ const makeRoom = (roomId = '!desk:example.org') => {
     getEventReadUpTo: () => state.read?.getId() ?? null,
     getReadReceiptForUserId: () =>
       state.read && { eventId: state.read.getId(), data: { ts: state.read.getTs() } },
-    getThreads: () => [],
+    getThreads: () => state.threads,
+    threadsTimelineSets: [{}],
     hasThreadUnreadNotification: () => state.thread.total > 0,
   });
 };
@@ -194,6 +203,37 @@ describe('useBindRoomToUnreadAtom', () => {
       expect(entry()?.total).toBe(1);
       await afterCounts();
       expect(entry()).toBeUndefined();
+    }
+  );
+
+  it.each([ThreadEvent.New, ThreadEvent.Update, 'thread list pagination'])(
+    'recounts an ignored root loaded outside the live timeline by %s',
+    async (source) => {
+      const room = makeRoom();
+      room.state.main.total = 1;
+      const { mx, store, entry, unmount } = setUp(room);
+      ignoreThread(store, room.roomId, THREAD_ID, IGNORE);
+      await afterCounts();
+      expect(entry()?.total).toBe(1);
+
+      const rootEvent = message(THREAD_ID, room.roomId);
+      const thread = { rootEvent };
+      if (source === 'thread list pagination') {
+        mx.emit(RoomEvent.Timeline, rootEvent, room, true, false, {
+          liveEvent: false,
+          timeline: { getTimelineSet: () => room.threadsTimelineSets[0] },
+        });
+      } else {
+        room.emit(source, thread);
+      }
+      room.state.threads.push(thread);
+      expect(entry()?.total).toBe(1);
+      await afterCounts();
+      expect(entry()).toBeUndefined();
+
+      unmount();
+      expect(room.listenerCount(ThreadEvent.New)).toBe(0);
+      expect(room.listenerCount(ThreadEvent.Update)).toBe(0);
     }
   );
 

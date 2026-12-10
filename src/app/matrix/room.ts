@@ -806,23 +806,19 @@ export const getSuppressedMainUnreadCounts = (
   const encryptedRoom = room.hasEncryptionStateEvent?.();
   const loadedUnread = { total: 0, highlight: 0 };
   const loadedSuppressed = { total: 0, highlight: 0 };
+  const saturated = () =>
+    loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight;
 
-  for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    const event = timeline[index];
-    if (!event) continue;
-    const eventId = event.getId();
-    if (eventId === readUpToId || event.getTs() <= readTs) break;
+  // Also reports an own message that ends the live-timeline walk.
+  const classify = (event: MatrixEvent): boolean => {
     if (
       event.getStateKey() !== undefined ||
       event.isRedacted() ||
       relationType(event) === RelationType.Thread ||
       reactionOrEditEvent(event)
     )
-      continue;
-    if (event.getSender() === selfId) {
-      if (!isSilentScheduledEvent(event, room)) break;
-      continue;
-    }
+      return false;
+    if (event.getSender() === selfId) return !isSilentScheduledEvent(event, room);
     // encryptedRoomCounts already excludes silent scheduled events from local encrypted counts
     // and keeps sync-gap fallback counts conservative.
     if (
@@ -831,10 +827,11 @@ export const getSuppressedMainUnreadCounts = (
       !event.isDecryptionFailure() &&
       isSilentScheduledEvent(event, room)
     )
-      continue;
+      return false;
     const actions = mx.getPushActionsForEvent?.(event);
-    if (!actions?.notify) continue;
+    if (!actions?.notify) return false;
     // Visibility and notification counts differ: an RTC ring is a hidden reference that notifies.
+    const eventId = event.getId();
     const counts =
       !isSilentScheduledEvent(event, room) &&
       !(eventId && ignoredRootIds?.has(eventId)) &&
@@ -843,8 +840,47 @@ export const getSuppressedMainUnreadCounts = (
         : loadedSuppressed;
     counts.total += 1;
     if (actions.tweaks?.highlight) counts.highlight += 1;
-    if (loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight) {
-      return { total: 0, highlight: 0 };
+    return false;
+  };
+
+  const seenIds = new Set<string>();
+  let reachedReadBoundary = false;
+  for (let index = timeline.length - 1; index >= 0; index -= 1) {
+    const event = timeline[index];
+    if (!event) continue;
+    const eventId = event.getId();
+    if (eventId === readUpToId || event.getTs() <= readTs) {
+      reachedReadBoundary = true;
+      break;
+    }
+    if (eventId) {
+      if (seenIds.has(eventId)) continue;
+      seenIds.add(eventId);
+    }
+    if (classify(event)) {
+      reachedReadBoundary = true;
+      break;
+    }
+    if (saturated()) return { total: 0, highlight: 0 };
+  }
+
+  if (!reachedReadBoundary) {
+    // A limited sync can leave a root outside the live window but in the thread list or cache.
+    const classifyRoot = (root: MatrixEvent | undefined) => {
+      const id = root?.getId();
+      if (!root || !id || seenIds.has(id) || id === readUpToId) return;
+      if (root.getTs() <= readTs || root.getSender() === selfId) return;
+      seenIds.add(id);
+      classify(root);
+    };
+    for (const thread of room.getThreads?.() ?? []) {
+      classifyRoot(thread.rootEvent);
+      if (saturated()) return { total: 0, highlight: 0 };
+    }
+    for (const rootId of ignoredRootIds ?? []) {
+      if (seenIds.has(rootId)) continue;
+      classifyRoot(room.findEventById?.(rootId));
+      if (saturated()) return { total: 0, highlight: 0 };
     }
   }
   return {

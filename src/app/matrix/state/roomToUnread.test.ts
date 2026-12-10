@@ -56,10 +56,12 @@ const makeRoom = ({
   answeredRoots = [],
   events,
   highlight = 0,
+  knownEvents = [],
   membership = 'join',
   roomHighlight = highlight,
   readUpToEventId = null,
   threadHighlight = 0,
+  threadRoots = [],
   total = 0,
   roomTotal = total,
   threadTotal = 0,
@@ -68,16 +70,18 @@ const makeRoom = ({
   answeredRoots?: string[];
   events: MatrixEvent[];
   highlight?: number;
+  knownEvents?: MatrixEvent[];
   membership?: string;
   roomHighlight?: number;
   readUpToEventId?: string | null;
   threadHighlight?: number;
+  threadRoots?: MatrixEvent[];
   total?: number;
   roomTotal?: number;
   threadTotal?: number;
 }) =>
   ({
-    findEventById: vi.fn(() => undefined),
+    findEventById: vi.fn((id: string) => knownEvents.find((event) => event.getId() === id)),
     roomId: ROOM_ID,
     getEventReadUpTo: vi.fn(() => readUpToEventId),
     getLiveTimeline: vi.fn(() => ({
@@ -87,6 +91,7 @@ const makeRoom = ({
     getThread: vi.fn((rootId: string) =>
       answeredRoots.includes(rootId) ? { hasCurrentUserParticipated: true } : null
     ),
+    getThreads: () => threadRoots.map((rootEvent) => ({ rootEvent })),
     getUnreadNotificationCount: vi.fn((type: string) => {
       if (type === 'highlight') return highlight;
       return total;
@@ -204,6 +209,70 @@ describe('getRoomUnreadAction', () => {
   );
 
   it.each([
+    { source: 'unloaded', keepsCount: true },
+    { source: 'thread list', keepsCount: false },
+    { source: 'event lookup', keepsCount: false },
+  ])('reconciles an off-window ignored root ($source)', ({ source, keepsCount }) => {
+    const root = makeMessageEvent(THREAD_ID);
+    const room = makeRoom({
+      events: [],
+      threadRoots: source === 'thread list' ? [root] : [],
+      knownEvents: source === 'event lookup' ? [root] : [],
+      total: 1,
+    });
+
+    const ignored = new Set([THREAD_ID]);
+    expect(getRoomUnreadAction(makeClient() as never, room as never, ignored)).toEqual(
+      keepsCount
+        ? { type: 'PUT', unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 0 } }
+        : { type: 'DELETE', roomId: ROOM_ID }
+    );
+  });
+
+  it.each([1, 2])('preserves an off-window unread root alongside an ignored root (%i)', (total) => {
+    const room = makeRoom({
+      events: [],
+      threadRoots: [makeMessageEvent(THREAD_ID), makeMessageEvent('$unread')],
+      total,
+      highlight: 1,
+    });
+    const mx = makeClient();
+    mx.getPushActionsForEvent.mockReturnValue({ notify: true, tweaks: { highlight: true } });
+
+    const ignored = new Set([THREAD_ID]);
+    expect(getRoomUnreadAction(mx as never, room as never, ignored)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 1 },
+    });
+  });
+
+  it('only counts a root once across the live timeline and thread list', () => {
+    const root = makeMessageEvent(THREAD_ID);
+    const room = makeRoom({ events: [root], threadRoots: [root], knownEvents: [root], total: 2 });
+
+    const ignored = new Set([THREAD_ID]);
+    expect(getRoomUnreadAction(makeClient() as never, room as never, ignored)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 0 },
+    });
+  });
+
+  it('does not look outside the live timeline after reaching the read marker', () => {
+    const room = makeRoom({
+      events: [makeMessageEvent('$read')],
+      readUpToEventId: '$read',
+      threadRoots: [makeMessageEvent(THREAD_ID)],
+      total: 1,
+    });
+
+    const ignored = new Set([THREAD_ID]);
+    expect(getRoomUnreadAction(makeClient() as never, room as never, ignored)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 0 },
+    });
+  });
+
+  it.each([
     { type: SILENT_SCHEDULE_RUN_EVENT_TYPE, keepsCount: false },
     { type: 'm.room.encrypted', keepsCount: true },
   ])(
@@ -232,6 +301,16 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
   it('leaves the room read when the main count is a root opened on this device', () => {
     seen('$root');
     const room = makeRoom({ events: [makeMessageEvent('$root')], total: 1 });
+
+    expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+      type: 'DELETE',
+      roomId: ROOM_ID,
+    });
+  });
+
+  it('suppresses a seen root loaded only in the thread list', () => {
+    seen(THREAD_ID);
+    const room = makeRoom({ events: [], threadRoots: [makeMessageEvent(THREAD_ID)], total: 1 });
 
     expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
       type: 'DELETE',
