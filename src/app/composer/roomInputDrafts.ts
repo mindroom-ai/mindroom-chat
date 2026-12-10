@@ -29,6 +29,7 @@ import {
 import { composerStateKey } from '../navigation/conversationView';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
+import type { ThreadForkRef } from '../event-store/threads/threadFork';
 
 // TUploadItem is declared with the upload state; this module keeps exporting it.
 export type { TUploadItem } from '../matrix/state/upload';
@@ -96,16 +97,19 @@ export const getHomeAskDraftKey = (userId: string): string => JSON.stringify([us
 export const getSpaceThreadsDraftKey = (userId: string, spaceId: string): string =>
   JSON.stringify([userId, null, 'space-threads', spaceId]);
 
-const isSpaceThreadsDraftKey = (draftKey: string): boolean => {
+export const parseSpaceThreadsDraftKey = (draftKey: string): string | undefined => {
   const parsed = parseDraftKey(draftKey);
-  return (
-    parsed.length === 4 &&
+  return parsed.length === 4 &&
     typeof parsed[0] === 'string' &&
     parsed[1] === null &&
     parsed[2] === 'space-threads' &&
     typeof parsed[3] === 'string'
-  );
+    ? parsed[3]
+    : undefined;
 };
+
+const isSpaceThreadsDraftKey = (draftKey: string): boolean =>
+  parseSpaceThreadsDraftKey(draftKey) !== undefined;
 
 /** Where Home's ask draft goes: the agent and the room, null for a direct chat yet to start. */
 export type HomeAskDestination = {
@@ -594,11 +598,19 @@ export type DetachedDictationSend = {
   readonly abort: () => void;
 };
 
-/** Non-blocking shell notice when a detached dictation send fails or detects no speech off-thread. */
+export type DetachedDictationErrorTarget =
+  | { kind: 'thread'; roomId: string; threadId: string; threadTitle?: string }
+  | { kind: 'fork'; roomId: string; forkFrom: ThreadForkRef; threadTitle?: string }
+  | { kind: 'room'; roomId: string }
+  | { kind: 'spaceThreads'; spaceId: string; spaceName?: string }
+  | { kind: 'home' };
+
+/** Non-blocking shell notice when a detached dictation send fails or detects no speech elsewhere. */
 export type DetachedDictationError = {
   readonly ownerKey: string;
   readonly roomName: string;
   readonly kind: 'failed' | 'noSpeech';
+  readonly target: DetachedDictationErrorTarget;
 };
 
 /** In-flight and failed background Finish & Send dictations, keyed by stable composer send key. */

@@ -9,13 +9,20 @@ import {
   type Editor,
 } from 'slate';
 import { createParagraphElement, isEmptyEditor, withInlineElements } from '../../editor/utils';
+import type { ThreadForkRef } from '../../event-store/threads/threadFork';
+import {
+  resolveThreadRootPreviewText,
+  resolveThreadSummaryInfo,
+} from '../../event-store/threads/threadPresentation';
+import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
-import { listSessions } from '../../matrix/session/sessions';
+import { createSessionId, listSessions } from '../../matrix/session/sessions';
 import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
+import { revealDirectionControls } from '../../ui/directional';
 import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
 import {
@@ -26,9 +33,11 @@ import {
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
+  parseSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomUploadAtomFamily,
   type DetachedDictationError,
+  type DetachedDictationErrorTarget,
   type DetachedDictationSend,
   type IReplyDraft,
 } from '../roomInputDrafts';
@@ -170,6 +179,7 @@ export type StartDetachedDictationSendInput = {
   commandsSnapshot: Record<string, SlashCommand>;
   mindroomCommands: readonly AgentCommandItem[];
   ask?: DetachedDictationAsk;
+  forkFrom?: ThreadForkRef;
   attachments: RoomInputAttachmentAccess;
   sessions: {
     startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
@@ -203,7 +213,6 @@ export type HandoffComposerDictationInput = Omit<
   threadId?: string;
   replyDraft?: IReplyDraft;
   threadingEnabled: boolean;
-  forkFrom?: unknown;
   savedSelection: BaseRange | null;
   commands: Record<string, SlashCommand>;
   preExistingContent?: IContent;
@@ -277,6 +286,63 @@ export const handoffComposerDictationSend = (
     rootModel,
     commandsSnapshot: { ...params.commands },
   });
+};
+
+const resolveThreadTitle = (
+  mx: MatrixClient,
+  roomId: string,
+  threadId: string
+): string | undefined => {
+  const room = mx.getRoom?.(roomId);
+  const thread = room?.getThread?.(threadId);
+  const baseUrl = mx.getHomeserverUrl?.();
+  const userId = mx.getUserId?.();
+  const sessionId = baseUrl && userId ? createSessionId(baseUrl, userId) : undefined;
+  const summary = resolveThreadSummaryInfo({
+    preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, roomId).get(threadId),
+    thread,
+  })?.summaryText;
+  const preview = () =>
+    room &&
+    resolveThreadRootPreviewText({
+      room,
+      rootEvent: thread?.rootEvent ?? room.findEventById?.(threadId),
+      threadRootId: threadId,
+    });
+  const title = summary?.trim() || preview()?.trim();
+  return title ? revealDirectionControls(title) : undefined;
+};
+
+const resolveErrorTarget = ({
+  mx,
+  ask,
+  ownerKey,
+  forkFrom,
+  sendContext: { roomId, threadId },
+}: StartDetachedDictationSendInput): DetachedDictationErrorTarget => {
+  if (ask) return { kind: 'home' };
+  const spaceId = parseSpaceThreadsDraftKey(ownerKey);
+  if (spaceId !== undefined) {
+    return {
+      kind: 'spaceThreads',
+      spaceId,
+      spaceName: mx.getRoom?.(spaceId)?.name?.trim() || undefined,
+    };
+  }
+  if (forkFrom) {
+    const threadTitle = resolveThreadTitle(mx, forkFrom.roomId ?? roomId, forkFrom.threadId);
+    return { kind: 'fork', roomId, forkFrom, threadTitle };
+  }
+  if (threadId) {
+    return {
+      kind: 'thread',
+      roomId,
+      threadId,
+      threadTitle: resolveThreadTitle(mx, roomId, threadId),
+    };
+  }
+  // An upload can create a thread for the send, but the retry still lives in the original composer.
+  return { kind: 'room', roomId };
 };
 
 /** Hands a recording/paused dictation session off to finish and send in the background. */
@@ -415,15 +481,18 @@ export const startDetachedDictationSend = (
     return currentEntry;
   };
 
+  const showError = (kind: DetachedDictationError['kind']) => {
+    store.set(detachedDictationErrorAtom, {
+      ownerKey,
+      roomName: input.roomName,
+      kind,
+      target: resolveErrorTarget(input),
+    });
+  };
+
   const markFailed = (errorMessage?: string) => {
     setEntryStatus('failed', errorMessage);
-    if (!getMountedOwner(store, ownerKey)) {
-      store.set(detachedDictationErrorAtom, {
-        ownerKey,
-        roomName: input.roomName,
-        kind: 'failed',
-      });
-    }
+    if (!getMountedOwner(store, ownerKey)) showError('failed');
   };
 
   const detectBlockedSlashCommand = (
@@ -623,11 +692,7 @@ export const startDetachedDictationSend = (
       if (mountedOwner) {
         mountedOwner.onNoSpeech();
       } else {
-        store.set(detachedDictationErrorAtom, {
-          ownerKey,
-          roomName: input.roomName,
-          kind: 'noSpeech',
-        });
+        showError('noSpeech');
       }
       return;
     }

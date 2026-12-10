@@ -47,7 +47,10 @@ import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { incomingPairInviteAtom } from '../desktop-access/incomingPairInviteAtom';
-import { imageViewerOpenAtom } from '../navigation/imageViewerState';
+import {
+  imageViewerNavigationCloseAtom,
+  imageViewerOpenAtom,
+} from '../navigation/imageViewerState';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import {
   phoneNavDrawerOpenAtom,
@@ -175,6 +178,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(helpMenuOpenAtom),
   toInitial(tourAtom),
   toInitial(imageViewerOpenAtom),
+  toInitial(imageViewerNavigationCloseAtom),
   toInitial(phoneNavDrawerOpenAtom),
   toInitial(phoneNavSlotAtom),
   toInitial(phoneNavSectionRootAtom),

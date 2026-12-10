@@ -7,7 +7,10 @@ import { revealDirectionControls } from '../../ui/directional';
 import { ImageViewer } from '../viewers/ImageViewer';
 import { useViewerFrame, viewerTrapOptions } from './viewerFrame';
 import { PINCH_SURFACE_ATTRIBUTE } from '../../theme/usePinchToZoom';
-import { imageViewerOpenAtom } from '../../navigation/imageViewerState';
+import {
+  imageViewerNavigationCloseAtom,
+  imageViewerOpenAtom,
+} from '../../navigation/imageViewerState';
 import {
   isInteractiveSwipeActive,
   wasInteractiveSwipeAbortedEvent,
@@ -40,6 +43,7 @@ const withoutViewerMarker = (state: HistoryState): Record<string, unknown> => {
  */
 const useViewerHistoryEntry = (open: boolean, close: () => void) => {
   const closeRef = useLatestRef(close);
+  const setNavigationClose = useSetAtom(imageViewerNavigationCloseAtom);
   useEffect(() => {
     if (!open) return undefined;
     const { history } = window;
@@ -60,15 +64,21 @@ const useViewerHistoryEntry = (open: boolean, close: () => void) => {
         history.replaceState(withoutViewerMarker(history.state as HistoryState), '');
       }
     };
+    const closeForNavigation = () => {
+      handlePageHide();
+      closeRef.current();
+    };
+    setNavigationClose(() => closeForNavigation);
 
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('pagehide', handlePageHide);
     return () => {
+      setNavigationClose((current) => (current === closeForNavigation ? undefined : current));
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('pagehide', handlePageHide);
       if (!consumed && hasViewerMarker(history.state as HistoryState)) history.back();
     };
-  }, [open, closeRef]);
+  }, [open, closeRef, setNavigationClose]);
 };
 
 /** While `open`, the edge swipes leave the page alone (navigation/useEdgeSwipe.ts). */

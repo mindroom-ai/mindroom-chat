@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { imageViewerOpenAtom } from '../../navigation/imageViewerState';
+import {
+  closeImageViewerForNavigation,
+  imageViewerOpenAtom,
+} from '../../navigation/imageViewerState';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { ImageOverlay } from './ImageOverlay';
 
@@ -263,6 +266,17 @@ describe('ImageOverlay history', () => {
     expect(mockWindow.history.back).toHaveBeenCalledOnce();
     expect(mockWindow.historyIndex).toBe(0);
     expect(dialogs(tree)).toHaveLength(0);
+  });
+
+  it('closes for a notice jump without a Back racing the new destination', () => {
+    const { tree, store } = mount();
+    open(tree);
+    act(() => closeImageViewerForNavigation(store));
+
+    expect(dialogs(tree)).toHaveLength(0);
+    expect(store.get(imageViewerOpenAtom)).toBe(false);
+    expect(mockWindow.history.state).toEqual({ route: 'room' });
+    expect(mockWindow.history.back).not.toHaveBeenCalled();
   });
 
   it('closes on phones with a swipe from the left edge of its screen, which consumes its entry', () => {

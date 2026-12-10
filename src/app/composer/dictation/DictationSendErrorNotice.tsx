@@ -1,55 +1,159 @@
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { useAtom, useAtomValue } from 'jotai';
-import { Box, Icon, IconButton, Icons, Text, color, toRem } from 'folds';
+import { useAtomValue, useStore } from 'jotai';
+import { Icon, IconButton, Icons, Text } from 'folds';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
+import { phoneDrawerOpenAtom } from '../../members/useMembersDrawer';
+import { createRoomModalAtom } from '../../navigation/createRoomModal';
+import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
+import { closeDesktopAccessModal } from '../../navigation/desktopAccessModal';
+import { closeImageViewerForNavigation } from '../../navigation/imageViewerState';
+import {
+  phoneNavDrawerClosedState,
+  phoneNavDrawerOpenAtom,
+  phoneSheetOpenAtom,
+} from '../../navigation/phoneNavDrawer';
+import { roomSettingsAtom } from '../../navigation/roomSettingsState';
+import { roomTriggersDialogAtom } from '../../navigation/roomTriggersDialog';
+import { settingsModalAtom } from '../../navigation/settingsModal';
+import { shortcutHelpOpenAtom } from '../../navigation/shortcutHelpState';
+import { tourAtom } from '../../navigation/tourState';
+import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { userRoomProfileAtom } from '../../navigation/userRoomProfile';
+import { getHomePath, getSpaceThreadsPath, withSearchParam } from '../../routes/pathUtils';
 import { Surface } from '../../ui/glass/GlassPrimitives';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
-import { PageSlot, noticeCard } from '../../ui/noticeSlots.css';
-import { detachedDictationErrorAtom } from '../roomInputDrafts';
+import { PageSlot } from '../../ui/noticeSlots.css';
+import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
+import * as css from './DictationSendErrorNotice.css';
 
-/** Non-blocking notice when a detached Finish & Send dictation fails or hears no speech elsewhere. */
-export function DictationSendErrorNotice() {
+function ErrorCard({
+  failure,
+  onNavigate,
+}: {
+  failure: DetachedDictationError;
+  onNavigate?: () => void;
+}) {
   const { t } = useTranslation();
-  const [failure, setFailure] = useAtom(detachedDictationErrorAtom);
-  const coverSlot = useAtomValue(coverNoticeSlotAtom);
-  const pageSlot = useAtomValue(pageNoticeSlotAtom);
-  const slot = coverSlot ?? pageSlot;
+  const store = useStore();
+  const client = useMatrixClient();
+  const { navigateRoomThread, navigatePath, navigateRoom, roomPath } = useRoomNavigate();
+  const { target, roomName } = failure;
+  const headline = t(
+    failure.kind === 'noSpeech'
+      ? 'composer.dictation.noticeNoSpeech'
+      : 'composer.dictation.noticeFailed'
+  );
+  const name =
+    target.kind === 'home'
+      ? t('nav.home')
+      : target.kind === 'spaceThreads'
+        ? (target.spaceName ?? roomName)
+        : target.kind === 'room'
+          ? roomName
+          : target.threadTitle;
+  const destination =
+    name === undefined
+      ? t('composer.dictation.noticeOpenThread', { room: roomName })
+      : t('composer.dictation.noticeOpen', { target: name });
+  const dismiss = () => {
+    store.set(detachedDictationErrorAtom, (current) => (current === failure ? undefined : current));
+  };
+  const openTarget = () => {
+    store.set(phoneNavDrawerOpenAtom, false);
+    store.set(phoneSheetOpenAtom, false);
+    store.set(phoneDrawerOpenAtom, {});
+    store.set(settingsModalAtom, undefined);
+    store.set(roomSettingsAtom, undefined);
+    store.set(createRoomModalAtom, undefined);
+    store.set(createSpaceModalAtom, undefined);
+    store.set(userRoomProfileAtom, undefined);
+    closeDesktopAccessModal(store);
+    store.set(roomTriggersDialogAtom, undefined);
+    store.set(shortcutHelpOpenAtom, false);
+    store.set(tourAtom, undefined);
+    closeImageViewerForNavigation(store);
+    onNavigate?.();
+    dismiss();
 
-  if (!failure) return null;
-  // data-cover-notice moves this notice into whatever covers the page (e.g. phone nav drawer).
-  const card = (
-    <Surface
-      variant="Critical"
-      role="alert"
-      data-cover-notice=""
-      style={{ ...noticeCard, maxInlineSize: toRem(440), flexShrink: 0 }}
-    >
-      <Box alignItems="Center" gap="200">
+    switch (target.kind) {
+      case 'thread':
+        navigateRoomThread(target.roomId, target.threadId);
+        break;
+      case 'fork': {
+        const { roomId, forkFrom } = target;
+        const { roomId: forkRoom, threadId, eventId: forkAt } = forkFrom;
+        navigatePath(
+          withSearchParam(
+            roomPath(roomId),
+            forkRoom && forkRoom !== roomId
+              ? { forkRoom, forkThread: threadId, forkAt }
+              : { threadId, forkAt }
+          )
+        );
+        break;
+      }
+      case 'room':
+        navigateRoom(target.roomId);
+        break;
+      case 'spaceThreads':
+        navigatePath(getSpaceThreadsPath(getCanonicalAliasOrRoomId(client, target.spaceId)));
+        break;
+      case 'home':
+        navigatePath(getHomePath(), { state: phoneNavDrawerClosedState });
+        break;
+    }
+  };
+
+  return (
+    <Surface variant="Critical" role="alert" data-cover-notice="" className={css.Card}>
+      <button
+        type="button"
+        className={css.JumpButton}
+        onClick={openTarget}
+        aria-label={`${headline}. ${destination}`}
+      >
+        <Icon size="200" src={Icons.Warning} className={css.Control} aria-hidden="true" />
+        <span className={css.Copy}>
+          <Text as="span" size="T300">
+            {headline}
+          </Text>
+          <Text as="span" size="T200" className={css.Destination}>
+            {destination}
+          </Text>
+        </span>
         <Icon
-          size="200"
-          src={Icons.Warning}
-          style={{ color: color.Critical.Main, flexShrink: 0 }}
+          size="100"
+          src={Icons.ChevronRight}
+          className={css.Control}
+          data-directional
+          aria-hidden="true"
         />
-        <Text size="T300" style={{ flexGrow: 1, minInlineSize: 0, overflowWrap: 'anywhere' }}>
-          {t(
-            failure.kind === 'noSpeech'
-              ? 'composer.dictation.noSpeechOffThread'
-              : 'composer.dictation.sendFailedOffThread',
-            { room: failure.roomName }
-          )}
-        </Text>
-        <IconButton
-          size="300"
-          radii="300"
-          variant="Critical"
-          fill="None"
-          aria-label={t('mindroomUi.notices.dismiss')}
-          onClick={() => setFailure(undefined)}
-        >
-          <Icon size="100" src={Icons.Cross} />
-        </IconButton>
-      </Box>
+      </button>
+      <IconButton
+        type="button"
+        size="300"
+        radii="300"
+        variant="Critical"
+        fill="None"
+        className={css.Control}
+        aria-label={t('mindroomUi.notices.dismiss')}
+        onClick={dismiss}
+      >
+        <Icon size="100" src={Icons.Cross} aria-hidden="true" />
+      </IconButton>
     </Surface>
   );
+}
+
+/** Non-blocking notice when a detached Finish & Send dictation fails or hears no speech elsewhere. */
+export function DictationSendErrorNotice({ onNavigate }: { onNavigate?: () => void }) {
+  const failure = useAtomValue(detachedDictationErrorAtom);
+  const coverSlot = useAtomValue(coverNoticeSlotAtom);
+  const pageSlot = useAtomValue(pageNoticeSlotAtom);
+  if (!failure) return null;
+  const slot = coverSlot ?? pageSlot;
+  const card = <ErrorCard failure={failure} onNavigate={onNavigate} />;
   return slot ? createPortal(card, slot) : <div className={PageSlot({ phone: false })}>{card}</div>;
 }

@@ -165,7 +165,7 @@ export const getCompactThreadRootPreviewInfo = (
     options?.editedEvent ??
     event.replacingEvent() ??
     (options?.eventId && options.room
-      ? getEditedEvent(options.eventId, event, options.room.getUnfilteredTimelineSet())
+      ? getEditedEvent(options.eventId, event, options.room.getUnfilteredTimelineSet?.())
       : undefined);
   const content = getLatestMessageContent(event, editedEvent) as
     Record<string, unknown> | null | undefined;
