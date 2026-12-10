@@ -167,7 +167,7 @@ const countContext = (
   userId: string
 ): Counts & { serverOnly: number } => {
   const counts = { total: 0, highlight: 0, serverOnly: 0 };
-  const rules = mx.getAccountData(EventType.PushRules)?.event;
+  const rules: unknown = mx.getAccountData(EventType.PushRules)?.event;
   const observedAt = isRecord(rules) ? rules['io.mindroom.push_rules_observed_at'] : undefined;
   const rulesObservedAt = typeof observedAt === 'number' ? observedAt : Infinity;
   let pastRead = false;
