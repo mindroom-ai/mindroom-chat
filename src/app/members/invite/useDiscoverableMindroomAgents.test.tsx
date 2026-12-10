@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -23,6 +24,7 @@ const TEAM = '@support:example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const PERSONAL = 'https://personal.example.org';
 const PUBLISHED = 'https://published.example.org';
+const OTHER_AGENT = '@mindroom_other:example.org';
 const PATH = '/api/client/agents';
 const send = vi.hoisted(() =>
   vi.fn<(origin: string, path: string, init: MindroomRequestInit) => Promise<Response>>()
@@ -43,16 +45,17 @@ const deferredResponse = () => {
   return { promise, resolve };
 };
 const clients = new Set<MatrixClient>();
+let queryClient: QueryClient;
 const client = () => createClient({ baseUrl: 'https://example.org', userId: VIEWER });
-const addRoom = (mx: MatrixClient, name: string, carrier = false, origin?: string) => {
+const addRoom = (mx: MatrixClient, name: string, carrier?: string, origin?: string) => {
   const room = new Room(`!${name}:example.org`, mx, VIEWER);
   const event = (type: string, sender: string, content: Record<string, unknown>) =>
     new MatrixEvent({ type, state_key: sender, sender, content, room_id: room.roomId });
   room.currentState.setStateEvents([
-    ...[VIEWER, ...(carrier ? [agent] : [])].map((id) =>
+    ...[VIEWER, ...(carrier ? [carrier] : [])].map((id) =>
       event('m.room.member', id, { membership: 'join' })
     ),
-    ...(origin ? [event(MINDROOM_SERVER_EVENT, agent, { api_origin: origin })] : []),
+    ...(carrier && origin ? [event(MINDROOM_SERVER_EVENT, carrier, { api_origin: origin })] : []),
   ]);
   room.updateMyMembership('join');
   vi.spyOn(room, 'membersLoaded').mockReturnValue(true);
@@ -72,22 +75,26 @@ const mount = (
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
   const config: ClientConfig = { mindroom: { computers } };
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>
-      <MatrixClientProvider value={mx}>
-        <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
-      </MatrixClientProvider>
-    </Provider>
+    <QueryClientProvider client={queryClient}>
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
+        </MatrixClientProvider>
+      </Provider>
+    </QueryClientProvider>
   );
   return renderHook(useDiscoverableMindroomAgents, { initialProps: room, wrapper });
 };
 
 beforeEach(() => {
+  queryClient = new QueryClient();
   vi.mocked(readOpenIdBinding).mockResolvedValue(true);
   send.mockReset().mockImplementation(async () => Response.json(agents()));
 });
 
 afterEach(() => {
   cleanup();
+  queryClient.clear();
   clients.forEach(disposeMindroomTransports);
   clients.clear();
   vi.restoreAllMocks();
@@ -97,7 +104,8 @@ afterEach(() => {
 it('queries a hybrid room backend only once when it matches the deployment URL', async () => {
   const mx = client();
   const apiUrl = 'https://api.example.org';
-  const room = addRoom(mx, 'room', true, apiUrl);
+  const room = addRoom(mx, 'room', agent, apiUrl);
+  addRoom(mx, 'same-deployment', agent, apiUrl);
   const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
   const { result } = mount(mx, room, { apiUrl, trustedApiUrls: [apiUrl] });
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
@@ -106,6 +114,7 @@ it('queries a hybrid room backend only once when it matches the deployment URL',
     PATH,
     expect.objectContaining({ method: 'GET', redirect: 'error' })
   );
+  expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.contexts[0]).toMatchObject({
     key: `hybrid:${apiUrl}|room:${room.roomId}`,
   });
@@ -118,8 +127,9 @@ it.each([true, false])(
   async (current) => {
     const { mx, onHttp, reply } = setupMatrixHttp();
     vi.mocked(mx.getRoom).mockRestore();
-    const carrier = addRoom(mx, 'carrier', true);
+    const carrier = addRoom(mx, 'carrier', agent);
     const room = current ? carrier : addRoom(mx, 'human');
+    addRoom(mx, 'same-installation', agent);
     onHttp.mockImplementation((request) =>
       reply(request, { ...P4_RESPONSE, body_b64: btoa(JSON.stringify(agents())) })
     );
@@ -133,39 +143,137 @@ it.each([true, false])(
   }
 );
 
-it.each([404, 503])(
-  'probes cross-room routes one at a time and stops at an empty 200 after %s',
-  async (status) => {
-    const mx = client();
-    const first = addRoom(mx, 'first', true);
-    const second = addRoom(mx, 'second', true);
-    addRoom(mx, 'not-needed', true);
-    const firstReply = deferredResponse();
-    const matrixSend = vi
-      .spyOn(MatrixHttpCarrier.prototype, 'send')
-      .mockReturnValueOnce(firstReply.promise)
-      .mockResolvedValueOnce(Response.json({ agents: [] }))
-      .mockImplementation(async () => Response.json(agents()));
-    const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
-    const { result } = mount(mx, addRoom(mx, 'human'));
-    await waitFor(() => expect(matrixSend).toHaveBeenCalled());
-    expect(request).toHaveBeenCalledTimes(1);
+it('falls back to Matrix after the direct HTTP deadline', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  addRoom(mx, 'carrier', agent);
+  send.mockImplementationOnce(
+    (_origin, _path, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+          once: true,
+        });
+      })
+  );
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents()));
+  const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
 
-    await act(async () => firstReply.resolve(new Response(null, { status })));
-    await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(2));
-    expect(
-      matrixSend.mock.calls.map(([path, init]) => [path, init?.method, init?.background])
-    ).toEqual([
-      [PATH, 'GET', true],
-      [PATH, 'GET', true],
-    ]);
-    expect(request.mock.contexts).toEqual([
-      expect.objectContaining({ key: matrixPeerKey(first.roomId) }),
-      expect.objectContaining({ key: matrixPeerKey(second.roomId) }),
-    ]);
-    expect(result.current.size).toBe(0);
+  await act(async () => vi.advanceTimersByTimeAsync(7999));
+  expect(matrixSend).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(matrixSend).toHaveBeenCalledTimes(1);
+  expect(result.current).toEqual(new Set([HELPER]));
+});
+
+it.each(['offline', 404, 405, 'malformed 200'])(
+  'falls back to the joined room Matrix carrier after %s from direct HTTP',
+  async (failure) => {
+    const mx = client();
+    const carrier = addRoom(mx, 'carrier', agent);
+    addRoom(mx, 'same-deployment', agent);
+    const matrixSend = vi.spyOn(MatrixHttpCarrier.prototype, 'send');
+    matrixSend.mockResolvedValue(Response.json(agents()));
+    if (failure === 'offline') send.mockRejectedValueOnce(new TypeError('Offline'));
+    else
+      send.mockResolvedValueOnce(
+        typeof failure === 'number' ? new Response(null, { status: failure }) : Response.json({})
+      );
+
+    const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
+    await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
+      PATH,
+      expect.objectContaining({ method: 'GET', carrier: 'matrix', background: true })
+    );
+    expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
   }
 );
+
+it('waits for the matching primary query and treats an empty 200 as success', async () => {
+  const mx = client();
+  addRoom(mx, 'carrier', agent);
+  const primary = deferredResponse();
+  send.mockReturnValueOnce(primary.promise);
+  const matrixSend = vi.spyOn(MatrixHttpCarrier.prototype, 'send');
+  const human = addRoom(mx, 'human');
+  const { result } = mount(mx, human, { apiUrl: DEPLOYMENT });
+  await act(async () => {});
+  expect(matrixSend).not.toHaveBeenCalled();
+  await act(async () => primary.resolve(Response.json({ agents: [] })));
+  expect(result.current.size).toBe(0);
+  expect(matrixSend).not.toHaveBeenCalled();
+});
+
+it('uses a different Matrix room if the current hybrid route returns 404', async () => {
+  const mx = client();
+  const room = addRoom(mx, 'current', agent, DEPLOYMENT);
+  const carrier = addRoom(mx, 'other', agent, DEPLOYMENT);
+  send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents()));
+  const { result } = mount(mx, room, { apiUrl: DEPLOYMENT });
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(matrixSend).toHaveBeenCalledTimes(1);
+  expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
+});
+
+it('unions a Matrix-only roster with a successful direct roster from the preference', async () => {
+  const mx = client();
+  addRoom(mx, 'carrier', agent);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents(TEAM)));
+  const { result } = mount(mx, addRoom(mx, 'human'), undefined, PERSONAL);
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
+  expect(matrixSend).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('discovers a second Matrix installation even when the first has an empty roster', async () => {
+  const mx = client();
+  const first = addRoom(mx, 'first', agent);
+  const second = addRoom(mx, 'second', OTHER_AGENT);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json({ agents: [] }))
+    .mockResolvedValueOnce(Response.json(agents()));
+  const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
+  const { result } = mount(mx, addRoom(mx, 'human'));
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(send).not.toHaveBeenCalled();
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+  expect(request.mock.contexts).toEqual([
+    expect.objectContaining({ key: matrixPeerKey(first.roomId) }),
+    expect.objectContaining({ key: matrixPeerKey(second.roomId) }),
+  ]);
+});
+
+it('only probes one room per Matrix installation, even if the representative fails', async () => {
+  const mx = client();
+  const first = addRoom(mx, 'first', agent);
+  for (let i = 0; i < 50; i += 1) addRoom(mx, `duplicate-${i}`, agent);
+  addRoom(mx, 'other', OTHER_AGENT);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockImplementation(async () => Response.json(agents()));
+  const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
+  const { result } = mount(mx, addRoom(mx, 'human'));
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+  expect(request.mock.contexts[0]).toMatchObject({ key: matrixPeerKey(first.roomId) });
+  expect(request.mock.contexts[1]).toMatchObject({ key: matrixPeerKey('!other:example.org') });
+});
 
 it.each([null, PERSONAL, ''])(
   'discovers agents for a human-only installation with preference %j',
@@ -189,8 +297,8 @@ it.each([true, false])(
   async (bound) => {
     vi.mocked(readOpenIdBinding).mockResolvedValue(bound);
     const mx = client();
-    addRoom(mx, 'publisher', true, PUBLISHED);
-    addRoom(mx, 'untrusted', true, PERSONAL);
+    addRoom(mx, 'publisher', agent, PUBLISHED);
+    addRoom(mx, 'untrusted', agent, PERSONAL);
     const room = addRoom(mx, 'human');
     const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
     const { result } = mount(mx, room, { apiUrl: DEPLOYMENT, trustedApiUrls: [PUBLISHED] }, '');
@@ -266,7 +374,6 @@ it.each(['503', 'network', 'bad JSON', 'missing agents array'])(
     await act(async () => {});
     expect(first.result.current.size).toBe(0);
     first.unmount();
-    if (failure === 'missing agents array') return;
     const again = mount(mx, room, { apiUrl: DEPLOYMENT });
     await waitFor(() => expect(again.result.current).toEqual(new Set([HELPER])));
   }
@@ -284,32 +391,30 @@ it('shares in-flight work until the last subscriber closes and reuses success fo
   first.unmount();
   expect(send.mock.calls[0]?.[2].signal?.aborted).toBe(false);
   await act(async () => answer.resolve(Response.json(agents())));
-  expect(second.result.current).toEqual(new Set([HELPER]));
+  await waitFor(() => expect(second.result.current).toEqual(new Set([HELPER])));
   second.unmount();
   const cached = mount(mx, room, config);
   await waitFor(() => expect(cached.result.current).toEqual(new Set([HELPER])));
   expect(send).toHaveBeenCalledTimes(1);
   cached.unmount();
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30_000);
+  send.mockResolvedValueOnce(Response.json(agents(TEAM)));
   const expired = mount(mx, room, config);
-  await waitFor(() => expect(expired.result.current).toEqual(new Set([HELPER])));
+  await waitFor(() => expect(expired.result.current).toEqual(new Set([TEAM])));
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-it.each(['room', 'viewer'])(
-  'aborts and discards a late answer when the %s changes',
-  async (switching) => {
-    const mx = client();
-    const room = addRoom(mx, 'first');
-    const answer = deferredResponse();
-    send.mockReturnValueOnce(answer.promise);
-    const { result, rerender } = mount(mx, room, { apiUrl: DEPLOYMENT });
-    const signal = send.mock.calls[0]?.[2].signal;
-    if (switching === 'viewer') vi.spyOn(mx, 'getUserId').mockReturnValue('@bob:example.org');
-    rerender(switching === 'room' ? addRoom(mx, 'second') : room);
-    expect(signal?.aborted).toBe(true);
-    await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
-    await act(async () => answer.resolve(Response.json(agents(TEAM))));
-    expect(result.current).toEqual(new Set([HELPER]));
-  }
-);
+it('aborts and discards a late answer when the viewer changes', async () => {
+  const mx = client();
+  const room = addRoom(mx, 'first');
+  const answer = deferredResponse();
+  send.mockReturnValueOnce(answer.promise);
+  const { result, rerender } = mount(mx, room, { apiUrl: DEPLOYMENT });
+  const signal = send.mock.calls[0]?.[2].signal;
+  vi.spyOn(mx, 'getUserId').mockReturnValue('@bob:example.org');
+  rerender(room);
+  expect(signal?.aborted).toBe(true);
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  await act(async () => answer.resolve(Response.json(agents(TEAM))));
+  expect(result.current).toEqual(new Set([HELPER]));
+});

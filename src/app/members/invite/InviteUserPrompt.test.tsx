@@ -1,4 +1,5 @@
 import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Avatar, Text } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
@@ -292,19 +293,22 @@ const renderPrompt = (options: RenderOptions = {}) => {
   const store = createStore();
   store.set(userDirectoryCacheAtom, options.cache ?? readyCache());
   const requestClose = options.requestClose ?? vi.fn();
+  const queryClient = new QueryClient();
 
   let renderer: ReactTestRenderer;
   act(() => {
     renderer = create(
-      <Provider store={store}>
-        <ScreenSizeProvider value={options.screenSize ?? ScreenSize.Desktop}>
-          <MatrixClientProvider value={mx as unknown as MatrixClient}>
-            <ClientConfigProvider value={options.config ?? {}}>
-              <InviteUserPrompt room={room as unknown as Room} requestClose={requestClose} />
-            </ClientConfigProvider>
-          </MatrixClientProvider>
-        </ScreenSizeProvider>
-      </Provider>,
+      <QueryClientProvider client={queryClient}>
+        <Provider store={store}>
+          <ScreenSizeProvider value={options.screenSize ?? ScreenSize.Desktop}>
+            <MatrixClientProvider value={mx as unknown as MatrixClient}>
+              <ClientConfigProvider value={options.config ?? {}}>
+                <InviteUserPrompt room={room as unknown as Room} requestClose={requestClose} />
+              </ClientConfigProvider>
+            </MatrixClientProvider>
+          </ScreenSizeProvider>
+        </Provider>
+      </QueryClientProvider>,
       {
         createNodeMock: (element: React.ReactElement<Record<string, unknown>>) => {
           if (element.type === 'input' && element.props.type === 'search') {
@@ -706,8 +710,10 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     expectRows(coder);
     typeSearch(renderer, 'Team');
     expectRows(coder);
-    await act(settle);
-    expectRows(helper, coder);
+    await vi.waitFor(async () => {
+      await act(settle);
+      expectRows(helper, coder);
+    });
     typeSearch(renderer, '');
     expectRows(helper, coder);
     click(getButtonByText(renderer, 'All'));
@@ -755,8 +761,10 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
       expect(extractText(row)).not.toContain('External Matrix ID');
     };
 
-    await act(settle);
-    expectOnlyHelper();
+    await vi.waitFor(async () => {
+      await act(settle);
+      expectOnlyHelper();
+    });
     click(getButtonByText(renderer, 'Agents'));
     expectOnlyHelper();
     typeSearch(renderer, 'helper');
