@@ -4,6 +4,7 @@ import {
   clearNativeNotificationAvatarCache,
   isNativeNotificationsAvailable,
   reconcileNativeNotificationAccounts,
+  setNativeNotificationBadgeCount,
   storeNativeNotificationAvatar,
   syncNativeNotificationAccount,
   syncNativeNotificationAvatars,
@@ -15,6 +16,7 @@ const plugin = vi.hoisted(() => ({
   syncAvatars: vi.fn(),
   storeAvatar: vi.fn(),
   clearAvatarCache: vi.fn(),
+  setBadgeCount: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -69,6 +71,7 @@ describe('native notifications plugin', () => {
     plugin.syncAvatars.mockResolvedValue({ missingMxcUrls: [], syncGeneration: 1 });
     plugin.storeAvatar.mockResolvedValue(undefined);
     plugin.clearAvatarCache.mockResolvedValue(undefined);
+    plugin.setBadgeCount.mockResolvedValue(undefined);
   });
 
   it('is available only on native iOS when the plugin is registered', () => {
@@ -126,6 +129,25 @@ describe('native notifications plugin', () => {
     expect(sent).not.toMatch(/token|homeserver/i);
   });
 
+  it('does not set the badge on web or Android', async () => {
+    await setNativeNotificationBadgeCount(1);
+    setAvailable(true, 'android');
+    await setNativeNotificationBadgeCount(1);
+    expect(plugin.setBadgeCount).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [4.9, 4],
+    [0, 0],
+    [-2, 0],
+    [NaN, 0],
+    [Infinity, 0],
+  ])('normalizes a badge count of %s to %s', async (count, expected) => {
+    setAvailable(true);
+    await setNativeNotificationBadgeCount(count);
+    expect(plugin.setBadgeCount).toHaveBeenCalledExactlyOnceWith({ count: expected });
+  });
+
   describe('the order of changes', () => {
     /** Lets everything run that needs no answer of the app. */
     const settle = async () => {
@@ -147,6 +169,47 @@ describe('native notifications plugin', () => {
 
     beforeEach(() => {
       setAvailable(true, 'ios');
+    });
+
+    it.each([false, true])(
+      'queues a badge clear behind an earlier write (fails: %s)',
+      async (fails) => {
+        const writing = heldAnswer();
+        plugin.setBadgeCount.mockReturnValueOnce(writing.answer);
+
+        const written = setNativeNotificationBadgeCount(1);
+        const cleared = setNativeNotificationBadgeCount(0);
+        await settle();
+        expect(plugin.setBadgeCount.mock.calls).toEqual([[{ count: 1 }]]);
+
+        if (fails) {
+          writing.reject(new Error('BADGE_ERROR'));
+          await expect(written).rejects.toThrow('BADGE_ERROR');
+        } else {
+          writing.resolve();
+          await written;
+        }
+        await cleared;
+        expect(plugin.setBadgeCount.mock.calls).toEqual([[{ count: 1 }], [{ count: 0 }]]);
+      }
+    );
+
+    it('sets the badge while the account and avatar queue is still busy', async () => {
+      const reconciling = heldAnswer();
+      plugin.reconcileAccounts.mockReturnValueOnce(reconciling.answer);
+
+      const reconciled = reconcileNativeNotificationAccounts([]);
+      const cleared = clearNativeNotificationAvatarCache();
+      try {
+        const badged = setNativeNotificationBadgeCount(0);
+        await settle();
+        expect(plugin.clearAvatarCache).not.toHaveBeenCalled();
+        expect(plugin.setBadgeCount).toHaveBeenCalledExactlyOnceWith({ count: 0 });
+        await badged;
+      } finally {
+        reconciling.resolve();
+        await Promise.all([reconciled, cleared]);
+      }
     });
 
     it('asks the app for a sync only once the reconcile asked for before it is done', async () => {

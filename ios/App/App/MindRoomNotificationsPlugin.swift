@@ -1,7 +1,9 @@
 import Capacitor
+import CoreFoundation
 import Foundation
 import Intents
 import MindRoomNotificationKit
+import UserNotifications
 
 /// Shares with the iOS Notification Service Extension, through the App Group, what a rich
 /// notification shows: the accounts whose pushes name their sender and the avatars of their room
@@ -17,6 +19,7 @@ public class MindRoomNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "syncAvatars", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "storeAvatar", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearAvatarCache", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setBadgeCount", returnType: CAPPluginReturnPromise),
     ]
 
     private let mutations = NotificationAccountMutations(
@@ -30,9 +33,11 @@ public class MindRoomNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         )
     )
-    /// Every call goes through it, in the order the calls come in: a reconcile that is still
+    /// Account and avatar updates run in submission order: a reconcile that is still
     /// deleting interactions is over before a later sync stores its account.
     private let queue = NotificationAccountMutationQueue()
+    /// Reuse the FIFO without making a badge update wait for account or avatar work.
+    private let badgeQueue = NotificationAccountMutationQueue()
 
     @objc func syncAccount(_ call: CAPPluginCall) {
         guard let accountTag = Self.trimmedNonEmpty(call.getString("accountTag")),
@@ -117,6 +122,23 @@ public class MindRoomNotificationsPlugin: CAPPlugin, CAPBridgedPlugin {
         queue.enqueue {
             mutations.clearAvatarCache()
             call.resolve()
+        }
+    }
+
+    @objc func setBadgeCount(_ call: CAPPluginCall) {
+        // WebKit delivers JavaScript numbers as doubles, even for whole numbers.
+        guard let number = call.getValue("count") as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let count = Int(exactly: number.doubleValue), count >= 0 else {
+            return call.reject("Invalid badge count", "INVALID")
+        }
+        badgeQueue.enqueue {
+            do {
+                try await UNUserNotificationCenter.current().setBadgeCount(count)
+                call.resolve()
+            } catch {
+                call.reject("Could not set the badge count", "BADGE_ERROR", error)
+            }
         }
     }
 
