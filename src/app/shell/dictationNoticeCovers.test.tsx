@@ -62,7 +62,7 @@ const failure: DetachedDictationError = {
 const userId = '@designer:example.org';
 
 function Address() {
-  return <output>{useLocation().pathname}</output>;
+  return <output aria-label="Current address">{useLocation().pathname}</output>;
 }
 
 function LocalLogoutCover() {
@@ -110,7 +110,8 @@ function mount(cover: ReactNode, requestOwnUserVerification?: () => Promise<Veri
 
 const jump = (dialog: HTMLElement) =>
   fireEvent.click(within(dialog).getByRole('button', { name: jumpLabel }));
-const expectRoute = (path: string) => expect(screen.getByRole('status').textContent).toBe(path);
+const expectRoute = (path: string) =>
+  expect(screen.getByRole('status', { name: 'Current address' }).textContent).toBe(path);
 
 afterEach(() => {
   cleanup();
