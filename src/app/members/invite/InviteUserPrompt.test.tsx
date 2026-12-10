@@ -1,10 +1,12 @@
 import React from 'react';
-import { Text } from 'folds';
+import { Avatar, Text } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomEvent, RoomMemberEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 
+import { ClientSessions } from '../../computer/clientSessions';
+import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
@@ -84,6 +86,18 @@ vi.mock('../../matrix/hooks/useDirectUsers', () => ({
   useDirectUsers: () => directUsersMock.users,
 }));
 
+vi.mock('../../computer/useAgentServers', () => ({
+  useAgentServerDiscovery: () => ({ urls: [] }),
+}));
+
+vi.mock('../../computer/useRoomMindroomServer', () => {
+  const routes = new Map();
+  return {
+    useRoomMindroomServer: () => ({ pending: false }),
+    useRoomMindroomServerMap: () => routes,
+  };
+});
+
 vi.mock('../../avatars/UserAvatar', () => ({
   UserAvatar: ({ userId, src, alt }: { userId: string; src?: string; alt?: string }) =>
     React.createElement('span', { 'data-user-id': userId, 'data-src': src, 'data-alt': alt }),
@@ -92,6 +106,7 @@ vi.mock('../../avatars/UserAvatar', () => ({
 type MockMatrixClient = Pick<
   MatrixClient,
   | 'baseUrl'
+  | 'getUserId'
   | 'getSafeUserId'
   | 'getHomeserverUrl'
   | 'mxcUrlToHttp'
@@ -165,6 +180,7 @@ const makeMx = (getRoom: (roomId: string) => Room | null) => {
   };
   const client: MockMatrixClient & { emit: typeof emit } = {
     baseUrl: 'https://example.org',
+    getUserId: () => '@me:example.org',
     getSafeUserId: vi.fn(() => '@me:example.org'),
     getHomeserverUrl: vi.fn(() => 'https://example.org'),
     mxcUrlToHttp: vi.fn((mxcUrl: string) => `https://example.org/media/${mxcUrl}`),
@@ -260,6 +276,7 @@ const focusInput = vi.fn();
 const rowFocusElements: Array<{ focus: ReturnType<typeof vi.fn> }> = [];
 
 type RenderOptions = RoomOptions & {
+  config?: ClientConfig;
   screenSize?: ScreenSize;
   cache?: UserDirectoryCacheState;
   requestClose?: () => void;
@@ -282,7 +299,9 @@ const renderPrompt = (options: RenderOptions = {}) => {
       <Provider store={store}>
         <ScreenSizeProvider value={options.screenSize ?? ScreenSize.Desktop}>
           <MatrixClientProvider value={mx as unknown as MatrixClient}>
-            <InviteUserPrompt room={room as unknown as Room} requestClose={requestClose} />
+            <ClientConfigProvider value={options.config ?? {}}>
+              <InviteUserPrompt room={room as unknown as Room} requestClose={requestClose} />
+            </ClientConfigProvider>
           </MatrixClientProvider>
         </ScreenSizeProvider>
       </Provider>,
@@ -655,6 +674,57 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     typeSearch(renderer, 'alpha');
     expect(getRows(renderer)).toHaveLength(1);
     expect(extractText(getRows(renderer)[0]!)).toContain('Alpha Agent');
+  });
+
+  it('classifies a custom-named agent in browse and search without granting moderator rights', async () => {
+    const helper = '@helper:example.org';
+    const coder = '@mindroom_coder:example.org';
+    const maya = '@maya:example.org';
+    vi.spyOn(ClientSessions.prototype, 'send').mockResolvedValueOnce(
+      Response.json({ agents: [{ user_id: helper, kind: 'agent' }] })
+    );
+    const { renderer, mx, room } = renderPrompt({
+      config: { mindroom: { computers: { apiUrl: 'https://deployment.example.org' } } },
+      cache: readyCache([
+        { userId: helper, displayName: 'Team Helper' },
+        { userId: coder, displayName: 'Team Coder' },
+        { userId: maya, displayName: 'Team Maya' },
+      ]),
+    });
+    const expectRows = (...ids: string[]) => {
+      expect(getRows(renderer)).toHaveLength(ids.length);
+      for (const id of ids) {
+        const row = getRowByText(renderer, id);
+        const isAgent = id !== maya;
+        expect(row.findByType(Avatar).props.radii).toBe(isAgent ? '300' : 'Pill');
+        expect(row.findAllByProps({ className: 'InviteAgentTag' }).map(extractText)).toEqual(
+          isAgent ? ['Agent'] : []
+        );
+      }
+    };
+    click(getButtonByText(renderer, 'Agents'));
+    expectRows(coder);
+    typeSearch(renderer, 'Team');
+    expectRows(coder);
+    await act(settle);
+    expectRows(helper, coder);
+    typeSearch(renderer, '');
+    expectRows(helper, coder);
+    click(getButtonByText(renderer, 'All'));
+    expectRows(helper, coder, maya);
+    typeSearch(renderer, 'Team');
+    expectRows(helper, coder, maya);
+    click(getButtonByText(renderer, 'People'));
+    expectRows(maya);
+    typeSearch(renderer, '');
+    expectRows(maya);
+
+    click(getButtonByText(renderer, 'Agents'));
+    expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
+    await clickAsync(getRowAction(getRowByText(renderer, helper)));
+    expect(mx.invite).toHaveBeenCalledWith(room.roomId, helper, undefined);
+    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
   });
 
   it('caps browse rows at 100, truncates listed MXIDs, and wraps unlisted external Matrix IDs', () => {

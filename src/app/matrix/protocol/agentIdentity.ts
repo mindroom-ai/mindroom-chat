@@ -56,6 +56,19 @@ export const isMindroomAgentUserIdForViewer = (userId: unknown, viewerUserId: un
   return !!targetServer && targetServer === viewerServer;
 };
 
+/** Display classification adds discovered accounts without changing prefix-based trust checks. */
+export const isMindroomKnownAgentForViewer = (
+  userId: unknown,
+  viewerUserId: unknown,
+  knownAgentIds?: ReadonlySet<string>
+): boolean => {
+  if (typeof userId !== 'string' || typeof viewerUserId !== 'string') return false;
+  const targetServer = getMxIdServer(userId);
+  const viewerServer = getMxIdServer(viewerUserId);
+  if (!targetServer || targetServer !== viewerServer) return false;
+  return (knownAgentIds?.has(userId) ?? false) || isMindroomAgentUserId(userId);
+};
+
 /**
  * Accounts that can answer, for local timeline hints, not for trusting message content.
  * `mindroom_router_<ns>` can be a real agent named `router_<ns>`: MindRoom reserves only `router`.
