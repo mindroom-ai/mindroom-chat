@@ -2,6 +2,31 @@ const ASCII_WHITESPACE = /[ \t\n\r\f\v]/;
 const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const ASCII_LETTER = /[A-Za-z]/;
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+const DOLLAR_REGION_PREFIXES_1 = new Set(['C', 'A', 'S', 'R']);
+const DOLLAR_REGION_PREFIXES_2 = new Set([
+  'US',
+  'CA',
+  'AU',
+  'NZ',
+  'HK',
+  'SG',
+  'NT',
+  'TW',
+  'MX',
+  'RD',
+  'BR',
+  'AR',
+  'CL',
+  'CO',
+  'TT',
+  'JM',
+  'BZ',
+  'NA',
+  'ZW',
+]);
+const DOLLAR_REGION_PREFIXES_3 = new Set(['USD', 'CAD', 'AUD', 'NZD', 'HKD', 'SGD', 'TWD', 'MXN']);
+const REGIONAL_SYMBOL_FOLLOW_PUNCTUATION = '.,;:!?\u2014\u2013-';
+const FORMATTED_PRICE_FOLLOW_PUNCTUATION = `${REGIONAL_SYMBOL_FOLLOW_PUNCTUATION})]}/`;
 const CURRENCY_AMOUNT = /(?:\.\d+|(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 const RATE_SUFFIX_START = /^\/[A-Za-z][A-Za-z0-9-]*/;
@@ -13,6 +38,9 @@ const CURRENCY_RANGE = new RegExp(
   String.raw`${CURRENCY_RANGE_START.source}(?:/(?:hr|hour|day|wk|week|mo|month|yr|year))?$`,
   'i'
 );
+
+const isDollarBoundaryWordChar = (char: string): boolean =>
+  ASCII_ALPHANUMERIC.test(char) || /\p{Nd}/u.test(char);
 
 const isEscaped = (source: string, pos: number): boolean => {
   let start = pos;
@@ -42,7 +70,13 @@ const markerEnd = (text: string, pos: number): number => {
 
 const completedFormattedPrice = (source: string, start: number, rest: string): boolean => {
   const size = markerEnd(rest, 0);
-  if (!size || ASCII_ALPHANUMERIC.test(rest.charAt(size))) return false;
+  const afterMarker = rest.charAt(size);
+  if (
+    !size ||
+    (!ASCII_WHITESPACE.test(afterMarker) &&
+      !FORMATTED_PRICE_FOLLOW_PUNCTUATION.includes(afterMarker))
+  )
+    return false;
   const marker = rest.charAt(0);
   let pos = start - 1;
   while (pos >= 0) {
@@ -69,6 +103,21 @@ const completedFormattedPrice = (source: string, start: number, rest: string): b
   return false;
 };
 
+const dollarRegionPrefixStart = (content: string): number => {
+  let idx = content.length;
+  while (idx > 0 && content.length - idx < 3 && /[A-Z]/.test(content.charAt(idx - 1))) idx -= 1;
+  // Do not peel an otherwise valid code from the end of a longer word.
+  if (idx > 0 && ASCII_LETTER.test(content.charAt(idx - 1))) return content.length;
+  const region = content.slice(idx);
+  if (
+    DOLLAR_REGION_PREFIXES_1.has(region) ||
+    DOLLAR_REGION_PREFIXES_2.has(region) ||
+    DOLLAR_REGION_PREFIXES_3.has(region)
+  )
+    return idx;
+  return content.length;
+};
+
 const closingDollarIsCurrencySymbol = (
   content: string,
   source: string,
@@ -78,8 +127,7 @@ const closingDollarIsCurrencySymbol = (
   let idx = content.length;
   if (content.charAt(idx - 1) === '/' && !isEscaped(content, idx - 1)) return true;
 
-  // Read an optional region and one whole emphasis run before the dollar.
-  while (idx > 0 && content.length - idx < 3 && /[A-Z]/.test(content.charAt(idx - 1))) idx -= 1;
+  idx = dollarRegionPrefixStart(content);
   const regionLength = content.length - idx;
   let marker = '';
   const char = content.charAt(idx - 1);
@@ -98,22 +146,23 @@ const closingDollarIsCurrencySymbol = (
   if (!idx) return false;
   const before = content.charAt(idx - 1);
   const bracket = isEscaped(content, idx - 1) ? -1 : '([{'.indexOf(before);
-  const nonMathSeparators = '\u2014\u2013,:;';
-  const beforeIsSep = ASCII_WHITESPACE.test(before) || `${nonMathSeparators}-`.includes(before);
+  const beforeIsSep = ASCII_WHITESPACE.test(before) || '\u2014\u2013,:;-'.includes(before);
   if (end + 1 < limit && source.charAt(end) === '/' && ASCII_LETTER.test(source.charAt(end + 1))) {
-    return (
-      bracket >= 0 ||
-      (beforeIsSep &&
-        (marker !== '' ||
-          regionLength >= 2 ||
-          (regionLength >= 1 && nonMathSeparators.includes(before))))
-    );
+    return bracket >= 0 || (beforeIsSep && (marker !== '' || regionLength >= 2));
   }
 
-  // A standalone symbol needs its matching brackets or emphasis on the right.
-  if (bracket >= 0) marker += ')]}'.charAt(bracket);
-  else if (!beforeIsSep) return false;
-  return marker !== '' && end + marker.length <= limit && source.startsWith(marker, end);
+  const suffixPos = end + marker.length;
+  if (suffixPos > limit || !source.startsWith(marker, end)) return false;
+  if (bracket >= 0) {
+    if (suffixPos >= limit) return false;
+    const nextChar = source.charAt(suffixPos);
+    return (
+      nextChar === ')]}'.charAt(bracket) ||
+      (regionLength >= 2 &&
+        (REGIONAL_SYMBOL_FOLLOW_PUNCTUATION.includes(nextChar) || DOLLAR_WHITESPACE.test(nextChar)))
+    );
+  }
+  return marker !== '' && beforeIsSep;
 };
 
 const isCurrencyLikeInlineMath = (
@@ -148,8 +197,9 @@ export const matchInlineDollar = (
 ): { end: number; content: string } | null => {
   const endLimit = Math.min(limit ?? source.length, source.length);
   if (!(start >= 0 && start < endLimit - 1) || source[start] !== '$') return null;
-  const before = source.charAt(start - 1);
-  if (before === '$' || ASCII_ALPHANUMERIC.test(before)) return null;
+  // A decimal digit may span two UTF-16 code units.
+  const before = Array.from(source.slice(Math.max(0, start - 2), start)).at(-1) ?? '';
+  if (before === '$' || isDollarBoundaryWordChar(before)) return null;
   const next = source.charAt(start + 1);
   if (next === '$' || DOLLAR_WHITESPACE.test(next) || isEscaped(source, start)) {
     return null;
@@ -164,12 +214,12 @@ export const matchInlineDollar = (
     else pos += 1;
   }
   const end = pos + 1;
-  const after = end < endLimit ? source.charAt(end) : '';
+  const [after = ''] = source.slice(end, Math.min(end + 2, endLimit));
   if (
     pos === endLimit ||
     DOLLAR_WHITESPACE.test(source.charAt(pos - 1)) ||
     after === '$' ||
-    ASCII_ALPHANUMERIC.test(after)
+    isDollarBoundaryWordChar(after)
   ) {
     return null;
   }

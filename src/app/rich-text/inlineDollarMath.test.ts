@@ -3,6 +3,11 @@ import { matchInlineDollar } from './inlineDollarMath';
 
 describe('inline dollar math boundaries', () => {
   it.each([
+    ['**$٥** vs **$١٠**', 2],
+    ['٥$x$', 1],
+    ['$x$٥', 0],
+    ['𝟙$x$', 2],
+    ['$x$𝟙', 0],
     ['x$x$', 1],
     ['1$x$', 1],
     ['$$x$', 0],
@@ -72,6 +77,13 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(bracketed, 0, afterDollar + 3)).toBeNull();
   });
 
+  it('only recognizes prose after the complete regional currency marker inside the limit', () => {
+    const source = '$5 (**US$** equivalent)';
+    const end = source.indexOf('$', 1) + 1;
+    expect(matchInlineDollar(source, 0, end + 2)).toEqual({ end, content: '5 (**US' });
+    expect(matchInlineDollar(source, 0, end + 3)).toBeNull();
+  });
+
   it.each(['***', '___', '**', '__', '~~', '*', '_'])(
     'lets Markdown close a %s-formatted price',
     (marker) => {
@@ -105,7 +117,7 @@ describe('inline dollar math currency veto', () => {
     '$12 [$/unit]',
     '$12 {$/unit}',
     '$10 [__CA$/unit__]',
-    '$10 (~~ABC$~~)',
+    '$10 (~~USD$~~)',
     '$5, **$/unit**',
     '$12\\\\/$',
     '$5/$',
@@ -113,12 +125,19 @@ describe('inline dollar math currency veto', () => {
     '$12.50 on `$HOME/app` and $4.00.',
     '$5 — CA$/unit',
     '$5 - CA$/unit',
-    '$5:C$/unit',
+    '$5:CA$/unit',
     '$5 to **$/unit**',
     '$5 on ($/unit)',
     '$5 on items/$',
     '$5 per item (**CA$**)',
     '$5 per item (US$)',
+    '$5–10 (US$ equivalent).',
+    '$5–10 (**US$** equivalent).',
+    '$5 (USD$, approx).',
+    '$5 (CA$ per seat).',
+    '$5 (R$/unit)',
+    '$5 — **A$/unit**',
+    '$5 (C$)',
     '$5 ($)',
     '$5 [$]',
     '$5 {$}',
@@ -127,6 +146,19 @@ describe('inline dollar math currency veto', () => {
   });
 
   it.each([
+    ['*$2*(x+1)$*', 1, '2*(x+1)'],
+    ['*Compute $2*(3+4)=14$.*', 9, '2*(3+4)=14'],
+    ['_Binary: $1011_{2}$._', 9, '1011_{2}'],
+    ['_$2_{n}$_', 1, '2_{n}'],
+    ['$x$²', 0, 'x'],
+    ['The rate is $2 + AB$/s.', 12, '2 + AB'],
+    ['$2 + BONUS$/s', 0, '2 + BONUS'],
+    ['$2 + AUSD$/s', 0, '2 + AUSD'],
+    ['$2 + xUS$/s', 0, '2 + xUS'],
+    ['$5:C$/s', 0, '5:C'],
+    ['$5 (**AB$** dollars)', 0, '5 (**AB'],
+    ['$5 (**US$**] equivalent)', 0, '5 (**US'],
+    ['$5 (C$ equivalent)', 0, '5 (C'],
     ['*$2*3$*', 1, '2*3'],
     ['*$2**3$*', 1, '2**3'],
     ['**$2* (3)$**', 2, '2* (3)'],

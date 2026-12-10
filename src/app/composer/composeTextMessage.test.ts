@@ -311,6 +311,31 @@ describe('copy agent Markdown, paste it, and send', () => {
         '<div data-mx-maths="x^2">x^2</div>',
     ],
     [
+      'emphasized inline multiplication with parentheses',
+      '<p><em><span data-mx-maths="2*(x+1)">2*(x+1)</span></em></p>',
+    ],
+    [
+      'labeled inline multiplication with parentheses',
+      '<p><em>Compute <span data-mx-maths="2*(3+4)=14">2*(3+4)=14</span>.</em></p>',
+    ],
+    [
+      'labeled braced inline subscript',
+      '<p><em>Binary: <span data-mx-maths="1011_{2}">1011_{2}</span>.</em></p>',
+    ],
+    [
+      'emphasized braced inline subscript',
+      '<p><em><span data-mx-maths="2_{n}">2_{n}</span></em></p>',
+    ],
+    ['nondecimal numeral after inline math', '<p><span data-mx-maths="x">x</span>²</p>'],
+    [
+      'inline math variable before a rate suffix',
+      '<p>The rate is <span data-mx-maths="2 + AB">2 + AB</span>/s.</p>',
+    ],
+    [
+      'inline math word ending with a currency prefix',
+      '<p><span data-mx-maths="2 + BONUS">2 + BONUS</span>/s</p>',
+    ],
+    [
       'spaced inline differential',
       '<p>Integrate <span data-mx-maths="2 x^2\\, dx">2 x^2\\, dx</span>.</p>',
     ],
