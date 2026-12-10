@@ -9,14 +9,16 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import {
+  createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
+  seedRoomOverviewState,
   sendRoomMessage,
   sendThreadInRoom,
   type MatrixSession,
   type ThreadFixture,
 } from '../helpers/matrix';
-import { setRoomCompact } from '../helpers/roomViewSwitch';
+import { expectRoomCompact } from '../helpers/roomViewSwitch';
 import { closeFilterPopover, openFilterFacet, threadOverview } from '../helpers/threadOverview';
 
 const IGNORED_ACCOUNT_DATA = 'io.mindroom.client.ignored_threads';
@@ -25,6 +27,21 @@ const cardOf = (list: Locator, { rootId }: ThreadFixture) =>
   list.locator(`button[data-thread-root-id="${rootId}"]`);
 const openThread = (page: Page, roomPath: string, rootId: string) =>
   page.goto(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
+
+const expectUnreadBadges = async (page: Page, roomId: string, count: number) => {
+  const room = page
+    .getByRole('navigation', { name: 'Home', exact: true })
+    .locator(`[data-room-id="${roomId}"]`)
+    .getByRole('link');
+  const home = page
+    .getByRole('button', { name: 'Home', exact: true })
+    .first()
+    .locator('xpath=following-sibling::div');
+  await expect(room.getByText(String(count), { exact: true }), 'Room unread badge').toBeVisible({
+    timeout: SYNC_TIMEOUT,
+  });
+  await expect(home, 'Home unread badge').toHaveText(String(count), { timeout: SYNC_TIMEOUT });
+};
 
 const openRoom = async (page: Page) => {
   const run = randomUUID().slice(0, 8);
@@ -45,9 +62,17 @@ const openRoom = async (page: Page) => {
   const workshop = await seed('Sand the oak bookends', 'The edges are already rounded.');
 
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  // Start in Compact so the default Threads view doesn't mark the main timeline read first.
+  await seedRoomOverviewState({
+    page,
+    roomId,
+    userId: reader.userId,
+    viewMode: 'compact',
+    filterState: createDefaultThreadFilterState(),
+  });
   const roomPath = `/home/${encodeURIComponent(roomId)}/`;
   await page.goto(roomPath);
-  await setRoomCompact(page, true);
+  await expectRoomCompact(page, true);
   const list = page.locator(COMPACT_VIEW);
   await expectCompactCardCount(list, 3, { timeout: 60_000 });
   await expect(cardOf(list, garden)).toBeVisible();
@@ -200,9 +225,16 @@ test('room mentions and ordinary replies stay ignored; direct mentions and my re
   const { reader, peer, roomId, roomPath, list, garden, bakery } = await openRoom(page);
   const overview = threadOverview(page.getByRole('main'));
   const gardenCard = cardOf(list, garden);
+  // Each of the three unread threads starts with one root and one reply.
+  await expectUnreadBadges(page, roomId, 6);
   await ignoreFromMenu(page, gardenCard);
+  await expectUnreadBadges(page, roomId, 4);
   await ignoreFromMenu(page, cardOf(list, bakery));
+  await expectUnreadBadges(page, roomId, 2);
   await expectSavedIgnores(reader, roomId, garden.rootId, bakery.rootId);
+  await page.reload();
+  await expectCompactCardCount(list, 1, { timeout: SYNC_TIMEOUT });
+  await expectUnreadBadges(page, roomId, 2);
 
   const reply = (body: string, mentions?: { room: true } | { user_ids: string[] }) =>
     sendRoomMessage(HOMESERVER, peer.accessToken, roomId, {
@@ -225,9 +257,11 @@ test('room mentions and ordinary replies stay ignored; direct mentions and my re
   const roomMention = 'The pea trellis is ready.';
   await reply(`@room ${roomMention}`, { room: true });
   await expect(preview).toContainText(roomMention, { timeout: SYNC_TIMEOUT });
+  await expectUnreadBadges(page, roomId, 2);
   const ordinary = 'The soil is ready for planting.';
   await reply(ordinary);
   await expect(preview).toContainText(ordinary, { timeout: SYNC_TIMEOUT });
+  await expectUnreadBadges(page, roomId, 2);
   await expectSavedIgnores(reader, roomId, garden.rootId, bakery.rootId);
 
   await ignoredVisibility(overview, 2);
@@ -237,6 +271,8 @@ test('room mentions and ordinary replies stay ignored; direct mentions and my re
   const directMention = 'Could you bring the watering can?';
   await reply(directMention, { user_ids: [reader.userId] });
   await expect(preview).toContainText(directMention, { timeout: SYNC_TIMEOUT });
+  // Waking restores the garden root and all three new replies plus the original reply.
+  await expectUnreadBadges(page, roomId, 7);
   await expectSavedIgnores(reader, roomId, bakery.rootId);
 
   await openThread(page, roomPath, bakery.rootId);

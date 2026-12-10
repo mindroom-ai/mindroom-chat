@@ -280,6 +280,25 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
     });
   });
 
+  it('stops looking for suppressed events once loaded unread covers both counts', () => {
+    const room = makeRoom({
+      events: [makeMessageEvent('$opened'), makeMessageEvent('$mention'), makeMessageEvent('$new')],
+      total: 1,
+      highlight: 1,
+    });
+    seen('$opened');
+    const mx = makeClient();
+    mx.getPushActionsForEvent
+      .mockReturnValueOnce({ notify: true, tweaks: { highlight: false } })
+      .mockReturnValueOnce({ notify: true, tweaks: { highlight: true } });
+
+    expect(getRoomUnreadAction(mx as never, room as never)).toEqual({
+      type: 'PUT',
+      unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 1 },
+    });
+    expect(mx.getPushActionsForEvent).toHaveBeenCalledTimes(2);
+  });
+
   // A reply of the user's reads only its thread on the server (mindroom-tuwunel #139), which keeps
   // counting the root, and so does the room list.
   it('keeps the main count for a root the user answered in its thread', () => {

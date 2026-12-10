@@ -823,7 +823,8 @@ export const getSuppressedMainUnreadCounts = (
       if (!isSilentScheduledEvent(event, room)) break;
       continue;
     }
-    // The encrypted-room recount owns silent events, including decisions on sync-gap counts.
+    // encryptedRoomCounts already excludes silent scheduled events from local encrypted counts
+    // and keeps sync-gap fallback counts conservative.
     if (
       encryptedRoom &&
       event.isEncrypted() &&
@@ -841,6 +842,9 @@ export const getSuppressedMainUnreadCounts = (
         : loadedSuppressed;
     counts.total += 1;
     if (actions.tweaks?.highlight) counts.highlight += 1;
+    if (loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight) {
+      return { total: 0, highlight: 0 };
+    }
   }
   return {
     total: Math.min(loadedSuppressed.total, Math.max(0, roomTotal - loadedUnread.total)),

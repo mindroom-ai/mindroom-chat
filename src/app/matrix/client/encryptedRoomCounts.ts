@@ -167,15 +167,11 @@ const countContext = (
   userId: string
 ): Counts & { serverOnly: number } => {
   const counts = { total: 0, highlight: 0, serverOnly: 0 };
-  const rules: unknown = mx.getAccountData(EventType.PushRules)?.event;
-  const observedAt = isRecord(rules) ? rules['io.mindroom.push_rules_observed_at'] : undefined;
-  const rulesObservedAt = typeof observedAt === 'number' ? observedAt : Infinity;
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (!event || event.getId() === threadId) continue;
-    const silent = isSilentScheduledEvent(event, room);
-    const streamed = !silent && isStreamedReply(event);
+    if (!event || event.getId() === threadId || isSilentScheduledEvent(event, room)) continue;
+    const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
       if (edit && !isSilentScheduledEvent(edit, room) && edit.getTs() > readTs)
@@ -185,21 +181,13 @@ const countContext = (
     // summary notice or follow-up) was read, so keep scanning for streamed replies while stopping
     // non-streamed counting once we reach readTs.
     if (event.getTs() <= readTs) {
-      if (!silent) pastRead = true;
+      pastRead = true;
       continue;
     }
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
-    const actions = silent ? null : mx.getPushActionsForEvent(event);
+    const actions = mx.getPushActionsForEvent(event);
     add(counts, actions);
-    // Current push rules do not tell us whether an older silent event notified. Keep the
-    // fallback count if the event predates the observed rules (or no snapshot was synced).
-    if (
-      !actions?.notify &&
-      event.isEncrypted() &&
-      !event.isDecryptionFailure() &&
-      (!silent || event.localTimestamp > rulesObservedAt) &&
-      mx.getPushActionsForEvent(new MatrixEvent({ ...event.event }))?.notify
-    ) {
+    if (!actions?.notify && event.isEncrypted() && !event.isDecryptionFailure()) {
       counts.serverOnly += 1;
     }
   }

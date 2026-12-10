@@ -5255,7 +5255,7 @@ index 3299c62..50d4ea5 100644
    /**
     * Process data returned from a sync response and propagate it
     * into the model objects
-@@ -894,9 +1018,36 @@ export class SyncApi {
+@@ -894,9 +1018,27 @@ export class SyncApi {
     * @param syncEventData - Object containing sync tokens associated with this sync
     * @param data - The response from /sync
     */
@@ -5264,15 +5264,6 @@ index 3299c62..50d4ea5 100644
      const client = this.client;
  
 +    normalizeStrippedState(data.rooms);
-+
-+    // MindRoom: keep when these rules were observed in the saved sync, not when it replays.
-+    if (!syncEventData.fromCache) {
-+      for (const event of data.account_data?.events ?? []) {
-+        if (event.type === EventType.PushRules) {
-+          Object.assign(event, { "io.mindroom.push_rules_observed_at": Date.now() });
-+        }
-+      }
-+    }
 +
 +    // MindRoom: let the crypto layer take the to-device messages, with the device list changes and key counts
 +    // that upstream passes in the same call, before anything of this response is applied, so that a failure
@@ -5293,7 +5284,7 @@ index 3299c62..50d4ea5 100644
      // data looks like:
      // {
      //    next_batch: $token,
-@@ -1009,25 +1160,8 @@ export class SyncApi {
+@@ -1009,25 +1151,8 @@ export class SyncApi {
        }
      }
  
@@ -5321,7 +5312,7 @@ index 3299c62..50d4ea5 100644
      if (toDeviceEvents.length === 0) {
        // no more to-device events: we can stop polling with a short timeout.
        this.catchingUp = false;
-@@ -1075,7 +1209,7 @@ export class SyncApi {
+@@ -1075,7 +1200,7 @@ export class SyncApi {
      }));
  
      // Handle joins
@@ -5330,7 +5321,7 @@ index 3299c62..50d4ea5 100644
        const room = joinObj.room;
        const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
        const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1084,7 +1218,9 @@ export class SyncApi {
+@@ -1084,7 +1209,9 @@ export class SyncApi {
        // room::decryptCriticalEvent is in charge of decrypting all the events
        // required for a client to function properly
        const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -5341,7 +5332,7 @@ index 3299c62..50d4ea5 100644
        const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
        const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1120,6 +1256,10 @@ export class SyncApi {
+@@ -1120,6 +1247,10 @@ export class SyncApi {
          }
        }
        const unreadThreadNotifications = joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName];
@@ -5352,7 +5343,7 @@ index 3299c62..50d4ea5 100644
        if (unreadThreadNotifications) {
          // This mirrors the logic above for rooms: take the *total* notification count from
          // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1199,7 +1339,7 @@ export class SyncApi {
+@@ -1199,7 +1330,7 @@ export class SyncApi {
        if (this.syncOpts.cryptoCallbacks) {
          for (const e of eventsFormingFinalState) {
            if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -5361,7 +5352,7 @@ index 3299c62..50d4ea5 100644
            }
          }
        }
-@@ -1208,8 +1348,10 @@ export class SyncApi {
+@@ -1208,8 +1339,10 @@ export class SyncApi {
        // events we need them immediately, so we handle them here. Specifically, consumers
        // (e.g. Element Web) expect state events to be unencrypted upon receipt.
        for (const ev of timelineEvents.filter(ev => ev.isState())) {
@@ -5372,7 +5363,7 @@ index 3299c62..50d4ea5 100644
        try {
          if ("org.matrix.msc4222.state_after" in joinObj) {
            await this.injectRoomEvents(room, undefined, stateAfterEvents, timelineEvents, syncEventData.fromCache);
-@@ -1220,6 +1362,7 @@ export class SyncApi {
+@@ -1220,6 +1353,7 @@ export class SyncApi {
          this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
        }
  
@@ -5380,7 +5371,7 @@ index 3299c62..50d4ea5 100644
        // set summary after processing events,
        // because it will trigger a name calculation
        // which needs the room state to be up to date
-@@ -1252,12 +1395,10 @@ export class SyncApi {
+@@ -1252,12 +1386,10 @@ export class SyncApi {
        // this fires a couple of times for some events. (eg state events are in the timeline and the state)
        // should this get a sync section as an additional event emission param (e, syncSection))?
        stateEvents.forEach(emitEvent);
@@ -5397,7 +5388,7 @@ index 3299c62..50d4ea5 100644
        ephemeralEvents.forEach(emitEvent);
        accountDataEvents.forEach(emitEvent);
        stickyEvents.filter(stickyEvent =>
-@@ -1269,7 +1410,22 @@ export class SyncApi {
+@@ -1269,7 +1401,22 @@ export class SyncApi {
        // And decrypt all events after the recorded read receipt to ensure an accurate
        // notification count
        room.decryptCriticalEvents();
@@ -5421,7 +5412,7 @@ index 3299c62..50d4ea5 100644
  
      // Handle leaves (e.g. kicked rooms)
      await Promise.all(leaveRooms.map(async leaveObj => {
-@@ -1357,6 +1513,8 @@ export class SyncApi {
+@@ -1357,6 +1504,8 @@ export class SyncApi {
      }
      if (!this.connectionReturnedResolvers) {
        this.connectionReturnedResolvers = Promise.withResolvers();
@@ -5430,7 +5421,7 @@ index 3299c62..50d4ea5 100644
      }
      return this.connectionReturnedResolvers.promise;
    }
-@@ -1371,17 +1529,10 @@ export class SyncApi {
+@@ -1371,17 +1520,10 @@ export class SyncApi {
     * @param connDidFail - True if a connectivity failure has been detected. Optional.
     */
    pokeKeepAlive(connDidFail = false) {
@@ -5451,7 +5442,7 @@ index 3299c62..50d4ea5 100644
        clearTimeout(this.keepAliveTimer);
        if (this.connectionReturnedResolvers) {
          this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1394,12 +1545,15 @@ export class SyncApi {
+@@ -1394,12 +1536,15 @@ export class SyncApi {
      // data
      {
        prefix: "",
@@ -10269,7 +10260,7 @@ index 6ff02fb..a6c4fe7 100644
      /**
       * Process data returned from a sync response and propagate it
       * into the model objects
-@@ -1069,9 +1193,44 @@ export class SyncApi {
+@@ -1069,9 +1193,35 @@ export class SyncApi {
       * @param syncEventData - Object containing sync tokens associated with this sync
       * @param data - The response from /sync
       */
@@ -10282,15 +10273,6 @@ index 6ff02fb..a6c4fe7 100644
          const client = this.client;
  
 +        normalizeStrippedState(data.rooms);
-+
-+        // MindRoom: keep when these rules were observed in the saved sync, not when it replays.
-+        if (!syncEventData.fromCache) {
-+            for (const event of data.account_data?.events ?? []) {
-+                if (event.type === EventType.PushRules) {
-+                    Object.assign(event, { "io.mindroom.push_rules_observed_at": Date.now() });
-+                }
-+            }
-+        }
 +
 +        // MindRoom: let the crypto layer take the to-device messages, with the device list changes and key counts
 +        // that upstream passes in the same call, before anything of this response is applied, so that a failure
@@ -10315,7 +10297,7 @@ index 6ff02fb..a6c4fe7 100644
          // data looks like:
          // {
          //    next_batch: $token,
-@@ -1187,27 +1346,8 @@ export class SyncApi {
+@@ -1187,27 +1337,8 @@ export class SyncApi {
              }
          }
  
@@ -10345,7 +10327,7 @@ index 6ff02fb..a6c4fe7 100644
  
          if (toDeviceEvents.length === 0) {
              // no more to-device events: we can stop polling with a short timeout.
-@@ -1262,8 +1402,8 @@ export class SyncApi {
+@@ -1262,8 +1393,8 @@ export class SyncApi {
          );
  
          // Handle joins
@@ -10356,7 +10338,7 @@ index 6ff02fb..a6c4fe7 100644
                  const room = joinObj.room;
                  const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
                  const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1272,7 +1412,9 @@ export class SyncApi {
+@@ -1272,7 +1403,9 @@ export class SyncApi {
                  // room::decryptCriticalEvent is in charge of decrypting all the events
                  // required for a client to function properly
                  const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -10367,7 +10349,7 @@ index 6ff02fb..a6c4fe7 100644
                  const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
                  const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1320,6 +1462,13 @@ export class SyncApi {
+@@ -1320,6 +1453,13 @@ export class SyncApi {
  
                  const unreadThreadNotifications =
                      joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName!];
@@ -10381,7 +10363,7 @@ index 6ff02fb..a6c4fe7 100644
                  if (unreadThreadNotifications) {
                      // This mirrors the logic above for rooms: take the *total* notification count from
                      // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1417,7 +1566,7 @@ export class SyncApi {
+@@ -1417,7 +1557,7 @@ export class SyncApi {
                  if (this.syncOpts.cryptoCallbacks) {
                      for (const e of eventsFormingFinalState) {
                          if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -10390,7 +10372,7 @@ index 6ff02fb..a6c4fe7 100644
                          }
                      }
                  }
-@@ -1426,9 +1575,11 @@ export class SyncApi {
+@@ -1426,9 +1566,11 @@ export class SyncApi {
                  // events we need them immediately, so we handle them here. Specifically, consumers
                  // (e.g. Element Web) expect state events to be unencrypted upon receipt.
                  for (const ev of timelineEvents.filter((ev) => ev.isState())) {
@@ -10402,7 +10384,7 @@ index 6ff02fb..a6c4fe7 100644
                  try {
                      if ("org.matrix.msc4222.state_after" in joinObj) {
                          await this.injectRoomEvents(
-@@ -1451,6 +1602,7 @@ export class SyncApi {
+@@ -1451,6 +1593,7 @@ export class SyncApi {
                      this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
                  }
  
@@ -10410,7 +10392,7 @@ index 6ff02fb..a6c4fe7 100644
                  // set summary after processing events,
                  // because it will trigger a name calculation
                  // which needs the room state to be up to date
-@@ -1488,15 +1640,10 @@ export class SyncApi {
+@@ -1488,15 +1631,10 @@ export class SyncApi {
                  // this fires a couple of times for some events. (eg state events are in the timeline and the state)
                  // should this get a sync section as an additional event emission param (e, syncSection))?
                  stateEvents.forEach(emitEvent);
@@ -10430,7 +10412,7 @@ index 6ff02fb..a6c4fe7 100644
                  ephemeralEvents.forEach(emitEvent);
                  accountDataEvents.forEach(emitEvent);
                  stickyEvents
-@@ -1512,8 +1659,22 @@ export class SyncApi {
+@@ -1512,8 +1650,22 @@ export class SyncApi {
                  // And decrypt all events after the recorded read receipt to ensure an accurate
                  // notification count
                  room.decryptCriticalEvents();
@@ -10455,7 +10437,7 @@ index 6ff02fb..a6c4fe7 100644
  
          // Handle leaves (e.g. kicked rooms)
          await Promise.all(
-@@ -1606,6 +1767,8 @@ export class SyncApi {
+@@ -1606,6 +1758,8 @@ export class SyncApi {
          }
          if (!this.connectionReturnedResolvers) {
              this.connectionReturnedResolvers = Promise.withResolvers();
@@ -10464,7 +10446,7 @@ index 6ff02fb..a6c4fe7 100644
          }
          return this.connectionReturnedResolvers.promise;
      }
-@@ -1620,18 +1783,10 @@ export class SyncApi {
+@@ -1620,18 +1774,10 @@ export class SyncApi {
       * @param connDidFail - True if a connectivity failure has been detected. Optional.
       */
      private pokeKeepAlive(connDidFail = false): void {
@@ -10485,7 +10467,7 @@ index 6ff02fb..a6c4fe7 100644
              clearTimeout(this.keepAliveTimer);
              if (this.connectionReturnedResolvers) {
                  this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1647,7 +1802,7 @@ export class SyncApi {
+@@ -1647,7 +1793,7 @@ export class SyncApi {
                  undefined, // data
                  {
                      prefix: "",
@@ -10494,7 +10476,7 @@ index 6ff02fb..a6c4fe7 100644
                      abortSignal: this.abortController?.signal,
                  },
              )
-@@ -1656,7 +1811,10 @@ export class SyncApi {
+@@ -1656,7 +1802,10 @@ export class SyncApi {
                      success();
                  },
                  (err) => {

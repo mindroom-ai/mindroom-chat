@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer } from 'react';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
-import type { Room } from 'matrix-js-sdk';
+import { RoomEvent, type Room } from 'matrix-js-sdk';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -72,7 +72,7 @@ export const useCompactThreadSections = ({
   const entries = useAtomValue(
     useMemo(() => (enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom), [enabled, room.roomId])
   );
-  // Unread counts can change with no index change (e.g. read on another device clearing a mention).
+  // Optimistic receipt updates can change the room aggregate before the SDK's counts change.
   const roomUnread = useAtomValue(
     useMemo(
       () =>
@@ -82,6 +82,15 @@ export const useCompactThreadSections = ({
       [enabled, room.roomId]
     )
   );
+  const [unreadVersion, refreshUnread] = useReducer((version: number) => version + 1, 0);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    // An ignored thread's counts can change without affecting the room aggregate or the index.
+    room.on?.(RoomEvent.UnreadNotifications, refreshUnread);
+    return () => {
+      room.removeListener?.(RoomEvent.UnreadNotifications, refreshUnread);
+    };
+  }, [enabled, room]);
   const running = enabled && !paused;
   const quietClock = useQuietClock(running);
   const quietNow = now === undefined ? undefined : Math.max(now, quietClock.now);
@@ -104,7 +113,7 @@ export const useCompactThreadSections = ({
       sectionOrder,
       keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
     });
-    // roomUnread only triggers the rebuild; the signals read the counts themselves.
+    // roomUnread and unreadVersion trigger the rebuild; the signals read the counts themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     entries,
@@ -117,6 +126,7 @@ export const useCompactThreadSections = ({
     sectionOrder,
     threadRecordMap,
     threadRootIds,
+    unreadVersion,
     warmPeek,
   ]);
   useLayoutEffect(() => {

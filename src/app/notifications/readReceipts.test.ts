@@ -1,6 +1,12 @@
 import { Direction, EventStatus, MatrixEvent, RelationType, ReceiptType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  clearSeenThreadRoots,
+  isSeenThreadRoot,
+  rememberSeenThreadRoot,
+} from '../matrix/seenThreadRoots';
+import * as roomUnread from '../matrix/state/roomToUnread';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
@@ -352,6 +358,48 @@ describe('markRoomAndThreadsAsRead', () => {
 
     expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(live, ReceiptType.ReadPrivate, true);
   });
+
+  it('falls back to a local unthreaded receipt without optimistic clearing', async () => {
+    const latest = makeMessageEvent('$main', 2);
+    const room = { ...makeRoom([latest]), hasThreadUnreadNotification: () => true };
+    const mx = {
+      ...makeClient(room),
+      createMessagesRequest: vi.fn().mockRejectedValue(new Error('Lookup failed')),
+    };
+    const sendOwnReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
+    onTestFinished(() => {
+      sendOwnReceipt.mockRestore();
+    });
+
+    await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+
+    expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(latest, ReceiptType.Read, true);
+    expect(sendOwnReceipt).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'prunes seen roots only after the receipt succeeds (success: %s)',
+    async (success) => {
+      const latest = makeMessageEvent('$main', 2);
+      const roots = [makeMessageEvent('$older', 1), latest, makeMessageEvent('$newer', 3)];
+      roots.forEach((root) => rememberSeenThreadRoot(USER_ID, ROOM_ID, root, 0));
+      onTestFinished(() => clearSeenThreadRoots(USER_ID));
+      const seen = () => roots.map((root) => isSeenThreadRoot(USER_ID, ROOM_ID, root.getId()));
+      const room = { ...makeRoom([latest]), getReadReceiptForUserId: vi.fn() };
+      const mx = makeClient(room);
+      mx.sendReadReceipt.mockImplementation(() => {
+        // The SDK updates the local read position before the request settles, even on failure.
+        room.getReadReceiptForUserId.mockReturnValue({ eventId: latest.getId(), data: { ts: 2 } });
+        return success ? Promise.resolve() : Promise.reject(new Error('Receipt failed'));
+      });
+
+      const marking = markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+      expect(seen()).toEqual([true, true, true]);
+      await marking;
+
+      expect(seen()).toEqual([!success, !success, true]);
+    }
+  );
 
   it('prefers the known thread tail over an equal-timestamp main event', async () => {
     const reply = makeThreadReplyEvent('$reply', 3);
