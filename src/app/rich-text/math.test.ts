@@ -3,6 +3,25 @@ import { findDisplayLatexBlockMatch, tokenizeTextWithLatex } from './math';
 import { cpuNow } from '../../test/utils/cpuNow';
 
 describe('inline math', () => {
+  it.each([
+    ['The price is $$a_1 + b_1$ per seat.', 'The price is $', 'a_1 + b_1', ' per seat.'],
+    ['$$p_0$ is the price', '$', 'p_0', ' is the price'],
+  ])('typesets inline math after a literal dollar in %j', (source, before, latex, after) => {
+    expect(tokenizeTextWithLatex(source)).toEqual([
+      { type: 'text', content: before },
+      { type: 'math', content: latex, displayMode: false },
+      { type: 'text', content: after },
+    ]);
+  });
+
+  it('does not treat paired double dollars as inline delimiters', () => {
+    const inline = 'An inline $$x^2$$ stays literal.';
+    expect(tokenizeTextWithLatex(inline)).toEqual([{ type: 'text', content: inline }]);
+    expect(tokenizeTextWithLatex('$$x^2$$')).toEqual([
+      { type: 'math', content: 'x^2', displayMode: true },
+    ]);
+  });
+
   it('does not let a per-dollar unit consume nearby inline math', () => {
     expect(tokenizeTextWithLatex('Rate: $/unit; see ($x$).')).toEqual([
       { type: 'text', content: 'Rate: $/unit; see (' },

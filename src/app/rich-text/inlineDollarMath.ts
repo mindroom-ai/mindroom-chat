@@ -63,7 +63,8 @@ const isCurrencyLikeInlineMath = (content: string, source: string, start: number
 export const matchInlineDollar = (
   source: string,
   start: number,
-  limit?: number
+  limit?: number,
+  options?: { allowPrecedingDollar?: boolean }
 ): { end: number; content: string } | null => {
   const endLimit = Math.min(limit ?? source.length, source.length);
   if (
@@ -73,7 +74,10 @@ export const matchInlineDollar = (
   )
     return null;
   const before = source.charAt(start - 1);
-  if ((before === '$' && !isBackslashEscaped(source, start - 1)) || ASCII_ALPHANUMERIC.test(before))
+  if (
+    (!options?.allowPrecedingDollar && before === '$' && !isBackslashEscaped(source, start - 1)) ||
+    ASCII_ALPHANUMERIC.test(before)
+  )
     return null;
   const next = source.charAt(start + 1);
   if (next === '$' || DOLLAR_WHITESPACE.test(next)) return null;

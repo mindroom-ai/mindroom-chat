@@ -57,7 +57,8 @@ const normalizeDisplayLatex = (latex: string): string => {
 };
 
 export const getInlineLatexAt = (text: string, index: number): LatexMatch | undefined => {
-  const match = matchInlineDollar(text, index);
+  // Rendered HTML has already unescaped \$; the next/after checks still reject $$...$$ as inline math.
+  const match = matchInlineDollar(text, index, undefined, { allowPrecedingDollar: true });
   if (!match) return undefined;
   return {
     fullMatch: text.slice(index, match.end),
