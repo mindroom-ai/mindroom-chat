@@ -1,12 +1,54 @@
 import React from 'react';
 import { Provider, createStore } from 'jotai';
-import { MatrixError } from 'matrix-js-sdk';
+import { MatrixError, type UploadProgress, type UploadResponse } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { atom } from 'jotai';
 import { createUploadAtom, isUploadItemReady, UploadStatus, useBindUploadAtom } from './upload';
 
 describe('useBindUploadAtom', () => {
+  it('tracks progress after unmount only for the request the atom still owns', async () => {
+    const uploadAtom = createUploadAtom(new File(['data'], 'upload.txt'));
+    const store = createStore();
+    let reportProgress: ((progress: UploadProgress) => void) | undefined;
+    let finish: ((response: UploadResponse) => void) | undefined;
+    const request = new Promise<UploadResponse>((resolve) => {
+      finish = resolve;
+    });
+    const mx = {
+      uploadContent: vi.fn((_file, options: { progressHandler: typeof reportProgress }) => {
+        reportProgress = options.progressHandler;
+        return request;
+      }),
+    };
+    let startUpload: (() => Promise<void>) | undefined;
+    const Binder = () => {
+      startUpload = useBindUploadAtom(mx as never, uploadAtom).startUpload;
+      return null;
+    };
+    let renderer: ReturnType<typeof create> | undefined;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(Binder)));
+    });
+    await act(async () => {
+      void startUpload?.();
+    });
+    await act(async () => renderer?.unmount());
+    reportProgress?.({ loaded: 2, total: 4 });
+    expect(store.get(uploadAtom)).toMatchObject({ progress: { loaded: 2, total: 4 } });
+
+    const replacement = new Promise<UploadResponse>(() => {});
+    store.set(uploadAtom, { promise: replacement });
+    reportProgress?.({ loaded: 4, total: 4 });
+    finish?.({ content_uri: 'mxc://server/old' });
+    await request;
+    expect(store.get(uploadAtom)).toMatchObject({
+      status: UploadStatus.Loading,
+      promise: replacement,
+      progress: { loaded: 0, total: 4 },
+    });
+  });
+
   it('blocks guarded upload starts without calling Matrix uploadContent', async () => {
     const file = new File(['plain text'], 'secret.txt', { type: 'text/plain' });
     const uploadAtom = createUploadAtom(file);

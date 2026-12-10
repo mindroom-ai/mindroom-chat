@@ -215,7 +215,6 @@ export const useBindUploadAtom = (
 
     const { file } = current;
     let request: Promise<UploadResponse> | undefined;
-    const isCurrent = () => request !== undefined && requestRef.current === request;
     await uploadContent(client, file, {
       name: file instanceof File ? file.name : undefined,
       fileType: file.type || undefined,
@@ -226,7 +225,10 @@ export const useBindUploadAtom = (
         store.set(uploadAtom, { promise: request });
       },
       onProgress: (progress) => {
-        if (isCurrent()) store.set(uploadAtom, { progress });
+        const tracked = store.get(uploadAtom);
+        if (tracked.status === UploadStatus.Loading && tracked.promise === request) {
+          store.set(uploadAtom, { progress });
+        }
       },
       // The atom settles itself from the request it was given (success, no URI, or failure).
     });
@@ -234,10 +236,11 @@ export const useBindUploadAtom = (
 
   const cancelUpload = useCallback(async (): Promise<void> => {
     const current = store.get(uploadAtom);
+    const request = requestRef.current;
     requestRef.current = undefined;
     if (current.status !== UploadStatus.Loading) return;
     store.set(uploadAtom, { status: UploadStatus.Idle });
-    client.cancelUpload(current.promise);
+    client.cancelUpload(request === current.promise ? request : current.promise);
   }, [client, store, uploadAtom]);
 
   return { upload, startUpload, cancelUpload };
