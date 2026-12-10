@@ -89,6 +89,14 @@ describe('editor math markdown integration', () => {
     expect(customHtml).toBe('<p>$escaped$</p>');
   });
 
+  it('round-trips imported math immediately after a literal dollar', () => {
+    const html = '<p>The price is $<span data-mx-maths="p_0">p_0</span> per seat.</p>';
+    const nodes = htmlToEditorInput(html, true);
+
+    expect(toPlainText(nodes).trim()).toBe(String.raw`The price is \$$p_0$ per seat.`);
+    expect(trimCustomHtml(toMatrixCustomHTML(nodes, markdownOutputOptions))).toBe(html);
+  });
+
   it('reconstructs inline and display math delimiters from incoming Matrix html', () => {
     const inlineNodes = htmlToEditorInput('<p><span data-mx-maths="x^2">x^2</span></p>', true);
     const blockNodes = htmlToEditorInput(

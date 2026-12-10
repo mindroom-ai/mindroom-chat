@@ -12,6 +12,9 @@ describe('inline dollar math boundaries', () => {
     ['1$x$', 1],
     ['$$x$', 0],
     ['$$x$', 1],
+    [String.raw`\\$$p_0$`, 3],
+    ['$$p_0$$', 0],
+    ['$$p_0$$', 1],
     [String.raw`\$x$`, 1],
     ['$\u00a0x$', 0],
   ])('rejects invalid openers in %j at %i', (source, start) => {
@@ -33,6 +36,8 @@ describe('inline dollar math boundaries', () => {
 
   it.each([
     [String.raw`\\$x$`, 2, 'x'],
+    [String.raw`\$$p_0$`, 2, 'p_0'],
+    [String.raw`\\\$$p_0$`, 4, 'p_0'],
     [String.raw`$x\$+y$`, 0, String.raw`x\$+y`],
     ['$x\\`y$', 0, 'x\\`y'],
     ['é$x$β', 1, 'x'],

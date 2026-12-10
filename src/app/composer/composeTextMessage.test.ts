@@ -314,6 +314,10 @@ describe('copy agent Markdown, paste it, and send', () => {
       '<p>Pay $5 for <strong><span data-mx-maths="x">x</span></strong> units.</p>',
     ],
     [
+      'escaped dollar before inline math',
+      '<p>The price is $<span data-mx-maths="a_1 + b_1">a_1 + b_1</span> per seat.</p>',
+    ],
+    [
       'numeric inline math preserved',
       '<p>Compute <span data-mx-maths="1 + 2 = 3">1 + 2 = 3</span>, ' +
         '<span data-mx-maths="2x + 3y">2x + 3y</span>, <span data-mx-maths="2 dx">2 dx</span>, ' +

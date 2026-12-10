@@ -73,7 +73,8 @@ export const matchInlineDollar = (
   )
     return null;
   const before = source.charAt(start - 1);
-  if (before === '$' || ASCII_ALPHANUMERIC.test(before)) return null;
+  if ((before === '$' && !isBackslashEscaped(source, start - 1)) || ASCII_ALPHANUMERIC.test(before))
+    return null;
   const next = source.charAt(start + 1);
   if (next === '$' || DOLLAR_WHITESPACE.test(next)) return null;
 
