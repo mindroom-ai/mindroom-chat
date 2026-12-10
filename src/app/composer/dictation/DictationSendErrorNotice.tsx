@@ -124,7 +124,7 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
         <Icon
           size="100"
           src={Icons.ChevronRight}
-          className={css.Chevron}
+          className={css.Control}
           data-directional
           aria-hidden="true"
         />

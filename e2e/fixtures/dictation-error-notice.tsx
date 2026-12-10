@@ -2,6 +2,8 @@ import { createRoot } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
+import 'folds/dist/style.css';
+import '@fontsource-variable/inter';
 import '../../src/index.css';
 import '../../src/app/i18n/i18n';
 import { DictationSendErrorNotice } from '../../src/app/composer/dictation/DictationSendErrorNotice';

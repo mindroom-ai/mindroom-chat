@@ -49,5 +49,3 @@ export const Destination = style({
   whiteSpace: 'nowrap',
 });
 export const Control = style({ flexShrink: 0 });
-// Mirror the SVG inside its box rather than over the adjacent dismiss button.
-export const Chevron = style([Control, { transformOrigin: 'center' }]);
