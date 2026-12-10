@@ -16,6 +16,7 @@ import {
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import type { RoomInput } from '../../composer/RoomInput';
+import * as pendingCss from '../../composer/PendingSubmissionPane.css';
 import {
   clearPendingSubmission,
   publishPendingSubmission,
@@ -147,18 +148,29 @@ it('keeps the All Threads pane local, with no promotion after its destination di
     composerContext: { roomId: '!alpha' },
     mode: 'auto-thread-upload-root' as const,
     captionPreview: 'Uploading from All Threads',
-    orderedFiles: [],
-    phase: 'uploading' as const,
+    orderedFiles: ['first', 'second', 'third'].map((name) => new File(['notes'], `${name}.txt`)),
+    phase: 'failed' as const,
     firstSendStarted: false,
-    canSendTextOnly: false,
+    canSendTextOnly: true,
     cancel: vi.fn(),
+    retry: vi.fn(),
+    sendTextOnly: vi.fn(),
   };
   const owner = { onAccountExit: vi.fn() };
   act(() => {
     publishPendingSubmission(store, client, pending, owner);
     commands.open(pending.submissionId);
   });
-  expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
+  const pane = screen
+    .getByRole('heading', { name: 'Starting thread' })
+    .closest('[data-pending-submission]');
+  expect(pane?.classList.contains(pendingCss.DockedPane)).toBe(true);
+  expect(screen.getByText('third.txt').closest(`.${pendingCss.ScrollableBody}`)).not.toBeNull();
+  for (const name of ['Retry', 'Send text only', 'Cancel']) {
+    expect(
+      screen.getByRole('button', { name }).closest(`.${pendingCss.ScrollableBody}`)
+    ).toBeNull();
+  }
   expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
   view.rerender(dock(['!beta']));
   expect(screen.queryByRole('heading', { name: 'Starting thread' })).toBeNull();

@@ -117,6 +117,8 @@ export const RoomBadge = style([
 
 export const ComposerDock = style({
   flexShrink: 0,
+  minBlockSize: 0,
+  maxBlockSize: '100%',
   display: 'flex',
   flexDirection: 'column',
   rowGap: config.space.S100,

@@ -6099,6 +6099,46 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
+  it('keeps the queued caption and Cancel visible when its send detaches from a failed thread send', async () => {
+    const store = createStore();
+    const first = new File(['first'], 'first.txt', { type: 'text/plain' });
+    const second = new File(['second'], 'second.txt', { type: 'text/plain' });
+    const firstUpload = createDeferred<{ content_uri: string }>();
+    const secondUpload = createDeferred<{ content_uri: string }>();
+    stageUploadItems(store, [createUploadItem(first)]);
+    store.set(roomUploadAtomFamily(first), { promise: firstUpload.promise });
+    const { renderer } = await renderRoomInput(store, { threadId: '$existing' });
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    await act(async () => {
+      stageUploadItems(store, [createUploadItem(second)]);
+      store.set(roomUploadAtomFamily(second), { promise: secondUpload.promise });
+    });
+    stageComposerText('Second caption');
+    resetEditorOnNextSend();
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    const secondRow = () =>
+      renderer.root
+        .findAllByType(PendingSubmissionPane)
+        .find(
+          ({ props }) =>
+            readPendingSubmission(mxState as never, props.submissionId)?.captionPreview ===
+            'Second caption'
+        );
+    const id = secondRow()?.props.submissionId;
+    expect(id).toBeTruthy();
+    await act(async () => firstUpload.reject(new Error('connection lost')));
+    expect(secondRow()?.props.submissionId).toBe(id);
+    expect(secondRow()?.findAllByProps({ children: 'Second caption' }).length).toBeGreaterThan(0);
+    const cancel = secondRow()
+      ?.findAllByType(Chip)
+      .find(({ props }) => props.children === 'Cancel');
+    expect(cancel).toBeDefined();
+    await act(async () => cancel?.props.onClick());
+    expect(readPendingSubmission(mxState as never, id)).toBeUndefined();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+  });
+
   it.for(['remove', 'cancel', 'dispatch'] as const)(
     'preserves a queued compressed file claim across remount until %s',
     async (outcome, { onTestFinished }) => {
@@ -6215,7 +6255,9 @@ describe("RoomInput as Home's ask field", () => {
       onTestFinished(async () => act(async () => renderer.unmount()));
       const sidecar = createDeferred<{ content_uri: string }>();
       const upload = createDeferred<{ content_uri: string }>();
-      mxState.uploadContent.mockReturnValueOnce(sidecar.promise).mockReturnValueOnce(upload.promise);
+      mxState.uploadContent
+        .mockReturnValueOnce(sidecar.promise)
+        .mockReturnValueOnce(upload.promise);
       stageComposerText(LONG_QUESTION);
       resetEditorOnNextSend();
       let first!: Promise<void>;
@@ -6361,9 +6403,9 @@ describe("RoomInput as Home's ask field", () => {
 
       expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
       expect(renderer.root.findByType(PendingSubmissionPane).props.pane).toBeUndefined();
-      expect(renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length).toBeGreaterThan(
-        0
-      );
+      expect(
+        renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length
+      ).toBeGreaterThan(0);
       expect(action('Retry')).toBeTruthy();
       expect(action('Send text only')).toBeTruthy();
       stageComposerText('New draft');
@@ -6380,7 +6422,9 @@ describe("RoomInput as Home's ask field", () => {
         { type: 'paragraph', children: [{ text: 'New draft' }] },
         { type: 'paragraph', children: [{ text: 'Original caption' }] },
       ]);
-      expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([{ file }]);
+      expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([
+        { file },
+      ]);
       expect(mxState.sendMessage).not.toHaveBeenCalled();
       expect(promote).not.toHaveBeenCalled();
     }
@@ -6990,6 +7034,66 @@ describe('RoomInput media compression send and voice invariants', () => {
       },
     });
   };
+
+  it('unlocks Compress and restores the held caption on Back from a 413 pending pane', async () => {
+    const store = createStore();
+    const editor = createEditor();
+    const Dock = () => {
+      const [id, setId] = React.useState<string>();
+      const pendingThread = {
+        open: (next: string) => {
+          setId(next);
+          return true;
+        },
+        dismiss: () => setId(undefined),
+        promote: () => false,
+      };
+      return React.createElement(
+        Provider,
+        { store },
+        id &&
+          React.createElement(PendingSubmissionPane, {
+            mx: mxState as never,
+            submissionId: id,
+            pane: pendingThread,
+          }),
+        createRoomInputTree(store, { editor, pendingThread, visiblePendingThreadId: id })
+      );
+    };
+    const file = new File(['log\n'.repeat(2000)], 'large.log', { type: 'text/plain' });
+    const upload = createDeferred<{ content_uri: string }>();
+    stageUploadItems(store, [createUploadItem(file)]);
+    store.set(roomUploadAtomFamily(file), { promise: upload.promise });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Dock));
+    });
+    stageComposerText('The log');
+    resetEditorOnNextSend();
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    await act(async () => upload.reject(err413()));
+    const pane = renderer.root.findByType(PendingSubmissionPane);
+    expect(readPendingSubmission(mxState as never, pane.props.submissionId)).toMatchObject({
+      phase: 'failed',
+    });
+    expect(cardFor(renderer, file)?.props.canUseOriginal).toBe(false);
+    const back = pane.findAllByType(Chip).find(({ props }) => props.children === 'Back')!;
+    await act(async () => back.props.onClick());
+    expect(renderer.root.findAllByType(PendingSubmissionPane)).toHaveLength(0);
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(editor, [
+      { type: 'paragraph', children: [{ text: 'The log' }] },
+    ]);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    const card = cardFor(renderer, file)!;
+    expect(card.props.canUseOriginal).toBe(true);
+    await act(async () => card.props.onCompressToZip(card.props.fileItem));
+    await vi.waitFor(() =>
+      expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))[0]?.originalFile.name).toBe(
+        'large.log.zip'
+      )
+    );
+    await act(async () => renderer.unmount());
+  });
 
   it('releases enrollment when an in-flight Send upload fails with 413 so Compress (.zip) works without stranding sibling files or caption', async () => {
     const store = createStore();

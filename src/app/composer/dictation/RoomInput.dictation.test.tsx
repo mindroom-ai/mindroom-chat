@@ -221,7 +221,6 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
 vi.mock('../../models/ModelPicker', () => ({ ThreadModelPicker: () => null }));
 vi.mock('../useRoomInputSendSessionController', () => ({
   useRoomInputSendSessionController: () => ({
-    pendingSubmissionIds: [],
     startSendSession: layoutState.startSendSession,
     restoreText: vi.fn(),
   }),

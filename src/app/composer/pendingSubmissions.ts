@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { createStore } from 'jotai';
 import type { IContent, MatrixClient } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
@@ -7,12 +7,25 @@ import type { RoomInputSendMode } from './roomInputSendSession';
 
 type Store = ReturnType<typeof createStore>;
 export type SubmissionOrigin = 'room' | 'home-ask' | 'all-threads';
-export type PendingSubmissionSnapshot = Readonly<{
+export type PendingThread = {
+  open: (submissionId: string) => boolean;
+  isSelected?: (submissionId: string) => boolean;
+  promote: (submissionId: string, roomId: string, rootEventId: string) => boolean;
+};
+export type SubmissionProjection = {
+  origin: SubmissionOrigin;
+  thread?: PendingThread;
+  paneOpened?: boolean;
+};
+export type SubmissionIdentity = {
   submissionId: string;
   origin: SubmissionOrigin;
   roomId: string;
   composerContext: { roomId: string; threadId?: string };
+  stagedDraftKey?: string;
   mode: RoomInputSendMode;
+};
+type SubmissionState = {
   captionPreview: string;
   orderedFiles: readonly TUploadContent[];
   phase: 'uploading' | 'failed' | 'sending' | 'sent';
@@ -23,24 +36,30 @@ export type PendingSubmissionSnapshot = Readonly<{
   cancel?: () => void;
   retry?: () => void;
   sendTextOnly?: () => void;
-}>;
+};
+export type PendingSubmissionSnapshot = Readonly<SubmissionIdentity & SubmissionState>;
 
 type Owner = { onAccountExit: () => void; onPaneClosed?: () => void };
 type Entry = { snapshot: PendingSubmissionSnapshot; owner: Owner; forget: () => void };
-type Listener = { notify: () => void; pane: boolean };
-const clients = new WeakMap<
-  MatrixClient,
-  {
-    entries: Map<string, Entry>;
-    listeners: Map<string, Set<Listener>>;
-  }
->();
-const accountOwners = new WeakMap<Store, Set<() => void>>();
+class ClientSubmissions {
+  entries = new Map<string, Entry>();
+  listeners = new Set<() => void>();
+  panes = new Map<string, number>();
 
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => this.listeners.delete(notify);
+  };
+
+  notify = () => this.listeners.forEach((notify) => notify());
+}
+
+const clients = new WeakMap<MatrixClient, ClientSubmissions>();
+const accountOwners = new WeakMap<Store, Set<() => void>>();
 const clientState = (mx: MatrixClient) => {
   const existing = clients.get(mx);
   if (existing) return existing;
-  const state = { entries: new Map<string, Entry>(), listeners: new Map<string, Set<Listener>>() };
+  const state = new ClientSubmissions();
   clients.set(mx, state);
   return state;
 };
@@ -54,7 +73,7 @@ export const clearPendingSubmission = (mx: MatrixClient, id: string, owner?: Own
   if (!state || !entry || (owner && entry.owner !== owner)) return;
   entry.forget();
   state.entries.delete(id);
-  state.listeners.get(id)?.forEach(({ notify }) => notify());
+  state.notify();
 };
 
 export const publishPendingSubmission = (
@@ -63,7 +82,8 @@ export const publishPendingSubmission = (
   snapshot: PendingSubmissionSnapshot,
   owner: Owner
 ) => {
-  const { entries, listeners } = clientState(mx);
+  const state = clientState(mx);
+  const { entries } = state;
   const { submissionId: id } = snapshot;
   const entry = entries.get(id);
   if (entry?.owner === owner) {
@@ -79,33 +99,34 @@ export const publishPendingSubmission = (
     owners.add(end);
     entries.set(id, { snapshot, owner, forget: () => owners.delete(end) });
   }
-  listeners.get(id)?.forEach(({ notify }) => notify());
+  state.notify();
 };
 
 export const forgetPendingSubmissions = (store: Store) => {
   accountOwners.get(store)?.forEach((end) => end());
 };
 
-export const hasPendingSubmissionPane = (mx: MatrixClient, id: string) =>
-  [...(clients.get(mx)?.listeners.get(id) ?? [])].some(({ pane }) => pane);
+export const isPendingThreadWatched = (mx: MatrixClient, id: string, thread?: PendingThread) =>
+  clients.get(mx)?.panes.has(id) || thread?.isSelected?.(id) === true;
 
 export const usePendingSubmission = (mx: MatrixClient, id?: string, pane = false) =>
   useSyncExternalStore(
     useCallback(
       (notify) => {
-        if (!id) return () => {};
-        const { listeners, entries } = clientState(mx);
-        const watching = listeners.get(id) ?? new Set<Listener>();
-        const listener = { notify, pane };
-        watching.add(listener);
-        listeners.set(id, watching);
+        const { subscribe, panes, entries } = clientState(mx);
+        const unsubscribe = subscribe(notify);
+        if (!id || !pane) return unsubscribe;
+        panes.set(id, (panes.get(id) ?? 0) + 1);
         return () => {
-          watching.delete(listener);
-          if (watching.size === 0) listeners.delete(id);
-          if (pane)
+          unsubscribe();
+          const count = (panes.get(id) ?? 1) - 1;
+          if (count > 0) panes.set(id, count);
+          else {
+            panes.delete(id);
             queueMicrotask(() => {
-              if (!hasPendingSubmissionPane(mx, id)) entries.get(id)?.owner.onPaneClosed?.();
+              if (!panes.has(id)) entries.get(id)?.owner.onPaneClosed?.();
             });
+          }
         };
       },
       [mx, id, pane]
@@ -113,7 +134,37 @@ export const usePendingSubmission = (mx: MatrixClient, id?: string, pane = false
     () => readPendingSubmission(mx, id)
   );
 
-export const submissionCaption = (content?: IContent) => {
+export const usePendingSubmissionIdsForContext = (
+  mx: MatrixClient,
+  roomId: string,
+  threadId?: string,
+  stagedDraftKey?: string,
+  visiblePendingThreadId?: string
+) => {
+  const getIds = useMemo(() => {
+    let ids: string[] = [];
+    return () => {
+      const matches: string[] = [];
+      clients.get(mx)?.entries.forEach(({ snapshot }, id) => {
+        if (id === visiblePendingThreadId || snapshot.stagedDraftKey !== stagedDraftKey) return;
+        const context = snapshot.composerContext;
+        if (
+          stagedDraftKey !== undefined ||
+          (context.roomId === roomId && context.threadId === threadId)
+        ) {
+          matches.push(id);
+        }
+      });
+      // Progress and phase changes update individual rows, not the composer.
+      if (ids.length !== matches.length || ids.some((id, index) => id !== matches[index]))
+        ids = matches;
+      return ids;
+    };
+  }, [mx, roomId, threadId, stagedDraftKey, visiblePendingThreadId]);
+  return useSyncExternalStore(clientState(mx).subscribe, getIds);
+};
+
+const submissionCaption = (content?: IContent) => {
   const caption = typeof content?.body === 'string' ? content.body.trim() : '';
   return caption.length > 400 ? `${caption.slice(0, 400)}…` : caption;
 };
@@ -123,5 +174,60 @@ export const hasSubmissionPasteMarker = (content?: IContent) =>
     (text) => typeof text === 'string' && findPasteMarkersInText(text).length > 0
   );
 
-export const canSendSubmissionTextOnly = (content?: IContent) =>
-  Boolean(submissionCaption(content)) && !hasSubmissionPasteMarker(content);
+/** The publication and recovery controls shared by preparation, queueing and delivery. */
+export const createPendingSubmissionLifecycle = (
+  store: Store,
+  mx: MatrixClient,
+  identity: SubmissionIdentity,
+  content: IContent | undefined,
+  owner: Owner & { cancel: () => void }
+) => {
+  const { submissionId: id } = identity;
+  const captionPreview = submissionCaption(content);
+  const allowsTextOnly = Boolean(captionPreview) && !hasSubmissionPasteMarker(content);
+  let previous: PendingSubmissionSnapshot | undefined;
+  return {
+    clear: () => clearPendingSubmission(mx, id, owner),
+    publish: ({
+      firstSendStarted = false,
+      hideCancel = false,
+      retry,
+      sendTextOnly,
+      ...state
+    }: Omit<
+      SubmissionState,
+      'captionPreview' | 'canSendTextOnly' | 'cancel' | 'firstSendStarted'
+    > & {
+      firstSendStarted?: boolean;
+      hideCancel?: boolean;
+    }) => {
+      if (previous && readPendingSubmission(mx, id) !== previous) return;
+      if (
+        state.phase === 'uploading' &&
+        previous?.phase === 'uploading' &&
+        previous.firstSendStarted === firstSendStarted &&
+        previous.orderedFiles === state.orderedFiles
+      )
+        return;
+      const guard = (action?: () => void) =>
+        action &&
+        (() => {
+          if (readPendingSubmission(mx, id) === snapshot) action();
+        });
+      const textOnly =
+        state.phase === 'failed' && !firstSendStarted && allowsTextOnly && sendTextOnly;
+      const snapshot: PendingSubmissionSnapshot = {
+        ...identity,
+        ...state,
+        captionPreview,
+        firstSendStarted,
+        canSendTextOnly: Boolean(textOnly),
+        cancel: !firstSendStarted && !hideCancel ? guard(owner.cancel) : undefined,
+        retry: state.phase === 'failed' ? guard(retry) : undefined,
+        sendTextOnly: textOnly ? guard(textOnly) : undefined,
+      };
+      previous = snapshot;
+      publishPendingSubmission(store, mx, snapshot, owner);
+    },
+  };
+};

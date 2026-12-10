@@ -17,6 +17,7 @@ import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
   clearPendingSubmission,
+  forgetPendingSubmissions,
   publishPendingSubmission,
   readPendingSubmission,
   usePendingSubmission,
@@ -142,6 +143,7 @@ const TestHarness = ({
   forkFrom,
   takeRootModelDraft,
   restoreRootModelDraft,
+  stagedDraftKey,
   roomId = '!room:example.org',
   buildUploadMessageContent = buildFileContent,
 }: {
@@ -165,6 +167,7 @@ const TestHarness = ({
   takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
   restoreRootModelDraft?: (room: any, content: ThreadModelContent) => void;
   roomId?: string;
+  stagedDraftKey?: string;
   buildUploadMessageContent?: BuildUploadMessageContent;
 }) => {
   const selectedFilesRef = useRef<TUploadItem[]>([]);
@@ -258,6 +261,7 @@ const TestHarness = ({
     onRoomMessageSent,
     takeRootModelDraft,
     restoreRootModelDraft,
+    stagedDraftKey,
   });
 
   useEffect(() => {
@@ -285,6 +289,7 @@ const renderHarness = (
     restoreRootModelDraft?: (room: any, content: ThreadModelContent) => void;
     replyDraft?: Parameters<typeof TestHarness>[0]['replyDraft'];
     buildUploadMessageContent?: BuildUploadMessageContent;
+    stagedDraftKey?: string;
   } = {}
 ) => {
   let sentEvents = 0;
@@ -327,6 +332,7 @@ const renderHarness = (
     takeRootModelDraft: options.takeRootModelDraft,
     restoreRootModelDraft: options.restoreRootModelDraft,
     buildUploadMessageContent: options.buildUploadMessageContent,
+    stagedDraftKey: options.stagedDraftKey,
     onReady: (nextApi: HarnessApi) => {
       api = nextApi;
     },
@@ -371,6 +377,7 @@ const renderHarness = (
     mountThreadView: (threadId: string) => {
       let view!: HarnessApi;
       let viewRenderer!: ReturnType<typeof create>;
+      const restoreDraft = vi.fn();
       act(() => {
         viewRenderer = create(
           React.createElement(
@@ -379,6 +386,8 @@ const renderHarness = (
             React.createElement(TestHarness, {
               ...props,
               threadId,
+              stagedDraftKey: undefined,
+              restoreComposerFallbackForRoom: restoreDraft,
               onRoomMessageSent: undefined,
               onReady: (nextApi: HarnessApi) => {
                 view = nextApi;
@@ -389,6 +398,7 @@ const renderHarness = (
       });
       return {
         api: view,
+        restoreDraft,
         current: () => view,
         unmount: () => {
           view.mountedRef.current = false;
@@ -652,6 +662,75 @@ describe('pending submissions', () => {
     });
     expect(sentBodies(mx)).toEqual([root.name, child.name, 'caption', 'reply']);
     thread.unmount();
+  });
+
+  it('restores a staged-draft caption to its origin after the promoted composer adopts it', async () => {
+    const { api, mx, unmount, mountThreadView, restoreComposerFallbackForRoom } = renderHarness({
+      stagedDraftKey: 'home-draft',
+    });
+    const sidecar = createDeferred<{ content_uri: string }>();
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    const { file, started } = start(api, 'long caption '.repeat(5000));
+    await started;
+    unmount();
+    await act(async () => changeUpload(api, successUpload(file)));
+    const thread = mountThreadView('$event-0');
+    expect(thread.current().joinedSendPending).toBe(true);
+    await act(async () => sidecar.reject(new Error('sidecar unavailable')));
+    expect(restoreComposerFallbackForRoom).toHaveBeenCalledExactlyOnceWith(
+      '!room:example.org',
+      [{ type: 'paragraph', children: [{ text: 'caption draft' }] }],
+      undefined
+    );
+    expect(thread.restoreDraft).not.toHaveBeenCalled();
+    thread.unmount();
+  });
+
+  it('does not restore text handed to Matrix when switching accounts during Send text only', async () => {
+    const { api, mx, unmount, restoreComposerFallbackForRoom } = renderHarness();
+    const { file, started } = start(api);
+    await started;
+    await act(async () => changeUpload(api, prepErrorUpload(file)));
+    const response = createDeferred<{ event_id: string }>();
+    mx.sendMessage.mockReturnValueOnce(response.promise);
+    await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
+    expect(sentBodies(mx)).toEqual(['caption']);
+    await act(async () => {
+      forgetPendingSubmissions(getDefaultStore());
+      response.resolve({ event_id: '$sent-after-switch' });
+    });
+    expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
+    expect(mocks.restoreEditorContent).not.toHaveBeenCalled();
+    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+    unmount();
+  });
+
+  it('drains queued text when a lifecycle-complete send fails before producing an event', async () => {
+    const { api, mx, unmount } = renderHarness();
+    const response = createDeferred<{ event_id: string }>();
+    mx.sendMessage.mockReturnValueOnce(response.promise);
+    let failed!: Promise<unknown>;
+    await act(async () => {
+      failed = api
+        .startSendSession({
+          textContent: { msgtype: 'm.text', body: 'first' },
+          completeWithinCall: true,
+        })
+        .catch((error: unknown) => error);
+    });
+    await act(async () =>
+      api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'queued text' },
+      })
+    );
+    expect(sentBodies(mx)).toEqual(['first']);
+    const failure = new Error('send refused');
+    await act(async () => {
+      response.reject(failure);
+      expect(await failed).toBe(failure);
+    });
+    expect(sentBodies(mx)).toEqual(['first', 'queued text']);
+    unmount();
   });
 
   it('ignores a stale Cancel after the first Matrix call and sends the same marked multipart submission', async () => {

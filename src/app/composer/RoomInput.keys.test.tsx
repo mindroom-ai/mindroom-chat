@@ -196,7 +196,6 @@ vi.mock('./RoomInputExtensions', () => ({
 }));
 vi.mock('./useRoomInputSendSessionController', () => ({
   useRoomInputSendSessionController: () => ({
-    pendingSubmissionIds: [],
     startSendSession: state.startSendSession,
     restoreText: state.restoreSentText,
   }),

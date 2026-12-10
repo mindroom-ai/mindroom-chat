@@ -339,7 +339,9 @@ export function AllThreadsComposer({
       data-space-composer="true"
       data-space-composer-active-target={targetRoom.room.roomId}
     >
-      {pane.id && <PendingSubmissionPane mx={mx} submissionId={pane.id} pane={pane.actions} />}
+      {pane.id && (
+        <PendingSubmissionPane mx={mx} submissionId={pane.id} pane={pane.actions} docked />
+      )}
       <div hidden={!!pane.id}>
         <div className={css.ComposerTargetBar}>
           {useDropdown ? (

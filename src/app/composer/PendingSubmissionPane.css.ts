@@ -7,8 +7,9 @@ export const Pane = style({
   flex: '1 1 auto',
   minBlockSize: 0,
   minInlineSize: 0,
-  overflow: 'auto',
 });
+
+export const DockedPane = style({ maxBlockSize: 'min(55dvh, 100%)' });
 
 export const Row = style({
   marginBlockEnd: config.space.S200,
@@ -23,6 +24,14 @@ export const Body = style({
   paddingBlock: config.space.S300,
   paddingInline: config.space.S400,
   minInlineSize: 0,
+});
+
+export const ScrollableBody = style({ flex: '1 1 auto', minBlockSize: 0, overflow: 'auto' });
+
+export const Actions = style({
+  flexShrink: 0,
+  paddingBlockEnd: config.space.S300,
+  paddingInline: config.space.S400,
 });
 
 export const Caption = style({
