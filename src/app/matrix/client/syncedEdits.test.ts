@@ -158,6 +158,7 @@ describe('reply status from the event content guard', () => {
       new MatrixEvent({ type, sender: AGENT, content, state_key: stateKey, room_id: roomId });
     room.currentState.setStateEvents([
       state('m.room.create', { room_version: '12' }),
+      state('m.room.power_levels', {}),
       state('io.mindroom.router', { user_id: AGENT }),
       state('io.mindroom.accounts', { accounts: [sender] }, AGENT),
     ]);

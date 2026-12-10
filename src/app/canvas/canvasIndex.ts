@@ -56,9 +56,13 @@ export const recordCanvasEvent = (
   if (!sender || !eventId?.startsWith('$')) return undefined;
   // Only deletions that may be of a canvas reach the store: agents delete a reaction after every reply.
   // A deleted encrypted event has lost its decrypted type, also by the time its deletion arrives.
-  // A previously trusted canvas still needs to honor redactions while hidden from the list.
   const maybeCanvas = (deleted: MatrixEvent) =>
-    matchesEnum(deleted.getType(), EventType.RoomMessage) || deleted.isEncrypted();
+    (matchesEnum(deleted.getType(), EventType.RoomMessage) || deleted.isEncrypted()) &&
+    isTrustedMindroomAgent(
+      deleted.getSender(),
+      mx.getSafeUserId(),
+      mx.getRoom(deleted.getRoomId())
+    );
   // A canvas can also turn up already deleted, in history loaded after a missed deletion.
   if (event.isRedacted()) return maybeCanvas(event) ? forgetDeleted(mx, eventId) : undefined;
   if (event.isRedaction()) {

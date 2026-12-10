@@ -42,7 +42,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function shelfHarness(mx = { getRoom: () => null } as unknown as MatrixClient) {
+function shelfHarness(
+  mx = { getRoom: () => null, getUserId: () => VIEWER } as unknown as MatrixClient
+) {
   const disclosureState = new Map<string, boolean>();
   const jotai = createStore();
   const store = getWorkflowRunStore(mx);
