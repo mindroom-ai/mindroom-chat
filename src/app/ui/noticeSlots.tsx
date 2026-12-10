@@ -63,7 +63,7 @@ export const coverNoticeSlotAtom = atom((get) => {
 });
 
 type NoticeCover = { canClose: () => boolean; close: () => void };
-const noticeCoversAtom = atom<readonly NoticeCover[]>([]);
+export const noticeCoversAtom = atom<readonly NoticeCover[]>([]);
 
 /** Let a cover's owner handle a notice jump with the same close action and lock as Escape. */
 export function useNoticeCoverDismiss(close: () => void, dismissible = true) {

@@ -71,6 +71,7 @@ import {
   dialogNoticeSlotsAtom,
   drawerNoticeSlotAtom,
   listNoticeSlotAtom,
+  noticeCoversAtom,
   pageNoticeSlotAtom,
   sheetNoticeSlotAtom,
 } from '../ui/noticeSlots';
@@ -195,6 +196,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(drawerNoticeSlotAtom),
   toInitial(sheetNoticeSlotAtom),
   toInitial(dialogNoticeSlotsAtom),
+  toInitial(noticeCoversAtom),
 ];
 
 /** Forgets everything {@link ACCOUNT_STATE} lists. */
