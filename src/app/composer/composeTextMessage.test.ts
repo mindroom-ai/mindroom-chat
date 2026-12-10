@@ -321,7 +321,7 @@ describe('copy agent Markdown, paste it, and send', () => {
     ],
     [
       'italicized numeric multiplication preserved',
-      '<p>See <em><span data-mx-maths="2*(x+1)">2*(x+1)</span></em> and ' +
+      '<p>See <em><span data-mx-maths="2* (x+1)">2* (x+1)</span></em> and ' +
         '<span data-mx-maths="2\\sin(x)">2\\sin(x)</span>.</p>',
     ],
   ]);

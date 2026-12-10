@@ -1,5 +1,6 @@
 const DOLLAR_WHITESPACE = /\s/;
 const ASCII_LETTER = /[A-Za-z]/;
+const ASCII_ALPHANUMERIC = /[A-Za-z0-9]/;
 const CURRENCY_AMOUNT = /(?:\.[0-9]{2,}|(?:[0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]+)(?:[.,][0-9]+)?)/;
 const CURRENCY_AMOUNT_START = new RegExp(`^${CURRENCY_AMOUNT.source}`);
 const RATE_SUFFIX = /\/[A-Za-z]{2}[A-Za-z0-9-]*/;
@@ -9,8 +10,6 @@ const CURRENCY_UNIT = new RegExp(`^(?:${CURRENCY_WORD.source}|${RATE_SUFFIX.sour
 const CURRENCY_RANGE_START = new RegExp(String.raw`^[-–]\s*\\?\$?${CURRENCY_AMOUNT.source}`);
 const CURRENCY_RANGE = new RegExp(`${CURRENCY_RANGE_START.source}(?:${RATE_SUFFIX.source})?$`);
 const FORMATTED_CURRENCY_WORD = new RegExp(String.raw`^\s+${CURRENCY_WORD.source}\b`, 'i');
-
-const isDollarBoundaryWordChar = (char: string): boolean => /[A-Za-z0-9]|\p{Nd}/u.test(char);
 
 const isBackslashEscaped = (source: string, pos: number): boolean => {
   let start = pos;
@@ -27,7 +26,7 @@ const completedFormattedPrice = (source: string, start: number, afterAmount: str
   if (!marker || !'*_~'.includes(marker)) return false;
   let closeSize = 1;
   while (closeSize < 4 && rest.charAt(closeSize) === marker) closeSize += 1;
-  if ((marker === '~' && closeSize !== 2) || closeSize > 3) return false;
+  if ((marker === '~' && closeSize !== 2) || closeSize < 2 || closeSize > 3) return false;
   const after = rest.charAt(closeSize);
   if (after && !DOLLAR_WHITESPACE.test(after) && !'.,;:!?\u2014\u2013-)]}/'.includes(after))
     return false;
@@ -57,7 +56,9 @@ const hasLooseProseWords = (text: string): boolean => {
       while (ASCII_LETTER.test(text.charAt(pos))) pos += 1;
       const size = pos - start;
       if (pos === text.length || !'(_^'.includes(text.charAt(pos))) {
-        if (size === 2) twoLetterWords += 1;
+        const isDifferential =
+          size === 2 && text[start] === 'd' && /[a-z]/.test(text.charAt(start + 1));
+        if (size === 2 && !isDifferential) twoLetterWords += 1;
         if (size >= 3 || twoLetterWords >= 2) return true;
       }
       continue;
@@ -94,9 +95,8 @@ export const matchInlineDollar = (
     isBackslashEscaped(source, start)
   )
     return null;
-  // A decimal digit may span two UTF-16 code units.
-  const before = Array.from(source.slice(Math.max(0, start - 2), start)).at(-1) ?? '';
-  if (before === '$' || isDollarBoundaryWordChar(before)) return null;
+  const before = source.charAt(start - 1);
+  if (before === '$' || ASCII_ALPHANUMERIC.test(before)) return null;
   const next = source.charAt(start + 1);
   if (next === '$' || DOLLAR_WHITESPACE.test(next)) return null;
 
@@ -108,15 +108,10 @@ export const matchInlineDollar = (
     if (char === '\\' && pos + 1 < endLimit && !'\n\r'.includes(source.charAt(pos + 1))) pos += 2;
     else pos += 1;
   }
+  if (pos === endLimit || DOLLAR_WHITESPACE.test(source.charAt(pos - 1))) return null;
   const end = pos + 1;
-  const [after = ''] = source.slice(end, Math.min(end + 2, endLimit));
-  if (
-    pos === endLimit ||
-    DOLLAR_WHITESPACE.test(source.charAt(pos - 1)) ||
-    after === '$' ||
-    isDollarBoundaryWordChar(after)
-  )
-    return null;
+  const after = end < endLimit ? source.charAt(end) : '';
+  if (after === '$' || ASCII_ALPHANUMERIC.test(after)) return null;
   const content = source.slice(start + 1, pos);
   return isCurrencyLikeInlineMath(content, source, start) ? null : { end, content };
 };

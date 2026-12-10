@@ -10,8 +10,6 @@ describe('inline dollar math boundaries', () => {
     ['x$x$', 0],
     ['a$x$', 1],
     ['1$x$', 1],
-    ['٥$x$', 1],
-    ['𝟙$x$', 2],
     ['$$x$', 0],
     ['$$x$', 1],
     [String.raw`\$x$`, 1],
@@ -23,8 +21,6 @@ describe('inline dollar math boundaries', () => {
   it.each([
     '$x$y + z$',
     '$x$2',
-    '$x$٥',
-    '$x$𝟙',
     '$x$$',
     '$x\ufeff$',
     '$x\ny$',
@@ -40,13 +36,16 @@ describe('inline dollar math boundaries', () => {
     [String.raw`$x\$+y$`, 0, String.raw`x\$+y`],
     ['$x\\`y$', 0, 'x\\`y'],
     ['é$x$β', 1, 'x'],
+    ['٥$x$٥', 1, 'x'],
+    ['𝟙$x$𝟙', 2, 'x'],
+    ['\u{11bf1}$x$\u{11bf1}', 2, 'x'],
     ['$\u0085x$', 0, '\u0085x'], // Not JavaScript whitespace.
   ])('keeps matched content verbatim in %j', (source, start, content) => {
     expect(matchInlineDollar(source, start)).toEqual({ end: start + content.length + 2, content });
   });
 
   it('scans and checks closing boundaries only inside the exclusive limit', () => {
-    const source = '[$x$𝟙';
+    const source = '[$x$2';
     expect(matchInlineDollar(source, 1, 1)).toBeNull();
     expect(matchInlineDollar(source, 1, 3)).toBeNull();
     expect(matchInlineDollar(source, 1, 4)).toEqual({ end: 4, content: 'x' });
@@ -69,16 +68,12 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(`$${price}$`, 0)).toBeNull();
   });
 
-  it.each([
-    '*$2* +$',
-    '**$5-10/mo** —$',
-    '***$5 USD**,$',
-    '___$5__,$',
-    '~~$5~~/$',
-    String.raw`\****$5*** +$`,
-  ])('keeps completed formatted prices literal in %j', (source) => {
-    expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
-  });
+  it.each(['**$5-10/mo** —$', '***$5 USD**,$', '___$5__,$', '~~$5~~/$', String.raw`\****$5*** +$`])(
+    'keeps completed formatted prices literal in %j',
+    (source) => {
+      expect(matchInlineDollar(source, source.indexOf('$'))).toBeNull();
+    }
+  );
 
   it.each(['/', '(', '[', '{'])(
     'rejects a price ending in unescaped rate/group punctuation %j',
@@ -101,6 +96,8 @@ describe('inline dollar math currency veto', () => {
     '5-10/x',
     '2x + 3y',
     String.raw`2 \int_0^1 x\, dx`,
+    String.raw`2\, dx\, dy`,
+    String.raw`2 \int_0^1 \int_0^1 xy\, dx\, dy`,
     '1 + 2 xy',
     String.raw`10 \text{{ sample words} in braces}`,
     '2 sin(x) + log_2 x + abc^2',
@@ -108,17 +105,21 @@ describe('inline dollar math currency veto', () => {
     expect(matchInlineDollar(`$${content}$`, 0)).toEqual({ end: content.length + 2, content });
   });
 
-  it.each(['*$2*(x+1)$*', '*$2*3$*', '**$2*** +$', '****$2** +$', String.raw`\*$2* +$`])(
-    'does not veto multiplication or partial emphasis runs in %j',
-    (source) => {
-      const start = source.indexOf('$');
-      const end = source.lastIndexOf('$') + 1;
-      expect(matchInlineDollar(source, start)).toEqual({
-        end,
-        content: source.slice(start + 1, end - 1),
-      });
-    }
-  );
+  it.each([
+    '*$2*(x+1)$*',
+    '*$2* (x+1)$*',
+    '*$2*3$*',
+    '**$2*** +$',
+    '****$2** +$',
+    String.raw`\**$2** +$`,
+  ])('does not veto multiplication or partial emphasis runs in %j', (source) => {
+    const start = source.indexOf('$');
+    const end = source.lastIndexOf('$') + 1;
+    expect(matchInlineDollar(source, start)).toEqual({
+      end,
+      content: source.slice(start + 1, end - 1),
+    });
+  });
 
   it('scans long whitespace and grouped text in linear time', () => {
     const content =
