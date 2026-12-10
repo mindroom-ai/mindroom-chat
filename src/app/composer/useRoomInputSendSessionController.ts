@@ -150,6 +150,7 @@ type SendSlot = {
   processing?: SendSession;
   queued: {
     start: () => void;
+    adoptFiles: (attachments: RoomInputAttachmentAccess) => void;
     submissionId?: string;
     files?: TUploadContent[];
     skipFiles: TUploadContent[];
@@ -238,6 +239,25 @@ const notifySlot = (slot: SendSlot) => {
 
 const sameComposerContext = (a: ComposerContext, b: ComposerContext): boolean =>
   a.roomId === b.roomId && a.threadId === b.threadId;
+
+/** Move a claim to the adopting composer, leaving files already on its board in place. */
+const transferUploadClaims = (
+  previous: RoomInputAttachmentAccess,
+  next: RoomInputAttachmentAccess,
+  roomId: string,
+  items: TUploadItem[]
+) => {
+  if (previous === next || items.length === 0) return;
+  const staged = new Map(next.snapshot(roomId).staged.map((item) => [item.file, item]));
+  const move: TUploadContent[] = [];
+  const keep: TUploadContent[] = [];
+  for (const { file } of items) (staged.has(file) ? keep : move).push(file);
+  previous.release(roomId, move);
+  if (keep.length) previous.clearEnrollment(keep);
+  const adopted = items.map((item) => staged.get(item.file) ?? item);
+  next.append(roomId, adopted);
+  next.enroll(adopted);
+};
 
 class BeforeSendRefusedError extends Error {
   constructor() {
@@ -1162,13 +1182,23 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         // Otherwise it follows the message still going out, in order.
+        let claimOwner = attachments;
         const releaseClaim = () => {
-          if (files?.length) attachments.clearEnrollment(files);
+          if (files?.length) claimOwner.clearEnrollment(files);
         };
         const queued: SendSlot['queued'][number] = {
           submissionId: queuedId,
           files,
           skipFiles: [...(skipFiles ?? [])],
+          adoptFiles: (next) => {
+            if (claimOwner === next || !files?.length) return;
+            const { roomId: targetRoomId } = nextContext;
+            const items = claimOwner
+              .snapshot(targetRoomId)
+              .staged.filter((item) => files.includes(item.file));
+            transferUploadClaims(claimOwner, next, targetRoomId, items);
+            claimOwner = next;
+          },
           start: () => {
             // The active session takes over enrollment synchronously, if the file is still staged.
             releaseClaim();
@@ -1589,16 +1619,8 @@ export const useRoomInputSendSessionController = ({
       reportSent,
       mounted: isMounted,
     };
-    // Files from another board (the room's, taken over by a thread's view) leave that one.
-    const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
-    if (previous !== attachments) {
-      previous.release(
-        session.roomId,
-        [...items.keys()].filter((file) => !onBoard.has(file))
-      );
-    }
-    attachments.append(session.roomId, [...items.values()]);
-    attachments.enroll([...items.values()]);
+    transferUploadClaims(previous, attachments, session.roomId, [...items.values()]);
+    parked.queued.forEach((entry) => entry.adoptFiles(attachments));
     parked.adopted = true;
     slotRef.current = parked;
     setSlot(parked);

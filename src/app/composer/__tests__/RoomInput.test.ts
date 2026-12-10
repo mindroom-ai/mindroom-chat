@@ -6100,14 +6100,15 @@ describe("RoomInput as Home's ask field", () => {
   );
 
   it.for(['remove', 'cancel', 'dispatch'] as const)(
-    'keeps the queue moving and protects a claimed compressed file on %s',
+    'preserves a queued compressed file claim across remount until %s',
     async (outcome, { onTestFinished }) => {
       const store = createStore();
       const first = new File(['first'], 'first.txt', { type: 'text/plain' });
       stageUploadItems(store, [createUploadItem(first)]);
       const firstUpload = createDeferred<{ content_uri: string }>();
       store.set(roomUploadAtomFamily(first), { promise: firstUpload.promise });
-      const { renderer } = await renderRoomInput(store, { threadId: '$existing' });
+      const context = { threadId: '$existing' };
+      const { renderer } = await renderRoomInput(store, context);
       onTestFinished(async () => act(async () => renderer.unmount()));
       await act(async () => getPrimarySendButton(renderer).props.onClick());
 
@@ -6134,6 +6135,12 @@ describe("RoomInput as Home's ask field", () => {
       expect(card().props.canUseOriginal).toBe(false);
       // Ignore a stale card callback, not just the visible control.
       await act(async () => useOriginal(item));
+      expect(card().props.fileItem).toBe(item);
+
+      await act(async () => renderer.update(React.createElement(React.Fragment)));
+      await updateRoomInput(renderer, store, context);
+      expect(card().props.canUseOriginal).toBe(false);
+      await act(async () => card().props.onUseOriginal(item));
       expect(card().props.fileItem).toBe(item);
 
       stageComposerText('Third message');
