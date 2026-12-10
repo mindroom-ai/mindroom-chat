@@ -464,7 +464,8 @@ export const useRoomInputVoice = ({
           }
           composerBundle.companionItems = prepared;
         }
-        const liveRoomEncrypted = liveContext.room.hasEncryptionStateEvent();
+        const targetRoom = liveContext.room;
+        const liveRoomEncrypted = targetRoom.hasEncryptionStateEvent();
         // A file removed from the composer before it goes is left out.
         const stillStaged = (item: TUploadItem): boolean =>
           !!composerBundle &&
@@ -507,7 +508,7 @@ export const useRoomInputVoice = ({
         if (shouldCombineWithCompanions) {
           const companionUploadResultsPromise = Promise.allSettled(
             eligibleCompanionItems.map((item) =>
-              uploadItemWhileStaged(composerBundle.stagedList, item, liveContext.room)
+              uploadItemWhileStaged(composerBundle.stagedList, item, targetRoom)
             )
           );
           try {
