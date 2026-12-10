@@ -1075,16 +1075,35 @@ export const useRoomInputSendSessionController = ({
       const resolvedMidTurnMode =
         (isMidTurnMode(midTurnMode) ? midTurnMode : undefined) ?? readMidTurnMode(textContent);
       const targetComposerContext = composerContext ?? { roomId, threadId: composerThreadId };
+      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
+      // A file belongs to at most one active or queued send. Use the live board copy at start.
+      const heldFiles = new Set([
+        ...(skipFiles ?? []),
+        ...(batch ? [] : enrolled.map((item) => item.file)),
+      ]);
+      for (const busy of new Set([...busySlotsOf(mx), sendSlot])) {
+        busy.session?.orderedFiles.forEach((file) => heldFiles.add(file));
+        busy.queued.forEach(({ files }) => files?.forEach((file) => heldFiles.add(file)));
+      }
+      // Prepared batches can outlive a card's removal while waiting in the queue.
+      const candidateItems = (queuedFiles ? staged : (batch?.fileItems ?? staged)).filter(
+        (item) =>
+          isUploadItemReady(item) &&
+          !heldFiles.has(item.file) &&
+          (!queuedFiles || queuedFiles.includes(item.file))
+      );
+
+      const previousSession = sendSlot.session;
+      const stalled = previousSession !== undefined && isSessionStalled(previousSession);
       let activeSlot = sendSlot;
+      // A stalled send must not hold up new attachments or let their caption go out alone.
       if (
-        activeSlot === slotRef.current &&
-        ((composerContext &&
+        (stalled && candidateItems.length > 0) ||
+        (sendSlot === slotRef.current &&
+          composerContext &&
           (!sameComposerContext(composerContext, composerContextRef.current) ||
-            (activeSlot.session &&
-              !sameComposerContext(activeSlot.session.composerContext, composerContext)))) ||
-          (activeSlot.session &&
-            isSessionStalled(activeSlot.session) &&
-            (queuedFiles?.length ?? batch?.fileItems.length ?? 0) > 0))
+            (previousSession &&
+              !sameComposerContext(previousSession.composerContext, composerContext))))
       ) {
         activeSlot = createSendSlot();
         activeSlot.repark = () => parkSlot(activeSlot, true);
@@ -1097,7 +1116,6 @@ export const useRoomInputSendSessionController = ({
         if (submissionId) clearPendingSubmission(mx, submissionId);
         onTextConsumed?.();
       };
-      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
       const uploadByFile = new Map(
         (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
       );
@@ -1129,24 +1147,6 @@ export const useRoomInputSendSessionController = ({
         });
         return true;
       };
-      const selectCandidates = () => {
-        // A file belongs to at most one active or queued send. Use the live board copy at start.
-        const heldFiles = new Set([
-          ...(skipFiles ?? []),
-          ...(batch ? [] : enrolled.map((item) => item.file)),
-        ]);
-        for (const busy of new Set([...busySlotsOf(mx), activeSlot])) {
-          busy.session?.orderedFiles.forEach((file) => heldFiles.add(file));
-          busy.queued.forEach(({ files }) => files?.forEach((file) => heldFiles.add(file)));
-        }
-        // Prepared batches can outlive a card's removal while waiting in the queue.
-        return (queuedFiles ? staged : (batch?.fileItems ?? staged)).filter(
-          (item) =>
-            isUploadItemReady(item) &&
-            !heldFiles.has(item.file) &&
-            (!queuedFiles || queuedFiles.includes(item.file))
-        );
-      };
       const existingSession = activeSlot.session;
       if (existingSession) {
         if (completeWithinCall) {
@@ -1165,7 +1165,7 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         const queuedId = projection ? submissionId : undefined;
-        const queuedItems = queuedId ? selectCandidates() : undefined;
+        const queuedItems = queuedId ? candidateItems : undefined;
         const files = queuedItems?.map((item) => item.file);
         // Repeated presses without new text or files do not create a submission.
         if (!textContent && !(files?.length ?? batch?.fileItems.length)) {
@@ -1202,7 +1202,7 @@ export const useRoomInputSendSessionController = ({
           nextContext,
           Boolean(files?.length ?? batch?.fileItems.length)
         );
-        if (isSessionStalled(existingSession)) {
+        if (stalled) {
           if (submissionId) clearPendingSubmission(mx, submissionId);
           // The session waits for the person to retry an attachment; the text does not wait
           // with it and gets its row at once.
@@ -1337,7 +1337,6 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
-      const candidateItems = selectCandidates();
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
         !projection?.paneOpened &&
         !completeWithinCall &&
@@ -1365,7 +1364,7 @@ export const useRoomInputSendSessionController = ({
           roomId,
           room,
           threadId,
-          replyDraft,
+          replyDraft: replyDraft === previousSession?.replyDraft ? undefined : replyDraft,
           threadingEnabled,
           signalBridgedRoom: isSignalBridgeRoom(room),
         },

@@ -589,6 +589,64 @@ describe('pending submissions', () => {
     }
   );
 
+  it('starts a new pending thread after Back from a stalled upload in the same composer', async () => {
+    const { api, mx, unmount } = renderHarness({ retryUpload: vi.fn() });
+    const first = createFile('offline.txt');
+    const second = createFile('new.txt');
+    let selected: string | undefined;
+    const promote = vi.fn((id: string) => id === selected);
+    const projection = {
+      origin: 'room' as const,
+      thread: {
+        open: (id: string) => {
+          selected = id;
+          return true;
+        },
+        isSelected: (id: string) => selected === id,
+        promote,
+      },
+    };
+    const send = async (submissionId: string, file: File) => {
+      api.selectedFilesRef.current.push(createUploadItem(file));
+      api.uploadsRef.current.push(loadingUpload(file));
+      await act(async () =>
+        api.startSendSession({
+          submissionId,
+          projection,
+          textContent: { msgtype: 'm.text', body: submissionId },
+        })
+      );
+    };
+    await send('first caption', first);
+    await act(async () =>
+      changeUpload(api, { file: first, status: UploadStatus.Error, error: new Error('offline') })
+    );
+    expect(selected).toBe('first caption');
+    expect(readPendingSubmission(mx as never, 'first caption')?.retry).toBeTypeOf('function');
+    selected = undefined; // Back in Compact's beside layout leaves this composer mounted.
+
+    await send('second caption', second);
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    expect(selected).toBe('second caption');
+    expect(readPendingSubmission(mx as never, 'second caption')).toMatchObject({
+      phase: 'uploading',
+      orderedFiles: [second],
+    });
+    await act(async () => changeUpload(api, successUpload(second)));
+    expect(sentBodies(mx)).toEqual([second.name, 'second caption']);
+    expect(promote).toHaveBeenCalledExactlyOnceWith(
+      'second caption',
+      '!room:example.org',
+      '$event-0'
+    );
+    expect(readPendingSubmission(mx as never, 'second caption')).toBeUndefined();
+    expect(readPendingSubmission(mx as never, 'first caption')).toMatchObject({
+      phase: 'failed',
+      orderedFiles: [first],
+    });
+    unmount();
+  });
+
   it('fences cancellation before a ready upload can wake the sender and restores the captured draft once', async () => {
     const { api, editor, mx, unmount } = renderHarness({ threadId: '$existing' });
     const { file, started } = start(api);
