@@ -303,20 +303,60 @@ describe('composeTextMessage', () => {
 });
 
 describe('copy agent Markdown, paste it, and send', () => {
+  // The backend preserves dollar delimiters, while the composer sends Matrix math HTML.
+  const matrixMathHtml = new Map([
+    [
+      'inline and block math preserved',
+      '<p>Euler <span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span> and</p>\n<div data-mx-maths="x^2">x^2</div>\n',
+    ],
+    [
+      'currency before bold inline math',
+      '<p>Pay $5 for <strong><span data-mx-maths="x">x</span></strong> units.</p>',
+    ],
+    [
+      'escaped dollar before inline math',
+      '<p>The price is $<span data-mx-maths="a_1 + b_1">a_1 + b_1</span> per seat.</p>',
+    ],
+    [
+      'numeric inline math preserved',
+      '<p>Compute <span data-mx-maths="1 + 2 = 3">1 + 2 = 3</span>, ' +
+        '<span data-mx-maths="2x + 3y">2x + 3y</span>, <span data-mx-maths="2 dx">2 dx</span>, ' +
+        'and <span data-mx-maths="10 \\text{ km}">10 \\text{ km}</span>.</p>',
+    ],
+    [
+      'italicized numeric multiplication preserved',
+      '<p>See <em><span data-mx-maths="2* (x+1)">2* (x+1)</span></em> and ' +
+        '<span data-mx-maths="2\\sin(x)">2\\sin(x)</span>.</p>',
+    ],
+    [
+      'algebraic numeric inline math preserved',
+      String.raw`<p>Surface area <span data-mx-maths="2(ab + bc + ca)\,\mathrm{cm}^2">2(ab + bc + ca)\,\mathrm{cm}^2</span>, ` +
+        String.raw`bounds <span data-mx-maths="1 \le xyz \le 8">1 \le xyz \le 8</span>, ` +
+        String.raw`interval <span data-mx-maths="2x \in ]0,\,1[">2x \in ]0,\,1[</span>, ` +
+        'and <span data-mx-maths="1 ft = 30.48 cm">1 ft = 30.48 cm</span>.</p>',
+    ],
+  ]);
+
   it.each(parity.cases)('matches the backend fixture: $name', ({ md, html, name }) => {
     const sent = pasteAndSend(md);
     expect(sent?.body).toBe(md);
     expect(sent?.['m.mentions']).toEqual({});
-    // Unlike the runtime's preserved dollars, the composer sends the equivalent Matrix math.
-    const expected = sanitizeComposedHtml(
-      name === 'inline and block math preserved'
-        ? html
-            .replace('$e^{i\\pi}+1=0$', '<span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span>')
-            .replace('<div>$$\nx^2\n$$</div>', '<div data-mx-maths="x^2">x^2</div>')
-        : html
-    ).trimEnd();
+    const expected = sanitizeComposedHtml(matrixMathHtml.get(name) ?? html).trimEnd();
     if (customHtmlEqualsPlainText(expected, md)) expect(sent).not.toHaveProperty('formatted_body');
     else expect(sent?.formatted_body).toBe(expected);
+  });
+
+  it.each([
+    [
+      'Tickets are $5–10; members pay ||$.50||.',
+      '<p>Tickets are $5–10; members pay <span data-mx-spoiler>$.50</span>.</p>',
+    ],
+    [
+      'Tickets are $5–10 ([$/seat calculator](https://example.org)).',
+      '<p>Tickets are $5–10 (<a href="https://example.org">$/seat calculator</a>).</p>',
+    ],
+  ])('sends rich HTML after a literal price range: %s', (source, html) => {
+    expect(pasteAndSend(source)).toMatchObject({ body: source, formatted_body: html });
   });
 
   it.each([

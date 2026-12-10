@@ -1,5 +1,4 @@
 import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
-import { getInlineLatexAt } from '../math';
 import { createInsideUrlTest } from '../../lib/regex';
 import {
   allowedLinkSchemes,
@@ -13,14 +12,6 @@ import {
   createMarkdownRenderer,
   wrapBlockRule,
 } from './markdownCore';
-
-const composerMath = (state: StateInline, silent: boolean): boolean => {
-  const match = getInlineLatexAt(state.src, state.pos);
-  if (!match || match.end > state.posMax) return false;
-  if (!silent) state.push('math_inline', 'math', 0).content = match.latex;
-  state.pos = match.end;
-  return true;
-};
 
 const renderMath = (tag: 'span' | 'div', latex: string): string => {
   const escaped = sanitizeText(latex);
@@ -163,7 +154,6 @@ const composerRenderer = (schemes: string[]) => {
       }
       return !insideUrl(state.pos) && entity(state, silent);
     });
-    md.inline.ruler.at('math_inline', composerMath);
     md.renderer.rules.math_inline = (tokens, index) => renderMath('span', tokens[index]!.content);
     md.renderer.rules.math_block = (tokens, index) =>
       `${renderMath('div', tokens[index]!.content.trim())}\n`;

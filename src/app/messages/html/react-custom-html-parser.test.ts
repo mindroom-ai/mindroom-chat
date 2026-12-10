@@ -38,6 +38,7 @@ import { getMessageCopyTexts, scanToolMarkerLines } from '../messageCopyText';
 import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
 import { cloneDomNodes, parseRenderedHtml } from '../agent-run/replyDom';
 import { formatMessageTextBodyAsHtml } from './blocks';
+import { renderLiveMarkdown } from '../live/liveMarkdown';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { createStore, Provider } from 'jotai';
@@ -1933,6 +1934,16 @@ describe('getReactCustomHtmlParser', () => {
     expect(markup).toContain('katex');
   });
 
+  it('renders live Markdown inline math after a literal dollar', () => {
+    const html = renderLiveMarkdown(String.raw`The price is \$$a_1 + b_1$ per seat.`);
+    expect(html).toBe('<p>The price is $$a_1 + b_1$ per seat.</p>\n');
+    const markup = renderCustomHtmlMarkup(html!);
+
+    expect(markup).toContain('The price is $<span class="MathInline">');
+    expect(markup).toContain('<annotation encoding="application/x-tex">a_1 + b_1</annotation>');
+    expect(markup).toContain('</span> per seat.</p>');
+  });
+
   it('preserves escaped delimiters inside backtick spans in raw text', () => {
     const markup = renderLatexTextMarkup('`\\$x\\$`');
 
@@ -1968,6 +1979,14 @@ describe('getReactCustomHtmlParser', () => {
     expect(markup).toContain('$5-10$');
     expect(markup).toContain('$5–10$');
     expect(markup).toContain('$5-$10$');
+    expect(markup).not.toContain('MathInline');
+  });
+
+  it('does not typeset a price followed by a per-dollar unit', () => {
+    const text = 'Sample $12.50 ($/unit).';
+    const markup = renderLatexTextMarkup(text);
+
+    expect(markup).toContain(text);
     expect(markup).not.toContain('MathInline');
   });
 

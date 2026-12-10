@@ -1,5 +1,6 @@
 import katex from './lazyKatex';
 import { Opts as LinkifyOpts, find as findLinks } from 'linkifyjs';
+import { matchInlineDollar } from './inlineDollarMath';
 
 export type LatexMatch = {
   fullMatch: string;
@@ -28,34 +29,6 @@ export type LatexTextSegment =
       displayMode: boolean;
     };
 
-const hasNonWhitespaceBoundary = (text: string): boolean =>
-  text.length > 0 && !/^\s/.test(text) && !/\s$/.test(text);
-
-const ALPHANUMERIC_REG = /[0-9A-Za-z]/;
-
-const isAlphanumeric = (value: string | undefined): boolean =>
-  typeof value === 'string' && ALPHANUMERIC_REG.test(value);
-
-const CURRENCY_AMOUNT_REG = /(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?/;
-const CURRENCY_AMOUNT_START_REG = new RegExp(`^${CURRENCY_AMOUNT_REG.source}`);
-const CURRENCY_UNIT_REG =
-  /^(?:(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|CNY|INR|BRL|MXN)\b|(?:bucks?|cents?|dollars?)\b|\/[A-Za-z][A-Za-z0-9-]*$)/i;
-const CURRENCY_RANGE_REST_REG = /^[-–]\s*\\?\$?\d/;
-
-const isCurrencyLikeLatex = (latex: string): boolean => {
-  const trimmed = latex.trim();
-  const amountMatch = trimmed.match(CURRENCY_AMOUNT_START_REG);
-  if (!amountMatch) return false;
-
-  const rest = trimmed.slice(amountMatch[0].length).trim();
-  if (rest.length === 0) return true;
-
-  if (CURRENCY_UNIT_REG.test(rest)) return true;
-  if (CURRENCY_RANGE_REST_REG.test(rest)) return true;
-
-  return false;
-};
-
 const isEscaped = (text: string, index: number): boolean => {
   let backslashCount = 0;
   let cursor = index - 1;
@@ -83,50 +56,17 @@ const normalizeDisplayLatex = (latex: string): string => {
   return normalized;
 };
 
-const hasInlineOpeningBoundary = (text: string, index: number): boolean =>
-  !isAlphanumeric(text[index - 1]);
-
-const hasInlineClosingBoundary = (text: string, index: number): boolean =>
-  !isAlphanumeric(text[index + 1]);
-
 export const getInlineLatexAt = (text: string, index: number): LatexMatch | undefined => {
-  if (
-    index >= text.length ||
-    text[index] !== '$' ||
-    isEscaped(text, index) ||
-    text[index + 1] === '$' ||
-    !hasInlineOpeningBoundary(text, index)
-  ) {
-    return undefined;
-  }
-
-  for (let cursor = index + 1; cursor < text.length; cursor += 1) {
-    if (text[cursor] === '\n') return undefined;
-    if (text[cursor] === '`' && !isEscaped(text, cursor)) return undefined;
-
-    if (text[cursor] === '$' && !isEscaped(text, cursor)) {
-      if (
-        text[cursor - 1] === '$' ||
-        text[cursor + 1] === '$' ||
-        !hasInlineClosingBoundary(text, cursor)
-      ) {
-        return undefined;
-      }
-
-      const latex = text.slice(index + 1, cursor);
-      if (!hasNonWhitespaceBoundary(latex) || isCurrencyLikeLatex(latex)) return undefined;
-
-      return {
-        fullMatch: text.slice(index, cursor + 1),
-        latex,
-        start: index,
-        end: cursor + 1,
-        displayMode: false,
-      };
-    }
-  }
-
-  return undefined;
+  // Rendered HTML has already unescaped \$; the next/after checks still reject $$...$$ as inline math.
+  const match = matchInlineDollar(text, index, undefined, { allowPrecedingDollar: true });
+  if (!match) return undefined;
+  return {
+    fullMatch: text.slice(index, match.end),
+    latex: match.content,
+    start: index,
+    end: match.end,
+    displayMode: false,
+  };
 };
 
 type LinkSpan = ReturnType<typeof findLinks>[number];
