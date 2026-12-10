@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { logoutActiveAccount } from '../helpers/accounts';
+import { logoutActiveAccount, openSettingsFromAccountRail } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
@@ -31,6 +31,13 @@ const lastBadgeCount = (app: ElectronApplication): Promise<number | undefined> =
         .__mindroomTestTelemetry?.badgeCounts ?? [];
     return counts[counts.length - 1];
   });
+
+const notificationPreparations = (app: ElectronApplication): Promise<number | undefined> =>
+  app.evaluate(
+    () =>
+      (globalThis as { __mindroomTestTelemetry?: { notificationPreparations: number } })
+        .__mindroomTestTelemetry?.notificationPreparations
+  );
 
 const dockBadge = (app: ElectronApplication): Promise<string> =>
   app.evaluate(({ app: electronApp }) => electronApp.dock?.getBadge() ?? '');
@@ -270,6 +277,37 @@ test('diagnostics recorders start automatically in Electron without debug mode',
   }
 });
 
+test('@homeserver desktop notification preparation follows the signed-in setting', async () => {
+  const homeserver = process.env.E2E_HOMESERVER_URL ?? DISPOSABLE_HOMESERVER;
+  const { username, password } = await registerAccount(homeserver, 'desktop_notify');
+  const session = await launchDesktop();
+  try {
+    const { app, page } = session;
+    await expect(page.locator('input[name="serverInput"]')).toBeVisible();
+    expect(await notificationPreparations(app)).toBe(0);
+    await page.evaluate(() =>
+      localStorage.setItem('settings', JSON.stringify({ showNotifications: false }))
+    );
+    await installNotificationRecorder(page);
+    await loginWithPassword(page, { homeserver, username, password, baseUrl: APP_ORIGIN });
+    await openSettingsFromAccountRail(page);
+    await page.getByRole('button', { name: 'Notifications', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Desktop Notifications', exact: true });
+    await expect(toggle).not.toBeChecked();
+    expect(await notificationPreparations(app)).toBe(0);
+
+    await toggle.click();
+    await expect.poll(() => notificationPreparations(app)).toBe(1);
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    expect(await notificationPreparations(app)).toBe(1);
+    await toggle.click();
+    await expect.poll(() => notificationPreparations(app)).toBe(2);
+  } finally {
+    await session.close();
+  }
+});
+
 test('@homeserver badge follows unread count, notification clicks restore hidden window, and sign-out clears badge', async () => {
   test.setTimeout(180_000);
   const homeserver = process.env.E2E_HOMESERVER_URL ?? DISPOSABLE_HOMESERVER;
@@ -295,6 +333,8 @@ test('@homeserver badge follows unread count, notification clicks restore hidden
       .first()
       .click({ timeout: 30_000 });
     await expect(page).toHaveURL(new RegExp(encodeURIComponent(quietId)));
+
+    await expect.poll(() => notificationPreparations(app)).toBeGreaterThan(0);
 
     // 1. Message notification + Dock badge while main window is hidden.
     const badgeBeforeFirst = (await lastBadgeCount(app)) ?? 0;

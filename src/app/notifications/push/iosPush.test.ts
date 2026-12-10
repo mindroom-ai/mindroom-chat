@@ -5,7 +5,6 @@ const { Capacitor } = CapacitorCore;
 import { PushNotifications } from '@capacitor/push-notifications';
 import {
   buildIOSPushPusherRequest,
-  checkIOSPushPermission,
   clearIOSPushState,
   disableIOSPushPusher,
   findIOSPushAccount,
@@ -13,18 +12,17 @@ import {
   getIOSPushEnabled,
   getStoredIOSPushToken,
   isNativeAndroidPushConfigured,
-  isNativeAndroidPushPlatform,
   isNativePushPlatform,
   resetNativeAndroidPushConfiguredCache,
   migrateLegacyIOSPushEnabled,
   reconcileIOSPushNativeState,
-  requestIOSPushPermission,
   resolveEffectiveIOSPushFormat,
   resolveIOSPushConfig,
   resolveNativePushConfig,
   setIOSPushEnabled,
   upsertIOSPushPusher,
 } from './iosPush';
+import { isNativeAndroidPushPlatform } from './nativePushPermission';
 import type { ClientConfig } from '../../config/useClientConfig';
 import { cloudflareAccessAllowsPush, hasCloudflareAccess } from '../../native/cloudflareAccess';
 import { SESSION_STORE_KEY } from '../../matrix/session/sessions';
@@ -1127,36 +1125,6 @@ describe('Android FCM push support', () => {
     resetNativeAndroidPushConfiguredCache();
     isConfigured.mockRejectedValueOnce(new Error('plugin error'));
     await expect(isNativeAndroidPushConfigured()).resolves.toBe(false);
-
-    registerSpy.mockRestore();
-    resetNativeAndroidPushConfiguredCache();
-  });
-
-  it('reports denied on Android when OS notifications are disabled despite Capacitor returning granted', async () => {
-    resetNativeAndroidPushConfiguredCache();
-    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
-    vi.spyOn(Capacitor, 'isPluginAvailable').mockImplementation(
-      (name) => name === 'MindRoomPushConfig'
-    );
-    const areNotificationsEnabled = vi
-      .fn()
-      .mockResolvedValueOnce({ enabled: false })
-      .mockResolvedValueOnce({ enabled: false })
-      .mockResolvedValueOnce({ enabled: true });
-    const registerSpy = vi
-      .spyOn(CapacitorCore, 'registerPlugin')
-      .mockReturnValue({ isConfigured: vi.fn(), areNotificationsEnabled });
-
-    await expect(checkIOSPushPermission()).resolves.toBe('denied');
-    await expect(requestIOSPushPermission()).resolves.toBe('denied');
-    await expect(checkIOSPushPermission()).resolves.toBe('granted');
-    expect(areNotificationsEnabled).toHaveBeenCalledTimes(3);
-
-    // On iOS, never query Android MindRoomPushConfig.areNotificationsEnabled.
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-    await expect(checkIOSPushPermission()).resolves.toBe('granted');
-    expect(areNotificationsEnabled).toHaveBeenCalledTimes(3);
 
     registerSpy.mockRestore();
     resetNativeAndroidPushConfiguredCache();

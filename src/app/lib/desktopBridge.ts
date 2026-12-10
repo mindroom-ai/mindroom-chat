@@ -397,6 +397,7 @@ export type DesktopBridge = {
   openSignIn: (url: string) => Promise<DesktopResult<void>>;
   showMainWindow: () => Promise<DesktopResult<void>>;
   setBadge: (count: number) => void;
+  prepareNotifications?: () => void;
   setDebugMode?: (enabled: boolean) => void;
   isWindowFocused: () => boolean;
   screenShare: boolean;

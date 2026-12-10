@@ -195,6 +195,10 @@ export function MessageNotificationsFeature() {
   const drawerOpen = useAtomValue(phoneNavDrawerOpenAtom);
   const views = useAtomValue(shownConversationViewsAtom);
 
+  useEffect(() => {
+    if (desktop) desktopBridge()?.prepareNotifications?.();
+  }, [desktop]);
+
   const settings = useRef<NotifySettings>(undefined);
   settings.current = {
     desktop,

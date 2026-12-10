@@ -9,7 +9,6 @@ import {
   type StoredSession,
 } from '../../matrix/session/sessions';
 import {
-  getMindRoomPushConfigPlugin,
   isNativeAndroidPushConfigured,
   resetNativeAndroidPushConfiguredCache,
 } from '../../native/androidPushConfig';
@@ -18,6 +17,11 @@ import {
   isNativeNotificationsAvailable,
   reconcileNativeNotificationAccounts,
 } from '../../native/nativeNotifications';
+import {
+  checkNativePushPermission,
+  isNativeAndroidPushPlatform,
+  type NativePushPermission,
+} from './nativePushPermission';
 
 /**
  * The notification category of every push. The Apple Watch app shows its own long look for it
@@ -52,8 +56,6 @@ type MatrixPusherRequest = Omit<IPusherRequest, 'data'> & {
   };
 };
 type MatrixPusherClient = Pick<MatrixClient, 'setPusher' | 'getHomeserverUrl'>;
-
-export type NativePushPermission = 'prompt' | 'granted' | 'denied';
 
 export type NativePushPlatform = 'ios' | 'android';
 
@@ -180,9 +182,6 @@ export const migrateLegacyIOSPushEnabled = (): void => {
 
 export const isNativeIOSPlatform = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
-
-export const isNativeAndroidPushPlatform = (): boolean =>
-  Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
 export const isNativePushPlatform = (): boolean =>
   isNativeIOSPlatform() || isNativeAndroidPushPlatform();
@@ -352,35 +351,6 @@ const disablePusherByToken = async (mx: MatrixPusherClient, appId: string, token
   } as unknown as IPusherRequest);
 };
 
-const parseNativePushPermission = (receive: string | undefined): NativePushPermission => {
-  if (receive === 'granted') return 'granted';
-  if (receive === 'denied') return 'denied';
-  return 'prompt';
-};
-
-const resolveAndroidPushPermission = async (
-  permission: NativePushPermission
-): Promise<NativePushPermission> => {
-  if (permission !== 'granted' || !isNativeAndroidPushPlatform()) return permission;
-  if (!Capacitor.isPluginAvailable('MindRoomPushConfig')) return permission;
-  try {
-    const result = await getMindRoomPushConfigPlugin().areNotificationsEnabled();
-    return result?.enabled === false ? 'denied' : permission;
-  } catch {
-    return permission;
-  }
-};
-
-export const checkIOSPushPermission = async (): Promise<NativePushPermission> => {
-  const permissions = await PushNotifications.checkPermissions();
-  return resolveAndroidPushPermission(parseNativePushPermission(permissions.receive));
-};
-
-export const requestIOSPushPermission = async (): Promise<NativePushPermission> => {
-  const permissions = await PushNotifications.requestPermissions();
-  return resolveAndroidPushPermission(parseNativePushPermission(permissions.receive));
-};
-
 export const registerIOSPush = async (): Promise<void> => {
   await PushNotifications.register();
 };
@@ -457,7 +427,7 @@ export const reconcileIOSPushNativeState = async (options?: {
       await reconcileNativeNotificationAccounts([]);
       return;
     }
-    const permission = options?.permission ?? (await checkIOSPushPermission());
+    const permission = options?.permission ?? (await checkNativePushPermission());
     // iOS allows or denies notifications to the whole app, so to every account.
     await reconcileNativeNotificationAccounts(
       permission === 'granted' ? getAllowedNativeNotificationAccountTags(options?.clientConfig) : []

@@ -7,22 +7,26 @@ import { SettingTile } from '../../ui/SettingTile';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { MINDROOM_APP_NAME } from '../../ui/branding/branding';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { useAlive } from '../../lib/hooks/useAlive';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { getActiveSession } from '../../matrix/session/sessions';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { cloudflareAccessAllowsPush } from '../../native/cloudflareAccess';
 import {
-  checkIOSPushPermission,
   disableIOSPushPusher,
-  isNativeAndroidPushPlatform,
   isNativePushPlatform,
-  type NativePushPermission,
-  registerIOSPush,
-  requestIOSPushPermission,
   resolveIOSPushConfig,
   setIOSPushEnabled,
 } from './iosPush';
+import {
+  checkNativePushPermission,
+  isNativeAndroidPushPlatform,
+  requestNativePushPermission,
+  subscribeToNativePushPermissionResult,
+  type NativePushPermission,
+} from './nativePushPermission';
 import { useIOSPushEnabled, useNativeAndroidPushConfigured } from './useIOSPushEnabled';
 
 /** The explanation under the switch: what push does, the device's state, and the last failure. */
@@ -56,6 +60,7 @@ function IOSPushNotificationTile() {
   const { t } = useTranslation();
   const sessionId = useActiveSession()?.sessionId;
   const language = useAppLanguageCode();
+  const alive = useAlive();
   const enabled = useIOSPushEnabled(sessionId);
   const pushConfig = useMemo(
     () => resolveIOSPushConfig(clientConfig, sessionId, language),
@@ -63,49 +68,58 @@ function IOSPushNotificationTile() {
   );
   const [permission, setPermission] = useState<NativePushPermission>();
 
-  const refreshPermission = useCallback(() => {
-    checkIOSPushPermission().then(setPermission, () => setPermission(undefined));
-  }, []);
-
   useEffect(() => {
-    refreshPermission();
-    if (!Capacitor.isNativePlatform()) return undefined;
-    const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive) refreshPermission();
+    let disposed = false;
+    let latestCheck = 0;
+    const unsubscribe = subscribeToNativePushPermissionResult((resolved) => {
+      if (disposed) return;
+      latestCheck += 1;
+      setPermission(resolved);
     });
-    return () => {
-      handle.then((listener) => listener.remove()).catch(() => undefined);
+    const refreshPermission = () => {
+      if (disposed) return;
+      const check = ++latestCheck;
+      const update = (next: NativePushPermission | undefined) => {
+        if (!disposed && check === latestCheck) setPermission(next);
+      };
+      checkNativePushPermission().then(update, () => update(undefined));
     };
-  }, [refreshPermission]);
+    refreshPermission();
+    const handle = Capacitor.isNativePlatform()
+      ? NativeApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) refreshPermission();
+        })
+      : undefined;
+    return () => {
+      disposed = true;
+      unsubscribe();
+      handle?.then((listener) => listener.remove()).catch(() => undefined);
+    };
+  }, []);
 
   const [toggleState, toggle] = useAsyncCallback<void, unknown, [boolean]>(
     useCallback(
       async (next: boolean) => {
         if (next) {
-          let current = await checkIOSPushPermission();
-          if (current === 'prompt') current = await requestIOSPushPermission();
+          const current = await requestNativePushPermission('manual');
+          if (!alive() || !sessionId || getActiveSession()?.sessionId !== sessionId) return;
           if (current !== 'granted') throw new Error('Notification permission was not granted.');
           setIOSPushEnabled(true, sessionId);
-          // Granting permission does not make NativeIOSPushFeature register (on a fresh install
-          // push is already on), so register here; its listener sends the token as the pusher.
-          await registerIOSPush();
           return;
         }
         setIOSPushEnabled(false, sessionId);
         // Only this account's pusher goes: the device stays registered with APNs for the others.
         if (pushConfig) await disableIOSPushPusher(matrixClient, pushConfig, sessionId);
       },
-      [matrixClient, pushConfig, sessionId]
+      [alive, matrixClient, pushConfig, sessionId]
     )
   );
 
   const handleChange = (next: boolean) => {
-    toggle(next)
-      .catch((error: unknown) => {
-        // eslint-disable-next-line no-console
-        console.error('[IOSPushNotification] Failed to update native push settings:', error);
-      })
-      .finally(refreshPermission);
+    toggle(next).catch((error: unknown) => {
+      // eslint-disable-next-line no-console
+      console.error('[IOSPushNotification] Failed to update native push settings:', error);
+    });
   };
 
   const isAndroid = isNativeAndroidPushPlatform();

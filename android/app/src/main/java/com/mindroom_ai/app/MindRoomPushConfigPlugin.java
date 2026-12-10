@@ -1,6 +1,10 @@
 package com.mindroom_ai.app;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
+import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -13,6 +17,7 @@ public class MindRoomPushConfigPlugin extends Plugin {
 
     static final String CONFIGURED_KEY = "configured";
     static final String ENABLED_KEY = "enabled";
+    static final String SHOULD_SHOW_RATIONALE_KEY = "shouldShowRationale";
 
     static boolean isFcmConfigured() {
         return BuildConfig.MINDROOM_FCM_CONFIGURED;
@@ -23,6 +28,21 @@ public class MindRoomPushConfigPlugin extends Plugin {
             return false;
         }
         return NotificationManagerCompat.from(context).areNotificationsEnabled();
+    }
+
+    static boolean resolveShouldShowPermissionRationale(Activity activity) {
+        return (
+            activity != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        );
+    }
+
+    @PluginMethod
+    public void shouldShowPermissionRationale(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put(SHOULD_SHOW_RATIONALE_KEY, resolveShouldShowPermissionRationale(getActivity()));
+        call.resolve(result);
     }
 
     @PluginMethod

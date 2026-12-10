@@ -72,15 +72,18 @@ vi.mock('./useIOSPushEnabled', () => ({
 }));
 
 vi.mock('./iosPush', () => ({
-  checkIOSPushPermission: vi.fn().mockResolvedValue('prompt'),
   disableIOSPushPusher: vi.fn().mockResolvedValue(undefined),
-  isNativeAndroidPushPlatform: () => nativeState.native && nativeState.android,
   isNativeIOSPlatform: () => nativeState.native && !nativeState.android,
   isNativePushPlatform: () => nativeState.native,
-  registerIOSPush: vi.fn().mockResolvedValue(undefined),
-  requestIOSPushPermission: vi.fn().mockResolvedValue('prompt'),
   resolveIOSPushConfig: vi.fn(() => (nativeState.native ? {} : undefined)),
   setIOSPushEnabled: vi.fn(),
+}));
+
+vi.mock('./nativePushPermission', () => ({
+  checkNativePushPermission: vi.fn().mockResolvedValue('prompt'),
+  isNativeAndroidPushPlatform: () => nativeState.native && nativeState.android,
+  requestNativePushPermission: vi.fn().mockResolvedValue('prompt'),
+  subscribeToNativePushPermissionResult: () => () => undefined,
 }));
 
 describe('IOSPushNotification', () => {
@@ -115,12 +118,12 @@ it.each([new Error('Native permission registration failed'), 'Matrix pusher requ
   'retains the toggle failure for diagnostics without retrying: %s',
   async (failure) => {
     const { IOSPushNotification } = await import('./IOSPushNotification');
-    const { checkIOSPushPermission } = await import('./iosPush');
+    const { checkNativePushPermission } = await import('./nativePushPermission');
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     nativeState.native = true;
     nativeState.failed = false;
     nativeState.toggle.mockReset().mockRejectedValueOnce(failure);
-    vi.mocked(checkIOSPushPermission).mockClear();
+    vi.mocked(checkNativePushPermission).mockClear();
     let renderer!: ReturnType<typeof create>;
     try {
       await act(async () => {
@@ -137,7 +140,7 @@ it.each([new Error('Native permission registration failed'), 'Matrix pusher requ
         '[IOSPushNotification] Failed to update native push settings:',
         failure
       );
-      expect(checkIOSPushPermission).toHaveBeenCalledTimes(2);
+      expect(checkNativePushPermission).toHaveBeenCalledOnce();
     } finally {
       act(() => renderer?.unmount());
       errorLog.mockRestore();

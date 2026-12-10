@@ -18,4 +18,10 @@ public class MindRoomPushConfigPluginTest {
     public void resolveNotificationsEnabledFailsClosedOnNullContext() {
         assertFalse(MindRoomPushConfigPlugin.resolveNotificationsEnabled(null));
     }
+
+    @Test
+    public void resolveShouldShowPermissionRationaleIsFalseWithoutActivity() {
+        assertEquals("shouldShowRationale", MindRoomPushConfigPlugin.SHOULD_SHOW_RATIONALE_KEY);
+        assertFalse(MindRoomPushConfigPlugin.resolveShouldShowPermissionRationale(null));
+    }
 }

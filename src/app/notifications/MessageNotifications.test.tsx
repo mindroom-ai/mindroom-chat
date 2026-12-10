@@ -21,6 +21,7 @@ import {
   conversationCoveredAtom,
 } from '../navigation/conversationCover';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
+import { settingsAtom } from '../preferences/settings';
 import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import { FINISHED_REPLY_HOLD_MS, MessageNotificationsFeature } from './MessageNotifications';
 import { playChime } from './playChime';
@@ -627,6 +628,21 @@ describe('MessageNotificationsFeature', () => {
     arrive(message({ msgtype: 'm.text', body: 'settings off' }));
     expect(FakeNotification.shown).toHaveLength(1);
     expect(playChime).not.toHaveBeenCalled();
+  });
+
+  it('prepares desktop notifications on mount and when turned back on, not while off', () => {
+    const prepareNotifications = vi.fn();
+    vi.stubGlobal('mindroomDesktop', { prepareNotifications });
+    const store = createStore();
+    render('/home/', true, store);
+    expect(prepareNotifications).toHaveBeenCalledOnce();
+
+    const showNotifications = (show: boolean) =>
+      act(() => store.set(settingsAtom, { ...store.get(settingsAtom), showNotifications: show }));
+    showNotifications(false);
+    expect(prepareNotifications).toHaveBeenCalledOnce();
+    showNotifications(true);
+    expect(prepareNotifications).toHaveBeenCalledTimes(2);
   });
 
   it('shows the desktop main window when a notification is clicked', () => {
