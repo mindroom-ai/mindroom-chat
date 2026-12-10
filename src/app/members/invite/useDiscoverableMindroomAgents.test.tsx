@@ -9,9 +9,10 @@ import { getComputerServicePreferenceAtom } from '../../computer/computerService
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { disposeMindroomTransports } from '../../computer/mindroomTransportLifecycle';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
-import type { MindroomRequestInit } from '../../lib/mindroomHttp';
+import { matrixPeerKey, type MindroomRequestInit } from '../../lib/mindroomHttp';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
+import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
 import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { useDiscoverableMindroomAgents } from './useDiscoverableMindroomAgents';
@@ -93,21 +94,23 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it('asks the current room transport first when it uses direct HTTPS', async () => {
+it('queries a hybrid room backend only once when it matches the deployment URL', async () => {
   const mx = client();
-  const room = addRoom(mx, 'room', true, PUBLISHED);
+  const apiUrl = 'https://api.example.org';
+  const room = addRoom(mx, 'room', true, apiUrl);
   const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
-  const { result } = mount(mx, room, { trustedApiUrls: [PUBLISHED] });
+  const { result } = mount(mx, room, { apiUrl, trustedApiUrls: [apiUrl] });
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    apiUrl,
+    PATH,
+    expect.objectContaining({ method: 'GET', redirect: 'error' })
+  );
   expect(request.mock.contexts[0]).toMatchObject({
-    key: `hybrid:${PUBLISHED}|room:${room.roomId}`,
+    key: `hybrid:${apiUrl}|room:${room.roomId}`,
   });
   expect(request.mock.calls[0]?.[1].timeoutMs).toBe(8000);
-  expect(send).toHaveBeenCalledWith(
-    PUBLISHED,
-    PATH,
-    expect.objectContaining({ redirect: 'error' })
-  );
+  expect(request.mock.calls[0]?.[1].background).not.toBe(true);
 });
 
 it.each([true, false])(
@@ -127,6 +130,40 @@ it.each([true, false])(
       expect.any(String)
     );
     expect(send).not.toHaveBeenCalled();
+  }
+);
+
+it.each([404, 503])(
+  'probes cross-room routes one at a time and stops at an empty 200 after %s',
+  async (status) => {
+    const mx = client();
+    const first = addRoom(mx, 'first', true);
+    const second = addRoom(mx, 'second', true);
+    addRoom(mx, 'not-needed', true);
+    const firstReply = deferredResponse();
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockReturnValueOnce(firstReply.promise)
+      .mockResolvedValueOnce(Response.json({ agents: [] }))
+      .mockImplementation(async () => Response.json(agents()));
+    const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
+    const { result } = mount(mx, addRoom(mx, 'human'));
+    await waitFor(() => expect(matrixSend).toHaveBeenCalled());
+    expect(request).toHaveBeenCalledTimes(1);
+
+    await act(async () => firstReply.resolve(new Response(null, { status })));
+    await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(2));
+    expect(
+      matrixSend.mock.calls.map(([path, init]) => [path, init?.method, init?.background])
+    ).toEqual([
+      [PATH, 'GET', true],
+      [PATH, 'GET', true],
+    ]);
+    expect(request.mock.contexts).toEqual([
+      expect.objectContaining({ key: matrixPeerKey(first.roomId) }),
+      expect.objectContaining({ key: matrixPeerKey(second.roomId) }),
+    ]);
+    expect(result.current.size).toBe(0);
   }
 );
 
