@@ -700,13 +700,21 @@ export const startDetachedDictationSend = (
     clearMatchingError();
     if (textContent) input.dismissLostNotices?.();
 
-    let textConsumed = false;
-    const onTextConsumed = () => {
-      if (textConsumed) return;
-      textConsumed = true;
+    let textOutcome: 'consumed' | 'restored' | undefined;
+    const onTextConsumed = (restoredDraft?: Descendant[]) => {
+      if (textOutcome) return;
+      textOutcome = restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
       if (destinationAtom) {
+        // A live editor may not have saved the restored text to its draft atom yet.
+        if (
+          textOutcome === 'restored' &&
+          isLive() &&
+          store.get(detachedDictationSendsAtom).get(ownerKey) === currentEntry
+        ) {
+          store.set(destinationAtom, roomId);
+        }
         removeEntry();
-        releaseEmptyDraftDestination();
+        if (textOutcome === 'consumed') releaseEmptyDraftDestination();
       }
       settleJournal();
     };
@@ -724,12 +732,11 @@ export const startDetachedDictationSend = (
     } catch (error) {
       // eslint-disable-next-line no-console
       console.warn('[dictation-send] could not send dictated message', error);
-      if (!textConsumed && isLive()) {
-        restoreDraftAndCleanup(mergedFallback);
-      }
-      onTextConsumed();
+      const fallback = !textOutcome && isLive() ? mergedFallback : undefined;
+      if (fallback) restoreDraftAndCleanup(fallback);
+      onTextConsumed(fallback);
     } finally {
-      releaseEmptyDraftDestination();
+      if (textOutcome !== 'restored') releaseEmptyDraftDestination();
       if (sameAccount()) ask?.onSendingChange?.(false);
     }
   };

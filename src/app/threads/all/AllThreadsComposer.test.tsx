@@ -5,7 +5,7 @@ import { createStore, Provider, useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ComponentProps, ReactNode } from 'react';
 import { useEffect } from 'react';
-import { Node } from 'slate';
+import { createEditor, Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
   DictationFinishResult,
@@ -26,7 +26,10 @@ import {
   spaceThreadsHasDraftAtom,
   type DetachedDictationSend,
 } from '../../composer/roomInputDrafts';
-import type { StartRoomInputSendSessionOptions } from '../../composer/useRoomInputSendSessionController';
+import {
+  useRoomInputSendSessionController,
+  type StartRoomInputSendSessionOptions,
+} from '../../composer/useRoomInputSendSessionController';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { TUploadItem } from '../../matrix/state/upload';
@@ -366,13 +369,30 @@ it('pins a detached send through audience changes but ranks afresh on return to 
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
 });
 
+const makeTestAttachments = (store: ReturnType<typeof createStore>) => ({
+  snapshot: () => ({
+    staged: store.get(roomIdToUploadItemsAtomFamily(draftKey)),
+    enrolled: [],
+    uploads: [],
+  }),
+  append: vi.fn(),
+  remove: vi.fn(),
+  release: vi.fn(),
+  enroll: vi.fn(),
+  clearEnrollment: vi.fn(),
+  protectPasteItems: () => () => undefined,
+  subscribe: () => () => undefined,
+});
+
+const makeTestSendRoom = () =>
+  Object.assign(makeFakeRoom('!beta', 'Beta'), { getEventForTxnId: () => undefined });
+
 const startTestSend = (
   store: ReturnType<typeof createStore>,
   startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>,
   stagedSnapshot: TUploadItem[] = []
 ) => {
-  const uploads = roomIdToUploadItemsAtomFamily(draftKey);
-  const room = makeFakeRoom('!beta', 'Beta');
+  const room = makeTestSendRoom();
   const mx = {
     getRoom: (id: string) => (id === room.roomId ? room : null),
   } as unknown as MatrixClient;
@@ -413,16 +433,7 @@ const startTestSend = (
       parseCommands: false,
       commandsSnapshot: {},
       mindroomCommands: [],
-      attachments: {
-        snapshot: () => ({ staged: store.get(uploads), enrolled: [], uploads: [] }),
-        append: vi.fn(),
-        remove: vi.fn(),
-        release: vi.fn(),
-        enroll: vi.fn(),
-        clearEnrollment: vi.fn(),
-        protectPasteItems: () => () => undefined,
-        subscribe: () => () => undefined,
-      },
+      attachments: makeTestAttachments(store),
       prepareAttachmentsForSend: async (_room, items) => items,
       sessions: { startSendSession, restoreText: vi.fn() },
       restoreReplyDraft: vi.fn(),
@@ -457,6 +468,62 @@ it('opens the confirmed thread in the selected room after detached transcription
 
   expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!beta', '$confirmed:example.org');
   expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBeUndefined();
+});
+
+it('keeps restored text addressed to the selected room when a detached send fails before local echo', async () => {
+  const store = createStore();
+  const { dock, onThreadCreated } = makeDock(store);
+  render(dock(audienceRooms));
+  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+
+  const room = makeTestSendRoom();
+  const editor = createEditor();
+  let rejectSend!: (error: Error) => void;
+  const confirmation = new Promise<never>((_, reject) => {
+    rejectSend = reject;
+  });
+  const sendMessage = vi.fn(() => confirmation);
+  const mx = { makeTxnId: () => 'failed-send', sendMessage } as unknown as MatrixClient;
+  const attachments = makeTestAttachments(store);
+  let startSendSession!: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
+  function SendControllerHost() {
+    const controller = useRoomInputSendSessionController({
+      mx,
+      room,
+      roomId: room.roomId,
+      editor,
+      attachments,
+      clearReplyDraft: vi.fn(),
+      sendTypingStatus: vi.fn(),
+      buildUploadMessageContent: vi.fn(),
+    });
+    useEffect(() => {
+      startSendSession = controller.startSendSession;
+    }, [controller.startSendSession]);
+    return null;
+  }
+  render(
+    <Provider store={store}>
+      <SendControllerHost />
+    </Provider>
+  );
+  const finish = startTestSend(store, startSendSession);
+  await act(async () => finish('Dictated note'));
+  expect(sendMessage).toHaveBeenCalledWith(
+    '!beta',
+    expect.objectContaining({ body: 'Dictated note' }),
+    'failed-send'
+  );
+  await act(async () => rejectSend(new Error('Send failed before local echo')));
+
+  // The controller restores the live editor before Slate's change handler saves the draft.
+  expect(Node.string(editor)).toBe('Dictated note');
+  expect(onThreadCreated).not.toHaveBeenCalled();
+  expect(store.get(detachedDictationSendsAtom).has(draftKey)).toBe(false);
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+  act(() => store.set(roomIdToMsgDraftAtomFamily(draftKey), editor.children));
+  expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('Dictated note');
+  expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBe('!beta');
 });
 
 it.each([
