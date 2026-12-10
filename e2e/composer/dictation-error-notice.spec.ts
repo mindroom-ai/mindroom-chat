@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test';
 
-for (const slot of ['drawer', 'sheet&rtl']) {
-  test(`keeps long dictation notices and their controls inside the phone ${slot}`, async ({
+for (const [slot, direction] of [
+  ['drawer', 'ltr'],
+  ['sheet', 'rtl'],
+] as const) {
+  test(`keeps long dictation notices and their controls inside the phone ${slot} (${direction})`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 360, height: 640 });
-    await page.goto(`/e2e/fixtures/dictation-error-notice.html?${slot}`);
+    await page.goto(`/e2e/fixtures/dictation-error-notice.html?${slot}&${direction}`);
 
     const panel = page.getByRole('region', { name: 'Phone panel' });
     const card = panel.getByRole('alert');
@@ -23,7 +26,7 @@ for (const slot of ['drawer', 'sheet&rtl']) {
         .getByText(/^Open An example discussion/)
         .evaluate((el) => el.scrollWidth > el.clientWidth)
     ).resolves.toBe(true);
-    await dismiss.click();
+    await dismiss.click({ timeout: 5_000 });
     await expect(card).toHaveCount(0);
   });
 }
