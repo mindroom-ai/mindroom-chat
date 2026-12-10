@@ -369,6 +369,7 @@ export function RoomInput({
   const [submitPending, setSubmitPending] = useState(false);
   // Guards against a second Send claiming the same deferred files before upload/send finishes.
   const deferredSendPendingRef = useRef(false);
+  const onDeferredComposerClosed = useRef<() => void>(undefined);
   const [deferredSendPending, setDeferredSendPending] = useState<string>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   // Whether the editor holds no text to send, blank lines at most, for the Send button's menu.
@@ -434,6 +435,7 @@ export function RoomInput({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      queueMicrotask(() => onDeferredComposerClosed.current?.());
     };
   }, []);
 
@@ -534,6 +536,11 @@ export function RoomInput({
     },
     [mx, rootModelContext]
   );
+  const restoreRootModelDraft = useCallback(
+    (target: Room, content: ThreadModelContent) =>
+      getModelController(mx).restoreRootModelDraft(target, content),
+    [mx]
+  );
   const retryUpload = useCallback(
     (item: TUploadItem) => {
       transport.retryUpload(attachments.itemsAtom, item);
@@ -561,6 +568,7 @@ export function RoomInput({
     onRoomMessageSent,
     forkFrom,
     takeRootModelDraft,
+    restoreRootModelDraft,
     stagedDraftKey,
   });
 
@@ -797,8 +805,7 @@ export function RoomInput({
           ownUserId: mx.getUserId() ?? undefined,
           attachments: attachments.access,
           takeRootModelDraft,
-          restoreRootModelDraft: (target, content) =>
-            getModelController(mx).restoreRootModelDraft(target, content),
+          restoreRootModelDraft,
           createVoiceUploadItems: transport.createVoiceUploadItems,
           uploadItem: transport.uploadItem,
           prepareAttachmentsForSend,
@@ -931,12 +938,15 @@ export function RoomInput({
             cancelled = true;
             abort?.();
           };
-          const owner = {
-            onAccountExit: cancel,
-            onPaneClosed: () => {
-              if (choose && !mountedRef.current) cancel();
-            },
+          const canRecover = () =>
+            mountedRef.current ||
+            hasPendingSubmissionPane(mx, submissionId) ||
+            projection.thread?.isSelected?.(submissionId);
+          const cancelIfUnobserved = () => {
+            if (choose && !canRecover()) cancel();
           };
+          const owner = { onAccountExit: cancel, onPaneClosed: cancelIfUnobserved };
+          onDeferredComposerClosed.current = cancelIfUnobserved;
           dropPreparationSnapshot = () => clearPendingSubmission(mx, submissionId, owner);
           const sendMode = getRoomInputSendMode({
             attachmentCount: originals.size,
@@ -1015,11 +1025,7 @@ export function RoomInput({
               (item) => !uploadedItems.some(({ file }) => file === item.file)
             );
             if (!projection.paneOpened || failed.length === 0) break;
-            if (
-              !mountedRef.current &&
-              !hasPendingSubmissionPane(mx, submissionId) &&
-              !projection.thread?.isSelected?.(submissionId)
-            ) {
+            if (!canRecover()) {
               restorePendingFallback();
               return;
             }
@@ -1105,10 +1111,11 @@ export function RoomInput({
         throw error;
       } finally {
         if (pendingRootModel && sameAccount()) {
-          getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
+          restoreRootModelDraft(room, pendingRootModel);
         }
         if (claimedDeferredSend) {
           deferredSendPendingRef.current = false;
+          onDeferredComposerClosed.current = undefined;
           if (mountedRef.current) setDeferredSendPending(undefined);
         }
         stopWatchingFiles?.();
@@ -1141,6 +1148,7 @@ export function RoomInput({
       pendingThread,
       canSendToRoom,
       roomThreadMode,
+      restoreRootModelDraft,
       threadingEnabled,
       threadId,
       prepareAttachmentsForSend,

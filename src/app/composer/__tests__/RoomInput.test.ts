@@ -29,6 +29,7 @@ import {
   getSpaceThreadsDraftKey,
   readKeptFileNames,
   homeAskDestinationAtomFamily,
+  homeAskPendingAtomFamily,
   IReplyDraft,
   type PendingVoiceSendContext,
   pendingVoiceSendDraftAtom,
@@ -6098,89 +6099,127 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
-  it('keeps deferred failure recovery visible after Back and a shared draft destination change', async ({
-    onTestFinished,
-  }) => {
-    const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
-    const store = createStore();
-    const editor = createEditor();
-    const promote = vi.fn(() => false);
-    const Dock = ({ roomId }: { roomId: string }) => {
-      const [id, setId] = React.useState<string>();
-      const pendingThread = {
-        open: (submissionId: string) => {
-          setId(submissionId);
-          return true;
-        },
-        dismiss: () => setId(undefined),
-        promote,
+  it.for(['switch destinations', 'leave Home and return'] as const)(
+    'recovers a deferred failure after Back and %s',
+    async (next, { onTestFinished }) => {
+      const home = next === 'leave Home and return';
+      const stagedDraftKey = home
+        ? getHomeAskDraftKey(USER_ID)
+        : getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+      const store = createStore();
+      const pendingAtom = homeAskPendingAtomFamily(USER_ID);
+      const editor = createEditor();
+      const promote = vi.fn(() => false);
+      const Dock = ({ roomId }: { roomId: string }) => {
+        const [id, setId] = React.useState<string>();
+        const pendingThread = {
+          open: (submissionId: string) => {
+            setId(submissionId);
+            if (home) {
+              store.set(pendingAtom, {
+                state: 'sending',
+                roomId,
+                agentId: HELPER,
+                isDirect: false,
+                submissionId,
+              });
+            }
+            return true;
+          },
+          dismiss: () => setId(undefined),
+          promote,
+        };
+        return React.createElement(
+          Provider,
+          { store },
+          id &&
+            React.createElement(PendingSubmissionPane, {
+              mx: mxState as never,
+              submissionId: id,
+              pane: pendingThread,
+            }),
+          createRoomInputTree(store, {
+            editor,
+            roomId,
+            stagedDraftKey,
+            view: home ? HOME_ASK_VIEW : undefined,
+            ask: home
+              ? askProps({
+                  canSend: (target) => Boolean(target) || !store.get(pendingAtom),
+                  onSendingChange: (sending) => {
+                    if (!sending) store.set(pendingAtom, undefined);
+                  },
+                })
+              : undefined,
+            pendingThread,
+            visiblePendingThreadId: id,
+          })
+        );
       };
-      return React.createElement(
-        Provider,
-        { store },
-        id &&
-          React.createElement(PendingSubmissionPane, {
-            mx: mxState as never,
-            submissionId: id,
-            pane: pendingThread,
-          }),
-        createRoomInputTree(store, {
-          editor,
-          roomId,
-          stagedDraftKey,
-          pendingThread,
-          visiblePendingThreadId: id,
-        })
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(React.createElement(Dock, { roomId: ROOM_ID }));
+      });
+      onTestFinished(async () => act(async () => renderer.unmount()));
+      const action = (label: string) =>
+        renderer.root.findAllByType(Chip).find((node) => node.props.children === label);
+      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      await act(async () => {
+        fileInputState.onDrop?.([file]);
+      });
+      stageComposerText('Original caption');
+      resetEditorOnNextSend();
+      mxState.uploadContent.mockRejectedValueOnce(new Error('offline'));
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
+      expect(readPendingSubmission(mxState as never, submissionId)?.phase).toBe('failed');
+      await act(async () => action('Back')!.props.onClick());
+      expect(action('Cancel')).toBeTruthy();
+      if (home) {
+        expect(store.get(pendingAtom)).toMatchObject({ submissionId });
+        await act(async () => renderer.update(null));
+        expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+        expect(store.get(pendingAtom)).toBeUndefined();
+        expect(store.get(homeDraft())).toEqual([
+          { type: 'paragraph', children: [{ text: 'Original caption' }] },
+        ]);
+        await act(async () => renderer.update(React.createElement(Dock, { roomId: ROOM_ID })));
+        expect(getPrimarySendButton(renderer).props.disabled).toBe(false);
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+        await sending;
+        return;
+      }
+      await act(async () => renderer.update(React.createElement(Dock, { roomId: OTHER_ROOM_ID })));
+
+      expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
+      expect(renderer.root.findByType(PendingSubmissionPane).props.pane).toBeUndefined();
+      expect(renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length).toBeGreaterThan(
+        0
       );
-    };
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(React.createElement(Dock, { roomId: ROOM_ID }));
-    });
-    onTestFinished(async () => act(async () => renderer.unmount()));
-    const action = (label: string) =>
-      renderer.root.findAllByType(Chip).find((node) => node.props.children === label);
-    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
-    await act(async () => {
-      fileInputState.onDrop?.([file]);
-    });
-    stageComposerText('Original caption');
-    resetEditorOnNextSend();
-    mxState.uploadContent.mockRejectedValueOnce(new Error('offline'));
-    let sending!: Promise<void>;
-    await act(async () => {
-      sending = getPrimarySendButton(renderer).props.onClick();
-    });
-    const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
-    expect(readPendingSubmission(mxState as never, submissionId)?.phase).toBe('failed');
-    await act(async () => action('Back')!.props.onClick());
-    await act(async () => renderer.update(React.createElement(Dock, { roomId: OTHER_ROOM_ID })));
+      expect(action('Retry')).toBeTruthy();
+      expect(action('Send text only')).toBeTruthy();
+      stageComposerText('New draft');
+      editorOutputState.emptyEditor = false;
+      act(() => customEditorState.props!.onChange?.());
+      await act(async () => {
+        action('Cancel')!.props.onClick();
+        await sending;
+      });
 
-    expect(getPrimarySendButton(renderer).props.disabled).toBe(true);
-    expect(renderer.root.findByType(PendingSubmissionPane).props.pane).toBeUndefined();
-    expect(renderer.root.findAllByProps({ children: `Post to ${ROOM_ID}` }).length).toBeGreaterThan(
-      0
-    );
-    expect(action('Retry')).toBeTruthy();
-    expect(action('Send text only')).toBeTruthy();
-    stageComposerText('New draft');
-    editorOutputState.emptyEditor = false;
-    act(() => customEditorState.props!.onChange?.());
-    await act(async () => {
-      action('Cancel')!.props.onClick();
-      await sending;
-    });
-
-    expect(getPrimarySendButton(renderer).props.disabled).toBe(false);
-    expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
-    expect(store.get(roomIdToMsgDraftAtomFamily(stagedDraftKey))).toEqual([
-      { type: 'paragraph', children: [{ text: 'New draft' }] },
-      { type: 'paragraph', children: [{ text: 'Original caption' }] },
-    ]);
-    expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([{ file }]);
-    expect(mxState.sendMessage).not.toHaveBeenCalled();
-    expect(promote).not.toHaveBeenCalled();
-  });
+      expect(getPrimarySendButton(renderer).props.disabled).toBe(false);
+      expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+      expect(store.get(roomIdToMsgDraftAtomFamily(stagedDraftKey))).toEqual([
+        { type: 'paragraph', children: [{ text: 'New draft' }] },
+        { type: 'paragraph', children: [{ text: 'Original caption' }] },
+      ]);
+      expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([{ file }]);
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(promote).not.toHaveBeenCalled();
+    }
+  );
 
   it('ignores Enter and Send button clicks while a deferred attachment upload is pending', async () => {
     const spaceKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');

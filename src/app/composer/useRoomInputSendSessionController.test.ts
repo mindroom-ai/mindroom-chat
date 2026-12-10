@@ -15,7 +15,12 @@ import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
 import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
-import { readPendingSubmission, usePendingSubmission } from './pendingSubmissions';
+import {
+  clearPendingSubmission,
+  publishPendingSubmission,
+  readPendingSubmission,
+  usePendingSubmission,
+} from './pendingSubmissions';
 import { parseLongTextJsonSidecar } from '../matrix/protocol/longText';
 import { threadForkContent, type ThreadForkRef } from '../event-store/threads/threadFork';
 import {
@@ -136,6 +141,7 @@ const TestHarness = ({
   threadId,
   forkFrom,
   takeRootModelDraft,
+  restoreRootModelDraft,
   roomId = '!room:example.org',
   buildUploadMessageContent = buildFileContent,
 }: {
@@ -157,6 +163,7 @@ const TestHarness = ({
   threadId?: string;
   forkFrom?: ThreadForkRef;
   takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
+  restoreRootModelDraft?: (room: any, content: ThreadModelContent) => void;
   roomId?: string;
   buildUploadMessageContent?: BuildUploadMessageContent;
 }) => {
@@ -250,6 +257,7 @@ const TestHarness = ({
     restoreComposerFallbackForRoom,
     onRoomMessageSent,
     takeRootModelDraft,
+    restoreRootModelDraft,
   });
 
   useEffect(() => {
@@ -274,6 +282,7 @@ const renderHarness = (
     forkFrom?: ThreadForkRef;
     onRoomMessageSent?: (eventId: string) => boolean | void;
     takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
+    restoreRootModelDraft?: (room: any, content: ThreadModelContent) => void;
     replyDraft?: Parameters<typeof TestHarness>[0]['replyDraft'];
     buildUploadMessageContent?: BuildUploadMessageContent;
   } = {}
@@ -316,6 +325,7 @@ const renderHarness = (
     retryUpload: options.retryUpload,
     forkFrom: options.forkFrom,
     takeRootModelDraft: options.takeRootModelDraft,
+    restoreRootModelDraft: options.restoreRootModelDraft,
     buildUploadMessageContent: options.buildUploadMessageContent,
     onReady: (nextApi: HarnessApi) => {
       api = nextApi;
@@ -495,6 +505,156 @@ describe('pending submissions', () => {
     unmount();
   });
 
+  it('shows the files claimed by a queued send and does not give them to a later queued send on Cancel', async () => {
+    const { api, mx, unmount } = renderHarness({ threadId: '$existing' });
+    const { file, started } = start(api);
+    await started;
+    const later = createFile('later.txt');
+    api.selectedFilesRef.current.push(createUploadItem(later));
+    api.uploadsRef.current.push(loadingUpload(later));
+    await act(async () => {
+      for (const submissionId of ['second', 'third']) {
+        // eslint-disable-next-line no-await-in-loop
+        await api.startSendSession({
+          submissionId,
+          textContent: { msgtype: 'm.text', body: submissionId },
+          projection: { origin: 'room' },
+        });
+      }
+    });
+    expect(readPendingSubmission(mx as never, 'second')?.orderedFiles).toEqual([later]);
+    expect(readPendingSubmission(mx as never, 'third')?.orderedFiles).toEqual([]);
+    await act(async () => {
+      readPendingSubmission(mx as never, 'second')?.cancel?.();
+      changeUpload(api, successUpload(file));
+      api.uploadsRef.current.push(successUpload(later));
+    });
+    expect(sentBodies(mx)).toEqual([file.name, 'caption', 'third']);
+    expect(api.selectedFilesRef.current.map((item) => item.file)).toEqual([later]);
+    await act(async () => api.startSendSession());
+    expect(sentBodies(mx)).toEqual([file.name, 'caption', 'third', later.name]);
+    unmount();
+  });
+
+  it('transfers an attachment-only deferred pane to the queue behind an unprojected sidecar', async () => {
+    const { api, mx, unmount } = renderHarness();
+    const sidecar = createDeferred<{ content_uri: string }>();
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    let first!: Promise<void>;
+    await act(async () => {
+      first = api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'long '.repeat(10000) },
+      });
+    });
+    expect(mx.uploadContent).toHaveBeenCalledTimes(1);
+    const file = createFile('deferred.txt');
+    const item = createUploadItem(file);
+    api.selectedFilesRef.current = [item];
+    api.uploadsRef.current = [successUpload(file)];
+    const owner = { onAccountExit: vi.fn() };
+    publishPendingSubmission(
+      getDefaultStore(),
+      mx as never,
+      {
+        submissionId: id,
+        origin: 'all-threads',
+        roomId: '!room:example.org',
+        composerContext: { roomId: '!room:example.org' },
+        mode: 'room',
+        captionPreview: '',
+        orderedFiles: [file],
+        phase: 'uploading',
+        firstSendStarted: false,
+        canSendTextOnly: false,
+      },
+      owner
+    );
+    await act(async () => {
+      await api.startSendSession({
+        submissionId: id,
+        batch: { fileItems: [item] },
+        projection: { origin: 'all-threads', paneOpened: true },
+        composerAlreadyReset: true,
+      });
+      clearPendingSubmission(mx as never, id, owner);
+    });
+    const pending = readPendingSubmission(mx as never, id);
+    expect(pending).toMatchObject({ orderedFiles: [file], cancel: expect.any(Function) });
+    await act(async () => {
+      pending?.cancel?.();
+      sidecar.resolve({ content_uri: 'mxc://mindroom/sidecar' });
+      await first;
+    });
+    expect(mx.sendMessage).toHaveBeenCalledTimes(1);
+    expect(api.selectedFilesRef.current).toEqual([item]);
+    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+    unmount();
+  });
+
+  it('restores the picked next-thread model once on pre-send Cancel', async () => {
+    const model = threadModelContent('@router:example.org', 'DEV1', 'sonnet@high');
+    const restoreRootModelDraft = vi.fn();
+    const { api, mx, unmount } = renderHarness({
+      takeRootModelDraft: () => model,
+      restoreRootModelDraft,
+    });
+    await start(api).started;
+    const cancel = readPendingSubmission(mx as never, id)?.cancel;
+    await act(async () => {
+      cancel?.();
+      cancel?.();
+    });
+    expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ roomId: '!room:example.org' }),
+      model
+    );
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('parks for the promoted thread even if its composer mounts only after confirmation', async () => {
+    const child = createFile('child.txt');
+    const rootSend = createDeferred<{ event_id: string }>();
+    const childBuild = createDeferred<IContent>();
+    const promote = vi.fn(() => true);
+    const { api, mx, unmount, mountThreadView } = renderHarness({
+      buildUploadMessageContent: (item, mxc) =>
+        item.file === child ? childBuild.promise : buildFileContent(item, mxc),
+    });
+    const root = createFile('root.txt');
+    api.selectedFilesRef.current = [createUploadItem(root), createUploadItem(child)];
+    api.uploadsRef.current = [loadingUpload(root), successUpload(child)];
+    mx.sendMessage.mockReturnValueOnce(rootSend.promise);
+    await act(async () =>
+      api.startSendSession({
+        submissionId: id,
+        textContent: { msgtype: 'm.text', body: 'caption' },
+        projection: { origin: 'room', thread: { open: () => true, promote } },
+      })
+    );
+    unmount();
+    await act(async () => {
+      changeUpload(api, successUpload(root));
+      api.uploadsRef.current.push(successUpload(child));
+    });
+    expect(sentBodies(mx)).toEqual([root.name]);
+    await act(async () => rootSend.resolve({ event_id: '$confirmed' }));
+    expect(promote).toHaveBeenCalledExactlyOnceWith(id, '!room:example.org', '$confirmed');
+    const thread = mountThreadView('$confirmed');
+    expect(thread.current().joinedSendPending).toBe(true);
+    expect(thread.api.selectedFilesRef.current.map(({ file }) => file)).toEqual([child]);
+    thread.api.uploadsRef.current = [successUpload(child)];
+    await act(async () =>
+      thread.api.startSendSession({ textContent: { msgtype: 'm.text', body: 'reply' } })
+    );
+    expect(sentBodies(mx)).toEqual([root.name]);
+    await act(async () => {
+      childBuild.resolve(await buildFileContent(createUploadItem(child), 'mxc://mindroom/child'));
+    });
+    expect(sentBodies(mx)).toEqual([root.name, child.name, 'caption', 'reply']);
+    thread.unmount();
+  });
+
   it('ignores a stale Cancel after the first Matrix call and sends the same marked multipart submission', async () => {
     const { api, mx, unmount } = renderHarness();
     const root = createDeferred<{ event_id: string }>();
@@ -560,7 +720,7 @@ describe('pending submissions', () => {
     expect(readPendingSubmission(mx as never, id)).toBeUndefined();
   });
 
-  it('can retry the upload or cancel text-only during its sidecar await without posting it', async () => {
+  it('can retry the upload or cancel text-only during its sidecar await without blocking the next Send', async () => {
     const retryUpload = vi.fn();
     const { api, mx, unmount } = renderHarness({ retryUpload });
     const { file, started } = start(api, 'large caption '.repeat(5000));
@@ -582,9 +742,16 @@ describe('pending submissions', () => {
     });
     await act(async () => {
       readPendingSubmission(mx as never, id)?.cancel?.();
+      await api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'replacement' },
+        batch: { fileItems: [] },
+      });
+    });
+    expect(sentBodies(mx)).toEqual(['replacement']);
+    await act(async () => {
       sidecar.resolve({ content_uri: 'mxc://mindroom/sidecar' });
     });
-    expect(mx.sendMessage).not.toHaveBeenCalled();
+    expect(sentBodies(mx)).toEqual(['replacement']);
     expect(mocks.restoreEditorContent).toHaveBeenCalledTimes(1);
     expect(readPendingSubmission(mx as never, id)).toBeUndefined();
     unmount();

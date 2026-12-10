@@ -33,6 +33,7 @@ import { uploadLongTextSidecar } from '../matrix/send/longTextSidecarUpload';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
 import {
   createRoomInputSendSessionState,
+  getRoomInputSendMode,
   getSubmissionMarker,
   getTextRelationForSendSession,
   getUploadRelationForSendSession,
@@ -146,8 +147,13 @@ type SessionComposer = {
  */
 type SendSlot = {
   session?: SendSession;
-  processing: boolean;
-  queued: { start: () => void; submissionId?: string }[];
+  processing?: SendSession;
+  queued: {
+    start: () => void;
+    submissionId?: string;
+    files?: TUploadContent[];
+    skipFiles: TUploadContent[];
+  }[];
   pendingIds: string[];
   textsBeside: Promise<void>;
   /** Ends the session's watch of its uploads. */
@@ -160,14 +166,18 @@ type SendSlot = {
   /** Parks the slot again under the key of the session it holds now. */
   repark?: () => void;
   /** Starts a send with the composer holding the slot, for the sends queued in it. */
-  start?: (options: StartRoomInputSendSessionOptions, slot: SendSlot) => Promise<void>;
+  start?: (
+    options: StartRoomInputSendSessionOptions,
+    slot: SendSlot,
+    files?: readonly TUploadContent[]
+  ) => Promise<void>;
 };
 
 /**
  * Reports a sent room message from the session's composer. The thread it opens is marked first:
  * opening it can unmount that composer at once, which parks the session for that thread.
  */
-const reportSentFromSession = (session: SendSession, eventId: string) => {
+const reportSentFromSession = (session: SendSession, eventId: string, slot?: SendSlot) => {
   const paneOpened = session.projection?.paneOpened;
   if (paneOpened && (session.openedThreadId || session.rootEventId !== eventId)) return;
 
@@ -176,6 +186,7 @@ const reportSentFromSession = (session: SendSession, eventId: string) => {
     ? session.projection?.thread?.promote(session.submissionId, session.roomId, eventId)
     : session.composer.reportSent(session.composerContext, eventId);
   if (!opened) session.openedThreadId = undefined;
+  else if (paneOpened) slot?.repark?.();
 };
 
 /**
@@ -194,7 +205,6 @@ export const openedThreadParkKey = (
     .find((key) => mountedViewKeys.includes(key));
 
 const createSendSlot = (): SendSlot => ({
-  processing: false,
   queued: [],
   pendingIds: [],
   textsBeside: Promise.resolve(),
@@ -313,6 +323,7 @@ type UseRoomInputSendSessionControllerOptions = {
   /** A fork draft's composer (`RoomInput`): its sends start the fork. */
   forkFrom?: ThreadForkRef;
   takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
+  restoreRootModelDraft?: (room: Room, content: ThreadModelContent) => void;
   /** Key for parking/adopting sends of a staged-draft composer apart from target rooms. */
   stagedDraftKey?: string;
 };
@@ -570,6 +581,7 @@ export const useRoomInputSendSessionController = ({
   onRoomMessageSent,
   forkFrom,
   takeRootModelDraft,
+  restoreRootModelDraft,
   stagedDraftKey,
 }: UseRoomInputSendSessionControllerOptions): {
   hasActiveSendSession: () => boolean;
@@ -623,7 +635,7 @@ export const useRoomInputSendSessionController = ({
   );
 
   const sendSessionText = useCallback(
-    async (session: SendSession) => {
+    async (session: SendSession, slot?: SendSlot) => {
       if (!session.textContent) return;
 
       const textContent = session.midTurnMode
@@ -685,7 +697,7 @@ export const useRoomInputSendSessionController = ({
         if (session.projection?.paneOpened && !session.rootEventId) {
           session.rootEventId = sentEventIdToNotify;
         }
-        reportSentFromSession(session, sentEventIdToNotify);
+        reportSentFromSession(session, sentEventIdToNotify, slot);
         if (session.rootEventId) session.publish?.('sent');
       };
 
@@ -720,7 +732,13 @@ export const useRoomInputSendSessionController = ({
   );
 
   const sendSessionUpload = useCallback(
-    async (session: SendSession, file: TUploadContent, mxc: string, isRoot: boolean) => {
+    async (
+      session: SendSession,
+      file: TUploadContent,
+      mxc: string,
+      isRoot: boolean,
+      slot: SendSlot
+    ) => {
       const { attachments, buildUploadMessageContent } = session.composer;
       const { staged, enrolled } = attachments.snapshot(session.roomId);
       const fileItem =
@@ -786,7 +804,7 @@ export const useRoomInputSendSessionController = ({
       if (session.projection?.paneOpened) {
         session.rootEventId ??= sentEventIdToNotify;
         if (session.rootEventId) {
-          reportSentFromSession(session, session.rootEventId);
+          reportSentFromSession(session, session.rootEventId, slot);
           session.publish?.('sent');
         }
       }
@@ -811,6 +829,9 @@ export const useRoomInputSendSessionController = ({
       sendSlot.adopted = false;
       if (sendSlot.queued.length === 0) sendSlot.unpark?.();
       if (session) {
+        if (session.cancelled && !session.firstSendStarted && !accountExit && session.rootModel) {
+          restoreRootModelDraft?.(session.room, session.rootModel);
+        }
         if (session.cancelled || (session.holdTextOnFailure && session.textPending)) {
           session.releasedFiles ??= session.orderedFiles;
         }
@@ -823,17 +844,17 @@ export const useRoomInputSendSessionController = ({
       }
       notifySlot(sendSlot);
     },
-    [mx]
+    [mx, restoreRootModelDraft]
   );
 
   const processSendSession = useCallback(
     async (sendSlot: SendSlot = slotRef.current) => {
-      if (sendSlot.processing) return;
+      const session = sendSlot.session;
+      if (!session || sendSlot.processing === session) return;
 
-      sendSlot.processing = true;
+      sendSlot.processing = session;
       try {
-        while (sendSlot.session) {
-          const session = sendSlot.session;
+        while (sendSlot.session === session) {
           if (!session.failFast) releaseTooLargeUploads(session);
 
           const [uploads, activeFiles] = getSessionUploads(session);
@@ -866,7 +887,7 @@ export const useRoomInputSendSessionController = ({
           session.publish?.('sending');
           if (step.kind === 'send-text') {
             try {
-              await sendSessionText(session);
+              await sendSessionText(session, sendSlot);
             } catch (error) {
               if (session.cancelled) return;
               if (
@@ -893,7 +914,7 @@ export const useRoomInputSendSessionController = ({
           }
 
           try {
-            await sendSessionUpload(session, step.file, step.mxc, step.isRoot);
+            await sendSessionUpload(session, step.file, step.mxc, step.isRoot, sendSlot);
           } catch (error) {
             if (session.cancelled) return;
             if (session.failFast) {
@@ -914,8 +935,10 @@ export const useRoomInputSendSessionController = ({
           }
         }
       } finally {
-        sendSlot.processing = false;
-        releaseQueuedSends(sendSlot);
+        if (sendSlot.processing === session) {
+          sendSlot.processing = undefined;
+          releaseQueuedSends(sendSlot);
+        }
       }
     },
     [sendSessionText, sendSessionUpload, clearSendSession, mx]
@@ -926,17 +949,25 @@ export const useRoomInputSendSessionController = ({
       target.unpark?.();
       const { session: held } = target;
       let key = held?.originParkKey ?? composerKeyRef.current;
-      // A send whose root opened its thread goes on with a view of that thread that is there
-      // (one that mounts as this composer goes has listed itself already); else with the room's.
-      const threadKey =
-        held?.openedThreadId &&
-        openedThreadParkKey(
-          held.room,
-          held.roomId,
-          held.openedThreadId,
-          store.get(threadViewVoiceComposersAtom).map((entry) => entry.key)
-        );
-      if (threadKey) key = threadKey;
+      if (held?.openedThreadId) {
+        const confirmedPaneKey = voiceComposerKey({
+          roomId: held.roomId,
+          threadId: held.openedThreadId,
+          threadView: true,
+        });
+        // A promoted pane already chose this thread, even if its composer hasn't mounted yet.
+        // Once that composer closes, fall back to the normal room/view parking policy.
+        const threadKey =
+          held.projection?.paneOpened && composerKeyRef.current !== confirmedPaneKey
+            ? confirmedPaneKey
+            : openedThreadParkKey(
+                held.room,
+                held.roomId,
+                held.openedThreadId,
+                store.get(threadViewVoiceComposersAtom).map((entry) => entry.key)
+              );
+        if (threadKey) key = threadKey;
+      }
       // A key another send still waits under stays that send's.
       const parked = parkedSlotsOf(mx);
       if (parked.get(key)?.session) return;
@@ -975,7 +1006,8 @@ export const useRoomInputSendSessionController = ({
         onLocalEchoCreated,
         onTextConsumed,
       }: StartRoomInputSendSessionOptions = {},
-      sendSlot: SendSlot = slotRef.current
+      sendSlot: SendSlot = slotRef.current,
+      queuedFiles?: readonly TUploadContent[]
     ) => {
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
@@ -1014,16 +1046,35 @@ export const useRoomInputSendSessionController = ({
               !sameComposerContext(activeSlot.session.composerContext, composerContext)))) ||
           (activeSlot.session &&
             isSessionStalled(activeSlot.session) &&
-            (batch?.fileItems.length ?? 0) > 0))
+            (queuedFiles?.length ?? batch?.fileItems.length ?? 0) > 0))
       ) {
         activeSlot = createSendSlot();
         activeSlot.repark = () => parkSlot(activeSlot, true);
       }
       const restoreResetFallback = () => {
-        if (!composerAlreadyReset || !composerFallback) return;
-        restoreText(targetComposerContext, composerFallback);
+        if (composerAlreadyReset && composerFallback) {
+          restoreText(targetComposerContext, composerFallback);
+        }
         if (submissionId) clearPendingSubmission(mx, submissionId);
         onTextConsumed?.();
+      };
+      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
+      const selectCandidates = () => {
+        // A file belongs to at most one active or queued send. Use the live board copy at start.
+        const heldFiles = new Set([
+          ...(skipFiles ?? []),
+          ...(batch ? [] : enrolled.map((item) => item.file)),
+        ]);
+        for (const busy of new Set([...busySlotsOf(mx), activeSlot])) {
+          busy.session?.orderedFiles.forEach((file) => heldFiles.add(file));
+          busy.queued.forEach(({ files }) => files?.forEach((file) => heldFiles.add(file)));
+        }
+        return (batch?.fileItems ?? staged).filter(
+          (item) =>
+            isUploadItemReady(item) &&
+            !heldFiles.has(item.file) &&
+            (!queuedFiles || queuedFiles.includes(item.file))
+        );
       };
       const existingSession = activeSlot.session;
       if (existingSession) {
@@ -1042,12 +1093,14 @@ export const useRoomInputSendSessionController = ({
           await processSendSession(activeSlot);
           return;
         }
-        // Repeated sends while uploads are still resolving should not create duplicate events.
-        if (!textContent && !batch?.fileItems.length) {
-          onTextConsumed?.();
+        const queuedId = projection ? submissionId : undefined;
+        const files = queuedId ? selectCandidates().map((item) => item.file) : undefined;
+        // Repeated presses without new text or files do not create a submission.
+        if (!textContent && !(files?.length ?? batch?.fileItems.length)) {
+          restoreResetFallback();
           return;
         }
-        if (hasFailedPasteMarkerInText(textContent, attachments.snapshot(context?.roomId).staged)) {
+        if (hasFailedPasteMarkerInText(textContent, staged)) {
           restoreResetFallback();
           return;
         }
@@ -1071,7 +1124,10 @@ export const useRoomInputSendSessionController = ({
           roomId,
           forkStart
         );
-        const nextRootModel = acquireRootModel(nextContext, Boolean(batch?.fileItems.length));
+        const nextRootModel = acquireRootModel(
+          nextContext,
+          Boolean(files?.length ?? batch?.fileItems.length)
+        );
         if (isSessionStalled(existingSession)) {
           if (submissionId) clearPendingSubmission(mx, submissionId);
           // The session waits for the person to retry an attachment; the text does not wait
@@ -1096,15 +1152,17 @@ export const useRoomInputSendSessionController = ({
           return;
         }
         // Otherwise it follows the message still going out, in order.
-        const queued = {
-          submissionId: textContent && activeSlot.session?.publish ? submissionId : undefined,
+        const queued: SendSlot['queued'][number] = {
+          submissionId: queuedId,
+          files,
+          skipFiles: [...(skipFiles ?? [])],
           start: () => {
             activeSlot
               .start?.(
                 {
                   submissionId,
                   projection,
-                  skipFiles: [...(skipFiles ?? []), ...(existingSession.releasedFiles ?? [])],
+                  skipFiles: [...queued.skipFiles, ...(existingSession.releasedFiles ?? [])],
                   textContent,
                   midTurnMode: resolvedMidTurnMode,
                   explicitMidTurnMode,
@@ -1119,7 +1177,8 @@ export const useRoomInputSendSessionController = ({
                   onLocalEchoCreated,
                   onTextConsumed,
                 },
-                activeSlot
+                activeSlot,
+                files
               )
               .catch((error: unknown) => {
                 // eslint-disable-next-line no-console
@@ -1128,13 +1187,20 @@ export const useRoomInputSendSessionController = ({
           },
         };
         activeSlot.queued.push(queued);
-        if (queued.submissionId && projection) {
-          const cancel = () => {
+        if (queuedId && projection) {
+          const cancel = (accountExit = false) => {
             const index = activeSlot.queued.indexOf(queued);
             if (index === -1) return;
             activeSlot.queued.splice(index, 1);
-            clearPendingSubmission(mx, queued.submissionId!);
-            restoreText(targetComposerContext, nextFallback);
+            if (files?.length) {
+              // Older callers may still read the board when their turn comes.
+              activeSlot.queued.forEach((entry) => entry.skipFiles.push(...files));
+            }
+            clearPendingSubmission(mx, queuedId);
+            if (textContent) restoreText(targetComposerContext, nextFallback);
+            if (!accountExit && nextRootModel) {
+              restoreRootModelDraft?.(nextContext.room, nextRootModel);
+            }
             onTextConsumed?.();
             notifySlot(activeSlot);
           };
@@ -1142,39 +1208,33 @@ export const useRoomInputSendSessionController = ({
             store,
             mx,
             {
-              submissionId: queued.submissionId,
+              submissionId: queuedId,
               origin: projection.origin,
               roomId: nextContext.roomId,
               composerContext: targetComposerContext,
-              mode: existingSession.mode,
+              mode: getRoomInputSendMode({
+                ...nextContext,
+                attachmentCount: files?.length ?? 0,
+                hasText: Boolean(textContent),
+              }),
               captionPreview: submissionCaption(textContent),
-              orderedFiles: [],
+              orderedFiles: files ?? [],
               phase: 'uploading',
               firstSendStarted: false,
               canSendTextOnly: false,
-              cancel,
+              cancel: () => cancel(),
             },
-            { onAccountExit: cancel }
+            { onAccountExit: () => cancel(true) }
           );
         }
         notifySlot(activeSlot);
         return;
       }
 
-      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
       const uploadByFile = new Map(
         (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
       );
-      // A file goes with one send at a time: one another send or background handoff holds stays
-      // with that one.
-      const heldFiles = new Set([
-        ...(skipFiles ?? []),
-        ...[...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? []),
-        ...(batch ? [] : enrolled.map((item) => item.file)),
-      ]);
-      const candidateItems = (batch?.fileItems ?? staged).filter(
-        (fileItem) => isUploadItemReady(fileItem) && !heldFiles.has(fileItem.file)
-      );
+      const candidateItems = selectCandidates();
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
         !projection?.paneOpened &&
         !completeWithinCall &&
@@ -1188,7 +1248,7 @@ export const useRoomInputSendSessionController = ({
       const sendItems = candidateItems.filter((fileItem) => !isDroppedTooLarge(fileItem));
       const sendFiles = sendItems.map((item) => item.file);
       if (sendFiles.length === 0 && !textContent) {
-        onTextConsumed?.();
+        restoreResetFallback();
         return;
       }
       if (hasFailedPasteMarkerInText(textContent, staged)) {
@@ -1264,7 +1324,8 @@ export const useRoomInputSendSessionController = ({
           if (!isCurrent()) return;
           session.cancelled = true;
           clearSendSession(activeSlot, accountExit);
-          if (!accountExit && !activeSlot.processing) releaseQueuedSends(activeSlot);
+          if (activeSlot.processing === session) activeSlot.processing = undefined;
+          if (!accountExit) releaseQueuedSends(activeSlot);
         };
         const owner = {
           onAccountExit: () => abort(true),
@@ -1390,16 +1451,15 @@ export const useRoomInputSendSessionController = ({
       try {
         await processSendSession(activeSlot);
       } catch (error) {
-        if (completeWithinCall) {
-          const failedSession = activeSlot.session;
-          if (failedSession?.textPending) {
-            restoreComposerFallback(failedSession);
+        if (completeWithinCall && activeSlot.session === session) {
+          if (session.textPending) {
+            restoreComposerFallback(session);
           }
           clearSendSession(activeSlot);
         }
         throw error;
       }
-      if (completeWithinCall && activeSlot.session) {
+      if (completeWithinCall && activeSlot.session === session) {
         clearSendSession(activeSlot);
         throw new Error(LIFECYCLE_COMPLETE_UNFINISHED_ERROR);
       }
@@ -1412,6 +1472,7 @@ export const useRoomInputSendSessionController = ({
       forkStart,
       stagedDraftKey,
       takeRootModelDraft,
+      restoreRootModelDraft,
       replyDraft,
       threadingEnabled,
       room,
