@@ -1,11 +1,5 @@
 import { useEffect, type MutableRefObject, type RefObject } from 'react';
-import {
-  Direction,
-  RoomEvent,
-  type EventTimeline,
-  type Room,
-  type RoomEventHandlerMap,
-} from 'matrix-js-sdk';
+import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getEventIdAbsoluteIndex, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -25,7 +19,6 @@ export const useRoomTimelineResetRelink = (opts: {
   setRelinkedTimeline: (timeline: Timeline) => void;
   isViewportAtBottomNow: () => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
-  paginateLiveBack: (live: EventTimeline) => Promise<boolean>;
 }): void => {
   const {
     room,
@@ -58,9 +51,6 @@ export const useRoomTimelineResetRelink = (opts: {
 
     let scheduled = false;
     let done = false;
-    let liveBackPaging = false;
-    const attemptedLiveTokens = new WeakMap<EventTimeline, Set<string>>();
-    const exhaustedLive = new WeakSet<EventTimeline>();
     const scheduleDetachedRelink = () => {
       if (scheduled || done) return;
       scheduled = true;
@@ -87,38 +77,13 @@ export const useRoomTimelineResetRelink = (opts: {
           return;
         }
         const timelines = timelineSet.getTimelines();
-        if (linkedTimelines.some((t) => !t.getEvents().length || !timelines.includes(t))) {
+        if (
+          linkedTimelines.some(
+            (t) => liveChain.includes(t) || !t.getEvents().length || !timelines.includes(t)
+          )
+        ) {
           done = true;
           view.setRelinkedTimeline(view.rebuildTimeline());
-          return;
-        }
-
-        // Sync cut this detached chain's forward edge. Try joining it from live instead.
-        const edge = linkedTimelines.at(-1);
-        const liveEdge = liveChain[0] ?? live;
-        const liveBackToken = liveEdge.getPaginationToken(Direction.Backward);
-        if (
-          edge?.getPaginationToken(Direction.Forward) === null &&
-          !edge.getNeighbouringTimeline(Direction.Forward) &&
-          liveBackToken !== null &&
-          !liveBackPaging &&
-          !exhaustedLive.has(liveEdge)
-        ) {
-          const attempted = attemptedLiveTokens.get(liveEdge) ?? new Set<string>();
-          if (attempted.has(liveBackToken)) return;
-          attempted.add(liveBackToken);
-          attemptedLiveTokens.set(liveEdge, attempted);
-          liveBackPaging = true;
-          void view.paginateLiveBack(liveEdge).then(
-            (more) => {
-              liveBackPaging = false;
-              if (!more) exhaustedLive.add(liveEdge);
-              scheduleDetachedRelink();
-            },
-            () => {
-              liveBackPaging = false;
-            }
-          );
         }
       });
     };

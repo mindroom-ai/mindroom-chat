@@ -10,6 +10,7 @@ import {
 } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 
@@ -63,7 +64,6 @@ const setup = () => {
           setRelinkedTimeline,
           focusItemRef: { current: undefined },
           applyLoadedEventTimeline: vi.fn(),
-          paginateLiveBack: vi.fn(),
           isViewportAtBottomNow: () => false,
           scrollToBottomRef: { current: { count: 0, smooth: true } },
           ...overrides,
@@ -170,10 +170,12 @@ const detached = () => {
   set.addEventsToTimeline([first, target], true, false, ctx, null);
   ctx.setPaginationToken('forward', Direction.Forward);
   const sync = (batch = [target, first]) => room.addLiveEvents(batch, { addToState: false });
-  const rebuildTimeline = vi.fn(() => ({ linkedTimelines: [set.getLiveTimeline()], range }));
+  const rebuildTimeline = vi.fn(() => ({
+    linkedTimelines: getLinkedTimelines(set.getLiveTimeline()),
+    range,
+  }));
   const setRelinkedTimeline = vi.fn();
   const applyLoadedEventTimeline = vi.fn<HarnessProps['applyLoadedEventTimeline']>();
-  const paginateLiveBack = vi.fn<HarnessProps['paginateLiveBack']>().mockResolvedValue(false);
   const mount = async (overrides: Partial<HarnessProps> = {}) => {
     await act(async () => {
       create(
@@ -186,7 +188,6 @@ const detached = () => {
           applyLoadedEventTimeline,
           rebuildTimeline,
           setRelinkedTimeline,
-          paginateLiveBack,
           isViewportAtBottomNow: () => false,
           scrollToBottomRef: { current: { count: 0, smooth: true } },
           ...overrides,
@@ -195,10 +196,8 @@ const detached = () => {
     });
   };
   return {
-    target,
     first,
     last,
-    earlier: makeEvent('$earlier', 2),
     later: makeEvent('$later', 5),
     live,
     ctx,
@@ -209,7 +208,6 @@ const detached = () => {
     rebuildTimeline,
     setRelinkedTimeline,
     applyLoadedEventTimeline,
-    paginateLiveBack,
   };
 };
 
@@ -230,65 +228,19 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
   });
 
-  it('rebinds at the retained target when a limited batch starts inside context', async () => {
-    const state = detached();
-    await state.mount();
+  const syncFromOverlap = async (state: ReturnType<typeof detached>) => {
     await act(async () => {
       state.reset('old-forward');
       await state.sync([state.first, state.last]);
     });
-
-    const live = state.timelineSet.getLiveTimeline();
-    expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
-      '$target',
-      [state.ctx, live],
-      0,
-      { highlight: false, scrollTo: true }
-    );
-    expect(state.rebuildTimeline).not.toHaveBeenCalled();
-    expect(state.paginateLiveBack).not.toHaveBeenCalled();
-  });
-
-  const truncateContext = async (state: ReturnType<typeof detached>) => {
-    await act(async () => {
-      state.reset('old-forward');
-      // The new live timeline starts before the first overlapping event, but after the target.
-      await state.sync([state.earlier, state.first]);
-    });
     return state.timelineSet.getLiveTimeline();
   };
 
-  it('follows advancing backward tokens and rebinds at the target even on the last page', async () => {
+  it('rebinds at the focused event when a limited batch links the retained context', async () => {
     const state = detached();
-    let finishFirstPage!: () => void;
-    state.paginateLiveBack
-      .mockImplementationOnce(
-        (edge) =>
-          new Promise((resolve) => {
-            expect(edge.getPaginationToken(Direction.Backward)).toBe('back');
-            finishFirstPage = () => {
-              edge.setPaginationToken('next', Direction.Backward);
-              resolve(true);
-            };
-          })
-      )
-      .mockImplementationOnce(async (edge) => {
-        expect(edge.getPaginationToken(Direction.Backward)).toBe('next');
-        state.timelineSet.addEventsToTimeline([state.target], true, false, edge, null);
-        return false;
-      });
-    await state.mount();
-    const live = await truncateContext(state);
-    expect(state.ctx.getEvents().map((event) => event.getId())).toEqual(['$target']);
-    expect(state.ctx.getPaginationToken(Direction.Forward)).toBeNull();
-    expect(state.ctx.getNeighbouringTimeline(Direction.Forward)).toBeNull();
-    expect(state.paginateLiveBack).toHaveBeenCalledExactlyOnceWith(live);
-    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$target' } } });
+    const live = await syncFromOverlap(state);
 
-    await act(() => state.sync([state.last]));
-    expect(state.paginateLiveBack).toHaveBeenCalledOnce();
-    await act(async () => finishFirstPage());
-    expect(state.paginateLiveBack.mock.calls).toEqual([[live], [live]]);
     expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
       '$target',
       [state.ctx, live],
@@ -298,35 +250,31 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])(
-    'stops after an unchanged token or a terminal page (more: %s)',
-    async (more) => {
-      const state = detached();
-      state.paginateLiveBack.mockImplementation(async (edge) => {
-        if (!more) edge.setPaginationToken('next', Direction.Backward);
-        return more;
-      });
-      await state.mount();
-      const live = await truncateContext(state);
-      await act(() => state.sync([state.later]));
-      expect(state.paginateLiveBack).toHaveBeenCalledExactlyOnceWith(live);
-      expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
-    }
-  );
-
-  it('pages the oldest segment of the live chain when live already has a backward neighbour', async () => {
+  it('rebuilds the linked chain when retained context joins live without an anchor', async () => {
     const state = detached();
-    state.live.setPaginationToken('older', Direction.Backward);
-    await state.mount();
-    await act(async () => {
-      state.reset('old-forward');
-      const live = state.timelineSet.getLiveTimeline();
-      state.live.setNeighbouringTimeline(live, Direction.Forward);
-      live.setNeighbouringTimeline(state.live, Direction.Backward);
-      await state.sync([state.earlier, state.first]);
-    });
+    await state.mount({ eventId: undefined });
+    const live = await syncFromOverlap(state);
 
-    expect(state.paginateLiveBack).toHaveBeenCalledExactlyOnceWith(state.live);
+    expect(state.ctx.getNeighbouringTimeline(Direction.Forward)).toBe(live);
+    expect(state.rebuildTimeline).toHaveBeenCalledOnce();
+    expect(state.setRelinkedTimeline).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ linkedTimelines: [state.ctx, live] })
+    );
+    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+  });
+
+  it('keeps sparse context with no forward token detached on mount', async () => {
+    const state = detached();
+    await state.sync([state.later]);
+    state.ctx.setPaginationToken(null, Direction.Forward);
+    state.live.setPaginationToken('live_back', Direction.Backward);
+
+    await state.mount();
+
+    expect(state.timelineSet.getTimelineForEvent('$target')).toBe(state.ctx);
+    expect(state.ctx.getNeighbouringTimeline(Direction.Forward)).toBeNull();
+    expect(state.rebuildTimeline).not.toHaveBeenCalled();
+    expect(state.setRelinkedTimeline).not.toHaveBeenCalled();
     expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
   });
 
@@ -387,7 +335,6 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
 
     expect(state.timelineSet.getLiveTimeline().getEvents()).toEqual([]);
     expect(state.timelineSet.getTimelines()).toContain(state.ctx);
-    expect(state.paginateLiveBack).not.toHaveBeenCalled();
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
     expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
   });
