@@ -539,6 +539,36 @@ it('skips a backed-off aggregate only where there are Matrix fallback rooms', as
   );
 });
 
+it('fetches the backed-off aggregate when a direct-only room shares an origin with a hybrid room', async () => {
+  const mx = createMatrixClient();
+  const hybrid = makeRoom(mx, '!has-matrix:example.org', primary, 'join', true);
+  const directOnly = makeRoom(mx, '!direct-only:example.org', primary, null);
+  send.mockImplementationOnce(() => {
+    throw new MindroomServerError('Offline', 0);
+  });
+  await expect(
+    directMindroomTransport(mx, primary)?.send('/api/client/triggers')
+  ).rejects.toMatchObject({ status: 0 });
+  send.mockClear();
+  send.mockReturnValueOnce(
+    response({
+      [directOnly.roomId]: row(directOnly, 'direct'),
+      [hybrid.roomId]: row(hybrid, 'aggregate'),
+    })
+  );
+  matrixSend.mockResolvedValue(Response.json({ triggers: row(hybrid, 'matrix') }));
+  const { result } = renderHook(() => useAllRoomTriggers(true), {
+    wrapper: makeWrapper(new QueryClient(), () => mx),
+  });
+
+  await waitFor(() => {
+    expect(result.current.get(directOnly.roomId)?.[0]?.triggerId).toBe('direct');
+    expect(result.current.get(hybrid.roomId)?.[0]?.triggerId).toBe('aggregate');
+  });
+  expect(send).toHaveBeenCalledExactlyOnceWith(primary, '/api/client/triggers');
+  expect(matrixSend).not.toHaveBeenCalled();
+});
+
 it('reloads triggers when the reconnect refetch listener was registered first', async ({
   onTestFinished,
 }) => {

@@ -283,14 +283,27 @@ export class MindroomTransport {
     let signInFailed = false;
     let handedOff = false;
     const headerless = () => !response && !signal.aborted && generation === health.linkGeneration;
-    const timer = setTimeout(() => {
+    const abortForFallback = () => {
+      if (replayable && fallback && headerless()) watchdog.abort();
+    };
+    const watchHeaders = () => {
+      if (!headerless()) return;
       const { state } = health;
-      if (!headerless() || health.inFlightDirect >= 5 || state.kind === 'matrix') return;
-      if (state.kind === 'direct' && Date.now() - state.lastOkAt <= DIRECT_FRESH_MS) return;
+      if (state.kind === 'matrix') {
+        abortForFallback();
+        return;
+      }
+      if (health.inFlightDirect >= 5) return;
+      const freshFor = state.kind === 'direct' ? state.lastOkAt + DIRECT_FRESH_MS - Date.now() : 0;
+      if (freshFor > 0) {
+        timer = setTimeout(watchHeaders, freshFor);
+        return;
+      }
       void health.probe(direct).then((result) => {
-        if (result === false && replayable && fallback && headerless()) watchdog.abort();
+        if (result === false) abortForFallback();
       });
-    }, HEADER_WATCHDOG_MS);
+    };
+    let timer = setTimeout(watchHeaders, HEADER_WATCHDOG_MS);
     health.inFlightDirect += 1;
     try {
       response = await direct.send(path, { ...directRequestInit(init), signal }, () => {
@@ -317,7 +330,7 @@ export class MindroomTransport {
           response.status
         );
       const refusal = !response && error instanceof MindroomServerError && error.status !== 0;
-      const signInRefused = refusal && isSignInFailoverStatus(error.status);
+      const signInFailover = refusal && signInFailed && isSignInFailoverStatus(error.status);
       const failure =
         watchdog.signal.aborted || (expired && !refusal)
           ? noAnswer('MindRoom direct HTTP request timed out.')
@@ -325,10 +338,10 @@ export class MindroomTransport {
       if (!(failure instanceof MindroomServerError) || isMindroomAbort(failure)) throw failure;
       const lostResponse =
         failure.status === 0 && (!response || expired || failure instanceof MindroomBodyReadError);
-      if (!signInRefused && !lostResponse) throw failure;
+      if (!signInFailover && !lostResponse) throw failure;
       // A failed body can warrant replaying this read, but headers already proved reachability.
       if (!response && !watchdog.signal.aborted)
-        health.demoteToMatrix(generation, signInRefused ? 'signin' : 'unreachable');
+        health.demoteToMatrix(generation, signInFailover ? 'signin' : 'unreachable');
       if (!signInFailed && !replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
       if (!fallback) throw failure;

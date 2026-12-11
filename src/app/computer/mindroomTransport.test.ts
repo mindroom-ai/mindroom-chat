@@ -423,6 +423,30 @@ it.each([403, 502, 503, 504])(
   }
 );
 
+it.each([403, 503])(
+  'returns a %i renewal refusal after a target 401 without replaying the write',
+  async (status) => {
+    const { transport, sessions, signIn, target, request, send } = fake();
+    await sessions.token();
+    request.mockClear();
+    const body = { detail: 'Sign-in refused' };
+    target.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    signIn.mockResolvedValueOnce(Response.json(body, { status }));
+
+    await expect(transport.request(PATH, { method: 'POST' })).rejects.toMatchObject({
+      status,
+      body,
+      outcomeUnknown: undefined,
+    });
+    expect(urlsAndMethods(request)).toEqual([
+      [ORIGIN + HEALTH, 'GET'],
+      [ORIGIN + PATH, 'POST'],
+      [`${ORIGIN}/api/client-sessions`, 'POST'],
+    ]);
+    expect(send).not.toHaveBeenCalled();
+  }
+);
+
 it.each(['online', 'visibility', 'network', 'app'] as const)(
   'probes proactively on %s and never dispatches a write on an unverified link',
   async (source) => {
@@ -586,13 +610,13 @@ it.each([
   }
 );
 
-it.each(['headers already in', 'fresh origin', 'five in flight'] as const)(
+it.each(['headers already in', 'five in flight'] as const)(
   'does not run the header watchdog when %s',
   async (policy) => {
     vi.useFakeTimers();
     const { transport, target, probe, send } = fake();
     await transport.send(PATH);
-    if (policy !== 'fresh origin') await vi.advanceTimersByTimeAsync(2_001);
+    await vi.advanceTimersByTimeAsync(2_001);
     const reply = deferredResponse();
     const consume = vi.fn(() => reply.promise);
     if (policy !== 'headers already in') target.mockReturnValue(reply.promise);
@@ -607,6 +631,51 @@ it.each(['headers already in', 'fresh origin', 'five in flight'] as const)(
     await Promise.all(pending);
   }
 );
+
+it('checks a headerless cold read once Direct freshness expires', async () => {
+  vi.useFakeTimers();
+  const { transport, target, probe, send } = fake();
+  target.mockReturnValueOnce(blackhole);
+  probe.mockImplementationOnce(async () => healthReply()).mockReturnValueOnce(blackhole);
+  send.mockResolvedValueOnce(Response.json('matrix'));
+
+  const pending = transport.request(PATH);
+  void pending.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(target).toHaveBeenCalledOnce();
+  expect(probe).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2_000);
+  await expect(pending).resolves.toBe('matrix');
+  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(true);
+});
+
+it('moves a headerless read to Matrix when a sibling demotes Direct', async () => {
+  vi.useFakeTimers();
+  const {
+    mx,
+    room,
+    direct: { target, probe },
+  } = sharedOrigin();
+  const matrix = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json('matrix'));
+  target.mockReturnValueOnce(blackhole);
+  const pending = room().request(PATH);
+  void pending.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await expect(
+    directMindroomTransport(mx, ORIGIN)?.request('/api/client/triggers')
+  ).rejects.toMatchObject({ status: 0 });
+
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(matrix).toHaveBeenCalledOnce();
+  expect(probe).toHaveBeenCalledOnce();
+  await expect(pending).resolves.toBe('matrix');
+});
 
 it('coalesces watchdogs and aborts replayable headerless attempts only after liveness fails', async () => {
   vi.useFakeTimers();

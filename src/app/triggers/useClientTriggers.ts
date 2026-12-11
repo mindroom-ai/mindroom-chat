@@ -234,20 +234,20 @@ export const useAllRoomTriggers = (
   const servers = useMemo(() => {
     const byRoom = new Map<string, MindroomTransport | undefined>();
     const direct = new Set<MindroomTransport>();
-    const withFallback = new Set<MindroomTransport>();
+    const needsDirect = new Set<MindroomTransport>();
     for (const [roomId, route] of routes) {
       const server = clientTriggerServer(mx, route);
       byRoom.set(roomId, server);
       if (!server) continue;
       direct.add(server);
-      if (route.hasMatrix) withFallback.add(server);
+      if (!route.hasMatrix) needsDirect.add(server);
     }
-    return { byRoom, direct: [...direct], withFallback };
+    return { byRoom, direct: [...direct], needsDirect };
   }, [mx, routes]);
   useTriggerInvalidation(mx, enabled);
   const directResults = useQueries({
     queries: servers.direct.map((server) => ({
-      ...clientTriggersOptions(mx, server, servers.withFallback.has(server)),
+      ...clientTriggersOptions(mx, server, !servers.needsDirect.has(server)),
       enabled,
     })),
     combine: (results) =>
