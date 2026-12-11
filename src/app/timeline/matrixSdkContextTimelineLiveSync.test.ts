@@ -15,6 +15,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { SyncApi, type ISyncStateData } from 'matrix-js-sdk/lib/sync';
 import { expect, it, vi } from 'vitest';
 import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
@@ -65,18 +66,24 @@ const setup = async () => {
   await sync([old1(), old2()], { fromCache: true });
   const room = mx.getRoom(roomId)!;
   const set = room.getUnfilteredTimelineSet();
-  const open = (target: MatrixEvent, before: MatrixEvent[] = []) => {
+  const mockContext = (
+    target: MatrixEvent,
+    before: MatrixEvent[] = [],
+    after: MatrixEvent[] = []
+  ) =>
     vi.spyOn(mx, 'getEventContext').mockResolvedValue({
       event: target.event as IEvent,
       events_before: before.map((e) => e.event as IEvent),
-      events_after: [],
+      events_after: after.map((e) => e.event as IEvent),
       state: [],
       start: 'back',
       end: 'forward',
     });
+  const open = (target: MatrixEvent, before?: MatrixEvent[], after?: MatrixEvent[]) => {
+    mockContext(target, before, after);
     return mx.getEventTimeline(set, target.getId()!);
   };
-  return { mx, room, set, sync, open };
+  return { mx, room, set, sync, open, mockContext };
 };
 
 it.each([true, false])(
@@ -150,6 +157,89 @@ it.each([
     ]);
   }
 );
+
+it.each(['live', 'unsynced', 'threaded'] as const)(
+  'opens a room event through newer live overlap (%s at the head of the page)',
+  async (head) => {
+    const { mx, set, sync, open } = await setup();
+    await sync([event('$live', 6)], { limited: true });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const live = set.getLiveTimeline();
+    const after = [event('$unseen', 5), event('$live', 6)];
+    if (head === 'unsynced') after.push(event('$newerUnsynced', 7));
+    if (head === 'threaded') after.push(reply('$newerReply', 7));
+
+    expect(await open(event('$target', 4), [], after)).toBe(live);
+    expect(set.getTimelineForEvent('$target')).toBe(live);
+    expect(ids(live)).toEqual(['$target', '$unseen', '$live']);
+    expect(live.getPaginationToken(Direction.Forward)).toBeNull();
+    expect(live.getPaginationToken(Direction.Backward)).toBe('back');
+  }
+);
+
+it.each(['anchored', 'stopped at old live'] as const)(
+  'links the retained context prefix to a limited sync starting in context (%s)',
+  async (backEdge) => {
+    const { mx, set, sync, open } = await setup();
+    const previous = set.getLiveTimeline();
+    const target = event('$target', 3);
+    const first = event('$B', 4);
+    const last = event('$C', 5);
+    const ctx = (await open(first, [target]))!;
+    if (backEdge === 'stopped at old live') {
+      set.addEventsToTimeline([old2()], true, false, ctx, 'more');
+      expect(ctx.getPaginationToken(Direction.Backward)).toBeNull();
+    }
+
+    await sync([first, last], { limited: true });
+    const live = set.getLiveTimeline();
+    expect(getLinkedTimelines(live)).toEqual([ctx, live]);
+    expect(getLinkedTimelines(live).flatMap(ids)).toEqual(['$target', '$B', '$C']);
+    expect(set.isDetachedContextTimeline(ctx)).toBe(false);
+    expect(ctx.getPaginationToken(Direction.Forward)).toBeNull();
+    expect(live.getPaginationToken(Direction.Backward)).toBe('prev');
+    if (backEdge === 'anchored') {
+      expect(ctx.getPaginationToken(Direction.Backward)).toBe('back');
+      expect(ctx.getBackwardPaginationTokenForCache()).toBe('back');
+    } else {
+      expect(ctx.getPaginationToken(Direction.Backward)).toBe('prev');
+      expect(ctx.getBackwardPaginationTokenForCache()).toBeUndefined();
+      vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+        start: 'prev',
+        end: 'more',
+        chunk: [target, old2()].map((e) => e.event as IEvent),
+      });
+      await mx.paginateEventTimeline(ctx, { backwards: true });
+      expect(getLinkedTimelines(live)).toEqual([previous, ctx, live]);
+      expect(getLinkedTimelines(live).flatMap(ids)).toEqual([
+        '$old1',
+        '$old2',
+        '$target',
+        '$B',
+        '$C',
+      ]);
+    }
+  }
+);
+
+it('drops the speculative suffix when promoting an event from the middle of context', async () => {
+  const { set, sync, open } = await setup();
+  const target = event('$target', 3);
+  const first = event('$B', 4);
+  const speculative = event('$C', 5);
+  const ctx = (await open(first, [target], [speculative]))!;
+  expect(ids(ctx)).toEqual(['$target', '$B', '$C']);
+
+  await sync([first], { limited: true });
+  const live = set.getLiveTimeline();
+  expect(ids(ctx)).toEqual(['$target']);
+  expect(ids(live)).toEqual(['$B']);
+  expect(set.getTimelineForEvent('$C')).toBeNull();
+
+  await sync([speculative]);
+  expect(set.getTimelineForEvent('$C')).toBe(live);
+  expect(getLinkedTimelines(live).flatMap(ids)).toEqual(['$target', '$B', '$C']);
+});
 
 it('stops backward pagination at the live barrier without leaving a retry cursor', async () => {
   const { set, open } = await setup();
@@ -385,6 +475,57 @@ it.each([false, true])(
       expect(insert).toHaveBeenCalledTimes(ordered ? 2 : 0);
     } finally {
       Thread.hasServerSideSupport = previousSupport;
+    }
+  }
+);
+
+it.each([
+  { unsynced: false, nextBatch: 'older' },
+  { unsynced: true, nextBatch: 'older' },
+  { unsynced: true, nextBatch: undefined },
+])(
+  'opens a thread reply through newer live overlap ($unsynced, $nextBatch)',
+  async ({ unsynced, nextBatch }) => {
+    const { mx, room, mockContext } = await setup();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const thread = room.createThread(
+      '$old1',
+      room.findEventById('$old1'),
+      [reply('$live', 6)],
+      false
+    );
+    const set = thread.getUnfilteredTimelineSet();
+    const live = thread.liveTimeline;
+    mockContext(reply('$target', 4));
+    const newer = [reply('$unseen', 5), reply('$live', 6)];
+    if (unsynced) newer.push(reply('$newerUnsynced', 7));
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, _root, _rel, _type, opts) =>
+      opts?.dir === Direction.Backward
+        ? { chunk: [reply('$older', 3).event as IEvent], next_batch: nextBatch }
+        : { chunk: newer.map((e) => e.event as IEvent), next_batch: 'more-forward' }
+    );
+    const rootRequest = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(old1().event);
+    const previousSupport = Thread.hasServerSideSupport;
+    const previousForward = Thread.hasServerSideFwdPaginationSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    Thread.hasServerSideFwdPaginationSupport = FeatureSupport.Stable;
+    try {
+      expect(await mx.getThreadTimeline(set, '$target')).toBe(live);
+      expect(set.getTimelineForEvent('$target')).toBe(live);
+      expect(ids(live)).toEqual([
+        ...(nextBatch ? [] : ['$old1']),
+        '$older',
+        '$target',
+        '$unseen',
+        '$live',
+      ]);
+      expect(live.getPaginationToken(Direction.Forward)).toBeNull();
+      expect(live.getPaginationToken(Direction.Backward)).toBe(nextBatch ?? null);
+      if (nextBatch) expect(rootRequest).not.toHaveBeenCalled();
+      else expect(rootRequest).toHaveBeenCalledExactlyOnceWith(roomId, '$old1');
+    } finally {
+      Thread.hasServerSideSupport = previousSupport;
+      Thread.hasServerSideFwdPaginationSupport = previousForward;
     }
   }
 );

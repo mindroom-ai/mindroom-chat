@@ -80,7 +80,8 @@ export const paginateRoomHistory = (
           hitLiveBarrier = true;
         }
       }
-      const [roomEvents, threadedEvents, unknownRelations] = room.partitionThreadedEvents(pageEvents);
+      const [roomEvents, threadedEvents, unknownRelations] =
+        room.partitionThreadedEvents(pageEvents);
       const [placed, relations] = splitTimelinePage(room, roomEvents);
       const complete =
         timelineSet.addEventsToTimeline(

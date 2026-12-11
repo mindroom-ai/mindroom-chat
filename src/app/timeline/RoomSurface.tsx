@@ -35,10 +35,7 @@ import { useTimelinePagination } from './timelinePaginationController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useRoomCacheHydrationController } from './roomCacheHydrationController';
 import { useRoomCachedBackState } from './useRoomCachedBackState';
-import {
-  useDetachedRoomTimelineRelink,
-  useRoomTimelineResetRelink,
-} from './roomTimelineResetRelink';
+import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
@@ -64,7 +61,8 @@ import {
 } from '../threads/tags/useRoomThreadTags';
 import { useThreadSeedPrewarmController } from '../threads/open/threadSeedPrewarmController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
-import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE } from '../event-store/cache/preloadSettings';
+import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE as ROOM_PAGE_SIZE } from '../event-store/cache/preloadSettings';
+import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ScrollToElement, ScrollToItem } from './useVirtualPaginator';
 import {
@@ -131,7 +129,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const showThreadRepliesInRoom = viewMode === 'classic';
   const roomIdRef = useLatestRef(room.roomId);
   const prefetchDepthRef = useLatestRef(settings.prefetchDepth);
-  const windowLimit = Math.min(settings.prefetchDepth, ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE);
+  const windowLimit = Math.min(settings.prefetchDepth, ROOM_PAGE_SIZE);
   const windowLimitRef = useLatestRef(windowLimit);
   const roomPaginatingBackRef = useRef(false);
   const { roomDebugTraceId } = useTimelineDebugTraceIds({ eventId, room });
@@ -284,7 +282,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     mx,
     timeline,
     setTimeline,
-    ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE,
+    ROOM_PAGE_SIZE,
     filterOptsRef
   );
   const paginateRoom = useRoomPaginationCommandController({
@@ -466,21 +464,17 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
   useRoomTimelineResetRelink({
     room,
-    eventId: eventId ?? (liveTimelineLinked ? undefined : focusItem?.eventId),
-    timeline,
-    rebuildTimeline: buildInitialTimeline,
-    setTimeline: setRelinkedTimeline,
-    isViewportAtBottomNow: isViewportAtLatestNow,
-    scrollToBottomRef,
-  });
-  useDetachedRoomTimelineRelink({
-    room,
     eventId,
     timeline,
+    liveTimelineLinked,
     focusItemRef,
     applyLoadedEventTimeline: eventOpen.applyLoadedEventTimeline,
     rebuildTimeline: buildInitialTimeline,
     setRelinkedTimeline,
+    isViewportAtBottomNow: isViewportAtLatestNow,
+    scrollToBottomRef,
+    paginateLiveBack: (live) =>
+      paginateRoomHistory(mx, room, live, true, ROOM_PAGE_SIZE, showThreadRepliesInRoom),
   });
   const handleRoomRefresh = useCallback(
     () => setTimeline(buildInitialTimeline()),

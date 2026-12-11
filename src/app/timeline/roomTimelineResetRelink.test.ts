@@ -1,13 +1,17 @@
 import { EventEmitter } from 'events';
-import React, { type Dispatch, type SetStateAction } from 'react';
-import { createClient, MatrixEvent, Room, RoomEvent, type EventTimeline } from 'matrix-js-sdk';
+import React from 'react';
+import {
+  createClient,
+  Direction,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  type EventTimeline,
+} from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
-import {
-  useDetachedRoomTimelineRelink,
-  useRoomTimelineResetRelink,
-} from './roomTimelineResetRelink';
+import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 
 const makeEventTimeline = (): EventTimeline => ({ __timeline: true }) as unknown as EventTimeline;
 
@@ -27,37 +31,10 @@ const makeRoom = (initialLiveTimeline: EventTimeline) => {
   };
 };
 
-type HarnessProps = {
-  room: Room;
-  threadId?: string;
-  eventId?: string;
-  timeline: Timeline;
-  rebuildTimeline: () => Timeline;
-  setTimeline: Dispatch<SetStateAction<Timeline>>;
-  atBottom?: boolean;
-  scrollToBottomRef?: { current: { count: number; smooth: boolean } };
-};
+type HarnessProps = Parameters<typeof useRoomTimelineResetRelink>[0];
 
-const Harness = ({
-  room,
-  threadId,
-  eventId,
-  timeline,
-  rebuildTimeline,
-  setTimeline,
-  atBottom = false,
-  scrollToBottomRef = { current: { count: 0, smooth: true } },
-}: HarnessProps) => {
-  useRoomTimelineResetRelink({
-    room,
-    threadId,
-    eventId,
-    timeline,
-    rebuildTimeline,
-    setTimeline,
-    isViewportAtBottomNow: () => atBottom,
-    scrollToBottomRef,
-  });
+const Harness = (props: HarnessProps) => {
+  useRoomTimelineResetRelink(props);
   return null;
 };
 
@@ -74,15 +51,21 @@ const setup = () => {
     range: { start: 0, end: 1 },
   };
   const rebuildTimeline = vi.fn(() => rebuiltTimeline);
-  const setTimeline = vi.fn();
+  const setRelinkedTimeline = vi.fn();
   const mount = (overrides: Partial<HarnessProps> = {}) => {
     act(() => {
       create(
         React.createElement(Harness, {
           room,
           timeline,
+          liveTimelineLinked: true,
           rebuildTimeline,
-          setTimeline,
+          setRelinkedTimeline,
+          focusItemRef: { current: undefined },
+          applyLoadedEventTimeline: vi.fn(),
+          paginateLiveBack: vi.fn(),
+          isViewportAtBottomNow: () => false,
+          scrollToBottomRef: { current: { count: 0, smooth: true } },
           ...overrides,
         })
       );
@@ -94,7 +77,7 @@ const setup = () => {
     rebuiltTimeline,
     room,
     setLiveTimeline,
-    setTimeline,
+    setRelinkedTimeline,
     timelineSet,
     mount,
   };
@@ -112,7 +95,7 @@ describe('useRoomTimelineResetRelink', () => {
     });
 
     expect(state.rebuildTimeline).toHaveBeenCalledTimes(1);
-    expect(state.setTimeline).toHaveBeenCalledWith(state.rebuiltTimeline);
+    expect(state.setRelinkedTimeline).toHaveBeenCalledWith(state.rebuiltTimeline);
   });
 
   it.each([
@@ -133,7 +116,7 @@ describe('useRoomTimelineResetRelink', () => {
       );
     });
 
-    expect(state.setTimeline).not.toHaveBeenCalled();
+    expect(state.setRelinkedTimeline).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -142,7 +125,7 @@ describe('useRoomTimelineResetRelink', () => {
   ])('keeps a %s reader bottom-pin state', (_label, atBottom, expectedCount) => {
     const state = setup();
     const scrollToBottomRef = { current: { count: 0, smooth: true } };
-    state.mount({ atBottom, scrollToBottomRef });
+    state.mount({ isViewportAtBottomNow: () => atBottom, scrollToBottomRef });
     state.setLiveTimeline(state.newLiveTimeline);
 
     act(() => {
@@ -159,7 +142,7 @@ describe('useRoomTimelineResetRelink', () => {
 
     state.mount();
 
-    expect(state.setTimeline).toHaveBeenCalledWith(state.rebuiltTimeline);
+    expect(state.setRelinkedTimeline).toHaveBeenCalledWith(state.rebuiltTimeline);
   });
 });
 
@@ -167,50 +150,56 @@ const detached = () => {
   const userId = '@alice:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
   const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
-  const events = ['$old', '$msg1', '$msg2', '$later'].map(
-    (id, i) =>
-      new MatrixEvent({
-        event_id: id,
-        room_id: room.roomId,
-        sender: userId,
-        type: 'm.room.message',
-        origin_server_ts: i,
-        content: { msgtype: 'm.text', body: id },
-      })
-  );
+  const makeEvent = (id: string, ts: number) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: room.roomId,
+      sender: userId,
+      type: 'm.room.message',
+      origin_server_ts: ts,
+      content: { msgtype: 'm.text', body: id },
+    });
+  const target = makeEvent('$target', 1);
+  const first = makeEvent('$B', 3);
+  const last = makeEvent('$C', 4);
   const set = room.getUnfilteredTimelineSet();
-  set.addLiveEvent(events[0]!, { addToState: false });
+  set.addLiveEvent(makeEvent('$old', 0), { addToState: false });
   const live = set.getLiveTimeline();
   const ctx = set.addTimeline();
   const range = { start: 0, end: 2 };
-  set.addEventsToTimeline(events.slice(1, 3).reverse(), true, false, ctx, null);
-  const sync = (batch = events.slice(1, 3)) => room.addLiveEvents(batch, { addToState: false });
+  set.addEventsToTimeline([first, target], true, false, ctx, null);
+  ctx.setPaginationToken('forward', Direction.Forward);
+  const sync = (batch = [target, first]) => room.addLiveEvents(batch, { addToState: false });
   const rebuildTimeline = vi.fn(() => ({ linkedTimelines: [set.getLiveTimeline()], range }));
   const setRelinkedTimeline = vi.fn();
-  const applyLoadedEventTimeline =
-    vi.fn<Parameters<typeof useDetachedRoomTimelineRelink>[0]['applyLoadedEventTimeline']>();
-  const mount = async (
-    overrides: Partial<Parameters<typeof useDetachedRoomTimelineRelink>[0]> = {}
-  ) => {
-    const DetachedHarness = () => {
-      useDetachedRoomTimelineRelink({
-        room,
-        eventId: '$msg1',
-        timeline: { linkedTimelines: [ctx], range },
-        focusItemRef: { current: undefined },
-        applyLoadedEventTimeline,
-        rebuildTimeline,
-        setRelinkedTimeline,
-        ...overrides,
-      });
-      return null;
-    };
+  const applyLoadedEventTimeline = vi.fn<HarnessProps['applyLoadedEventTimeline']>();
+  const paginateLiveBack = vi.fn<HarnessProps['paginateLiveBack']>().mockResolvedValue(false);
+  const mount = async (overrides: Partial<HarnessProps> = {}) => {
     await act(async () => {
-      create(React.createElement(DetachedHarness));
+      create(
+        React.createElement(Harness, {
+          room,
+          eventId: '$target',
+          liveTimelineLinked: false,
+          timeline: { linkedTimelines: [ctx], range },
+          focusItemRef: { current: undefined },
+          applyLoadedEventTimeline,
+          rebuildTimeline,
+          setRelinkedTimeline,
+          paginateLiveBack,
+          isViewportAtBottomNow: () => false,
+          scrollToBottomRef: { current: { count: 0, smooth: true } },
+          ...overrides,
+        })
+      );
     });
   };
   return {
-    events,
+    target,
+    first,
+    last,
+    earlier: makeEvent('$earlier', 2),
+    later: makeEvent('$later', 5),
     live,
     ctx,
     timelineSet: set,
@@ -220,19 +209,20 @@ const detached = () => {
     rebuildTimeline,
     setRelinkedTimeline,
     applyLoadedEventTimeline,
+    paginateLiveBack,
   };
 };
 
-describe('useDetachedRoomTimelineRelink', () => {
+describe('useRoomTimelineResetRelink with a detached context', () => {
   it('coalesces the sync batch and rebinds at the target without rebuilding', async () => {
     const state = detached();
     state.applyLoadedEventTimeline.mockImplementation(() => {
-      expect(state.live.getEvents().at(-1)?.getId()).toBe('$msg2');
+      expect(state.live.getEvents().at(-1)?.getId()).toBe('$B');
     });
     await state.mount();
     await act(() => state.sync());
     expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
-      '$msg1',
+      '$target',
       [state.live],
       1,
       { highlight: false, scrollTo: true }
@@ -240,12 +230,69 @@ describe('useDetachedRoomTimelineRelink', () => {
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
   });
 
+  it('rebinds at the retained target when a limited batch starts inside context', async () => {
+    const state = detached();
+    await state.mount();
+    await act(async () => {
+      state.reset('old-forward');
+      await state.sync([state.first, state.last]);
+    });
+
+    const live = state.timelineSet.getLiveTimeline();
+    expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
+      '$target',
+      [state.ctx, live],
+      0,
+      { highlight: false, scrollTo: true }
+    );
+    expect(state.rebuildTimeline).not.toHaveBeenCalled();
+    expect(state.paginateLiveBack).not.toHaveBeenCalled();
+  });
+
+  it('pages live backwards once to reconnect a truncated detached view at its target', async () => {
+    const state = detached();
+    let finishPagination!: () => void;
+    state.paginateLiveBack.mockImplementation(
+      (live) =>
+        new Promise((resolve) => {
+          finishPagination = () => {
+            state.timelineSet.addEventsToTimeline([state.target], true, false, live, 'older');
+            resolve(true);
+          };
+        })
+    );
+    await state.mount();
+    await act(async () => {
+      state.reset('old-forward');
+      // The new live timeline starts before the first overlapping event, but after the target.
+      await state.sync([state.earlier, state.first]);
+    });
+    const live = state.timelineSet.getLiveTimeline();
+    expect(state.ctx.getEvents().map((event) => event.getId())).toEqual(['$target']);
+    expect(state.ctx.getPaginationToken(Direction.Forward)).toBeNull();
+    expect(state.ctx.getNeighbouringTimeline(Direction.Forward)).toBeNull();
+    expect(state.paginateLiveBack).toHaveBeenCalledExactlyOnceWith(live);
+    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+
+    await act(() => state.sync([state.last]));
+    expect(state.paginateLiveBack).toHaveBeenCalledOnce();
+    await act(async () => finishPagination());
+    expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
+      '$target',
+      [state.ctx, live],
+      0,
+      { highlight: false, scrollTo: true }
+    );
+    expect(state.paginateLiveBack).toHaveBeenCalledOnce();
+    expect(state.rebuildTimeline).not.toHaveBeenCalled();
+  });
+
   it('recovers a promotion before subscribing, using the current focus without a route', async () => {
     const state = detached();
     await state.sync();
-    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$msg1' } } });
+    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$target' } } });
     expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
-      '$msg1',
+      '$target',
       [state.live],
       1,
       { highlight: false, scrollTo: true }
@@ -253,8 +300,8 @@ describe('useDetachedRoomTimelineRelink', () => {
   });
 
   it.each([
-    ['$msg2', '$msg2', 2],
-    ['$missing', '$msg1', 1],
+    ['$B', '$B', 2],
+    ['$missing', '$target', 1],
   ])(
     'uses the focused event %s if it is in the live chain, otherwise the route',
     async (focus, anchor, index) => {
@@ -274,7 +321,7 @@ describe('useDetachedRoomTimelineRelink', () => {
 
   it('rebuilds a detached non-route view after a full reset with no live events', async () => {
     const state = detached();
-    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$msg2' } } });
+    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$B' } } });
     await act(async () => {
       state.reset();
     });
@@ -297,6 +344,7 @@ describe('useDetachedRoomTimelineRelink', () => {
 
     expect(state.timelineSet.getLiveTimeline().getEvents()).toEqual([]);
     expect(state.timelineSet.getTimelines()).toContain(state.ctx);
+    expect(state.paginateLiveBack).not.toHaveBeenCalled();
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
     expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
   });
@@ -322,9 +370,7 @@ describe('useDetachedRoomTimelineRelink', () => {
             ? { threadId: '$thread' }
             : {}
       );
-      await act(() =>
-        state.sync(mode === 'historical permalink' ? state.events.slice(-1) : undefined)
-      );
+      await act(() => state.sync(mode === 'historical permalink' ? [state.later] : undefined));
       expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
       expect(state.rebuildTimeline).not.toHaveBeenCalled();
     }

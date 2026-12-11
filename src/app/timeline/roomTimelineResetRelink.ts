@@ -1,93 +1,31 @@
+import { useEffect, type MutableRefObject, type RefObject } from 'react';
 import {
-  useEffect,
-  useRef,
-  type Dispatch,
-  type MutableRefObject,
-  type RefObject,
-  type SetStateAction,
-} from 'react';
-import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
+  Direction,
+  RoomEvent,
+  type EventTimeline,
+  type Room,
+  type RoomEventHandlerMap,
+} from 'matrix-js-sdk';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
-import {
-  getEventIdAbsoluteIndex,
-  getLiveTimeline,
-  type Timeline,
-} from '../event-store/timeline/timelinePagination';
+import { getEventIdAbsoluteIndex, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ApplyLoadedEventTimeline } from './roomEventOpenController';
+import type { ScrollToBottomState } from './roomFocusScrollController';
 
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
-
-/** Re-link the room render chain after a limited sync replaces its live timeline. */
-export const useRoomTimelineResetRelink = ({
-  room,
-  threadId,
-  eventId,
-  timeline,
-  rebuildTimeline,
-  setTimeline,
-  isViewportAtBottomNow,
-  scrollToBottomRef,
-}: {
-  room: Room;
-  threadId?: string;
-  eventId: string | undefined;
-  timeline: Timeline;
-  rebuildTimeline: () => Timeline;
-  setTimeline: Dispatch<SetStateAction<Timeline>>;
-  isViewportAtBottomNow: () => boolean;
-  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
-}): void => {
-  const viewRef = useRef({ threadId, eventId, timeline });
-  viewRef.current = { threadId, eventId, timeline };
-
-  useEffect(() => {
-    const relinkIfOrphaned = () => {
-      const view = viewRef.current;
-      if (view.threadId || view.eventId || !view.timeline.linkedTimelines.length) return;
-      if (view.timeline.linkedTimelines.includes(getLiveTimeline(room))) return;
-
-      const rebuiltTimeline = rebuildTimeline();
-      // Close the duplicate-reset window before React commits the state update.
-      viewRef.current = { ...view, timeline: rebuiltTimeline };
-      if (isViewportAtBottomNow()) {
-        scrollToBottomRef.current.count += 1;
-        scrollToBottomRef.current.smooth = false;
-      }
-      setTimeline(rebuiltTimeline);
-    };
-
-    const handleTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (
-      eventRoom,
-      timelineSet
-    ) => {
-      if (eventRoom?.roomId !== room.roomId) return;
-      if (timelineSet !== room.getUnfilteredTimelineSet()) return;
-      relinkIfOrphaned();
-    };
-
-    room.on(RoomEvent.TimelineReset, handleTimelineReset);
-    // Recover a reset between render and passive-effect subscription.
-    relinkIfOrphaned();
-    return () => {
-      room.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
-    };
-  }, [room, rebuildTimeline, setTimeline, isViewportAtBottomNow, scrollToBottomRef]);
-};
-
-/** Follow a detached event into the live timeline once sync delivers its authoritative copy. */
-export const useDetachedRoomTimelineRelink = (opts: {
+/** Keep a room view attached to live, or rebind its focused row when detached context joins live. */
+export const useRoomTimelineResetRelink = (opts: {
   room: Room;
   threadId?: string;
   eventId?: string;
   timeline: Timeline;
+  liveTimelineLinked: boolean;
   focusItemRef: RefObject<{ eventId?: string } | undefined>;
   applyLoadedEventTimeline: ApplyLoadedEventTimeline;
   rebuildTimeline: () => Timeline;
   setRelinkedTimeline: (timeline: Timeline) => void;
+  isViewportAtBottomNow: () => boolean;
+  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
+  paginateLiveBack: (live: EventTimeline) => Promise<boolean>;
 }): void => {
   const {
     room,
@@ -96,30 +34,39 @@ export const useDetachedRoomTimelineRelink = (opts: {
   } = opts;
   const optsRef = useLatestRef(opts);
   useEffect(() => {
+    if (threadId || !linkedTimelines.length) return;
     const timelineSet = room.getUnfilteredTimelineSet();
-    if (
-      threadId ||
-      !linkedTimelines.length ||
-      linkedTimelines.includes(timelineSet.getLiveTimeline())
-    )
-      return;
+    // Keep the role of this displayed chain even when TimelineReset replaces the SDK live edge.
+    const followsLive = optsRef.current.liveTimelineLinked;
+    const isCurrent = (view: typeof opts) =>
+      view.room === room && !view.threadId && view.timeline.linkedTimelines === linkedTimelines;
+
+    let rebuiltChain = linkedTimelines;
+    const relinkLive = () => {
+      const view = optsRef.current;
+      if (!isCurrent(view) || view.eventId || rebuiltChain.includes(timelineSet.getLiveTimeline()))
+        return;
+      const rebuilt = view.rebuildTimeline();
+      // Close the duplicate-reset window before React commits the state update.
+      rebuiltChain = rebuilt.linkedTimelines;
+      if (view.isViewportAtBottomNow()) {
+        view.scrollToBottomRef.current.count += 1;
+        view.scrollToBottomRef.current.smooth = false;
+      }
+      view.setRelinkedTimeline(rebuilt);
+    };
 
     let scheduled = false;
     let done = false;
-    const schedule = () => {
+    const paginatedLive = new WeakSet<EventTimeline>();
+    const scheduleDetachedRelink = () => {
       if (scheduled || done) return;
       scheduled = true;
       // The live timeline must contain the whole synchronous sync batch before rebinding.
       queueMicrotask(() => {
         scheduled = false;
         const view = optsRef.current;
-        if (
-          done ||
-          view.room !== room ||
-          view.threadId ||
-          view.timeline.linkedTimelines !== linkedTimelines
-        )
-          return;
+        if (done || !isCurrent(view)) return;
         const live = timelineSet.getLiveTimeline();
         if (linkedTimelines.includes(live)) return;
 
@@ -141,9 +88,23 @@ export const useDetachedRoomTimelineRelink = (opts: {
         if (linkedTimelines.some((t) => !t.getEvents().length || !timelines.includes(t))) {
           done = true;
           view.setRelinkedTimeline(view.rebuildTimeline());
+          return;
+        }
+
+        // Sync cut this detached chain's forward edge. Try joining it from live instead.
+        const edge = linkedTimelines.at(-1);
+        if (
+          edge?.getPaginationToken(Direction.Forward) === null &&
+          !edge.getNeighbouringTimeline(Direction.Forward) &&
+          live.getPaginationToken(Direction.Backward) !== null &&
+          !paginatedLive.has(live)
+        ) {
+          paginatedLive.add(live);
+          void view.paginateLiveBack(live).then(scheduleDetachedRelink, () => undefined);
         }
       });
     };
+    const relink = followsLive ? relinkLive : scheduleDetachedRelink;
     const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
       _event,
       _room,
@@ -151,20 +112,22 @@ export const useDetachedRoomTimelineRelink = (opts: {
       _removed,
       data
     ) => {
-      if (data?.liveEvent && data.timeline === timelineSet.getLiveTimeline()) schedule();
+      if (data?.liveEvent && data.timeline === timelineSet.getLiveTimeline())
+        scheduleDetachedRelink();
     };
     const onTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (
       eventRoom,
       resetTimelineSet
     ) => {
-      if (eventRoom?.roomId === room.roomId && resetTimelineSet === timelineSet) schedule();
+      if (eventRoom?.roomId === room.roomId && resetTimelineSet === timelineSet) relink();
     };
-    room.on(RoomEvent.Timeline, onTimeline);
+    if (!followsLive) room.on(RoomEvent.Timeline, onTimeline);
     room.on(RoomEvent.TimelineReset, onTimelineReset);
-    schedule();
+    // Recover a reset or promotion between render and passive-effect subscription.
+    relink();
     return () => {
       done = true;
-      room.removeListener(RoomEvent.Timeline, onTimeline);
+      if (!followsLive) room.removeListener(RoomEvent.Timeline, onTimeline);
       room.removeListener(RoomEvent.TimelineReset, onTimelineReset);
     };
   }, [linkedTimelines, optsRef, room, threadId]);
