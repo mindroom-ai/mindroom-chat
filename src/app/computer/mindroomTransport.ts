@@ -145,7 +145,7 @@ export class MindroomTransport {
           return 'matrix';
         validateMindroomPath(path);
         return validateBeforeDispatch(this.stop.signal, init.signal, remaining(), (signal) => {
-          // An unavailable probe leaves discovery in charge. A sign-in refusal rejects the race.
+          // A failed probe leaves Matrix discovery in charge.
           const discovered = discover.call(matrix, signal, init.background).then(() => false);
           const recovered = health.waitForProbe(direct, signal);
           return Promise.race([discovered, recovered.then((ok) => ok || discovered)]);

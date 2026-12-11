@@ -23,7 +23,6 @@ import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
 
 const PROBE_TIMEOUT_MS = 2_000;
-const LEGACY_PROBE_TIMEOUT_MS = 4_000;
 const RESUME_MIN_HIDDEN_MS = 2_000;
 const HEADER_WATCHDOG_MS = 1_500;
 const DIRECT_FRESH_MS = 2_000;
@@ -153,31 +152,22 @@ type DirectCarrierState =
       unverified: boolean;
     };
 
-// A definitive sign-in refusal is not a carrier outage.
-type DirectProbeResult = boolean | MindroomServerError;
-
-const checkProbe = async (
-  direct: ClientSessions,
-  legacy: boolean,
-  stop: AbortSignal
-): Promise<boolean | 'unsupported'> => {
-  const deadline = abortDeadline(legacy ? LEGACY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS, stop);
-  const init = { method: 'GET', redirect: 'error', signal: deadline.signal } as const;
+const checkProbe = async (direct: ClientSessions, stop: AbortSignal): Promise<boolean> => {
+  const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
   let response: Response | undefined;
   try {
-    response = legacy
-      ? await direct.send('/api/plugins', init)
-      : await direct.probe('/api/client-sessions/health', init);
+    response = await direct.probe('/api/client-sessions/health', {
+      method: 'GET',
+      redirect: 'error',
+      signal: deadline.signal,
+    });
+    if (response.status !== 200 || deadline.signal.aborted) return false;
     const contentType = response.headers.get('content-type')?.split(';', 1)[0];
-    if (contentType?.trim().toLowerCase() !== 'application/json' || deadline.signal.aborted)
-      return false;
-    if (!legacy && response.status === 404) return 'unsupported';
-    if (response.status !== 200) return false;
+    if (contentType?.trim().toLowerCase() !== 'application/json') return false;
     const json: unknown = await untilAborted(response.json(), deadline.signal);
-    return (
-      isRecord(json) &&
-      (legacy ? Array.isArray(json.plugins) : json.status === 'ok' && json.service === 'mindroom')
-    );
+    return isRecord(json) && json.status === 'ok' && json.service === 'mindroom';
+  } catch {
+    return false;
   } finally {
     // Abort reaches a real fetch even while JSON parsing holds the body's reader.
     if (response?.body && !response.body.locked && !response.bodyUsed)
@@ -193,15 +183,12 @@ export class DirectOriginHealth {
 
   private direct?: ClientSessions;
 
-  private healthUnsupported = false;
-
   private readonly headerlessReplays = new Map<() => boolean, () => void>();
 
   private inFlightProbe?: {
     generation: number;
     stop: AbortController;
-    allowLegacy: boolean;
-    promise: Promise<DirectProbeResult>;
+    promise: Promise<boolean>;
   };
 
   get probing() {
@@ -228,9 +215,9 @@ export class DirectOriginHealth {
     this.direct?.abortPendingSignIn();
     if (this.state.kind === 'unknown') return;
     this.state = { ...this.state, unverified: true };
-    // Cached routes don't prove current use. Only a live request can authorize a legacy probe.
+    // A cached route alone doesn't justify probing an unconfigured origin.
     const requested = [...this.headerlessReplays.keys()].some((pending) => pending());
-    if (this.direct && (configured || requested)) void this.probe(this.direct, requested);
+    if (this.direct && (configured || requested)) void this.probe(this.direct);
   }
 
   recordDirectOk(generation: number) {
@@ -276,7 +263,6 @@ export class DirectOriginHealth {
       const generation = this.linkGeneration;
       const result = await untilAborted(this.probe(direct), signal);
       if (this.linkGeneration !== generation) continue;
-      if (result instanceof MindroomServerError) throw result;
       return result;
     }
     throw cancelled();
@@ -318,50 +304,22 @@ export class DirectOriginHealth {
     };
   }
 
-  probe(direct: ClientSessions, allowLegacy = true): Promise<DirectProbeResult> {
-    if (this.inFlightProbe) {
-      // A live request can join passive recovery while the health endpoint is being checked.
-      this.inFlightProbe.allowLegacy ||= allowLegacy;
-      return this.inFlightProbe.promise;
-    }
-    if (this.healthUnsupported && !allowLegacy) return Promise.resolve(false);
+  probe(direct: ClientSessions): Promise<boolean> {
+    if (this.inFlightProbe) return this.inFlightProbe.promise;
     const generation = this.linkGeneration;
     const stop = new AbortController();
     const promise = (async () => {
-      let reason: 'unreachable' | 'signin' = 'unreachable';
       try {
-        let result = this.healthUnsupported
-          ? 'unsupported'
-          : await checkProbe(direct, false, stop.signal);
+        const ok = await checkProbe(direct, stop.signal);
         if (stop.signal.aborted) return false;
-        if (result === 'unsupported') {
-          this.healthUnsupported = true;
-          if (!allowLegacy && !this.inFlightProbe?.allowLegacy) return false;
-          result = await checkProbe(direct, true, stop.signal);
-        }
-        if (stop.signal.aborted) return false;
-        if (result === true) {
-          this.recordDirectOk(generation);
-          return true;
-        }
-      } catch (error) {
-        if (stop.signal.aborted) return false;
-        // ClientSessions.send throws nonzero statuses only for sign-in, not for /api/plugins.
-        if (this.healthUnsupported && error instanceof MindroomServerError && error.status !== 0) {
-          if (!isSignInFailoverStatus(error.status)) {
-            // Keep Matrix recovery paced without treating the refusal as a new carrier outage.
-            if (this.state.kind === 'matrix') this.backOffMatrix(this.state.reason);
-            return error;
-          }
-          reason = 'signin';
-        }
+        if (ok) this.recordDirectOk(generation);
+        else this.demoteToMatrix(generation, 'unreachable');
+        return ok;
       } finally {
         if (this.inFlightProbe?.generation === generation) this.inFlightProbe = undefined;
       }
-      this.demoteToMatrix(generation, reason);
-      return false;
     })();
-    this.inFlightProbe = { generation, stop, allowLegacy, promise };
+    this.inFlightProbe = { generation, stop, promise };
     return promise;
   }
 }
