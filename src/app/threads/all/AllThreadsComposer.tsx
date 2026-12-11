@@ -137,9 +137,8 @@ export function AllThreadsComposer({
   const passive = usePassivePeek();
   const editor = useEditor();
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
-  const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
-    spaceThreadsDestinationAtomFamily(draftKey)
-  );
+  const destinationAtom = spaceThreadsDestinationAtomFamily(draftKey);
+  const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(destinationAtom);
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [lastDestinations, setLastDestination] = useAtom(
     getAllThreadsLastDestinationAtom(myUserId)
@@ -224,23 +223,31 @@ export function AllThreadsComposer({
   }, [agentFilter, chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
 
   const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
-  const onSent = useCallback(
-    (sentRoomId: string, eventId: string): boolean => {
-      if (!isConfirmedMatrixEventId(eventId) && !isLocalEchoEventId(eventId)) {
-        return false;
-      }
+  const onMessageDelivered = useCallback(
+    (sentRoomId: string) => {
       setLastDestination({ scopeKey, roomId: sentRoomId });
-      if (!store.get(spaceThreadsHasDraftAtom(draftKey))) setChosenTargetRoomId(undefined);
-      onThreadCreated(sentRoomId, eventId);
+      if (
+        store.get(destinationAtom) === sentRoomId &&
+        !store.get(spaceThreadsHasDraftAtom(draftKey))
+      ) {
+        setChosenTargetRoomId(undefined);
+      }
+    },
+    [destinationAtom, draftKey, scopeKey, setChosenTargetRoomId, setLastDestination, store]
+  );
+  const openThread = useCallback(
+    (roomId: string, eventId: string): boolean => {
+      if (!isConfirmedMatrixEventId(eventId) && !isLocalEchoEventId(eventId)) return false;
+      onThreadCreated(roomId, eventId);
       return true;
     },
-    [draftKey, onThreadCreated, scopeKey, setChosenTargetRoomId, setLastDestination, store]
+    [onThreadCreated]
   );
 
-  const pane = usePendingThreadPane(mx, `${draftKey}:${targetRoomId ?? ''}`, !passive, onSent);
+  const pane = usePendingThreadPane(mx, `${draftKey}:${targetRoomId ?? ''}`, !passive, openThread);
   const onRoomMessageSent = useCallback(
-    (id: string) => !!targetRoomId && onSent(targetRoomId, id),
-    [onSent, targetRoomId]
+    (id: string) => !!targetRoomId && openThread(targetRoomId, id),
+    [openThread, targetRoomId]
   );
 
   const pickerLabel = t(
@@ -385,6 +392,7 @@ export function AllThreadsComposer({
           pauseModelDiscovery={passive}
           onRestoreDestination={setChosenTargetRoomId}
           onRoomMessageSent={onRoomMessageSent}
+          onMessageDelivered={onMessageDelivered}
           pendingThread={pane.actions}
           canSendToRoom={(room) => canSendMessageInRoom(room, myUserId)}
           visiblePendingThreadId={pane.id}

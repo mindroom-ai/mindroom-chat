@@ -24,7 +24,10 @@ import {
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
-import { clearAllThreadsLastDestinationStore } from './allThreadsLastDestination';
+import {
+  clearAllThreadsLastDestinationStore,
+  getAllThreadsLastDestinationAtom,
+} from './allThreadsLastDestination';
 import { ALL_THREADS_SCOPE, ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
 import { makeFakeRoom } from './test-utils/fakeRoom';
 
@@ -39,6 +42,7 @@ vi.mock('../../matrix/hooks/useRoomThreadMode', () => ({
 
 const composer = vi.hoisted(() => ({
   pendingThread: undefined as ComponentProps<typeof RoomInput>['pendingThread'],
+  onMessageDelivered: undefined as ComponentProps<typeof RoomInput>['onMessageDelivered'],
 }));
 
 vi.mock('../../composer/RoomInput', () => ({
@@ -47,15 +51,18 @@ vi.mock('../../composer/RoomInput', () => ({
     stagedDraftKey,
     threadingEnabled,
     onRoomMessageSent,
+    onMessageDelivered,
     pendingThread,
   }: {
     roomId: string;
     stagedDraftKey: string;
     threadingEnabled: boolean;
     onRoomMessageSent: (eventId: string) => void;
+    onMessageDelivered: ComponentProps<typeof RoomInput>['onMessageDelivered'];
     pendingThread: ComponentProps<typeof RoomInput>['pendingThread'];
   }) => {
     composer.pendingThread = pendingThread;
+    composer.onMessageDelivered = onMessageDelivered;
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
     return (
       <>
@@ -72,6 +79,7 @@ vi.mock('../../composer/RoomInput', () => ({
           onClick={() => {
             setDraft([]);
             onRoomMessageSent('$sent:example.org');
+            onMessageDelivered?.(roomId);
           }}
         >
           Send to {roomId}
@@ -296,6 +304,55 @@ it('remembers where a message was sent across reload, without overriding Agents 
   reload.rerender(reopened.dock(audienceRooms, audienceRooms, agentRoom, 'include'));
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
 });
+
+it.each(['promotion', 'Back'])(
+  'records a delivered upload and unpins the empty composer after %s',
+  (action) => {
+    const store = createStore();
+    const { dock, onThreadCreated } = makeDock(store);
+    render(dock(audienceRooms, audienceRooms, agentRoom, 'include'));
+    fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+    const { pendingThread, onMessageDelivered } = composer;
+    const file = new File(['sample'], 'notes.txt');
+    const staged = roomIdToUploadItemsAtomFamily(draftKey);
+    const item = {
+      file,
+      originalFile: file,
+      encInfo: undefined,
+      metadata: { markedAsSpoiler: false },
+    };
+    const pending = {
+      submissionId: 'pending-upload',
+      origin: 'all-threads' as const,
+      roomId: '!beta',
+      composerContext: { roomId: '!beta' },
+      mode: 'auto-thread-upload-root' as const,
+      captionPreview: '',
+      orderedFiles: [file],
+      phase: 'uploading' as const,
+      firstSendStarted: false,
+      canSendTextOnly: false,
+    };
+    act(() => {
+      store.set(staged, { type: 'PUT', item });
+      publishPendingSubmission(store, client, pending, { onAccountExit: vi.fn() });
+      pendingThread!.open(pending.submissionId);
+    });
+    const back = action === 'Back';
+    if (back) fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    act(() => {
+      store.set(staged, { type: 'DELETE', item });
+      expect(pendingThread!.promote(pending.submissionId, '!beta', '$root')).toBe(!back);
+      onMessageDelivered!('!beta');
+      clearPendingSubmission(client, pending.submissionId);
+    });
+
+    expect(onThreadCreated.mock.calls).toEqual(back ? [] : [['!beta', '$root']]);
+    expect(store.get(getAllThreadsLastDestinationAtom(ME))[ALL_THREADS_SCOPE_KEY]).toBe('!beta');
+    expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBeUndefined();
+    expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+  }
+);
 
 it('resets an unsent manual choice on audience changes only when the composer is empty', () => {
   const { dock } = makeDock();

@@ -629,6 +629,10 @@ describe('pending submissions', () => {
       const { api, mx, unmount } = renderHarness({ onRoomMessageSent });
       let selected: string | undefined;
       const navigate = vi.fn();
+      const delivered = vi.fn((roomId: string) => ({
+        roomId,
+        staged: api.selectedFilesRef.current.map(({ file }) => file.name),
+      }));
       const open = vi.fn((id: string) => {
         selected = id;
         return true;
@@ -653,6 +657,7 @@ describe('pending submissions', () => {
           api.startSendSession({
             submissionId: id,
             projection,
+            onMessageDelivered: delivered,
             textContent: { msgtype: 'm.text', body: id },
           })
         );
@@ -678,6 +683,12 @@ describe('pending submissions', () => {
       expect(open.mock.calls).toEqual([['first'], ['second']]);
       expect(onRoomMessageSent).not.toHaveBeenCalled();
       expect(navigate.mock.calls).toEqual(back ? [] : [['$event-2']]);
+      expect(delivered.mock.results.map(({ value }) => value)).toEqual([
+        { roomId: '!room:example.org', staged: ['second.txt'] },
+        { roomId: '!room:example.org', staged: ['second.txt'] },
+        { roomId: '!room:example.org', staged: [] },
+        { roomId: '!room:example.org', staged: [] },
+      ]);
       expect(readPendingSubmission(mx as never, 'second')).toBeUndefined();
       unmount();
     }
@@ -1034,8 +1045,20 @@ describe('pending submissions', () => {
     unmount();
   });
 
-  it('keeps a failed upload alive without its composer while watched, then restores held text when dismissed', async () => {
-    const { api, mx, unmount, restoreComposerFallbackForRoom } = renderHarness();
+  it('restores the caption and model when a failed upload loses both its composer and pane', async () => {
+    const model = threadModelContent('@router:example.org', 'DEV1', 'sonnet@high');
+    let draftModel: ThreadModelContent | undefined = model;
+    const restoreRootModelDraft = vi.fn((_room: unknown, restored: ThreadModelContent) => {
+      draftModel = restored;
+    });
+    const { api, mx, unmount, mountAgain, restoreComposerFallbackForRoom } = renderHarness({
+      takeRootModelDraft: () => {
+        const selected = draftModel;
+        draftModel = undefined;
+        return selected;
+      },
+      restoreRootModelDraft,
+    });
     const { file, started } = start(
       api,
       createPasteMarker({ id: 'paste-a3f19c', chars: 11, fileName: 'mindroom-paste-a3f19c.txt' })
@@ -1059,6 +1082,7 @@ describe('pending submissions', () => {
       sendTextOnly: undefined,
     });
     expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
+    expect(restoreRootModelDraft).not.toHaveBeenCalled();
     await act(async () => pane.unmount());
     expect(restoreComposerFallbackForRoom).toHaveBeenCalledExactlyOnceWith(
       '!room:example.org',
@@ -1067,6 +1091,22 @@ describe('pending submissions', () => {
     );
     expect(mx.sendMessage).not.toHaveBeenCalled();
     expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+    expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ roomId: '!room:example.org' }),
+      model
+    );
+    const reopened = mountAgain();
+    await act(async () =>
+      reopened.api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'caption draft' },
+      })
+    );
+    expect(mx.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mx.sendMessage.mock.lastCall?.[1]).toMatchObject({
+      body: 'caption draft',
+      [THREAD_MODEL_KEY]: model[THREAD_MODEL_KEY],
+    });
+    reopened.unmount();
   });
 
   it('can retry the upload or cancel text-only during its sidecar await without blocking the next Send', async () => {

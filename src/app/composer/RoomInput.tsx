@@ -157,6 +157,8 @@ export type RoomInputProps = {
   threadingEnabled?: boolean;
   /** Called with the ID of a sent room-level message; return true when the timeline shows it. */
   onRoomMessageSent?: (eventId: string) => boolean | void;
+  /** Notifies after Matrix accepts a message and any sent attachment is removed, even offscreen. */
+  onMessageDelivered?: (roomId: string) => void;
   /**
    * A fork draft's composer: it writes no thread but a new top-level message that starts the fork,
    * keeps its text apart from the thread's, and takes no reply.
@@ -287,6 +289,7 @@ export function RoomInput({
   threadId,
   threadingEnabled = true,
   onRoomMessageSent,
+  onMessageDelivered,
   forkFrom,
   stagedDraftKey,
   pauseModelDiscovery,
@@ -563,6 +566,7 @@ export function RoomInput({
     },
     restoreComposerFallbackForRoom,
     onRoomMessageSent,
+    onMessageDelivered,
     forkFrom,
     takeRootModelDraft,
     restoreRootModelDraft,
@@ -675,6 +679,7 @@ export function RoomInput({
     sessions,
     takeRootModelDraft,
     onRoomMessageSent,
+    onMessageDelivered,
     recover: voiceActive,
     stagedList: attachments.itemsAtom,
     stagedDraftKey,

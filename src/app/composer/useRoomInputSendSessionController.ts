@@ -71,6 +71,7 @@ import {
   type QueuedSend,
 } from './pendingSendDelivery';
 import { placeMessage, type ForkStart } from './roomInputSendPlacement';
+import { captureAccountGuard } from './capture/liveCapture';
 
 export const LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR =
   'Cannot start a lifecycle-complete send while another session is active.';
@@ -96,6 +97,7 @@ type SendSession = RoomInputSendSessionState & {
   failFast: boolean;
   uploads?: Upload[];
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
+  onMessageDelivered?: () => void;
   beforeSend?: StartRoomInputSendSessionOptions['beforeSend'];
   onLocalEchoCreated?: StartRoomInputSendSessionOptions['onLocalEchoCreated'];
   onTextConsumed?: () => void;
@@ -263,6 +265,8 @@ export type StartRoomInputSendSessionOptions = {
   composerContext?: ComposerContext;
   composerAlreadyReset?: boolean;
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
+  /** Captured with the send so parked or queued sessions keep their original observer. */
+  onMessageDelivered?: (roomId: string) => void;
   /**
    * Asked for this send, with the room it goes to, just before its text message goes out, after
    * anything it waited for (its long-text upload): false sends nothing, and the text returns to
@@ -307,6 +311,7 @@ type UseRoomInputSendSessionControllerOptions = {
     threadId?: string
   ) => void;
   onRoomMessageSent?: (eventId: string) => boolean | void;
+  onMessageDelivered?: StartRoomInputSendSessionOptions['onMessageDelivered'];
   /** A fork draft's composer (`RoomInput`): its sends start the fork. */
   forkFrom?: ThreadForkRef;
   takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
@@ -343,6 +348,7 @@ const createSendSession = (
     | 'failFast'
     | 'uploads'
     | 'onUploadSent'
+    | 'onMessageDelivered'
     | 'beforeSend'
     | 'onLocalEchoCreated'
     | 'onTextConsumed'
@@ -415,7 +421,6 @@ const restoreSessionDraft = (session: SendSession, restoreText = true, accountEx
       composerContext: session.composerContext,
       room: session.room,
       fragment,
-      rootModel: session.cancelled && !session.firstSendStarted ? session.rootModel : undefined,
     },
     accountExit
   );
@@ -473,6 +478,7 @@ export const useRoomInputSendSessionController = ({
   buildUploadMessageContent,
   restoreComposerFallbackForRoom,
   onRoomMessageSent,
+  onMessageDelivered,
   forkFrom,
   takeRootModelDraft,
   restoreRootModelDraft,
@@ -602,7 +608,9 @@ export const useRoomInputSendSessionController = ({
       }
 
       const sent = sendPromise.then((response) => {
+        if (!relation) session.rootModel = undefined;
         notifyRoomMessageSent(response.event_id);
+        if (!session.cancelled) session.onMessageDelivered?.();
       });
       if (localEvent && !awaitRootConfirmation) {
         // The message has its own row from here on: pending, then sent, or "Not sent" with Retry
@@ -618,7 +626,6 @@ export const useRoomInputSendSessionController = ({
       }
 
       if (session.cancelled) return;
-      if (!relation) session.rootModel = undefined;
       session.textPending = false;
       consumeSessionText(session);
       clearReplyDraftForSession(session);
@@ -696,20 +703,19 @@ export const useRoomInputSendSessionController = ({
             ? relation.event_id
             : response.event_id;
       }
-      if (session.projection?.paneOpened) {
-        session.rootEventId ??= sentEventIdToNotify;
-        if (session.rootEventId) {
-          reportSentFromSession(session, session.rootEventId, slot);
-          session.publish?.('sent');
-        }
-      }
+      const paneOpened = session.projection?.paneOpened;
+      if (paneOpened) session.rootEventId ??= sentEventIdToNotify;
       session.onUploadSent?.(file, session.rootEventId);
       clearReplyDraftForSession(session);
       // The composer that took the send over meanwhile holds the file now.
       session.composer.attachments.remove(session.roomId, [file]);
-      if (!session.projection?.paneOpened && sentEventIdToNotify) {
+      if (paneOpened && session.rootEventId) {
+        reportSentFromSession(session, session.rootEventId, slot);
+        session.publish?.('sent');
+      } else if (!paneOpened && sentEventIdToNotify) {
         reportSentFromSession(session, sentEventIdToNotify);
       }
+      session.onMessageDelivered?.();
     },
     [mx]
   );
@@ -729,6 +735,13 @@ export const useRoomInputSendSessionController = ({
           (session.holdTextOnFailure || session.cancelled || hasUnsentRequiredPaste(session));
         if (session.cancelled || restorePendingText) {
           session.releasedFiles ??= session.orderedFiles;
+        }
+        if (
+          !accountExit &&
+          session.rootModel &&
+          (!session.firstSendStarted || session.blockedRoot)
+        ) {
+          session.composer.restoreRootModelDraft?.(session.room, session.rootModel);
         }
         restoreSessionDraft(session, restorePendingText, accountExit);
         session.composer.attachments.clearEnrollment(session.orderedFiles);
@@ -922,6 +935,7 @@ export const useRoomInputSendSessionController = ({
         composerContext,
         composerAlreadyReset = false,
         onUploadSent,
+        onMessageDelivered: messageDelivered = onMessageDelivered,
         beforeSend,
         onLocalEchoCreated,
         onTextConsumed,
@@ -1046,6 +1060,12 @@ export const useRoomInputSendSessionController = ({
         roomId,
         forkStart
       );
+      const sameAccount = captureAccountGuard(store);
+      const reportDelivered =
+        messageDelivered &&
+        (() => {
+          if (sameAccount()) messageDelivered(sendContext.roomId);
+        });
       const captureDraft = () => {
         if (!textContent) return undefined;
         // Free the editor while delivery runs. Slate mutates children in place.
@@ -1116,6 +1136,7 @@ export const useRoomInputSendSessionController = ({
             composerFallback: nextFallback,
             composerContext: targetComposerContext,
             failFast: false,
+            onMessageDelivered: reportDelivered,
             beforeSend,
             onLocalEchoCreated,
             onTextConsumed,
@@ -1146,6 +1167,7 @@ export const useRoomInputSendSessionController = ({
             composerContext: targetComposerContext,
             composerAlreadyReset: true,
             onUploadSent,
+            onMessageDelivered: messageDelivered,
             beforeSend,
             onLocalEchoCreated,
             onTextConsumed,
@@ -1215,6 +1237,7 @@ export const useRoomInputSendSessionController = ({
         failFast: completeWithinCall,
         uploads: batch?.uploads,
         onUploadSent,
+        onMessageDelivered: reportDelivered,
         beforeSend,
         onLocalEchoCreated,
         onTextConsumed,
@@ -1277,6 +1300,7 @@ export const useRoomInputSendSessionController = ({
       restoreComposerFallbackForRoom,
       retryUpload,
       reportSent,
+      onMessageDelivered,
       isMounted,
       mx,
       store,

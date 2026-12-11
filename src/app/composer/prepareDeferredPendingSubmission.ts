@@ -6,6 +6,7 @@ import { isTooLargeError } from '../matrix/matrix';
 import { isUploadItemReady, type TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { createPendingSubmissionLifecycle, isPendingThreadWatched } from './pendingSubmissions';
 import {
+  hasMissingPasteAttachmentForText,
   hasPasteMarkerInText,
   prepareAndUploadDeferredAttachments,
   type AttachmentSnapshot,
@@ -147,8 +148,11 @@ export const prepareDeferredPendingSubmission = async ({
         }),
       ]);
       if (!result || result.aborted || isAborted() || !canSend()) return;
-      items = result.uploadedItems;
-      const failed = selected().filter((item) => !items.some(({ file }) => file === item.file));
+      // A file can be removed after its own upload finishes while the batch is still running.
+      const current = selected();
+      const uploadedFiles = new Set(result.uploadedItems.map(({ file }) => file));
+      items = current.filter(({ file }) => uploadedFiles.has(file));
+      const failed = current.filter(({ file }) => !uploadedFiles.has(file));
       // A failed paste still on the board can be retried. A missing card cannot.
       if (result.missingPasteMarker && !hasPasteMarkerInText(textContent, failed)) return;
       if (failed.length === 0) break;
@@ -180,7 +184,13 @@ export const prepareDeferredPendingSubmission = async ({
       }
       publishPreparing();
     }
-    if (isAborted() || (!textContent && !items.length) || !canSend()) return;
+    if (
+      isAborted() ||
+      (!textContent && !items.length) ||
+      !canSend() ||
+      hasMissingPasteAttachmentForText(textContent, staged, items)
+    )
+      return;
     stopWatching();
     const sendOptions = {
       ...options,

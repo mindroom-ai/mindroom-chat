@@ -101,6 +101,7 @@ type UseRoomInputVoiceOptions = {
   >;
   takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
   onRoomMessageSent?: (eventId: string) => boolean | void;
+  onMessageDelivered?: (roomId: string) => void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
   /** The upload list atom holding staged companions (differs from roomId for staged drafts). */
@@ -157,6 +158,7 @@ export const useRoomInputVoice = ({
   sessions: { hasActiveSendSession, startSendSession },
   takeRootModelDraft,
   onRoomMessageSent,
+  onMessageDelivered,
   recover = true,
   stagedList,
   stagedDraftKey,
@@ -601,8 +603,9 @@ export const useRoomInputVoice = ({
         }
         releaseVoiceAutoSend();
       }
-      if (sentEventIdToNotify && sameAccount()) {
+      if (sentEventIdToNotify && liveContext && sameAccount()) {
         onRoomMessageSent?.(sentEventIdToNotify);
+        onMessageDelivered?.(liveContext.roomId);
       }
     },
     [
@@ -622,6 +625,7 @@ export const useRoomInputVoice = ({
       uploadItem,
       uploadItemWhileStaged,
       onRoomMessageSent,
+      onMessageDelivered,
     ]
   );
 

@@ -6197,6 +6197,99 @@ describe("RoomInput as Home's ask field", () => {
     }
   });
 
+  it.for(['file', 'paste'] as const)(
+    'does not send a completed deferred %s removed after Back while another file uploads',
+    async (kind, { onTestFinished }) => {
+      const store = createStore();
+      const editor = createEditor();
+      const Dock = () => {
+        const [id, setId] = React.useState<string>();
+        const pane = {
+          open: (next: string) => {
+            setId(next);
+            return true;
+          },
+          dismiss: () => setId(undefined),
+          promote: () => false,
+        };
+        return React.createElement(
+          Provider,
+          { store },
+          id &&
+            React.createElement(PendingSubmissionPane, {
+              mx: mxState as never,
+              submissionId: id,
+              pane,
+            }),
+          createRoomInputTree(store, {
+            editor,
+            ask: askProps(),
+            view: HOME_ASK_VIEW,
+            pendingThread: pane,
+            visiblePendingThreadId: id,
+          })
+        );
+      };
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(React.createElement(Dock));
+      });
+      onTestFinished(async () => act(async () => renderer.unmount()));
+      const slow = new File(['notes'], 'slow.txt', { type: 'text/plain' });
+      let paste: { marker: string } | undefined;
+      if (kind === 'paste') {
+        await act(async () => {
+          await customEditorState.props!.onPaste?.(
+            createTextPasteEvent('stack trace\n'.repeat(4000))
+          );
+        });
+        paste = editorMocks.insertNode.mock.calls[0]?.[0] as { marker: string };
+      } else {
+        await act(async () => fileInputState.onDrop?.([new File(['fast'], 'fast.txt')]));
+      }
+      await act(async () => fileInputState.onDrop?.([slow]));
+      const caption = paste ? `${paste.marker} Please review` : 'Please review';
+      stageComposerText(caption);
+      if (paste) {
+        editor.children = [
+          {
+            type: 'paragraph',
+            children: [paste as unknown as Descendant, { text: ' Please review' }],
+          },
+        ];
+      }
+      resetEditorOnNextSend();
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockImplementation((file) =>
+        file === slow ? upload.promise : Promise.resolve({ content_uri: 'mxc://mindroom/fast' })
+      );
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      const pane = renderer.root.findByType(PendingSubmissionPane);
+      const { submissionId } = pane.props;
+      const back = pane.findAllByType(Chip).find(({ props }) => props.children === 'Back')!;
+      await act(async () => back.props.onClick());
+      const fastCard = renderer.root
+        .findAllByType(UploadCardRenderer)
+        .find(({ props }) => props.fileItem.file !== slow)!;
+      const fast = fastCard.props.fileItem.file as File;
+      expect(store.get(roomUploadAtomFamily(fast)).status).toBe(UploadStatus.Success);
+      await act(async () => fastCard.props.onRemove(fast));
+      expect(readPendingSubmission(mxState as never, submissionId)?.orderedFiles).toEqual([slow]);
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      await act(async () => {
+        upload.resolve({ content_uri: 'mxc://mindroom/slow' });
+        await sending;
+      });
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+      ).toEqual(kind === 'paste' ? [] : [slow.name, caption]);
+      if (kind === 'paste') expect(editorMocks.restoreEditorContent).toHaveBeenCalledOnce();
+    }
+  );
+
   it.each(['cancel', 'permission revoked', 'success'] as const)(
     'publishes before deferred encryption resolves and cleans up on %s',
     async (outcome) => {
