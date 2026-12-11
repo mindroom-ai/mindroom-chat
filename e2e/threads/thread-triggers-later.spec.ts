@@ -70,6 +70,10 @@ for (const theme of ['light', 'dark']) {
         },
       })
     );
+    // This fixture serves the legacy per-room trigger API, not the client-wide endpoint.
+    await page.route(`${API}/api/client/triggers`, (route) =>
+      route.fulfill({ status: 404, headers })
+    );
     const description = 'Watch for new release notes';
     const triggerId = 'release-notes';
     const triggersUrl = `${API}/api/rooms/${encodeURIComponent(roomId)}/triggers`;
