@@ -101,6 +101,7 @@ const inputFor = (
   events: MatrixEvent[],
   options: {
     ignored?: ReadonlySet<string>;
+    trustedAccountIds?: ReadonlySet<string>;
     /** Rows that must stay as they are. */
     kept?: string[];
     viewerId?: string;
@@ -112,6 +113,7 @@ const inputFor = (
   getContent: (event: MatrixEvent) =>
     getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
   viewerId: PERSON,
+  trustedAccountIds: new Set([ROUTER]),
   ignored: new Set<string>(),
   keeps: (eventId: string) => !!options.kept?.includes(eventId),
   ...options,
@@ -260,16 +262,25 @@ describe('pending model changes', () => {
 });
 
 describe('planModelChanges', () => {
-  it('pairs a trusted answering agent acknowledgement in its own name', () => {
-    const sender = '@mindroom_helper:example.org';
-    const made = plan([typed('!model fast'), ack(result({ runtime_user_id: sender }), { sender })]);
-    expect([...made.hiddenEventIds]).toEqual(['$command']);
-    expect(made.byMarkerId.get('$ack')?.runtimeUserId).toBe(sender);
-  });
+  it.each(['@mindroom_helper:example.org', '@helper:example.org'])(
+    'pairs an acknowledgement in the roster agent %s’s own name',
+    (sender) => {
+      const made = plan(
+        [typed('!model fast'), ack(result({ runtime_user_id: sender }), { sender })],
+        { trustedAccountIds: new Set([ROUTER, sender]) }
+      );
+      expect([...made.hiddenEventIds]).toEqual(['$command']);
+      expect(made.byMarkerId.get('$ack')?.runtimeUserId).toBe(sender);
+    }
+  );
 
   it("keeps a trusted agent acknowledgement in another trusted account's name", () => {
     const sender = '@mindroom_helper:example.org';
-    expect(plan([typed('!model fast'), ack(result(), { sender })])).toBe(NO_MODEL_CHANGES);
+    expect(
+      plan([typed('!model fast'), ack(result(), { sender })], {
+        trustedAccountIds: new Set([ROUTER, sender]),
+      })
+    ).toBe(NO_MODEL_CHANGES);
   });
   it('pairs a typed change with its acknowledgement and hides the command', () => {
     const command = typed('!model fast');
@@ -322,9 +333,13 @@ describe('planModelChanges', () => {
     const sender = '@mindroom_helper:example.org';
     const command = picked('set', 'fast');
     const otherAck = ack(result({ runtime_user_id: sender }), { sender });
-    expect(plan([command, otherAck])).toBe(NO_MODEL_CHANGES);
+    expect(plan([command, otherAck], { trustedAccountIds: new Set([ROUTER, sender]) })).toBe(
+      NO_MODEL_CHANGES
+    );
     replaceWith(command, { msgtype: 'm.text', body: '!MODEL fast' });
-    expect(plan([command, otherAck])).toBe(NO_MODEL_CHANGES);
+    expect(plan([command, otherAck], { trustedAccountIds: new Set([ROUTER, sender]) })).toBe(
+      NO_MODEL_CHANGES
+    );
   });
 
   it('keeps a command addressed to a different device of the same runtime account', () => {
@@ -393,8 +408,8 @@ describe('planModelChanges', () => {
   });
 
   it.each([
-    ['an unrecognized account', '@unrecognized:example.org'],
-    ["a foreign installation's router", '@mindroom_router_lab1:elsewhere.org'],
+    ['another agent', '@mindroom_helper:example.org'],
+    ["another installation's router", '@mindroom_router_lab1:example.org'],
     ['a person', PERSON],
   ])('keeps both rows when %s is not trusted to send the result', (_case, sender) => {
     const forged = ack(result({ runtime_user_id: sender }), { sender });
@@ -403,10 +418,7 @@ describe('planModelChanges', () => {
 
   it('keeps both rows when the sender is not trusted or the viewer ignores it', () => {
     const events = [typed('!model fast'), ack()];
-    const unknown = '@not_an_agent:example.org';
-    expect(
-      plan([typed('!model fast'), ack(result({ runtime_user_id: unknown }), { sender: unknown })])
-    ).toBe(NO_MODEL_CHANGES);
+    expect(plan(events, { trustedAccountIds: new Set() })).toBe(NO_MODEL_CHANGES);
     expect(plan(events, { ignored: new Set([ROUTER]) })).toBe(NO_MODEL_CHANGES);
   });
 

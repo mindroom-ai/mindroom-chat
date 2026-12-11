@@ -264,7 +264,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const creators = useRoomCreators(room);
   const tags = usePowerLevelTags(room);
   const me = client.getSafeUserId();
-  const knownAgentIds = useKnownMindroomAgents();
+  const knownAgentIds = useKnownMindroomAgents(room);
   const trustVersion = useAgentTrustVersion(room.roomId);
   const cache = useUserDirectoryCache();
   const directUsers = useDirectUsers();

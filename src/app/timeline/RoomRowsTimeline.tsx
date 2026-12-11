@@ -174,7 +174,7 @@ export function RoomRowsTimeline({
     eventId,
     focusEventId
   );
-  const { viewerId, membershipRevision, trustVersion } = trusted;
+  const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
   const { threadReplyCountMap } = threadIndex;
   const rowDataRevision = useMemo(
     () =>
@@ -202,6 +202,7 @@ export function RoomRowsTimeline({
             getEditedEvent(event.getId() ?? '', event, rowTimelineSet)
           ),
         room,
+        trustedAccountIds,
         ignored: ignoredUsersSet,
         revealed: revealedIdsRef.current,
         viewerId,
@@ -224,6 +225,7 @@ export function RoomRowsTimeline({
       rowTimelineSet,
       threadReplyCountMap,
       membershipRevision,
+      trustedAccountIds,
       trustVersion,
       viewerId,
       voiceEvents,

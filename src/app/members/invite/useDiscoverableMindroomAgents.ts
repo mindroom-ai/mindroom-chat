@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   queryOptions,
   useQueries,
@@ -32,6 +32,16 @@ import { joinedModelCandidates } from '../../matrix/runtimeDeviceTrust';
 const EMPTY: ReadonlySet<string> = new Set();
 const CACHE_MS = 30_000;
 const UNSUPPORTED_CACHE_MS = 5 * 60_000;
+const foregroundRooms = new WeakMap<MatrixClient, { rooms: Room[]; listeners: Set<() => void> }>();
+const foregroundFor = (mx: MatrixClient) => {
+  let stack = foregroundRooms.get(mx);
+  if (!stack) {
+    stack = { rooms: [], listeners: new Set() };
+    foregroundRooms.set(mx, stack);
+  }
+  return stack;
+};
+
 const clientScopes = new WeakMap<MatrixClient, number>();
 let nextScope = 0;
 const clientScope = (mx: MatrixClient) => {
@@ -46,6 +56,12 @@ type Roster = readonly string[] | 'unsupported' | 'denied';
 const isDenied = (status: number) => status === 401 || status === 403;
 const rosterKey = (mx: MatrixClient, viewerId: string) =>
   ['discoverable-mindroom-agents', clientScope(mx), viewerId] as const;
+const rosterRouteKey = (
+  mx: MatrixClient,
+  viewerId: string,
+  route: MindroomTransport,
+  matrix: boolean
+) => [...rosterKey(mx, viewerId), route.key, matrix] as const;
 
 const parseAgentIds = (body: unknown, viewerId: string): readonly string[] | undefined => {
   if (!isRecord(body) || !Array.isArray(body.agents)) return undefined;
@@ -61,18 +77,21 @@ const rosterOptions = (
   mx: MatrixClient,
   viewerId: string,
   route: MindroomTransport,
-  background = false
+  matrix: boolean,
+  background: boolean,
+  hasRosterBehind: boolean
 ) =>
   queryOptions<Roster>({
-    // A hybrid route's foreground answer (including 404) must not stand in for its Matrix carrier.
-    queryKey: [...rosterKey(mx, viewerId), route.key, background],
+    // Keep a room's last Matrix answer when it moves between foreground and background.
+    queryKey: rosterRouteKey(mx, viewerId, route, matrix),
     staleTime: (query) => (query.state.data === 'unsupported' ? UNSUPPORTED_CACHE_MS : CACHE_MS),
     refetchInterval: (query) =>
-      query.state.status === 'error' ||
-      query.state.data === 'denied' ||
-      (!background && query.state.data !== 'unsupported')
-        ? CACHE_MS
-        : UNSUPPORTED_CACHE_MS,
+      query.state.data === 'unsupported' ||
+      (query.state.status === 'error' || query.state.data === 'denied'
+        ? hasRosterBehind
+        : background)
+        ? UNSUPPORTED_CACHE_MS
+        : CACHE_MS,
     gcTime: UNSUPPORTED_CACHE_MS,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -84,7 +103,7 @@ const rosterOptions = (
           timeoutMs: 8000,
           redirect: 'error',
           signal,
-          ...(background ? { carrier: 'matrix', background: true } : {}),
+          ...(matrix ? { carrier: 'matrix', background } : {}),
         },
         async (response) => {
           if (isDenied(response.status)) return 'denied';
@@ -113,16 +132,28 @@ const useRosters = (
   mx: MatrixClient,
   viewerId: string | null,
   groups: readonly (readonly MindroomTransport[])[],
-  background = false
+  matrix = false,
+  foreground?: MindroomTransport
 ) => {
   const client = useQueryClient();
   return useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
     queries: viewerId
       ? groups.flatMap((routes) => {
+          const states = routes.map((route) =>
+            client.getQueryState<Roster>(rosterRouteKey(mx, viewerId, route, matrix))
+          );
+          const lastRoster = states.findLastIndex((state) => Array.isArray(state?.data));
           let tryNext = true;
-          return routes.map((route) => {
-            const options = rosterOptions(mx, viewerId, route, background);
-            const state = client.getQueryState<Roster>(options.queryKey);
+          return routes.map((route, index) => {
+            const state = states[index];
+            const options = rosterOptions(
+              mx,
+              viewerId,
+              route,
+              matrix,
+              matrix && route !== foreground,
+              index < lastRoster
+            );
             // Equal peer sets avoid duplicate healthy probes, but a failed room does not
             // rule out its siblings. Keep refreshing any roster we already rely on.
             const enabled = tryNext || Array.isArray(state?.data);
@@ -161,17 +192,15 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
   const [preference] = useComputerServicePreference();
   const { urls } = useAgentServerDiscovery(!!viewerId); // Only exposes trusted origins once OpenID is bound.
   const { pending, transport: roomTransport } = useRoomMindroomServer(mx, roomId, !!viewerId);
-  const roomMap = useRoomMindroomServerMap(mx, !!viewerId && !pending);
+  const roomMap = useRoomMindroomServerMap(mx, !!viewerId);
   const primary = useMemo(() => {
     const routes: MindroomTransport[] = [];
-    if (!pending && roomTransport) routes.push(roomTransport);
     for (const url of new Set([
+      ...(!pending && roomTransport?.directOrigin ? [roomTransport.directOrigin] : []),
       deploymentUrl,
       resolveComputerApiUrl(preference ?? undefined),
       ...urls,
     ])) {
-      // Let the foreground room route cover this origin once discovery settles.
-      if (url === roomTransport?.directOrigin) continue;
       const route = directMindroomTransport(mx, url);
       if (route) routes.push(route);
     }
@@ -182,45 +211,38 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
     viewerId,
     primary.map((route) => [route])
   );
-  const fallback = useMemo(() => {
-    if (pending || !viewerId) return [];
-    // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.
+  const foreground = !pending && roomTransport?.hasMatrix ? roomTransport : undefined;
+  const matrixGroups = useMemo(() => {
+    if (!viewerId) return [];
     const coveredOrigins = new Set(
-      primary.flatMap(({ hasMatrix, directOrigin }, i) =>
-        !hasMatrix && directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
+      primary.flatMap(({ directOrigin }, i) =>
+        directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
       )
     );
-    const foregroundKey =
-      roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed
-        ? matrixInstallation(mx, viewerId, roomId, roomTransport).key
-        : undefined;
     const groups = new Map<string, MindroomTransport[]>();
+    // Probe the open Invite room first, even if direct HTTP or an equivalent room answered.
+    if (roomId && foreground) {
+      groups.set(matrixInstallation(mx, viewerId, roomId, foreground).key, [foreground]);
+    }
     for (const [id, route] of roomMap) {
-      if (!route.hasMatrix) continue;
-      if (
-        id === roomId &&
-        roomTransport?.hasMatrix &&
-        (!roomTransport.directOrigin || !primaryResults[0]?.failed)
-      )
-        continue;
+      if (!route.hasMatrix || (id === roomId && foreground)) continue;
       const { key, anchored } = matrixInstallation(mx, viewerId, id, route);
       // A legacy route can still use the direct answer. Once direct fails, dedup only Matrix peers.
       if (!anchored && route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
-      if (key === foregroundKey) continue;
       const siblings = groups.get(key);
       if (siblings) siblings.push(route);
       else groups.set(key, [route]);
     }
     return [...groups.values()];
-  }, [mx, viewerId, pending, roomId, roomTransport, roomMap, primary, primaryResults]);
-  const fallbackResults = useRosters(mx, viewerId, fallback, true);
+  }, [mx, viewerId, roomId, foreground, roomMap, primary, primaryResults]);
+  const matrixResults = useRosters(mx, viewerId, matrixGroups, true, foreground);
   const ids = useMemo(() => {
     const found = new Set<string>();
-    for (const roster of [...primaryResults, ...fallbackResults]) {
+    for (const roster of [...primaryResults, ...matrixResults]) {
       for (const id of roster.ids ?? []) found.add(id);
     }
     return found.size ? found : EMPTY;
-  }, [primaryResults, fallbackResults]);
+  }, [primaryResults, matrixResults]);
   useEffect(() => {
     if (viewerId) publishKnownMindroomAgents(mx, ids);
   }, [mx, viewerId, ids]);
@@ -228,14 +250,34 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
 };
 
 export function DiscoverableMindroomAgentsFeature() {
-  useDiscoverableMindroomAgents();
+  const stack = foregroundFor(useMatrixClient());
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      stack.listeners.add(listener);
+      return () => stack.listeners.delete(listener);
+    },
+    [stack]
+  );
+  const snapshot = () => stack.rooms.at(-1);
+  const room = useSyncExternalStore(subscribe, snapshot, snapshot);
+  useDiscoverableMindroomAgents(room);
   return null;
 }
 
-export const useKnownMindroomAgents = (): ReadonlySet<string> => {
+export const useKnownMindroomAgents = (room?: Room): ReadonlySet<string> => {
   const mx = useMatrixClient();
   const client = useQueryClient();
   const viewerId = mx.getAccessToken() ? mx.getUserId() : null;
+  useEffect(() => {
+    if (!room) return undefined;
+    const { rooms, listeners } = foregroundFor(mx);
+    rooms.push(room);
+    listeners.forEach((listener) => listener());
+    return () => {
+      rooms.splice(rooms.lastIndexOf(room), 1);
+      listeners.forEach((listener) => listener());
+    };
+  }, [mx, room]);
   useEffect(() => {
     // Opening Invite should not wait for the shell's next refresh after a failed startup request.
     if (viewerId)

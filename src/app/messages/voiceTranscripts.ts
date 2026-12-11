@@ -2,10 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { EventStatus, MsgType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import {
-  isTrustedMindroomResponder,
-  isTrustedMindroomAgent,
-} from '../matrix/protocol/agentTrustStore';
+import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { isVoiceMessageContent } from './content/voiceMessageContent';
 import { hasLongTextMetadata } from '../matrix/protocol/longText';
 import {
@@ -31,7 +28,8 @@ const TRANSCRIBING_MS = 60_000;
 
 /**
  * Which voice echoes of `events` show under their voice message instead of their row. An echo
- * moves when a trusted agent sent it (excluding ignored accounts), it names its voice message (`getVoiceSourceEventId`, from
+ * moves when a trusted account sent it (the room's binding or a joined account from its roster,
+ * excluding ignored accounts), it names its voice message (`getVoiceSourceEventId`, from
  * the version its row shows, `getContent`, which counts only the sender's own edits), that
  * version is a transcript or a legacy placeholder rather than the raw-audio fallback, and
  * holds all of the text rather than a preview of a long-text sidecar,
@@ -50,6 +48,7 @@ export const planVoiceTranscripts = ({
   events,
   getContent,
   room,
+  trustedAccountIds,
   ignored,
   revealed,
   viewerId,
@@ -59,6 +58,7 @@ export const planVoiceTranscripts = ({
   events: readonly MatrixEvent[];
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   room?: Room;
+  trustedAccountIds: ReadonlySet<string>;
   ignored: ReadonlySet<string>;
   revealed: ReadonlySet<string>;
   viewerId: string | undefined;
@@ -71,16 +71,20 @@ export const planVoiceTranscripts = ({
     const id = event.getRoomId?.();
     return !id || id === room?.roomId ? room : id;
   };
-  const echoes = events.filter((event) => {
-    if (!isVisibleRouterVoiceEcho(event.getOriginalContent())) return false;
-    const sender = event.getSender();
-    return (
-      !!sender &&
-      !ignored.has(sender) &&
-      !event.isRedacted() &&
-      isTrustedMindroomAgent(sender, viewerId, roomFor(event))
-    );
-  });
+  const echoes =
+    trustedAccountIds.size === 0
+      ? []
+      : events.filter((event) => {
+          if (!isVisibleRouterVoiceEcho(event.getOriginalContent())) return false;
+          const sender = event.getSender();
+          return (
+            !!sender &&
+            trustedAccountIds.has(sender) &&
+            !ignored.has(sender) &&
+            !event.isRedacted() &&
+            (!room || room.roomId === event.getRoomId())
+          );
+        });
   const byId = new Map(echoes.length > 0 ? events.map((event) => [event.getId(), event]) : []);
   const hiddenEventIds = new Set<string>();
   const byVoiceId = new Map<string, MatrixEvent>();
@@ -92,7 +96,14 @@ export const planVoiceTranscripts = ({
     if (isVoiceRawAudioFallback(echoContent) || hasLongTextMetadata(echoContent)) return;
     const voice = byId.get(voiceId);
     const voiceSender = voice?.getSender();
-    if (!voice || voice.isRedacted() || !voiceSender || ignored.has(voiceSender)) return;
+    if (
+      !voice ||
+      voice.getRoomId() !== echo.getRoomId() ||
+      voice.isRedacted() ||
+      !voiceSender ||
+      ignored.has(voiceSender)
+    )
+      return;
     const voiceContent = getContent(voice);
     if (voiceContent.msgtype !== MsgType.Audio || !isVoiceMessageContent(voiceContent)) return;
     byVoiceId.set(voiceId, echo);

@@ -228,7 +228,7 @@ export const useCrossRoomThreadIndex = () => {
     if (!userId) return undefined;
 
     const lastBackgroundJobs = new WeakMap<Room, ReturnType<typeof roomThreadBackgroundJobs>>();
-    const activeRunsRefreshers = new Map<string, () => void>();
+    const activeRunsRefreshers = new Map<string, (reconcileEntries?: boolean) => void>();
     const scheduleWatchers = new Map<
       string,
       {
@@ -517,7 +517,7 @@ export const useCrossRoomThreadIndex = () => {
 
       let prevActiveThreads: ReadonlySet<string> = new Set();
       let prevExpiryTs: number | undefined;
-      const syncActiveRuns = (reconcileEntries: boolean) => {
+      const syncActiveRuns = (reconcileEntries = true) => {
         const lapsed = prevExpiryTs !== undefined && prevExpiryTs <= Date.now();
         const next = roomActiveRuns(room);
         const nextExpiryTs = next.threads.size > 0 ? next.nextExpiryTs : undefined;
@@ -543,7 +543,7 @@ export const useCrossRoomThreadIndex = () => {
         prevActiveThreads = next.threads;
       };
       const activeRunsTimer = createExpiryTimer(() => {
-        if (roomDisposers.has(room.roomId)) syncActiveRuns(true);
+        if (roomDisposers.has(room.roomId)) syncActiveRuns();
       });
       syncActiveRuns(false);
       let watchingSchedules = false;
@@ -575,8 +575,8 @@ export const useCrossRoomThreadIndex = () => {
           schedulesTimer.arm(nextExpiryTs);
         },
       });
-      const handleActiveRunsRoomChange = () => syncActiveRuns(true);
-      activeRunsRefreshers.set(room.roomId, handleActiveRunsRoomChange);
+      const handleActiveRunsRoomChange = () => syncActiveRuns();
+      activeRunsRefreshers.set(room.roomId, syncActiveRuns);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
       room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
       room.on(RoomEvent.Receipt, handleReceipt);
@@ -715,10 +715,11 @@ export const useCrossRoomThreadIndex = () => {
     const unsubscribePendingPins = subscribePendingPins(handlePinChange);
     const unsubscribePendingTags = subscribePendingThreadTags(enqueueThread);
 
-    const refreshBackgroundJobs = (room: Room) => {
+    const refreshBackgroundJobs = (room: Room, reconcileEntries = true) => {
       const states = roomThreadBackgroundJobs(room);
       if (lastBackgroundJobs.get(room) === states) return;
       lastBackgroundJobs.set(room, states);
+      if (!reconcileEntries) return;
       // Lazy member state can arrive unchanged with every sync. Only rebuild roots whose
       // workflow flags actually changed, including jobs that disappeared from state.
       store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
@@ -734,12 +735,14 @@ export const useCrossRoomThreadIndex = () => {
       });
     };
 
+    const refreshRoomRuns = (room: Room, reconcileEntries = true) => {
+      refreshBackgroundJobs(room, reconcileEntries);
+      activeRunsRefreshers.get(room.roomId)?.(reconcileEntries);
+    };
+
     const handleMembers = (_event: MatrixEvent, roomState: { roomId?: string }) => {
       const room = roomState.roomId ? mx.getRoom(roomState.roomId) : undefined;
-      if (room && roomDisposers.has(room.roomId)) {
-        refreshBackgroundJobs(room);
-        activeRunsRefreshers.get(room.roomId)?.();
-      }
+      if (room && roomDisposers.has(room.roomId)) refreshRoomRuns(room);
     };
 
     const handleStateEvent = (event: MatrixEvent, roomState: { roomId?: string }) => {
@@ -773,8 +776,7 @@ export const useCrossRoomThreadIndex = () => {
       } else if (activeRunsChanged) {
         activeRunsRefreshers.get(room.roomId)?.();
       } else if (trustChanged) {
-        refreshBackgroundJobs(room);
-        activeRunsRefreshers.get(room.roomId)?.();
+        refreshRoomRuns(room);
       } else if (pinsChanged) {
         handlePinChange(room);
       } else {
@@ -816,16 +818,18 @@ export const useCrossRoomThreadIndex = () => {
       enqueueTrackedEntriesContainingEvent(room, event);
     };
 
-    const refreshExpiryWatchers = (roomId: string) => {
-      activeRunsRefreshers.get(roomId)?.();
-      // The trust callback already queues the affected entries for a rebuild.
+    const refreshTrustWatchers = (roomId: string) => {
+      const room = mx.getRoom(roomId);
+      if (!room || !roomDisposers.has(roomId)) return;
+      // The trust callback queues all affected entries below, including non-workflow changes.
+      refreshRoomRuns(room, false);
       scheduleWatchers.get(roomId)?.refresh(false);
     };
     const unsubscribeTrust = subscribeAgentTrust((roomId) => {
       if (!isEffectCurrent()) return;
       // Trust can expose a deadline without a new run or schedule state event.
-      if (roomId === undefined) roomDisposers.forEach((_, id) => refreshExpiryWatchers(id));
-      else refreshExpiryWatchers(roomId);
+      if (roomId === undefined) roomDisposers.forEach((_, id) => refreshTrustWatchers(id));
+      else refreshTrustWatchers(roomId);
       store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
         if (roomId === undefined || entry.roomId === roomId) {
           enqueueThread(entry.roomId, entry.threadRootId);

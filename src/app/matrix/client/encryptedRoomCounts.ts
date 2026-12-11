@@ -17,6 +17,7 @@ import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protoco
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
+import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { getFinishingEdit } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -289,13 +290,21 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     if (!roomId || queued.has(roomId)) return;
     queued.add(roomId);
     queueMicrotask(() => {
-      queued.delete(roomId);
+      if (!queued.delete(roomId)) return;
       const room = mx.getRoom(roomId);
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
+  const unsubscribeTrust = subscribeAgentTrust((roomId) => {
+    if (roomId !== undefined) schedule(roomId);
+    else {
+      for (const room of mx.getRooms()) {
+        if (room.hasEncryptionStateEvent()) schedule(room.roomId);
+      }
+    }
+  });
 
   // An event can reach its thread after the sync announced it, so a timeline change counts too.
   mx.on(ClientEvent.Event, onEvent);
@@ -304,6 +313,8 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Redaction, onRoomChange);
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
+    unsubscribeTrust();
+    queued.clear();
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onEvent);
     mx.removeListener(RoomEvent.Timeline, onEvent);

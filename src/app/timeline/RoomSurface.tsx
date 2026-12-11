@@ -275,7 +275,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     () => engine.persist.forRoom(room).persistRoomEventCache,
     [engine, room]
   );
-  const trusted = useTrustedRoomAccounts(room);
+  const trusted = useTrustedRoomAccounts(room, env.ignoredUsersSet);
 
   const handleTimelinePagination = useTimelinePagination(
     mx,

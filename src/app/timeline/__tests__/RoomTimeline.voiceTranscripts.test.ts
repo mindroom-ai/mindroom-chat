@@ -348,7 +348,7 @@ describe('a voice echo in an open thread', () => {
     ['names no router', undefined],
     ['names another account', '@mindroom_router_lab1:example.org'],
   ])('keeps its own row when the room %s', async (_case, router) => {
-    const { renderer } = await openThread(router, CUSTOM_AGENT);
+    const { renderer } = await openThread(router, ROUTER);
     try {
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$voice', '$echo']);
       expect(transcripts(renderer)).toEqual([]);

@@ -26,7 +26,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
-import { useHomeAgents } from './homeAgents';
+import { canAskIn, useHomeAgents } from './homeAgents';
 
 const ME = '@robin:example.org';
 const HUMAN = '@alex:example.org';
@@ -242,6 +242,8 @@ describe('useHomeAgents', () => {
 
     let reads = 0;
     let lobbyAgents = [HELPER, SCOUT];
+    let coderMembership: 'join' | 'leave' | undefined;
+    let coderPublishes = false;
     let lobbyTombstone = false;
     let engRestricted = false;
     let helperName = 'Helper';
@@ -254,16 +256,22 @@ describe('useHomeAgents', () => {
       lobbyAgents.includes(userId)
         ? {
             userId,
-            membership: 'join',
+            membership: userId === CODER ? (coderMembership ?? 'join') : 'join',
             rawDisplayName: userId === HELPER ? helperName : undefined,
             getMxcAvatarUrl: () => null,
           }
-        : null;
+        : userId === CODER && coderMembership === 'leave'
+          ? { userId, membership: 'leave' }
+          : null;
 
     const lobby = {
       ...room('!lobby', [message(SCOUT, 100)]),
       getMember: makeMember,
       getMembers: () => lobbyAgents.map(makeMember),
+      currentState: {
+        getStateEvents: (type: string) =>
+          type === MINDROOM_SERVER_EVENT && coderPublishes ? [message(CODER, 0, type)] : [],
+      },
       getLiveTimeline: () => ({
         getEvents: () => [message(SCOUT, 100)],
         getState: () => ({
@@ -368,9 +376,20 @@ describe('useHomeAgents', () => {
     expect(reads).toBe(1);
     expect(result.current).toBe(unchangedBefore);
 
+    // Quiet publisher, no loaded m.room.member and no bound router.
+    coderPublishes = true;
+    fireState(MINDROOM_SERVER_EVENT, CODER);
+    expect(result.current.find((a) => a.userId === CODER)?.roomIds).toEqual(['!lobby']);
+    expect(canAskIn(lobby, CODER)).toBe(true);
+    coderMembership = 'leave';
+    fireState(StateEvent.RoomMember, CODER);
+    expect(result.current.some((a) => a.userId === CODER)).toBe(false);
+    expect(canAskIn(lobby, CODER)).toBe(false);
+
     // 1. An agent joins (single-pass read + 1 render).
     reads = 0;
     const rendersBeforeAdd = renders;
+    coderMembership = 'join';
     lobbyAgents = [HELPER, SCOUT, CODER];
     fireState(StateEvent.RoomMember, CODER, '!lobby');
     expect(reads).toBe(1);

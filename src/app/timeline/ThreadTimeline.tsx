@@ -412,7 +412,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const { viewerId, membershipRevision, trustVersion } = useTrustedRoomAccounts(room);
+  const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = useTrustedRoomAccounts(
+    room,
+    ignoredUsersSet
+  );
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
     const args = {
@@ -485,6 +488,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         events: threadEvents,
         getContent: getRowContent,
         room,
+        trustedAccountIds,
         ignored: ignoredUsersSet,
         revealed,
         viewerId,
@@ -504,6 +508,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       revealed,
       viewerId,
       room,
+      trustedAccountIds,
       trustVersion,
       membershipRevision,
     ])
@@ -516,6 +521,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         events: threadEvents,
         getContent: getRowContent,
         room,
+        trustedAccountIds,
         ignored: ignoredUsersSet,
         viewerId,
         keeps: (id: string) => revealed.has(id) || isHiddenByPluginId(id) || forksByPoint.has(id),
@@ -524,6 +530,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadEvents,
       getRowContent,
       room,
+      trustedAccountIds,
       membershipRevision,
       trustVersion,
       ignoredUsersSet,

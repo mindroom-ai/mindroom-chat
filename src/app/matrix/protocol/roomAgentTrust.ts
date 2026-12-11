@@ -58,7 +58,8 @@ const isAnchoredRoomOwner = (room: TrustRoom, userId: string): boolean => {
   );
 };
 
-export const isAnchoredRoomAgent = (
+/** The anchored roster vouches for the identity, independently of membership. */
+export const isAnchoredRoomRosterMember = (
   room: TrustRoom,
   userId: string,
   viewerId = room.myUserId,
@@ -68,7 +69,15 @@ export const isAnchoredRoomAgent = (
   isMindroomAgentUserIdForViewer(bound.boundUserId, viewerId) &&
   isUserId(userId) &&
   getMxIdServer(userId) === getMxIdServer(viewerId) &&
-  bound.roster.has(userId) &&
+  bound.roster.has(userId);
+
+export const isAnchoredRoomAgent = (
+  room: TrustRoom,
+  userId: string,
+  viewerId = room.myUserId,
+  bound = roomBoundRoster(room)
+): boolean =>
+  isAnchoredRoomRosterMember(room, userId, viewerId, bound) &&
   isMemberJoinedOrUnloaded(room, userId);
 
 /** T2: only same-homeserver prefix, anchored room roster, or viewer-authenticated discovery. */

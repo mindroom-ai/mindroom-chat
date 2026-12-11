@@ -19,6 +19,7 @@ import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
+import { publishKnownMindroomAgents, registerTrustClient } from '../protocol/agentTrustStore';
 
 // Regression (L5-F012): in an encrypted room the SDK counts unread messages itself as they decrypt.
 // An agent's reply that the reader read half-way, then finished while the reader was elsewhere,
@@ -169,6 +170,7 @@ const settle = async () => {
 };
 
 const clients: MatrixClient[] = [];
+const stopCounts: (() => void)[] = [];
 
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
@@ -220,7 +222,7 @@ const fixture = async (keep: boolean) => {
   if (keep) {
     keepSyncedEdits(mx);
     keepUnthreadedReceiptEvents(mx);
-    keepEncryptedRoomCounts(mx);
+    stopCounts.push(keepEncryptedRoomCounts(mx));
   }
 
   /**
@@ -315,6 +317,7 @@ const threadWithReadReply = async (keep: boolean) => {
 
 describe('unread counts of an encrypted room', () => {
   afterEach(() => {
+    stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
   });
@@ -331,6 +334,26 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
     await f.decrypt(f.find('$audit'), { msgtype: 'm.text', body: 'Sample audit' });
     expect(f.totalCount()).toBe(0);
+  });
+
+  it('removes a decrypted silent event from unread when discovery trusts its custom sender', async () => {
+    const f = await fixture(true);
+    const custom = '@helper:example.org';
+    const stopTrust = registerTrustClient(f.mx);
+    try {
+      await f.deliver([encrypted(ROOT, ME, 1), encrypted('$audit', custom, 2)]);
+      await f.decrypt(f.find('$audit'), {
+        msgtype: 'm.text',
+        body: 'Sample audit',
+        'io.mindroom.silent_scheduled': true,
+      });
+      expect(f.totalCount()).toBe(1);
+
+      publishKnownMindroomAgents(f.mx, new Set([custom]));
+      await vi.waitFor(() => expect(f.totalCount()).toBe(0));
+    } finally {
+      stopTrust();
+    }
   });
 
   it('count a reply that finished after the reader left it, once', async () => {

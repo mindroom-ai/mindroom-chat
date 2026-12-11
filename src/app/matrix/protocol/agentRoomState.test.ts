@@ -90,15 +90,15 @@ describe('useAgentRoomState', () => {
 
     const { result } = renderHook(() =>
       useAgentRoomState(room, TYPE, (events) => events.map((e) => e.getSender()), {
-        includeTrustedRoster: true,
+        useRoomAwareTrust: true,
       })
     );
     // Without router + roster, non-mindroom_ account is untrusted.
     expect(result.current).toEqual([]);
-    expect(agentRoomState(room, TYPE, { includeTrustedRoster: true })).toEqual([]);
+    expect(agentRoomState(room, TYPE, { useRoomAwareTrust: true })).toEqual([]);
 
     // Adding trusted router binding + accounts roster enables @jarvis:example.org when opted in,
-    // while default agentRoomState (includeTrustedRoster: false) still rejects it.
+    // while default agentRoomState still rejects it.
     await act(async () => {
       await room.addLiveEvents(
         [
@@ -227,7 +227,7 @@ describe('useAgentRoomState', () => {
 
     const spy = vi.spyOn(room.currentState, 'getStateEvents');
     const events = agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, {
-      includeTrustedRoster: true,
+      useRoomAwareTrust: true,
     });
     expect(events.map((e) => e.getSender())).toEqual([agent]);
     expect(spy).toHaveBeenCalledTimes(1);

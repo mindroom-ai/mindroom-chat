@@ -11,6 +11,7 @@ import {
   type RoomMember,
   type RoomState,
 } from 'matrix-js-sdk';
+import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 
 import { createDirectRoom } from '../../matrix/createRoom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -22,6 +23,7 @@ import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { addRoomIdToMDirect, getMxIdLocalPart } from '../../matrix/matrix';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { agentRoomState } from '../../matrix/protocol/agentRoomState';
 import {
   getKnownMindroomAgents,
   isTrustedMindroomResponder,
@@ -66,7 +68,12 @@ export const canAskIn = (room: Room, agentId: string): boolean => {
   return (
     canSendIn(room) &&
     isTrustedMindroomResponder(agentId, room.myUserId, room) &&
-    (member?.membership === 'join' || (!member && isAnchoredRoomAgent(room, agentId)))
+    (member?.membership === 'join' ||
+      (!member &&
+        (isAnchoredRoomAgent(room, agentId) ||
+          agentRoomState(room, MINDROOM_SERVER_EVENT).some(
+            (event) => event.getSender() === agentId
+          ))))
   );
 };
 
@@ -177,18 +184,13 @@ export const readHomeAgents = (
       owners.add(bound.ownerUserId);
     const candidates = new Set([
       ...(room.getMembers?.() ?? []).filter((m) => m.membership === 'join').map((m) => m.userId),
-      ...(bound?.roster ?? []),
+      ...[...(bound?.roster ?? [])].filter((id) =>
+        isAnchoredRoomAgent(room, id, room.myUserId, bound)
+      ),
+      ...agentRoomState(room, MINDROOM_SERVER_EVENT).map((event) => event.getSender()!),
     ]);
     for (const id of candidates) {
-      const membership = room.getMember(id)?.membership;
-      if (
-        id === viewerId ||
-        (membership
-          ? membership !== 'join'
-          : !isAnchoredRoomAgent(room, id, room.myUserId, bound)) ||
-        !isTrustedMindroomResponder(id, viewerId, room)
-      )
-        continue;
+      if (id === viewerId || !isTrustedMindroomResponder(id, viewerId, room)) continue;
       roomsByAgent.set(id, [...(roomsByAgent.get(id) ?? []), room]);
       answerRooms.add(room);
     }
@@ -272,6 +274,7 @@ export const startDirectChat = (mx: MatrixClient, agentId: string, version?: str
 };
 
 const HOME_AGENT_STATE_EVENTS = new Set<string>([
+  MINDROOM_SERVER_EVENT,
   StateEvent.RoomTombstone,
   StateEvent.RoomPowerLevels,
   StateEvent.RoomCreate,

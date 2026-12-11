@@ -50,6 +50,8 @@ import {
   isTrustedMindroomResponder,
 } from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
+import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -146,12 +148,22 @@ export const useTimelineEnvironment = () => {
 
 export type TimelineEnvironment = ReturnType<typeof useTimelineEnvironment>;
 
-/** Viewer, permissions and revisions for room-aware timeline projections. */
-export const useTrustedRoomAccounts = (room: Room) => {
+/** Bound-roster fold trust, plus the viewer and compose permission. */
+export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<string>) => {
   const mx = useMatrixClient();
   const viewerId = mx.getUserId() ?? undefined;
-  const trustVersion = useAgentTrustVersion(); // Fork prefixes may use another room's roster.
+  const trustVersion = useAgentTrustVersion(); // Fork prefixes may use another room's responder trust.
   const [membershipRevision, refreshMembership] = useForceUpdate();
+  const bound = useMemo(() => {
+    void trustVersion;
+    return roomBoundRoster(room);
+  }, [room, trustVersion]);
+  const trustedAccountIds = useMemo(() => {
+    void membershipRevision;
+    if (!bound) return EMPTY_IDS;
+    const joined = new Set(room.getJoinedMembers().map(({ userId }) => userId));
+    return trustedRoomAccountIds(bound.boundUserId, bound.roster, joined, ignoredUsersSet);
+  }, [room, bound, membershipRevision, ignoredUsersSet]);
   const roomPermissions = useRoomPermissions(useRoomCreators(room), usePowerLevelsContext());
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const canCompose = !!viewerId && roomPermissions.event('m.room.message', viewerId) && !tombstone;
@@ -160,14 +172,16 @@ export const useTrustedRoomAccounts = (room: Room) => {
       if (
         member.roomId === room.roomId &&
         (member.membership === 'join') !== (previous === 'join') &&
-        (member.userId === viewerId || isTrustedMindroomAgent(member.userId, viewerId, room))
+        (member.userId === viewerId ||
+          bound?.roster.has(member.userId) ||
+          isTrustedMindroomAgent(member.userId, viewerId, room))
       )
         refreshMembership();
     };
     mx.on(RoomMemberEvent.Membership, onMembership);
     return () => void mx.removeListener(RoomMemberEvent.Membership, onMembership);
-  }, [mx, room, refreshMembership, viewerId]);
-  return { viewerId, canCompose, membershipRevision, trustVersion };
+  }, [mx, room, bound, refreshMembership, viewerId]);
+  return { trustedAccountIds, viewerId, canCompose, membershipRevision, trustVersion };
 };
 
 export const roomExpectsVoiceAnswer = (

@@ -9,10 +9,11 @@ import {
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import {
-  isTrustedMindroomResponder,
-  type RoomTrustContext,
-} from '../../matrix/protocol/agentTrustStore';
+  isAnchoredRoomRosterMember,
+  isRoomOwnerUserId,
+} from '../../matrix/protocol/roomAgentTrust';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
 import {
   MODERATOR_LEVEL,
@@ -35,8 +36,19 @@ export const detachedGrantErrorAtom = atom<DetachedGrantError | undefined>(undef
 const hasIntegerPowerLevels = (version: string): boolean =>
   /^\d+$/.test(version) && Number(version) >= 10;
 
-const isEligibleAgent = (userId: string, viewerId: string, room?: RoomTrustContext) =>
-  isTrustedMindroomResponder(userId, viewerId, room);
+const isEligibleAgent = (userId: string, viewerId: string, room?: Room): boolean => {
+  const membership = room?.getMember(userId)?.membership;
+  if (membership === KnownMembership.Leave || membership === KnownMembership.Ban) return false;
+  return (
+    isTrustedMindroomResponder(userId, viewerId, room) ||
+    // The grant runs after invite(), when sync may already show the new membership.
+    (!!room &&
+      room.myUserId === viewerId &&
+      membership === KnownMembership.Invite &&
+      isAnchoredRoomRosterMember(room, userId, viewerId) &&
+      !isRoomOwnerUserId(room, userId))
+  );
+};
 
 const powerOf = (userId: string, levels: IPowerLevels, creators: ReadonlySet<string>) =>
   creators.has(userId) ? Infinity : readPowerLevel.user(levels, userId);

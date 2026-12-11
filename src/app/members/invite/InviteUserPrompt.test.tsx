@@ -551,6 +551,7 @@ describe('evaluateRoomModeratorGrant & grantRoomModeratorRights', () => {
       roomId: '!r:example.org',
       isSpaceRoom: () => false,
       getVersion: () => '11',
+      getMember: () => null,
       getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
     } as unknown as Room;
 
@@ -582,6 +583,7 @@ describe('evaluateRoomModeratorGrant & grantRoomModeratorRights', () => {
       roomId: '!r:example.org',
       isSpaceRoom: () => false,
       getVersion: () => '11',
+      getMember: () => null,
       getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
     } as unknown as Room;
 
@@ -771,7 +773,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     act(() => renderer.unmount());
   });
 
-  it('updates browse and search filters when an anchored roster grants or revokes trust', () => {
+  it('updates browse and search filters on anchored trust and grants moderator after the invite syncs', async () => {
     const helper = '@helper:example.org';
     const router = '@mindroom_router:example.org';
     const { renderer, mx, room } = renderPrompt({
@@ -824,6 +826,23 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
       setRoster([]);
       click(getButtonByText(renderer, 'People'));
       expect(agentBadge()).toEqual([]);
+
+      setRoster([helper]);
+      click(getButtonByText(renderer, 'Agents'));
+      vi.mocked(mx.invite).mockImplementationOnce(async () => {
+        emitMembership(mx, room, helper, 'invite');
+        return {};
+      });
+      expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
+      await clickAsync(getRowAction(getRowByText(renderer, helper)));
+      expect(mx.invite).toHaveBeenCalledWith(room.roomId, helper, undefined);
+      expect(room.getMember(helper)?.membership).toBe('invite');
+      expect(mx.sendStateEvent).toHaveBeenCalledWith(
+        room.roomId,
+        'm.room.power_levels',
+        expect.objectContaining({ users: expect.objectContaining({ [helper]: 50 }) }),
+        ''
+      );
     } finally {
       act(() => renderer.unmount());
     }
