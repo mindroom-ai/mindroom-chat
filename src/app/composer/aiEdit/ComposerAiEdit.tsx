@@ -1,8 +1,10 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -16,6 +18,7 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { isComposingKey, matchesHotkey } from '../../shortcuts/shortcuts';
+import { PRESS_SETTLE_MS } from '../composerExpansion';
 import { ComposerIconButton } from '../RoomInput.css';
 import { presets, type useComposerAiEdit } from './useComposerAiEdit';
 import { wordDiff } from './wordDiff';
@@ -68,17 +71,104 @@ export function AiEditSelectionPill({
   phone = false,
   ...props
 }: SelectionPillProps & { phone?: boolean }) {
-  return phone ? <PhoneSelectionPill ai={props.ai} /> : <DesktopSelectionPill {...props} />;
+  return phone ? (
+    <PhoneSelectionPill ai={props.ai} editor={props.editor} root={props.root} />
+  ) : (
+    <DesktopSelectionPill {...props} />
+  );
 }
 
-function PhoneSelectionPill({ ai }: { ai: AiEdit }) {
+function hasVisibleSelection(editable: HTMLElement) {
+  const selection = window.getSelection();
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    selection.rangeCount > 0 &&
+    editable.contains(selection.anchorNode) &&
+    editable.contains(selection.focusNode)
+  );
+}
+
+function PhoneSelectionPill({ ai, editor, root }: Omit<SelectionPillProps, 'range'>) {
   const { t } = useTranslation();
+  const pill = useRef<HTMLDivElement>(null);
+  const editable = useRef<HTMLElement>(null);
+  const pressing = useRef(false);
+  const pressEnd = useRef<() => void>(undefined);
+  const pressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    let element: HTMLElement | null | undefined;
+    try {
+      element = ReactEditor.toDOMNode(editor, editor);
+    } catch {
+      element = root.current?.querySelector<HTMLElement>('[contenteditable]');
+    }
+    if (!element) return undefined;
+    editable.current = element;
+
+    const blur = (event: FocusEvent) => {
+      if (
+        pressing.current ||
+        (event.relatedTarget instanceof Node && pill.current?.contains(event.relatedTarget))
+      )
+        return;
+      setDismissed(true);
+    };
+    const focus = () => {
+      if (hasVisibleSelection(element)) setDismissed(false);
+    };
+    const selectionChange = () => {
+      if (hasVisibleSelection(element)) setDismissed(false);
+      else if (!pressing.current) setDismissed(true);
+    };
+    element.addEventListener('blur', blur);
+    element.addEventListener('focus', focus);
+    document.addEventListener('selectionchange', selectionChange);
+    return () => {
+      element.removeEventListener('blur', blur);
+      element.removeEventListener('focus', focus);
+      document.removeEventListener('selectionchange', selectionChange);
+      pressEnd.current?.();
+      clearTimeout(pressTimer.current);
+      pressing.current = false;
+      editable.current = null;
+    };
+  }, [editor, root]);
+
+  const onPointerDown = ({ pointerId }: PointerEvent<HTMLDivElement>) => {
+    const element = editable.current;
+    if (!element || pressEnd.current) return;
+    clearTimeout(pressTimer.current);
+    pressing.current = true;
+    const end = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      pressEnd.current?.();
+      // iOS may blur on press; keep the button mounted until its click has landed.
+      pressTimer.current = setTimeout(() => {
+        pressing.current = false;
+        if (!hasVisibleSelection(element) && document.activeElement !== element) setDismissed(true);
+      }, PRESS_SETTLE_MS);
+    };
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    pressEnd.current = () => {
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      pressEnd.current = undefined;
+    };
+  };
+
+  if (dismissed) return null;
   // Keep the bar out of the editor's flow so WKWebView's native selection stays aligned.
   return (
     <div
+      ref={pill}
       className={classNames(css.PhoneSelection, css.Phone)}
       role="group"
       aria-label={t('composer.aiEdit.selection')}
+      onPointerDown={onPointerDown}
     >
       <SelectionActions ai={ai} />
     </div>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useLayoutEffect, useRef } from 'react';
+import { act, Profiler, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
 import { createEditor, Transforms, type Descendant } from 'slate';
@@ -18,6 +18,7 @@ import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { toPlainText } from '../../editor/output';
 import { BlockType } from '../../editor/types';
 import { beginLiveCapture, instructionMicAtom, parkLiveCapture } from '../capture/liveCapture';
+import { PRESS_SETTLE_MS } from '../composerExpansion';
 import type {
   DictationCaptureFactory,
   DictationCaptureHandle,
@@ -133,7 +134,7 @@ async function mount({
   const editor = withHistory(withReact(createEditor()));
   const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
-  const committed = vi.fn();
+  const pillRendered = vi.fn();
   function Harness({
     id,
     autocomplete,
@@ -146,9 +147,6 @@ async function mount({
     phoneLayout: boolean;
   }) {
     const container = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => {
-      committed();
-    });
     const ai = useComposerAiEdit({
       editor,
       roomId: id,
@@ -162,13 +160,15 @@ async function mount({
     return (
       <div ref={container} className={Anchor}>
         {!ai.panel && ai.selection && (
-          <AiEditSelectionPill
-            ai={ai}
-            editor={editor}
-            root={container}
-            range={ai.selection}
-            phone={phoneLayout}
-          />
+          <Profiler id="selection-pill" onRender={pillRendered}>
+            <AiEditSelectionPill
+              ai={ai}
+              editor={editor}
+              root={container}
+              range={ai.selection}
+              phone={phoneLayout}
+            />
+          </Profiler>
         )}
         <div>
           <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
@@ -219,13 +219,35 @@ async function mount({
     );
   const content = () => toPlainText(editor.children);
   const editable = host.querySelector<HTMLElement>('[contenteditable]')!;
-  return { editor, content, select, editable, render, store, sent, committed };
+  return { editor, content, select, editable, render, store, sent, pillRendered };
 }
 const find = (name: string) =>
   [...host.querySelectorAll('button')].find(
     (item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === name
   );
 const click = (name: string) => act(async () => find(name)!.click());
+const selectDom = (editable: HTMLElement, start: number, end: number) =>
+  act(async () => {
+    const text = editable.querySelector('[data-slate-string]')!.firstChild!;
+    window.getSelection()!.setBaseAndExtent(text, start, text, end);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+const clearDomSelection = () => {
+  window.getSelection()!.removeAllRanges();
+  document.dispatchEvent(new Event('selectionchange'));
+};
+const touch = async (target: EventTarget, type: string, pointerId = 1) => {
+  const event = new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    pointerType: 'touch',
+    pointerId,
+  });
+  await act(async () => {
+    target.dispatchEvent(event);
+  });
+  return event;
+};
 const key = (target: Element, name: string, options: KeyboardEventInit = {}) =>
   act(async () => {
     return target.dispatchEvent(
@@ -500,14 +522,89 @@ it('floats above a selection in a 60px editor, falls below near the viewport top
   expect(host.querySelector('input')?.closest('[role="group"]')?.parentElement).toBe(editorFrame);
 });
 
-it('does not re-render the phone harness as the selection grows and Fix uses the live range', async () => {
-  const { committed, select } = await mount();
+it('hides the phone pill on blur without losing the Slate range, then shows it on reselection', async () => {
+  vi.useFakeTimers();
+  const { editor, editable, select } = await mount();
+  const outside = host.appendChild(document.createElement('input'));
+  await act(async () => editable.focus());
   await select(2, 7);
+  await selectDom(editable, 2, 7);
+  const saved = editor.selection;
+  const pill = find('Fix')!.closest('[role="group"]')!;
+
+  await act(async () => outside.focus());
+  expect(pill.isConnected).toBe(false);
+  expect(editor.selection).toEqual(saved);
+
+  await act(async () => {
+    clearDomSelection();
+    find('Send')!.focus();
+    editable.focus();
+  });
+  expect(find('Fix')).toBeUndefined();
+  await selectDom(editable, 2, 7);
   expect(find('Fix')).toBeDefined();
-  committed.mockClear();
+  await act(async () => clearDomSelection());
+  expect(find('Fix')).toBeUndefined();
+  expect(editor.selection).toEqual(saved);
+});
+
+it('runs Fix when a phone press blurs the editor before the click', async () => {
+  const { editable, select } = await mount();
+  await act(async () => editable.focus());
+  await select(2, 7);
+  const fix = find('Fix')!;
+  expect((await touch(fix, 'pointerdown')).defaultPrevented).toBe(true);
+  await act(async () => {
+    editable.blur();
+    clearDomSelection();
+  });
+  await touch(window, 'pointerup');
+  expect(fix.isConnected).toBe(true);
+
+  send.mockResolvedValueOnce(answer('clean'));
+  await act(async () => fix.click());
+  expect(body()).toMatchObject({ mode: 'fix', target_text: 'rough' });
+});
+
+it.each(['pointerup', 'pointercancel'])(
+  'hides the phone pill after %s without a click',
+  async (end) => {
+    vi.useFakeTimers();
+    const { editable, select } = await mount();
+    await act(async () => editable.focus());
+    await select(2, 7);
+    await touch(find('Fix')!, 'pointerdown');
+    await act(async () => {
+      editable.blur();
+      clearDomSelection();
+    });
+    await touch(window, end, 2);
+    await act(async () => {
+      vi.advanceTimersByTime(PRESS_SETTLE_MS);
+    });
+    expect(find('Fix')).toBeDefined();
+    await touch(window, end);
+    expect(find('Fix')).toBeDefined();
+    await act(async () => {
+      vi.advanceTimersByTime(PRESS_SETTLE_MS);
+    });
+    expect(find('Fix')).toBeUndefined();
+  }
+);
+
+it('does not re-render the phone pill as selection handles move and Fix uses the live range', async () => {
+  const { editable, pillRendered, select } = await mount();
+  await act(async () => editable.focus());
+  await select(2, 7);
+  await selectDom(editable, 2, 7);
+  expect(find('Fix')).toBeDefined();
+  pillRendered.mockClear();
   await select(2, 12);
+  await selectDom(editable, 2, 12);
   await select(2, 16);
-  expect(committed).not.toHaveBeenCalled();
+  await selectDom(editable, 2, 16);
+  expect(pillRendered).not.toHaveBeenCalled();
   send.mockResolvedValueOnce(answer('clean phrase'));
   await click('Fix');
   expect(body()).toMatchObject({ mode: 'fix', target_text: 'rough sentence' });
