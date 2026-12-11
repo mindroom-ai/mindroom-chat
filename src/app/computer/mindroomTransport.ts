@@ -243,7 +243,7 @@ export class MindroomTransport {
     };
     const sendDirect = (fallback?: () => Promise<T>) =>
       this.sendDirect(path, dispatchInit(), consume, buffered, fallback);
-    const sendMatrix = async (escape = false) => {
+    const sendMatrix = async (escape = false): Promise<T> => {
       this.checkDispatch(init.signal);
       if (!matrix || carrier === 'direct' || directRequired) throw noDirect();
       validateMindroomPath(path);
@@ -255,7 +255,7 @@ export class MindroomTransport {
           direct &&
           (await this.recoverDuringDiscovery(direct, matrix, init, remaining()))
         )
-          return sendDirect();
+          return sendDirect(() => sendMatrix());
         response = await matrix.send(path, dispatchInit());
       } catch (error) {
         if (!escape || !direct || !(error instanceof MatrixHttpDiscoveryError)) throw error;

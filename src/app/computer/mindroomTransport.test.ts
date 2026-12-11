@@ -789,6 +789,29 @@ it.each([true, false])(
   }
 );
 
+it('falls back to Matrix when Direct wins validation but sign-in is unavailable', async () => {
+  vi.useFakeTimers();
+  const { transport, probe, matrix, signIn, send, target } = fake(true, false);
+  probe.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  send.mockClear();
+  await vi.advanceTimersByTimeAsync(30_000);
+  probe.mockImplementationOnce(() => after(250, healthReply));
+  matrix.discover.mockImplementationOnce(() => new Promise(() => undefined));
+  signIn.mockImplementationOnce(() => after(150, () => new Response(null, { status: 503 })));
+  const pending = transport.send(PATH, { method: 'POST', timeoutMs: 15_000 });
+  void pending.catch(() => undefined);
+
+  await vi.advanceTimersByTimeAsync(250);
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(150);
+  expect(await (await pending).text()).toBe('matrix');
+  expect(target).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method: 'POST', timeoutMs: 14_600 });
+  expect(matrix.discover).toHaveBeenCalledOnce();
+});
+
 it('aborts a pending sign-in on link change and can exchange a new token', async () => {
   vi.useFakeTimers();
   const {
