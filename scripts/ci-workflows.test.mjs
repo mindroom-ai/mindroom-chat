@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from 'yaml';
@@ -57,10 +57,12 @@ test('privileged Spot retries stay on GitHub-hosted runners without checking out
 });
 
 // Run the workflow's Python against fake HTTP responses, including next-page links.
-const harness = `
-import io, json, os, sys, urllib.request
+const harness = String.raw`
+import http.client, io, json, os, sys, urllib.error, urllib.request
+from contextlib import redirect_stderr
+from types import SimpleNamespace
 
-jobs, expected, event, candidate = json.load(sys.stdin)
+jobs, expected, event, candidate, logs, warning = json.load(sys.stdin)
 branch = "main" if event == "push" else "feat/spot+ci"
 encoded_branch = "main" if event == "push" else "feat%2Fspot%2Bci"
 os.environ.update(GH_TOKEN="test", REPO="${upstream}", WORKFLOW_NAME="CI",
@@ -71,7 +73,24 @@ runs_path = f"/actions/workflows/34/runs?branch={encoded_branch}&event={event}&p
 run = "/actions/runs/12"
 job_list = run + "/attempts/1/jobs?per_page=100"
 check = "/check-runs/{}/annotations?per_page=100"
+cancelled = [{"message": "The operation was canceled."}]
 posts = []
+
+class Log(http.client.HTTPResponse):
+    def __init__(self, body, truncated):
+        if truncated == "chunked":
+            headers = b"Transfer-Encoding: chunked"
+            body = f"{len(body) + 1:x}\r\n".encode() + body
+        else:
+            length = len(body) + (truncated == "content-length")
+            headers = f"Content-Length: {length}".encode()
+        wire = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n\r\n" + body)
+        super().__init__(SimpleNamespace(makefile=lambda mode: wire))
+        self.begin()
+
+    def read(self, size=-1):
+        assert 0 < size <= 64 * 1024, "logs must be read in bounded chunks"
+        return super().read(size)
 
 def api(req, *, timeout):
     path = req.full_url.removeprefix(base)
@@ -81,6 +100,16 @@ def api(req, *, timeout):
         reply, next_page = None, ""
     elif path == runs_path:
         reply, next_page = {"workflow_runs": [candidate] if candidate else []}, ""
+    elif path.startswith("/actions/jobs/") and path.endswith("/logs"):
+        job_id = path.split("/")[-2]
+        assert req.get_method() == "GET"
+        assert job_id in logs, f"Unexpected log request for job {job_id}"
+        log = logs.pop(job_id)
+        if "status" in log:
+            url = "https://productionresultssa18.blob.core.windows.net/job.log?sig=fake-sas"
+            raise urllib.error.HTTPError(url, log["status"], "Unavailable", {}, None)
+        body = b"x" * log.get("padding", 0) + log["text"].encode() + b"x" * log.get("extra", 0)
+        return Log(body, log.get("truncated"))
     else:
         assert jobs is not None, "superseded runs should not fetch jobs or annotations"
         reply, next_page = {
@@ -88,20 +117,41 @@ def api(req, *, timeout):
             job_list + "&page=2": ({"jobs": jobs[1:]}, ""),
             check.format(1): ([], check.format(1) + "&page=2"),
             check.format(1) + "&page=2": ([{"message": "Lost Communication with the Server."}], ""),
-            check.format(2): ([], ""),
+            check.format(2): (cancelled, ""),
             check.format(3): ([{"message": "The runner has received a shutdown signal"}], ""),
+            check.format(4): (cancelled, ""),
         }[path]
     response = io.BytesIO(json.dumps(reply).encode())
     response.headers = {"Link": f'<{base}{next_page}>; rel="next"'} if next_page else {}
     return response
 
 urllib.request.urlopen = api
-exec(sys.argv[1], {"__name__": "__main__"})
-assert posts == ([f"{run}/{expected}"] if expected else []), posts
+with redirect_stderr(io.StringIO()) as stderr:
+    exec(sys.argv[1], {"__name__": "__main__"})
+assert posts == ([f"{run}/{expected}"] if expected else []), (posts, expected)
+assert not logs, f"Missing log requests for jobs {list(logs)}"
+diagnostic = stderr.getvalue()
+assert "blob.core.windows.net" not in diagnostic and "fake-sas" not in diagnostic, diagnostic
+assert (warning in diagnostic if warning else not diagnostic), diagnostic
 `;
+
+function runPython(script, input) {
+  const { error, status, signal, stderr } = spawnSync('python3', ['-I', '-c', script, python], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH },
+    input: JSON.stringify(input),
+    timeout: 5000,
+  });
+  if (error || status !== 0) {
+    // Dumping the command arguments can put the workflow's Spot markers in the CI log.
+    const reason = error?.code ?? signal ?? `exit status ${status}`;
+    throw new Error(`Python test failed (${reason})\n${stderr ?? ''}`.trimEnd());
+  }
+}
 
 const spot = (id, conclusion) => ({ id, conclusion, runner_name: 'aws-4vcpu-spot_1' });
 const failure = spot(1, 'failure');
+const nonSpot = { ...spot(5, 'failure'), runner_name: 'aws-4vcpu_1' };
 const retryFailed = 'rerun-failed-jobs';
 const newerRun = (repo) => ({
   id: 13,
@@ -109,23 +159,114 @@ const newerRun = (repo) => ({
   head_repository: repo ? { full_name: repo } : null,
 });
 const pr = 'pull_request';
+
+test('Python assertion failures are diagnosable without logging Spot markers', () => {
+  assert.throws(
+    () => runPython(harness, [[failure], null, pr, null, {}, null]),
+    ({ message }) => {
+      assert.ok(
+        !message.toLowerCase().includes('lost communication with the server'),
+        'failure output must not include a Spot marker'
+      );
+      assert.ok(message.includes('exit status 1'), 'missing Python exit status');
+      assert.ok(
+        message.includes("AssertionError: (['/actions/runs/12/rerun-failed-jobs'], None)"),
+        'missing Python action mismatch'
+      );
+      return true;
+    }
+  );
+});
+
 for (const [name, jobs, expected, event = pr, candidate] of [
   ['Spot failure', [failure], retryFailed],
   ['Spot cancellation alongside a Spot failure', [failure, spot(3, 'cancelled')], 'rerun'],
-  ['ordinary cancellation', [spot(2, 'cancelled')], null],
-  ['mixed Spot interruption and real failure', [failure, spot(2, 'failure')], null],
   ['superseded pull request', null, null, pr, newerRun(upstream)],
   ['superseded push', null, null, 'push', newerRun(upstream)],
   ['latest push', [failure], retryFailed, 'push'],
   ['newer same-branch fork PR', [failure], retryFailed, pr, newerRun('fork/mindroom-chat')],
   ['newer PR with missing head repository', [failure], retryFailed, pr, newerRun(null)],
-  ['non-Spot runner', [{ ...spot(4, 'failure'), runner_name: 'aws-4vcpu_1' }], null],
+  ['non-Spot failure vetoes log fetches', [spot(2, 'failure'), nonSpot], null],
 ]) {
   test(`retry decision: ${name}`, () => {
-    execFileSync('python3', ['-I', '-c', harness, python], {
-      env: { PATH: process.env.PATH },
-      input: JSON.stringify([jobs, expected, event, candidate]),
-      timeout: 5000,
-    });
+    runPython(harness, [jobs, expected, event, candidate, {}, null]);
   });
 }
+
+const timestamp = '2026-12-09T10:01:23.4567890Z';
+const shutdown =
+  '##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped.';
+const shutdownLine = `${timestamp} ${shutdown}`;
+const atCap = { text: `\n${shutdownLine}\n`, padding: 32 * 1024 * 1024 - shutdownLine.length - 2 };
+for (const [name, conclusion, log, expected, warning] of [
+  ['timestamped shutdown', 'failure', { text: shutdownLine }, retryFailed],
+  ['BOM and timestamp', 'cancelled', { text: `\uFEFF${shutdownLine}` }, 'rerun'],
+  [
+    'lost communication',
+    'failure',
+    { text: 'Runner LOST COMMUNICATION with the server.' },
+    retryFailed,
+  ],
+  [
+    'concurrency cancellation',
+    'cancelled',
+    { text: 'Canceling since a newer run is queued.' },
+    null,
+  ],
+  ['missing log', 'failure', { status: 404 }, null, 'HTTP 404'],
+  ['expired log', 'failure', { status: 410 }, null, 'HTTP 410'],
+  ...['content-length', 'chunked'].map((truncated) => [
+    `truncated ${truncated} log`,
+    'failure',
+    { text: shutdownLine, truncated },
+    null,
+    'IncompleteRead',
+  ]),
+  ['marker outside the tail', 'failure', { text: `${shutdownLine}\n`, extra: 64 * 1024 }, null],
+  ['tail of a log at the read cap', 'failure', atCap, retryFailed],
+  ['log above the read cap', 'failure', { ...atCap, extra: 1 }, null, 'read cap'],
+]) {
+  test(`retry log fallback: ${name}`, () => {
+    runPython(harness, [[spot(2, conclusion)], expected, pr, null, { 2: log }, warning]);
+  });
+}
+
+test('a quoted shutdown marker vetoes retries and stops further log fetches', () => {
+  const text = `${timestamp} AssertionError: expected "${shutdown}"`;
+  const jobs = [failure, spot(2, 'failure'), spot(4, 'failure')];
+  runPython(harness, [jobs, null, pr, null, { 2: { text } }, null]);
+});
+
+test('job log redirects do not forward the GitHub Authorization header to Azure', () => {
+  runPython(`
+import io, os, sys, urllib.request
+from email.message import Message
+from urllib.response import addinfourl
+
+repo_url = "https://api.github.com/repos/${upstream}"
+api_url = f"{repo_url}/actions/jobs/2/logs"
+blob_url = "https://productionresultssa18.blob.core.windows.net/job.log?sig=fake-sas"
+os.environ["GH_TOKEN"] = "test"
+
+class Transport(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        headers = Message()
+        if req.full_url == api_url:
+            assert req.get_header("Authorization") == "Bearer test"
+            headers["Location"] = blob_url
+            body, status, reason = b"", 302, "Found"
+        else:
+            assert req.full_url == blob_url
+            assert not req.has_header("Authorization")
+            body, status, reason = b"job log", 200, "OK"
+        response = addinfourl(io.BytesIO(body), headers, req.full_url, status)
+        response.msg = reason
+        response.length = None  # No Content-Length header.
+        return response
+
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({}), Transport()))
+script = {}
+exec(sys.argv[1], script)
+assert script["fetch_job_log_tail"](repo_url, 2) == "job log"
+`);
+});
