@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { createStore } from 'jotai';
 import type { IContent, MatrixClient } from 'matrix-js-sdk';
 import type { TUploadContent } from '../matrix/matrix';
+import { isClientClosed, onClientClose } from '../matrix/client/closeClient';
 import { findPasteMarkersInText } from '../matrix/protocol/pasteAttachmentMarker';
 import type { RoomInputSendMode } from './roomInputSendSession';
 
@@ -41,11 +42,17 @@ type SubmissionState = {
 export type PendingSubmissionSnapshot = Readonly<SubmissionIdentity & SubmissionState>;
 
 type Owner = { onAccountExit: () => void; onPaneClosed?: () => void };
-type Entry = { snapshot: PendingSubmissionSnapshot; owner: Owner; forget: () => void };
+type Entry = {
+  snapshot: PendingSubmissionSnapshot;
+  owner: Owner;
+  end: () => void;
+  forget: () => void;
+};
 class ClientSubmissions {
   entries = new Map<string, Entry>();
   listeners = new Set<() => void>();
   panes = new Map<string, number>();
+  stopWatchingClose?: () => void;
 
   subscribe = (notify: () => void) => {
     this.listeners.add(notify);
@@ -57,6 +64,16 @@ class ClientSubmissions {
 
 const clients = new WeakMap<MatrixClient, ClientSubmissions>();
 const accountOwners = new WeakMap<Store, Set<() => void>>();
+let clientsWithSubmissions = 0;
+
+// A held submission may outlive its uploads and may never have reached a Matrix local echo.
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+  // Older Safari and Firefox ask only when a return value is set.
+  // eslint-disable-next-line no-param-reassign
+  event.returnValue = '';
+};
+
 const clientState = (mx: MatrixClient) => {
   const existing = clients.get(mx);
   if (existing) return existing;
@@ -77,7 +94,18 @@ export const clearPendingSubmission = (mx: MatrixClient, id: string, owner?: Own
   if (!state || !entry || (owner && entry.owner !== owner)) return;
   entry.forget();
   state.entries.delete(id);
+  if (state.entries.size === 0) {
+    state.stopWatchingClose?.();
+    state.stopWatchingClose = undefined;
+    clientsWithSubmissions -= 1;
+    if (clientsWithSubmissions === 0)
+      globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
+  }
   state.notify();
+};
+
+const clearPendingSubmissionsForClient = (mx: MatrixClient) => {
+  clients.get(mx)?.entries.forEach(({ end }) => end());
 };
 
 export const publishPendingSubmission = (
@@ -86,6 +114,7 @@ export const publishPendingSubmission = (
   snapshot: PendingSubmissionSnapshot,
   owner: Owner
 ) => {
+  if (isClientClosed(mx)) return;
   const state = clientState(mx);
   const { entries } = state;
   const { submissionId: id } = snapshot;
@@ -101,7 +130,13 @@ export const publishPendingSubmission = (
       owner.onAccountExit();
     };
     owners.add(end);
-    entries.set(id, { snapshot, owner, forget: () => owners.delete(end) });
+    entries.set(id, { snapshot, owner, end, forget: () => owners.delete(end) });
+    if (!entry && entries.size === 1) {
+      state.stopWatchingClose = onClientClose(mx, () => clearPendingSubmissionsForClient(mx));
+      clientsWithSubmissions += 1;
+      if (clientsWithSubmissions === 1)
+        globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
+    }
   }
   state.notify();
 };

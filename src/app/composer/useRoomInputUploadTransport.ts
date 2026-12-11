@@ -108,7 +108,11 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
    * meanwhile or its upload failed.
    */
   const uploadItemWhileStaged = useCallback(
-    async (listAtom: StagedList, item: TUploadItem, target: Room): Promise<TUploadItem | undefined> => {
+    async (
+      listAtom: StagedList,
+      item: TUploadItem,
+      target: Room
+    ): Promise<TUploadItem | undefined> => {
       const staged = () => store.get(listAtom).some((entry) => entry.file === item.file);
       if (!staged()) return undefined;
       // An upload or retry can start without a mounted card. Check the live destination here.

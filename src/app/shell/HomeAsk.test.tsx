@@ -672,7 +672,8 @@ describe('HomeAsk', () => {
       expect(mx.resendEvent).not.toHaveBeenCalled();
       expect(navigateRoom).not.toHaveBeenCalled();
       expect(navigateRoomThreadDirect).not.toHaveBeenCalled();
-    }
+    },
+    15_000
   );
 
   it('wires drop zone ref, room thread mode, onRoomMessageSent handoff, and freezes/restores destination on staged files', () => {

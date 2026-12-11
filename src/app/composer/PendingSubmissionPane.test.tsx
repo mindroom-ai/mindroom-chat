@@ -2,10 +2,10 @@
 import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { PendingSubmissionPane } from './PendingSubmissionPane';
 import * as css from './PendingSubmissionPane.css';
-import { publishPendingSubmission } from './pendingSubmissions';
+import { clearPendingSubmission, publishPendingSubmission } from './pendingSubmissions';
 
 const submissionId = 'pending-notes';
 const actionNames = ['Retry', 'Send text only', 'Cancel'];
@@ -14,6 +14,7 @@ function renderFailedSubmission(pane?: { dismiss: () => void; promote: () => boo
   const store = createStore();
   const mx = { getRoom: () => ({ name: 'Field reports' }) } as unknown as MatrixClient;
   const actions = { retry: vi.fn(), sendTextOnly: vi.fn(), cancel: vi.fn() };
+  onTestFinished(() => clearPendingSubmission(mx, submissionId));
   publishPendingSubmission(
     store,
     mx,
