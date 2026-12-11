@@ -71,19 +71,24 @@ it('runs discovery and RPC without AbortSignal.any and releases the caller liste
   }
 });
 
-it('paces background discoveries across rooms without spending their hello deadline in line', async () => {
+it('paces background discoveries across rooms without spending their exchange timeout in line', async () => {
   vi.useFakeTimers();
   const t = setup();
   const rooms = Array.from({ length: 18 }, (_, i) => t.carrierFor(`!background${i}:example.org`));
-  const pending = rooms.map((carrier) => carrier.send(getPath, { background: true }));
+  const pending = Promise.allSettled(
+    rooms.map((carrier) => carrier.send(getPath, { background: true, timeoutMs: 30_000 }))
+  );
   await vi.advanceTimersByTimeAsync(10_000);
   expect(t.hellos).toHaveLength(3);
   const foreground = t.carrier.send(getPath);
   await vi.advanceTimersByTimeAsync(0);
   expect((await foreground).status).toBe(200);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(rooms.map(() => 200));
+  expect(await pending).toMatchObject(
+    rooms.map(() => ({ status: 'fulfilled', value: { status: 200 } }))
+  );
   expect(t.hellos).toHaveLength(19);
+  expect(t.requests.map(({ timeout_ms }) => timeout_ms)).toEqual(Array(19).fill(30_000));
   await rooms[0]?.send(getPath, { background: true });
   expect(t.hellos).toHaveLength(19);
 });
@@ -271,6 +276,17 @@ const delayHello = (t: ReturnType<typeof setup>, ms: number, epoch = P2_RESPONSE
     }, ms);
   });
 };
+
+it('gives a cold foreground GET its full exchange timeout after a slow hello', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  delayHello(t, 10_000);
+  const result = t.carrier.send(getPath, { method: 'GET', timeoutMs: 30_000 });
+
+  await vi.advanceTimersByTimeAsync(10_000);
+  await expect(result).resolves.toMatchObject({ status: 200 });
+  expect(t.requests).toMatchObject([{ timeout_ms: 30_000 }]);
+});
 
 it('times out before dispatch when a cold hello outlasts the POST budget', async () => {
   vi.useFakeTimers();

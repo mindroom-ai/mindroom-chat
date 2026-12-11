@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_TIMEOUT_MS,
   isMindroomRead,
+  isMindroomReadRequest,
   isMindroomReplayable,
   matrixPeerKey,
   pinnedMatrixTarget,
@@ -166,10 +167,12 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
+    const read = isMindroomReadRequest(init);
     const mutation = !isMindroomReplayable(init);
     const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
     const remaining = () => {
-      if (requested === undefined) return undefined;
+      // Reads get a fresh exchange timeout after discovery, which may be paced.
+      if (read || requested === undefined) return undefined;
       const ms = requested - (Date.now() - startedAt);
       if (ms <= 0) throw timedOut();
       return ms;
@@ -190,7 +193,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         } finally {
           helloDeadline?.stop();
         }
-        const exchangeMs = remaining();
+        const exchangeMs = remaining() ?? requested;
         try {
           return await this.exchange(peer, method, path, query, init, signal, mutation, exchangeMs);
         } catch (error) {
