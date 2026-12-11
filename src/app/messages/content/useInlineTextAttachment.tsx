@@ -14,7 +14,7 @@ import {
 } from '../../event-store/cache/attachmentRepository';
 
 type ManualRequest = 'preview' | 'full';
-type TextAttachment = { text: string; blob: Blob };
+type TextAttachment = { text: string; blob?: Blob };
 type RenderContent = (
   args: TextAttachment & { name: string; requestClose: () => void }
 ) => ReactNode;
@@ -44,6 +44,7 @@ export function useInlineTextAttachment({
   owner,
   size,
   autoPreview,
+  retainBlob = false,
 }: {
   client: MatrixClient;
   url: string;
@@ -52,6 +53,7 @@ export function useInlineTextAttachment({
   owner?: EventAttachmentOwner;
   size?: number;
   autoPreview: boolean;
+  retainBlob?: boolean;
 }) {
   const [requested, setRequested] = useState<ManualRequest | null>();
   const [failed, setFailed] = useState<ManualRequest>();
@@ -85,7 +87,7 @@ export function useInlineTextAttachment({
       const bytes = await blob.arrayBuffer();
       if (signal.aborted) return;
       const text = decodeInlinePreviewText(bytes);
-      const attachment = text === undefined ? undefined : { text, blob };
+      const attachment = text === undefined ? undefined : retainBlob ? { text, blob } : { text };
       const fits = blob.size <= MAX_FILE_PREVIEW_BYTES;
       setLoaded(attachment === undefined ? 'binary' : fits ? attachment : 'oversize');
       if (attachment !== undefined) {

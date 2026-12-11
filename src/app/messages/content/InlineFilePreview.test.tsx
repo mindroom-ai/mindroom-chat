@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +21,7 @@ import { copyToClipboard } from '../../lib/dom';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { InlineFilePreview } from './InlineFilePreview';
+import { useInlineTextAttachment } from './useInlineTextAttachment';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -265,15 +275,37 @@ it('opens an unknown-size file without a bounded probe and drops oversized text 
   expect(download).toHaveBeenCalledTimes(2);
 });
 
-it('reuses a small unknown-size file for Preview after opening it directly', async () => {
+it('opens a small non-Markdown file in TextViewer and reuses it for Preview', async () => {
   provideFile();
   const { container } = render(card(undefined));
   click(open);
   const opened = await dialog();
-  fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));
+  const viewer = within(opened);
+  expect(opened.querySelector('pre code')?.textContent).toBe(diff.replace('\u202e', '<U+202E>'));
+  expect(viewer.getByRole('button', { name: 'Copy All' })).toBeTruthy();
+  expect(viewer.queryByRole('tablist')).toBeNull();
+  fireEvent.click(viewer.getByRole('button', { name: 'Close' }));
 
   click('Preview');
   expect(embedded(container)).not.toBeNull();
+  expect(download).toHaveBeenCalledOnce();
+});
+
+it('keeps only decoded text by default when reusing an inline preview in the viewer', async () => {
+  const text = 'Plain text preview\n';
+  provideFile(text);
+  const { result } = renderHook(() =>
+    useInlineTextAttachment({ client, url, mimeType: 'text/plain', autoPreview: false })
+  );
+
+  act(() => result.current.togglePreview());
+  await waitFor(() => expect(result.current.text).toBe(text));
+  act(() => result.current.open('full'));
+
+  const renderContent = vi.fn((_attachment: unknown) => null);
+  result.current.renderViewer('notes.txt', 'text', renderContent);
+  expect(renderContent).toHaveBeenCalledOnce();
+  expect(renderContent.mock.calls[0]?.[0]).not.toHaveProperty('blob');
   expect(download).toHaveBeenCalledOnce();
 });
 

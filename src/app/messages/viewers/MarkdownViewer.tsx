@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -30,6 +30,9 @@ type MarkdownViewerProps = {
 
 export function MarkdownViewer({ name, text, blob, client, requestClose }: MarkdownViewerProps) {
   const { t } = useTranslation();
+  const idBase = useId();
+  const panelId = `${idBase}-panel`;
+  const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
   const sanitizeOptions = useBodySanitizeOptions();
   const alive = useAlive();
   const tooLargeToRender =
@@ -110,7 +113,9 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
               }}
               type="button"
               role="tab"
+              id={tabId(tab)}
               className={css.Tab}
+              aria-controls={panelId}
               aria-selected={activeMode === tab}
               tabIndex={activeMode === tab ? 0 : -1}
               disabled={tooLargeToRender && tab === 'rendered'}
@@ -155,6 +160,7 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
       langName="markdown"
       requestClose={requestClose}
       subheader={toolbar}
+      contentProps={{ id: panelId, role: 'tabpanel', 'aria-labelledby': tabId(activeMode) }}
       contentClassName={activeMode === 'rendered' ? css.RenderedCanvas : undefined}
       body={renderedPage}
     />

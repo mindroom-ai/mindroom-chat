@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text, as } from 'folds';
@@ -26,6 +26,7 @@ type TextViewerProps = TextSource & {
   subheader?: ReactNode;
   body?: ReactNode;
   contentClassName?: string;
+  contentProps?: Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'role' | 'aria-labelledby'>;
 };
 
 /**
@@ -35,7 +36,18 @@ type TextViewerProps = TextSource & {
  */
 export const TextViewer = as<'div', TextViewerProps>(
   (
-    { className, langName, name, requestClose, text, subheader, body, contentClassName, ...props },
+    {
+      className,
+      langName,
+      name,
+      requestClose,
+      text,
+      subheader,
+      body,
+      contentClassName,
+      contentProps,
+      ...props
+    },
     ref
   ) => {
     const { t } = useTranslation();
@@ -83,7 +95,10 @@ export const TextViewer = as<'div', TextViewerProps>(
           <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
         </Header>
         {subheader}
-        <PageScroll className={classNames(css.TextViewerContent, contentClassName)}>
+        <PageScroll
+          {...contentProps}
+          className={classNames(css.TextViewerContent, contentClassName)}
+        >
           {body !== undefined ? (
             body
           ) : (

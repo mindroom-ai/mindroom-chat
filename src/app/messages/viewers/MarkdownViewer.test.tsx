@@ -124,7 +124,13 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   );
   const rendered = tab('Rendered');
   const raw = tab('Raw');
+  const panel = screen.getByRole('tabpanel');
   expect(screen.getByRole('tablist', { name: 'View mode' })).toBeTruthy();
+  expect([rendered.id, raw.id, panel.id].every(Boolean)).toBe(true);
+  expect(new Set([rendered.id, raw.id, panel.id]).size).toBe(3);
+  expect(rendered.getAttribute('aria-controls')).toBe(panel.id);
+  expect(raw.getAttribute('aria-controls')).toBe(panel.id);
+  expect(panel.getAttribute('aria-labelledby')).toBe(rendered.id);
   expect(rendered.getAttribute('aria-selected')).toBe('true');
   expect(screen.getByTitle('release<U+202E>-notes.md')).toBeTruthy();
   fireEvent.click(button('Copy All'));
@@ -132,6 +138,7 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
 
   fireEvent.click(raw);
   expect(raw.getAttribute('aria-selected')).toBe('true');
+  expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
   expect(rendered.tabIndex).toBe(-1);
   expect(raw.tabIndex).toBe(0);
   expect(container.querySelector('pre code')?.textContent).toBe(text.replace('\u202e', '<U+202E>'));
@@ -140,6 +147,7 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
 
   fireEvent.keyDown(raw, { key: 'ArrowLeft' });
   expect(document.activeElement).toBe(rendered);
+  expect(panel.getAttribute('aria-labelledby')).toBe(rendered.id);
   expect(screen.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
   fireEvent.keyDown(rendered, { key: 'ArrowRight' });
   expect(document.activeElement).toBe(raw);
@@ -207,12 +215,15 @@ it.each([
     const { container, rerender } = render(view(text, blob));
     const rendered = tab('Rendered') as HTMLButtonElement;
     const raw = tab('Raw');
+    const panel = screen.getByRole('tabpanel');
     expect(rendered.disabled).toBe(true);
     expect(raw.getAttribute('aria-selected')).toBe('true');
+    expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
     expect(screen.getByText(/too large for a formatted preview/)).toBeTruthy();
     expect(container.querySelector('pre code')?.textContent).toBe(text);
     fireEvent.keyDown(raw, { key: 'Home' });
     expect(document.activeElement).toBe(raw);
+    expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
     expect(renderLiveMarkdown).not.toHaveBeenCalled();
 
     rerender(view('# Release notes'));
@@ -221,6 +232,7 @@ it.each([
     rerender(view(text, blob));
     expect(rendered.disabled).toBe(true);
     expect(raw.getAttribute('aria-selected')).toBe('true');
+    expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
     expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
     expect(renderLiveMarkdown).toHaveBeenCalledOnce();
   }
