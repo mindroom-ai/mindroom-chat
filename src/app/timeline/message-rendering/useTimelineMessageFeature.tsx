@@ -89,6 +89,7 @@ import {
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
 import { isStopReactionCommand } from '../../matrix/protocol/stopReaction';
+import { questionOptionReactionKeys } from '../../matrix/protocol/interactiveQuestion';
 import { addRecentEmoji } from '../../emoji/recent-emoji-list';
 import { getEmojiData, loadEmojiData } from '../../emoji/emojiData';
 import { ApprovalHistory } from '../../approvals/ThreadApprovalControls';
@@ -283,7 +284,11 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
       const targetEventId = targetEvent.getId();
       if (!targetEventId) return Promise.resolve(false);
       // A successful Stop can end the stream before the send resolves.
-      const record = recordUsage && !resend && !isStopReactionCommand(key, targetEvent);
+      const record =
+        recordUsage &&
+        !resend &&
+        !isStopReactionCommand(key, targetEvent) &&
+        !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined).has(key);
       return sendReactionToggle(client, {
         room,
         threadId,

@@ -528,6 +528,48 @@ it.each([
   }
 );
 
+it('sends question options from the reaction picker without recording them as emoji usage', async () => {
+  const { Message } = await import('../../messages/Message');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const question = makeEvent('$question', {
+    sender: '@mindroom_helper:example.org',
+    content: {
+      msgtype: 'm.text',
+      body: 'Which city?',
+      'io.mindroom.interactive': {
+        question_text: 'Which city?',
+        options: { '✅': 'Lisbon', '1': 'Lisbon' },
+      },
+    },
+  }) as unknown as MatrixEvent;
+  const { renderer } = await mountFeature([rowFor(question)]);
+  try {
+    const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('✅');
+      toggle?.('👍');
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      matrixClientMock,
+      expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
+    );
+    expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
+  }
+});
+
 describe('steered reply seam', () => {
   const AGENT = '@mindroom_helper:example.org';
   const STEERED = { version: 1, status: 'completed', ended_for: 'steer' };
