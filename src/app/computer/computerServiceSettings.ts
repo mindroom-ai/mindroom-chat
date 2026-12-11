@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
 import { atom, useAtom } from 'jotai';
+import { getClientConfig } from '../config/useClientConfig';
 import {
   getSafeLocalStorage,
   getStorageItemSafe,
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
+import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { createUserScopedAtomRegistry } from '../lib/state/userScopedAtomRegistry';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { listSessions } from '../matrix/session/sessions';
@@ -154,6 +156,13 @@ const registry = createUserScopedAtomRegistry({
 });
 
 export const getComputerServicePreferenceAtom = (userId: string) => registry.getOrCreate(userId)();
+
+/** Origins explicitly configured now, not just allowed or published by agents. */
+export const configuredComputerServiceOrigins = (userId: string) =>
+  [
+    getClientConfig()?.mindroom?.computers?.apiUrl,
+    getImperativeJotaiStore().get(getComputerServicePreferenceAtom(userId)),
+  ].map((url) => resolveComputerApiUrl(url ?? undefined));
 
 /** The active account's preference. Keep the unpersisted no-account atom stable across renders. */
 export const useComputerServicePreference = () => {

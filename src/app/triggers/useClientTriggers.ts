@@ -62,14 +62,20 @@ export const isClientTriggersUnsupported = (apiUrl: string) => unsupported.has(a
 export const clientTriggerServer = (mx: MatrixClient, transport?: MindroomTransport) =>
   directMindroomTransport(mx, transport?.directOrigin);
 
-export const clientTriggersOptions = (mx: MatrixClient, transport?: MindroomTransport) => {
+export const clientTriggersOptions = (
+  mx: MatrixClient,
+  transport?: MindroomTransport,
+  hasFallback?: () => boolean
+) => {
   const key = transport?.key ?? '';
   return queryOptions({
     ...triggerCacheOptions,
     queryKey: [CLIENT_TRIGGERS, key, triggerScope(mx)] as const,
     queryFn: async ({ signal }) => {
       if (!transport || unsupported.has(key)) return 'unsupported' as const;
-      const result = await fetchClientTriggers(transport, signal);
+      const result = await fetchClientTriggers(transport, signal, {
+        skipDirectWhenDown: hasFallback?.(),
+      });
       if (result === 'unsupported') unsupported.add(key);
       return result;
     },
@@ -228,15 +234,24 @@ export const useAllRoomTriggers = (
   const mx = useMatrixClient();
   const routes = useRoomMindroomServerMap(mx, enabled);
   const servers = useMemo(() => {
-    const byRoom = new Map(
-      [...routes].map(([roomId, route]) => [roomId, clientTriggerServer(mx, route)])
-    );
-    const direct = [...new Set(byRoom.values())].filter((server) => server !== undefined);
-    return { byRoom, direct };
+    const byRoom = new Map<string, MindroomTransport | undefined>();
+    const byServer = new Map<MindroomTransport, MindroomTransport[]>();
+    for (const [roomId, route] of routes) {
+      const server = clientTriggerServer(mx, route);
+      byRoom.set(roomId, server);
+      if (!server) continue;
+      const rooms = byServer.get(server);
+      if (rooms) rooms.push(route);
+      else byServer.set(server, [route]);
+    }
+    return { byRoom, direct: [...byServer] };
   }, [mx, routes]);
   useTriggerInvalidation(mx, enabled);
   const directResults = useQueries({
-    queries: servers.direct.map((server) => ({ ...clientTriggersOptions(mx, server), enabled })),
+    queries: servers.direct.map(([server, rooms]) => ({
+      ...clientTriggersOptions(mx, server, () => rooms.every((route) => route.hasMatrixPeer)),
+      enabled,
+    })),
     combine: (results) =>
       results.map((result) => ({
         data: result.data,
@@ -244,7 +259,7 @@ export const useAllRoomTriggers = (
       })),
   });
   const byServer = useMemo(
-    () => new Map(servers.direct.map((server, i) => [server, directResults[i]])),
+    () => new Map(servers.direct.map(([server], i) => [server, directResults[i]])),
     [servers, directResults]
   );
   const matrixRooms = useMemo(() => [...routes].filter(([, route]) => route.hasMatrix), [routes]);

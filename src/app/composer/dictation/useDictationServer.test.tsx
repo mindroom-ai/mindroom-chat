@@ -55,7 +55,11 @@ vi.mock('../../computer/clientSessions', async (importOriginal) => ({
   clientSessions: (_mx: unknown, apiUrl: string) => {
     let sessions = state.sessionCache.get(apiUrl);
     if (!sessions) {
-      sessions = { send: state.send } as unknown as ClientSessions;
+      sessions = {
+        send: state.send,
+        probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+        abortPendingSignIn: () => undefined,
+      } as unknown as ClientSessions;
       state.sessionCache.set(apiUrl, sessions);
     }
     return sessions;
