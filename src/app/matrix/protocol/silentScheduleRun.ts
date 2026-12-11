@@ -17,6 +17,12 @@ const isScheduleCarrier = (type: unknown): boolean =>
   type === SILENT_SCHEDULE_TRIGGER_EVENT_TYPE ||
   type === 'io.mindroom.route';
 
+/** Retain possible wakes before discovery grants trust, without hiding them. */
+export const isSilentScheduledWakeCandidate = (event: MatrixEvent): boolean =>
+  event.getStateKey() === undefined &&
+  isScheduleCarrier(event.getType()) &&
+  (hasSilentMarker(event.getWireContent()) || hasSilentMarker(event.getContent()));
+
 // History can omit room_id. Trust the owning room's account, never another signed-in client.
 const isScheduleSender = (sender: unknown, roomId: unknown, room?: Room): boolean =>
   typeof sender === 'string' &&

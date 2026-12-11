@@ -191,6 +191,78 @@ it('reprojects a room wake and its group boundary on trust changes without a tim
   expect(groups()).toEqual(['$head $tail']);
 });
 
+it.each(['clear', 'encrypted'] as const)(
+  'preserves a cached %s thread wake as a group boundary when discovery grants trust',
+  async (kind) => {
+    const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
+    const renderState = await import('../useThreadRenderState');
+    const actual = await vi.importActual<typeof renderState>('../useThreadRenderState');
+    vi.spyOn(renderState, 'useThreadRenderState').mockImplementation(actual.useThreadRenderState);
+
+    const sender = '@helper:example.org';
+    const root = Object.assign(new EventEmitter(), makeEvent(rootId, { isThreadRoot: true }));
+    const room = Object.assign(makeRoom({ liveEvents: [root] }), { myUserId: viewer });
+    Object.assign(room.getUnfilteredTimelineSet(), {
+      relations: { getChildEventsForEvent: () => undefined },
+    });
+    const clearContent = { msgtype: 'm.text', body: '$wake', 'io.mindroom.silent_scheduled': true };
+    const wake = Object.assign(
+      new EventEmitter(),
+      row('$wake', {
+        sender,
+        threadRootId: rootId,
+        ts: 2,
+        type: kind === 'encrypted' ? 'm.room.encrypted' : 'm.room.message',
+        content: kind === 'encrypted' ? { ciphertext: 'sample' } : clearContent,
+      })
+    );
+    const replies = [
+      Object.assign(new EventEmitter(), row('$head', { threadRootId: rootId, ts: 1 })),
+      wake,
+      Object.assign(new EventEmitter(), row('$tail', { threadRootId: rootId, ts: 3 })),
+    ];
+    const cachedEvents = [root, ...replies];
+    matrixClientMock.getEventMapper.mockReturnValue((raw: { event_id: string }) =>
+      cachedEvents.find((event) => event.getId() === raw.event_id)
+    );
+    vi.mocked(loadLatestCachedThreadEvents).mockResolvedValueOnce({
+      events: replies.map((event) => event.event),
+      rootEvent: root.event,
+      hasMoreBefore: false,
+      snapshotComplete: true,
+      tailLoaded: true,
+    });
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    await act(async () => {
+      view = create(React.createElement(Harness, { room, threadId: rootId }));
+      await flushAsyncWork(20);
+    });
+    expect(drawn()).toEqual([rootId, '$head', '$wake', '$tail']);
+    expect(groups()).toEqual([]);
+
+    if (kind === 'encrypted') {
+      await act(async () => {
+        wake.getType = () => 'm.room.message';
+        wake.getContent = wake.getOriginalContent = () => clearContent;
+        wake.emit(MatrixEventEvent.Decrypted, wake);
+        for (const [name, listener] of matrixClientMock.on.mock.calls) {
+          if (name === MatrixEventEvent.Decrypted) (listener as (event: typeof wake) => void)(wake);
+        }
+        await flushAsyncWork();
+      });
+    }
+    act(() => setKnownMindroomAgents(viewer, new Set([sender])));
+    expect(drawn()).not.toContain('$wake');
+    expect(groups()).toEqual([]);
+    expect(drawn()).toEqual([rootId, '$head', '$tail']);
+
+    act(() => setKnownMindroomAgents(viewer, new Set()));
+    expect(drawn()).toEqual([rootId, '$head', '$wake', '$tail']);
+    expect(groups()).toEqual([]);
+  }
+);
+
 it.each([false, true])(
   'replans custom-agent groups around a steered seam when trust changes (thread: %s)',
   async (thread) => {

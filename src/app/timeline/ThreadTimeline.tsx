@@ -87,6 +87,7 @@ import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
+import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -285,7 +286,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               if (wakes.byId.delete(eventId)) changed = true;
             } else if (
               (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
-              isSilentScheduledWake(event, room) &&
+              isSilentScheduledWakeCandidate(event) &&
               wakes.byId.get(eventId) !== event
             ) {
               wakes.byId.set(eventId, event);
@@ -388,12 +389,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const id = event.getId() ?? '';
       const indexed = indexes.has(id) || indexes.has(event.getAssociatedId() ?? '');
       const grouping = groupRenderersEnabledRef.current;
-      const wake =
+      const wakeCandidate =
         (grouping || indexed) &&
         eventBelongsToThread(event, threadId) &&
-        isSilentScheduledWake(event, room);
-      if (wake) {
-        if (grouping) rebuildRows = true;
+        isSilentScheduledWakeCandidate(event);
+      const wake = wakeCandidate && isSilentScheduledWake(event, room);
+      if (grouping && wake) rebuildRows = true;
+      if (wakeCandidate) {
         // A detached supplemental event can decrypt after it first enters the projection.
         const wakes = supplementalSilentWakesRef.current;
         if (
