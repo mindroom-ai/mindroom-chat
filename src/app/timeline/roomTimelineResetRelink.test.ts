@@ -249,25 +249,36 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
     expect(state.paginateLiveBack).not.toHaveBeenCalled();
   });
 
-  it('pages live backwards once to reconnect a truncated detached view at its target', async () => {
-    const state = detached();
-    let finishPagination!: () => void;
-    state.paginateLiveBack.mockImplementation(
-      (live) =>
-        new Promise((resolve) => {
-          finishPagination = () => {
-            state.timelineSet.addEventsToTimeline([state.target], true, false, live, 'older');
-            resolve(true);
-          };
-        })
-    );
-    await state.mount();
+  const truncateContext = async (state: ReturnType<typeof detached>) => {
     await act(async () => {
       state.reset('old-forward');
       // The new live timeline starts before the first overlapping event, but after the target.
       await state.sync([state.earlier, state.first]);
     });
-    const live = state.timelineSet.getLiveTimeline();
+    return state.timelineSet.getLiveTimeline();
+  };
+
+  it('follows advancing backward tokens and rebinds at the target even on the last page', async () => {
+    const state = detached();
+    let finishFirstPage!: () => void;
+    state.paginateLiveBack
+      .mockImplementationOnce(
+        (edge) =>
+          new Promise((resolve) => {
+            expect(edge.getPaginationToken(Direction.Backward)).toBe('back');
+            finishFirstPage = () => {
+              edge.setPaginationToken('next', Direction.Backward);
+              resolve(true);
+            };
+          })
+      )
+      .mockImplementationOnce(async (edge) => {
+        expect(edge.getPaginationToken(Direction.Backward)).toBe('next');
+        state.timelineSet.addEventsToTimeline([state.target], true, false, edge, null);
+        return false;
+      });
+    await state.mount();
+    const live = await truncateContext(state);
     expect(state.ctx.getEvents().map((event) => event.getId())).toEqual(['$target']);
     expect(state.ctx.getPaginationToken(Direction.Forward)).toBeNull();
     expect(state.ctx.getNeighbouringTimeline(Direction.Forward)).toBeNull();
@@ -276,15 +287,47 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
 
     await act(() => state.sync([state.last]));
     expect(state.paginateLiveBack).toHaveBeenCalledOnce();
-    await act(async () => finishPagination());
+    await act(async () => finishFirstPage());
+    expect(state.paginateLiveBack.mock.calls).toEqual([[live], [live]]);
     expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
       '$target',
       [state.ctx, live],
       0,
       { highlight: false, scrollTo: true }
     );
-    expect(state.paginateLiveBack).toHaveBeenCalledOnce();
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'stops after an unchanged token or a terminal page (more: %s)',
+    async (more) => {
+      const state = detached();
+      state.paginateLiveBack.mockImplementation(async (edge) => {
+        if (!more) edge.setPaginationToken('next', Direction.Backward);
+        return more;
+      });
+      await state.mount();
+      const live = await truncateContext(state);
+      await act(() => state.sync([state.later]));
+      expect(state.paginateLiveBack).toHaveBeenCalledExactlyOnceWith(live);
+      expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+    }
+  );
+
+  it('pages the oldest segment of the live chain when live already has a backward neighbour', async () => {
+    const state = detached();
+    state.live.setPaginationToken('older', Direction.Backward);
+    await state.mount();
+    await act(async () => {
+      state.reset('old-forward');
+      const live = state.timelineSet.getLiveTimeline();
+      state.live.setNeighbouringTimeline(live, Direction.Forward);
+      live.setNeighbouringTimeline(state.live, Direction.Backward);
+      await state.sync([state.earlier, state.first]);
+    });
+
+    expect(state.paginateLiveBack).toHaveBeenCalledExactlyOnceWith(state.live);
+    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
   });
 
   it('recovers a promotion before subscribing, using the current focus without a route', async () => {

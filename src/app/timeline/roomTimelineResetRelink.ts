@@ -58,7 +58,9 @@ export const useRoomTimelineResetRelink = (opts: {
 
     let scheduled = false;
     let done = false;
-    const paginatedLive = new WeakSet<EventTimeline>();
+    let liveBackPaging = false;
+    const attemptedLiveTokens = new WeakMap<EventTimeline, Set<string>>();
+    const exhaustedLive = new WeakSet<EventTimeline>();
     const scheduleDetachedRelink = () => {
       if (scheduled || done) return;
       scheduled = true;
@@ -93,14 +95,30 @@ export const useRoomTimelineResetRelink = (opts: {
 
         // Sync cut this detached chain's forward edge. Try joining it from live instead.
         const edge = linkedTimelines.at(-1);
+        const liveEdge = liveChain[0] ?? live;
+        const liveBackToken = liveEdge.getPaginationToken(Direction.Backward);
         if (
           edge?.getPaginationToken(Direction.Forward) === null &&
           !edge.getNeighbouringTimeline(Direction.Forward) &&
-          live.getPaginationToken(Direction.Backward) !== null &&
-          !paginatedLive.has(live)
+          liveBackToken !== null &&
+          !liveBackPaging &&
+          !exhaustedLive.has(liveEdge)
         ) {
-          paginatedLive.add(live);
-          void view.paginateLiveBack(live).then(scheduleDetachedRelink, () => undefined);
+          const attempted = attemptedLiveTokens.get(liveEdge) ?? new Set<string>();
+          if (attempted.has(liveBackToken)) return;
+          attempted.add(liveBackToken);
+          attemptedLiveTokens.set(liveEdge, attempted);
+          liveBackPaging = true;
+          void view.paginateLiveBack(liveEdge).then(
+            (more) => {
+              liveBackPaging = false;
+              if (!more) exhaustedLive.add(liveEdge);
+              scheduleDetachedRelink();
+            },
+            () => {
+              liveBackPaging = false;
+            }
+          );
         }
       });
     };
