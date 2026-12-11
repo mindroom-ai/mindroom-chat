@@ -4,6 +4,7 @@ import { Surface } from '../../ui/glass/GlassPrimitives';
 import * as css from './RoomThreadOverview.css';
 import { TriggerActive } from './ThreadFilterDropdown.css';
 import { useKeepInsideToolbar } from './useKeepInsideToolbar';
+import { useFilterIconGesture } from './useFilterIconGesture';
 
 /** A non-modal toolbar panel owns focus while open, without trapping Tab. */
 export function ToolbarPopover({
@@ -41,6 +42,7 @@ export function ToolbarPopover({
     onOpenChange?.(next);
   };
   const button = useRef<HTMLButtonElement>(null);
+  const { bind } = useFilterIconGesture();
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
   useKeepInsideToolbar(panel, open);
@@ -77,7 +79,7 @@ export function ToolbarPopover({
       }}
     >
       <button
-        ref={button}
+        {...bind(open ? close : () => setOpen(true), button)}
         type="button"
         className={
           trailingAction
@@ -93,7 +95,6 @@ export function ToolbarPopover({
         onMouseDown={(event) => {
           if (open) event.preventDefault();
         }}
-        onClick={open ? close : () => setOpen(true)}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' && !open) {
             event.preventDefault();
@@ -101,7 +102,7 @@ export function ToolbarPopover({
           }
         }}
       >
-        {trigger}
+        <span className={css.ButtonFace}>{trigger}</span>
       </button>
       {trailingAction?.(close)}
       {open && (

@@ -345,6 +345,96 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('pressing the edge of Last Reply still activates it after the press transition', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { toolbar } = await openRoom(page);
+  const sort = toolbar.locator('button[data-sort-by="lastReply"]');
+  await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+  const box = (await sort.boundingBox())!;
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await page.mouse.down();
+  await sort.evaluate(async (button) => {
+    await Promise.all(
+      button
+        .getAnimations({ subtree: true })
+        .filter((a) => a instanceof CSSTransition && a.transitionProperty === 'transform')
+        .map((a) => a.finished)
+    );
+  });
+  await page.mouse.up();
+  await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
+});
+
+// Pause at a keyframe so assertions can reliably read the SVG mid-gesture.
+const pauseIconGesture = (part: Locator) =>
+  part.evaluate((element) => {
+    element.addEventListener(
+      'animationstart',
+      () => {
+        const [animation] = element.getAnimations();
+        if (!animation?.effect) return;
+        animation.pause();
+        animation.currentTime = Number(animation.effect.getTiming().duration) * 0.4;
+      },
+      { once: true }
+    );
+  });
+
+const finishIconGesture = (part: Locator) =>
+  part.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
+
+test('Natural sort animates on desktop hover and keyboard activation', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { toolbar } = await openRoom(page);
+  const sort = toolbar.locator('button[data-sort-by]');
+  await sort.press('Enter');
+  await sort.press('Enter');
+  await expect(sort.getByText('Natural', { exact: true })).toBeVisible();
+  const bar = sort.locator('svg[data-icon-motion="list"] > path').first();
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await pauseIconGesture(bar);
+  await sort.hover();
+  await expect(bar).not.toHaveCSS('transform', 'none');
+  await page.mouse.move(0, 0);
+  await expect(bar).not.toHaveCSS('transform', 'none');
+  await finishIconGesture(bar);
+  await expect(sort).not.toHaveAttribute('data-icon-gesture');
+
+  await pauseIconGesture(bar);
+  await sort.press('Space');
+  await expect(sort).toHaveAttribute('data-sort-by', 'lastReply');
+  await expect(bar).not.toHaveCSS('transform', 'none');
+  await finishIconGesture(bar);
+  await expect(sort.locator('svg[data-icon-motion="sort"]')).toBeVisible();
+});
+
+test('changing Last Reply sort direction lets the hovering arrow finish its original motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { toolbar } = await openRoom(page);
+  const sort = toolbar.locator('button[data-sort-by="lastReply"]');
+  await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+  const head = sort.locator('svg > path:nth-child(4)');
+  await pauseIconGesture(head);
+  const arrowTipY = () =>
+    head.evaluate((element) => {
+      const path = element as SVGPathElement;
+      const tip = path.getPointAtLength(path.getTotalLength() / 2);
+      return new DOMMatrix(getComputedStyle(path).transform).transformPoint(tip).y;
+    });
+  await sort.hover();
+  await expect.poll(arrowTipY).toBeCloseTo(20.2);
+  await sort.click();
+  await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
+  expect(await arrowTipY()).toBeCloseTo(20.2);
+  await finishIconGesture(head);
+  await expect.poll(arrowTipY).toBeCloseTo(6);
+});
+
 test('unified Compact toolbar controls the list, workflow layouts and filter chips', async ({
   page,
 }) => {
@@ -633,6 +723,51 @@ const expectInsideViewport = async (panel: Locator) => {
 
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the active Time and retiring Clear animate on a single phone row', async ({ page }) => {
+    const { toolbar } = await openRoom(page);
+    const time = toolbar.locator('[data-time-filter-button]');
+    const timePanel = toolbar.locator('[data-time-filter-popover]');
+    await time.tap();
+    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
+
+    const filters = await openFilterFacet(toolbar, 'Tags');
+    await filters.locator('[data-tag-option="supplies"]').tap();
+    await closeFilterPopover(toolbar);
+    await expect(toolbar).toHaveCSS('height', '28px');
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const clock = time.locator('svg[data-icon-motion="clock"]');
+    await expect(clock).toBeVisible();
+    const hand = clock.locator('path:nth-child(2)');
+    await pauseIconGesture(hand);
+    await time.tap();
+    await expect(timePanel).toBeVisible();
+    await expect(hand).not.toHaveCSS('transform', 'none');
+    await finishIconGesture(hand);
+    await page.keyboard.press('Escape');
+    await expect(timePanel).toHaveCount(0);
+
+    await openFilters(toolbar);
+    const trigger = toolbar.locator('[data-filters-button]');
+    const clear = toolbar.getByRole('button', { name: 'Clear facet filters' });
+    const clearGlyph = toolbar.locator('svg[data-icon-motion="clear"]');
+    await pauseIconGesture(clearGlyph);
+    await clear.tap();
+    await expect(filters).toHaveCount(0);
+    await expect(clear).toHaveCount(0);
+    await expect(trigger).toHaveAccessibleName('Filters');
+    await expect(trigger).toBeFocused();
+    await expect(clearGlyph).not.toHaveCSS('transform', 'none');
+    await expect(clearGlyph).toHaveCSS('transform-origin', '7px 7px');
+    await expect(toolbar).toHaveCSS('height', '28px');
+    await finishIconGesture(clearGlyph);
+    await expect(clearGlyph).toHaveCount(0);
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
+    await expect(toolbar).toHaveCSS('height', '28px');
+    await expectInsideViewport(toolbar);
+  });
 
   test('the phone toolbar stays on one row while chips wrap inside Filters', async ({ page }) => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });

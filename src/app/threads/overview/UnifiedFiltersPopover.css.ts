@@ -25,7 +25,10 @@ export const SplitClear = style([
     inlineSize: SPLIT_CONTROL_SIZE,
     flexShrink: 0,
     justifyContent: 'center',
-    selectors: { '&&': { paddingInline: 0 } },
+    selectors: {
+      '&&': { paddingInline: 0 },
+      '&[inert]': { borderInlineStartColor: 'transparent' },
+    },
     borderStartStartRadius: 0,
     borderEndStartRadius: 0,
     borderStartEndRadius: config.radii.R400,
