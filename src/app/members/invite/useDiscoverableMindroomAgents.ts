@@ -50,7 +50,8 @@ const rosterOptions = (
   mx: MatrixClient,
   viewerId: string,
   route: MindroomTransport,
-  background = false
+  background: boolean,
+  skipDirectWhenDown: boolean
 ) =>
   queryOptions<Roster>({
     // A hybrid route's foreground answer (including 404) must not stand in for its Matrix carrier.
@@ -67,6 +68,7 @@ const rosterOptions = (
           ...STATUS_READ_TIMEOUTS,
           redirect: 'error',
           signal,
+          skipDirectWhenDown,
           ...(background ? { carrier: 'matrix', background: true } : {}),
         },
         async (response) => {
@@ -91,10 +93,21 @@ const useRosters = (
   mx: MatrixClient,
   viewerId: string | null,
   routes: readonly MindroomTransport[],
-  background = false
+  background = false,
+  fallbackOrigins?: ReadonlySet<string>
 ) =>
   useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
-    queries: viewerId ? routes.map((route) => rosterOptions(mx, viewerId, route, background)) : [],
+    queries: viewerId
+      ? routes.map((route) =>
+          rosterOptions(
+            mx,
+            viewerId,
+            route,
+            background,
+            !route.hasMatrix && !!route.directOrigin && !!fallbackOrigins?.has(route.directOrigin)
+          )
+        )
+      : [],
     combine: rosterResults,
   });
 
@@ -121,7 +134,7 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
   const [preference] = useComputerServicePreference();
   const { urls } = useAgentServerDiscovery(); // Only exposes trusted origins once OpenID is bound.
   const { pending, transport: roomTransport } = useRoomMindroomServer(mx, roomId);
-  const roomMap = useRoomMindroomServerMap(mx, !pending);
+  const roomMap = useRoomMindroomServerMap(mx, true);
   const primary = useMemo(() => {
     const routes: MindroomTransport[] = [];
     if (!pending && roomTransport) routes.push(roomTransport);
@@ -137,7 +150,16 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
     }
     return routes;
   }, [mx, deploymentUrl, preference, urls, pending, roomTransport]);
-  const primaryResults = useRosters(mx, viewerId, primary);
+  const fallbackOrigins = useMemo(() => {
+    const origins = new Set<string>();
+    if (!pending)
+      for (const route of roomMap.values()) {
+        if (route.hasMatrix && route.directOrigin) origins.add(route.directOrigin);
+      }
+    return origins;
+  }, [pending, roomMap]);
+  // Wait for routing so a boot-time direct query cannot get ahead of its Matrix fallback.
+  const primaryResults = useRosters(mx, pending ? null : viewerId, primary, false, fallbackOrigins);
   const fallback = useMemo(() => {
     if (pending || !viewerId) return [];
     // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.

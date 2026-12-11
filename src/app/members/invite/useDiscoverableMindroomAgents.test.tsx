@@ -7,7 +7,7 @@ import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sd
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
-import { MindroomTransport } from '../../computer/mindroomTransport';
+import { directMindroomTransport, MindroomTransport } from '../../computer/mindroomTransport';
 import { disposeMindroomTransports } from '../../computer/mindroomTransportLifecycle';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { matrixPeerKey, type MindroomRequestInit } from '../../lib/mindroomHttp';
@@ -34,6 +34,8 @@ const send = vi.hoisted(() =>
 vi.mock('../../computer/clientSessions', () => ({
   clientSessions: (_mx: MatrixClient, origin: string) => ({
     send: (path: string, init: MindroomRequestInit) => send(origin, path, init),
+    probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+    abortPendingSignIn: () => undefined,
   }),
 }));
 vi.mock('../../matrix/openidAudience', () => ({ readOpenIdBinding: vi.fn() }));
@@ -521,4 +523,34 @@ it('aborts and discards a late answer when the viewer changes', async () => {
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
   await act(async () => answer.resolve(Response.json(agents(TEAM))));
   expect(result.current).toEqual(new Set([HELPER]));
+});
+
+it('skips a backed-off direct roster when a joined room can use Matrix for that origin', async () => {
+  const mx = client();
+  const carrier = addRoom(mx, 'carrier', agent, DEPLOYMENT);
+  const room = addRoom(mx, 'human');
+  send.mockRejectedValueOnce(new MindroomServerError('Offline', 0));
+  await expect(directMindroomTransport(mx, DEPLOYMENT)?.send(PATH)).rejects.toMatchObject({
+    status: 0,
+  });
+  // PERSONAL has no fallback room: check that it is still queried, even while backed off.
+  send.mockRejectedValueOnce(new MindroomServerError('Offline', 0));
+  await expect(directMindroomTransport(mx, PERSONAL)?.send(PATH)).rejects.toMatchObject({
+    status: 0,
+  });
+  send.mockClear().mockImplementation(async (origin) => {
+    if (origin === DEPLOYMENT) throw new Error('Direct should be skipped');
+    return Response.json(agents(TEAM));
+  });
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents()));
+  const { result } = mount(mx, room, { apiUrl: DEPLOYMENT }, PERSONAL);
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    PERSONAL,
+    PATH,
+    expect.objectContaining({ method: 'GET' })
+  );
+  expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
 });

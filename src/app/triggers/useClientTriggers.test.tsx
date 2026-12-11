@@ -38,6 +38,8 @@ vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: (_mx: unknown, apiUrl: string) => ({
     send: async (path: string) => send(apiUrl, path),
+    probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+    abortPendingSignIn: () => undefined,
   }),
 }));
 const matrixSend = vi.hoisted(() =>
@@ -373,9 +375,10 @@ it('replaces stale direct rows with Matrix room rows in both trigger views', asy
   ]);
   expect(
     send.mock.calls.map(([, path]) => path).filter((path) => path !== '/api/client/triggers')
-  ).toEqual([`/api/rooms/${encodeURIComponent(room.roomId)}/triggers`]);
+  ).toEqual([]);
 
   send.mockImplementation(() => response({ [room.roomId]: row(room, 'restored') }));
+  await directMindroomTransport(mx, primary)?.send('/api/client/triggers');
   await act(async () => {
     await invalidateTriggerQueries(queryClient, mx);
   });
@@ -491,4 +494,36 @@ it('keeps cached rows while paused without fetching or sharing them with another
   expect(send).toHaveBeenCalledTimes(1);
   all.rerender({ enabled: true });
   await waitFor(() => expect(all.result.current.get(a.roomId)?.[0]?.triggerId).toBe('new-account'));
+});
+
+it('skips a backed-off aggregate only where there are Matrix fallback rooms', async () => {
+  const mx = createMatrixClient();
+  const fallback = makeRoom(mx, '!has-matrix:example.org', primary, 'join', true);
+  const directOnly = makeRoom(mx, '!direct-only:example.org', secondary, null);
+  send.mockImplementation(() => {
+    throw new MindroomServerError('Offline', 0);
+  });
+  for (const origin of [primary, secondary])
+    await expect(
+      directMindroomTransport(mx, origin)?.send('/api/client/triggers')
+    ).rejects.toMatchObject({ status: 0 });
+  send.mockClear();
+  send.mockImplementation((origin) => {
+    if (origin === primary) throw new Error('Aggregate should not be called on the dead origin');
+    return response({ [directOnly.roomId]: row(directOnly, 'direct') });
+  });
+  matrixSend.mockResolvedValue(Response.json({ triggers: row(fallback, 'matrix') }));
+  const { result } = renderHook(() => useAllRoomTriggers(true), {
+    wrapper: makeWrapper(new QueryClient(), () => mx),
+  });
+  await waitFor(() => {
+    expect(result.current.get(fallback.roomId)?.[0]?.triggerId).toBe('matrix');
+    expect(result.current.get(directOnly.roomId)?.[0]?.triggerId).toBe('direct');
+  });
+  expect(send.mock.calls).toEqual([[secondary, '/api/client/triggers']]);
+  expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
+    fallback.roomId,
+    expect.any(String),
+    expect.objectContaining({ carrier: 'matrix' })
+  );
 });

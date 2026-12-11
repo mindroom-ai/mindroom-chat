@@ -1,102 +1,152 @@
+import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
-import { STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
-import { MindroomServerError } from '../lib/mindroomRequestError';
+import { isRecord } from '../lib/isRecord';
+import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import { onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
 import type { MindroomTransport } from './mindroomTransport';
 
+const PROBE_TIMEOUT_MS = 2_000;
+const LEGACY_PROBE_TIMEOUT_MS = 4_000;
+const RESUME_MIN_HIDDEN_MS = 2_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
-export const INITIAL_DIRECT_BACKOFF_MS = BACKOFF_MS[0]!;
-export const isSignInFailoverStatus = (status: number) => status === 403 || status === 503;
+export const isGatewayError = (status: number) =>
+  status === 502 || status === 503 || status === 504;
+export const isSignInFailoverStatus = (status: number) => status === 403 || isGatewayError(status);
+
+type DirectCarrierState =
+  | { kind: 'unknown' }
+  | { kind: 'direct'; lastOkAt: number; unverified: boolean }
+  | { kind: 'matrix'; step: number; nextProbeAt: number; reason: 'unreachable' | 'signin' };
+
+const checkProbe = async (
+  direct: ClientSessions,
+  legacy: boolean,
+  stop: AbortSignal
+): Promise<boolean | 'unsupported'> => {
+  const deadline = abortDeadline(legacy ? LEGACY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS, stop);
+  const init = { method: 'GET', redirect: 'error', signal: deadline.signal } as const;
+  let response: Response | undefined;
+  try {
+    response = legacy
+      ? await direct.send('/api/plugins', init)
+      : await direct.probe('/api/client-sessions/health', init);
+    if (
+      !response.headers.get('content-type')?.includes('application/json') ||
+      deadline.signal.aborted
+    )
+      return false;
+    if (!legacy && response.status === 404) return 'unsupported';
+    if (response.status !== 200) return false;
+    const json: unknown = await untilAborted(response.json(), deadline.signal);
+    return (
+      isRecord(json) &&
+      (legacy ? Array.isArray(json.plugins) : json.status === 'ok' && json.service === 'mindroom')
+    );
+  } finally {
+    // Abort reaches a real fetch even while JSON parsing holds the body's reader.
+    if (response?.body && !response.body.locked && !response.bodyUsed)
+      void response.body.cancel().catch(() => undefined);
+    deadline.stop();
+  }
+};
 
 export class DirectOriginHealth {
-  backoff = { step: 0, retryAt: 0 };
-
-  // Entries are scoped to a route and operation, but a link change invalidates all of them.
-  readonly hedgeBackoffs = new Map<string, number>();
-
-  usedHybrid = false;
+  state: DirectCarrierState = { kind: 'unknown' };
 
   linkGeneration = 0;
 
-  private revalidationRequired = false;
+  inFlightDirect = 0;
 
-  private probe?: { stop: AbortController; pending: Promise<MindroomServerError | undefined> };
+  private direct?: ClientSessions;
 
-  get pendingProbe() {
-    return this.probe?.pending;
+  private healthUnsupported = false;
+
+  private inFlightProbe?: { generation: number; stop: AbortController; promise: Promise<boolean> };
+
+  remember(direct: ClientSessions) {
+    this.direct = direct;
   }
 
-  get needsRevalidation() {
-    const { step, retryAt } = this.backoff;
-    return this.revalidationRequired || (step > 0 && Date.now() >= retryAt);
+  private invalidateLink() {
+    this.linkGeneration += 1;
+    this.inFlightProbe?.stop.abort();
+    this.inFlightProbe = undefined;
   }
 
   reset() {
-    this.backoff = { step: 0, retryAt: 0 };
-    this.revalidationRequired = false;
-    this.probe?.stop.abort();
-    this.probe = undefined;
+    this.invalidateLink();
+    this.state = { kind: 'unknown' };
   }
 
   linkChanged() {
-    this.linkGeneration += 1;
-    const revalidate =
-      this.usedHybrid || this.revalidationRequired || this.backoff.step > 0 || !!this.probe;
-    this.reset();
-    this.hedgeBackoffs.clear();
-    this.revalidationRequired = revalidate;
+    this.invalidateLink();
+    this.direct?.abortPendingSignIn();
+    if (this.state.kind === 'unknown') return;
+    if (this.state.kind === 'direct') this.state = { ...this.state, unverified: true };
+    if (this.direct) void this.probe(this.direct);
   }
 
-  advanceBackoff(started: DirectOriginHealth['backoff'], probeFailed = false) {
+  recordDirectOk(generation: number) {
+    if (generation !== this.linkGeneration) return;
+    this.state = { kind: 'direct', lastOkAt: Date.now(), unverified: false };
+  }
+
+  demoteToMatrix(generation: number, reason: 'unreachable' | 'signin') {
+    if (generation !== this.linkGeneration) return;
+    this.direct?.abortPendingSignIn();
+    const { state } = this;
     const now = Date.now();
-    // An attempt from an older failure wave cannot advance the schedule, even after expiry.
-    if (started !== this.backoff || now < started.retryAt) return;
-    this.backoff = {
-      retryAt: now + BACKOFF_MS[started.step]!,
-      step: Math.min(started.step + 1, BACKOFF_MS.length - 1),
-    };
-    this.revalidationRequired ||= probeFailed;
+    // Concurrent failures are one wave. A sign-in refusal can extend a network cooldown.
+    if (
+      state.kind === 'matrix' &&
+      now < state.nextProbeAt &&
+      (reason === 'unreachable' || state.reason === reason)
+    )
+      return;
+    const max = BACKOFF_MS.length - 1;
+    const step =
+      reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
+    this.state = { kind: 'matrix', step, nextProbeAt: now + BACKOFF_MS[step]!, reason };
   }
 
-  probeReachability(direct: ClientSessions, force = false) {
-    if (this.probe) return this.probe.pending;
-    const started = this.backoff;
-    if (!force && Date.now() < started.retryAt) return undefined;
+  probe(direct: ClientSessions): Promise<boolean> {
+    if (this.inFlightProbe) return this.inFlightProbe.promise;
+    const generation = this.linkGeneration;
     const stop = new AbortController();
-    const deadline = abortDeadline(STATUS_READ_TIMEOUTS.directTimeoutMs, stop.signal);
-    const pending = direct
-      .send('/api/plugins', { method: 'GET', signal: deadline.signal })
-      .then(
-        () => {
-          // Any target HTTP response proves reachability; abort the unused response body.
-          if (!deadline.signal.aborted) this.reset();
-          return undefined;
-        },
-        (error: unknown) => {
-          if (stop.signal.aborted) return undefined;
-          // Target HTTP replies resolve; a nonzero error here comes from session acquisition.
-          if (
-            error instanceof MindroomServerError &&
-            error.status !== 0 &&
-            !isSignInFailoverStatus(error.status)
-          ) {
-            this.reset();
-            return error;
-          }
-          this.advanceBackoff(started, true);
-          return undefined;
+    const promise = (async () => {
+      let reason: 'unreachable' | 'signin' = 'unreachable';
+      try {
+        let result = this.healthUnsupported
+          ? 'unsupported'
+          : await checkProbe(direct, false, stop.signal);
+        if (stop.signal.aborted) return false;
+        if (result === 'unsupported') {
+          this.healthUnsupported = true;
+          result = await checkProbe(direct, true, stop.signal);
         }
-      )
-      .finally(() => {
-        deadline.stop();
-        if (this.probe?.stop === stop) this.probe = undefined;
-      });
-    this.probe = { stop, pending };
-    return pending;
+        if (result === true && !stop.signal.aborted) {
+          this.recordDirectOk(generation);
+          return true;
+        }
+      } catch (error) {
+        if (
+          this.healthUnsupported &&
+          error instanceof MindroomServerError &&
+          isSignInFailoverStatus(error.status)
+        )
+          reason = 'signin';
+      } finally {
+        if (this.inFlightProbe?.generation === generation) this.inFlightProbe = undefined;
+      }
+      this.demoteToMatrix(generation, reason);
+      return false;
+    })();
+    this.inFlightProbe = { generation, stop, promise };
+    return promise;
   }
 }
 
@@ -117,14 +167,31 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
     if (!stopped) origins.forEach((health) => health.linkChanged());
   };
   const native = Capacitor.isNativePlatform();
+  let hiddenAt: number | undefined;
+  const active = (isActive: boolean) => {
+    if (!isActive) {
+      hiddenAt ??= Date.now();
+    } else {
+      const since = hiddenAt;
+      hiddenAt = undefined;
+      if (since !== undefined && Date.now() - since >= RESUME_MIN_HIDDEN_MS) changed();
+    }
+  };
   const window = native ? undefined : globalThis.window;
+  const document = window?.document;
+  const visibility = () => active(document?.visibilityState === 'visible');
   window?.addEventListener('online', changed);
-  const handle = native
-    ? Network.addListener('networkStatusChange', (status) => {
-        if (status.connected) changed();
-      })
-    : undefined;
-  void handle?.catch(() => undefined);
+  document?.addEventListener('visibilitychange', visibility);
+  if (document) visibility();
+  const handles = native
+    ? [
+        Network.addListener('networkStatusChange', ({ connected }) => {
+          if (connected) changed();
+        }),
+        NativeApp.addListener('appStateChange', ({ isActive }) => active(isActive)),
+      ]
+    : [];
+  handles.forEach((handle) => void handle.catch(() => undefined));
   const unregister = onClientClose(mx, () => disposeMindroomTransports(mx));
   const state = {
     routes,
@@ -132,7 +199,10 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
     stopWatching: () => {
       stopped = true;
       window?.removeEventListener('online', changed);
-      void handle?.then((listener) => listener.remove()).catch(() => undefined);
+      document?.removeEventListener('visibilitychange', visibility);
+      handles.forEach(
+        (handle) => void handle.then((listener) => listener.remove()).catch(() => undefined)
+      );
       unregister();
     },
   };
