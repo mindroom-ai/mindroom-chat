@@ -57,6 +57,9 @@ for (const theme of ['light', 'dark']) {
         },
       });
     });
+    await page.route(`${API}/api/client-sessions/health`, (route) =>
+      route.fulfill({ status: 200, headers, json: { status: 'ok', service: 'mindroom' } })
+    );
     await page.route(`${API}/api/client-sessions`, (route) =>
       route.fulfill({
         headers,
@@ -66,6 +69,10 @@ for (const theme of ['light', 'dark']) {
           expires_at: Math.floor(Date.now() / 1000) + 3600,
         },
       })
+    );
+    // This fixture serves the legacy per-room trigger API, not the client-wide endpoint.
+    await page.route(`${API}/api/client/triggers`, (route) =>
+      route.fulfill({ status: 404, headers })
     );
     const description = 'Watch for new release notes';
     const triggerId = 'release-notes';

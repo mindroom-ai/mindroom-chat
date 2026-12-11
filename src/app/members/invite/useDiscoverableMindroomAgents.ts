@@ -88,7 +88,8 @@ const rosterOptions = (
   route: MindroomTransport,
   matrix: boolean,
   background: boolean,
-  hasRosterBehind: boolean
+  hasRosterBehind: boolean,
+  hasFallback: () => boolean
 ) =>
   queryOptions<Roster>({
     // Keep a room's last Matrix answer when it moves between foreground and background.
@@ -114,6 +115,7 @@ const rosterOptions = (
           ...STATUS_READ_TIMEOUTS,
           redirect: 'error',
           signal,
+          skipDirectWhenDown: hasFallback(),
           ...(matrix ? { carrier: 'matrix', background } : {}),
         },
         async (response) => {
@@ -147,8 +149,17 @@ const useRosters = (
   mx: MatrixClient,
   viewerId: string | null,
   groups: readonly (readonly MindroomTransport[])[],
-  matrix = false,
-  foreground?: MindroomTransport
+  {
+    matrix = false,
+    foreground,
+    pending = false,
+    alternatives,
+  }: {
+    matrix?: boolean;
+    foreground?: MindroomTransport;
+    pending?: boolean;
+    alternatives?: readonly MindroomTransport[];
+  }
 ) => {
   const client = useQueryClient();
   return useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
@@ -167,13 +178,20 @@ const useRosters = (
               route,
               matrix,
               matrix && route !== foreground,
-              index < lastRoster
+              index < lastRoster,
+              () =>
+                !route.hasMatrix &&
+                !!route.directOrigin &&
+                (alternatives?.some(
+                  (other) => other.directOrigin === route.directOrigin && other.hasMatrixPeer
+                ) ??
+                  false)
             );
             // Equal peer sets avoid duplicate healthy probes, but a failed room does not
             // rule out its siblings. Keep refreshing any roster we already rely on.
             const enabled = tryNext || Array.isArray(state?.data);
             tryNext &&= state?.status === 'error' || typeof state?.data === 'string';
-            return { ...options, enabled };
+            return { ...options, enabled: !pending && enabled };
           });
         })
       : [],
@@ -222,10 +240,13 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
     }
     return routes;
   }, [mx, deploymentUrl, preference, urls, pending, roomTransport]);
+  const alternatives = useMemo(() => [...roomMap.values()], [roomMap]);
+  // Wait for routing before sending Direct, without dropping its cached roster in the meantime.
   const primaryResults = useRosters(
     mx,
     viewerId,
-    primary.map((route) => [route])
+    primary.map((route) => [route]),
+    { pending, alternatives }
   );
   const foreground = !pending && roomTransport?.hasMatrix ? roomTransport : undefined;
   const matrixGroups = useMemo(() => {
@@ -253,9 +274,16 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
       if (siblings) siblings.push(route);
       else groups.set(key, [route]);
     }
-    return [...groups.values()];
+    return [...groups.values()].map((routes) =>
+      routes.sort(
+        (a, b) =>
+          // Keep Invite first; otherwise prefer a warm peer over a new discovery attempt.
+          Number(b === foreground) - Number(a === foreground) ||
+          Number(b.hasMatrixPeer) - Number(a.hasMatrixPeer)
+      )
+    );
   }, [mx, client, viewerId, roomId, foreground, roomMap, primary, primaryResults]);
-  const matrixResults = useRosters(mx, viewerId, matrixGroups, true, foreground);
+  const matrixResults = useRosters(mx, viewerId, matrixGroups, { matrix: true, foreground });
   useEffect(() => {
     if (!viewerId || !foreground) return;
     const filters = { queryKey: rosterRouteKey(mx, viewerId, foreground, true), exact: true };

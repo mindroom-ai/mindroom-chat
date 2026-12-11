@@ -34,7 +34,11 @@ vi.mock('../computer/useAgentServers', () => ({
 }));
 vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),
-  clientSessions: () => ({ send: env.send }),
+  clientSessions: () => ({
+    send: env.send,
+    probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+    abortPendingSignIn: () => undefined,
+  }),
 }));
 
 const temporary = (overrides: Partial<TemporarySecretRequest> = {}): SecretRequest => ({

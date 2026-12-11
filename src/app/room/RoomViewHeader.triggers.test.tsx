@@ -58,7 +58,11 @@ vi.mock('../computer/useRoomMindroomServer', () => ({
 }));
 vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),
-  clientSessions: () => ({ send: mocks.send }),
+  clientSessions: () => ({
+    send: mocks.send,
+    probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+    abortPendingSignIn: () => undefined,
+  }),
 }));
 vi.mock('../notifications/MarkRoomReadMenuItem', () => ({ MarkRoomReadMenuItem: () => null }));
 vi.mock('../rooms/archive/ArchiveRoomMenuItem', () => ({ ArchiveRoomMenuItem: () => null }));

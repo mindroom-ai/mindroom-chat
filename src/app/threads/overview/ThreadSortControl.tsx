@@ -1,10 +1,10 @@
-import { IconList, IconSortAscending, IconSortDescending } from '@tabler/icons-react';
 import { Text, Tooltip, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { TooltipProvider } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
+import { useFilterIconGesture } from './useFilterIconGesture';
 
 export function ThreadSortControl({
   state,
@@ -14,10 +14,20 @@ export function ThreadSortControl({
   onChange: () => void;
 }) {
   const { t } = useTranslation();
-  const sortLabel =
-    state.sortBy === 'natural'
-      ? t('mindroomUi.threads.roomThreadOverview.natural')
-      : t('mindroomUi.threads.roomThreadOverview.lastReply');
+  const natural = state.sortBy === 'natural';
+  const variant = natural
+    ? 'sort-natural'
+    : state.sortDirection === 'asc'
+      ? 'sort-asc'
+      : 'sort-desc';
+  const { gesture, bind } = useFilterIconGesture({ variant });
+  // Keep the artwork and its travel in sync until the gesture ends, not the sort itself.
+  const icon = gesture ?? variant;
+  const list = icon === 'sort-natural';
+  const ascending = icon === 'sort-asc';
+  const sortLabel = natural
+    ? t('mindroomUi.threads.roomThreadOverview.natural')
+    : t('mindroomUi.threads.roomThreadOverview.lastReply');
 
   return (
     <TooltipProvider
@@ -31,28 +41,38 @@ export function ThreadSortControl({
     >
       {(triggerRef) => (
         <button
-          ref={triggerRef}
+          {...bind(onChange, triggerRef)}
           type="button"
           className={css.SortButton}
-          onClick={onChange}
           aria-label={sortLabel}
           data-sort-by={state.sortBy}
           data-sort-direction={state.sortDirection}
         >
-          <span className={css.TightTriggerLabel}>
-            <Text as="span" size="T200">
-              {sortLabel}
-            </Text>
-          </span>
-          {state.sortBy === 'natural' ? (
-            <span className={css.TightTriggerIcon} aria-hidden="true">
-              <IconList style={iconSizeStyle(14)} stroke={1.8} />
+          <span className={css.ButtonFace}>
+            <span className={css.TightTriggerLabel}>
+              <Text as="span" size="T200">
+                {sortLabel}
+              </Text>
             </span>
-          ) : state.sortDirection === 'asc' ? (
-            <IconSortAscending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
-          ) : (
-            <IconSortDescending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
-          )}
+            <svg
+              data-icon-motion={list ? 'list' : 'sort'}
+              viewBox="0 0 24 24"
+              style={iconSizeStyle(14)}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d={list ? 'M9 6h11' : ascending ? 'M4 6h7' : 'M4 6h9'} />
+              <path d={list ? 'M9 12h11' : 'M4 12h7'} />
+              <path d={list ? 'M9 18h11' : ascending ? 'M4 18h9' : 'M4 18h7'} />
+              <path d={list ? 'M5 6v.01' : ascending ? 'M15 9l3 -3l3 3' : 'M15 15l3 3l3 -3'} />
+              <path d={list ? 'M5 12v.01' : 'M18 6v12'} />
+              {list && <path d="M5 18v.01" />}
+            </svg>
+          </span>
         </button>
       )}
     </TooltipProvider>

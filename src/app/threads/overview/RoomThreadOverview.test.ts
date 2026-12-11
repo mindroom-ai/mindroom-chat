@@ -76,11 +76,7 @@ vi.mock('@tabler/icons-react', async (importOriginal) => {
     IconInfoCircle: 'icon-info-circle',
     IconLayoutList: 'icon-layout-list',
     IconLayoutRows: 'icon-layout-rows',
-    IconLock: 'icon-lock',
-    IconLockOpen: 'icon-lock-open',
     IconMessages: 'icon-messages',
-    IconSortAscending: 'icon-sort-ascending',
-    IconSortDescending: 'icon-sort-descending',
     IconZzz: 'icon-zzz',
   };
 });
@@ -100,6 +96,9 @@ vi.mock('react-i18next', async () => {
 
 const textOf = (node: ReactTestInstance): string =>
   node.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
+
+const isFreezeButton = (node: ReactTestInstance) =>
+  node.type === 'button' && node.props['data-thread-sort-freeze'] === 'true';
 
 const makeDefaultState = (overrides?: Partial<ThreadFilterState>): ThreadFilterState => ({
   resolved: 'any',
@@ -218,9 +217,7 @@ describe('RoomThreadOverview', () => {
       renderer = create(React.createElement(RoomThreadOverview, defaultProps));
     });
 
-    expect(
-      renderer.root.findAll((node) => node.props['data-thread-sort-freeze'] === 'true')
-    ).toHaveLength(0);
+    expect(renderer.root.findAll(isFreezeButton)).toHaveLength(0);
 
     renderer.unmount();
   });
@@ -236,12 +233,9 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const freezeButton = renderer.root.find(
-      (node) => node.props['data-thread-sort-freeze'] === 'true'
-    );
+    const freezeButton = renderer.root.find(isFreezeButton);
     expect(freezeButton.props['aria-pressed']).toBe(false);
     expect(freezeButton.props['aria-label']).toBe('Lock sort order (currently Last Reply)');
-    expect(freezeButton.findAllByType('icon-lock' as never)).toHaveLength(1);
 
     renderer.unmount();
   });
@@ -258,13 +252,10 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const freezeButton = renderer.root.find(
-      (node) => node.props['data-thread-sort-freeze'] === 'true'
-    );
+    const freezeButton = renderer.root.find(isFreezeButton);
     expect(freezeButton.props.className).toContain('PauseButtonActive');
     expect(freezeButton.props['aria-pressed']).toBe(true);
     expect(freezeButton.props['aria-label']).toBe('Unlock sort order (currently Last Reply)');
-    expect(freezeButton.findAllByType('icon-lock-open' as never)).toHaveLength(1);
 
     renderer.unmount();
   });
@@ -282,9 +273,7 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const freezeButton = renderer.root.find(
-      (node) => node.props['data-thread-sort-freeze'] === 'true'
-    );
+    const freezeButton = renderer.root.find(isFreezeButton);
 
     act(() => {
       freezeButton.props.onClick();

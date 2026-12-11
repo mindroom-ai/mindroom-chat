@@ -1,102 +1,326 @@
+import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { abortDeadline } from '../lib/combineAbortSignals';
-import { STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
-import { MindroomServerError } from '../lib/mindroomRequestError';
+import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
+import {
+  DEFAULT_TIMEOUT_MS,
+  isMindroomReadRequest,
+  MindroomBodyReadError,
+  type MindroomRequestInit,
+} from '../lib/mindroomHttp';
+import { isRecord } from '../lib/isRecord';
+import {
+  cancelled,
+  isMindroomAbort,
+  MindroomServerError,
+  noAnswer,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import { onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
+import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
 
+const PROBE_TIMEOUT_MS = 2_000;
+const RESUME_MIN_HIDDEN_MS = 2_000;
+const HEADER_WATCHDOG_MS = 1_500;
+const DIRECT_FRESH_MS = 2_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
-export const INITIAL_DIRECT_BACKOFF_MS = BACKOFF_MS[0]!;
-export const isSignInFailoverStatus = (status: number) => status === 403 || status === 503;
+export const isGatewayError = (status: number) =>
+  status === 502 || status === 503 || status === 504;
+export const isSignInFailoverStatus = (status: number) => status === 403 || isGatewayError(status);
+
+export const noDirect = () => noAnswer('No direct MindRoom server is available.');
+export const timedOutBeforeDispatch = () => noAnswer('MindRoom request timed out before dispatch.');
+export const directRequestInit = ({
+  carrier: _carrier,
+  targetKey: _target,
+  timeoutMs: _timeoutMs,
+  directTimeoutMs: _directTimeoutMs,
+  background: _background,
+  idempotent: _idempotent,
+  githubProxyReadPath: _githubProxyReadPath,
+  skipDirectWhenDown: _skipDirectWhenDown,
+  ...init
+}: MindroomRequestInit): RequestInit => init;
+
+export const checkDispatch = (stop: AbortSignal, signal?: AbortSignal | null) => {
+  if (signal?.aborted) throw cancelled();
+  if (stop.aborted) throw noDirect();
+};
+
+/** Bound validation without cancelling the origin's shared probe. */
+export const validateBeforeDispatch = async <T>(
+  stop: AbortSignal,
+  caller: AbortSignal | null | undefined,
+  budget: number,
+  validate: (signal: AbortSignal) => Promise<T>
+): Promise<T> => {
+  checkDispatch(stop, caller);
+  if (budget <= 0) throw timedOutBeforeDispatch();
+  const done = new AbortController();
+  const lifetime = combineAbortSignals(done.signal, caller, stop);
+  const deadline = Number.isFinite(budget) ? abortDeadline(budget, lifetime.signal) : undefined;
+  const signal = deadline?.signal ?? lifetime.signal;
+  try {
+    return await untilAborted(validate(signal), signal);
+  } catch (error) {
+    checkDispatch(stop, caller);
+    throw deadline?.expired() ? timedOutBeforeDispatch() : error;
+  } finally {
+    done.abort();
+    deadline?.stop();
+    lifetime.cleanup();
+  }
+};
+
+export type DirectResponseOptions = { buffered: boolean; canFallback: boolean };
+
+export const directLifetime = (
+  init: MindroomRequestInit,
+  stop: AbortSignal,
+  watchdog: AbortSignal,
+  { buffered, canFallback }: DirectResponseOptions
+) => {
+  const { signal: caller, directTimeoutMs, timeoutMs, githubProxyReadPath } = init;
+  const read = isMindroomReadRequest(init);
+  // Origin health does not guarantee that an individual endpoint will send headers or a body.
+  const defaultTimeout =
+    (canFallback && read) || githubProxyReadPath ? DEFAULT_TIMEOUT_MS : Infinity;
+  const timeout = Math.min(
+    directTimeoutMs ?? timeoutMs ?? defaultTimeout,
+    !read && Number.isFinite(timeoutMs) ? timeoutMs! : Infinity
+  );
+  // For a raw response, keep caller aborts after detaching our own lifetimes.
+  const rawCaller = !buffered && typeof AbortSignal.any === 'function' ? caller : undefined;
+  const lifetime = combineAbortSignals(rawCaller ? undefined : caller, stop, watchdog);
+  const deadline =
+    buffered && Number.isFinite(timeout) ? abortDeadline(timeout, lifetime.signal) : undefined;
+  return {
+    signal: rawCaller
+      ? AbortSignal.any([rawCaller, lifetime.signal])
+      : (deadline?.signal ?? lifetime.signal),
+    expired: () => deadline?.expired() ?? false,
+    release(handedOff: boolean) {
+      deadline?.stop();
+      if (handedOff) {
+        lifetime.detach(stop);
+        lifetime.detach(watchdog);
+      } else lifetime.cleanup();
+    },
+  };
+};
+
+export const directFailover = (
+  error: unknown,
+  response: Response | undefined,
+  {
+    signInFailed,
+    expired,
+    watchdogAborted,
+  }: {
+    signInFailed: boolean;
+    expired: boolean;
+    watchdogAborted: boolean;
+  }
+) => {
+  const refusal = !response && error instanceof MindroomServerError && error.status !== 0;
+  const signInFailover = refusal && signInFailed && isSignInFailoverStatus(error.status);
+  const failure =
+    (watchdogAborted || expired) && !refusal
+      ? noAnswer('MindRoom direct HTTP request timed out.')
+      : error;
+  if (!(failure instanceof MindroomServerError) || isMindroomAbort(failure)) throw failure;
+  const lostResponse =
+    failure.status === 0 && (!response || expired || failure instanceof MindroomBodyReadError);
+  if (!signInFailover && !lostResponse) throw failure;
+  // An individual deadline is not liveness evidence and must not abort a shared sign-in.
+  const evidence = !response && !watchdogAborted && (!expired || signInFailover);
+  const reason = signInFailover ? 'signin' : 'unreachable';
+  return { failure, demote: evidence ? reason : undefined } as const;
+};
+
+type DirectCarrierState =
+  | { kind: 'unknown' }
+  | { kind: 'direct'; lastOkAt: number; unverified: boolean }
+  | {
+      kind: 'matrix';
+      step: number;
+      nextProbeAt: number;
+      reason: 'unreachable' | 'signin';
+      unverified: boolean;
+    };
+
+const checkProbe = async (direct: ClientSessions, stop: AbortSignal): Promise<boolean> => {
+  const deadline = abortDeadline(PROBE_TIMEOUT_MS, stop);
+  let response: Response | undefined;
+  try {
+    response = await direct.probe('/api/client-sessions/health', {
+      method: 'GET',
+      redirect: 'error',
+      signal: deadline.signal,
+    });
+    if (response.status !== 200 || deadline.signal.aborted) return false;
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0];
+    if (contentType?.trim().toLowerCase() !== 'application/json') return false;
+    const json: unknown = await untilAborted(response.json(), deadline.signal);
+    return isRecord(json) && json.status === 'ok' && json.service === 'mindroom';
+  } catch {
+    return false;
+  } finally {
+    // Abort reaches a real fetch even while JSON parsing holds the body's reader.
+    if (response?.body && !response.body.locked && !response.bodyUsed)
+      void response.body.cancel().catch(() => undefined);
+    deadline.stop();
+  }
+};
 
 export class DirectOriginHealth {
-  backoff = { step: 0, retryAt: 0 };
-
-  // Entries are scoped to a route and operation, but a link change invalidates all of them.
-  readonly hedgeBackoffs = new Map<string, number>();
-
-  usedHybrid = false;
+  state: DirectCarrierState = { kind: 'unknown' };
 
   linkGeneration = 0;
 
-  private revalidationRequired = false;
+  private direct?: ClientSessions;
 
-  private probe?: { stop: AbortController; pending: Promise<MindroomServerError | undefined> };
+  private readonly headerlessReplays = new Map<() => boolean, () => void>();
 
-  get pendingProbe() {
-    return this.probe?.pending;
+  private inFlightProbe?: {
+    generation: number;
+    stop: AbortController;
+    promise: Promise<boolean>;
+  };
+
+  get probing() {
+    return this.inFlightProbe !== undefined;
   }
 
-  get needsRevalidation() {
-    const { step, retryAt } = this.backoff;
-    return this.revalidationRequired || (step > 0 && Date.now() >= retryAt);
+  remember(direct: ClientSessions) {
+    this.direct = direct;
+  }
+
+  private invalidateLink() {
+    this.linkGeneration += 1;
+    this.inFlightProbe?.stop.abort();
+    this.inFlightProbe = undefined;
   }
 
   reset() {
-    this.backoff = { step: 0, retryAt: 0 };
-    this.revalidationRequired = false;
-    this.probe?.stop.abort();
-    this.probe = undefined;
+    this.invalidateLink();
+    this.state = { kind: 'unknown' };
   }
 
-  linkChanged() {
-    this.linkGeneration += 1;
-    const revalidate =
-      this.usedHybrid || this.revalidationRequired || this.backoff.step > 0 || !!this.probe;
-    this.reset();
-    this.hedgeBackoffs.clear();
-    this.revalidationRequired = revalidate;
+  linkChanged(configured: boolean) {
+    this.invalidateLink();
+    this.direct?.abortPendingSignIn();
+    if (this.state.kind === 'unknown') return;
+    this.state = { ...this.state, unverified: true };
+    // A cached route alone doesn't justify probing an unconfigured origin.
+    const requested = [...this.headerlessReplays.keys()].some((pending) => pending());
+    if (this.direct && (configured || requested)) void this.probe(this.direct);
   }
 
-  advanceBackoff(started: DirectOriginHealth['backoff'], probeFailed = false) {
-    const now = Date.now();
-    // An attempt from an older failure wave cannot advance the schedule, even after expiry.
-    if (started !== this.backoff || now < started.retryAt) return;
-    this.backoff = {
-      retryAt: now + BACKOFF_MS[started.step]!,
-      step: Math.min(started.step + 1, BACKOFF_MS.length - 1),
+  recordDirectOk(generation: number) {
+    if (generation !== this.linkGeneration) return;
+    this.state = { kind: 'direct', lastOkAt: Date.now(), unverified: false };
+  }
+
+  demoteToMatrix(generation: number, reason: 'unreachable' | 'signin') {
+    if (generation !== this.linkGeneration) return;
+    // Change carrier without cancelling sign-in for callers that still need Direct.
+    const { state } = this;
+    // Concurrent failures are one wave. A sign-in refusal can extend a network cooldown.
+    if (
+      state.kind === 'matrix' &&
+      Date.now() < state.nextProbeAt &&
+      (reason === 'unreachable' || state.reason === reason)
+    ) {
+      this.state = { ...state, unverified: false };
+    } else {
+      this.backOffMatrix(reason);
+    }
+    for (const [pending, abort] of this.headerlessReplays) {
+      if (pending()) abort();
+    }
+  }
+
+  private backOffMatrix(reason: 'unreachable' | 'signin') {
+    const { state } = this;
+    const max = BACKOFF_MS.length - 1;
+    const step =
+      reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
+    this.state = {
+      kind: 'matrix',
+      step,
+      nextProbeAt: Date.now() + BACKOFF_MS[step]!,
+      reason,
+      unverified: false,
     };
-    this.revalidationRequired ||= probeFailed;
   }
 
-  probeReachability(direct: ClientSessions, force = false) {
-    if (this.probe) return this.probe.pending;
-    const started = this.backoff;
-    if (!force && Date.now() < started.retryAt) return undefined;
-    const stop = new AbortController();
-    const deadline = abortDeadline(STATUS_READ_TIMEOUTS.directTimeoutMs, stop.signal);
-    const pending = direct
-      .send('/api/plugins', { method: 'GET', signal: deadline.signal })
-      .then(
-        () => {
-          // Any target HTTP response proves reachability; abort the unused response body.
-          if (!deadline.signal.aborted) this.reset();
-          return undefined;
-        },
-        (error: unknown) => {
-          if (stop.signal.aborted) return undefined;
-          // Target HTTP replies resolve; a nonzero error here comes from session acquisition.
-          if (
-            error instanceof MindroomServerError &&
-            error.status !== 0 &&
-            !isSignInFailoverStatus(error.status)
-          ) {
-            this.reset();
-            return error;
-          }
-          this.advanceBackoff(started, true);
-          return undefined;
-        }
-      )
-      .finally(() => {
-        deadline.stop();
-        if (this.probe?.stop === stop) this.probe = undefined;
+  async waitForProbe(direct: ClientSessions, signal: AbortSignal): Promise<boolean> {
+    while (!signal.aborted) {
+      const generation = this.linkGeneration;
+      const result = await untilAborted(this.probe(direct), signal);
+      if (this.linkGeneration !== generation) continue;
+      return result;
+    }
+    throw cancelled();
+  }
+
+  watchHeaders(
+    direct: ClientSessions,
+    headerless: () => boolean,
+    abortForFallback?: () => void
+  ): () => void {
+    let stopped = false;
+    const pending = () => !stopped && headerless();
+    if (abortForFallback) this.headerlessReplays.set(pending, abortForFallback);
+    const check = () => {
+      if (!pending()) return;
+      const { state, linkGeneration } = this;
+      if (state.kind === 'matrix') {
+        abortForFallback?.();
+        return;
+      }
+      const freshFor =
+        state.kind === 'direct' && !state.unverified
+          ? state.lastOkAt + DIRECT_FRESH_MS - Date.now()
+          : 0;
+      if (freshFor > 0) {
+        timer = setTimeout(check, freshFor);
+        return;
+      }
+      void this.probe(direct).then(() => {
+        // A stale probe says nothing about the new link. Check its recovery instead.
+        if (linkGeneration !== this.linkGeneration) check();
       });
-    this.probe = { stop, pending };
-    return pending;
+    };
+    let timer = setTimeout(check, HEADER_WATCHDOG_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      this.headerlessReplays.delete(pending);
+    };
+  }
+
+  probe(direct: ClientSessions): Promise<boolean> {
+    if (this.inFlightProbe) return this.inFlightProbe.promise;
+    const generation = this.linkGeneration;
+    const stop = new AbortController();
+    const promise = (async () => {
+      try {
+        const ok = await checkProbe(direct, stop.signal);
+        if (stop.signal.aborted) return false;
+        if (ok) this.recordDirectOk(generation);
+        else this.demoteToMatrix(generation, 'unreachable');
+        return ok;
+      } finally {
+        if (this.inFlightProbe?.generation === generation) this.inFlightProbe = undefined;
+      }
+    })();
+    this.inFlightProbe = { generation, stop, promise };
+    return promise;
   }
 }
 
@@ -114,25 +338,48 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   const origins = new Map<string, DirectOriginHealth>();
   let stopped = false;
   const changed = () => {
-    if (!stopped) origins.forEach((health) => health.linkChanged());
+    if (stopped) return;
+    const configured = configuredComputerServiceOrigins(mx.getUserId() ?? '');
+    origins.forEach((health, origin) => health.linkChanged(configured.includes(origin)));
   };
   const native = Capacitor.isNativePlatform();
+  let hiddenAt: number | undefined;
+  const active = (isActive: boolean) => {
+    if (!isActive) {
+      hiddenAt ??= Date.now();
+    } else {
+      const since = hiddenAt;
+      hiddenAt = undefined;
+      if (since !== undefined && Date.now() - since >= RESUME_MIN_HIDDEN_MS) changed();
+    }
+  };
   const window = native ? undefined : globalThis.window;
-  window?.addEventListener('online', changed);
-  const handle = native
-    ? Network.addListener('networkStatusChange', (status) => {
-        if (status.connected) changed();
-      })
-    : undefined;
-  void handle?.catch(() => undefined);
+  const document = window?.document;
+  const visibility = () => active(document?.visibilityState === 'visible');
+  // Start recovery before query refetch listeners, even if they registered first.
+  window?.addEventListener('online', changed, true);
+  document?.addEventListener('visibilitychange', visibility, true);
+  if (document) visibility();
+  const handles = native
+    ? [
+        Network.addListener('networkStatusChange', ({ connected }) => {
+          if (connected) changed();
+        }),
+        NativeApp.addListener('appStateChange', ({ isActive }) => active(isActive)),
+      ]
+    : [];
+  handles.forEach((handle) => void handle.catch(() => undefined));
   const unregister = onClientClose(mx, () => disposeMindroomTransports(mx));
   const state = {
     routes,
     origins,
     stopWatching: () => {
       stopped = true;
-      window?.removeEventListener('online', changed);
-      void handle?.then((listener) => listener.remove()).catch(() => undefined);
+      window?.removeEventListener('online', changed, true);
+      document?.removeEventListener('visibilitychange', visibility, true);
+      handles.forEach(
+        (handle) => void handle.then((listener) => listener.remove()).catch(() => undefined)
+      );
       unregister();
     },
   };

@@ -208,7 +208,7 @@ describe('room-aware agent trust', () => {
     return room;
   };
 
-  it('updates both hooks when custom discovery settles and when the trust client disposes', () => {
+  it('updates both hooks when custom discovery settles and when the trust client disposes', async () => {
     const room = storedRoom();
     const custom = '@helper:example.org';
     const foreign = '@mindroom_helper:foreign.example';
@@ -217,12 +217,14 @@ describe('room-aware agent trust', () => {
     );
     const dispose = registerTrustClient(room.client);
     try {
-      const { result: version } = renderHook(() => useAgentTrustVersion(room.roomId));
-      const { result: agent } = renderHook(() => ({
-        custom: useRoomMindroomAgent(room, custom),
-        foreign: useRoomMindroomAgent(room, foreign),
+      const { version, agent, active } = await act(async () => ({
+        version: renderHook(() => useAgentTrustVersion(room.roomId)).result,
+        agent: renderHook(() => ({
+          custom: useRoomMindroomAgent(room, custom),
+          foreign: useRoomMindroomAgent(room, foreign),
+        })).result,
+        active: renderHook(() => useHasActiveRoomMindroomAgent(room)).result,
       }));
-      const { result: active } = renderHook(() => useHasActiveRoomMindroomAgent(room));
       const initial = version.current;
       expect(agent.current).toEqual({ custom: false, foreign: false });
       expect(active.current).toBe(false);
@@ -239,7 +241,7 @@ describe('room-aware agent trust', () => {
       expect(agent.current).toEqual({ custom: false, foreign: false });
       expect(active.current).toBe(false);
     } finally {
-      dispose();
+      act(dispose);
     }
   });
 
@@ -251,7 +253,7 @@ describe('room-aware agent trust', () => {
     expect(result.current).toEqual([false, false]);
   });
 
-  it('updates active agent presence on joins and leaves without a trust version change', () => {
+  it('updates active agent presence on joins and leaves without a trust version change', async () => {
     const room = storedRoom();
     const { client } = room;
     client.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomStateEvent.Members]);
@@ -260,7 +262,9 @@ describe('room-aware agent trust', () => {
     });
     const dispose = registerTrustClient(client);
     try {
-      const { result } = renderHook(() => useHasActiveRoomMindroomAgent(room));
+      const { result } = await act(async () =>
+        renderHook(() => useHasActiveRoomMindroomAgent(room))
+      );
       const version = getAgentTrustVersion();
       const agent = '@mindroom_helper:example.org';
       expect(result.current).toBe(false);

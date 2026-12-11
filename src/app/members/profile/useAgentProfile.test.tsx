@@ -156,6 +156,8 @@ describe('useAgentProfile', () => {
     vi.useFakeTimers();
     const apiUrl = 'https://mindroom.example';
     const fetchProfile = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/api/client-sessions/health'))
+        return Response.json({ status: 'ok', service: 'mindroom' });
       if (String(url).endsWith('/api/client-sessions'))
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
       return new Promise<Response>((_, reject) => {
@@ -212,7 +214,9 @@ describe('useAgentProfile', () => {
       await act(async () => vi.advanceTimersByTimeAsync(7_999));
       expect(result.current.status).toBe('loading');
       expect(peer.onHello).not.toHaveBeenCalled();
-      const profileSignal = fetchProfile.mock.lastCall?.[1]?.signal;
+      const profileSignal = fetchProfile.mock.calls.find(([url]) =>
+        String(url).endsWith('/profile')
+      )?.[1]?.signal;
       expect(profileSignal?.aborted).toBe(false);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);

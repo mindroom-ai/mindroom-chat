@@ -7,12 +7,9 @@ import {
   untilAborted,
 } from '../lib/mindroomRequestError';
 import { isMindroomRead } from '../lib/isMindroomRead';
-import { getClientConfig } from '../config/useClientConfig';
-import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
-import { resolveComputerApiUrl } from './api';
-import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { configuredComputerServiceOrigins } from './computerServiceSettings';
 
 const SESSIONS_PATH = '/api/client-sessions';
 /** A session is renewed this long before the server lets it run out. */
@@ -72,7 +69,7 @@ export class ClientSessions {
 
   private session?: ClientSession;
 
-  private signingIn?: { promise: Promise<ClientSession>; refusal?: number };
+  private signingIn?: { stop: AbortController; promise: Promise<ClientSession>; refusal?: number };
 
   /** The session a websocket offered and that closed before it opened, which may have ended. */
   private unverified?: ClientSession;
@@ -114,11 +111,23 @@ export class ClientSessions {
     }
   }
 
-  private async signIn(onRefusal: (status: number) => void): Promise<ClientSession> {
-    const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), SIGN_IN_TIMEOUT_MS);
+  probe(path: string, init: RequestInit): Promise<Response> {
+    return this.fetch(this.url(path).href, { ...init, headers: { Accept: 'application/json' } });
+  }
+
+  abortPendingSignIn(): void {
+    const pending = this.signingIn;
+    this.signingIn = undefined;
+    pending?.stop.abort();
+  }
+
+  private async signIn(
+    stop: AbortController,
+    onRefusal: (status: number) => void
+  ): Promise<ClientSession> {
+    const timer = setTimeout(() => stop.abort(), SIGN_IN_TIMEOUT_MS);
     try {
-      return await this.exchange(timeout.signal, onRefusal);
+      return await this.exchange(stop.signal, onRefusal);
     } catch (error) {
       if (isMindroomAbort(error)) throw noAnswer('MindRoom sign-in timed out.');
       throw error;
@@ -167,14 +176,18 @@ export class ClientSessions {
     if (signal?.aborted) return Promise.reject(cancelled());
     this.session = undefined;
     if (!this.signingIn) {
+      const stop = new AbortController();
       const pending: NonNullable<ClientSessions['signingIn']> = {
-        promise: this.signIn((status) => {
+        stop,
+        promise: this.signIn(stop, (status) => {
           pending.refusal = status;
         })
           .then((session) => {
-            if (this.revoked) {
+            if (stop.signal.aborted || this.revoked) {
               void this.sendNow(SESSIONS_PATH, { method: 'DELETE' }, session);
-              throw noAnswer('Signed out of MindRoom.');
+              throw noAnswer(
+                stop.signal.aborted ? 'MindRoom sign-in cancelled.' : 'Signed out of MindRoom.'
+              );
             }
             this.issued.forEach((old) => {
               if (old.expiresAt <= Date.now()) this.issued.delete(old);
@@ -184,7 +197,7 @@ export class ClientSessions {
             return session;
           })
           .finally(() => {
-            this.signingIn = undefined;
+            if (this.signingIn === pending) this.signingIn = undefined;
           }),
       };
       this.signingIn = pending;
@@ -244,12 +257,15 @@ export class ClientSessions {
    * about to run out. `refused`: a token the server answered 401, which is dropped first if still
    * held, so a new sign-in replaces it. Rejects as `send` does when the sign-in fails.
    */
-  async token({
-    signal,
-    refused,
-  }: { signal?: AbortSignal; refused?: string } = {}): Promise<string> {
+  async token(
+    { signal, refused }: { signal?: AbortSignal; refused?: string } = {},
+    onSignIn?: () => void
+  ): Promise<string> {
     if (this.session && this.session.token === refused) this.forget(this.session);
-    return (await this.currentSession(signal)).token;
+    const cached = this.session;
+    const session = await this.currentSession(signal);
+    if (cached !== session) onSignIn?.();
+    return session.token;
   }
 
   /**
@@ -343,17 +359,6 @@ export class ClientSessions {
 const shared = new WeakMap<MatrixClient, Map<string, ClientSessions>>();
 
 /**
- * Whether `apiUrl` is a MindRoom server configured now: the deployment's
- * (`mindroom.computers.apiUrl`) or the person's in Settings. Any other is one only the room's agents
- * published, whose tokens only a homeserver that binds them may give.
- */
-const isConfigured = (mx: MatrixClient, apiUrl: string): boolean =>
-  [
-    getClientConfig()?.mindroom?.computers?.apiUrl,
-    getImperativeJotaiStore().get(getComputerServicePreferenceAtom(mx.getUserId() ?? '')),
-  ].some((url) => resolveComputerApiUrl(url ?? undefined) === apiUrl);
-
-/**
  * The account's client session with the MindRoom server at `apiUrl`, shared by every caller that
  * passes the same `apiUrl`. Each sign-in asks for a token the homeserver binds unless the server is
  * configured at that moment.
@@ -366,7 +371,9 @@ export const clientSessions = (mx: MatrixClient, apiUrl: string): ClientSessions
     new ClientSessions({
       apiUrl,
       getOpenIdToken: () =>
-        requestAudienceOpenIdToken(mx, apiUrl, { requireBinding: !isConfigured(mx, apiUrl) }),
+        requestAudienceOpenIdToken(mx, apiUrl, {
+          requireBinding: !configuredComputerServiceOrigins(mx.getUserId() ?? '').includes(apiUrl),
+        }),
     });
   servers.set(apiUrl, sessions);
   return sessions;

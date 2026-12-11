@@ -87,12 +87,13 @@ export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] 
 /** Older servers reply with 404; other HTTP/envelope failures are not evidence of missing support. */
 export const fetchClientTriggers = (
   transport: MindroomFetch,
-  signal: AbortSignal
+  signal: AbortSignal,
+  route?: Pick<MindroomRequestInit, 'skipDirectWhenDown'>
 ): Promise<ClientTriggerRooms | 'unsupported' | null> =>
   readMindroomResponse(
     transport,
     '/api/client/triggers',
-    { signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
+    { ...route, signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
     async (res) => {
       if (res.status === 404) return 'unsupported';
       if (!res.ok) return null;

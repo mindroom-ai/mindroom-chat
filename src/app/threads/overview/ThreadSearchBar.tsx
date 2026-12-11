@@ -7,8 +7,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from 'react';
-import { IconSearch } from '@tabler/icons-react';
-import { Text, Tooltip, toRem } from 'folds';
+import { Icon, Icons, Text, Tooltip, toRem } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
@@ -19,6 +18,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import { threadFilterFreeTextSpan } from '../../event-store/threads/threadFilterDsl';
 import { isComposingKey } from '../../shortcuts/shortcuts';
 import * as css from './RoomThreadOverview.css';
+import { useFilterIconGesture } from './useFilterIconGesture';
 
 export type ThreadSearchBarHandle = {
   openAndFocus: () => void;
@@ -49,6 +49,7 @@ export function ThreadSearchBar({
 }) {
   const { t } = useTranslation();
   const composing = useComposingCheck();
+  const { bind } = useFilterIconGesture();
   // Collapsed until asked for, even while a query filters; the button then shows that it does.
   const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -126,18 +127,25 @@ export function ThreadSearchBar({
       >
         {(triggerRef) => (
           <button
-            ref={triggerRef}
-            type="button"
-            className={classNames(css.InfoButton, filtering && css.SearchButtonFiltering)}
-            onClick={() => {
+            {...bind(() => {
               setExpanded(!expanded);
               if (expanded) onToggleCollapse?.();
-            }}
+            }, triggerRef)}
+            type="button"
+            className={classNames(css.InfoButton, filtering && css.SearchButtonFiltering)}
             aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
             aria-expanded={expanded}
             data-search-toggle="true"
           >
-            <IconSearch style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
+            <span className={css.ButtonFace}>
+              <Icon
+                src={Icons.Search}
+                size="Inherit"
+                style={iconSizeStyle(14)}
+                aria-hidden="true"
+                data-icon-motion="search"
+              />
+            </span>
           </button>
         )}
       </TooltipProvider>

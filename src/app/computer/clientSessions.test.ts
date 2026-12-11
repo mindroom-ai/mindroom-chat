@@ -341,6 +341,46 @@ describe('ClientSessions.send', () => {
     );
   });
 
+  it('aborts the active exchange without clearing a replacement that other waiters have joined', async () => {
+    const server = fakeServer();
+    const replacement = pending();
+    server.request
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockImplementationOnce(async () => {
+        await replacement.promise;
+        return json({ session_token: 'replacement', expires_at: Date.now() / 1000 + 3600 });
+      });
+    const direct = sessions(server);
+    const first = expect(direct.token()).rejects.toMatchObject({ status: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    const oldSignal = server.request.mock.calls[0]?.[1]?.signal;
+    direct.abortPendingSignIn();
+    expect(oldSignal?.aborted).toBe(true);
+    const next = direct.token();
+    await first;
+    const joins = direct.token();
+    replacement.resolve();
+    await expect(Promise.all([next, joins])).resolves.toEqual(['replacement', 'replacement']);
+    expect(server.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('revokes a session issued just as the pending sign-in is cancelled', async () => {
+    const server = fakeServer();
+    const store = sessions(server);
+    const response = json({});
+    vi.spyOn(response, 'json').mockResolvedValueOnce({
+      get session_token() {
+        store.abortPendingSignIn(); // The exchange has the token but has not published the session.
+        return 'orphan';
+      },
+      expires_at: NOW / 1000 + 3600,
+    });
+    server.request.mockResolvedValueOnce(response);
+
+    await expect(store.send('/api/plugins')).rejects.toThrow('MindRoom sign-in cancelled.');
+    expect(server.routes()).toEqual([`DELETE ${API_URL}/api/client-sessions Bearer orphan`]);
+  });
+
   it('times out a stalled sign-in body and signs in again on the next send', async () => {
     const server = fakeServer();
     const store = sessions(server);
