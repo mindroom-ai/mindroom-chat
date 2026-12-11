@@ -117,6 +117,8 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     ids.forEach((rootId) => {
       if (current.fetched.has(rootId)) return;
       current.fetched.add(rootId);
+      const onAbort = () => current.fetched.delete(rootId);
+      signal.addEventListener('abort', onAbort, { once: true });
       void fetchAndPersistThreadContent({
         mx,
         scheduler: syncEngine.scheduler,
@@ -132,10 +134,14 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         onStoreThreadSummary: (...args) => latestRef.current.onStoreThreadSummary(...args),
       }).then(
         (result) => {
-          // A fetch stopped when leaving the room or filter is asked again next time.
-          if (!result && !proceed()) current.fetched.delete(rootId);
+          signal.removeEventListener('abort', onAbort);
+          // Retry interrupted fetches without forgetting requests from a newer effect.
+          if (!result && current.signal === signal && !proceed()) current.fetched.delete(rootId);
         },
-        () => undefined
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          if (current.signal === signal && !proceed()) current.fetched.delete(rootId);
+        }
       );
     });
   }).current;

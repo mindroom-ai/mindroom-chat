@@ -119,7 +119,8 @@ export const readRawThreadReplies = (
     }
     const silent = resolved
       ? isSilentScheduledEvent(resolved, room)
-      : isSilentScheduledRawEvent({ ...reply, content }, room);
+      : isSilentScheduledRawEvent(reply, room) ||
+        isSilentScheduledRawEvent({ ...reply, content }, room);
     if (!silent && !isThreadSummaryContent(content ?? {})) writerIds.add(reply.sender);
   }
   return {

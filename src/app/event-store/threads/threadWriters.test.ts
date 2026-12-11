@@ -123,6 +123,24 @@ describe('readRawThreadReplies', () => {
         replyCount: 2,
         writerIds: [BEN],
       });
+      const editedWake = {
+        ...wake.event,
+        unsigned: {
+          'm.relations': {
+            'm.replace': {
+              ...reply(CY).event,
+              content: {
+                'm.relates_to': { rel_type: 'm.replace', event_id: wake.getId() },
+                'm.new_content': { msgtype: 'm.text', body: 'Edited wake' },
+              },
+            },
+          },
+        },
+      };
+      expect(readRawThreadReplies([visible.event, editedWake], ROOT, undefined, room)).toEqual({
+        replyCount: 2,
+        writerIds: [BEN],
+      });
     } finally {
       setKnownMindroomAgents(ADA, new Set());
     }
