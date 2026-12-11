@@ -6251,11 +6251,8 @@ describe("RoomInput as Home's ask field", () => {
       const caption = paste ? `${paste.marker} Please review` : 'Please review';
       stageComposerText(caption);
       if (paste) {
-        editor.children = [
-          {
-            type: 'paragraph',
-            children: [paste as unknown as Descendant, { text: ' Please review' }],
-          },
+        customEditorState.editor!.children = [
+          { type: 'paragraph', children: [paste, { text: ' Please review' }] },
         ];
       }
       resetEditorOnNextSend();
