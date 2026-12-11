@@ -186,11 +186,11 @@ it('keeps one dictation capsule in RoomInput until that composer unmounts', () =
     });
 
     expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Retry', exact: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(screen.getAllByText(retryLabel)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: retryLabel })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.queryByRole('heading', { name: 'Starting thread' })).toBeNull();
     expect(screen.getByRole('button', { name: retryLabel })).toBe(composerRetry);
     expect(readPendingSubmission(client, submissionId)?.phase).toBe('failed');
