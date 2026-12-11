@@ -1155,6 +1155,41 @@ it('does not let a direct body from before reconnect clear the new link probe', 
   }
 });
 
+it.each([
+  ['hedge', 8_000, undefined],
+  ['direct timeout', 3_000, 3_000],
+] as const)(
+  'does not back off the new link when an old POST falls back after a %s',
+  async (_reason, fallbackAt, directTimeoutMs) => {
+    vi.useFakeTimers();
+    const { matrix, direct, transport } = realHybrid();
+    try {
+      await transport.send(getPath, { carrier: 'matrix' }); // Warm Matrix.
+      await direct.sessions.token();
+      direct.request.mockClear();
+      direct.target.mockReturnValueOnce(deferredResponse().promise);
+      const init = { ...replayablePost, directTimeoutMs };
+      const old = transport.request(RPC, init);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(direct.target).toHaveBeenCalledOnce();
+
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(fallbackAt - 1_000);
+      await expect(old).resolves.toEqual({ name: 'code' });
+      expect(matrix.requests.at(-1)).toMatchObject({ path: RPC, method: 'POST' });
+      await expect(transport.request(RPC, init)).resolves.toEqual({ plugins: [] });
+      expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
+        ORIGIN + RPC,
+        `${ORIGIN}/api/plugins`,
+        ORIGIN + RPC,
+      ]);
+      expect(matrix.put).toHaveBeenCalledTimes(2); // The warm-up and old POST only.
+    } finally {
+      closeClient(matrix.mx);
+    }
+  }
+);
+
 it('keeps same-path raw reads on Matrix while a headerless hedge probes direct', async () => {
   vi.useFakeTimers();
   const { request, send, target, transport } = fake();
@@ -1269,7 +1304,13 @@ it.each(['slow', 'failed'] as const)(
       [`${ORIGIN}/api/plugins`, 'GET'],
       [ORIGIN + RPC, 'POST'],
     ]);
-    expect(send).toHaveBeenCalledExactlyOnceWith(RPC, expect.objectContaining(replayablePost));
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      RPC,
+      expect.objectContaining({
+        ...replayablePost,
+        timeoutMs: verdict === 'slow' ? 62_000 : 70_000,
+      })
+    );
   }
 );
 
@@ -1296,6 +1337,39 @@ it('falls back before write dispatch when sign-in fails after a successful probe
   await transport.send(PATH);
   expect(send).toHaveBeenCalledTimes(3); // Sign-in failure put direct back in origin backoff.
   expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('does not send a write over Matrix when direct sign-in exhausts its deadline', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn, target, send } = fake();
+  signIn.mockReturnValueOnce(deferredResponse().promise);
+  send.mockResolvedValueOnce(Response.json('matrix'));
+  const answer = transport
+    .request(PATH, { method: 'POST', timeoutMs: 10_000 })
+    .catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(send).not.toHaveBeenCalled();
+  expect(await answer).toMatchObject({
+    message: 'MindRoom request timed out before dispatch.',
+    status: 0,
+    outcomeUnknown: undefined,
+  });
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(target).not.toHaveBeenCalled();
+});
+
+it('passes the remaining write budget to Matrix when direct sign-in fails', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn, target, send } = fake();
+  signIn.mockImplementationOnce(async () => {
+    throw await after(3_000, () => new TypeError('offline'));
+  });
+  send.mockResolvedValueOnce(Response.json('matrix'));
+  const pending = transport.request(PATH, { method: 'POST', timeoutMs: 10_000 });
+  await vi.advanceTimersByTimeAsync(3_000);
+  await expect(pending).resolves.toBe('matrix');
+  expect(target).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method: 'POST', timeoutMs: 7_000 });
 });
 
 it('bounds mutation probe waits without dispatching or aborting the shared probe', async () => {
@@ -1661,7 +1735,7 @@ it.each([false, true])(
       ({ signal } = {}) =>
         new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
     );
-    const init = { method: 'POST', idempotent, timeoutMs: 8_000 };
+    const init = { method: 'POST', idempotent, directTimeoutMs: 8_000, timeoutMs: 10_000 };
     const pending = expect(transport.withResponse(RPC, init, (res) => res.text()));
     const settled = idempotent
       ? pending.resolves.toBe('matrix')

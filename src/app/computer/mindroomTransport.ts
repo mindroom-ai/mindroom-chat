@@ -95,6 +95,7 @@ type MatrixRead<T> = { ok: boolean; value: T };
 type WriteCarrierSelection = { carrier: MindroomCarrierKind; raced: boolean };
 type DirectAttempt = {
   buffered: boolean;
+  generation: number;
   operation?: string;
   replayable: boolean;
   headersReceived: boolean;
@@ -375,7 +376,6 @@ export class MindroomTransport {
       selection = await this.resolveWriteCarrier(direct, init, startedAt, hedgeRetryAt);
       this.checkDispatch(init.signal);
     }
-    const dispatchInit = read ? init : withRemainingWriteTimeout(init, startedAt);
     const useMatrixFirst = selection
       ? selection.carrier === 'matrix'
       : canFallback && Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
@@ -383,21 +383,23 @@ export class MindroomTransport {
     const sendMatrix = (signal = init.signal) => {
       this.checkDispatch(signal);
       if (!this.matrix || carrier === 'direct' || requiresIntegrity) throw noDirect();
+      const base = read ? init : withRemainingWriteTimeout(init, startedAt);
       // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
       validateMindroomPath(path);
-      const matrixInit = signal === init.signal ? dispatchInit : { ...dispatchInit, signal };
-      return this.matrix.send(path, matrixInit);
+      return this.matrix.send(path, signal === init.signal ? base : { ...base, signal });
     };
     const consumeMatrix = (response: Response, signal?: AbortSignal | null) =>
       untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
     if (direct && carrier !== 'matrix' && !useMatrixFirst) {
       const generation = this.directHealth.linkGeneration;
-      const { directTimeoutMs, timeoutMs } = dispatchInit;
+      const directDispatch = read ? init : withRemainingWriteTimeout(init, startedAt);
+      const { directTimeoutMs, timeoutMs } = directDispatch;
       const timeout = directTimeoutMs ?? timeoutMs ?? (githubPath ? DEFAULT_TIMEOUT_MS : undefined);
       const attemptMs = buffered && Number.isFinite(timeout) ? timeout : undefined;
       const directInit = directRequestInit(init);
       const attempt: DirectAttempt = {
         buffered,
+        generation,
         operation,
         replayable,
         headersReceived: false,
@@ -436,7 +438,12 @@ export class MindroomTransport {
           },
           () => {
             attempt.succeeded = false;
-            if (attempt.headersReceived || this.disposed) return;
+            if (
+              attempt.headersReceived ||
+              this.disposed ||
+              this.directHealth.linkGeneration !== generation
+            )
+              return;
             this.backOffOperation(operation);
             if (read) void this.directHealth.probeReachability(direct);
           }
@@ -557,7 +564,7 @@ export class MindroomTransport {
         )
       )
         throw failure;
-      if (fallback && !this.disposed) {
+      if (fallback && !this.disposed && this.directHealth.linkGeneration === attempt.generation) {
         if (!attempt.headersReceived && !expired) {
           this.directHealth.advanceBackoff(started);
         } else {
