@@ -253,6 +253,14 @@
     "textViewer": {
       "close": "Chiudi"
     },
+    "markdownViewer": {
+      "viewMode": "Modalità di visualizzazione",
+      "rendered": "Formattato",
+      "raw": "Sorgente",
+      "download": "Scarica",
+      "retryDownload": "Riprova download",
+      "tooLargeToRender": "Il file è troppo grande per un’anteprima formattata. Viene mostrato il testo sorgente."
+    },
     "eventSourceViewer": {
       "metaEventId": "Evento",
       "metaType": "Tipo",
@@ -2369,6 +2377,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Avvio della conversazione",
+      "queuedUntilUploadsFinish": "In coda fino al termine dei caricamenti"
+    },
     "voicePausedInThisRoom": "Registrazione vocale in pausa — completa o elimina la registrazione non inviata altrove in questa stanza",
     "voiceThreadRootUnsent": "Il thread di questo messaggio vocale non ha un primo messaggio inviato. Riprova quando quel messaggio sarà inviato, oppure elimina la registrazione.",
     "voiceIndicator": {
@@ -3213,6 +3225,10 @@
       "title": "Discussioni recenti",
       "allThreads": "Tutte le discussioni",
       "unread": "Non letto"
+    },
+    "localMindroom": {
+      "action": "Collega un MindRoom locale",
+      "text": "Esegui gli agenti IA sul tuo computer e chatta con loro qui."
     },
     "recovery": {
       "action": "Imposta una password di recupero",

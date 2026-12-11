@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Sluiten"
     },
+    "markdownViewer": {
+      "viewMode": "Weergavemodus",
+      "rendered": "Opgemaakt",
+      "raw": "Brontekst",
+      "download": "Downloaden",
+      "retryDownload": "Download opnieuw proberen",
+      "tooLargeToRender": "Dit bestand is te groot voor een opgemaakt voorbeeld. In plaats daarvan wordt de brontekst getoond."
+    },
     "eventSourceViewer": {
       "metaEventId": "Gebeurtenis",
       "metaType": "Type",
@@ -2281,6 +2289,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Gesprek starten",
+      "queuedUntilUploadsFinish": "In de wachtrij totdat uploads klaar zijn"
+    },
     "voicePausedInThisRoom": "Spraakopname gepauzeerd — maak je niet-verzonden opname elders in deze ruimte af of verwijder deze",
     "voiceThreadRootUnsent": "De thread van dit spraakbericht heeft geen verzonden eerste bericht. Probeer het opnieuw zodra dat bericht verzonden is, of verwijder de opname.",
     "voiceIndicator": {
@@ -3095,6 +3107,10 @@
       "title": "Recente threads",
       "allThreads": "Alle threads",
       "unread": "Ongelezen"
+    },
+    "localMindroom": {
+      "action": "Verbind een lokaal MindRoom",
+      "text": "Draai AI-agenten op je eigen computer en chat hier met ze."
     },
     "recovery": {
       "action": "Stel een herstelwachtwoord in",

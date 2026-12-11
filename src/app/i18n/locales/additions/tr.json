@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Kapat"
     },
+    "markdownViewer": {
+      "viewMode": "Görünüm modu",
+      "rendered": "Biçimlendirilmiş",
+      "raw": "Ham",
+      "download": "İndir",
+      "retryDownload": "İndirmeyi tekrar dene",
+      "tooLargeToRender": "Dosya biçimlendirilmiş önizleme için çok büyük. Kaynak metin gösteriliyor."
+    },
     "eventSourceViewer": {
       "metaEventId": "Olay",
       "metaType": "Tür",
@@ -2281,6 +2289,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Konu başlatılıyor",
+      "queuedUntilUploadsFinish": "Yüklemeler tamamlanana kadar sırada"
+    },
     "voicePausedInThisRoom": "Ses kaydı duraklatıldı — bu odanın başka bir yerindeki gönderilmemiş kaydınızı tamamlayın veya silin",
     "voiceThreadRootUnsent": "Bu sesli mesajın konusunda gönderilmiş bir ilk mesaj yok. O mesaj gönderildiğinde yeniden deneyin veya kaydı silin.",
     "voiceIndicator": {
@@ -3095,6 +3107,10 @@
       "title": "Son iş parçacıkları",
       "allThreads": "Tüm iş parçacıkları",
       "unread": "Okunmadı"
+    },
+    "localMindroom": {
+      "action": "Yerel MindRoom bağlantısı kurun",
+      "text": "Yapay zekâ ajanlarını bilgisayarınızda çalıştırın ve onlarla burada sohbet edin."
     },
     "recovery": {
       "action": "Kurtarma parolası belirleyin",

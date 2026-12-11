@@ -2904,17 +2904,11 @@
       "seekVoiceMessage": "वॉइस संदेश में समय बदलें"
     },
     "welcomePage": {
-      "enterPairCode": "कोड है? उसे स्थानीय MindRoom में दर्ज करें",
       "docs": "डॉक्स",
-      "openLocalMindroomSettings": "स्थानीय MindRoom की सेटिंग्स खोलें",
       "poweredBy": "<links /> द्वारा संचालित",
-      "setUpLocalMindroom": "स्थानीय MindRoom सेट अप करें",
       "sourceCode": "सोर्स कोड",
       "subtitle": "एआई एजेंट जो आपके चैट रूम में रहते हैं।",
-      "title": "{{appName}} में आपका स्वागत है",
-      "setupStep1": "1. {{command}} चलाएँ",
-      "setupStep2": "2. {{envFile}} में मॉडल के क्रेडेंशियल जोड़ें या {{command}} चलाएँ",
-      "setupStep3": "3. इसे {{command}} से शुरू करें, फिर कनेक्शन स्वीकृत करने के लिए दिखाया गया लिंक खोलें"
+      "title": "{{appName}} में आपका स्वागत है"
     },
     "mindroomNavigation": {
       "expandNavigationPanel": "नेविगेशन पैनल विस्तृत करें",

@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Close"
     },
+    "markdownViewer": {
+      "viewMode": "View mode",
+      "rendered": "Rendered",
+      "raw": "Raw",
+      "download": "Download",
+      "retryDownload": "Retry Download",
+      "tooLargeToRender": "This file is too large for a formatted preview. Showing raw source."
+    },
     "eventSourceViewer": {
       "metaEventId": "Event",
       "metaType": "Type",
@@ -2281,6 +2289,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Starting thread",
+      "queuedUntilUploadsFinish": "Queued until uploads finish"
+    },
     "voicePausedInThisRoom": "Voice recording paused — finish or discard your unsent recording elsewhere in this room",
     "voiceThreadRootUnsent": "This voice message's thread has no sent first message. Retry once that message is sent, or discard the recording.",
     "voiceIndicator": {
@@ -3095,6 +3107,10 @@
       "title": "Recent threads",
       "allThreads": "All threads",
       "unread": "Unread"
+    },
+    "localMindroom": {
+      "action": "Connect a local MindRoom",
+      "text": "Run AI agents on your computer and chat with them here."
     },
     "recovery": {
       "action": "Set up a recovery password",

@@ -253,6 +253,14 @@
     "textViewer": {
       "close": "Fermer"
     },
+    "markdownViewer": {
+      "viewMode": "Mode d’affichage",
+      "rendered": "Mis en forme",
+      "raw": "Brut",
+      "download": "Télécharger",
+      "retryDownload": "Réessayer le téléchargement",
+      "tooLargeToRender": "Le fichier est trop volumineux pour un aperçu mis en forme. Le texte brut est affiché."
+    },
     "eventSourceViewer": {
       "metaEventId": "Événement",
       "metaType": "Type",
@@ -2369,6 +2377,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Création du fil",
+      "queuedUntilUploadsFinish": "En attente de la fin des téléversements"
+    },
     "voicePausedInThisRoom": "L'enregistrement vocal est en pause — terminez ou supprimez l'enregistrement non envoyé ailleurs dans ce salon",
     "voiceThreadRootUnsent": "Le fil de ce message vocal n'a pas de premier message envoyé. Réessayez une fois ce message envoyé, ou supprimez l'enregistrement.",
     "voiceIndicator": {
@@ -3213,6 +3225,10 @@
       "title": "Fils récents",
       "allThreads": "Tous les fils",
       "unread": "Non lu"
+    },
+    "localMindroom": {
+      "action": "Connecter un MindRoom local",
+      "text": "Exécutez des agents IA sur votre ordinateur et discutez avec eux ici."
     },
     "recovery": {
       "action": "Définir un mot de passe de récupération",

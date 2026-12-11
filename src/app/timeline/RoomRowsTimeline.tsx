@@ -3,6 +3,7 @@ import { timelineFindEntries } from './find/timelineFindEntries';
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -10,7 +11,7 @@ import {
   useState,
   type MouseEvent,
 } from 'react';
-import { Direction, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
@@ -22,14 +23,27 @@ import {
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
-import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
+import {
+  useThreadApprovalRowMeasurements,
+  useThreadApprovalTimeline,
+} from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
+import { hasGroupRenderers } from '../plugins/messageRenderers';
+import { usePluginClientConfig } from '../plugins/pluginConfig';
+import {
+  collectRoomSilentWakeBreaks,
+  isSilentScheduledWake,
+  usePluginGroupAnchorMeasurements,
+  usePluginGroupPlan,
+} from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
+import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
@@ -125,10 +139,10 @@ export function RoomRowsTimeline({
   );
   const [, forceRender] = useReducer((v: number) => v + 1, 0);
   const threadRecordMapRef = useLatestRef(threadIndex.threadRecordMap);
-  const firstRoomTimelineRef = useLatestRef(state.timeline.linkedTimelines[0]);
-  const lastRoomTimelineRef = useLatestRef(
-    state.timeline.linkedTimelines[state.timeline.linkedTimelines.length - 1]
-  );
+  const { linkedTimelines } = state.timeline;
+  const linkedTimelinesRef = useLatestRef(linkedTimelines);
+  const firstRoomTimelineRef = useLatestRef(linkedTimelines[0]);
+  const lastRoomTimelineRef = useLatestRef(linkedTimelines[linkedTimelines.length - 1]);
 
   // Scroll setup installs useFooterBottomPin BEFORE useTimelineScrollLedgerController.
   const scroll = useTimelineScrollSetup({
@@ -158,6 +172,45 @@ export function RoomRowsTimeline({
   if (focusEventId) revealedIdsRef.current.add(focusEventId);
 
   const rowTimelineSet = room.getUnfilteredTimelineSet();
+  const { setTimeline } = state;
+  const groupRenderersEnabled = hasGroupRenderers(usePluginClientConfig());
+  const wasGroupingRef = useRef(groupRenderersEnabled);
+  useEffect(() => {
+    const wasGrouping = wasGroupingRef.current;
+    wasGroupingRef.current = groupRenderersEnabled;
+    if (!groupRenderersEnabled) return undefined;
+    // A wake may have decrypted while this listener was off.
+    if (!wasGrouping) setTimeline((timeline) => ({ ...timeline }));
+    // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
+    const onDecrypted = (event: MatrixEvent) => {
+      const id = event.getId();
+      if (!id || event.getRoomId() !== room.roomId) return;
+      const { threadRootId } = event;
+      if (!showThreadRepliesInRoom && isThreadReplyEvent(id, threadRootId)) return;
+      if (!isSilentScheduledWake(event, room)) return;
+      if (
+        rowTimelineSet.findEventById(id) === event ||
+        (showThreadRepliesInRoom &&
+          ((!!threadRootId && room.getThread?.(threadRootId)?.findEventById(id) === event) ||
+            room.findEventById?.(id) === event ||
+            getHistoryReplies(linkedTimelinesRef.current).includes(event)))
+      ) {
+        setTimeline((timeline) => ({ ...timeline }));
+      }
+    };
+    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    return () => {
+      mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+    };
+  }, [
+    groupRenderersEnabled,
+    linkedTimelinesRef,
+    mx,
+    room,
+    rowTimelineSet,
+    setTimeline,
+    showThreadRepliesInRoom,
+  ]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const getImageSlides = useTimelineImageSlides({
     mx,
@@ -176,6 +229,7 @@ export function RoomRowsTimeline({
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
   const { threadReplyCountMap } = threadIndex;
+  // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
     () =>
       [
@@ -284,45 +338,45 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
-  const workflowRunShelves = useWorkflowRunShelfPlan(
-    useMemo(() => {
-      void rowDataRevision;
-      const { start } = stateRange;
-      return {
-        roomId: room.roomId,
-        // Do not hide a visible member under an anchor outside the current room window.
-        events: state.loadedWindowRows,
-        viewerId,
-        timelineSetFor: timelineSetForRow,
-        isHidden: isHiddenBeforeFolding,
-        pinnedIds: membershipPinnedIds,
-        findResultId,
-        hasThreadReplies: (id: string) =>
-          !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
-        readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
-        getAbsoluteIndex: (index: number) => {
-          const entry = loadedRoomEntries[start + index];
-          return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
-        },
-      };
-    }, [
-      rowDataRevision,
-      stateRange,
-      room.roomId,
-      state.loadedWindowRows,
-      loadedRoomEntries,
+  const shelfRows = useMemo(() => {
+    void rowDataRevision;
+    const { start } = stateRange;
+    return {
+      roomId: room.roomId,
+      // Do not hide a visible member under an anchor outside the current room window.
+      events: state.loadedWindowRows,
       viewerId,
-      timelineSetForRow,
-      isHiddenBeforeFolding,
-      membershipPinnedIds,
+      timelineSetFor: timelineSetForRow,
+      isHidden: isHiddenBeforeFolding,
+      pinnedIds: membershipPinnedIds,
       findResultId,
-      showThreadRepliesInRoom,
-      threadIndex.threadRecordMap,
-      latestAtTop,
-      readUptoAbsoluteIndex,
-    ]),
-    !findSearching
-  );
+      hasThreadReplies: (id: string) =>
+        !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+      readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
+      getAbsoluteIndex: (index: number) => {
+        const entry = loadedRoomEntries[start + index];
+        return entry && !isSilentScheduledEvent(entry.event, room)
+          ? entry.absoluteIndex
+          : undefined;
+      },
+    };
+  }, [
+    rowDataRevision,
+    stateRange,
+    room,
+    state.loadedWindowRows,
+    loadedRoomEntries,
+    viewerId,
+    timelineSetForRow,
+    isHiddenBeforeFolding,
+    membershipPinnedIds,
+    findResultId,
+    showThreadRepliesInRoom,
+    threadIndex.threadRecordMap,
+    latestAtTop,
+    readUptoAbsoluteIndex,
+  ]);
+  const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
@@ -333,6 +387,50 @@ export function RoomRowsTimeline({
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
   });
+  const { loadedWindowRows } = state;
+  const collectBreakBeforeEventIds = useCallback(() => {
+    void rowDataRevision;
+    return collectRoomSilentWakeBreaks(
+      linkedTimelines,
+      room,
+      loadedWindowRows,
+      showThreadRepliesInRoom
+    );
+  }, [linkedTimelines, loadedWindowRows, room, rowDataRevision, showThreadRepliesInRoom]);
+  const pluginGroups = usePluginGroupPlan(
+    useMemo(
+      () => ({
+        ...shelfRows,
+        approvalTimeline,
+        voiceTranscripts,
+        pasteAttachments,
+        workflowRunShelves,
+        forksByPoint: feature.forksByPoint,
+        editingEventId: feature.editingEventId,
+        isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
+        hasThreadReplies: (id: string) =>
+          (threadReplyCountMap.get(id) ?? 0) > 0 ||
+          (room.getThread(id)?.length ?? 0) > 0 ||
+          hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+      }),
+      [
+        shelfRows,
+        approvalTimeline,
+        voiceTranscripts,
+        pasteAttachments,
+        workflowRunShelves,
+        feature.forksByPoint,
+        feature.editingEventId,
+        membershipFolds.view,
+        threadReplyCountMap,
+        room,
+        threadIndex.threadRecordMap,
+      ]
+    ),
+    !findSearching && !latestAtTop,
+    collectBreakBeforeEventIds
+  );
+  const groupedTailIds = pluginGroups?.hiddenEventIds;
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
@@ -422,6 +520,7 @@ export function RoomRowsTimeline({
       activeRangeRef,
       threadRecordMapRef,
       membershipFoldsRef,
+      hiddenIds: groupedTailIds,
       renderedRoomRowsRef,
       wrapChars,
       coarsePointer,
@@ -445,6 +544,7 @@ export function RoomRowsTimeline({
     membershipFoldsRef,
     mx,
     pasteAttachments.byCaption,
+    groupedTailIds,
     rowDataRevision,
     roomRows,
     roomRowsRef,
@@ -478,6 +578,21 @@ export function RoomRowsTimeline({
     readerScrolledRef,
   });
   const { virtualizer, virtualizerRef, heldLayout } = list;
+  useThreadApprovalRowMeasurements(
+    virtualizer,
+    roomWindowRows,
+    groupedTailIds ?? EMPTY_IDS,
+    estimateSize,
+    roomLeadingOffset
+  );
+  usePluginGroupAnchorMeasurements(
+    virtualizer,
+    roomWindowRows,
+    pluginGroups,
+    groupedTailIds ?? EMPTY_IDS,
+    estimateSize,
+    roomLeadingOffset
+  );
   useMembershipFoldRowSizes(
     virtualizer,
     roomWindowRows,
@@ -679,6 +794,7 @@ export function RoomRowsTimeline({
       voiceTranscripts,
       pasteAttachments,
       workflowRunShelves,
+      pluginGroups,
       handleOpenReply,
     }),
     [
@@ -687,6 +803,7 @@ export function RoomRowsTimeline({
       voiceTranscripts,
       pasteAttachments,
       workflowRunShelves,
+      pluginGroups,
       handleOpenReply,
     ]
   );

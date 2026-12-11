@@ -1040,17 +1040,11 @@
       "connectionLost": "連線遺失！"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "設定Local MindRoom",
-      "openLocalMindroomSettings": "開啟Local MindRoom 設定",
-      "enterPairCode": "已有代碼？在 Local MindRoom 中輸入",
       "poweredBy": "由 <links /> 提供支援",
       "title": "歡迎來到{{appName}}",
       "subtitle": "活躍於聊天房間中的 AI 代理。",
       "docs": "檔案",
-      "sourceCode": "原始碼",
-      "setupStep1": "1. 執行 {{command}}",
-      "setupStep2": "2. 在 {{envFile}} 中加入模型憑證，或執行 {{command}}",
-      "setupStep3": "3. 使用 {{command}} 啟動，然後開啟它輸出的連結以核准連線"
+      "sourceCode": "原始碼"
     },
     "create": {
       "createSpace": "建立空間",

@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "關閉"
     },
+    "markdownViewer": {
+      "viewMode": "檢視模式",
+      "rendered": "格式化",
+      "raw": "原文",
+      "download": "下載",
+      "retryDownload": "重試下載",
+      "tooLargeToRender": "檔案過大，無法顯示格式化預覽。目前顯示原文。"
+    },
     "eventSourceViewer": {
       "metaEventId": "事件",
       "metaType": "類型",
@@ -2193,6 +2201,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "正在建立話題",
+      "queuedUntilUploadsFinish": "已排隊，等待上傳完成"
+    },
     "voicePausedInThisRoom": "錄音已暫停 — 完成或放棄在此聊天室其他位置未傳送的錄音",
     "voiceThreadRootUnsent": "此語音訊息所在的討論串沒有已傳送的第一則訊息。請在該訊息傳送後重試，或放棄此錄音。",
     "voiceIndicator": {
@@ -2977,6 +2989,10 @@
       "title": "最近的討論串",
       "allThreads": "所有討論串",
       "unread": "未讀"
+    },
+    "localMindroom": {
+      "action": "連接本機 MindRoom",
+      "text": "在你的電腦上執行 AI 代理程式，並在這裡與它們聊天。"
     },
     "recovery": {
       "action": "設定復原密碼",

@@ -147,6 +147,31 @@ describe('customHtmlSanitizerPolicy', () => {
     expect(sanitized).toContain('href="obsidian://open?vault=notes&amp;file=daily"');
   });
 
+  it('keeps escaped alt text when a caller transforms an image into a span', () => {
+    const sanitized = sanitizeCustomHtml(
+      '<img src="https://example.org/pic.png" alt="&lt;b&gt;alt&lt;/b&gt; &amp; more" onerror="alert(1)">',
+      {
+        policy: {
+          transformTags: {
+            img: (_tagName, attribs) => ({ tagName: 'span', attribs: {}, text: attribs.alt ?? '' }),
+          },
+        },
+      }
+    );
+    expect(sanitized).toBe('<span>&lt;b&gt;alt&lt;/b&gt; &amp; more</span>');
+  });
+
+  it('drops a span transformed into an image without an mxc source', () => {
+    const sanitized = sanitizeCustomHtml('<p>before<span></span>after</p>', {
+      policy: {
+        transformTags: {
+          span: () => ({ tagName: 'img', attribs: { src: 'https://example.org/pic.png' } }),
+        },
+      },
+    });
+    expect(sanitized).toBe('<p>beforeafter</p>');
+  });
+
   describe('imageSource', () => {
     const SHOT = '<img src="https://github.com/user-attachments/assets/1234" alt="shot">';
     const MXC = '<img src="mxc://example.org/cat" alt="cat">';

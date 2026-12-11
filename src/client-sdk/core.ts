@@ -20,7 +20,11 @@ export type { PluginRailTab, PluginRailTabState } from '../app/plugins/railTabs'
 export type { MessageBodyFormatter } from '../app/plugins/messageBodyFormatters';
 export type { MessageLink, MessageLinkCardProps } from '../app/plugins/messageLinks';
 export type { MessageLinkHoverCardProps } from '../app/plugins/messageLinks';
-export type { MessageRenderer, PluginEvent } from '../app/plugins/messageRenderers';
+export type {
+  MessageRenderer,
+  MessageRendererGroup,
+  PluginEvent,
+} from '../app/plugins/messageRenderers';
 export { usePluginConfig } from '../app/plugins/pluginDeploymentConfig';
 export {
   pluginRoutePath,

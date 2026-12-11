@@ -1014,3 +1014,22 @@ describe('example plugin', () => {
     );
   });
 });
+
+it('opts into batches without taking ordinary or greeting messages', async () => {
+  const renderer = plugin.messageRenderers![1]!;
+  const batch = (body: string): PluginEvent => ({
+    ...greeting,
+    eventId: `$${body}`,
+    content: { body, 'com.example.batch': 'sample' },
+  });
+  const events = [batch('First'), batch('Second')];
+  expect(renderer.match(greeting)).toBe(false);
+  expect(events.map(renderer.match)).toEqual([true, true]);
+  expect(events.map(renderer.group!.key)).toEqual(['sample', 'sample']);
+  const { Component } = renderer.group!;
+  const { getAllByRole } = await renderPluginComponent(<Component events={events} />, {
+    id: 'example',
+    plugin,
+  });
+  expect(getAllByRole('listitem').map((item) => item.textContent)).toEqual(['First', 'Second']);
+});

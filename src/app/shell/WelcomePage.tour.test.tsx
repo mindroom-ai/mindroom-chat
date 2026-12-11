@@ -11,8 +11,8 @@ import { useHomeAgents, type HomeAgent } from '../sidebar/home/homeAgents';
 
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: vi.fn() }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: vi.fn() }));
-// The page frame's styles need the build's CSS plugin, and the cards read crypto state this test
-// has no part in; each leaves a mark where it stands in the column.
+// The page frame's styles need the build's CSS plugin, and the notices read account state this
+// test has no part in; each leaves a mark where it stands in the column.
 vi.mock('../ui/page/Page', () => {
   const Frame = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return { Page: Frame, PageHero: Frame, PageHeroSection: Frame };
@@ -34,6 +34,9 @@ vi.mock('./HomeAsk', () => ({
   },
 }));
 vi.mock('./HomeRecentThreads', () => ({ HomeRecentThreads: () => null }));
+vi.mock('../local-mindroom/LocalMindroomSetup', () => ({
+  LocalMindroomSetup: () => <div data-testid="local-mindroom-setup" />,
+}));
 vi.mock('../members/useUserProfile', () => ({ useUserProfile: () => ({ displayName: 'Ada' }) }));
 vi.mock('../account/verification/UnverifiedDeviceCard', () => ({
   UnverifiedDeviceCard: () => <div data-testid="device-card" />,
@@ -44,16 +47,11 @@ vi.mock('../account/onboarding/KeyBackupNudge', () => ({
 
 const TOUR_LINK = 'How threads work';
 
-const account = {
-  getSafeUserId: () => '@ada:mindroom.chat',
-  getHomeserverUrl: () => 'https://mindroom.chat',
-  getAccessToken: () => 'access-token',
-};
+const account = { getSafeUserId: () => '@ada:mindroom.chat' };
 
 /** The welcome page of a deployment with this `welcome` config, and the store its links write to. */
 const showWelcome = (welcome: ClientConfig['welcome']) => {
-  // Without Local MindRoom the page asks provisioning nothing.
-  vi.mocked(useClientConfig).mockReturnValue({ sidebar: { showMindRoom: false }, welcome });
+  vi.mocked(useClientConfig).mockReturnValue({ welcome });
   const store = createStore();
   render(
     <Provider store={store}>
@@ -76,7 +74,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('WelcomePage tour link', () => {
-  it('shows a footer button after the docs link, under the device and backup notices', () => {
+  it('shows a footer button after the docs link, under the welcome notices', () => {
     showWelcome({ docsUrl: 'https://docs.example.test', docsLabel: 'Docs' });
 
     const tour = screen.getByRole('button', { name: TOUR_LINK });
@@ -93,6 +91,7 @@ describe('WelcomePage tour link', () => {
     expect(follows(docs, tour)).toBe(true);
     expect(follows(screen.getByTestId('device-card'), docs)).toBe(true);
     expect(follows(screen.getByTestId('backup-card'), docs)).toBe(true);
+    expect(follows(screen.getByTestId('local-mindroom-setup'), docs)).toBe(true);
   });
 
   it('opens the Quick tour', () => {

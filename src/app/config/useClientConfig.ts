@@ -118,12 +118,10 @@ type SidebarConfig = {
   showThreads?: boolean;
   showExploreCommunity?: boolean;
   /**
-   * Local MindRoom: the rail tab, its Settings page, the welcome page's setup steps and the
-   * `/connect` pairing page; on unless set to false.
+   * Local MindRoom: the rail tab, its Settings page, the welcome notice and the `/connect`
+   * pairing page; on unless set to false.
    */
   showMindRoom?: boolean;
-  /** Read by nothing; kept because the WelcomePage test's config still sets it. */
-  mindRoomUrl?: string;
   /** Provisioning service the Local MindRoom pairing flow talks to. */
   mindRoomProvisioningUrl?: string;
 };

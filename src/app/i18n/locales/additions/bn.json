@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "বন্ধ করুন"
     },
+    "markdownViewer": {
+      "viewMode": "দেখার মোড",
+      "rendered": "বিন্যাসসহ",
+      "raw": "মূল লেখা",
+      "download": "ডাউনলোড করুন",
+      "retryDownload": "আবার ডাউনলোড করার চেষ্টা করুন",
+      "tooLargeToRender": "বিন্যাসসহ দেখানোর জন্য ফাইলটি খুব বড়। মূল লেখা দেখানো হচ্ছে।"
+    },
     "eventSourceViewer": {
       "metaEventId": "ইভেন্ট",
       "metaType": "ধরন",
@@ -2281,6 +2289,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "থ্রেড শুরু হচ্ছে",
+      "queuedUntilUploadsFinish": "আপলোড শেষ না হওয়া পর্যন্ত অপেক্ষায়"
+    },
     "voicePausedInThisRoom": "ভয়েস রেকর্ডিং থামানো হয়েছে — এই রুমের অন্য কোথাও আপনার অপ্রেরিত রেকর্ডিং শেষ করুন বা বাতিল করুন",
     "voiceThreadRootUnsent": "এই ভয়েস বার্তার থ্রেডে কোনো পাঠানো প্রথম বার্তা নেই। সেই বার্তাটি পাঠানো হলে আবার চেষ্টা করুন, অথবা রেকর্ডিংটি বাতিল করুন।",
     "voiceIndicator": {
@@ -3095,6 +3107,10 @@
       "title": "সাম্প্রতিক থ্রেড",
       "allThreads": "সব থ্রেড",
       "unread": "অপঠিত"
+    },
+    "localMindroom": {
+      "action": "স্থানীয় MindRoom সংযুক্ত করুন",
+      "text": "আপনার কম্পিউটারে এআই এজেন্ট চালান আর এখানে তাদের সঙ্গে চ্যাট করুন।"
     },
     "recovery": {
       "action": "রিকভারি পাসওয়ার্ড সেট করুন",

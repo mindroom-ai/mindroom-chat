@@ -8,6 +8,7 @@ import type { VoiceTranscriptPlan } from '../../messages/voiceTranscripts';
 import type { ReplyCardPlan } from '../replyCards';
 import type { ModelChangePlan } from '../../messages/modelChanges';
 import type { WorkflowRunShelfPlan } from '../../messages/workflow-run/workflowRunShelves';
+import type { PluginMessageGroupPlan } from '../pluginMessageGroups';
 
 export type TimelineMessageRow = Readonly<{
   eventId: string;
@@ -31,6 +32,7 @@ export type TimelineMessageData = {
   voiceTranscripts: VoiceTranscriptPlan;
   pasteAttachments?: PasteAttachmentPlan;
   workflowRunShelves?: WorkflowRunShelfPlan;
+  pluginGroups?: PluginMessageGroupPlan;
   /** The open thread's canvases and reminders drawn as cards under their replies; rows hide. */
   replyCards?: ReplyCardPlan;
   /** Applied model changes: one line at the acknowledgement, the command's row hidden. */

@@ -35,6 +35,7 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
@@ -418,6 +419,7 @@ export const useThreadRenderState = ({
     };
   }, [thread, refreshThreadEvents, sdkEventsRef]);
 
+  const trustVersion = useAgentTrustVersion(); // A silent wake can belong to a fork's parent room.
   const {
     events,
     ownEvents: ownThreadEvents,
@@ -426,6 +428,7 @@ export const useThreadRenderState = ({
     forkPointIndex: baseForkPointIndex,
     initialRenderMode: threadInitialRenderMode,
   } = useMemo(() => {
+    void trustVersion;
     if (!threadId || threadFirstPaintHeld) {
       return {
         events: EMPTY_THREAD_EVENTS,
@@ -459,6 +462,7 @@ export const useThreadRenderState = ({
     threadInitialCacheHydrated,
     threadInitialSdkLoaded,
     threadFirstPaintHeld,
+    trustVersion,
   ]);
   const runs = useThreadSilentRuns(room, threadId);
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];

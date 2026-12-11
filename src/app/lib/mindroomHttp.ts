@@ -17,7 +17,7 @@ export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
   /** Override the direct attempt deadline for a buffered response, without shortening Matrix. */
   directTimeoutMs?: number;
-  /** Validated inner path of a GitHub REST GET sent inside a proxy POST. */
+  /** Validated resource key for a GitHub read sent inside a proxy POST. */
   githubProxyReadPath?: string;
   /** Opt in to replay for stateless RPCs whose handler can safely run again across failover. */
   idempotent?: boolean;
@@ -28,10 +28,19 @@ export type MindroomRequestInit = RequestInit & {
   /** Pace uncached Matrix discovery for non-interactive account-wide reads. */
   background?: boolean;
 };
+
+export const isMindroomReadRequest = (init: MindroomRequestInit): boolean =>
+  isMindroomRead(init.method) || Boolean(init.githubProxyReadPath);
+
+export const isMindroomReplayable = (init: MindroomRequestInit): boolean =>
+  isMindroomReadRequest(init) || Boolean(init.idempotent);
+
 export type MindroomCarrier = {
   readonly hasPeer?: boolean;
   readonly advertised?: boolean;
   update?(target: MatrixHttpTargetSpec): void;
+  /** Authenticate a peer without dispatching an HTTP request. */
+  discover?(signal?: AbortSignal, background?: boolean): Promise<void>;
   send(path: string, init?: MindroomRequestInit): Promise<Response>;
   sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
   dispose?(): void;
@@ -120,7 +129,7 @@ export const readMindroomResponse = async <T>(
       );
     }
     throw new MindroomServerError('MindRoom request timed out.', 0, undefined, {
-      outcomeUnknown: !isMindroomRead(init.method) && !init.idempotent && !init.githubProxyReadPath,
+      outcomeUnknown: !isMindroomReplayable(init),
     });
   } finally {
     stop();

@@ -389,15 +389,23 @@ describe('TranscriptionClient routes', () => {
 
   it('fails over and backs off direct when the live response stalls after its headers', async () => {
     const server = fakeServer();
+    const emptyLive = () => json({ call: CALL, lines: [], names: {} });
     server.route
       .mockImplementationOnce(() => new Response(new ReadableStream({})))
-      .mockImplementation(() => json({ call: CALL, lines: [], names: {} }));
+      .mockImplementation(emptyLive);
     const sessions = new ClientSessions({
       apiUrl: API_URL,
       getOpenIdToken: async () => TOKEN,
       request: server.request,
     });
-    const send = vi.fn(async () => json({ call: CALL, lines: [], names: {} }));
+    const send = vi.fn(async () => emptyLive());
+    // Discovery starts before the direct deadline, but the first Matrix reply takes longer.
+    send.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 2_500);
+      });
+      return emptyLive();
+    });
     const transport = new MindroomTransport(API_URL, API_URL, sessions, { send });
     const caller = new AbortController();
     const onLive = vi.fn(() => {
@@ -413,9 +421,12 @@ describe('TranscriptionClient routes', () => {
       onFailure
     );
     try {
-      await vi.advanceTimersByTimeAsync(9_999);
+      await vi.advanceTimersByTimeAsync(7_999);
       expect(send).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledOnce();
+      expect(onLive).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_500);
       expect(onLive).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
       expect(caller.signal.aborted).toBe(false);

@@ -94,6 +94,8 @@ const LANGUAGE_BY_TEXT_MIME_TYPE = new Map([
   ['image/svg+xml', 'xml'],
   ['text/css', 'css'],
   ['text/html', 'html'],
+  ['text/markdown', 'markdown'],
+  ['text/x-markdown', 'markdown'],
   ['text/diff', 'diff'],
   ['text/x-diff', 'diff'],
   ['text/patch', 'diff'],
@@ -143,6 +145,21 @@ export const isTextPreviewableFile = (fileName: unknown, mimeType: unknown): boo
     base.startsWith('text/') ||
     LANGUAGE_BY_TEXT_MIME_TYPE.has(base) ||
     (FILENAME_FALLBACK_MIME_TYPES.has(base) && getFileNameLanguage(fileName) !== undefined)
+  );
+};
+
+/** Whether the attachment can be read as Markdown, not just shown as escaped source. */
+export const isMarkdownFile = (fileName: unknown, mimeType: unknown): boolean => {
+  if (!isTextPreviewableFile(fileName, mimeType)) return false;
+  const base = getBaseMimeType(mimeType);
+  const nameLang = getFileNameLanguage(fileName);
+  const mimeLang = LANGUAGE_BY_TEXT_MIME_TYPE.get(base);
+  return (
+    (nameLang === 'markdown' &&
+      (base === 'text/plain' ||
+        mimeLang === 'markdown' ||
+        FILENAME_FALLBACK_MIME_TYPES.has(base))) ||
+    (mimeLang === 'markdown' && (nameLang === undefined || nameLang === 'plaintext'))
   );
 };
 

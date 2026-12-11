@@ -63,6 +63,7 @@ import {
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
@@ -87,7 +88,9 @@ export const useRoomRowEntries = (
   }
 ) => {
   const { room, timeline, setTimeline, showThreadRepliesInRoom: classic } = o;
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const { roomEntryCount, renderableEventEntries } = useMemo(() => {
+    void trustVersion; // A silent wake can enter or leave the visible rows when trust changes.
     const entries = getRenderableEventEntries(
       timeline.linkedTimelines,
       room,
@@ -127,6 +130,7 @@ export const useRoomRowEntries = (
     o.showHiddenEvents,
     room,
     timeline,
+    trustVersion,
   ]);
   const classicWindowRef = useRef<ClassicWindow>(undefined);
   const previousWindow = classic ? classicWindowRef.current : undefined;
@@ -235,7 +239,7 @@ export const timelineRowSizing = (o: {
   /** The open thread's folded turns: a break adds its height to its row, which it alone fills. */
   turnFolds?: ThreadTurnFoldView;
   silentRuns?: MembershipFoldView;
-  /** The open thread's rows that show nothing: priced as nothing, like the size they then get. */
+  /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
   /** The room's folded membership runs, read through refs as the rows are. */
   membershipFoldsRef?: MutableRefObject<MembershipFoldView>;
@@ -284,6 +288,7 @@ export const timelineRowSizing = (o: {
               )
             : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
       }
+      if (o.hiddenIds?.size && o.hiddenIds.has(event?.getId() ?? '')) return 0;
       const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
       if (o.compactLayout)
         return ROOM_ROW_ESTIMATE_PX.compact + breakPx + pastePx(event?.getId() ?? '');
@@ -454,6 +459,7 @@ export const isTimelineRowHidden = (
       modelChanges,
       pasteAttachments,
       workflowRunShelves,
+      pluginGroups,
     },
     ignoredUsersSet,
     showHiddenEvents,
@@ -463,7 +469,7 @@ export const isTimelineRowHidden = (
       Partial<
         Pick<
           TimelineMessageData,
-          'modelChanges' | 'replyCards' | 'pasteAttachments' | 'workflowRunShelves'
+          'modelChanges' | 'replyCards' | 'pasteAttachments' | 'workflowRunShelves' | 'pluginGroups'
         >
       >;
     ignoredUsersSet: ReadonlySet<string>;
@@ -478,7 +484,8 @@ export const isTimelineRowHidden = (
     !!pasteAttachments?.hiddenEventIds.has(id) ||
     !!modelChanges?.hiddenEventIds.has(id) ||
     !!replyCards?.hiddenEventIds.has(id) ||
-    !!workflowRunShelves?.hiddenEventIds.has(id)
+    !!workflowRunShelves?.hiddenEventIds.has(id) ||
+    !!pluginGroups?.hiddenEventIds.has(id)
   ) {
     return true;
   }

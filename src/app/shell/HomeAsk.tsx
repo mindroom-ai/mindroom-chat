@@ -13,6 +13,7 @@ import {
 import { ReactEditor } from 'slate-react';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { ComposerMenuButton, ComposerRadioMenuEntry } from '../composer/ComposerMenuButton';
+import { PendingSubmissionPane, usePendingThread } from '../composer/PendingSubmissionPane';
 import { RoomInput } from '../composer/RoomInput';
 import {
   composerUploadItemsAtom,
@@ -192,7 +193,6 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
   const uploadsAtom = composerUploadItemsAtom(draftKey, HOME_ASK_VIEW);
   const destinationAtom = homeAskDestinationAtomFamily(userId);
   const pendingAtom = homeAskPendingAtomFamily(userId);
-  const sending = useAtomValue(pendingAtom)?.state === 'sending';
   const [choice, setChoice] = useState<HomeAskDestination | undefined>(() => {
     const sent = store.get(pendingAtom);
     if (sent?.state === 'sending') {
@@ -292,7 +292,7 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
     );
   };
   const pick = (picker: 'agent' | 'room', destination: HomeAskDestination) => {
-    if (sending) return;
+    if (store.get(pendingAtom)?.state === 'sending') return;
     setFocusOnMount(false);
     refocusRef.current = picker;
     setChoice(destination);
@@ -422,49 +422,63 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
     (busy && t('home.ask.startingDirectChat', { name })) ||
     placeholder;
 
+  const onRoomMessageSent = (eventId: string) => {
+    if (!composerRoom || isLocalEchoEventId(eventId)) return false;
+    open(composerRoom.roomId, eventId);
+    return getRoomThreadMode(composerRoom) !== 'room';
+  };
+  const pane = usePendingThread(
+    usable && composerThreadMode !== 'room' ? `${roomId}:${agentId}` : undefined,
+    onRoomMessageSent
+  );
+  const sendingToken = {
+    state: 'sending' as const,
+    roomId: composerRoom?.roomId ?? '',
+    agentId,
+    isDirect,
+  };
   return (
     <div ref={askRef} className={css.Ask}>
+      {pane.selected && <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />}
       {composerRoom ? (
         <ConversationViewContext value={HOME_ASK_VIEW}>
-          <RoomInput
-            editor={editor}
-            room={composerRoom}
-            roomId={composerRoom.roomId}
-            stagedDraftKey={draftKey}
-            threadingEnabled={composerThreadMode !== 'room'}
-            fileDropContainerRef={fileDropContainerRef ?? askRef}
-            onRoomMessageSent={(eventId) => {
-              if (isLocalEchoEventId(eventId)) return false;
-              store.set(pendingAtom, undefined);
-              open(composerRoom.roomId, eventId);
-              return getRoomThreadMode(composerRoom) !== 'room';
-            }}
-            ask={{
-              agentUserId: agentId,
-              isDirect,
-              placeholder,
-              pickers,
-              canSend: (r) =>
-                r
-                  ? answersIn(r, agentId, isDirect)
-                  : !store.get(pendingAtom) && valid && answersIn(composerRoom, agentId, isDirect),
-              onSendingChange: (now) => {
-                const next = now
-                  ? { state: 'sending' as const, roomId: composerRoom.roomId, agentId, isDirect }
-                  : undefined;
-                if (now || store.get(pendingAtom)?.state === 'sending')
-                  store.set(pendingAtom, next);
-              },
-              onLocalEcho: (eventId, r) =>
-                store.set(pendingAtom, {
-                  state: 'echo',
-                  roomId: r.roomId,
-                  eventId,
-                  agentId,
-                  isDirect,
-                }),
-            }}
-          />
+          <div hidden={!!pane.selected}>
+            <RoomInput
+              editor={editor}
+              room={composerRoom}
+              roomId={composerRoom.roomId}
+              stagedDraftKey={draftKey}
+              threadingEnabled={composerThreadMode !== 'room'}
+              fileDropContainerRef={fileDropContainerRef ?? askRef}
+              onRoomMessageSent={onRoomMessageSent}
+              pendingThread={pane}
+              ask={{
+                agentUserId: agentId,
+                isDirect,
+                placeholder,
+                pickers,
+                canSend: (r) =>
+                  r
+                    ? answersIn(r, agentId, isDirect)
+                    : !store.get(pendingAtom) &&
+                      valid &&
+                      answersIn(composerRoom, agentId, isDirect),
+                onSendingChange: (now) => {
+                  const current = store.get(pendingAtom);
+                  if (now && !current) store.set(pendingAtom, sendingToken);
+                  else if (!now && current === sendingToken) store.set(pendingAtom, undefined);
+                },
+                onLocalEcho: (eventId, r) =>
+                  store.set(pendingAtom, {
+                    state: 'echo',
+                    roomId: r.roomId,
+                    eventId,
+                    agentId,
+                    isDirect,
+                  }),
+              }}
+            />
+          </div>
         </ConversationViewContext>
       ) : (
         <div className={css.StandIn}>

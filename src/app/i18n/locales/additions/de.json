@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Schließen"
     },
+    "markdownViewer": {
+      "viewMode": "Ansichtsmodus",
+      "rendered": "Formatiert",
+      "raw": "Quelltext",
+      "download": "Herunterladen",
+      "retryDownload": "Download erneut versuchen",
+      "tooLargeToRender": "Die Datei ist zu groß für die formatierte Vorschau. Stattdessen wird der Quelltext angezeigt."
+    },
     "eventSourceViewer": {
       "metaEventId": "Ereignis",
       "metaType": "Typ",
@@ -2281,6 +2289,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Thread wird gestartet",
+      "queuedUntilUploadsFinish": "Wartet, bis alle Uploads abgeschlossen sind"
+    },
     "voicePausedInThisRoom": "Sprachaufnahme pausiert — schließe deine nicht gesendete Aufnahme an anderer Stelle in diesem Raum ab oder verwirf sie",
     "voiceThreadRootUnsent": "Der Thread dieser Sprachnachricht hat keine gesendete erste Nachricht. Versuche es erneut, sobald diese Nachricht gesendet ist, oder verwirf die Aufnahme.",
     "voiceIndicator": {
@@ -3095,6 +3107,10 @@
       "title": "Neueste Threads",
       "allThreads": "Alle Threads",
       "unread": "Ungelesen"
+    },
+    "localMindroom": {
+      "action": "Lokales MindRoom verbinden",
+      "text": "Führe KI-Agenten auf deinem Computer aus und chatte hier mit ihnen."
     },
     "recovery": {
       "action": "Wiederherstellungspasswort einrichten",

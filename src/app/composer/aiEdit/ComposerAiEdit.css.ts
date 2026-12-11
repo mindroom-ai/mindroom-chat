@@ -9,15 +9,8 @@ export const Docked = style({
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 28%, transparent)`,
   color: color.SurfaceVariant.OnContainer,
 });
-const primaryHeight = createVar();
-export const Phone = style({ vars: { [primaryHeight]: '28px' } });
-export const PhoneSelection = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 6,
-  padding: '8px 12px',
-});
+const pillHeight = createVar();
+export const Phone = style({ vars: { [pillHeight]: '28px' } });
 export const FloatingPill = style([
   glassSurface({ level: 'overlay', variant: 'Surface' }),
   glassFloating,
@@ -35,6 +28,17 @@ export const FloatingPill = style([
     gap: 2,
     padding: 4,
     borderRadius: config.radii.Pill,
+    userSelect: 'none',
+    WebkitUserSelect: 'none',
+    WebkitTouchCallout: 'none',
+  },
+]);
+export const PhoneSelection = style([
+  FloatingPill,
+  {
+    insetBlockStart: 'auto',
+    insetBlockEnd: `calc(100% + ${config.space.S200})`,
+    visibility: 'visible',
   },
 ]);
 export const Hairline = style({
@@ -71,12 +75,17 @@ const Button = style({
 });
 const Pill = style([
   Button,
-  { blockSize: 26, gap: 5, fontSize: '0.8125rem', fontWeight: 500, lineHeight: 1 },
+  {
+    blockSize: fallbackVar(pillHeight, '26px'),
+    gap: 5,
+    fontSize: '0.8125rem',
+    fontWeight: 500,
+    lineHeight: 1,
+  },
 ]);
 export const PrimaryPill = style([
   Pill,
   {
-    blockSize: fallbackVar(primaryHeight, '26px'),
     paddingInline: 11,
     backgroundColor: color.Primary.Main,
     color: color.Primary.OnMain,

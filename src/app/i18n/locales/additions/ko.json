@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "닫기"
     },
+    "markdownViewer": {
+      "viewMode": "보기 모드",
+      "rendered": "서식 적용",
+      "raw": "원본",
+      "download": "다운로드",
+      "retryDownload": "다운로드 재시도",
+      "tooLargeToRender": "파일이 너무 커서 서식을 적용한 미리 보기를 표시할 수 없습니다. 원본을 표시합니다."
+    },
     "eventSourceViewer": {
       "metaEventId": "이벤트",
       "metaType": "유형",
@@ -2193,6 +2201,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "스레드 시작 중",
+      "queuedUntilUploadsFinish": "업로드가 끝날 때까지 대기 중"
+    },
     "voicePausedInThisRoom": "음성 녹음 일시 중지됨 — 이 방의 다른 곳에서 보내지 않은 녹음을 완료하거나 삭제하세요",
     "voiceThreadRootUnsent": "이 음성 메시지의 스레드에 전송된 첫 메시지가 없습니다. 그 메시지가 전송된 후 다시 시도하거나 녹음을 삭제하세요.",
     "voiceIndicator": {
@@ -2977,6 +2989,10 @@
       "title": "최근 스레드",
       "allThreads": "모든 스레드",
       "unread": "읽지 않음"
+    },
+    "localMindroom": {
+      "action": "로컬 MindRoom 연결",
+      "text": "내 컴퓨터에서 AI 에이전트를 실행하고 여기서 대화하세요."
     },
     "recovery": {
       "action": "복구 비밀번호 설정",

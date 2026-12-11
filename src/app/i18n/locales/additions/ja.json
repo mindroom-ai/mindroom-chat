@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "閉じる"
     },
+    "markdownViewer": {
+      "viewMode": "表示モード",
+      "rendered": "整形済み",
+      "raw": "ソース",
+      "download": "ダウンロード",
+      "retryDownload": "ダウンロードを再試行する",
+      "tooLargeToRender": "ファイルが大きすぎるため、整形プレビューの代わりにソースを表示しています。"
+    },
     "eventSourceViewer": {
       "metaEventId": "イベント",
       "metaType": "種類",
@@ -2193,6 +2201,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "スレッドを開始しています",
+      "queuedUntilUploadsFinish": "アップロードが完了するまで待機中"
+    },
     "voicePausedInThisRoom": "音声録音が一時停止されました — このルームの別の場所にある未送信の録音を終了するか破棄してください",
     "voiceThreadRootUnsent": "この音声メッセージのスレッドには送信済みの最初のメッセージがありません。そのメッセージが送信されてから再試行するか、録音を破棄してください。",
     "voiceIndicator": {
@@ -2977,6 +2989,10 @@
       "title": "最近のスレッド",
       "allThreads": "すべてのスレッド",
       "unread": "未読"
+    },
+    "localMindroom": {
+      "action": "ローカルの MindRoom に接続",
+      "text": "自分のパソコンで AI エージェントを動かし、ここでチャットできます。"
     },
     "recovery": {
       "action": "復元パスワードを設定",

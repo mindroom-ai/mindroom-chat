@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { createStore } from 'jotai';
-import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
+import type { IContent, MatrixClient, Room, UploadResponse } from 'matrix-js-sdk';
 import { getAudioMsgContent } from '../matrix/send/msgContent';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
@@ -73,16 +73,10 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
         if (mxc) return mxc;
       }
       return new Promise<string>((resolve, reject) => {
-        // The atom follows the request so the item's card shows progress and the outcome.
-        const settle = (outcome: { mxc: string } | { failure: unknown }) => {
-          if ('mxc' in outcome) {
-            store.set(uploadAtom, { mxc: outcome.mxc });
-            resolve(outcome.mxc);
-            return;
-          }
-          const error = toMatrixUploadError(outcome.failure, 'upload');
-          store.set(uploadAtom, { error });
-          reject(error);
+        let request: Promise<UploadResponse> | undefined;
+        const isCurrent = () => {
+          const tracked = store.get(uploadAtom);
+          return tracked.status === UploadStatus.Loading && tracked.promise === request;
         };
         const { file, originalFile, encInfo } = item;
         uploadContent(mx, file, {
@@ -92,10 +86,18 @@ export const useRoomInputUploadTransport = (mx: MatrixClient, store: Store, room
               ? file.type || 'application/octet-stream'
               : originalFile.type || undefined,
           name: originalFile.name,
-          onPromise: (request) => store.set(uploadAtom, { promise: request }),
-          onProgress: (progress) => store.set(uploadAtom, { progress }),
-          onError: (failure) => settle({ failure }),
-          onSuccess: (mxc) => settle({ mxc }),
+          onPromise: (promise) => {
+            request = promise;
+            store.set(uploadAtom, { promise });
+          },
+          onProgress: (progress) => {
+            if (isCurrent()) store.set(uploadAtom, { progress });
+          },
+          onError: (error) => {
+            if (!request) store.set(uploadAtom, { error });
+            reject(error);
+          },
+          onSuccess: resolve,
         }).catch(reject);
       });
     },

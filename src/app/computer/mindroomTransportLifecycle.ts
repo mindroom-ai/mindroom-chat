@@ -1,29 +1,57 @@
+import { Capacitor } from '@capacitor/core';
+import { Network } from '@capacitor/network';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
-import { isMindroomAbort, MindroomServerError } from '../lib/mindroomRequestError';
+import { STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 import { onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
 import type { MindroomTransport } from './mindroomTransport';
 
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 export const INITIAL_DIRECT_BACKOFF_MS = BACKOFF_MS[0]!;
+export const isSignInFailoverStatus = (status: number) => status === 403 || status === 503;
 
 export class DirectOriginHealth {
   backoff = { step: 0, retryAt: 0 };
 
-  private probe?: { stop: AbortController; pending: Promise<void> };
+  // Entries are scoped to a route and operation, but a link change invalidates all of them.
+  readonly hedgeBackoffs = new Map<string, number>();
+
+  usedHybrid = false;
+
+  linkGeneration = 0;
+
+  private revalidationRequired = false;
+
+  private probe?: { stop: AbortController; pending: Promise<MindroomServerError | undefined> };
 
   get pendingProbe() {
     return this.probe?.pending;
   }
 
+  get needsRevalidation() {
+    const { step, retryAt } = this.backoff;
+    return this.revalidationRequired || (step > 0 && Date.now() >= retryAt);
+  }
+
   reset() {
     this.backoff = { step: 0, retryAt: 0 };
+    this.revalidationRequired = false;
     this.probe?.stop.abort();
     this.probe = undefined;
   }
 
-  advanceBackoff(started: DirectOriginHealth['backoff']) {
+  linkChanged() {
+    this.linkGeneration += 1;
+    const revalidate =
+      this.usedHybrid || this.revalidationRequired || this.backoff.step > 0 || !!this.probe;
+    this.reset();
+    this.hedgeBackoffs.clear();
+    this.revalidationRequired = revalidate;
+  }
+
+  advanceBackoff(started: DirectOriginHealth['backoff'], probeFailed = false) {
     const now = Date.now();
     // An attempt from an older failure wave cannot advance the schedule, even after expiry.
     if (started !== this.backoff || now < started.retryAt) return;
@@ -31,30 +59,36 @@ export class DirectOriginHealth {
       retryAt: now + BACKOFF_MS[started.step]!,
       step: Math.min(started.step + 1, BACKOFF_MS.length - 1),
     };
+    this.revalidationRequired ||= probeFailed;
   }
 
-  probeReachability(direct: ClientSessions) {
+  probeReachability(direct: ClientSessions, force = false) {
+    if (this.probe) return this.probe.pending;
     const started = this.backoff;
-    if (this.probe || Date.now() < started.retryAt) return;
+    if (!force && Date.now() < started.retryAt) return undefined;
     const stop = new AbortController();
-    const deadline = abortDeadline(8_000, stop.signal);
+    const deadline = abortDeadline(STATUS_READ_TIMEOUTS.directTimeoutMs, stop.signal);
     const pending = direct
       .send('/api/plugins', { method: 'GET', signal: deadline.signal })
       .then(
         () => {
           // Any target HTTP response proves reachability; abort the unused response body.
           if (!deadline.signal.aborted) this.reset();
+          return undefined;
         },
         (error: unknown) => {
+          if (stop.signal.aborted) return undefined;
+          // Target HTTP replies resolve; a nonzero error here comes from session acquisition.
           if (
-            !stop.signal.aborted &&
-            (deadline.expired() ||
-              error instanceof TypeError ||
-              (error instanceof MindroomServerError &&
-                !isMindroomAbort(error) &&
-                (error.status === 0 || error.status === 503)))
-          )
-            this.advanceBackoff(started);
+            error instanceof MindroomServerError &&
+            error.status !== 0 &&
+            !isSignInFailoverStatus(error.status)
+          ) {
+            this.reset();
+            return error;
+          }
+          this.advanceBackoff(started, true);
+          return undefined;
         }
       )
       .finally(() => {
@@ -62,6 +96,7 @@ export class DirectOriginHealth {
         if (this.probe?.stop === stop) this.probe = undefined;
       });
     this.probe = { stop, pending };
+    return pending;
   }
 }
 
@@ -77,18 +112,27 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   if (existing) return existing;
   const routes = new Map<string, MindroomTransport>();
   const origins = new Map<string, DirectOriginHealth>();
-  const reset = () => {
-    origins.forEach((health) => health.reset());
-    routes.forEach((transport) => transport.resetHedgeBackoffs());
+  let stopped = false;
+  const changed = () => {
+    if (!stopped) origins.forEach((health) => health.linkChanged());
   };
-  const window = globalThis.window;
-  window?.addEventListener('online', reset);
+  const native = Capacitor.isNativePlatform();
+  const window = native ? undefined : globalThis.window;
+  window?.addEventListener('online', changed);
+  const handle = native
+    ? Network.addListener('networkStatusChange', (status) => {
+        if (status.connected) changed();
+      })
+    : undefined;
+  void handle?.catch(() => undefined);
   const unregister = onClientClose(mx, () => disposeMindroomTransports(mx));
   const state = {
     routes,
     origins,
     stopWatching: () => {
-      window?.removeEventListener('online', reset);
+      stopped = true;
+      window?.removeEventListener('online', changed);
+      void handle?.then((listener) => listener.remove()).catch(() => undefined);
       unregister();
     },
   };

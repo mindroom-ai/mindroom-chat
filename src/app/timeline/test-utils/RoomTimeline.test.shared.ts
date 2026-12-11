@@ -32,6 +32,7 @@ import {
 } from '../../event-store/engine';
 import type { useThreadAwareTimelineRefresh } from '../useThreadAwareTimelineRefresh';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { MatchedRenderer, MessageRenderer, PluginEvent } from '../../plugins/messageRenderers';
 import type { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 
 const {
@@ -76,6 +77,7 @@ const {
   roomTimelineVirtualizerState,
   settingsState,
   pluginRowHiddenMock,
+  groupRendererMock,
   messageContentMock,
 } = vi.hoisted(() => ({
   passthrough: 'div',
@@ -177,6 +179,7 @@ const {
         ) => React.ReactNode)
       | undefined,
   },
+  groupRendererMock: { renderer: undefined as MessageRenderer | undefined },
   // The plugins' test of a row they hide (useMessageRowHidden); none by default.
   pluginRowHiddenMock: {
     test: undefined as
@@ -817,8 +820,14 @@ vi.mock('../RoomIntro', () => ({
 // Which rows the plugins hide (MessageRenderer.hidden) is `pluginRowHiddenMock`'s, none unless a
 // test sets one; the real module would load the plugins' translations, and the app's i18n setup.
 vi.mock('../../plugins/messageRenderers', () => ({
+  hasGroupRenderers: () => !!groupRendererMock.renderer?.group,
+  readRendererGroupKey: (matched: MatchedRenderer, event: PluginEvent) =>
+    matched.renderer.group?.key(event),
   useMessageRowHidden: () => pluginRowHiddenMock.test,
-  pickRenderer: () => undefined,
+  pickRenderer: (_config: unknown, event: PluginEvent): MatchedRenderer | undefined => {
+    const { renderer } = groupRendererMock;
+    return renderer?.match(event) ? { id: 'sample', tag: 'sample@1', renderer } : undefined;
+  },
   useMessageRenderer: () => undefined,
 }));
 
@@ -1665,6 +1674,7 @@ beforeEach(() => {
   threadRenderStateMock.forkPointIndex = undefined;
   threadRenderStateMock.threadInitialRenderMode = 'live';
   pluginRowHiddenMock.test = undefined;
+  groupRendererMock.renderer = undefined;
   messageContentMock.render = undefined;
   settingsState.showHiddenEvents = false;
   settingsState.urlPreview = false;
@@ -2058,6 +2068,7 @@ export {
   setThreadAwareTimelineRefreshHook,
   settingsState,
   pluginRowHiddenMock,
+  groupRendererMock,
   messageContentMock,
   stateEventsByTypeMock,
   powerLevelsContextMock,

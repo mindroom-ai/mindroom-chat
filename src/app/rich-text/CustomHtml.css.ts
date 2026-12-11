@@ -127,7 +127,7 @@ export const CodeBlockLabelText = style({
   whiteSpace: 'nowrap',
   fontFamily: codeFont,
   fontSize: toRem(12),
-  opacity: 0.8,
+  opacity: config.opacity.P400,
 });
 
 // Each language icon carries both tints; the prism theme class on the page picks one.
@@ -159,7 +159,7 @@ export const CodeBlockAction = style([
     borderRadius: CHIP_RADIUS,
     backgroundColor: 'transparent',
     color: 'inherit',
-    opacity: 0.7,
+    opacity: config.opacity.P400,
     cursor: 'pointer',
     selectors: {
       '&:hover, &[aria-pressed="true"]': {
@@ -223,7 +223,7 @@ export const DiffLine = style({
 });
 export const DiffAdded = style(surfaceOf(color.Success));
 export const DiffRemoved = style(surfaceOf(color.Critical));
-export const DiffMeta = style({ opacity: config.opacity.P300 });
+export const DiffMeta = style({ opacity: config.opacity.P400 });
 
 // Fades a collapsed block's last visible lines into the block's background.
 const SHADOW_HEIGHT = toRem(24);

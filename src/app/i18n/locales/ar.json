@@ -1060,17 +1060,11 @@
       "connectionLost": "انقطع الاتصال!"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "إعداد Local MindRoom",
-      "openLocalMindroomSettings": "فتح إعدادات Local MindRoom",
-      "enterPairCode": "لديك رمز؟ أدخله في Local MindRoom",
       "poweredBy": "مشغّل بواسطة <links />",
       "title": "مرحبًا بك في ⁨{{appName}}⁩",
       "subtitle": "وكلاء ذكاء اصطناعي يعيشون في غرف الدردشة.",
       "docs": "الوثائق",
-      "sourceCode": "الشيفرة المصدرية",
-      "setupStep1": "1. شغّل ⁨{{command}}⁩",
-      "setupStep2": "2. أضف بيانات اعتماد النموذج إلى ⁨{{envFile}}⁩، أو شغّل ⁨{{command}}⁩",
-      "setupStep3": "3. ابدأه باستخدام ⁨{{command}}⁩، ثم افتح الرابط الذي يعرضه للموافقة على الاتصال"
+      "sourceCode": "الشيفرة المصدرية"
     },
     "mindroomNavigation": {
       "expandNavigationPanel": "توسيع لوحة التنقل",

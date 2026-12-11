@@ -5,8 +5,8 @@ import React, {
   RefObject,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -97,7 +97,6 @@ import { getAgentCommandQuery } from './commands/agentCommandQuery';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 import {
-  hasMissingPasteAttachmentForText,
   hasSendableStagedFiles,
   prepareAndUploadDeferredAttachments,
 } from './roomInputAttachmentAccess';
@@ -129,12 +128,15 @@ import { useThreadStreamingState } from '../event-store/threads/useThreadStreami
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import type { MidTurnMode } from '../preferences/midTurnModes';
-import { listSessions } from '../matrix/session/sessions';
+import { getActiveSession, listSessions } from '../matrix/session/sessions';
+import { PendingSubmissionPane, type usePendingThread } from './PendingSubmissionPane';
+import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { captureAccountGuard } from './capture/liveCapture';
 
 type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
 
 export type RoomInputProps = {
+  pendingThread?: ReturnType<typeof usePendingThread>;
   editor: Editor;
   /** The area that accepts dropped files, usually the whole room view. */
   fileDropContainerRef: RefObject<HTMLElement | null>;
@@ -276,6 +278,7 @@ export function RoomInput({
   threadId,
   threadingEnabled = true,
   onRoomMessageSent,
+  pendingThread,
   forkFrom,
   stagedDraftKey,
   pauseModelDiscovery,
@@ -343,9 +346,8 @@ export function RoomInput({
     []
   );
   const [submitPending, setSubmitPending] = useState(false);
-  // Guards against a second Send claiming the same deferred files before upload/send finishes.
-  const deferredSendPendingRef = useRef(false);
-  const [deferredSendPending, setDeferredSendPending] = useState(false);
+  const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(textKey);
+  const liveDraftKey = useLatestRef(textKey);
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   // Whether the editor holds no text to send, blank lines at most, for the Send button's menu.
   // It changes only as it flips, so typing renders nothing more.
@@ -406,7 +408,7 @@ export function RoomInput({
     [editor]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -418,6 +420,7 @@ export function RoomInput({
       createRoomUploadItems(files, room, getMetadata),
     [room]
   );
+  const transport = useRoomInputUploadTransport(mx, store, room);
   const attachments = useRoomInputAttachments({
     mx,
     userId,
@@ -429,10 +432,10 @@ export function RoomInput({
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
-    sendingDeferred: deferredDraft && submitPending,
+    pendingUpload,
+    uploadItem: transport.uploadItem,
   });
   const { settlePastes, dismissLostPastes } = attachments;
-  const transport = useRoomInputUploadTransport(mx, store, room);
 
   const clearReplyDraft = useCallback(
     ({
@@ -653,6 +656,7 @@ export function RoomInput({
     recipientId: askedAgent,
     hidden: conversationHidden,
     autocomplete: autocompleteMenuOpen,
+    trackSelectionRange: !phone,
     onOpen: closeAutocomplete,
     transcriber: dictation.instructionTranscriber,
     canStartInstruction: dictation.canStartInstruction,
@@ -725,8 +729,9 @@ export function RoomInput({
 
   const submit = useCallback(
     async (explicitMode: MidTurnMode | undefined, waited: boolean, options?: SubmitOptions) => {
+      const sameAccount = captureAccountGuard(store);
       const voiceOnly = options?.voiceOnly === true;
-      if (deferredSendPendingRef.current) return;
+      if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (voiceActive && voice.blocksSubmit()) return;
       if (attachments.isPreparingNow()) return;
       const mode = explicitMode ?? midTurnSend;
@@ -749,6 +754,7 @@ export function RoomInput({
           if (settlePastes() !== true) return;
         }
         const { composerKey: _composerKey, ...live } = dictationHandoffRef.current;
+        if (store.get(pendingUploadSendsAtom).has(live.draftKey)) return;
         if (isLocalEchoEventId(live.threadId) || (live.ask && !live.ask.canSend())) return;
         const detached = dictation.detachForSend();
         if (!detached) return;
@@ -825,132 +831,126 @@ export function RoomInput({
       }
       if (voiceOnly) return;
       if (settled !== true && !(await settled)) return;
-      if (approvedDraftChanged()) return;
+      if (
+        approvedDraftChanged() ||
+        !sameAccount() ||
+        !mountedRef.current ||
+        liveDraftKey.current !== textKey ||
+        store.get(pendingUploadSendsAtom).has(textKey) ||
+        (ask && !ask.canSend())
+      )
+        return;
       if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = takeText();
-      // With nothing to send in a deferred composer, there is no send to track.
-      if (deferredDraft && !textContent && !attachments.hasSendableFiles) return;
-      const initialSnapshot = deferredDraft ? attachments.access.snapshot() : undefined;
-      if (
-        deferredDraft &&
-        !attachments.hasSendableFiles &&
-        hasMissingPasteAttachmentForText(textContent, initialSnapshot!.staged, [])
-      ) {
-        return;
-      }
-      const sameAccount = captureAccountGuard(store);
-      setSubmitPending(true);
-      ask?.onSendingChange?.(true);
-      let releaseInitialLeases: (() => void) | undefined;
-      let releasePreparedLeases: (() => void) | undefined;
-      let pendingFallback: Descendant[] | undefined;
-      let pendingRootModel: ThreadModelContent | undefined;
-      let claimedDeferredSend = false;
-      const restorePendingFallback = () => {
-        if (!pendingFallback) return;
-        const fragment = pendingFallback;
-        pendingFallback = undefined;
-        if (sameAccount()) sessions.restoreText({ roomId, threadId: draftThreadId }, fragment);
-        else if (userId && listSessions().some((s) => s.userId === userId)) {
-          restoreTextToDraft(store, textKey, fragment);
-        }
+      const { staged, enrolled } = attachments.access.snapshot();
+      const items = staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
+      if (deferredDraft && !textContent && items.length === 0) return;
+      const beforeSend = (sentTo: Room) => sameAccount() && (ask?.canSend(sentTo) ?? true);
+      const composerContext = { roomId, threadId: draftThreadId };
+      const message = {
+        textContent,
+        midTurnMode: mode,
+        explicitMidTurnMode: explicitMode !== undefined,
       };
-      try {
-        if (deferredDraft && attachments.hasSendableFiles) {
-          claimedDeferredSend = true;
-          deferredSendPendingRef.current = true;
-          setDeferredSendPending(true);
-          releaseInitialLeases = attachments.access.protectPasteItems(initialSnapshot!.staged);
-          pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
-          if (textContent) {
-            pendingFallback = composer.snapshotText();
-            composer.resetText();
-            sendTypingStatus(false);
+      if (items.length > 0) {
+        const owner = getActiveSession()?.sessionId;
+        let pendingFallback = textContent ? composer.snapshotText() : undefined;
+        let pendingRootModel: ThreadModelContent | undefined;
+        const release = attachments.access.protectPasteItems(items);
+        const restorePendingFallback = (disposed: boolean) => {
+          if (!pendingFallback) return;
+          if (!disposed && sameAccount()) sessions.restoreText(composerContext, pendingFallback);
+          else if (owner && listSessions().some((s) => s.sessionId === owner))
+            restoreTextToDraft(store, textKey, pendingFallback);
+          pendingFallback = undefined;
+        };
+        const pending = claimPendingUpload(
+          store,
+          textKey,
+          mx,
+          { room, caption: textContent?.body, items },
+          (stop) => {
+            if (stop) restorePendingFallback(stop === 'dispose');
+            if (sameAccount()) {
+              if (pendingRootModel && stop !== 'dispose')
+                getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
+              ask?.onSendingChange?.(false);
+            }
+            release();
           }
-          const { aborted, uploadedItems, missingPasteMarker } =
-            await prepareAndUploadDeferredAttachments({
+        );
+        if (!pending) return release();
+        ask?.onSendingChange?.(true);
+        pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
+        if (pendingFallback) {
+          composer.resetText();
+          saveDraft();
+          sendTypingStatus(false);
+        }
+        if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
+        try {
+          if (deferredDraft) {
+            const prep = { isAborted: () => !pending.active(), onReplace: pending.replace };
+            const { aborted } = await prepareAndUploadDeferredAttachments({
               room,
-              batchItems: initialSnapshot!.staged,
+              items,
+              batchItems: items,
               textContent,
-              prepareForSend: attachments.prepareForSend,
-              uploadItem: (item) => transport.uploadItemWhileStaged(attachments.itemsAtom, item),
+              prepareForSend: (target, batch) => attachments.prepareForSend(target, batch, prep),
               onPrepared: (prepared) => {
-                releasePreparedLeases = attachments.access.protectPasteItems(prepared);
+                if (prepared.length !== items.length) pending.finish('restore');
               },
-              isAborted: () => !sameAccount(),
+              uploadItem: (item) =>
+                transport.uploadItem(item).then(
+                  () => item,
+                  () => {
+                    pending.finish('restore');
+                    return undefined;
+                  }
+                ),
+              isAborted: prep.isAborted,
             });
-          if (
-            aborted ||
-            !sameAccount() ||
-            (ask && !ask.canSend(room)) ||
-            missingPasteMarker ||
-            (!textContent && uploadedItems.length === 0)
-          ) {
-            restorePendingFallback();
-            return;
+            if (aborted) return;
           }
-          const rootModelForSession = pendingRootModel;
-          pendingRootModel = undefined;
-          const sending = sessions.startSendSession({
-            textContent,
-            midTurnMode: mode,
-            explicitMidTurnMode: explicitMode !== undefined,
-            rootModel: rootModelForSession ?? null,
-            batch: { fileItems: uploadedItems },
-            completeWithinCall: uploadedItems.length > 0,
+          await sessions.startSendSession({
+            ...message,
+            pending,
+            composerContext,
+            beforeSend,
+            rootModel: pendingRootModel ?? null,
+            batch: { fileItems: pending.items },
+            completeWithinCall: deferredDraft,
             composerFallback: pendingFallback,
-            composerAlreadyReset: Boolean(textContent),
-            beforeSend: ask
-              ? (sentTo) => sameAccount() && ask.canSend(sentTo)
-              : () => sameAccount(),
-            onLocalEchoCreated:
-              ask?.onLocalEcho &&
-              ((id, sent) => {
-                if (sameAccount()) ask.onLocalEcho?.(id, sent);
-              }),
+            composerAlreadyReset: true,
+            onUploadSent: () => {
+              pendingRootModel = undefined;
+            },
             onTextConsumed: () => {
               pendingFallback = undefined;
             },
           });
-          sendTypingStatus(false);
-          try {
-            await sending;
-          } catch (error) {
-            restorePendingFallback();
-            // eslint-disable-next-line no-console
-            console.warn('[room-input] could not send the message', error);
-          }
-          return;
+        } catch (error) {
+          pending.finish('restore');
+          throw error;
         }
+        return;
+      }
+      setSubmitPending(true);
+      ask?.onSendingChange?.(true);
+      try {
         const sending = sessions.startSendSession({
-          textContent,
-          midTurnMode: mode,
-          explicitMidTurnMode: explicitMode !== undefined,
+          ...message,
           batch: deferredDraft ? { fileItems: [] } : undefined,
-          // Home's question is asked about, and told of, as it was at this press.
-          beforeSend: ask && ((sentTo) => sameAccount() && ask.canSend(sentTo)),
+          beforeSend: ask && beforeSend,
           onLocalEchoCreated:
             ask?.onLocalEcho &&
             ((id, sent) => {
               if (sameAccount()) ask.onLocalEcho?.(id, sent);
             }),
         });
-        // The composer is free again once the send session owns the text.
         sendTypingStatus(false);
         await sending;
-      } catch (error) {
-        restorePendingFallback();
-        throw error;
       } finally {
-        if (pendingRootModel && sameAccount()) {
-          getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
-        }
-        if (claimedDeferredSend) {
-          deferredSendPendingRef.current = false;
-          if (mountedRef.current) setDeferredSendPending(false);
-        }
-        releasePreparedLeases?.();
-        releaseInitialLeases?.();
         if (sameAccount()) {
           ask?.onSendingChange?.(false);
           if (mountedRef.current) setSubmitPending(false);
@@ -971,8 +971,14 @@ export function RoomInput({
       dismissLostPastes,
       editor,
       holdForRoot,
+      liveDraftKey,
       midTurnSend,
       mindroomCommands,
+      pendingThread,
+      replyDraft,
+      saveDraft,
+      threadId,
+      threadingEnabled,
       mx,
       prepareAttachmentsForSend,
       runActingCommand,
@@ -988,7 +994,6 @@ export function RoomInput({
       roomId,
       textKey,
       transport,
-      userId,
       voice,
       voiceActive,
     ]
@@ -1094,6 +1099,7 @@ export function RoomInput({
   );
   const sendSticker = useCallback(
     (mxc: string, label: string) => {
+      if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (holdForRoot({ kind: 'sticker', mxc, label })) return;
       const target = { roomId, threadId, replyDraft, threadingEnabled };
       sendComposerSticker(mx, target, { mxc, label }, imagePackRooms).catch((error: unknown) => {
@@ -1109,6 +1115,8 @@ export function RoomInput({
       replyDraft,
       roomId,
       holdForRoot,
+      store,
+      textKey,
       threadId,
       threadingEnabled,
     ]
@@ -1239,11 +1247,11 @@ export function RoomInput({
       </>
     ));
 
-  const floatingAiSelection = !phone && !aiEdit.panel && aiEdit.selection;
+  const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
       ref={setComposerRef}
-      className={floatingAiSelection ? AiEditAnchor : undefined}
+      className={AiEditAnchor}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
@@ -1252,6 +1260,9 @@ export function RoomInput({
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}
     >
       {autocomplete}
+      {pendingUpload && pendingThread?.selected !== pendingUpload && (
+        <PendingSubmissionPane pending={pendingUpload} />
+      )}
       {attachments.board}
       {/* After the staged files anchor, so that panel floats above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
@@ -1310,12 +1321,13 @@ export function RoomInput({
       )}
       {recorder}
       {dictation.capsule}
-      {floatingAiSelection && (
+      {aiSelection && (
         <AiEditSelectionPill
           ai={aiEdit}
           editor={editor}
           root={rootRef}
-          range={floatingAiSelection}
+          range={aiSelection}
+          phone={phone}
         />
       )}
       <CustomEditor
@@ -1461,10 +1473,7 @@ export function RoomInput({
                 empty={composerEmpty}
                 defaultMode={midTurnSend}
                 disabled={
-                  askBlocked ||
-                  deferredSendPending ||
-                  dictation.blocksSubmit ||
-                  attachments.isPreparing
+                  askBlocked || !!pendingUpload || dictation.blocksSubmit || attachments.isPreparing
                 }
                 onSend={handleSend}
               />

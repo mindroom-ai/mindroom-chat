@@ -1,9 +1,17 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
-import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
+import {
+  cancelled,
+  MatrixHttpDiscoveryError,
+  MindroomServerError,
+  noAnswer,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import {
   DEFAULT_TIMEOUT_MS,
   isMindroomRead,
+  isMindroomReadRequest,
+  isMindroomReplayable,
   matrixPeerKey,
   pinnedMatrixTarget,
   responseTargetKeys,
@@ -41,6 +49,7 @@ import {
 import { isMatrixHttpRoute, requestHeaders, validHttpPath, validQuery } from './matrixHttpFields';
 
 const invalidRequest = () => new MindroomServerError('Invalid MindRoom Matrix HTTP request.', 400);
+const timedOut = () => noAnswer('MindRoom Matrix HTTP request timed out.');
 
 export class MatrixHttpCarrier implements MindroomCarrier {
   private readonly stop = new AbortController();
@@ -111,6 +120,15 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     return untilAborted(this.discovery, signal);
   }
 
+  async discover(caller?: AbortSignal, background?: boolean): Promise<void> {
+    const { signal, cleanup } = combineAbortSignals(this.stop.signal, caller);
+    try {
+      await this.hello(signal, background);
+    } finally {
+      cleanup();
+    }
+  }
+
   private pinnedAgent(key: string): MatrixHttpCarrier {
     const pin = pinnedMatrixTarget(key);
     if (!pin || pin.roomId !== this.target.roomId) throw cannotReachPeer();
@@ -137,6 +155,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
   }
 
   async send(input: string, init: MindroomRequestInit = {}): Promise<Response> {
+    const startedAt = Date.now();
     const { path, query } = validateMindroomPath(input);
     const method = (init.method ?? 'GET').toUpperCase();
     if (this.stop.signal.aborted || init.signal?.aborted) throw cancelled();
@@ -148,14 +167,38 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
-    const mutation = !isMindroomRead(method) && !init.idempotent && !init.githubProxyReadPath;
+    const read = isMindroomReadRequest(init);
+    const mutation = !isMindroomReplayable(init);
+    const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
+    const remaining = () => {
+      // Reads get a fresh exchange timeout after discovery, which may be paced.
+      if (read || requested === undefined) return undefined;
+      const ms = requested - (Date.now() - startedAt);
+      if (ms <= 0) throw timedOut();
+      return ms;
+    };
     const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
       for (let attempt = 0; ; attempt += 1) {
-        const peer = await this.hello(signal, init.background);
+        const helloMs = remaining();
+        const helloDeadline = helloMs === undefined ? undefined : abortDeadline(helloMs, signal);
+        let peer: HttpPeer;
         try {
-          return await this.exchange(peer, method, path, query, init, signal, mutation);
+          peer = await this.hello(helloDeadline?.signal ?? signal, init.background);
+          helloDeadline?.signal.throwIfAborted();
         } catch (error) {
+          if (helloDeadline && signal.aborted) throw cancelled();
+          if (helloDeadline?.expired()) throw timedOut();
+          throw error;
+        } finally {
+          helloDeadline?.stop();
+        }
+        const exchangeMs = remaining() ?? requested;
+        try {
+          return await this.exchange(peer, method, path, query, init, signal, mutation, exchangeMs);
+        } catch (error) {
+          // A stale peer was forgotten before the request could reach it.
+          if (!attempt && error instanceof MatrixHttpDiscoveryError) continue;
           if (
             attempt ||
             mutation ||
@@ -178,18 +221,17 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     query: string,
     init: MindroomRequestInit,
     caller: AbortSignal,
-    mutation: boolean
+    mutation: boolean,
+    exchangeMs: number | undefined
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
     const timeout = Math.min(
       caps.max_timeout_ms,
-      Math.max(
-        MIN_TIMEOUT_MS,
-        Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : DEFAULT_TIMEOUT_MS
-      )
+      Math.max(MIN_TIMEOUT_MS, exchangeMs ?? DEFAULT_TIMEOUT_MS)
     );
-    const deadline = abortDeadline(timeout, caller);
+    const localTimeout = Math.min(timeout, exchangeMs ?? timeout);
+    const deadline = abortDeadline(localTimeout, caller);
     const { signal } = deadline;
     let ambiguous = false;
     let replied = false;
@@ -197,7 +239,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const checkPeer = async () => {
       if (await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal)) return;
       this.forget(peer);
-      throw cannotReachPeer();
+      throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
     try {
       return await withHttpPeerSlot(this.mx, runtime.id, signal, async () => {
@@ -281,8 +323,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           undefined,
           { outcomeUnknown: true }
         );
-      if (signal.aborted)
-        throw new MindroomServerError('MindRoom Matrix HTTP request timed out.', 0);
+      if (signal.aborted) throw timedOut();
       throw error;
     } finally {
       deadline.stop();

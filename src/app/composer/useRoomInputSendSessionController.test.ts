@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
+import { claimPendingUpload } from './pendingUploadSend';
+import { closeClient } from '../matrix/client/closeClient';
 import { ConversationViewContext } from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
@@ -2004,26 +2006,42 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
     expect(onRoomMessageSent).toHaveBeenCalledWith('~!room:example.org:txn-0');
   });
 
-  it('puts the reference on the root upload, and the caption joins the thread it opens', async () => {
-    const onRoomMessageSent = vi.fn(() => true);
-    const { api, mx } = renderHarness({ forkFrom: ref, onRoomMessageSent });
-    const file = createFile('itinerary.pdf');
-    api.selectedFilesRef.current = [createUploadItem(file)];
-    api.uploadsRef.current = [successUpload(file)];
+  it.each([false, true])(
+    'opens the confirmed fork root and sends the caption in it (pending claim: %s)',
+    async (claimed) => {
+      const onRoomMessageSent = vi.fn(() => true);
+      const { api, mx } = renderHarness({ forkFrom: ref, onRoomMessageSent });
+      const file = createFile('itinerary.pdf');
+      const items = [createUploadItem(file)];
+      api.selectedFilesRef.current = items;
+      api.uploadsRef.current = [successUpload(file)];
+      const pending = claimed
+        ? claimPendingUpload(
+            getDefaultStore(),
+            'fork-draft',
+            mx as never,
+            { room: { roomId: '!room:example.org' } as never, items },
+            vi.fn()
+          )
+        : undefined;
 
-    await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'With this plan' } });
-    });
+      await act(async () => {
+        await api.startSendSession({
+          pending,
+          textContent: { msgtype: 'm.text', body: 'With this plan' },
+        });
+      });
 
-    expect(sentBodies(mx)).toEqual(['itinerary.pdf', 'With this plan']);
-    expect(mx.sendMessage.mock.calls[0]![1]).toMatchObject(threadForkContent(ref));
-    expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('m.relates_to');
-    const caption = mx.sendMessage.mock.calls[1]![1] as Record<string, unknown>;
-    expect(caption['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-0' });
-    expect(caption).not.toHaveProperty('io.mindroom.fork');
-    expect(onRoomMessageSent).toHaveBeenCalledTimes(1);
-    expect(onRoomMessageSent).toHaveBeenCalledWith('$event-0');
-  });
+      expect(sentBodies(mx)).toEqual(['itinerary.pdf', 'With this plan']);
+      expect(mx.sendMessage.mock.calls[0]![1]).toMatchObject(threadForkContent(ref));
+      expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('m.relates_to');
+      const caption = mx.sendMessage.mock.calls[1]![1] as Record<string, unknown>;
+      expect(caption['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-0' });
+      expect(caption).not.toHaveProperty('io.mindroom.fork');
+      expect(onRoomMessageSent).toHaveBeenCalledTimes(1);
+      expect(onRoomMessageSent).toHaveBeenCalledWith('$event-0');
+    }
+  );
 
   it('keeps the reference on the event of a first message too large for one', async () => {
     const { api, mx } = renderHarness({ forkFrom: ref });
@@ -2374,6 +2392,97 @@ describe('useRoomInputSendSessionController submission markers', () => {
       { id, more: true },
       { id, more: false },
     ]);
+  });
+
+  it('cancels while building content, permits an immediate retry, and refuses Cancel once admitted', async () => {
+    const build = createDeferred<IContent>();
+    const delivery = createDeferred<{ event_id: string }>();
+    const { api, mx, editor } = renderHarness({
+      buildUploadMessageContent: vi.fn(buildFileContent).mockReturnValueOnce(build.promise),
+    });
+    const file = createFile('handover.txt');
+    const items = [createUploadItem(file)];
+    api.selectedFilesRef.current = items;
+    api.uploadsRef.current = [successUpload(file)];
+    const submit = () => {
+      const pending = claimPendingUpload(
+        getDefaultStore(),
+        'cancel-build',
+        mx as never,
+        {
+          room: { roomId: '!room:example.org' } as never,
+          items,
+        },
+        vi.fn()
+      )!;
+      const sending = api.startSendSession({
+        pending,
+        batch: { fileItems: items },
+        textContent: { msgtype: 'm.text', body: 'Caption' },
+      });
+      return { pending, sending };
+    };
+    let first!: ReturnType<typeof submit>;
+    act(() => {
+      first = submit();
+    });
+    act(() => first.pending.cancel());
+    expect(mocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(editor, editor.children);
+    expect(api.selectedFilesRef.current).toEqual(items);
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    mx.sendMessage.mockReturnValueOnce(delivery.promise);
+    let retry!: ReturnType<typeof submit>;
+    await act(async () => {
+      retry = submit();
+    });
+    expect(retry.pending.cancellable).toBe(false);
+    act(() => retry.pending.cancel());
+    expect(retry.pending.active()).toBe(true);
+    await act(async () => {
+      build.resolve(await buildFileContent(items[0]!, 'mxc://mindroom/stale'));
+      delivery.resolve({ event_id: '$root' });
+      await Promise.all([first.sending, retry.sending]);
+    });
+    expect(mocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(sentBodies(mx)).toEqual(['handover.txt', 'Caption']);
+  });
+
+  it('does not deliver a pending caption after client close during its sidecar upload', async () => {
+    const { api, mx } = renderHarness();
+    const client = Object.assign(mx, { stopClient: vi.fn(), store: {} }) as never;
+    const sidecar = createDeferred<{ content_uri: string }>();
+    const file = createFile('handover.txt');
+    const items = [createUploadItem(file)];
+    api.selectedFilesRef.current = items;
+    api.uploadsRef.current = [successUpload(file)];
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    const restore = vi.fn();
+    const pending = claimPendingUpload(
+      getDefaultStore(),
+      'close-during-caption',
+      client,
+      { room: { roomId: '!room:example.org' } as never, items },
+      restore
+    )!;
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = api.startSendSession({
+        pending,
+        batch: { fileItems: items },
+        textContent: { msgtype: 'm.text', body: 'Long caption '.repeat(4_000) },
+        beforeSend: () => true,
+      });
+    });
+    expect(mx.uploadContent).toHaveBeenCalledTimes(1);
+    expect(sentBodies(mx)).toEqual(['handover.txt']);
+    act(() => closeClient(client));
+    expect(restore).toHaveBeenCalledExactlyOnceWith('dispose');
+    expect(api.hasActiveSendSession()).toBe(false);
+    await act(async () => {
+      sidecar.resolve({ content_uri: 'mxc://mindroom/late-caption' });
+      await sending;
+    });
+    expect(sentBodies(mx)).toEqual(['handover.txt']);
   });
 
   it('holds a built file back while another file it waits for uploads again', async () => {
