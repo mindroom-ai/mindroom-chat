@@ -76,11 +76,10 @@ export function AiEditSelectionPill({
   );
 }
 
-function hasVisibleSelection(editable: HTMLElement, pill: HTMLElement | null) {
+function hasVisibleSelection(editable: HTMLElement) {
   const selection = window.getSelection();
   return (
-    (editable.contains(document.activeElement) ||
-      Boolean(pill?.contains(document.activeElement))) &&
+    editable.contains(document.activeElement) &&
     selection !== null &&
     !selection.isCollapsed &&
     selection.rangeCount > 0 &&
@@ -96,7 +95,8 @@ function PhoneSelectionPill({ ai, editor, root }: Omit<SelectionPillProps, 'rang
   const [visible, setVisible] = useState(false);
   const sync = useCallback(() => {
     const element = editable.current;
-    setVisible(element !== null && hasVisibleSelection(element, pill.current));
+    if (pill.current?.contains(document.activeElement)) return;
+    setVisible(element !== null && hasVisibleSelection(element));
   }, []);
   const onPressingChange = useCallback(
     (held: boolean) => {
@@ -125,8 +125,8 @@ function PhoneSelectionPill({ ai, editor, root }: Omit<SelectionPillProps, 'rang
       setVisible(false);
     };
     const selectionChange = () => {
-      if (hasVisibleSelection(element, pill.current)) setVisible(true);
-      else if (!pressActive()) setVisible(false);
+      if (hasVisibleSelection(element)) setVisible(true);
+      else if (!pressActive() && !pill.current?.contains(document.activeElement)) setVisible(false);
     };
     element.addEventListener('blur', blur);
     element.addEventListener('focus', sync);

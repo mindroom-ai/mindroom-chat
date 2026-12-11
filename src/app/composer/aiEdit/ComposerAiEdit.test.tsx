@@ -594,23 +594,33 @@ it('does not bring back the dismissed phone pill when the conversation is uncove
   expect(editor.selection).toEqual(saved);
 });
 
-it('keeps the phone pill when its buttons receive focus, and hides when focus leaves', async () => {
+it('keeps the phone pill usable when WebKit clears the selection on keyboard focus', async () => {
   vi.useFakeTimers();
-  const { editor, select } = await mount();
+  const { content, select } = await mount();
   await select(2, 7);
-  const saved = editor.selection!;
   const fix = find('Fix')!;
   const prompt = find('Prompt…')!;
-  await act(async () => fix.focus());
-  expect(document.activeElement).toBe(fix);
-  // jsdom collapses selection on focus; model a browser that retains the range instead.
-  await act(async () => setDomRange(editor, saved));
+  await act(async () => {
+    fix.focus();
+    // Slate's WebKit blur handler clears the DOM range and triggers selectionchange.
+    clearDomSelection();
+  });
   expect(fix.isConnected).toBe(true);
+  expect(document.activeElement).toBe(fix);
   await act(async () => prompt.focus());
   expect(document.activeElement).toBe(prompt);
 
   await act(async () => find('Send')!.focus());
   expect(fix.isConnected).toBe(false);
+
+  await select(2, 7);
+  await act(async () => {
+    find('Fix')!.focus();
+    clearDomSelection();
+  });
+  send.mockResolvedValueOnce(answer('clean'));
+  await click('Fix');
+  expect(content()).toBe('A clean sentence.');
 });
 
 it('runs Fix when a phone press blurs the editor before the click', async () => {
