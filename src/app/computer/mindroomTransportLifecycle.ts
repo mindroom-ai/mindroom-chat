@@ -3,6 +3,7 @@ import { Network } from '@capacitor/network';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 import { onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
 import type { MindroomTransport } from './mindroomTransport';
@@ -20,7 +21,7 @@ export class DirectOriginHealth {
 
   private revalidationRequired = false;
 
-  private probe?: { stop: AbortController; pending: Promise<void> };
+  private probe?: { stop: AbortController; pending: Promise<MindroomServerError | undefined> };
 
   get pendingProbe() {
     return this.probe?.pending;
@@ -63,15 +64,31 @@ export class DirectOriginHealth {
     if (!force && Date.now() < started.retryAt) return undefined;
     const stop = new AbortController();
     const deadline = abortDeadline(STATUS_READ_TIMEOUTS.directTimeoutMs, stop.signal);
+    let signInFailed = false;
     const pending = direct
-      .send('/api/plugins', { method: 'GET', signal: deadline.signal })
+      .send('/api/plugins', { method: 'GET', signal: deadline.signal }, () => {
+        signInFailed = true;
+      })
       .then(
         () => {
           // Any target HTTP response proves reachability; abort the unused response body.
           if (!deadline.signal.aborted) this.reset();
+          return undefined;
         },
-        () => {
-          if (!stop.signal.aborted) this.advanceBackoff(started, true);
+        (error: unknown) => {
+          if (stop.signal.aborted) return undefined;
+          if (
+            signInFailed &&
+            error instanceof MindroomServerError &&
+            error.status !== 0 &&
+            error.status !== 403 &&
+            error.status !== 503
+          ) {
+            this.reset();
+            return error;
+          }
+          this.advanceBackoff(started, true);
+          return undefined;
         }
       )
       .finally(() => {

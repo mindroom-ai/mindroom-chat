@@ -221,8 +221,9 @@ export class MindroomTransport {
     const health = this.directHealth;
     let probe = health.probeReachability(direct, force);
     while (probe) {
-      await untilAborted(probe, signal);
+      const refusal = await untilAborted(probe, signal);
       this.checkDispatch(signal);
+      if (refusal) throw refusal;
       // A link change can invalidate the probe. Only bypass backoff on the first attempt.
       probe = health.needsRevalidation ? health.probeReachability(direct) : undefined;
     }
@@ -263,36 +264,49 @@ export class MindroomTransport {
     startedAt: number,
     hedgeRetryAt: number
   ): Promise<WriteCarrierSelection> {
+    if (Date.now() < hedgeRetryAt) return { carrier: 'matrix', raced: false };
     return this.beforeWriteDeadline<WriteCarrierSelection>(init, startedAt, async (signal) => {
       const health = this.directHealth;
-      if (
-        health.pendingProbe ||
-        (health.needsRevalidation && Date.now() >= health.backoff.retryAt)
-      ) {
-        const ready = await this.waitForProbe(direct, false, signal);
-        this.checkDispatch(signal);
-        if (ready && Date.now() >= hedgeRetryAt) return { carrier: 'direct', raced: false };
-      }
       const matrix = this.matrix;
-      if (!matrix?.discover || matrix.hasPeer) return { carrier: 'matrix', raced: false };
-
-      // Race only validation. The usual replay rules still apply after selecting a route.
+      const canDiscover = Boolean(matrix?.discover && !matrix.hasPeer);
       const raceStop = new AbortController();
       const race = combineAbortSignals(signal, raceStop.signal);
+      let discover: Promise<'matrix'> | undefined;
+      let matrixReady = false;
+      const startDiscover = () =>
+        (discover ??= matrix!.discover!(race.signal, init.background).then(() => {
+          matrixReady = true;
+          return 'matrix' as const;
+        }));
       try {
-        const discover = matrix
-          .discover(race.signal, init.background)
-          .then(() => 'matrix' as const);
+        if (
+          health.pendingProbe ||
+          (health.needsRevalidation && Date.now() >= health.backoff.retryAt)
+        ) {
+          // Warm a cold Matrix peer while giving the initial HTTPS probe priority.
+          if (canDiscover) void startDiscover().catch(() => undefined);
+          const ready = await this.waitForProbe(direct, false, signal);
+          this.checkDispatch(signal);
+          if (ready) return { carrier: 'direct', raced: false };
+        }
+        if (!canDiscover || matrixReady) return { carrier: 'matrix', raced: matrixReady };
+
+        // Race only validation. The usual replay rules still apply after selecting a route.
         const probe = this.waitForProbe(direct, true, race.signal).then((ready) => {
           if (!ready) throw noDirect();
           return 'direct' as const;
         });
-        const winner = await untilAborted(Promise.any([discover, probe]), signal);
+        const winner = await untilAborted(Promise.any([startDiscover(), probe]), signal);
         this.checkDispatch(signal);
         return { carrier: winner, raced: true };
       } catch (error) {
-        // Promise.any reports errors in input order. Prefer the Matrix discovery error.
-        if (error instanceof AggregateError) throw error.errors[0] as unknown;
+        if (error instanceof AggregateError) {
+          const failures = error.errors as unknown[];
+          const refusal = failures.find(
+            (item) => item instanceof MindroomServerError && item.status !== 0
+          );
+          throw refusal ?? failures[0];
+        }
         throw error;
       } finally {
         raceStop.abort();
@@ -463,7 +477,14 @@ export class MindroomTransport {
     const started = this.directHealth.backoff;
     let signInFailed = false;
     let response: Response | undefined;
-    const lifetime = combineAbortSignals(init.signal, this.stop.signal);
+    const lifetime =
+      !attempt.buffered && init.signal && typeof AbortSignal.any === 'function'
+        ? {
+            signal: AbortSignal.any([init.signal, this.stop.signal]),
+            cleanup: undefined,
+            detach: undefined,
+          }
+        : combineAbortSignals(init.signal, this.stop.signal);
     const deadline =
       attemptMs === undefined ? undefined : abortDeadline(attemptMs, lifetime.signal);
     const attemptSignal = deadline?.signal ?? lifetime.signal;
@@ -528,8 +549,9 @@ export class MindroomTransport {
     } finally {
       deadline?.stop();
       // A raw response's caller must still be able to cancel its body after handoff.
-      if (!attempt.buffered && attempt.succeeded) lifetime.detach(this.stop.signal);
-      else lifetime.cleanup();
+      if (!attempt.buffered && attempt.succeeded && response?.body)
+        lifetime.detach?.(this.stop.signal);
+      else lifetime.cleanup?.();
     }
   }
 
