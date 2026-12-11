@@ -3214,6 +3214,10 @@
       "allThreads": "Todas as conversas",
       "unread": "Não lida"
     },
+    "localMindroom": {
+      "action": "Conectar um MindRoom local",
+      "text": "Execute agentes de IA no seu computador e converse com eles aqui."
+    },
     "recovery": {
       "action": "Definir uma senha de recuperação",
       "text": "Mantenha o acesso às conversas criptografadas em um novo dispositivo."

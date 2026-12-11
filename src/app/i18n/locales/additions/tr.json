@@ -3096,6 +3096,10 @@
       "allThreads": "Tüm iş parçacıkları",
       "unread": "Okunmadı"
     },
+    "localMindroom": {
+      "action": "Yerel MindRoom bağlantısı kurun",
+      "text": "Yapay zekâ ajanlarını bilgisayarınızda çalıştırın ve onlarla burada sohbet edin."
+    },
     "recovery": {
       "action": "Kurtarma parolası belirleyin",
       "text": "Yeni bir cihazda şifreli sohbetlere erişiminizi koruyun."

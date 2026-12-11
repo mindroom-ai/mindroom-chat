@@ -2978,6 +2978,10 @@
       "allThreads": "Semua utas",
       "unread": "Belum dibaca"
     },
+    "localMindroom": {
+      "action": "Hubungkan MindRoom lokal",
+      "text": "Jalankan agen AI di komputer Anda, lalu ajak mereka mengobrol di sini."
+    },
     "recovery": {
       "action": "Atur kata sandi pemulihan",
       "text": "Tetap dapat mengakses obrolan terenkripsi di perangkat baru."

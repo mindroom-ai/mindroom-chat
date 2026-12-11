@@ -1040,17 +1040,11 @@
       "connectionLost": "Verbinding verbroken!"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "Lokaal MindRoom instellen",
-      "openLocalMindroomSettings": "Instellingen van lokaal MindRoom openen",
-      "enterPairCode": "Heb je een code? Voer die in bij Lokale MindRoom",
       "poweredBy": "Mogelijk gemaakt door <links />",
       "title": "Welkom bij {{appName}}",
       "subtitle": "AI-agenten die in je chatkamers leven.",
       "docs": "Documentatie",
-      "sourceCode": "Broncode",
-      "setupStep1": "1. Voer {{command}} uit",
-      "setupStep2": "2. Voeg de inloggegevens voor het model toe aan {{envFile}} of voer {{command}} uit",
-      "setupStep3": "3. Start het met {{command}} en open daarna de getoonde link om de verbinding goed te keuren"
+      "sourceCode": "Broncode"
     },
     "mindroomNavigation": {
       "expandNavigationPanel": "Navigatiepaneel uitklappen",

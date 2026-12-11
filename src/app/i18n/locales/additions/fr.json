@@ -3214,6 +3214,10 @@
       "allThreads": "Tous les fils",
       "unread": "Non lu"
     },
+    "localMindroom": {
+      "action": "Connecter un MindRoom local",
+      "text": "Exécutez des agents IA sur votre ordinateur et discutez avec eux ici."
+    },
     "recovery": {
       "action": "Définir un mot de passe de récupération",
       "text": "Gardez l’accès à vos discussions chiffrées sur un nouvel appareil."

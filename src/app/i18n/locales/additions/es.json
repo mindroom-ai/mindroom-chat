@@ -3214,6 +3214,10 @@
       "allThreads": "Todos los hilos",
       "unread": "No leído"
     },
+    "localMindroom": {
+      "action": "Conectar un MindRoom local",
+      "text": "Ejecuta agentes de IA en tu ordenador y chatea con ellos aquí."
+    },
     "recovery": {
       "action": "Configurar una contraseña de recuperación",
       "text": "Conserva el acceso a los chats cifrados en un dispositivo nuevo."

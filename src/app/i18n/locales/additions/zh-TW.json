@@ -2978,6 +2978,10 @@
       "allThreads": "所有討論串",
       "unread": "未讀"
     },
+    "localMindroom": {
+      "action": "連接本機 MindRoom",
+      "text": "在你的電腦上執行 AI 代理程式，並在這裡與它們聊天。"
+    },
     "recovery": {
       "action": "設定復原密碼",
       "text": "在新裝置上也能存取加密對話。"

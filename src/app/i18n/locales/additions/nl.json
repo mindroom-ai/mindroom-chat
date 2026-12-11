@@ -3096,6 +3096,10 @@
       "allThreads": "Alle threads",
       "unread": "Ongelezen"
     },
+    "localMindroom": {
+      "action": "Verbind een lokaal MindRoom",
+      "text": "Draai AI-agenten op je eigen computer en chat hier met ze."
+    },
     "recovery": {
       "action": "Stel een herstelwachtwoord in",
       "text": "Houd op een nieuw apparaat toegang tot versleutelde gesprekken."

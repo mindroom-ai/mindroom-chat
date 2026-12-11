@@ -1040,17 +1040,11 @@
       "connectionLost": "连接丢失！"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "设置Local MindRoom",
-      "openLocalMindroomSettings": "打开Local MindRoom 设置",
-      "enterPairCode": "已有代码？在 Local MindRoom 中输入",
       "poweredBy": "由 <links /> 提供支持",
       "title": "欢迎来到{{appName}}",
       "subtitle": "活跃于聊天房间中的 AI 智能体。",
       "docs": "文档",
-      "sourceCode": "源代码",
-      "setupStep1": "1. 运行 {{command}}",
-      "setupStep2": "2. 在 {{envFile}} 中添加模型凭据，或运行 {{command}}",
-      "setupStep3": "3. 使用 {{command}} 启动，然后打开它输出的链接以批准连接"
+      "sourceCode": "源代码"
     },
     "create": {
       "createSpace": "创建空间",

@@ -3096,6 +3096,10 @@
       "allThreads": "Alle Threads",
       "unread": "Ungelesen"
     },
+    "localMindroom": {
+      "action": "Lokales MindRoom verbinden",
+      "text": "Führe KI-Agenten auf deinem Computer aus und chatte hier mit ihnen."
+    },
     "recovery": {
       "action": "Wiederherstellungspasswort einrichten",
       "text": "Behalte auf einem neuen Gerät Zugriff auf verschlüsselte Chats."

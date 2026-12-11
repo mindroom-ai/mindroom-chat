@@ -2978,6 +2978,10 @@
       "allThreads": "모든 스레드",
       "unread": "읽지 않음"
     },
+    "localMindroom": {
+      "action": "로컬 MindRoom 연결",
+      "text": "내 컴퓨터에서 AI 에이전트를 실행하고 여기서 대화하세요."
+    },
     "recovery": {
       "action": "복구 비밀번호 설정",
       "text": "새 기기에서도 암호화된 대화에 계속 접근하세요."
