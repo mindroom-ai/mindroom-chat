@@ -2201,6 +2201,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "スレッドを開始しています",
+      "queuedUntilUploadsFinish": "アップロードが完了するまで待機中"
+    },
     "voicePausedInThisRoom": "音声録音が一時停止されました — このルームの別の場所にある未送信の録音を終了するか破棄してください",
     "voiceThreadRootUnsent": "この音声メッセージのスレッドには送信済みの最初のメッセージがありません。そのメッセージが送信されてから再試行するか、録音を破棄してください。",
     "voiceIndicator": {

@@ -35,6 +35,10 @@ export type AttachmentSnapshot = {
   uploads: Upload[];
 };
 
+// Enrollment outlives its board; prefer the board's newer copy while it exists.
+export const trackedAttachments = ({ staged, enrolled }: AttachmentSnapshot) =>
+  new Map([...enrolled, ...staged].map((item) => [item.file, item]));
+
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */
 export const hasSendableStagedFiles = ({
   staged,
@@ -48,12 +52,14 @@ export const hasSendableStagedFiles = ({
 };
 
 export type RoomInputAttachmentAccess = {
-  /** Without a room, returns the active composer; explicit rooms include all staged drafts. */
+  /** Without a room, staged items are editable ones; explicit rooms include claimed files. */
   snapshot: (roomId?: string) => AttachmentSnapshot;
   append: (roomId: string, items: TUploadItem[]) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
+  deliveryError?: (roomId: string, file: TUploadContent, error: unknown) => void;
+  restage?: (roomId: string, files: TUploadContent[], draftKey: string) => void;
   enroll: (items: TUploadItem[]) => void;
   /** Releases the files a send session claimed with `enroll`. */
   clearEnrollment: (files: TUploadContent[]) => void;
@@ -111,6 +117,13 @@ export const hasMissingPasteAttachmentForText = (
       return fileName !== undefined && !uploadedPasteFiles.has(fileName);
     })
   );
+};
+
+export type DeferredPreparation = {
+  isAborted?: () => boolean;
+  /** Tracks replacements as part of an all-or-nothing batch. */
+  onReplace?: (item: TUploadItem, next: TUploadItem) => void;
+  retry?: boolean;
 };
 
 export type DeferredAttachmentSendResult = {

@@ -16,6 +16,7 @@ import { Dialog, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
 import { Navigate } from 'react-router-dom';
 import { useStore } from 'jotai';
+import { pendingUploadSendsAtom } from '../composer/pendingUploadSend';
 import { useTranslation } from 'react-i18next';
 import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
@@ -651,6 +652,16 @@ function ClientSession({ session, children }: ClientSessionProps) {
  */
 export function ClientRoot({ children }: { children: ReactNode }) {
   const session = useActiveSession();
+  const store = useStore();
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (store.get(pendingUploadSendsAtom).size === 0) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    globalThis.addEventListener?.('beforeunload', warn);
+    return () => globalThis.removeEventListener?.('beforeunload', warn);
+  }, [store]);
   if (!session) return <Navigate to={getLoginPath()} replace />;
   return (
     <ClientSession key={session.sessionId} session={session}>

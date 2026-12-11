@@ -8,11 +8,13 @@ import { ClientBindAtoms } from './ClientBindAtoms';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { putSession, type StoredSession } from '../matrix/session/sessions';
 import {
+  composersHoldUnsavedWork,
   roomIdToReplyDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   voiceAutoSendPendingAtom,
   watchComposerAccount,
 } from '../composer/roomInputDrafts';
+import { claimPendingUpload } from '../composer/pendingUploadSend';
 import type { TUploadItem } from '../matrix/state/upload';
 import { agentCallFailureAtom } from '../calls/agent/agentCaller';
 import { initClient } from '../account/lifecycle/initMatrix';
@@ -186,6 +188,31 @@ describe('ClientRoot when an account session ends', () => {
     });
     expect(textOf(renderer?.toJSON() ?? null)).toContain('pages');
   };
+
+  it('warns before unload without cancelling a submission that is preparing', async () => {
+    const page = new EventTarget();
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page));
+    await showPagesOf('alice');
+    const pending = claimPendingUpload(
+      store,
+      'prep',
+      createClient() as never,
+      {
+        room: { roomId: ROOM_ID } as never,
+        items: [stagedFile()],
+      },
+      vi.fn()
+    )!;
+    const leave = () => page.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(composersHoldUnsavedWork(store)).toBe(true);
+    expect(leave()).toBe(false);
+    expect(pending.active()).toBe(true);
+    act(() => renderer?.unmount());
+    renderer = undefined;
+    expect(leave()).toBe(true);
+    pending.finish();
+  });
 
   it('gives the next account empty composers in a room both accounts share', async () => {
     await showPagesOf('alice');
