@@ -3,9 +3,9 @@ import React, { createRef } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, type Descendant } from 'slate';
-import { withInlineElements } from '../editor/utils';
+import { isEmptyEditor, withInlineElements } from '../editor/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { TUploadItem, TUploadMetadata } from '../matrix/state/upload';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import {
@@ -25,6 +25,7 @@ import {
 } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import { claimPendingUpload } from './pendingUploadSend';
 import { withHistory } from 'slate-history';
 import { createMentionElement } from '../editor/utils';
 import { composeTextMessage } from './composeTextMessage';
@@ -80,20 +81,24 @@ afterEach(async () => {
 });
 
 /** A composer opened on the draft a reload restores, with nothing staged. */
-const openRestoredDraft = async (draft = draftWithPaste()) => {
-  const store = createStore();
+const openRestoredDraft = async (draft = draftWithPaste(), store = createStore()) => {
   store.set(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER, ROOM_ID)), draft);
   // The composer's editor treats a paste chip as an inline void element.
   const editor = withInlineElements(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
-  const room = { roomId: ROOM_ID, name: 'Log review', hasEncryptionStateEvent: () => false };
+  const room = {
+    roomId: ROOM_ID,
+    name: 'Log review',
+    hasEncryptionStateEvent: () => false,
+  } as unknown as Room;
+  const mx = { cancelUpload: vi.fn() } as unknown as MatrixClient;
   let feature!: ReturnType<typeof useRoomInputAttachments>;
   const Harness = () => {
     useRoomInputDraft(editor, getRoomInputDraftKey(USER, ROOM_ID));
     feature = useRoomInputAttachments({
-      mx: { cancelUpload: vi.fn() } as never,
+      mx,
       userId: USER,
-      room: room as unknown as Room,
+      room,
       roomId: ROOM_ID,
       editor,
       isMarkdown: true,
@@ -111,6 +116,8 @@ const openRestoredDraft = async (draft = draftWithPaste()) => {
   });
   return {
     editor,
+    mx,
+    room,
     get feature() {
       return feature;
     },
@@ -128,6 +135,37 @@ describe('large pastes in a draft restored after a reload', () => {
     expect([...getRoomInputPasteMarkerFileNames(editor.children)]).toEqual([marker.fileName]);
     expect(feature.lostPastes).toBe(false);
     expect(await feature.settlePastes()).toBe(true);
+  });
+
+  it('keeps a claimed paste in IndexedDB when the empty composer remounts', async () => {
+    const store = createStore();
+    const keptDraftKey = getRoomInputDraftKey(USER, ROOM_ID);
+    const orphanName = 'mindroom-paste-000001.txt';
+    const readPaste = async (fileName: string) =>
+      (await readKeptPasteTexts(USER, [fileName], keptDraftKey)).get(fileName);
+    await keepPasteText(USER, keptDraftKey, marker.fileName, LOG);
+    await keepPasteText(USER, keptDraftKey, orphanName, LOG);
+    const { feature, mx, room } = await openRestoredDraft(draftWithPaste(), store);
+    await expect.poll(() => readPaste(orphanName)).toBeUndefined();
+
+    const items = feature.access.snapshot().staged;
+    expect(items.map((item) => item.metadata.mindroomPasteAttachment)).toEqual([marker]);
+    let pending!: ReturnType<typeof claimPendingUpload>;
+    act(() => {
+      pending = claimPendingUpload(store, keptDraftKey, mx, { room, items }, () => undefined);
+      renderers.pop()!.unmount();
+    });
+    expect(pending).toBeDefined();
+
+    await keepPasteText(USER, keptDraftKey, orphanName, LOG);
+    const { editor } = await openRestoredDraft([], store);
+    expect(isEmptyEditor(editor)).toBe(true);
+    // Wait for the remount's prune before checking that it spared the claimed paste.
+    await expect.poll(() => readPaste(orphanName)).toBeUndefined();
+    const kept = await readPaste(marker.fileName);
+    act(() => pending?.finish());
+    expect(kept).toBeDefined();
+    expect(kept).toBe(LOG);
   });
 
   it('keeps restaged paste text with the confirmed thread after the origin draft is pruned', async () => {

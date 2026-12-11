@@ -56,7 +56,11 @@ import {
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
-import { claimedUploadFilesAtom, type PendingUploadSend } from './pendingUploadSend';
+import {
+  claimedUploadFilesAtom,
+  pendingUploadSendsAtom,
+  type PendingUploadSend,
+} from './pendingUploadSend';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { buildDiagnosticsExport } from '../diagnostics/diagnosticsExport';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
@@ -748,15 +752,17 @@ export const useRoomInputAttachments = ({
         if (!userId || !mounted.current || activeRoomId !== roomId || activeDraftKey !== draftKey) {
           return undefined;
         }
-        // The texts of pastes the draft no longer holds (sent, or deleted) are not needed again.
-        return forgetPastesOutsideDraft(
-          userId,
-          draftKey ?? getRoomInputDraftKey(userId, roomId),
-          getRoomInputPasteMarkerFileNames(activeEditor.children)
-        );
+        const keptDraftKey = draftKey ?? getRoomInputDraftKey(userId, roomId);
+        const held = getRoomInputPasteMarkerFileNames(activeEditor.children);
+        // A pending send can still need its pastes after clearing the editor.
+        for (const item of store.get(pendingUploadSendsAtom).get(keptDraftKey)?.items ?? []) {
+          const fileName = pasteFileNameOf(item);
+          if (fileName) held.add(fileName);
+        }
+        return forgetPastesOutsideDraft(userId, keptDraftKey, held);
       })
       .catch(() => undefined);
-  }, [draftKey, roomId, userId]);
+  }, [draftKey, roomId, store, userId]);
 
   // Synchronous when every chip has its file, so a plain send starts in the same task.
   const settlePastes = useCallback(
