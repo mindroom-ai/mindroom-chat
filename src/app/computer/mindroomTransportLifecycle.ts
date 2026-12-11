@@ -190,8 +190,9 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   const window = native ? undefined : globalThis.window;
   const document = window?.document;
   const visibility = () => active(document?.visibilityState === 'visible');
-  window?.addEventListener('online', changed);
-  document?.addEventListener('visibilitychange', visibility);
+  // Start recovery before query refetch listeners, even if they registered first.
+  window?.addEventListener('online', changed, true);
+  document?.addEventListener('visibilitychange', visibility, true);
   if (document) visibility();
   const handles = native
     ? [
@@ -208,8 +209,8 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
     origins,
     stopWatching: () => {
       stopped = true;
-      window?.removeEventListener('online', changed);
-      document?.removeEventListener('visibilitychange', visibility);
+      window?.removeEventListener('online', changed, true);
+      document?.removeEventListener('visibilitychange', visibility, true);
       handles.forEach(
         (handle) => void handle.then((listener) => listener.remove()).catch(() => undefined)
       );

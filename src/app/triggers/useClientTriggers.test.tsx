@@ -539,10 +539,17 @@ it('skips a backed-off aggregate only where there are Matrix fallback rooms', as
   );
 });
 
-it('reloads the trigger aggregate on reconnect even without a usable Matrix peer', async () => {
+it('reloads triggers when the reconnect refetch listener was registered first', async ({
+  onTestFinished,
+}) => {
+  const queryClient = new QueryClient();
+  // A browser event can run QueryClient's refetch microtask before invoking the next listener.
+  // Start the cache refetch synchronously to model that timing under dispatchEvent.
+  const refetch = () => queryClient.getQueryCache().onOnline();
+  window.addEventListener('online', refetch);
+  onTestFinished(() => window.removeEventListener('online', refetch));
   const mx = createMatrixClient();
   const room = makeRoom(mx, '!room:example.org', primary, 'join', true);
-  const queryClient = new QueryClient();
   send.mockImplementationOnce(() => {
     throw new MindroomServerError('Offline', 0);
   });
@@ -561,7 +568,6 @@ it('reloads the trigger aggregate on reconnect even without a usable Matrix peer
   );
   send.mockReturnValueOnce(response({ [room.roomId]: row(room, 'recovered') }));
   await act(async () => {
-    window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
   });
   expect(probe).toHaveBeenCalledOnce();

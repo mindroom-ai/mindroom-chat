@@ -507,8 +507,8 @@ it.each(['online', 'visibility', 'network', 'app'] as const)(
       expect(removeNetwork).toHaveBeenCalledOnce();
       expect(removeApp).toHaveBeenCalledOnce();
     } else {
-      expect(removeWindow).toHaveBeenCalledWith('online', expect.any(Function));
-      expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+      expect(removeWindow).toHaveBeenCalledWith('online', expect.any(Function), true);
+      expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function), true);
     }
     await change(2_000);
     expect(probe).toHaveBeenCalledTimes(3);
