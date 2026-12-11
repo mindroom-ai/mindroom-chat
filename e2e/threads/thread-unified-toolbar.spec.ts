@@ -15,6 +15,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { mockEmptyRoomTriggers } from '../helpers/emptyRoomTriggers';
 import {
   joinRoom,
   matrixFetch,
@@ -171,6 +172,7 @@ const openRoom = async (page: Page, cleanupEligible = false) => {
     'supplies'
   );
   await setFixtureTime(page, now, timestamps);
+  if (cleanupEligible) await mockEmptyRoomTriggers(page, reader.userId, now);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   const overview = page.locator('[data-room-thread-overview]');
