@@ -10,6 +10,7 @@ import {
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+import { LIVE_ACTIVITY_KEY } from '../messages/live/useLiveReplyContent';
 import type { MessageRenderer, PluginEvent } from '../plugins/messageRenderers';
 import { createGroupedReplyAboveVirtualizer, planPluginMessageGroups } from './pluginMessageGroups';
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
@@ -123,6 +124,33 @@ it('uses the trimmed key of the winning renderer and latest edit, skipping hidde
   expect(planPluginMessageGroups(input, off).byAnchor.size).toBe(0);
   registry[0]!.messageRenderers = [{ ...render, group: undefined }, render];
   expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
+});
+
+it('normalizes warmup activity only for same-homeserver agents with a server-trusted renderer', () => {
+  registry[0]!.messageRenderers = [{ ...render, trust: 'server' }];
+  const suffix = 'Checking files';
+  const warmup = {
+    ...content,
+    body: `Row\n\n${suffix}`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<p>Row</p><p>${suffix}</p>`,
+    'io.mindroom.warmup_suffix': suffix,
+  };
+  const input = rows([
+    event('$person1', { sender: '@person:example.org', content: warmup }),
+    event('$person2', { sender: '@person:example.org', content: warmup }),
+    event('$agent1', { content: warmup }),
+    event('$agent2', { content: warmup }),
+  ]);
+  const { byAnchor } = planPluginMessageGroups(input, undefined);
+  expect(byAnchor.get('$person1')?.members.map(({ pluginEvent }) => pluginEvent.content)).toEqual([
+    warmup,
+    warmup,
+  ]);
+  expect(byAnchor.get('$agent1')?.members.map(({ pluginEvent }) => pluginEvent.content)).toEqual([
+    { ...warmup, body: 'Row', formatted_body: '<p>Row</p>', [LIVE_ACTIVITY_KEY]: suffix },
+    { ...warmup, body: 'Row', formatted_body: '<p>Row</p>', [LIVE_ACTIVITY_KEY]: suffix },
+  ]);
 });
 
 it('keeps a finishing reply standalone in its thread, even after an ordinary correction', () => {

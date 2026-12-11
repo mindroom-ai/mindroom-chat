@@ -185,10 +185,11 @@ export const planPluginMessageGroups = (
     )
       return flush();
     const content = getLatestMessageContent(event, edit);
+    const isAgentSender = isMindroomAgentUserIdForViewer(sender, rows.viewerId);
     if (
       content.msgtype === 'm.bad.encrypted' ||
       readReplyPhase(content) === 'live' ||
-      (shouldShowSteeredSeam(content) && isMindroomAgentUserIdForViewer(sender, rows.viewerId)) ||
+      (isAgentSender && shouldShowSteeredSeam(content)) ||
       rows.isQuietMarker?.(event)
     )
       return flush();
@@ -206,7 +207,7 @@ export const planPluginMessageGroups = (
       sender,
       type,
       roomId: event.getRoomId() ?? rows.roomId,
-      content: withWarmupActivity(content),
+      content: isAgentSender ? withWarmupActivity(content) : content,
     };
     const matched = pickRenderer(config, pluginEvent, rows.viewerId);
     const key = matched && readRendererGroupKey(matched, pluginEvent);
