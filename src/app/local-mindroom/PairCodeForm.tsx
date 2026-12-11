@@ -42,7 +42,7 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
             autoCapitalize="characters"
             spellCheck={false}
             placeholder="ABCD-EFGH"
-            aria-label={t('mindroomUi.local-mindroom.localMindroom.pairCode')}
+            aria-label={inputId ? undefined : t('mindroomUi.local-mindroom.localMindroom.pairCode')}
             aria-invalid={invalid || undefined}
             value={value}
             onChange={(event: { currentTarget: { value: string } }) => {

@@ -175,7 +175,7 @@ describe('Local MindRoom welcome card', () => {
 
   it('validates the pairing code and navigates with the normalized code', async () => {
     await showWelcome();
-    const input = screen.getByRole('textbox', { name: 'Pair code' });
+    const input = screen.getByRole('textbox', { name: '2. Enter pairing code' });
     const submit = screen.getByRole('button', { name: 'Continue' });
     fireEvent.change(input, { target: { value: 'ABC' } });
     fireEvent.click(submit);

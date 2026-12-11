@@ -62,7 +62,7 @@ test('a fresh account can enter a pairing code or dismiss setup for future visit
   const userId = await signInEmpty(page);
   const card = setup(page);
   await expect(card.getByText('uvx mindroom run')).toBeVisible();
-  await card.getByRole('textbox', { name: 'Pair code' }).fill('ABCD-EFGH');
+  await card.getByRole('textbox', { name: '2. Enter pairing code' }).fill('ABCD-EFGH');
   await card.getByRole('button', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/connect\?code=ABCD-EFGH$/);
 
