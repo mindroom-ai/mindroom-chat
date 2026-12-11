@@ -205,7 +205,8 @@ export function UnifiedFiltersPopover({
   const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const showClear = canClear || Boolean(matchedSavedView);
-  const clearGesture = useFilterIconGesture({ enabled: showClear });
+  const clearMotion = useFilterIconGesture()();
+  const retiringClear = !showClear && clearMotion['data-icon-gesture'] !== undefined;
   const clearFacets = () => {
     onUpdate((prev) => {
       const next: ThreadFilterState = {
@@ -263,23 +264,29 @@ export function UnifiedFiltersPopover({
       shrinkSplit={Boolean(savedName)}
       focusSeq={focusSave ? selection.saveRequest : undefined}
       trailingAction={
-        showClear
+        // Leave the same SVG in place until its gesture ends, even after the action is gone.
+        showClear || retiringClear
           ? (close) => (
               <button
+                {...clearMotion}
                 type="button"
                 className={css.SplitClear}
-                data-filters-clear="true"
+                data-filters-clear={showClear ? 'true' : undefined}
+                inert={!showClear}
+                aria-hidden={!showClear || undefined}
                 aria-label={
                   savedName
                     ? t('threadFilter.removeChip', { value: savedName })
                     : t('threadFilter.clearFacets')
                 }
                 onMouseDown={(event) => event.preventDefault()}
-                {...clearGesture(() => {
+                onClick={(event) => {
+                  if (!showClear) return;
+                  clearMotion.onClick?.(event);
                   close();
                   if (matchedSavedView) onClear();
                   else clearFacets();
-                })}
+                }}
               >
                 <span className={ButtonFace}>
                   <IconX style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="clear" />
@@ -307,7 +314,11 @@ export function UnifiedFiltersPopover({
         ) : (
           <>
             <IconFilter style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="filter" />
-            <Text as="span" size="T200" className={count > 0 ? css.FiltersLabel : undefined}>
+            <Text
+              as="span"
+              size="T200"
+              className={count > 0 || retiringClear ? css.FiltersLabel : undefined}
+            >
               {label}
             </Text>
             {count > 0 && (

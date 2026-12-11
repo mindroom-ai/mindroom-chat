@@ -23,7 +23,7 @@ const hasRunningKeyframes = (element: HTMLElement | null) =>
     ?.getAnimations?.({ subtree: true })
     .some((animation) => 'animationName' in animation && animation.playState !== 'finished');
 
-type GestureVariant = '' | 'sort-asc' | 'sort-desc';
+type GestureVariant = '' | 'sort-natural' | 'sort-asc' | 'sort-desc';
 
 export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>({
   click = true,
@@ -47,8 +47,9 @@ export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>(
     setSeen({
       key,
       enabled,
-      gesture:
-        enabled && selection?.pressed && motionAllowed() ? (seen.gesture ?? 'select') : undefined,
+      gesture: enabled
+        ? (seen.gesture ?? (selection?.pressed && motionAllowed() ? 'select' : undefined))
+        : undefined,
     });
   }
   const { gesture } = seen;
@@ -86,10 +87,7 @@ export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>(
       if (!anchor || !(event.target instanceof Element) || !event.target.closest(glyphSelector))
         return;
       // A gesture may have several staggered parts. An unrelated CSS transition does not count.
-      const playing = anchor
-        .getAnimations?.({ subtree: true })
-        .some((animation) => 'animationName' in animation && animation.playState !== 'finished');
-      if (!playing) clear();
+      if (!hasRunningKeyframes(anchor)) clear();
     },
     [clear]
   );

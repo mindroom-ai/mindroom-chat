@@ -51,7 +51,7 @@ it('supports arrow, Home and End navigation without accidentally switching layou
   expect(onSelect).not.toHaveBeenCalled();
 });
 
-it('clears hover on selection, delays the new selection, and replays active clicks immediately', () => {
+it('finishes the old hover, delays the new selection, and replays active clicks immediately', () => {
   const onSelect = vi.fn();
   const { rerender } = render(<ThreadLayoutPill layout="list" showColumns onSelect={onSelect} />);
   const list = screen.getByRole('button', { name: 'List' });
@@ -62,9 +62,13 @@ it('clears hover on selection, delays the new selection, and replays active clic
   expect(group.hasAttribute(attribute)).toBe(false);
   fireEvent.pointerOver(list, { pointerType: 'mouse' });
   expect(list.getAttribute(attribute)).toBe('');
+  fireEvent.pointerOut(list, { pointerType: 'mouse' });
   fireEvent.click(group);
   expect(onSelect).toHaveBeenCalledWith('group');
   rerender(<ThreadLayoutPill layout="group" showColumns onSelect={onSelect} />);
+  expect(list.getAttribute(attribute)).toBe('');
+  expect(group.getAttribute(attribute)).toBe('select');
+  fireEvent.animationEnd(list.querySelector('path')!);
   expect(list.hasAttribute(attribute)).toBe(false);
   expect(group.getAttribute(attribute)).toBe('select');
   fireEvent.animationEnd(group.querySelector('path')!);

@@ -2,7 +2,10 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultRoomThreadFilterState,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview, type RoomThreadOverviewProps } from './RoomThreadOverview';
 
 vi.mock('react-i18next', async () => {
@@ -178,6 +181,33 @@ it('keeps the robot, saved presets, chips, and split Clear in sync', () => {
   expect(openSaved().getByRole('button', { name: 'Humans only', pressed: false })).toBeTruthy();
 });
 
+it.each(['keyboard', 'mouse'])('retires the split Clear glyph after %s activation', (input) => {
+  function Toolbar() {
+    const [state, setState] = useState<ThreadFilterState>({ ...props.state, unread: 'include' });
+    return <RoomThreadOverview {...props} state={state} onUpdateFilters={setState} />;
+  }
+  render(<Toolbar />);
+  fireEvent.click(screen.getByRole('button', { name: 'Filters 1' }));
+  const clear = screen.getByRole('button', { name: 'Clear facet filters' });
+  const glyph = clear.querySelector('svg')!;
+  if (input === 'mouse') {
+    fireEvent.pointerOver(clear, { pointerType: 'mouse' });
+    expect(clear.getAttribute('data-icon-gesture')).toBe('');
+  } else {
+    clear.focus();
+    expect(clear.hasAttribute('data-icon-gesture')).toBe(false);
+  }
+  fireEvent.click(clear, { detail: input === 'keyboard' ? 0 : 1 });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
+  expect(glyph.isConnected).toBe(true);
+  expect(clear.hasAttribute('inert')).toBe(true);
+  expect(clear.getAttribute('data-icon-gesture')).toBe('');
+  fireEvent.animationEnd(glyph);
+  expect(glyph.isConnected).toBe(false);
+});
+
 it('keeps each sort and lock path mounted when a click changes the icon mid-gesture', () => {
   function Toolbar() {
     const [ascending, setAscending] = useState(false);
@@ -204,9 +234,13 @@ it('keeps each sort and lock path mounted when a click changes the icon mid-gest
     fireEvent.pointerOver(button, { pointerType: 'mouse' });
     fireEvent.click(button);
     expect(button.querySelector(selector)).toBe(path);
-    expect(path.getAttribute('d')).not.toBe(before);
+    if (name === 'Last Reply') {
+      expect(button.getAttribute('data-sort-direction')).toBe('asc');
+      expect(path.getAttribute('d')).toBe(before);
+    }
     expect(button.hasAttribute('data-icon-gesture')).toBe(true);
     fireEvent.animationEnd(path);
     expect(button.hasAttribute('data-icon-gesture')).toBe(false);
+    expect(path.getAttribute('d')).not.toBe(before);
   }
 });

@@ -1,4 +1,5 @@
 import { Text, Tooltip, toRem } from 'folds';
+import { mergeRefs } from 'react-aria/mergeRefs';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { TooltipProvider } from '../../ui/directional';
@@ -15,9 +16,16 @@ export function ThreadSortControl({
 }) {
   const { t } = useTranslation();
   const natural = state.sortBy === 'natural';
-  const ascending = state.sortDirection === 'asc';
-  // The arrow artwork follows the current sort, while its travel follows the gesture's start.
-  const gesture = useFilterIconGesture({ variant: ascending ? 'sort-asc' : 'sort-desc' });
+  const variant = natural
+    ? 'sort-natural'
+    : state.sortDirection === 'asc'
+      ? 'sort-asc'
+      : 'sort-desc';
+  const gesture = useFilterIconGesture({ variant })(onChange);
+  // Keep the artwork and its travel in sync until the gesture ends, not the sort itself.
+  const icon = gesture['data-icon-gesture'] ?? variant;
+  const list = icon === 'sort-natural';
+  const ascending = icon === 'sort-asc';
   const sortLabel = natural
     ? t('mindroomUi.threads.roomThreadOverview.natural')
     : t('mindroomUi.threads.roomThreadOverview.lastReply');
@@ -34,7 +42,8 @@ export function ThreadSortControl({
     >
       {(triggerRef) => (
         <button
-          {...gesture(onChange, triggerRef)}
+          {...gesture}
+          ref={mergeRefs<HTMLButtonElement>(triggerRef, gesture.ref)}
           type="button"
           className={css.SortButton}
           aria-label={sortLabel}
@@ -47,10 +56,9 @@ export function ThreadSortControl({
                 {sortLabel}
               </Text>
             </span>
-            {/* Keep the paths mounted so changing direction does not restart their animation. */}
             <svg
-              className={natural ? css.TightTriggerIcon : undefined}
-              data-icon-motion={natural ? 'list' : 'sort'}
+              className={list ? css.TightTriggerIcon : undefined}
+              data-icon-motion={list ? 'list' : 'sort'}
               viewBox="0 0 24 24"
               style={iconSizeStyle(14)}
               fill="none"
@@ -60,12 +68,12 @@ export function ThreadSortControl({
               strokeLinejoin="round"
               aria-hidden="true"
             >
-              <path d={natural ? 'M9 6h11' : ascending ? 'M4 6h7' : 'M4 6h9'} />
-              <path d={natural ? 'M9 12h11' : 'M4 12h7'} />
-              <path d={natural ? 'M9 18h11' : ascending ? 'M4 18h9' : 'M4 18h7'} />
-              <path d={natural ? 'M5 6v.01' : ascending ? 'M15 9l3 -3l3 3' : 'M15 15l3 3l3 -3'} />
-              <path d={natural ? 'M5 12v.01' : 'M18 6v12'} />
-              {natural && <path d="M5 18v.01" />}
+              <path d={list ? 'M9 6h11' : ascending ? 'M4 6h7' : 'M4 6h9'} />
+              <path d={list ? 'M9 12h11' : 'M4 12h7'} />
+              <path d={list ? 'M9 18h11' : ascending ? 'M4 18h9' : 'M4 18h7'} />
+              <path d={list ? 'M5 6v.01' : ascending ? 'M15 9l3 -3l3 3' : 'M15 15l3 3l3 -3'} />
+              <path d={list ? 'M5 12v.01' : 'M18 6v12'} />
+              {list && <path d="M5 18v.01" />}
             </svg>
           </span>
         </button>
