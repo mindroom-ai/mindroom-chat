@@ -7,7 +7,7 @@ import {
   noAnswer,
   untilAborted,
 } from '../lib/mindroomRequestError';
-import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
+import { combineAbortSignals } from '../lib/combineAbortSignals';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
 import { isMatrixHttpRoute } from '../matrix/isMatrixHttpRoute';
@@ -16,7 +16,6 @@ import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
 import { clientSessions, type ClientSessions } from './clientSessions';
 import {
-  DEFAULT_TIMEOUT_MS,
   isMindroomReadRequest,
   isMindroomReplayable,
   matrixPeerKey,
@@ -27,19 +26,25 @@ import {
   responseTargetKeys,
   type MatrixHttpTargetSpec,
   type MindroomCarrier,
+  type MindroomCarrierKind,
   type MindroomRequestInit,
 } from '../lib/mindroomHttp';
 
 import {
+  checkDispatch,
   clientMindroomTransports,
+  directFailover,
+  directLifetime,
+  directRequestInit,
   DirectOriginHealth,
   isGatewayError,
   isSignInFailoverStatus,
+  noDirect,
+  timedOutBeforeDispatch,
+  validateBeforeDispatch,
 } from './mindroomTransportLifecycle';
 
 const COLD_MATRIX_WARM_DELAY_MS = 400;
-const HEADER_WATCHDOG_MS = 1_500;
-const DIRECT_FRESH_MS = 2_000;
 const ESCAPE_PROBE_MS = 5_000;
 
 type TransportTarget = { directOrigin?: string; matrix?: MatrixHttpTargetSpec };
@@ -50,38 +55,11 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean => {
   return globalThis.location?.protocol !== 'https:' || !origin.startsWith('http:');
 };
 
-const noDirect = () => noAnswer('No direct MindRoom server is available.');
-const timedOutBeforeDispatch = () => noAnswer('MindRoom request timed out before dispatch.');
-const directRequestInit = ({
-  carrier: _carrier,
-  targetKey: _target,
-  timeoutMs: _timeoutMs,
-  directTimeoutMs: _directTimeoutMs,
-  background: _background,
-  idempotent: _idempotent,
-  githubProxyReadPath: _githubProxyReadPath,
-  skipDirectWhenDown: _skipDirectWhenDown,
-  ...init
-}: MindroomRequestInit): RequestInit => init;
 const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: string) => {
   if (targetKey === undefined) return carrier;
   if (targetKey === origin) return 'direct';
   if (pinnedMatrixTarget(targetKey)) return 'matrix';
   throw noDirect();
-};
-
-// After handing a raw response to its caller, keep caller aborts but detach our own lifetimes.
-const directLifetime = (
-  caller: AbortSignal | null | undefined,
-  stop: AbortSignal,
-  watchdog: AbortSignal,
-  buffered: boolean
-) => {
-  if (!buffered && caller && typeof AbortSignal.any === 'function') {
-    const lifetime = combineAbortSignals(stop, watchdog);
-    return { ...lifetime, signal: AbortSignal.any([caller, lifetime.signal]) };
-  }
-  return combineAbortSignals(caller, stop, watchdog);
 };
 
 export class MindroomTransport {
@@ -131,7 +109,7 @@ export class MindroomTransport {
   send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
     // Like fetch, a raw Response still belongs to its caller after the headers arrive. Do not
     // replace its signal with a timed one that would be detached while the caller streams it.
-    return this.sendUsing(path, init, (response) => response, false);
+    return this.runRequest(path, init, (response) => response, false);
   }
 
   withResponse<T>(
@@ -139,81 +117,65 @@ export class MindroomTransport {
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T
   ): Promise<T> {
-    return this.sendUsing(path, init, consume, true);
+    return this.runRequest(path, init, consume, true);
   }
 
-  private checkDispatch(signal?: AbortSignal | null) {
-    if (signal?.aborted) throw cancelled();
-    if (this.disposed) throw noDirect();
-  }
-
-  /** A caller can stop waiting without cancelling a probe shared by other routes. */
-  private async waitForProbe(
-    direct: ClientSessions,
-    caller: AbortSignal | null | undefined,
-    budget: number
-  ) {
-    this.checkDispatch(caller);
-    if (budget <= 0) throw timedOutBeforeDispatch();
-    const lifetime = combineAbortSignals(caller, this.stop.signal);
-    const deadline = Number.isFinite(budget) ? abortDeadline(budget, lifetime.signal) : undefined;
-    const signal = deadline?.signal ?? lifetime.signal;
-    const health = this.directHealth;
-    try {
-      for (;;) {
-        const generation = health.linkGeneration;
-        const result = await untilAborted(health.probe(direct), signal);
-        this.checkDispatch(signal);
-        if (health.linkGeneration !== generation) continue;
-        if (result instanceof MindroomServerError) throw result;
-        return result;
-      }
-    } catch (error) {
-      this.checkDispatch(caller);
-      throw deadline?.expired() ? timedOutBeforeDispatch() : error;
-    } finally {
-      deadline?.stop();
-      lifetime.cleanup();
-    }
-  }
-
-  private async recoverDuringDiscovery(
-    direct: ClientSessions,
-    matrix: MindroomCarrier,
+  private chooseCarrier(
+    path: string,
     init: MindroomRequestInit,
-    budget: number
-  ) {
-    if (!matrix.discover || matrix.hasPeer || !this.directHealth.probing) return false;
-    if (budget <= 0) throw timedOutBeforeDispatch();
-    const done = new AbortController();
-    const lifetime = combineAbortSignals(done.signal, this.stop.signal, init.signal);
-    const deadline = Number.isFinite(budget) ? abortDeadline(budget, lifetime.signal) : undefined;
-    const signal = deadline?.signal ?? lifetime.signal;
-    try {
-      // Race validation only. Neither branch can dispatch the write.
-      const discovered = matrix.discover(signal, init.background).then(() => false);
-      const recovered = this.waitForProbe(direct, signal, Infinity).catch(() => false);
-      return await untilAborted(
-        Promise.race([discovered, recovered.then((ok) => ok || discovered)]),
-        signal
+    pinned: MindroomRequestInit['carrier'],
+    canFallback: boolean,
+    remaining: () => number
+  ): MindroomCarrierKind | Promise<MindroomCarrierKind> {
+    const { direct, matrix, directHealth: health } = this;
+    if (!direct || pinned === 'matrix') return 'matrix';
+    const { state } = health;
+    const waitForProbe = () =>
+      validateBeforeDispatch(this.stop.signal, init.signal, remaining(), (signal) =>
+        health.waitForProbe(direct, signal)
       );
-    } catch (error) {
-      this.checkDispatch(init.signal);
-      throw deadline?.expired() ? timedOutBeforeDispatch() : error;
-    } finally {
-      done.abort();
-      deadline?.stop();
-      lifetime.cleanup();
+    if (state.kind === 'matrix') {
+      if (!canFallback && !init.skipDirectWhenDown) return 'direct';
+      if (Date.now() >= state.nextProbeAt && !init.background) void health.probe(direct);
+      if (canFallback) {
+        const discover = matrix?.discover;
+        if (isMindroomReadRequest(init) || !health.probing || !discover || matrix?.hasPeer)
+          return 'matrix';
+        validateMindroomPath(path);
+        return validateBeforeDispatch(this.stop.signal, init.signal, remaining(), (signal) => {
+          // An unavailable probe leaves discovery in charge. A sign-in refusal rejects the race.
+          const discovered = discover.call(matrix, signal, init.background).then(() => false);
+          const recovered = health.waitForProbe(direct, signal);
+          return Promise.race([discovered, recovered.then((ok) => ok || discovered)]);
+        }).then((recovered) => (recovered ? 'direct' : 'matrix'));
+      }
+      // Reconnect may refetch a direct-only aggregate while its recovery probe is pending.
+      if (!health.probing) throw noDirect();
+      return waitForProbe().then((ok) => {
+        if (!ok) throw noDirect();
+        return 'direct';
+      });
     }
+    if (!canFallback || (state.kind === 'direct' && !state.unverified)) return 'direct';
+    const warm =
+      state.kind === 'unknown' && matrix?.advertised && !matrix.hasPeer && !init.background;
+    const timer = warm
+      ? setTimeout(() => {
+          if (!matrix.hasPeer) void matrix.discover?.(this.stop.signal).catch(() => undefined);
+        }, COLD_MATRIX_WARM_DELAY_MS)
+      : undefined;
+    return waitForProbe()
+      .then((ok): MindroomCarrierKind => (ok ? 'direct' : 'matrix'))
+      .finally(() => clearTimeout(timer));
   }
 
-  private async sendUsing<T>(
+  private async runRequest<T>(
     path: string,
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T,
     buffered: boolean
   ): Promise<T> {
-    this.checkDispatch(init.signal);
+    checkDispatch(this.stop.signal, init.signal);
     const startedAt = Date.now();
     const { direct, matrix, directHealth: health } = this;
     const carrier = pinnedCarrier(init, this.directOrigin);
@@ -243,59 +205,37 @@ export class MindroomTransport {
     };
     const sendDirect = (fallback?: () => Promise<T>) =>
       this.sendDirect(path, dispatchInit(), consume, buffered, fallback);
-    const sendMatrix = async (escape = false): Promise<T> => {
-      this.checkDispatch(init.signal);
+    const sendMatrix = () => {
+      checkDispatch(this.stop.signal, init.signal);
       if (!matrix || carrier === 'direct' || directRequired) throw noDirect();
       validateMindroomPath(path);
-      let response: Response;
-      try {
-        if (
-          escape &&
-          !read &&
-          direct &&
-          (await this.recoverDuringDiscovery(direct, matrix, init, remaining()))
-        )
-          return sendDirect(() => sendMatrix());
-        response = await matrix.send(path, dispatchInit());
-      } catch (error) {
-        if (!escape || !direct || !(error instanceof MatrixHttpDiscoveryError)) throw error;
-        this.checkDispatch(init.signal);
-        if (
-          !read &&
-          !(await this.waitForProbe(direct, init.signal, Math.min(remaining(), ESCAPE_PROBE_MS)))
-        )
-          throw error;
-        return sendDirect();
-      }
-      return untilAborted(Promise.resolve(consume(response)), init.signal ?? undefined);
+      return matrix.send(path, dispatchInit());
     };
-    if (!direct || carrier === 'matrix') return sendMatrix();
-    const { state } = health;
-    if (state.kind === 'matrix') {
-      if (!canFallback && !init.skipDirectWhenDown) return sendDirect();
-      if (startedAt >= state.nextProbeAt && !init.background) void health.probe(direct);
-      if (canFallback) return sendMatrix(true);
-      // Reconnect may refetch a direct-only aggregate while its recovery probe is pending.
-      if (health.probing && (await this.waitForProbe(direct, init.signal, remaining())))
-        return sendDirect();
-      throw noDirect();
-    }
-    if (!canFallback) return sendDirect();
-    const fallback = () => sendMatrix();
-    if (state.kind === 'direct' && !state.unverified) return sendDirect(fallback);
-    const warm =
-      state.kind === 'unknown' && matrix?.advertised && !matrix.hasPeer && !init.background;
-    const timer = warm
-      ? setTimeout(() => {
-          if (!matrix.hasPeer) void matrix.discover?.(this.stop.signal).catch(() => undefined);
-        }, COLD_MATRIX_WARM_DELAY_MS)
-      : undefined;
+    const consumeMatrix = (response: Response) =>
+      untilAborted(Promise.resolve(consume(response)), init.signal ?? undefined);
+
+    let response: Response | undefined;
     try {
-      if (await this.waitForProbe(direct, init.signal, remaining())) return sendDirect(fallback);
-    } finally {
-      clearTimeout(timer);
+      const first = this.chooseCarrier(path, init, carrier, canFallback, remaining);
+      if ((typeof first === 'string' ? first : await first) === 'matrix')
+        response = await sendMatrix();
+    } catch (error) {
+      if (!canFallback || !direct || !(error instanceof MatrixHttpDiscoveryError)) throw error;
+      checkDispatch(this.stop.signal, init.signal);
+      if (
+        !read &&
+        !(await validateBeforeDispatch(
+          this.stop.signal,
+          init.signal,
+          Math.min(remaining(), ESCAPE_PROBE_MS),
+          (signal) => health.waitForProbe(direct, signal)
+        ))
+      )
+        throw error;
+      return sendDirect(); // Discovery failed before dispatch. Do not fall back to Matrix again.
     }
-    return sendMatrix(true);
+    if (response) return consumeMatrix(response);
+    return sendDirect(canFallback ? async () => consumeMatrix(await sendMatrix()) : undefined);
   }
 
   private async sendDirect<T>(
@@ -305,53 +245,31 @@ export class MindroomTransport {
     buffered: boolean,
     fallback?: () => Promise<T>
   ): Promise<T> {
-    this.checkDispatch(init.signal);
+    checkDispatch(this.stop.signal, init.signal);
     const { direct, directHealth: health } = this;
     if (!direct) throw noDirect();
     const replayable = isMindroomReplayable(init);
     const generation = health.linkGeneration;
     const watchdog = new AbortController();
-    const stop = this.stop.signal;
-    const lifetime = directLifetime(init.signal, stop, watchdog.signal, buffered);
-    const { directTimeoutMs, timeoutMs, githubProxyReadPath } = init;
-    const timeout = Math.min(
-      directTimeoutMs ?? timeoutMs ?? (githubProxyReadPath ? DEFAULT_TIMEOUT_MS : Infinity),
-      !isMindroomReadRequest(init) && Number.isFinite(timeoutMs) ? timeoutMs! : Infinity
+    const { signal, expired, release } = directLifetime(
+      init,
+      this.stop.signal,
+      watchdog.signal,
+      buffered
     );
-    const deadline =
-      buffered && Number.isFinite(timeout) ? abortDeadline(timeout, lifetime.signal) : undefined;
-    const signal = deadline?.signal ?? lifetime.signal;
     let response: Response | undefined;
     let signInFailed = false;
     let handedOff = false;
-    const headerless = () => !response && !signal.aborted && generation === health.linkGeneration;
-    const abortForFallback = () => {
-      if (replayable && fallback && headerless()) watchdog.abort();
-    };
-    const watchHeaders = () => {
-      if (!headerless()) return;
-      const { state } = health;
-      if (state.kind === 'matrix') {
-        abortForFallback();
-        return;
-      }
-      if (health.inFlightDirect >= 5) return;
-      const freshFor = state.kind === 'direct' ? state.lastOkAt + DIRECT_FRESH_MS - Date.now() : 0;
-      if (freshFor > 0) {
-        timer = setTimeout(watchHeaders, freshFor);
-        return;
-      }
-      void health.probe(direct).then((result) => {
-        if (result === false) abortForFallback();
-      });
-    };
-    let timer = setTimeout(watchHeaders, HEADER_WATCHDOG_MS);
-    health.inFlightDirect += 1;
+    const stopWatching = health.watchHeaders(
+      direct,
+      () => !response && !signal.aborted,
+      replayable && fallback ? () => watchdog.abort() : undefined
+    );
     try {
       response = await direct.send(path, { ...directRequestInit(init), signal }, () => {
         signInFailed = true;
       });
-      clearTimeout(timer);
+      stopWatching();
       if (signal.aborted) throw cancelled();
       if (!isGatewayError(response.status)) health.recordDirectOk(generation);
       if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
@@ -360,42 +278,30 @@ export class MindroomTransport {
       handedOff = !buffered && !!response.body;
       return result;
     } catch (error) {
-      const expired = deadline?.expired() ?? false;
+      const timedOut = expired();
       const outcomeUnknown = error instanceof MindroomServerError && error.outcomeUnknown;
       if (init.signal?.aborted || this.disposed) {
         if (!replayable && (response || outcomeUnknown)) throw cancelled(true);
         throw init.signal?.aborted ? cancelled() : noDirect();
       }
-      if (expired && response && !response.ok)
+      if (timedOut && response && !response.ok)
         throw new MindroomServerError(
           `MindRoom answered ${response.status} to ${path}.`,
           response.status
         );
-      const refusal = !response && error instanceof MindroomServerError && error.status !== 0;
-      const signInFailover = refusal && signInFailed && isSignInFailoverStatus(error.status);
-      const failure =
-        watchdog.signal.aborted || (expired && !refusal)
-          ? noAnswer('MindRoom direct HTTP request timed out.')
-          : error;
-      if (!(failure instanceof MindroomServerError) || isMindroomAbort(failure)) throw failure;
-      const lostResponse =
-        failure.status === 0 && (!response || expired || failure instanceof MindroomBodyReadError);
-      if (!signInFailover && !lostResponse) throw failure;
-      // An individual deadline is not liveness evidence and must not abort a shared sign-in.
-      if (!response && !watchdog.signal.aborted && (!expired || signInFailover))
-        health.demoteToMatrix(generation, signInFailover ? 'signin' : 'unreachable');
+      const { failure, demote } = directFailover(error, response, {
+        signInFailed,
+        expired: timedOut,
+        watchdogAborted: watchdog.signal.aborted,
+      });
+      if (demote) health.demoteToMatrix(generation, demote);
       if (!signInFailed && !replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
       if (!fallback) throw failure;
       return fallback();
     } finally {
-      health.inFlightDirect -= 1;
-      clearTimeout(timer);
-      deadline?.stop();
-      if (handedOff) {
-        lifetime.detach(stop);
-        lifetime.detach(watchdog.signal);
-      } else lifetime.cleanup();
+      stopWatching();
+      release(handedOff);
     }
   }
 
@@ -446,7 +352,7 @@ export class MindroomTransport {
     try {
       return await run(direct, signal, recordOk);
     } catch (error) {
-      this.checkDispatch(caller);
+      checkDispatch(this.stop.signal, caller);
       if (error instanceof MindroomServerError && !isMindroomAbort(error)) {
         if (isSignInFailoverStatus(error.status))
           this.directHealth.demoteToMatrix(linkGeneration, 'signin');
@@ -462,7 +368,7 @@ export class MindroomTransport {
   token(options?: Parameters<ClientSessions['token']>[0]): Promise<string> {
     return this.directOnly(async (direct, signal, recordOk) => {
       const token = await direct.token({ ...options, signal }, recordOk);
-      this.checkDispatch(options?.signal);
+      checkDispatch(this.stop.signal, options?.signal);
       return token;
     }, options?.signal);
   }

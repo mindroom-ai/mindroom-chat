@@ -2,9 +2,21 @@ import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { abortDeadline } from '../lib/combineAbortSignals';
+import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
+import {
+  DEFAULT_TIMEOUT_MS,
+  isMindroomReadRequest,
+  MindroomBodyReadError,
+  type MindroomRequestInit,
+} from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
-import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
+import {
+  cancelled,
+  isMindroomAbort,
+  MindroomServerError,
+  noAnswer,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import { onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
 import type { MindroomTransport } from './mindroomTransport';
@@ -12,10 +24,116 @@ import type { MindroomTransport } from './mindroomTransport';
 const PROBE_TIMEOUT_MS = 2_000;
 const LEGACY_PROBE_TIMEOUT_MS = 4_000;
 const RESUME_MIN_HIDDEN_MS = 2_000;
+const HEADER_WATCHDOG_MS = 1_500;
+const DIRECT_FRESH_MS = 2_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 export const isGatewayError = (status: number) =>
   status === 502 || status === 503 || status === 504;
 export const isSignInFailoverStatus = (status: number) => status === 403 || isGatewayError(status);
+
+export const noDirect = () => noAnswer('No direct MindRoom server is available.');
+export const timedOutBeforeDispatch = () => noAnswer('MindRoom request timed out before dispatch.');
+export const directRequestInit = ({
+  carrier: _carrier,
+  targetKey: _target,
+  timeoutMs: _timeoutMs,
+  directTimeoutMs: _directTimeoutMs,
+  background: _background,
+  idempotent: _idempotent,
+  githubProxyReadPath: _githubProxyReadPath,
+  skipDirectWhenDown: _skipDirectWhenDown,
+  ...init
+}: MindroomRequestInit): RequestInit => init;
+
+export const checkDispatch = (stop: AbortSignal, signal?: AbortSignal | null) => {
+  if (signal?.aborted) throw cancelled();
+  if (stop.aborted) throw noDirect();
+};
+
+/** Bound validation without cancelling the origin's shared probe. */
+export const validateBeforeDispatch = async <T>(
+  stop: AbortSignal,
+  caller: AbortSignal | null | undefined,
+  budget: number,
+  validate: (signal: AbortSignal) => Promise<T>
+): Promise<T> => {
+  checkDispatch(stop, caller);
+  if (budget <= 0) throw timedOutBeforeDispatch();
+  const done = new AbortController();
+  const lifetime = combineAbortSignals(done.signal, caller, stop);
+  const deadline = Number.isFinite(budget) ? abortDeadline(budget, lifetime.signal) : undefined;
+  const signal = deadline?.signal ?? lifetime.signal;
+  try {
+    return await untilAborted(validate(signal), signal);
+  } catch (error) {
+    checkDispatch(stop, caller);
+    throw deadline?.expired() ? timedOutBeforeDispatch() : error;
+  } finally {
+    done.abort();
+    deadline?.stop();
+    lifetime.cleanup();
+  }
+};
+
+export const directLifetime = (
+  init: MindroomRequestInit,
+  stop: AbortSignal,
+  watchdog: AbortSignal,
+  buffered: boolean
+) => {
+  const { signal: caller, directTimeoutMs, timeoutMs, githubProxyReadPath } = init;
+  // For a raw response, keep caller aborts after detaching our own lifetimes.
+  const rawCaller = !buffered && typeof AbortSignal.any === 'function' ? caller : undefined;
+  const lifetime = combineAbortSignals(rawCaller ? undefined : caller, stop, watchdog);
+  const timeout = Math.min(
+    directTimeoutMs ?? timeoutMs ?? (githubProxyReadPath ? DEFAULT_TIMEOUT_MS : Infinity),
+    !isMindroomReadRequest(init) && Number.isFinite(timeoutMs) ? timeoutMs! : Infinity
+  );
+  const deadline =
+    buffered && Number.isFinite(timeout) ? abortDeadline(timeout, lifetime.signal) : undefined;
+  return {
+    signal: rawCaller
+      ? AbortSignal.any([rawCaller, lifetime.signal])
+      : (deadline?.signal ?? lifetime.signal),
+    expired: () => deadline?.expired() ?? false,
+    release(handedOff: boolean) {
+      deadline?.stop();
+      if (handedOff) {
+        lifetime.detach(stop);
+        lifetime.detach(watchdog);
+      } else lifetime.cleanup();
+    },
+  };
+};
+
+export const directFailover = (
+  error: unknown,
+  response: Response | undefined,
+  {
+    signInFailed,
+    expired,
+    watchdogAborted,
+  }: {
+    signInFailed: boolean;
+    expired: boolean;
+    watchdogAborted: boolean;
+  }
+) => {
+  const refusal = !response && error instanceof MindroomServerError && error.status !== 0;
+  const signInFailover = refusal && signInFailed && isSignInFailoverStatus(error.status);
+  const failure =
+    watchdogAborted || (expired && !refusal)
+      ? noAnswer('MindRoom direct HTTP request timed out.')
+      : error;
+  if (!(failure instanceof MindroomServerError) || isMindroomAbort(failure)) throw failure;
+  const lostResponse =
+    failure.status === 0 && (!response || expired || failure instanceof MindroomBodyReadError);
+  if (!signInFailover && !lostResponse) throw failure;
+  // An individual deadline is not liveness evidence and must not abort a shared sign-in.
+  const evidence = !response && !watchdogAborted && (!expired || signInFailover);
+  const reason = signInFailover ? 'signin' : 'unreachable';
+  return { failure, demote: evidence ? reason : undefined } as const;
+};
 
 type DirectCarrierState =
   | { kind: 'unknown' }
@@ -59,8 +177,6 @@ export class DirectOriginHealth {
   state: DirectCarrierState = { kind: 'unknown' };
 
   linkGeneration = 0;
-
-  inFlightDirect = 0;
 
   private direct?: ClientSessions;
 
@@ -120,6 +236,53 @@ export class DirectOriginHealth {
     const step =
       reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
     this.state = { kind: 'matrix', step, nextProbeAt: now + BACKOFF_MS[step]!, reason };
+  }
+
+  async waitForProbe(direct: ClientSessions, signal: AbortSignal): Promise<boolean> {
+    while (!signal.aborted) {
+      const generation = this.linkGeneration;
+      const result = await untilAborted(this.probe(direct), signal);
+      if (this.linkGeneration !== generation) continue;
+      if (result instanceof MindroomServerError) throw result;
+      return result;
+    }
+    throw cancelled();
+  }
+
+  watchHeaders(
+    direct: ClientSessions,
+    headerless: () => boolean,
+    abortForFallback?: () => void
+  ): () => void {
+    let stopped = false;
+    const pending = () => !stopped && headerless();
+    const check = () => {
+      if (!pending()) return;
+      const { state, linkGeneration } = this;
+      if (state.kind === 'matrix') {
+        abortForFallback?.();
+        return;
+      }
+      const freshFor =
+        state.kind === 'direct' && !state.unverified
+          ? state.lastOkAt + DIRECT_FRESH_MS - Date.now()
+          : 0;
+      if (freshFor > 0) {
+        timer = setTimeout(check, freshFor);
+        return;
+      }
+      void this.probe(direct).then(() => {
+        if (!pending()) return;
+        if (this.state.kind === 'matrix') abortForFallback?.();
+        // A stale probe says nothing about the new link. Check its recovery instead.
+        else if (linkGeneration !== this.linkGeneration) check();
+      });
+    };
+    let timer = setTimeout(check, HEADER_WATCHDOG_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }
 
   probe(direct: ClientSessions): Promise<DirectProbeResult> {

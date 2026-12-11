@@ -186,10 +186,11 @@ export class ClientSessions {
           pending.refusal = status;
         })
           .then((session) => {
-            if (stop.signal.aborted) throw noAnswer('MindRoom sign-in cancelled.');
-            if (this.revoked) {
+            if (stop.signal.aborted || this.revoked) {
               void this.sendNow(SESSIONS_PATH, { method: 'DELETE' }, session);
-              throw noAnswer('Signed out of MindRoom.');
+              throw noAnswer(
+                stop.signal.aborted ? 'MindRoom sign-in cancelled.' : 'Signed out of MindRoom.'
+              );
             }
             this.issued.forEach((old) => {
               if (old.expiresAt <= Date.now()) this.issued.delete(old);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { App as NativeApp } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
+import { App as NativeApp, type StateChangeListener } from '@capacitor/app';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
@@ -419,6 +419,7 @@ it.each([403, 502, 503, 504])(
     await vi.advanceTimersByTimeAsync(1);
     expect(await (await transport.send(PATH)).text()).toBe('matrix');
     expect(probe).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(0); // The first read does not wait for the probe.
     expect(responseTargetKeys.get(await transport.send(PATH))).toBe(ORIGIN);
   }
 );
@@ -475,11 +476,11 @@ it.each(['online', 'visibility', 'network', 'app'] as const)(
       document.dispatchEvent(new Event('visibilitychange'));
     };
     const appState = (isActive: boolean) => {
-      const add = vi.mocked(NativeApp.addListener);
+      const add = vi.mocked<
+        (event: 'appStateChange', listener: StateChangeListener) => Promise<PluginListenerHandle>
+      >(NativeApp.addListener);
       expect(add.mock.calls[0]?.[0]).toBe('appStateChange');
-      const listener = add.mock.calls[0]?.[1] as
-        ((state: { isActive: boolean }) => void) | undefined;
-      listener?.({ isActive });
+      add.mock.calls[0]?.[1]({ isActive });
     };
     const network = (connected: boolean) =>
       vi.mocked(Network.addListener).mock.calls[0]?.[1]({ connected, connectionType: 'wifi' });
@@ -610,27 +611,21 @@ it.each([
   }
 );
 
-it.each(['headers already in', 'five in flight'] as const)(
-  'does not run the header watchdog when %s',
-  async (policy) => {
-    vi.useFakeTimers();
-    const { transport, target, probe, send } = fake();
-    await transport.send(PATH);
-    await vi.advanceTimersByTimeAsync(2_001);
-    const reply = deferredResponse();
-    const consume = vi.fn(() => reply.promise);
-    if (policy !== 'headers already in') target.mockReturnValue(reply.promise);
-    const pending = Array.from({ length: policy === 'five in flight' ? 5 : 1 }, () =>
-      transport.withResponse(PATH, {}, consume)
-    );
-    await vi.advanceTimersByTimeAsync(3_500);
-    expect(probe).toHaveBeenCalledOnce();
-    expect(send).not.toHaveBeenCalled();
-    expect(consume).toHaveBeenCalledTimes(policy === 'headers already in' ? 1 : 0);
-    reply.resolve(Response.json({}));
-    await Promise.all(pending);
-  }
-);
+it('does not run the header watchdog once headers arrive', async () => {
+  vi.useFakeTimers();
+  const { transport, probe, send } = fake();
+  await transport.send(PATH);
+  await vi.advanceTimersByTimeAsync(2_001);
+  const reply = deferredResponse();
+  const consume = vi.fn(() => reply.promise);
+  const pending = transport.withResponse(PATH, {}, consume);
+  await vi.advanceTimersByTimeAsync(3_500);
+  expect(consume).toHaveBeenCalledOnce();
+  expect(probe).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+  reply.resolve(Response.json({}));
+  await pending;
+});
 
 it('checks a headerless cold read once Direct freshness expires', async () => {
   vi.useFakeTimers();
@@ -677,28 +672,58 @@ it('moves a headerless read to Matrix when a sibling demotes Direct', async () =
   await expect(pending).resolves.toBe('matrix');
 });
 
-it('coalesces watchdogs and aborts replayable headerless attempts only after liveness fails', async () => {
+it('moves a headerless read to Matrix when recovery on the new link fails', async () => {
+  vi.useFakeTimers();
+  const {
+    room,
+    direct: { target, probe },
+  } = sharedOrigin();
+  const matrix = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json('matrix'));
+  const route = room();
+  await route.send(PATH);
+  target.mockReturnValueOnce(blackhole);
+  const pending = route.request(PATH, { directTimeoutMs: 8_000 });
+  void pending.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(0);
+  probe.mockReturnValueOnce(blackhole);
+  window.dispatchEvent(new Event('online'));
+
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(matrix).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(matrix).toHaveBeenCalledOnce();
+  await expect(pending).resolves.toBe('matrix');
+  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(true);
+  expect(probe).toHaveBeenCalledTimes(2);
+});
+
+it('shares one watchdog probe across six headerless requests and fails them over', async () => {
   vi.useFakeTimers();
   const { transport, target, probe, send } = fake();
   await transport.send(PATH);
   await vi.advanceTimersByTimeAsync(2_001);
   probe.mockReturnValueOnce(blackhole);
   target.mockReturnValue(blackhole);
-  const pending = [transport.send(PATH), transport.request(RPC, replayablePost)];
   send.mockImplementation(async () => Response.json('matrix'));
+  const pending = Promise.all([
+    transport.send(PATH).then((res) => readMindroomJson(res)),
+    ...Array.from({ length: 5 }, () => transport.request(RPC, replayablePost)),
+  ]);
+  void pending.catch(() => undefined);
   await vi.advanceTimersByTimeAsync(3_499);
   expect(probe).toHaveBeenCalledTimes(2);
   expect(send).not.toHaveBeenCalled();
   const signals = target.mock.calls.slice(1).map(([init]) => init?.signal);
-  expect(signals.map((signal) => signal?.aborted)).toEqual([false, false]);
+  expect(signals).toHaveLength(6);
+  expect(signals.every((signal) => signal?.aborted === false)).toBe(true);
   await vi.advanceTimersByTimeAsync(1);
-  const [raw, buffered] = await Promise.all(pending);
-  await expect((raw as Response).json()).resolves.toBe('matrix');
-  expect(buffered).toBe('matrix');
-  expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+  await expect(pending).resolves.toEqual(Array.from({ length: 6 }, () => 'matrix'));
+  expect(signals.every((signal) => signal?.aborted === true)).toBe(true);
   await transport.send(PATH);
-  expect(target).toHaveBeenCalledTimes(3);
-  expect(send).toHaveBeenCalledTimes(3);
+  expect(target).toHaveBeenCalledTimes(7);
+  expect(send).toHaveBeenCalledTimes(7);
 });
 
 it('demotes after a failed watchdog without aborting or replaying an already-dispatched mutation', async () => {
@@ -763,18 +788,22 @@ it('keeps a short Direct deadline local while a healthy origin finishes a shared
   expect(signIn).toHaveBeenCalledOnce();
 });
 
-it.each([true, false])(
-  'dispatches once when Direct recovery races Matrix discovery (Direct wins: %s)',
-  async (directWins) => {
+it.each(['direct', 'matrix', 'failed probe'] as const)(
+  'dispatches once when Direct recovery races Matrix discovery (%s)',
+  async (result) => {
     vi.useFakeTimers();
     const { transport, probe, matrix, send, target } = fake(true, false);
     probe.mockRejectedValueOnce(new TypeError('offline'));
     await transport.send(PATH);
     send.mockClear();
     await vi.advanceTimersByTimeAsync(30_000);
-    probe.mockImplementationOnce(() => after(250, healthReply));
+    const directWins = result === 'direct';
+    const probeFails = result === 'failed probe';
+    probe.mockImplementationOnce(() =>
+      probeFails ? after(100, () => Response.json({})) : after(250, healthReply)
+    );
     matrix.discover.mockImplementationOnce(() =>
-      directWins ? new Promise(() => undefined) : after(100, () => undefined)
+      directWins ? new Promise(() => undefined) : after(probeFails ? 250 : 100, () => undefined)
     );
     const pending = transport.send(PATH, { method: 'POST', timeoutMs: 15_000 });
     void pending.catch(() => undefined);
@@ -784,10 +813,34 @@ it.each([true, false])(
     expect(target).toHaveBeenCalledTimes(directWins ? 1 : 0);
     expect(send).toHaveBeenCalledTimes(directWins ? 0 : 1);
     if (directWins) expect(responseTargetKeys.get(await pending)).toBe(ORIGIN);
-    else expect(send.mock.lastCall?.[1]?.timeoutMs).toBe(14_900);
+    else expect(send.mock.lastCall?.[1]?.timeoutMs).toBe(probeFails ? 14_750 : 14_900);
     await pending;
   }
 );
+
+it('rejects a write when legacy recovery refuses sign-in before Matrix discovery finishes', async () => {
+  vi.useFakeTimers();
+  const { transport, probe, matrix, signIn, send, target } = fake(true, false);
+  probe.mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  signIn.mockResolvedValueOnce(sessionReply(1));
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  target.mockClear();
+  send.mockClear();
+  await vi.advanceTimersByTimeAsync(30_000);
+  matrix.discover.mockImplementationOnce(() => after(500, () => undefined));
+  signIn.mockImplementationOnce(() => after(100, () => Response.json({}, { status: 401 })));
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport.send(PATH, { method: 'POST', timeoutMs: 15_000 }).catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(100);
+  expect(matrix.discover).toHaveBeenCalledOnce();
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.any(MindroomServerError));
+  expect(rejected.mock.lastCall?.[0]).toMatchObject({ status: 401 });
+  await vi.advanceTimersByTimeAsync(400);
+  expect(target).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
 
 it('falls back to Matrix when Direct wins validation but sign-in is unavailable', async () => {
   vi.useFakeTimers();

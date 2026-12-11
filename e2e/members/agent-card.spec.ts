@@ -125,6 +125,13 @@ const serveMindroom = async (
     const url = route.request().url();
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: CORS });
+    if (url.endsWith('/api/client-sessions/health')) {
+      return route.fulfill({
+        status: 200,
+        headers: CORS,
+        json: { status: 'ok', service: 'mindroom' },
+      });
+    }
     if (url.endsWith('/api/client-sessions')) {
       return route.fulfill({
         headers: CORS,

@@ -171,7 +171,7 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
     if (roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
       installations.add(installationKey(mx, viewerId, roomId, roomTransport));
     }
-    const routes: MindroomTransport[] = [];
+    const routes = new Map<string, MindroomTransport>();
     for (const [id, route] of roomMap) {
       if (!route.hasMatrix) continue;
       if (
@@ -183,10 +183,11 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
       if (route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
       const key = installationKey(mx, viewerId, id, route);
       if (installations.has(key)) continue;
-      installations.add(key);
-      routes.push(route);
+      const current = routes.get(key);
+      // The direct aggregate can skip this origin during cooldown if a warm peer is available.
+      if (!current || (route.hasMatrixPeer && !current.hasMatrixPeer)) routes.set(key, route);
     }
-    return routes;
+    return [...routes.values()];
   }, [mx, viewerId, pending, roomId, roomTransport, roomMap, primary, primaryResults]);
   const fallbackResults = useRosters(mx, viewerId, fallback, true);
   return useMemo(() => {

@@ -364,6 +364,23 @@ describe('ClientSessions.send', () => {
     expect(server.request).toHaveBeenCalledTimes(2);
   });
 
+  it('revokes a session issued just as the pending sign-in is cancelled', async () => {
+    const server = fakeServer();
+    const store = sessions(server);
+    const response = json({});
+    vi.spyOn(response, 'json').mockResolvedValueOnce({
+      get session_token() {
+        store.abortPendingSignIn(); // The exchange has the token but has not published the session.
+        return 'orphan';
+      },
+      expires_at: NOW / 1000 + 3600,
+    });
+    server.request.mockResolvedValueOnce(response);
+
+    await expect(store.send('/api/plugins')).rejects.toThrow('MindRoom sign-in cancelled.');
+    expect(server.routes()).toEqual([`DELETE ${API_URL}/api/client-sessions Bearer orphan`]);
+  });
+
   it('times out a stalled sign-in body and signs in again on the next send', async () => {
     const server = fakeServer();
     const store = sessions(server);

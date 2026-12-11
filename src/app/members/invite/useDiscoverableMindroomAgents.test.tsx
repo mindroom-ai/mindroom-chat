@@ -546,10 +546,11 @@ it('aborts and discards a late answer when the viewer changes', async () => {
   expect(result.current).toEqual(new Set([HELPER]));
 });
 
-it('skips a backed-off direct roster when a joined room can use Matrix for that origin', async () => {
-  vi.spyOn(MatrixHttpCarrier.prototype, 'hasPeer', 'get').mockReturnValue(true);
-  const mx = client();
-  const carrier = addRoom(mx, 'carrier', agent, DEPLOYMENT);
+it('uses a warm legacy room over a cold room on the same deployment during cooldown', async () => {
+  const { mx, onHello, onHttp, reply } = setupMatrixHttp();
+  vi.mocked(mx.getRoom).mockRestore();
+  addRoom(mx, 'cold', agent, DEPLOYMENT);
+  const carrier = addRoom(mx, 'warm', agent, DEPLOYMENT);
   const room = addRoom(mx, 'human');
   send.mockRejectedValueOnce(new MindroomServerError('Offline', 0));
   await expect(directMindroomTransport(mx, DEPLOYMENT)?.send(PATH)).rejects.toMatchObject({
@@ -564,22 +565,26 @@ it('skips a backed-off direct roster when a joined room can use Matrix for that 
     if (origin === DEPLOYMENT) throw new Error('Direct should be skipped');
     return Response.json(agents(TEAM));
   });
-  const matrixSend = vi
-    .spyOn(MatrixHttpCarrier.prototype, 'send')
-    .mockResolvedValue(Response.json(agents()));
+  onHttp.mockImplementation((request) =>
+    reply(request, { ...P4_RESPONSE, body_b64: btoa(JSON.stringify(agents())) })
+  );
   await mindroomTransport(mx, {
     directOrigin: DEPLOYMENT,
     matrix: { scope: 'room', roomId: carrier.roomId },
   }).send(PATH, { carrier: 'matrix' });
-  matrixSend.mockClear();
+  onHello.mockReset(); // A new room cannot discover a peer now.
+  const matrixSend = vi.spyOn(MatrixHttpCarrier.prototype, 'send');
   const { result } = mount(mx, room, { apiUrl: DEPLOYMENT }, PERSONAL);
+  await waitFor(() =>
+    expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } })
+  );
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
   expect(send).toHaveBeenCalledExactlyOnceWith(
     PERSONAL,
     PATH,
     expect.objectContaining({ method: 'GET' })
   );
-  expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
+  expect(onHello).not.toHaveBeenCalled();
 });
 
 it('reloads the direct roster during cooldown when no Matrix peer is known', async () => {
