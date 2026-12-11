@@ -1,19 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
-import { Box, Text, Tooltip, toRem } from 'folds';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Box, Icon, Icons, Text, Tooltip, toRem } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
-import {
-  IconCheck,
-  IconLock,
-  IconLockOpen,
-  IconRobot,
-  IconUser,
-  type Icon,
-} from '@tabler/icons-react';
+import { IconCheck, IconRobot } from '@tabler/icons-react';
 import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
+import { useFilterIconGesture } from './useFilterIconGesture';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { ThreadLayoutPill } from './ThreadLayoutPill';
 import { ThreadTimeFilter } from './ThreadTimeFilter';
@@ -101,16 +95,17 @@ const searchDraftKey = (query: string, time: ThreadFilterState['time'], resetKey
 function ThreadBarToggle({
   label,
   hint,
-  icon: Glyph,
+  icon,
   on,
   onToggle,
 }: {
   label: string;
   hint: string;
-  icon: Icon;
+  icon: ReactNode;
   on: boolean;
   onToggle: () => void;
 }) {
+  const gesture = useFilterIconGesture();
   return (
     <TooltipProvider
       position="Bottom"
@@ -123,14 +118,13 @@ function ThreadBarToggle({
     >
       {(triggerRef) => (
         <button
-          ref={triggerRef}
+          {...gesture(onToggle, triggerRef)}
           type="button"
           className={classNames(css.SortButton, on && css.SortButtonActive)}
           aria-pressed={on}
-          onClick={onToggle}
           aria-label={label}
         >
-          <Glyph style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
+          {icon}
           <Text size="T200" className={css.BarToggleLabel}>
             {label}
           </Text>
@@ -322,19 +316,37 @@ export function RoomThreadOverview({
     <ThreadBarToggle
       label={t('threadNav.forMe')}
       hint={t('threadNav.roomForMeHint')}
-      icon={IconUser}
+      icon={
+        <Icon
+          src={Icons.User}
+          size="Inherit"
+          style={iconSizeStyle(14)}
+          aria-hidden="true"
+          data-icon-motion="user"
+        />
+      }
       on={state.forMe === true}
       onToggle={onToggleForMe}
     />
   );
 
   const cleanup = staleCleanup && staleCleanup.count > 0 ? staleCleanup : undefined;
+  const showFreeze = !grouped && state.sortBy !== 'natural';
+  const freezeGesture = useFilterIconGesture({ enabled: showFreeze });
+  const cleanupGesture = useFilterIconGesture({ enabled: Boolean(cleanup) });
   const agentsOnlyLabel = t('allThreads.views.agentsOnly');
   const agentsOnlySwitch = showAgentsOnlyToggle && (
     <ThreadBarToggle
       label={agentsOnlyLabel}
       hint={agentsOnlyLabel}
-      icon={IconRobot}
+      icon={
+        <IconRobot
+          style={iconSizeStyle(14)}
+          stroke={1.8}
+          aria-hidden="true"
+          data-icon-motion="robot"
+        />
+      }
       on={state.agent === 'include'}
       onToggle={() => onUpdateFilters(toggleAgentsOnlyFilter)}
     />
@@ -367,7 +379,7 @@ export function RoomThreadOverview({
           <ThreadLayoutPill layout={layout} showColumns={showColumns} onSelect={onSelectLayout} />
         )}
         {!grouped && <ThreadSortControl state={state} onChange={onSortDirectionChange} />}
-        {!grouped && state.sortBy !== 'natural' && (
+        {showFreeze && (
           <TooltipProvider
             position="Bottom"
             align="Center"
@@ -380,21 +392,33 @@ export function RoomThreadOverview({
             {(lockAnchor) => (
               <button
                 type="button"
-                ref={lockAnchor}
+                {...freezeGesture(onToggleThreadSortFreeze, lockAnchor)}
                 className={classNames(
                   css.ToggleButton,
                   isThreadSortFrozen && css.PauseButtonActive
                 )}
                 aria-label={freezeLabel}
                 aria-pressed={isThreadSortFrozen}
-                onClick={onToggleThreadSortFreeze}
                 data-thread-sort-freeze="true"
               >
-                {isThreadSortFrozen ? (
-                  <IconLockOpen style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
-                ) : (
-                  <IconLock style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
-                )}
+                {/* Keep the shackle mounted so toggling the lock does not restart a gesture. */}
+                <svg
+                  data-icon-motion="lock"
+                  viewBox="0 0 24 24"
+                  style={iconSizeStyle(14)}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.8}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6" />
+                  <path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
+                  <path
+                    d={isThreadSortFrozen ? 'M8 11v-5a4 4 0 0 1 8 0' : 'M8 11v-4a4 4 0 1 1 8 0v4'}
+                  />
+                </svg>
               </button>
             )}
           </TooltipProvider>
@@ -443,7 +467,7 @@ export function RoomThreadOverview({
           >
             {(triggerRef) => (
               <button
-                ref={triggerRef}
+                {...cleanupGesture((event) => cleanup.onOpen(event.currentTarget), triggerRef)}
                 type="button"
                 className={classNames(
                   css.SortButton,
@@ -452,12 +476,12 @@ export function RoomThreadOverview({
                 )}
                 aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(cleanup.count)}`}
                 data-stale-cleanup-trigger="toolbar"
-                onClick={(event) => cleanup.onOpen(event.currentTarget)}
               >
                 <IconCheck
                   style={iconSizeStyle(14)}
                   stroke={1.8}
                   className={css.CleanUpIcon}
+                  data-icon-motion="cleanup"
                   aria-hidden="true"
                 />
                 <Text size="T200" className={css.CleanUpLabel}>

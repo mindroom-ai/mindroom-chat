@@ -76,11 +76,7 @@ vi.mock('@tabler/icons-react', async (importOriginal) => {
     IconInfoCircle: 'icon-info-circle',
     IconLayoutList: 'icon-layout-list',
     IconLayoutRows: 'icon-layout-rows',
-    IconLock: 'icon-lock',
-    IconLockOpen: 'icon-lock-open',
     IconMessages: 'icon-messages',
-    IconSortAscending: 'icon-sort-ascending',
-    IconSortDescending: 'icon-sort-descending',
     IconZzz: 'icon-zzz',
   };
 });
@@ -241,7 +237,6 @@ describe('RoomThreadOverview', () => {
     );
     expect(freezeButton.props['aria-pressed']).toBe(false);
     expect(freezeButton.props['aria-label']).toBe('Lock sort order (currently Last Reply)');
-    expect(freezeButton.findAllByType('icon-lock' as never)).toHaveLength(1);
 
     renderer.unmount();
   });
@@ -264,7 +259,6 @@ describe('RoomThreadOverview', () => {
     expect(freezeButton.props.className).toContain('PauseButtonActive');
     expect(freezeButton.props['aria-pressed']).toBe(true);
     expect(freezeButton.props['aria-label']).toBe('Unlock sort order (currently Last Reply)');
-    expect(freezeButton.findAllByType('icon-lock-open' as never)).toHaveLength(1);
 
     renderer.unmount();
   });

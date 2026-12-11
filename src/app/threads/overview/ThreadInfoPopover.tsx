@@ -48,7 +48,12 @@ export function ThreadInfoPopover({
       buttonData={{ 'data-thread-count': 'true' }}
       trigger={
         <>
-          <IconMessages style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
+          <IconMessages
+            style={iconSizeStyle(14)}
+            stroke={1.8}
+            aria-hidden="true"
+            data-icon-motion="messages"
+          />
           <Text
             size="T200"
             className={css.CompactCountValue}

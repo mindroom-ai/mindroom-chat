@@ -106,6 +106,12 @@ const TOOLBAR_INLINE_REACH = `calc(${TOOLBAR_HALF_GAP} + ${config.borderWidth.B3
 // The touch layer clamps to 44px, using 6px beyond a 32px control or 8px beyond a 28px one.
 const TOOLBAR_BLOCK_REACH = `calc(${toRem(8)} + ${config.borderWidth.B300})`;
 
+const PRESS = '(prefers-reduced-motion: no-preference)';
+const pressFeedback = (properties: string[]) => ({
+  transition: `${transition(properties, motion.duration.Normal)}, ${transition(['transform'])}`,
+  selectors: { '&:active': { transform: 'scale(0.95)' } },
+});
+
 // Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH, layer: '::before' }),
@@ -130,6 +136,7 @@ export const ToggleButton = style([
     // Only a pointer that can hover tints the button: a touch screen keeps :hover on the
     // button tapped last, so a toggle tapped off still looked on.
     '@media': {
+      [PRESS]: pressFeedback(['background-color', 'border-color', 'opacity']),
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },
@@ -166,6 +173,7 @@ export const SortButton = style([
       [TIGHT_BAR]: { paddingInline: config.space.S100, justifyContent: 'center' },
     },
     '@media': {
+      [PRESS]: pressFeedback(['background-color', 'border-color']),
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },
@@ -250,6 +258,7 @@ export const FilterButtonBase = style({
     },
   },
   '@media': {
+    [PRESS]: pressFeedback(['background-color', 'border-color']),
     '(hover: hover)': {
       selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
     },
@@ -358,6 +367,7 @@ export const InfoButton = style([
       },
     },
     '@media': {
+      [PRESS]: pressFeedback(['background-color']),
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },

@@ -16,6 +16,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import { ActiveFilterChips, useActiveFilterChips } from './ActiveFilterChips';
 import { SavedViewsPanel } from './SavedViewsPanel';
 import { ToolbarPopover } from './ToolbarPopover';
+import { useFilterIconGesture } from './useFilterIconGesture';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
 import {
@@ -202,6 +203,8 @@ export function UnifiedFiltersPopover({
     Number(isPopoverOwnedAgentFilter(state.agent, hasAgentsOnlyToggle));
   const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
+  const showClear = canClear || Boolean(matchedSavedView);
+  const clearGesture = useFilterIconGesture({ enabled: showClear });
   const clearFacets = () => {
     onUpdate((prev) => {
       const next: ThreadFilterState = {
@@ -259,7 +262,7 @@ export function UnifiedFiltersPopover({
       shrinkSplit={Boolean(savedName)}
       focusSeq={focusSave ? selection.saveRequest : undefined}
       trailingAction={
-        canClear || Boolean(matchedSavedView)
+        showClear
           ? (close) => (
               <button
                 type="button"
@@ -271,13 +274,13 @@ export function UnifiedFiltersPopover({
                     : t('threadFilter.clearFacets')
                 }
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
+                {...clearGesture(() => {
                   close();
                   if (matchedSavedView) onClear();
                   else clearFacets();
-                }}
+                })}
               >
-                <IconX style={iconSizeStyle(14)} aria-hidden="true" />
+                <IconX style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="clear" />
               </button>
             )
           : undefined
@@ -285,7 +288,7 @@ export function UnifiedFiltersPopover({
       trigger={
         savedName ? (
           <>
-            <IconStarFilled style={iconSizeStyle(14)} aria-hidden="true" />
+            <IconStarFilled style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="star" />
             <span className={css.VisuallyHidden}>{label}</span>{' '}
             <Text
               as="span"
@@ -300,7 +303,7 @@ export function UnifiedFiltersPopover({
           </>
         ) : (
           <>
-            <IconFilter style={iconSizeStyle(14)} aria-hidden="true" />
+            <IconFilter style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="filter" />
             <Text as="span" size="T200" className={count > 0 ? css.FiltersLabel : undefined}>
               {label}
             </Text>

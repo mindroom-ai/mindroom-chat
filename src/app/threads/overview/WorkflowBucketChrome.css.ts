@@ -102,7 +102,7 @@ const gesture = (
   id: CompactThreadSectionId,
   animation: string,
   part = '',
-  extra: { transformOrigin?: string; strokeDasharray?: number } = {}
+  extra: { transformOrigin?: string; transformBox?: 'view-box'; strokeDasharray?: number } = {}
 ) =>
   globalStyle(`${BucketIcon}[data-gesture][data-workflow-bucket-icon="${id}"] ${Glyph}${part}`, {
     ...extra,
@@ -114,6 +114,7 @@ gesture('needsYou', `${ring} 650ms ease-out`, '', { transformOrigin: '50% 10%' }
 gesture('working', `${turn} 800ms ${EASE}`);
 // The clock hand's transform origin is in its 24-unit SVG view box.
 gesture('later', `${sweep} 700ms ${EASE}`, ' > path:nth-child(2)', {
+  transformBox: 'view-box',
   transformOrigin: '12px 12px',
 });
 gesture('quiet', `${float} 600ms ${EASE}`);

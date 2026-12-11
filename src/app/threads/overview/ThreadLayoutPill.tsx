@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconList } from '@tabler/icons-react';
 import { Icon, Text, Tooltip } from 'folds';
@@ -7,8 +7,58 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import type { CompactThreadLayout } from './compactRoomSections';
 import { ColumnsThreadsIcon } from './ColumnsThreadsIcon';
 import { GroupThreadsIcon } from './GroupThreadsIcon';
+import { useFilterIconGesture } from './useFilterIconGesture';
 import { useSlidingPill } from './useSlidingPill';
 import * as css from './ThreadLayoutPill.css';
+
+function LayoutOption({
+  id,
+  label,
+  icon,
+  layout,
+  onSelect,
+  navigate,
+}: {
+  id: CompactThreadLayout;
+  label: string;
+  icon: ReactNode;
+  layout: CompactThreadLayout;
+  onSelect: (layout: CompactThreadLayout) => void;
+  navigate: (event: KeyboardEvent<HTMLButtonElement>) => void;
+}) {
+  const pressed = id === layout;
+  const gesture = useFilterIconGesture({ click: pressed, selection: { key: layout, pressed } });
+  return (
+    <TooltipProvider
+      position="Bottom"
+      align="Center"
+      tooltip={
+        <Tooltip>
+          <Text size="T200">{label}</Text>
+        </Tooltip>
+      }
+    >
+      {(ref) => (
+        <button
+          {...gesture(() => onSelect(id), ref)}
+          type="button"
+          className={css.Option}
+          aria-label={label}
+          aria-pressed={pressed}
+          data-layout-option={id}
+          onKeyDown={navigate}
+        >
+          <span className={css.Glyph} aria-hidden="true">
+            {icon}
+          </span>
+          <Text as="span" size="T200" className={css.Label}>
+            {label}
+          </Text>
+        </button>
+      )}
+    </TooltipProvider>
+  );
+}
 
 export function ThreadLayoutPill({
   layout,
@@ -27,19 +77,33 @@ export function ThreadLayoutPill({
     {
       id: 'list',
       label: t('threadFilter.list'),
-      icon: <IconList style={iconSizeStyle(14)} stroke={1.8} />,
+      icon: <IconList style={iconSizeStyle(14)} stroke={1.8} data-icon-motion="list" />,
     },
     {
       id: 'group',
       label: t('threadNav.group'),
-      icon: <Icon size="Inherit" src={GroupThreadsIcon} style={iconSizeStyle(14)} />,
+      icon: (
+        <Icon
+          size="Inherit"
+          src={GroupThreadsIcon}
+          style={iconSizeStyle(14)}
+          data-icon-motion="group"
+        />
+      ),
     },
     ...(showColumns
       ? [
           {
             id: 'columns' as const,
             label: t('threadNav.columns'),
-            icon: <Icon size="Inherit" src={ColumnsThreadsIcon} style={iconSizeStyle(14)} />,
+            icon: (
+              <Icon
+                size="Inherit"
+                src={ColumnsThreadsIcon}
+                style={iconSizeStyle(14)}
+                data-icon-motion="columns"
+              />
+            ),
           },
         ]
       : []),
@@ -70,36 +134,15 @@ export function ThreadLayoutPill({
     <div ref={group} className={css.Track} role="group" aria-label={t('threadFilter.layout')}>
       <span ref={pill} className={css.Pill} aria-hidden="true" />
       {options.map(({ id, label, icon }) => (
-        <TooltipProvider
+        <LayoutOption
           key={id}
-          position="Bottom"
-          align="Center"
-          tooltip={
-            <Tooltip>
-              <Text size="T200">{label}</Text>
-            </Tooltip>
-          }
-        >
-          {(ref) => (
-            <button
-              ref={ref}
-              type="button"
-              className={css.Option}
-              aria-label={label}
-              aria-pressed={layout === id}
-              data-layout-option={id}
-              onKeyDown={navigate}
-              onClick={() => onSelect(id)}
-            >
-              <span className={css.Glyph} aria-hidden="true">
-                {icon}
-              </span>
-              <Text as="span" size="T200" className={css.Label}>
-                {label}
-              </Text>
-            </button>
-          )}
-        </TooltipProvider>
+          id={id}
+          label={label}
+          icon={icon}
+          layout={layout}
+          onSelect={onSelect}
+          navigate={navigate}
+        />
       ))}
     </div>
   );

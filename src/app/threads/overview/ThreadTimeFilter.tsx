@@ -161,11 +161,11 @@ export function ThreadTimeFilter({
             </Text>
           </span>
           <span className={TightTriggerLabel} aria-hidden="true">
-            <IconChevronDown style={iconSizeStyle(14)} />
+            <IconChevronDown style={iconSizeStyle(14)} data-icon-motion="chevron" />
           </span>
           {!value && (
             <span className={TightTriggerIcon} aria-hidden="true">
-              <IconClock style={iconSizeStyle(14)} />
+              <IconClock style={iconSizeStyle(14)} data-icon-motion="clock" />
             </span>
           )}
         </>

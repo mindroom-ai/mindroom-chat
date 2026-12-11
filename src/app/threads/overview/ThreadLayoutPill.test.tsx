@@ -50,3 +50,37 @@ it('supports arrow, Home and End navigation without accidentally switching layou
   expect(document.activeElement).toBe(list);
   expect(onSelect).not.toHaveBeenCalled();
 });
+
+it('clears hover on selection, delays the new selection, and replays active clicks immediately', () => {
+  const onSelect = vi.fn();
+  const { rerender } = render(<ThreadLayoutPill layout="list" showColumns onSelect={onSelect} />);
+  const list = screen.getByRole('button', { name: 'List' });
+  const group = screen.getByRole('button', { name: 'Group' });
+  const attribute = 'data-icon-gesture';
+  expect(list.hasAttribute(attribute)).toBe(false);
+  fireEvent.pointerOver(group, { pointerType: 'touch' });
+  expect(group.hasAttribute(attribute)).toBe(false);
+  fireEvent.pointerOver(list, { pointerType: 'mouse' });
+  expect(list.getAttribute(attribute)).toBe('');
+  fireEvent.click(group);
+  expect(onSelect).toHaveBeenCalledWith('group');
+  rerender(<ThreadLayoutPill layout="group" showColumns onSelect={onSelect} />);
+  expect(list.hasAttribute(attribute)).toBe(false);
+  expect(group.getAttribute(attribute)).toBe('select');
+  fireEvent.animationEnd(group.querySelector('path')!);
+  fireEvent.click(group);
+  expect(group.getAttribute(attribute)).toBe('');
+  expect(onSelect).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the destination gesture in flight when selecting it during hover', () => {
+  const onSelect = vi.fn();
+  const { rerender } = render(<ThreadLayoutPill layout="list" showColumns onSelect={onSelect} />);
+  const columns = screen.getByRole('button', { name: 'Columns' });
+  fireEvent.pointerOver(columns, { pointerType: 'mouse' });
+  expect(columns.getAttribute('data-icon-gesture')).toBe('');
+  fireEvent.click(columns);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('columns');
+  rerender(<ThreadLayoutPill layout="columns" showColumns onSelect={onSelect} />);
+  expect(columns.getAttribute('data-icon-gesture')).toBe('');
+});

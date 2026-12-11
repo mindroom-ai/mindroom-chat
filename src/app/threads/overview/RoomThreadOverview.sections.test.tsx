@@ -63,6 +63,8 @@ it('opens statistics from the count and returns focus on Escape', () => {
   const count = screen.getByRole('button', { name: 'Thread statistics: 3 threads' });
   expect(count).toBe(container.querySelector('[data-thread-count][data-info-button]'));
   fireEvent.click(count);
+  expect(count.hasAttribute('data-icon-gesture')).toBe(true);
+  fireEvent.animationEnd(count.querySelector('svg path')!);
   const stats = screen.getByRole('dialog');
   expect(stats.hasAttribute('data-owns-focus')).toBe(true);
   expect(document.activeElement).toBe(stats);
@@ -71,6 +73,7 @@ it('opens statistics from the count and returns focus on Escape', () => {
   expect(within(stats).queryByText('Ignored')).toBeNull();
   fireEvent.keyDown(stats, { key: 'Escape' });
   expect(document.activeElement).toBe(count);
+  expect(count.hasAttribute('data-icon-gesture')).toBe(false);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -173,4 +176,37 @@ it('keeps the robot, saved presets, chips, and split Clear in sync', () => {
   expect(screen.getByRole('button', { name: 'Remove filter: Humans only' })).toBeTruthy();
   fireEvent.click(clear());
   expect(openSaved().getByRole('button', { name: 'Humans only', pressed: false })).toBeTruthy();
+});
+
+it('keeps each sort and lock path mounted when a click changes the icon mid-gesture', () => {
+  function Toolbar() {
+    const [ascending, setAscending] = useState(false);
+    const [frozen, setFrozen] = useState(false);
+    return (
+      <RoomThreadOverview
+        {...props}
+        state={{ ...props.state, sortBy: 'lastReply', sortDirection: ascending ? 'asc' : 'desc' }}
+        isThreadSortFrozen={frozen}
+        onSortDirectionChange={() => setAscending(!ascending)}
+        onToggleThreadSortFreeze={() => setFrozen(!frozen)}
+      />
+    );
+  }
+  render(<Toolbar />);
+  for (const [name, part] of [
+    ['Last Reply', 4],
+    [/lock sort order/i, 3],
+  ] as const) {
+    const button = screen.getByRole('button', { name });
+    const selector = `svg > path:nth-child(${part})`;
+    const path = button.querySelector(selector)!;
+    const before = path.getAttribute('d');
+    fireEvent.pointerOver(button, { pointerType: 'mouse' });
+    fireEvent.click(button);
+    expect(button.querySelector(selector)).toBe(path);
+    expect(path.getAttribute('d')).not.toBe(before);
+    expect(button.hasAttribute('data-icon-gesture')).toBe(true);
+    fireEvent.animationEnd(path);
+    expect(button.hasAttribute('data-icon-gesture')).toBe(false);
+  }
 });
