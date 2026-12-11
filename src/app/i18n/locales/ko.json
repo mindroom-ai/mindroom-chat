@@ -1040,17 +1040,11 @@
       "connectionLost": "연결이 끊어졌습니다!"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "Local MindRoom 설정",
-      "openLocalMindroomSettings": "Local MindRoom 설정 열기",
-      "enterPairCode": "코드가 있나요? 로컬 MindRoom에서 입력하세요",
       "poweredBy": "<links /> 기반",
       "title": "{{appName}}에 오신 것을 환영합니다",
       "subtitle": "채팅방에서 함께하는 AI 에이전트입니다.",
       "docs": "문서",
-      "sourceCode": "소스 코드",
-      "setupStep1": "1. {{command}} 실행",
-      "setupStep2": "2. {{envFile}}에 모델 자격 증명을 추가하거나 {{command}} 실행",
-      "setupStep3": "3. {{command}}(으)로 시작한 다음 표시된 링크를 열어 연결을 승인하세요"
+      "sourceCode": "소스 코드"
     },
     "mindroomNavigation": {
       "expandNavigationPanel": "탐색 패널 펼치기",

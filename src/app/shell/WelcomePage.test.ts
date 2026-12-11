@@ -20,21 +20,8 @@ vi.mock('folds', async () => {
       [key: string]: unknown;
     }) => reactModule.createElement('a', props, before, children),
     color: { Primary: { Main: 'primary' } },
-    config: {
-      space: {
-        S400: '16px',
-        S700: '28px',
-      },
-    },
-    Icon: (props: { [key: string]: unknown }) => reactModule.createElement('icon', props),
-    Icons: {
-      Code: () => null,
-      Info: () => null,
-      Play: () => null,
-    },
     Text: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
       reactModule.createElement('span', props, children),
-    toRem: (value: number) => `${value / 16}rem`,
   };
 });
 
