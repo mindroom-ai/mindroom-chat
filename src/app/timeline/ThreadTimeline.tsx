@@ -967,10 +967,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
       isHiddenBeforeTurnFolds(event) ||
-      !!groupedTailIds?.has(event.getId() ?? '') ||
       secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
-    [groupedTailIds, isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
+    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
+  // For receipt visibility, a group anchor stands in for its tails just as a closed break
+  // stands in for its replies. Keep the tails in the guard, including when the head is read.
+  const replyAboveFolds = useMemo(() => {
+    if (pluginGroups.byAnchor.size === 0) return turnFolds.view;
+    const breaks = new Map(turnFolds.view.breaks);
+    for (const [anchorId, { members }] of pluginGroups.byAnchor) {
+      const hiddenIds = members.slice(1).map(({ pluginEvent }) => pluginEvent.eventId);
+      breaks.set(anchorId, {
+        open: false,
+        fold: { key: anchorId, hiddenIds, count: hiddenIds.length },
+      });
+    }
+    return { ...turnFolds.view, breaks };
+  }, [pluginGroups.byAnchor, turnFolds.view]);
   const replyAbove = useThreadReplyAbove({
     viewKey,
     enabled: !hideOpeningThreadRows && !forkAt,
@@ -983,7 +996,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     timelineSet: rowTimelineSet,
     indexOffset: threadLeadingOffset,
     isHidden: isReplyAboveRowHidden,
-    folds: turnFolds.view,
+    folds: replyAboveFolds,
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
       if (thread) {
