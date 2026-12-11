@@ -22,10 +22,14 @@ import {
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
-import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
+import {
+  useThreadApprovalRowMeasurements,
+  useThreadApprovalTimeline,
+} from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
+import { usePluginGroupPlan } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
@@ -281,45 +285,43 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
-  const workflowRunShelves = useWorkflowRunShelfPlan(
-    useMemo(() => {
-      void rowDataRevision;
-      const { start } = stateRange;
-      return {
-        roomId: room.roomId,
-        // Do not hide a visible member under an anchor outside the current room window.
-        events: state.loadedWindowRows,
-        viewerId,
-        timelineSetFor: timelineSetForRow,
-        isHidden: isHiddenBeforeFolding,
-        pinnedIds: membershipPinnedIds,
-        findResultId,
-        hasThreadReplies: (id: string) =>
-          !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
-        readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
-        getAbsoluteIndex: (index: number) => {
-          const entry = loadedRoomEntries[start + index];
-          return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
-        },
-      };
-    }, [
-      rowDataRevision,
-      stateRange,
-      room.roomId,
-      state.loadedWindowRows,
-      loadedRoomEntries,
+  const shelfRows = useMemo(() => {
+    void rowDataRevision;
+    const { start } = stateRange;
+    return {
+      roomId: room.roomId,
+      // Do not hide a visible member under an anchor outside the current room window.
+      events: state.loadedWindowRows,
       viewerId,
-      timelineSetForRow,
-      isHiddenBeforeFolding,
-      membershipPinnedIds,
+      timelineSetFor: timelineSetForRow,
+      isHidden: isHiddenBeforeFolding,
+      pinnedIds: membershipPinnedIds,
       findResultId,
-      showThreadRepliesInRoom,
-      threadIndex.threadRecordMap,
-      latestAtTop,
-      readUptoAbsoluteIndex,
-    ]),
-    !findSearching
-  );
+      hasThreadReplies: (id: string) =>
+        !showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+      readUptoAbsoluteIndex: latestAtTop ? undefined : readUptoAbsoluteIndex,
+      getAbsoluteIndex: (index: number) => {
+        const entry = loadedRoomEntries[start + index];
+        return entry && !isSilentScheduledEvent(entry.event) ? entry.absoluteIndex : undefined;
+      },
+    };
+  }, [
+    rowDataRevision,
+    stateRange,
+    room.roomId,
+    state.loadedWindowRows,
+    loadedRoomEntries,
+    viewerId,
+    timelineSetForRow,
+    isHiddenBeforeFolding,
+    membershipPinnedIds,
+    findResultId,
+    showThreadRepliesInRoom,
+    threadIndex.threadRecordMap,
+    latestAtTop,
+    readUptoAbsoluteIndex,
+  ]);
+  const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
@@ -330,6 +332,39 @@ export function RoomRowsTimeline({
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
   });
+  const pluginGroups = usePluginGroupPlan(
+    useMemo(
+      () => ({
+        ...shelfRows,
+        approvalTimeline,
+        voiceTranscripts,
+        pasteAttachments,
+        workflowRunShelves,
+        forksByPoint: feature.forksByPoint,
+        editingEventId: feature.editingEventId,
+        isFoldBreak: (event: MatrixEvent) =>
+          membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
+        hasThreadReplies: (id: string) =>
+          (threadReplyCountMap.get(id) ?? 0) > 0 ||
+          (room.getThread(id)?.length ?? 0) > 0 ||
+          hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+      }),
+      [
+        shelfRows,
+        approvalTimeline,
+        voiceTranscripts,
+        pasteAttachments,
+        workflowRunShelves,
+        feature.forksByPoint,
+        feature.editingEventId,
+        membershipFolds.view,
+        threadReplyCountMap,
+        room,
+        threadIndex.threadRecordMap,
+      ]
+    ),
+    !findSearching && !latestAtTop
+  );
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
@@ -419,6 +454,7 @@ export function RoomRowsTimeline({
       activeRangeRef,
       threadRecordMapRef,
       membershipFoldsRef,
+      hiddenIds: pluginGroups.byAnchor.size ? pluginGroups.hiddenEventIds : undefined,
       renderedRoomRowsRef,
       wrapChars,
       coarsePointer,
@@ -442,6 +478,7 @@ export function RoomRowsTimeline({
     membershipFoldsRef,
     mx,
     pasteAttachments.byCaption,
+    pluginGroups,
     rowDataRevision,
     roomRows,
     roomRowsRef,
@@ -475,6 +512,13 @@ export function RoomRowsTimeline({
     readerScrolledRef,
   });
   const { virtualizer, virtualizerRef, heldLayout } = list;
+  useThreadApprovalRowMeasurements(
+    virtualizer,
+    roomWindowRows,
+    pluginGroups.hiddenEventIds,
+    estimateSize,
+    roomLeadingOffset
+  );
   useMembershipFoldRowSizes(
     virtualizer,
     roomWindowRows,
@@ -676,6 +720,7 @@ export function RoomRowsTimeline({
       voiceTranscripts,
       pasteAttachments,
       workflowRunShelves,
+      pluginGroups: pluginGroups.byAnchor.size ? pluginGroups : undefined,
       handleOpenReply,
     }),
     [
@@ -684,6 +729,7 @@ export function RoomRowsTimeline({
       voiceTranscripts,
       pasteAttachments,
       workflowRunShelves,
+      pluginGroups,
       handleOpenReply,
     ]
   );

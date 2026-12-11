@@ -1,6 +1,7 @@
 import { useCallback, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ClientConfig } from '../config/useClientConfig';
+import { isRecord } from '../lib/isRecord';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { revealDirectionControls } from '../ui/directional';
 import { trustsMessageSender } from './messageSenderTrust';
@@ -16,6 +17,13 @@ export type PluginEvent = {
   type?: string;
   sender: string;
   content: Readonly<Record<string, unknown>>;
+};
+
+/** Groups adjacent eligible matches under the first row, in timeline order. */
+export type MessageRendererGroup = {
+  /** Pure and synchronous. Undefined or a blank key leaves the message ungrouped. */
+  key: (event: PluginEvent) => string | undefined;
+  Component: ComponentType<{ events: readonly PluginEvent[] }>;
 };
 
 /** A plugin's own rendering of the messages it matches, in place of the app's. */
@@ -43,6 +51,7 @@ export type MessageRenderer = {
    * thread's loaded rows. Pure and synchronous; anything but `true`, or a throw, keeps the row.
    */
   hidden?: (event: PluginEvent) => boolean;
+  group?: MessageRendererGroup;
 };
 
 /** The renderer that takes a message, and its plugin's ID and tag. */
@@ -100,6 +109,33 @@ export const useMessageRenderer = (
   event: PluginEvent | undefined,
   viewerId: string | undefined
 ): MatchedRenderer | undefined => pickRenderer(usePluginClientConfig(), event, viewerId);
+
+export const isValidRendererGroup = (group: unknown): group is MessageRendererGroup =>
+  isRecord(group) && typeof group.key === 'function' && Boolean(group.Component);
+
+export const hasGroupRenderers = (): boolean =>
+  registeredPlugins.some(({ messageRenderers }) =>
+    messageRenderers.some(({ group }) => isValidRendererGroup(group))
+  );
+
+const failedGroupKeys = new Set<string>();
+
+/** Read only the winning renderer's key; malformed contributions leave the row alone. */
+export const readRendererGroupKey = (
+  { renderer: { group }, tag }: MatchedRenderer,
+  event: PluginEvent
+): string | undefined => {
+  if (!isValidRendererGroup(group)) return undefined;
+  const message = "a message renderer's group key failed; the row stays ungrouped";
+  try {
+    const key: unknown = group.key(event);
+    if (typeof key === 'string') return key.trim() || undefined;
+    if (key !== undefined) logOnce(failedGroupKeys, tag, message, key);
+  } catch (error) {
+    logOnce(failedGroupKeys, tag, message, error);
+  }
+  return undefined;
+};
 
 /** Tags of the plugins whose `hidden` threw, so each is logged once. */
 const failedHidden = new Set<string>();

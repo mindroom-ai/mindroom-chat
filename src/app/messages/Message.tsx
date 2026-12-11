@@ -535,6 +535,8 @@ type MessageAppearance = {
   collapse: boolean;
   /** The surrounding shelf supplies the timeline layout. */
   embedded?: boolean;
+  /** A group uses its anchor's chrome but has no single-event controls. */
+  grouped?: boolean;
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -859,6 +861,7 @@ export function Message({
   mEvent,
   collapse,
   embedded,
+  grouped = false,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
@@ -988,7 +991,7 @@ export function Message({
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
   const rowActive = !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor);
-  const toolbarVisible = rowActive && !hasInlineCanvas;
+  const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
   const setBaseRef = useCallback(
@@ -1011,13 +1014,18 @@ export function Message({
   );
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
-  const { aiRunInfo, longTextSource, resolvedLongTextContent, longTextLoading } =
-    useMessageControls(content, !!menuAnchor, mEvent);
+  const {
+    aiRunInfo: runInfo,
+    longTextSource,
+    resolvedLongTextContent,
+    longTextLoading,
+  } = useMessageControls(content, !!menuAnchor, mEvent);
+  const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
   const showMidTurn =
-    !toolRows && confirmed && !edit && !onOpenInOriginalThread && !mEvent.isRedacted();
+    !grouped && !toolRows && confirmed && !edit && !onOpenInOriginalThread && !mEvent.isRedacted();
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
   const startEdit = () => onEditId?.(eventId);
@@ -1412,14 +1420,14 @@ export function Message({
         embedded={embedded}
         space={messageSpacing}
         selected={!!menuAnchor || edit}
-        onContextMenu={openMenuAtPointer}
-        onKeyDown={openMenuFromKey}
-        {...longPress}
-        onPointerDownCapture={noteRowPointer}
-        onFocusCapture={noteRowFocus}
-        onClick={hideToolbarOnTap}
-        {...hoverProps}
-        {...focusWithinProps}
+        onContextMenu={grouped ? undefined : openMenuAtPointer}
+        onKeyDown={grouped ? onKeyDown : openMenuFromKey}
+        {...(!grouped && longPress)}
+        onPointerDownCapture={grouped ? undefined : noteRowPointer}
+        onFocusCapture={grouped ? undefined : noteRowFocus}
+        onClick={grouped ? undefined : hideToolbarOnTap}
+        {...(!grouped && hoverProps)}
+        {...(!grouped && focusWithinProps)}
         {...props}
       >
         {toolbarVisible && options}
@@ -1431,6 +1439,8 @@ export function Message({
       </MessageBase>
     );
   };
+
+  if (grouped) return renderBody();
 
   // An agent reply owns its Reply details dialog, which its header and menu open. Every message
   // renders through the controls, so a streaming reply whose run details arrive with a later

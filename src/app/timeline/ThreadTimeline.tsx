@@ -88,6 +88,7 @@ import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScro
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
+import { usePluginGroupPlan } from './pluginMessageGroups';
 import { useThreadTurnFolds, useTurnBreakRowMeasurements } from './useThreadTurnFolds';
 import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
 import { columnWrapCharsForWidth } from './timelineRowEstimate';
@@ -598,50 +599,105 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ),
     [forkPrefixEventIds, isQuietMarkerRow, modelChanges, rowTimelineSet, threadSummaryTimeline]
   );
-  const workflowRunShelves = useWorkflowRunShelfPlan(
-    useMemo(() => {
-      void rowDataRevision; // An edit can change the effective status without replacing the row.
-      return {
-        roomId: room.roomId,
-        events: threadEvents,
-        viewerId,
-        timelineSetFor: timelineSetForRow,
-        pinnedIds: pinnedRowIds,
-        findResultId,
-        forkPrefixEventIds,
-        forkStartId,
-        forksByPoint,
-        shownForkPoint,
-        isHidden: (event: MatrixEvent) =>
-          threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
-          secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
-          isHiddenBeforeFolding(event),
-      };
-    }, [
-      rowDataRevision,
-      room.roomId,
-      threadEvents,
+  const shelfRows = useMemo(() => {
+    void rowDataRevision; // An edit can change the effective status without replacing the row.
+    return {
+      roomId: room.roomId,
+      events: threadEvents,
       viewerId,
-      timelineSetForRow,
-      pinnedRowIds,
+      timelineSetFor: timelineSetForRow,
+      pinnedIds: pinnedRowIds,
       findResultId,
       forkPrefixEventIds,
       forkStartId,
       forksByPoint,
       shownForkPoint,
-      threadSummaryTimeline.hiddenEventIds,
-      secretRequestTimeline.hiddenEventIds,
-      isHiddenBeforeFolding,
-    ]),
+      isHidden: (event: MatrixEvent) =>
+        threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+        secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+        isHiddenBeforeFolding(event),
+    };
+  }, [
+    rowDataRevision,
+    room.roomId,
+    threadEvents,
+    viewerId,
+    timelineSetForRow,
+    pinnedRowIds,
+    findResultId,
+    forkPrefixEventIds,
+    forkStartId,
+    forksByPoint,
+    shownForkPoint,
+    threadSummaryTimeline.hiddenEventIds,
+    secretRequestTimeline.hiddenEventIds,
+    isHiddenBeforeFolding,
+  ]);
+  const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const pluginGroups = usePluginGroupPlan(
+    useMemo(
+      () => ({
+        ...shelfRows,
+        threadId,
+        approvalTimeline,
+        voiceTranscripts,
+        pasteAttachments,
+        replyCards,
+        secretRequestPlan,
+        workflowRunShelves,
+        editingEventId: feature.editingEventId,
+        isQuietMarker: isTurnQuietMarker,
+        isFoldBreak: (event: MatrixEvent) => {
+          const id = event.getId() ?? '';
+          // Even an inlined secret request can own a closed TurnBreak.
+          return silentRuns?.breaks.has(id) || secretRequestTimeline.hiddenEventIds.has(id);
+        },
+        hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
+      }),
+      [
+        secretRequestTimeline.hiddenEventIds,
+        shelfRows,
+        threadId,
+        approvalTimeline,
+        voiceTranscripts,
+        pasteAttachments,
+        replyCards,
+        secretRequestPlan,
+        workflowRunShelves,
+        feature.editingEventId,
+        isTurnQuietMarker,
+        silentRuns,
+        room,
+      ]
+    ),
     !findSearching
   );
+  // A matching renderer keeps its row out of closed turns. Use the same normalized content
+  // for grouped anchors, so a TurnBreak can only occur at a row the group did not absorb.
+  const getTurnRowContent = useMemo(
+    () =>
+      pluginGroups.byAnchor.size === 0
+        ? getRowContent
+        : (event: MatrixEvent) =>
+            pluginGroups.byAnchor.get(event.getId() ?? '')?.members[0].pluginEvent.content ??
+            getRowContent(event),
+    [getRowContent, pluginGroups.byAnchor]
+  );
+  const groupedTailIds = pluginGroups.byAnchor.size ? pluginGroups.hiddenEventIds : undefined;
   const isTurnRowSkipped = useCallback(
     (event: MatrixEvent) =>
       !!silentRuns?.breaks.has(event.getId() ?? '') ||
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
       workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
+      !!groupedTailIds?.has(event.getId() ?? '') ||
       isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+    [
+      isHiddenBeforeFolding,
+      silentRuns,
+      threadSummaryTimeline,
+      workflowRunShelves.hiddenEventIds,
+      groupedTailIds,
+    ]
   );
   const { jobs: backgroundJobs } = useRoomBackgroundJobs(room);
   const backgroundState = useMemo(
@@ -653,7 +709,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     events: threadEvents,
     viewerId,
-    getContent: getRowContent,
+    getContent: getTurnRowContent,
     timelineSet: rowTimelineSet,
     isSkipped: isTurnRowSkipped,
     isQuietMarker: isTurnQuietMarker,
@@ -677,6 +733,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       modelChanges.hiddenEventIds,
       pluginHiddenThreadIds,
       workflowRunShelves.hiddenEventIds,
+      pluginGroups.hiddenEventIds,
       turnFolds.view.hiddenIds,
     ];
     if (secretRequestTimeline.hiddenEventIds.size === 0 && extra.every((s) => s.size === 0)) {
@@ -697,6 +754,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     modelChanges.hiddenEventIds,
     pluginHiddenThreadIds,
     workflowRunShelves.hiddenEventIds,
+    pluginGroups.hiddenEventIds,
     turnFolds.view,
   ]);
   useLayoutEffect(() => {
@@ -1164,6 +1222,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       replyCards,
       modelChanges,
       workflowRunShelves,
+      pluginGroups: pluginGroups.byAnchor.size ? pluginGroups : undefined,
       handleOpenReply,
       forkPrefixEventIds,
     }),
@@ -1176,6 +1235,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       replyCards,
       modelChanges,
       workflowRunShelves,
+      pluginGroups,
       handleOpenReply,
       forkPrefixEventIds,
     ]

@@ -56,7 +56,7 @@ export const genuineReplyEventId = (event: MatrixEvent): string | undefined => {
 };
 
 /** Whether `event` continues the group of the row above it: same sender, kind, day, and soon after. */
-const continuesGroup = (above: MatrixEvent, event: MatrixEvent): boolean =>
+export const continuesGroup = (above: MatrixEvent, event: MatrixEvent): boolean =>
   inSameDay(above.getTs(), event.getTs()) &&
   above.getSender() === event.getSender() &&
   groupKind(above) === groupKind(event) &&

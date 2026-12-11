@@ -206,6 +206,42 @@ const greetingText = (content: PluginEvent['content']): string | undefined => {
   return typeof greeting.text === 'string' ? greeting.text : undefined;
 };
 
+const batchKey = ({ content }: PluginEvent) =>
+  typeof content['com.example.batch'] === 'string' ? content['com.example.batch'] : undefined;
+
+function BatchItem({ event }: { event: PluginEvent }) {
+  return (
+    <Text as="span" size="T400" data-example-batch-item>
+      {typeof event.content.body === 'string' ? event.content.body : ''}
+    </Text>
+  );
+}
+
+function BatchGroup({ events }: { events: readonly PluginEvent[] }) {
+  return (
+    <Box
+      direction="Column"
+      gap="200"
+      data-example-batch-group
+      style={{
+        padding: config.space.S300,
+        border: `1px solid ${color.Surface.ContainerLine}`,
+        borderRadius: 8,
+        background: color.Surface.Container,
+        color: color.Surface.OnContainer,
+      }}
+    >
+      <ol style={{ margin: 0, paddingInlineStart: config.space.S500 }}>
+        {events.map((event) => (
+          <li key={event.eventId}>
+            <BatchItem event={event} />
+          </li>
+        ))}
+      </ol>
+    </Box>
+  );
+}
+
 function Greeting({ event }: { event: PluginEvent }) {
   const config = usePluginConfig('example');
   const storage = usePluginStorage('example');
@@ -1279,6 +1315,11 @@ const plugin: ClientPlugin = {
         const text = greetingText(event.content);
         return text && getPluginTranslation('example')('preview', { text });
       },
+    },
+    {
+      match: (event) => !!batchKey(event)?.trim(),
+      Component: BatchItem,
+      group: { key: batchKey, Component: BatchGroup },
     },
   ],
   pages: [

@@ -1,0 +1,211 @@
+import { EventEmitter } from 'node:events';
+import React from 'react';
+import { MatrixEventEvent } from 'matrix-js-sdk';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { PluginEvent } from '../../plugins/messageRenderers';
+import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import {
+  act,
+  create,
+  createControlledRoomTimelineHarness,
+  DEFAULT_THREAD_FILTER_STATE,
+  flushAsyncWork,
+  getRenderedEventIds,
+  groupRendererMock,
+  makeEvent,
+  makeRoom,
+  makeTimeline,
+  roomTimelineVirtualizerState,
+  threadLastActivityTsMapMock,
+  threadRenderStateMock,
+} from '../test-utils/RoomTimeline.test.shared';
+
+const getMessage = async () => (await import('../../messages/Message')).Message;
+
+importBeforeTests(() => import('../RoomTimeline'));
+const rootId = '$root';
+const agent = '@mindroom_sample:example.org';
+const row = (id: string, options: Parameters<typeof makeEvent>[1] = {}) =>
+  makeEvent(id, {
+    sender: agent,
+    content: { msgtype: 'm.text', body: id, batch: 'sample' },
+    ...options,
+  });
+const group = ({ events }: { events: readonly PluginEvent[] }) =>
+  React.createElement('div', { 'data-group': events.map(({ content }) => content.body).join(' ') });
+
+let view: ReturnType<typeof create>;
+beforeEach(() => {
+  groupRendererMock.renderer = {
+    match: (event) => event.content.batch === 'sample',
+    Component: () => null,
+    group: { key: () => 'sample', Component: group },
+  };
+});
+afterEach(() => {
+  if (view) act(() => view.unmount());
+  vi.restoreAllMocks();
+  threadLastActivityTsMapMock.clear();
+});
+
+const mount = async (
+  events: ReturnType<typeof row>[],
+  { thread = false, latestAtTop = false } = {}
+) => {
+  const { RoomTimeline } = await import('../RoomTimeline');
+  const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+  const root = makeEvent(rootId, { isThreadRoot: thread });
+  const liveEvents = [root, ...events];
+  const timeline = makeTimeline(liveEvents, { backwardToken: null });
+  const room = makeRoom({
+    liveEvents: thread ? [root] : liveEvents,
+    threads: latestAtTop ? events.map((event) => ({ id: event.getId(), rootEvent: event })) : [],
+  });
+  const relations = { getChildEventsForEvent: () => undefined };
+  Object.assign(room.getUnfilteredTimelineSet(), { relations });
+  if (thread) {
+    room.getThread = (id) =>
+      id === rootId
+        ? ({
+            rootEvent: root,
+            events,
+            getUnfilteredTimelineSet: () => ({
+              getLiveTimeline: () => timeline,
+              getTimelineForEvent: () => undefined,
+              relations,
+            }),
+          } as never)
+        : null;
+    threadRenderStateMock.threadEvents = liveEvents;
+    threadRenderStateMock.threadEventIndexMapRef.current = new Map(
+      liveEvents.map((event, index) => [event.getId(), index])
+    );
+  }
+  if (latestAtTop) threadLastActivityTsMapMock.set(events[0]!.getId(), 1000);
+  const element = (eventId?: string) =>
+    React.createElement(Harness, {
+      room,
+      eventId,
+      threadId: thread ? rootId : undefined,
+      initialThreadFilterState: latestAtTop ? DEFAULT_THREAD_FILTER_STATE : undefined,
+      initialViewMode: latestAtTop ? 'threaded' : 'classic',
+    });
+  await act(async () => {
+    view = create(element());
+    await flushAsyncWork();
+  });
+  return async (eventId: string) =>
+    act(async () => {
+      view.update(element(eventId));
+      await flushAsyncWork();
+    });
+};
+const drawn = () => getRenderedEventIds(view);
+const groups = () =>
+  view.root
+    .findAll((node) => node.type === 'div' && typeof node.props['data-group'] === 'string')
+    .map((node) => node.props['data-group'] as string);
+
+it('keeps the anchor chrome and reveals a previously absorbed tail on a permalink jump', async () => {
+  const Message = await getMessage();
+  const jump = await mount([row('$head'), row('$tail')]);
+  expect(groups()).toEqual(['$head $tail']);
+  expect(drawn()).toEqual([rootId, '$head']);
+  expect(view.root.findAllByType(Message).find(({ props }) => props.grouped)?.props).toMatchObject({
+    'data-message-id': '$head',
+    'data-message-item': 1,
+    collapse: false,
+    grouped: true,
+  });
+  await jump('$tail');
+  expect(groups()).toEqual([]);
+  expect(drawn()).toContain('$tail');
+});
+
+it('falls back to every member independently after a group crashes', async () => {
+  const Message = await getMessage();
+  groupRendererMock.renderer!.group!.Component = () => {
+    throw new Error('Sample group failure');
+  };
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  await mount([row('$head'), row('$middle'), row('$tail')]);
+  expect(drawn()).toEqual([rootId, '$head', '$middle', '$tail']);
+  const members = view.root
+    .findAllByType(Message)
+    .slice(1)
+    .map(({ props }) => [props['data-message-id'], props['data-message-item'], props.collapse]);
+  expect(members).toEqual([
+    ['$head', 1, false],
+    ['$middle', undefined, true],
+    ['$tail', undefined, true],
+  ]);
+  expect(
+    logged.mock.calls.filter(
+      ([line]) => typeof line === 'string' && line.startsWith('[plugin sample@1]')
+    )
+  ).toHaveLength(1);
+});
+
+it('replans when the hidden member or its pending edit emits a repaint event', async () => {
+  const emitter = <T extends ReturnType<typeof row>>(e: T) => {
+    const events = new EventEmitter();
+    return Object.assign(e, {
+      on: events.on.bind(events),
+      removeListener: events.removeListener.bind(events),
+      emit: events.emit.bind(events),
+    });
+  };
+  const tail = emitter(row('$tail', { encrypted: true }));
+  const edit = emitter(row('$edit', { encrypted: true }));
+  const pending = Object.assign(tail, {
+    __pendingEdits: [edit],
+    __editedEvent: undefined as typeof edit | undefined,
+  });
+  await mount([row('$head'), tail]);
+  expect(groups()).toEqual(['$head $tail']);
+  act(() => {
+    pending.__editedEvent = edit;
+    edit.emit(MatrixEventEvent.Decrypted);
+  });
+  expect(groups()).toEqual(['$head $edit']);
+  act(() => {
+    pending.__editedEvent = undefined;
+    tail.emit(MatrixEventEvent.Replaced);
+  });
+  expect(groups()).toEqual(['$head $tail']);
+});
+
+it('does not group in latest-first room order', async () => {
+  const { TimelineViewport } = await import('../TimelineViewport');
+  await mount([row('$head'), row('$tail')], { latestAtTop: true });
+  expect(view.root.findByType(TimelineViewport).props.latestAtTop).toBe(true);
+  expect(groups()).toEqual([]);
+  expect(drawn()).toEqual(expect.arrayContaining(['$head', '$tail']));
+});
+
+it('does not hide a window-edge row under an anchor outside the room window', async () => {
+  const filler = (length: number, prefix: string) =>
+    Array.from({ length }, (_, index) => makeEvent(`$${prefix}-${index}`));
+  // The classic view keeps the newest 200 loaded rows, plus its leading tile.
+  roomTimelineVirtualizerState.virtualIndexes = [1, 2];
+  await mount([...filler(98, 'before'), row('$outside'), row('$edge'), ...filler(199, 'after')]);
+  expect(groups()).toEqual([]);
+  expect(drawn()).toEqual(['$edge', '$after-0']);
+});
+
+it('keeps the groups and the closed turn break in their own rows', async () => {
+  const work = (id: string) =>
+    row(id, { content: { msgtype: 'm.text', body: id }, threadRootId: rootId });
+  const member = (id: string) => row(id, { threadRootId: rootId });
+  await mount(
+    [member('$a'), member('$b'), work('$work1'), work('$work2'), member('$c'), member('$d')],
+    { thread: true }
+  );
+  const { TurnBreak } = await import('../TurnBreak');
+  const fold = view.root.findByType(TurnBreak);
+  expect(fold.props).toMatchObject({ count: 2, open: false });
+  expect(groups()).toEqual(['$a $b', '$c $d']);
+  expect(drawn()).toEqual([rootId, '$a', '$c']);
+  act(() => (fold.props.onToggle as () => void)());
+  expect(drawn()).toEqual([rootId, '$a', '$work1', '$work2', '$c']);
+});

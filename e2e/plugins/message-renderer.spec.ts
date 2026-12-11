@@ -58,6 +58,7 @@ test.describe.configure({ mode: 'serial' });
 
 type Seed = {
   person: DisposableUser;
+  agent: Awaited<ReturnType<typeof registerAgentAccount>>;
   roomId: string;
   rootId: string;
   agentReplyId: string;
@@ -138,7 +139,7 @@ test.beforeAll(async () => {
     'com.example.greeting': { text: 'Not from an agent' },
     ...inThread,
   });
-  seeded = { person, roomId, rootId, agentReplyId, personMessageId };
+  seeded = { person, agent, roomId, rootId, agentReplyId, personMessageId };
 
   // The rows' threads: an agent's greeting reply, a person's, and a thread a greeting starts.
   const send = (user: { accessToken: string }, content: Record<string, unknown>) =>
@@ -534,3 +535,47 @@ test("All Threads uses the plugin's German preview when the strings arrive", ({ 
     // Requests a service worker makes pass by the page's routes.
     { serviceWorkers: 'block' }
   ));
+
+test('groups adjacent matches, but keeps singletons and reveals a linked member', ({ browser }) =>
+  onBuild(browser, {}, async (page, data) => {
+    const { roomId, person, agent } = data;
+    const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Batch test',
+    });
+    const send = (body: string, batch?: string) =>
+      sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body,
+        'com.example.batch': batch,
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      });
+    const head = await send('First entry', 'sample');
+    const tail = await send('Second entry', 'sample');
+    const boundary = await send('Ordinary message');
+    const single = await send('Single entry', 'sample');
+    await signIn(page, data);
+    await page.goto(threadPath({ ...data, rootId }));
+    const anchor = row(page, head);
+    await expect(anchor.locator('[data-example-batch-group] li')).toHaveText(
+      ['First entry', 'Second entry'],
+      { timeout: 60_000 }
+    );
+    await expect(row(page, tail)).toHaveCount(0);
+    await expect(row(page, boundary)).toContainText('Ordinary message');
+    await expect(row(page, single).locator('[data-example-batch-item]')).toHaveText('Single entry');
+    await expect(page.locator('[data-example-batch-group]')).toHaveCount(1);
+    await expect(anchor.locator('[data-message-sender-line] time')).toBeVisible();
+    await anchor.hover();
+    await expect(anchor.locator('[data-message-toolbar]')).toHaveCount(0);
+    await anchor.click({ button: 'right' });
+    await anchor.press('Shift+F10');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await shot(page, 'plugin-group');
+    await navigateInPage(
+      page,
+      `/home/${encodeURIComponent(roomId)}/${encodeURIComponent(tail)}/?threadId=${encodeURIComponent(rootId)}`
+    );
+    await expect(row(page, tail).locator('[data-example-batch-item]')).toHaveText('Second entry');
+    await expect(page.locator('[data-example-batch-group]')).toHaveCount(0);
+  }));

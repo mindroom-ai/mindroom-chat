@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import type { RegisteredPlugin } from './registry';
 import {
+  hasGroupRenderers,
+  isValidRendererGroup,
+  readRendererGroupKey,
   useMessagePreview,
   useMessageRenderer,
   useMessageRowHidden,
@@ -279,5 +282,58 @@ describe('useMessageRowHidden', () => {
     expect(logged.mock.calls[0]?.[0]).toContain(
       "[plugin alpha@1.0.0] a message renderer's hidden failed"
     );
+  });
+});
+
+describe('renderer groups', () => {
+  const Component = () => null;
+  const event = message(AGENT);
+  const read = (key: () => unknown, tag = 'batch@1') =>
+    readRendererGroupKey(
+      {
+        id: 'batch',
+        tag,
+        renderer: renderer({ group: { key, Component } as MessageRenderer['group'] }),
+      },
+      event
+    );
+
+  it('detects only contributions with a key function and a component', () => {
+    const key = vi.fn(() => 'key');
+    for (const group of [null, [], { key }, { key: 'key', Component }]) {
+      expect(isValidRendererGroup(group)).toBe(false);
+      const invalid = renderer({ group: group as unknown as MessageRenderer['group'] });
+      registry.push(plugin('invalid', invalid));
+      expect(
+        readRendererGroupKey({ id: 'invalid', tag: 'invalid@1', renderer: invalid }, event)
+      ).toBeUndefined();
+    }
+    expect(hasGroupRenderers()).toBe(false);
+    registry.push(plugin('batch', renderer({ group: { key, Component } })));
+    expect(hasGroupRenderers()).toBe(true);
+    expect(key).not.toHaveBeenCalled();
+  });
+
+  it('trims keys and quietly ignores blank or absent keys', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(read(() => '  alpha  ')).toBe('alpha');
+    for (const empty of ['', ' \t ', undefined]) expect(read(() => empty)).toBeUndefined();
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('logs throwing and invalid keys only once per plugin tag', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fail = () => {
+      throw new Error('failed key');
+    };
+    expect(read(fail)).toBeUndefined();
+    expect(read(fail)).toBeUndefined();
+    expect(read(() => null)).toBeUndefined();
+    expect(read(() => 42, 'other@1')).toBeUndefined();
+    expect(read(() => false, 'other@1')).toBeUndefined();
+    expect(logged.mock.calls.map(([line]) => line)).toEqual([
+      expect.stringContaining('[plugin batch@1]'),
+      expect.stringContaining('[plugin other@1]'),
+    ]);
   });
 });

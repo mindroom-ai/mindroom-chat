@@ -1,0 +1,221 @@
+import { useMemo } from 'react';
+import { EventStatus, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
+import type { ClientConfig } from '../config/useClientConfig';
+import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
+import {
+  getTimelineMessageKind,
+  isRowlessTimelineEvent,
+} from '../event-store/timeline/timelineRowTypes';
+import { isAwaitingDecryption } from '../matrix/decryptionWaits';
+import { readReplyPhase } from '../matrix/protocol/aiRun';
+import {
+  getEditedEvent,
+  getEventReactions,
+  getLatestMessageContent,
+  hasUndecryptedNewerEdit,
+} from '../matrix/room';
+import type { InlineSecretRequestPlan } from '../messages/inlineSecretRequests';
+import { withWarmupActivity } from '../messages/live/useLiveReplyContent';
+import {
+  hasGroupRenderers,
+  pickRenderer,
+  readRendererGroupKey,
+  type MatchedRenderer,
+  type MessageRendererGroup,
+  type PluginEvent,
+} from '../plugins/messageRenderers';
+import { usePluginClientConfig } from '../plugins/pluginConfig';
+import { forkPrefixThreadId } from './forkPrefixTimelineSet';
+import type { TimelineMessageData } from './message-rendering/types';
+import { continuesGroup, genuineReplyEventId } from './timelineRowFold';
+
+/** A row is still on its way to the server while its event, or its edit, is in one of these. */
+export const PENDING_SEND_STATUSES: ReadonlySet<EventStatus | null> = new Set([
+  EventStatus.ENCRYPTING,
+  EventStatus.QUEUED,
+  EventStatus.SENDING,
+]);
+
+/** The edit carries the send state of an edited row while it is still being sent or failed. */
+export const getSendStateEvent = (event: MatrixEvent, editedEvent: MatrixEvent | undefined) =>
+  editedEvent?.status ? editedEvent : event;
+
+type Member = {
+  event: MatrixEvent;
+  pluginEvent: PluginEvent & { eventId: string };
+  timelineSet: EventTimelineSet;
+};
+export type PluginMessageGroup = {
+  members: readonly [Member, Member, ...Member[]];
+  Component: MessageRendererGroup['Component'];
+  tag: string;
+};
+export type PluginMessageGroupPlan = {
+  byAnchor: ReadonlyMap<string, PluginMessageGroup>;
+  hiddenEventIds: ReadonlySet<string>;
+};
+const NO_PLUGIN_GROUPS: PluginMessageGroupPlan = { byAnchor: new Map(), hiddenEventIds: new Set() };
+
+type GroupRows = {
+  events: readonly MatrixEvent[];
+  roomId: string;
+  threadId?: string;
+  viewerId?: string;
+  // Uses rowEditTimelineSet and rowEventRoom for fork prefix rows in threads.
+  timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
+  isHidden: (event: MatrixEvent) => boolean;
+  isFoldBreak?: (event: MatrixEvent) => boolean;
+  isQuietMarker?: (event: MatrixEvent) => boolean;
+  pinnedIds?: ReadonlySet<string>;
+  forksByPoint?: { has: (id: string) => boolean };
+  forkPrefixEventIds?: ReadonlySet<string>;
+  findResultId?: string;
+  editingEventId?: string;
+  hasThreadReplies?: (eventId: string) => boolean;
+  getAbsoluteIndex?: (index: number) => number | undefined;
+  readUptoAbsoluteIndex?: number;
+  secretRequestPlan?: Pick<InlineSecretRequestPlan, 'byReply'>;
+} & Pick<
+  TimelineMessageData,
+  'voiceTranscripts' | 'pasteAttachments' | 'replyCards' | 'approvalTimeline' | 'workflowRunShelves'
+>;
+
+const hasOverlay = (rows: GroupRows, id: string): boolean =>
+  rows.voiceTranscripts.byVoiceId.has(id) ||
+  rows.voiceTranscripts.pendingVoiceIds.has(id) ||
+  !!rows.pasteAttachments?.byCaption.has(id) ||
+  !!rows.replyCards?.byReply.has(id) ||
+  rows.approvalTimeline.historyByResponseId.has(id) ||
+  rows.approvalTimeline.fallbackGroupsByEventId.has(id) ||
+  !!rows.secretRequestPlan?.byReply.has(id) ||
+  !!rows.workflowRunShelves?.byAnchor.has(id);
+
+/** A single chronological pass over the loaded rows, without changing their positions. */
+export const planPluginMessageGroups = (
+  rows: GroupRows,
+  config: ClientConfig | undefined,
+  enabled = true
+): PluginMessageGroupPlan => {
+  // The registry is immutable for this page load. With no group renderer, never read a row.
+  if (!enabled || !hasGroupRenderers()) return NO_PLUGIN_GROUPS;
+  const byAnchor = new Map<string, PluginMessageGroup>();
+  const hiddenEventIds = new Set<string>();
+  let run: Member[] = [];
+  let active: { matched: MatchedRenderer; key: string; prefix?: string } | undefined;
+  const flush = () => {
+    if (run.length === 0) return;
+    const [head, second, ...tail] = run;
+    const matched = active?.matched;
+    if (head && second && matched?.renderer.group) {
+      byAnchor.set(head.pluginEvent.eventId, {
+        members: [head, second, ...tail],
+        Component: matched.renderer.group.Component,
+        tag: matched.tag,
+      });
+      for (const member of run) {
+        if (member !== head) hiddenEventIds.add(member.pluginEvent.eventId);
+      }
+    }
+    run = [];
+    active = undefined;
+  };
+  let prevRenderedEventAbsoluteIndex: number | undefined;
+  rows.events.forEach((event, index) => {
+    const eventId = event.getId();
+    if (!eventId) return;
+    const foldBreak = rows.isFoldBreak?.(event);
+    if (
+      !foldBreak &&
+      (isRowlessTimelineEvent(event) ||
+        rows.workflowRunShelves?.hiddenEventIds.has(eventId) ||
+        rows.isHidden(event))
+    )
+      return;
+    const eventAbsoluteIndex = rows.getAbsoluteIndex?.(index);
+    if (
+      shouldRenderUnreadDividerAt({
+        readUptoAbsoluteIndex: rows.readUptoAbsoluteIndex,
+        eventAbsoluteIndex,
+        prevRenderedEventAbsoluteIndex,
+      })
+    )
+      flush();
+    prevRenderedEventAbsoluteIndex = eventAbsoluteIndex ?? prevRenderedEventAbsoluteIndex;
+
+    const sender = event.getSender();
+    const type = event.getType();
+    if (
+      foldBreak ||
+      !sender ||
+      event.getStateKey() !== undefined ||
+      getTimelineMessageKind(type) !== 'message' ||
+      event.isRedacted() ||
+      isAwaitingDecryption(event) ||
+      eventId === rows.threadId ||
+      eventId === event.threadRootId ||
+      event.isThreadRoot ||
+      (getKnownThreadReplyCount(event) ?? 0) > 0 ||
+      rows.hasThreadReplies?.(eventId) ||
+      genuineReplyEventId(event) ||
+      rows.pinnedIds?.has(eventId) ||
+      rows.forksByPoint?.has(eventId) ||
+      eventId === rows.findResultId ||
+      eventId === rows.editingEventId ||
+      hasOverlay(rows, eventId)
+    )
+      return flush();
+
+    const timelineSet = rows.timelineSetFor(event);
+    if (!timelineSet.relations || getEventReactions(timelineSet, eventId)?.getRelations().length)
+      return flush();
+    const edit = getEditedEvent(eventId, event, timelineSet);
+    const { status } = getSendStateEvent(event, edit);
+    if (
+      PENDING_SEND_STATUSES.has(status) ||
+      status === EventStatus.NOT_SENT ||
+      hasUndecryptedNewerEdit(eventId, event, timelineSet, edit)
+    )
+      return flush();
+    const content = getLatestMessageContent(event, edit);
+    if (
+      content.msgtype === 'm.bad.encrypted' ||
+      readReplyPhase(content) === 'live' ||
+      rows.isQuietMarker?.(event)
+    )
+      return flush();
+
+    const pluginEvent = {
+      eventId,
+      sender,
+      type,
+      roomId: event.getRoomId() ?? rows.roomId,
+      content: withWarmupActivity(content),
+    };
+    const matched = pickRenderer(config, pluginEvent, rows.viewerId);
+    const key = matched && readRendererGroupKey(matched, pluginEvent);
+    if (!matched || key === undefined) return flush();
+    const prefix = forkPrefixThreadId(event, eventId, rows.forkPrefixEventIds);
+    const previous = run.at(-1);
+    if (
+      active &&
+      previous &&
+      (active.matched.renderer !== matched.renderer ||
+        active.key !== key ||
+        active.prefix !== prefix ||
+        previous.pluginEvent.roomId !== pluginEvent.roomId ||
+        previous.event.threadRootId !== event.threadRootId ||
+        !continuesGroup(previous.event, event))
+    )
+      flush();
+    active ??= { matched, key, prefix };
+    run.push({ event, pluginEvent, timelineSet });
+  });
+  flush();
+  return byAnchor.size ? { byAnchor, hiddenEventIds } : NO_PLUGIN_GROUPS;
+};
+
+export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean): PluginMessageGroupPlan => {
+  const config = usePluginClientConfig();
+  return useMemo(() => planPluginMessageGroups(rows, config, enabled), [config, enabled, rows]);
+};
