@@ -256,9 +256,18 @@ it('P8: keeps 24 KiB inline, switches after the UTF-8 envelope cap and after the
   expect(upload).toHaveBeenCalledTimes(2);
 });
 
-it.each(['GET', 'HEAD', 'POST', 'PUT', 'DELETE'])(
-  'N8: refreshes stale hello, replaying only reads (%s)',
-  async (method) => {
+const rewritePath = '/api/composer/v1/rewrite';
+
+it.each([
+  ['GET', false],
+  ['HEAD', false],
+  ['POST', false],
+  ['PUT', false],
+  ['DELETE', false],
+  ['POST', true],
+] as const)(
+  'N8: refreshes stale hello, replaying only reads or idempotent RPCs (%s, %s)',
+  async (method, idempotent) => {
     const t = setup();
     await t.carrier.send(getPath);
     t.restart();
@@ -275,8 +284,8 @@ it.each(['GET', 'HEAD', 'POST', 'PUT', 'DELETE'])(
         })
       )
       .mockImplementation((request) => t.reply(request, { v: 1, status: 204, headers: {} }));
-    const sent = t.carrier.send(getPath, { method });
-    if (method === 'GET' || method === 'HEAD') {
+    const sent = t.carrier.send(idempotent ? rewritePath : getPath, { method, idempotent });
+    if (method === 'GET' || method === 'HEAD' || idempotent) {
       await expect(sent).resolves.toMatchObject({ status: 204 });
       expect(t.hellos).toHaveLength(2);
       expect(t.requests).toHaveLength(3);
@@ -291,22 +300,51 @@ it.each(['GET', 'HEAD', 'POST', 'PUT', 'DELETE'])(
   }
 );
 
-it('never blindly retransmits a write when no served response comes back', async () => {
-  vi.useFakeTimers();
+it('retries at most once even for an idempotent POST on repeated epoch mismatch', async () => {
   const t = setup();
-  t.onHttp.mockImplementation(() => undefined);
-  const sent = t.carrier.send(P5_REQUEST.path, { method: 'POST', timeoutMs: 7000 });
-  const rejected = expect(sent).rejects.toMatchObject({ status: 0, outcomeUnknown: true });
-  await vi.advanceTimersByTimeAsync(6000);
-  expect(t.send).toHaveBeenCalledTimes(1); // one hello
-  expect(t.put).toHaveBeenCalledTimes(1);
-  expect(
-    t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
-  ).toHaveLength(1);
-  await vi.advanceTimersByTimeAsync(1100);
-  await rejected;
-  expect(t.put).toHaveBeenCalledTimes(1);
+  t.onHttp.mockImplementation((request) =>
+    t.reply(request, {
+      v: 1,
+      error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
+    })
+  );
+  await expect(
+    t.carrier.send(rewritePath, { method: 'POST', idempotent: true })
+  ).rejects.toMatchObject({ status: 409, outcomeUnknown: false });
+  expect(t.hellos).toHaveLength(2);
+  expect(t.requests).toHaveLength(2);
 });
+
+it('still rejects GET with a body before discovering a peer', async () => {
+  const t = setup();
+  await expect(
+    t.carrier.send(getPath, { method: 'GET', idempotent: true, body: 'data' })
+  ).rejects.toMatchObject({ status: 400 });
+  expect(t.hellos).toEqual([]);
+});
+
+it.each([false, true])(
+  'never blindly retransmits a POST without a reply (idempotent: %s)',
+  async (idempotent) => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.onHttp.mockImplementation(() => undefined);
+    const sent = t.carrier.send(rewritePath, { method: 'POST', timeoutMs: 7000, idempotent });
+    const rejected = expect(sent).rejects.toMatchObject({
+      status: 0,
+      outcomeUnknown: idempotent ? undefined : true,
+    });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(t.send).toHaveBeenCalledTimes(1); // one hello
+    expect(t.put).toHaveBeenCalledTimes(1);
+    expect(
+      t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
+    ).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1100);
+    await rejected;
+    expect(t.put).toHaveBeenCalledTimes(1);
+  }
+);
 
 it.each([
   [

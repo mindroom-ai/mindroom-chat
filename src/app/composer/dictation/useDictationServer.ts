@@ -16,7 +16,12 @@ import { dictationAvailabilityStorageKey } from '../../preferences/accountStorag
 import type { IosMicrophonePriority } from '../../preferences/iosMicrophonePriority';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
-import { directMindroomTransport, mindroomTransport } from '../../computer/mindroomTransport';
+import { resolveComputerApiUrl } from '../../computer/api';
+import {
+  directMindroomTransport,
+  isDirectOriginEligible,
+  mindroomTransport,
+} from '../../computer/mindroomTransport';
 import { pinnedMatrixTarget, type MindroomFetch } from '../../lib/mindroomHttp';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
@@ -340,12 +345,22 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   }
   const target = sessions && readDictationTargetKey(sessions, roomId);
   const matrix = pinnedMatrixTarget(target);
-  const route =
-    settled === true && sessions
-      ? matrix
-        ? mindroomTransport(mx, { matrix })
-        : directMindroomTransport(mx, target ?? apiUrl)
-      : undefined;
+  let route: MindroomFetch | undefined;
+  let originTargetKey: string | undefined;
+  if (settled === true && sessions) {
+    if (matrix) {
+      const pinned = mindroomTransport(mx, { matrix });
+      route = pinned;
+      originTargetKey = pinned.key;
+    } else {
+      const directOrigin = resolveComputerApiUrl(target ?? apiUrl);
+      route =
+        isDirectOriginEligible(directOrigin) && sessions.directOrigin === directOrigin
+          ? sessions
+          : directMindroomTransport(mx, directOrigin);
+      originTargetKey = route ? directOrigin : undefined;
+    }
+  }
   const confirmed = supported && route !== undefined;
   const temporarilyUnavailable =
     supported &&
@@ -360,7 +375,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     temporarilyUnavailable,
     mode: confirmed ? 'server' : undefined,
     apiUrl: matrix ? undefined : apiUrl,
-    originTargetKey: route?.key,
+    originTargetKey,
     roomId,
     sessions: route ?? sessions,
   };

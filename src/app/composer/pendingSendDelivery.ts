@@ -136,7 +136,7 @@ export const enqueuePendingSend = (
         },
         accountExit
       );
-      options.onTextConsumed?.();
+      options.onTextConsumed?.(options.composerFallback);
       notify();
     };
     pending = createPendingSubmissionLifecycle(

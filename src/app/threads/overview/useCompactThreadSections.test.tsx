@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -308,49 +308,57 @@ describe('useCompactThreadSections', () => {
     ]);
   });
 
-  it('re-evaluates Quiet when room unread counts change', () => {
+  it.each(['aggregate', 'SDK event'])('re-evaluates Quiet on an unread %s change', (source) => {
     vi.useFakeTimers();
     const store = createStore();
     const base = 10 * QUIET_AFTER_MS;
     vi.setSystemTime(base);
+    const rootId = '$mentioned';
     const entry = {
-      key: getCrossRoomThreadIndexKey(ROOM_ID, '$mentioned'),
+      key: getCrossRoomThreadIndexKey(ROOM_ID, rootId),
       roomId: ROOM_ID,
-      threadRootId: '$mentioned',
+      threadRootId: rootId,
     } as CrossRoomThreadIndexEntry;
     store.set(crossRoomThreadIndexAtom, {
       ...emptyCrossRoomThreadIndexSnapshot(),
       entries: new Map([[entry.key, entry]]),
     });
-    store.set(roomToUnreadAtom, {
-      type: 'PUT',
-      unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 1 },
-    });
+    if (source === 'aggregate') {
+      store.set(roomToUnreadAtom, {
+        type: 'PUT',
+        unreadInfo: { roomId: ROOM_ID, total: 1, highlight: 1 },
+      });
+    }
     let mentioned = true;
     readSignals.mockImplementation(() => ({ mentionedMe: mentioned, newCount: 0 }));
 
-    const { room: unreadRoom } = room();
-    const { result } = renderHook(
-      () =>
-        useCompactThreadSections({
-          room: unreadRoom,
-          now: base,
-          threadRootIds: ['$mentioned'],
-          threadRecordMap: recordsOf(
-            record('$mentioned', { lastActivityTs: base - QUIET_AFTER_MS })
-          ),
-          pinnedRootIds: [],
-        }),
-      { wrapper: wrapperOf(store) }
+    const userId = '@me:example.org';
+    const unreadRoom = new Room(
+      ROOM_ID,
+      createClient({ baseUrl: 'https://example.org', userId }),
+      userId
     );
-    expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$mentioned'] }]);
+    unreadRoom.setThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight, 1);
+    const input = {
+      room: unreadRoom,
+      now: base,
+      threadRootIds: [rootId],
+      threadRecordMap: recordsOf(record(rootId, { lastActivityTs: base - QUIET_AFTER_MS })),
+      pinnedRootIds: [],
+    };
+    const { result } = renderHook(() => useCompactThreadSections(input), {
+      wrapper: wrapperOf(store),
+    });
+    expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: [rootId] }]);
 
     mentioned = false;
-    act(() => store.set(roomToUnreadAtom, { type: 'DELETE', roomId: ROOM_ID }));
-    expect(result.current?.sections).toEqual([
-      EMPTY_NEEDS_YOU,
-      { id: 'quiet', rootIds: ['$mentioned'] },
-    ]);
+    const aggregate = store.get(roomToUnreadAtom);
+    act(() => {
+      if (source === 'aggregate') store.set(roomToUnreadAtom, { type: 'DELETE', roomId: ROOM_ID });
+      else unreadRoom.setThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight, 0);
+    });
+    if (source === 'SDK event') expect(store.get(roomToUnreadAtom)).toBe(aggregate);
+    expect(result.current?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: [rootId] }]);
   });
 
   it('folds already-due threads on the first render when Sections turns on after wall time passes, preserving snooze parity', () => {

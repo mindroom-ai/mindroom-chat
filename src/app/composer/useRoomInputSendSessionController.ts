@@ -100,7 +100,7 @@ type SendSession = RoomInputSendSessionState & {
   onMessageDelivered?: () => void;
   beforeSend?: StartRoomInputSendSessionOptions['beforeSend'];
   onLocalEchoCreated?: StartRoomInputSendSessionOptions['onLocalEchoCreated'];
-  onTextConsumed?: () => void;
+  onTextConsumed?: StartRoomInputSendSessionOptions['onTextConsumed'];
   /** What the session uses of the composer that started it, taken at Send. */
   composer: SessionComposer;
   projection?: SubmissionProjection;
@@ -280,9 +280,10 @@ export type StartRoomInputSendSessionOptions = {
   onLocalEchoCreated?: (eventId: string, room: Room) => void;
   /**
    * Invoked once when this send's text is handed off to Matrix (local echo / send completed) OR
-   * restored via `composerFallback`, OR when `textContent` is undefined and the send finishes.
+   * restored via `composerFallback` (passed as the argument), OR when `textContent` is undefined
+   * and the send finishes.
    */
-  onTextConsumed?: () => void;
+  onTextConsumed?: (restoredDraft?: Descendant[]) => void;
 };
 
 export type RoomInputReplyDraftContext = Pick<RoomInputSendContext, 'roomId' | 'replyDraft'>;
@@ -402,10 +403,10 @@ const clearReplyDraftForSession = (session: SendSession) => {
   });
 };
 
-const consumeSessionText = (session: SendSession) => {
+const consumeSessionText = (session: SendSession, restoredDraft?: Descendant[]) => {
   const callback = session.onTextConsumed;
   session.onTextConsumed = undefined;
-  callback?.();
+  callback?.(restoredDraft);
 };
 
 const restoreSessionDraft = (session: SendSession, restoreText = true, accountExit = false) => {
@@ -426,7 +427,7 @@ const restoreSessionDraft = (session: SendSession, restoreText = true, accountEx
     },
     accountExit
   );
-  if (restoreText) consumeSessionText(session);
+  if (restoreText) consumeSessionText(session, fragment);
 };
 
 const isSessionStalled = (session: SendSession) =>
@@ -1015,15 +1016,16 @@ export const useRoomInputSendSessionController = ({
           hasPasteMarkerInText(textContent, [item]) ? [item.file] : []
         );
       const restoreResetFallback = () => {
+        const fragment = composerAlreadyReset ? composerFallback : undefined;
         restoreCapturedDraft({
           composer,
           composerContext: targetComposerContext,
           room: context?.room ?? room,
-          fragment: composerAlreadyReset ? composerFallback : undefined,
+          fragment,
           rootModel: queuedFiles ? rootModel : undefined,
         });
         if (submissionId) clearPendingSubmission(mx, submissionId);
-        onTextConsumed?.();
+        onTextConsumed?.(fragment);
       };
       // A queued caption still depends on the files it captured, even if they left the board.
       if (

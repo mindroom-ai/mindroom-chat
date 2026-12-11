@@ -2,12 +2,12 @@
 import { createStore } from 'jotai';
 import { MatrixEvent, type Room, type RoomMember } from 'matrix-js-sdk';
 import { afterEach, expect, it } from 'vitest';
+import { ALL_THREADS_SCOPE_KEY } from '../../composer/roomInputDrafts';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
 import {
-  ALL_THREADS_SCOPE_KEY,
   clearAllThreadsLastDestinationStore,
   getAllThreadsLastDestinationAtom,
 } from './allThreadsLastDestination';

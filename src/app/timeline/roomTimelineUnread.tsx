@@ -1,10 +1,20 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Room } from 'matrix-js-sdk';
+import { RoomEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { Icons, config } from 'folds';
 import * as css from './RoomTimeline.css';
 import * as overlay from '../ui/styles/RoomOverlay.css';
 import { getRoomUnreadInfo } from '../event-store/timeline/timelinePagination';
+import { getRoomUnreadAction, roomToUnreadAtom } from '../matrix/state/roomToUnread';
+import { useRoomUnread } from '../matrix/state/useUnread';
+import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useViewScopedState } from './roomTimelineViewScope';
 import { EXPAND_ALL_START_COLUMN, FloatingAction } from './RoomTimelineOverlays';
 
@@ -27,6 +37,43 @@ export const useRoomUnreadInfo = (
   useViewScopedState<RoomUnread>(room.roomId, () =>
     skip ? undefined : getRoomUnreadInfo(room, true)
   );
+
+/** The badge can be clear while the view still renders unread replies from ignored threads. */
+export const useRoomTimelineUnread = (
+  mx: MatrixClient,
+  room: Room,
+  unreadInfo: RoomUnread,
+  showsIgnoredThreads: boolean
+): boolean => {
+  const badgeUnread = !!useRoomUnread(room.roomId, roomToUnreadAtom);
+  const ignoredThreads = useRoomIgnoredThreads(room.roomId);
+  // A marker outside the live timeline does not need a count check to offer Jump to Unread.
+  const checkRaw =
+    !badgeUnread &&
+    !!unreadInfo?.inLiveTimeline &&
+    showsIgnoredThreads &&
+    Object.keys(ignoredThreads).length > 0 &&
+    typeof room.getLiveTimeline === 'function';
+  const subscribe = useCallback(
+    (refresh: () => void) => {
+      if (!checkRaw) return () => undefined;
+      room.on?.(RoomEvent.Receipt, refresh);
+      room.on?.(RoomEvent.UnreadNotifications, refresh);
+      room.on?.(RoomEvent.Timeline, refresh);
+      return () => {
+        room.removeListener?.(RoomEvent.Receipt, refresh);
+        room.removeListener?.(RoomEvent.UnreadNotifications, refresh);
+        room.removeListener?.(RoomEvent.Timeline, refresh);
+      };
+    },
+    [checkRaw, room]
+  );
+  const getSnapshot = useCallback(
+    () => badgeUnread || (checkRaw && getRoomUnreadAction(mx, room).type === 'PUT'),
+    [badgeUnread, checkRaw, mx, room]
+  );
+  return useSyncExternalStore(subscribe, getSnapshot);
+};
 
 /** Whether `element` is (partly) inside the visible area of the scroll container `area`. */
 export const useShownInScrollArea = (element: Element | null, area: Element | null): boolean => {

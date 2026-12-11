@@ -12,6 +12,8 @@ export { isMindroomRead };
 export type MindroomCarrierKind = 'direct' | 'matrix';
 export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
+  /** Opt in to replay for stateless RPCs whose handler can safely run again across failover. */
+  idempotent?: boolean;
   /** Use the carrier that owns an already-established resource, without failover. */
   carrier?: MindroomCarrierKind;
   /** Exact origin or authenticated Matrix agent that owns an established resource. */
@@ -28,7 +30,7 @@ export type MindroomCarrier = {
   dispose?(): void;
 };
 export type MindroomFetch = Pick<MindroomCarrier, 'send'> & {
-  /** Parse a buffered response without side effects; a safe read may try both carriers. */
+  /** Parse a buffered response without side effects; a replayable request may try both carriers. */
   withResponse?<T>(
     path: string,
     init: MindroomRequestInit,
@@ -110,7 +112,7 @@ export const readMindroomResponse = async <T>(
       );
     }
     throw new MindroomServerError('MindRoom request timed out.', 0, undefined, {
-      outcomeUnknown: !isMindroomRead(init.method),
+      outcomeUnknown: !isMindroomRead(init.method) && !init.idempotent,
     });
   } finally {
     stop();

@@ -30,6 +30,7 @@ import { SESSION_STORE_KEY } from '../../matrix/session/sessions';
 import {
   isNativeNotificationsAvailable,
   reconcileNativeNotificationAccounts,
+  setNativeNotificationBadgeCount,
 } from '../../native/nativeNotifications';
 
 vi.mock('@capacitor/push-notifications', () => ({
@@ -46,6 +47,7 @@ vi.mock('../../native/cloudflareAccess', () => ({
 vi.mock('../../native/nativeNotifications', () => ({
   isNativeNotificationsAvailable: vi.fn(() => false),
   reconcileNativeNotificationAccounts: vi.fn(async () => undefined),
+  setNativeNotificationBadgeCount: vi.fn(async () => undefined),
 }));
 
 describe('resolveIOSPushConfig', () => {
@@ -440,6 +442,7 @@ describe('resolveIOSPushConfig', () => {
       vi.mocked(isNativeNotificationsAvailable).mockReturnValue(true);
       vi.mocked(reconcileNativeNotificationAccounts).mockReset();
       vi.mocked(reconcileNativeNotificationAccounts).mockResolvedValue(undefined);
+      vi.mocked(setNativeNotificationBadgeCount).mockReset().mockResolvedValue(undefined);
       vi.mocked(PushNotifications.checkPermissions).mockReset();
       vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
     });
@@ -519,15 +522,30 @@ describe('resolveIOSPushConfig', () => {
         expect(PushNotifications.checkPermissions).not.toHaveBeenCalled();
       });
 
-      it('keeps no account while signed out, without asking iOS for the permission', async () => {
+      it('keeps no account and clears the badge while signed out without a permission check', async () => {
         // What the last account shared is still to be removed, as after a sign-out that was cut off.
         stubDevice([], [['mindroom_ios_push_profile_tag::session-a', 'tag-a']]);
 
         await reconcileIOSPushNativeState();
 
         expect(reconciled()).toEqual([[]]);
+        expect(setNativeNotificationBadgeCount).toHaveBeenCalledExactlyOnceWith(0);
         expect(PushNotifications.checkPermissions).not.toHaveBeenCalled();
       });
+
+      it.each([reconcileNativeNotificationAccounts, setNativeNotificationBadgeCount])(
+        'tries both signed-out changes even if one fails',
+        async (change) => {
+          stubDevice([]);
+          const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+          vi.mocked(change).mockRejectedValueOnce(new Error('no answer'));
+
+          await expect(reconcileIOSPushNativeState()).resolves.toBeUndefined();
+          expect(reconciled()).toEqual([[]]);
+          expect(setNativeNotificationBadgeCount).toHaveBeenCalledExactlyOnceWith(0);
+          warn.mockRestore();
+        }
+      );
 
       it('keeps every signed-in account whose push is on, also the ones that are not active', async () => {
         stubDevice([accountA, accountB]);
@@ -572,6 +590,7 @@ describe('resolveIOSPushConfig', () => {
         await reconcileIOSPushNativeState({ permission: 'denied' });
 
         expect(reconciled()).toEqual([['tag-a', 'tag-b'], []]);
+        expect(setNativeNotificationBadgeCount).not.toHaveBeenCalled();
         expect(PushNotifications.checkPermissions).not.toHaveBeenCalled();
       });
 
@@ -650,12 +669,27 @@ describe('resolveIOSPushConfig', () => {
         expect([...storage.keys()].filter((key) => key.includes('session-b'))).toEqual([]);
       });
 
-      it('keeps no account once the last one has signed out', async () => {
+      it('awaits clearing the badge once the last account has signed out', async () => {
         // The sign-out has taken the account out of the registry already.
         stubDevice([], [['mindroom_ios_push_profile_tag::session-a', 'tag-a']]);
 
-        await clearIOSPushState('session-a');
+        let finishBadge = () => {};
+        vi.mocked(setNativeNotificationBadgeCount).mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            finishBadge = resolve;
+          })
+        );
+        let cleared = false;
+        const clearing = clearIOSPushState('session-a').then(() => {
+          cleared = true;
+        });
+        await vi.waitFor(() =>
+          expect(setNativeNotificationBadgeCount).toHaveBeenCalledExactlyOnceWith(0)
+        );
+        expect(cleared).toBe(false);
 
+        finishBadge();
+        await clearing;
         expect(reconciled()).toEqual([[]]);
       });
 

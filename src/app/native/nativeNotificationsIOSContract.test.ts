@@ -51,13 +51,14 @@ const functionBody = (source: string, name: string): string => {
   return source.slice(start, ends.length > 0 ? Math.min(...ends) : undefined);
 };
 
-const PLUGIN_METHODS = [
+const ACCOUNT_METHODS = [
   'syncAccount',
   'reconcileAccounts',
   'syncAvatars',
   'storeAvatar',
   'clearAvatarCache',
 ];
+const PLUGIN_METHODS = [...ACCOUNT_METHODS, 'setBadgeCount'];
 
 describe('MindRoomNotificationsPlugin and NotificationService native contract', () => {
   it('registers MindRoomNotifications with its Capacitor methods on iOS', () => {
@@ -147,15 +148,22 @@ describe('MindRoomNotificationsPlugin and NotificationService native contract', 
     expect(mutationQueueSource).toMatch(
       /lock\.lock\(\)\s*defer \{ lock\.unlock\(\) \}\s*let previous = last\s*let task = Task<Void, Never> \{\s*if let previous \{\s*await previous\.value\s*\}\s*await mutation\(\)\s*\}\s*last = task/
     );
-    // Every call goes through the queue, and answers from inside it.
-    expect(pluginSource.match(/queue\.enqueue \{/g)).toHaveLength(PLUGIN_METHODS.length);
-    PLUGIN_METHODS.forEach((method) => {
+    // Every account or avatar call goes through the queue, and answers from inside it.
+    expect(pluginSource.match(/queue\.enqueue \{/g)).toHaveLength(ACCOUNT_METHODS.length);
+    ACCOUNT_METHODS.forEach((method) => {
       const body = functionBody(pluginSource, method);
       const enqueued = body.slice(body.indexOf('queue.enqueue {'));
       expect(enqueued).toContain(`mutations.${method}(`);
       expect(enqueued).toMatch(/call\.resolve\(/);
     });
     expect(pluginSource).not.toMatch(/Task(<[^>]*>)? \{/);
+  });
+
+  it('awaits the system badge write in a separate queue', () => {
+    expect(pluginSource).toContain('private let badgeQueue = NotificationAccountMutationQueue()');
+    expect(functionBody(pluginSource, 'setBadgeCount')).toMatch(
+      /badgeQueue\.enqueue \{\s*do \{\s*try await UNUserNotificationCenter\.current\(\)\.setBadgeCount\(count\)\s*call\.resolve\(\)/
+    );
   });
 
   it('fails a sync that could not be stored and a reconcile whose interactions Siri kept, so that they are tried again', () => {

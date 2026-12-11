@@ -1,19 +1,16 @@
 // @vitest-environment jsdom
-import { EventEmitter } from 'node:events';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, Provider, useAtom, useAtomValue } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, useAtom } from 'jotai';
 import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  getSpaceThreadsDraftKey,
+  ALL_THREADS_SCOPE_KEY,
   keepStagedFileNames,
   readKeptFileNames,
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
-  spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import type { RoomInput } from '../../composer/RoomInput';
 import * as pendingCss from '../../composer/PendingSubmissionPane.css';
@@ -21,14 +18,11 @@ import {
   clearPendingSubmission,
   publishPendingSubmission,
 } from '../../composer/pendingSubmissions';
-import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { AllThreadsComposer } from './AllThreadsComposer';
 import {
   clearAllThreadsLastDestinationStore,
   getAllThreadsLastDestinationAtom,
 } from './allThreadsLastDestination';
-import { ALL_THREADS_SCOPE, ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
+import { cleanupDock, client, draftKey, makeDock, ME } from './test-utils/allThreadsComposerDock';
 import { makeFakeRoom } from './test-utils/fakeRoom';
 
 // jsdom doesn't lay out the room menu's focus targets.
@@ -89,60 +83,7 @@ vi.mock('../../composer/RoomInput', () => ({
   },
 }));
 
-const ME = '@example:example.org';
-const draftKey = getSpaceThreadsDraftKey(ME, ALL_THREADS_SCOPE_KEY);
-const client = Object.assign(new EventEmitter(), {
-  getSafeUserId: () => ME,
-}) as unknown as MatrixClient;
-
-const hasDraftAtom = spaceThreadsHasDraftAtom(draftKey);
-function Composer(props: Omit<ComponentProps<typeof AllThreadsComposer>, 'draftKey' | 'hasDraft'>) {
-  return (
-    <AllThreadsComposer {...props} draftKey={draftKey} hasDraft={useAtomValue(hasDraftAtom)} />
-  );
-}
-
-const makeDock = (store = createStore()) => {
-  const onThreadCreated = vi.fn();
-  const dock = (
-    roomIds: string[],
-    activeRoomIds = roomIds,
-    roomOverride?: Room,
-    agentFilter?: ComponentProps<typeof Composer>['agentFilter']
-  ) => {
-    const rooms = roomIds.map((roomId): ThreadRoomItem => ({
-      room: roomOverride?.roomId === roomId ? roomOverride : ({ roomId } as Room),
-      name: roomId,
-      badgeLabel: roomId,
-      kind: 'room',
-      ancestorSpaceIds: [],
-      accentColor: '#123456',
-    }));
-    return (
-      <Provider store={store}>
-        <MatrixClientProvider value={client}>
-          <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <Composer
-              scope={ALL_THREADS_SCOPE}
-              roomsById={new Map(rooms.map((item) => [item.room.roomId, item]))}
-              activeRoomIds={activeRoomIds}
-              agentFilter={agentFilter}
-              fileDropContainerRef={{ current: null }}
-              onThreadCreated={onThreadCreated}
-            />
-          </ScreenSizeProvider>
-        </MatrixClientProvider>
-      </Provider>
-    );
-  };
-  return { dock, onThreadCreated };
-};
-
-afterEach(() => {
-  cleanup();
-  clearAllThreadsLastDestinationStore(ME);
-  localStorage.clear();
-});
+afterEach(cleanupDock);
 
 it('keeps the All Threads pane local, with no promotion after its destination disappears', () => {
   const store = createStore();

@@ -9,6 +9,7 @@ import { EventStatus, IContent, MatrixError } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
+import type { Descendant } from 'slate';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
 import { ConversationViewContext } from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
@@ -805,6 +806,10 @@ describe('pending submissions', () => {
     const { file, started } = start(api);
     await started;
     const later = createFile('later.txt');
+    const onTextConsumed = vi.fn();
+    const composerFallback: Descendant[] = [
+      { type: 'paragraph', children: [{ text: 'second draft' }] },
+    ];
     api.selectedFilesRef.current.push(createUploadItem(later));
     api.uploadsRef.current.push(loadingUpload(later));
     await act(async () => {
@@ -814,6 +819,7 @@ describe('pending submissions', () => {
           submissionId,
           textContent: { msgtype: 'm.text', body: submissionId },
           projection: { origin: 'room' },
+          ...(submissionId === 'second' ? { composerFallback, onTextConsumed } : {}),
         });
       }
     });
@@ -824,6 +830,7 @@ describe('pending submissions', () => {
       changeUpload(api, successUpload(file));
       api.uploadsRef.current.push(successUpload(later));
     });
+    expect(onTextConsumed).toHaveBeenCalledExactlyOnceWith(composerFallback);
     expect(sentBodies(mx)).toEqual([file.name, 'caption', 'third']);
     expect(api.selectedFilesRef.current.map((item) => item.file)).toEqual([later]);
     await act(async () => api.startSendSession());
@@ -3641,7 +3648,7 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
       });
       await Promise.resolve();
     });
-    await vi.waitFor(() => expect(onConsumedFallback).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onConsumedFallback).toHaveBeenCalledExactlyOnceWith(fallbackDoc));
     expect(mocks.restoreEditorContent).toHaveBeenCalledWith(expect.anything(), fallbackDoc);
     expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
 

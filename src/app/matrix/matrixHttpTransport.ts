@@ -148,16 +148,17 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
+    const mutation = !isMindroomRead(method) && !init.idempotent;
     const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
       for (let attempt = 0; ; attempt += 1) {
         const peer = await this.hello(signal, init.background);
         try {
-          return await this.exchange(peer, method, path, query, init, signal);
+          return await this.exchange(peer, method, path, query, init, signal, mutation);
         } catch (error) {
           if (
             attempt ||
-            !isMindroomRead(method) ||
+            mutation ||
             !(error instanceof MindroomServerError) ||
             !isRecord(error.body) ||
             error.body.code !== 'epoch_mismatch'
@@ -176,7 +177,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     path: string,
     query: string,
     init: MindroomRequestInit,
-    caller: AbortSignal
+    caller: AbortSignal,
+    mutation: boolean
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
@@ -189,7 +191,6 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     );
     const deadline = abortDeadline(timeout, caller);
     const { signal } = deadline;
-    const mutation = !isMindroomRead(method);
     let ambiguous = false;
     let replied = false;
     let parsed = false;

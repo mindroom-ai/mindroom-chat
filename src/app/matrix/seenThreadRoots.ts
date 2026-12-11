@@ -48,7 +48,12 @@ const read = (userId: string, storage = getSafeLocalStorage()): SeenRoots | unde
 // Reads happen for every message the unread rules look at; writes, once per opened thread.
 const cache = new Map<string, SeenRoots>();
 
-type SeenRootsListener = (roomId: string, eventId?: string) => void;
+type SeenThreadRootsChangeReason = 'remember' | 'forget' | 'storage';
+type SeenRootsListener = (
+  roomId: string,
+  eventId: string | undefined,
+  reason: SeenThreadRootsChangeReason
+) => void;
 const changeListeners = new Set<SeenRootsListener>();
 
 /**
@@ -84,14 +89,18 @@ const changedRoot = (before: Record<string, number> = {}, after: Record<string, 
   return changed;
 };
 
-const notifyChanges = (before: SeenRoots, after: SeenRoots) => {
+const sameRecord = (before: Record<string, number> | undefined, after: Record<string, number>) =>
+  changedRoot(before, after) === false;
+
+const notifyChanges = (
+  before: SeenRoots,
+  after: SeenRoots,
+  reason: SeenThreadRootsChangeReason
+) => {
   for (const roomId of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const eventId = changedRoot(before[roomId], after[roomId]);
     if (eventId === false) continue;
-    changeListeners.forEach((listener) => {
-      if (eventId === undefined) listener(roomId);
-      else listener(roomId, eventId);
-    });
+    changeListeners.forEach((listener) => listener(roomId, eventId, reason));
   }
 };
 
@@ -103,7 +112,7 @@ if (typeof window !== 'undefined') {
       if (key !== null && key !== storageKey(userId)) return;
       const after = key === null ? {} : parse(newValue);
       cache.set(userId, after);
-      notifyChanges(before, after);
+      notifyChanges(before, after, 'storage');
     });
   });
 }
@@ -112,6 +121,7 @@ if (typeof window !== 'undefined') {
 const update = (
   userId: string,
   roomId: string,
+  reason: 'remember' | 'forget',
   change: (room: Record<string, number>) => Record<string, number>
 ): void => {
   const storage = getSafeLocalStorage();
@@ -119,12 +129,13 @@ const update = (
   const before = cache.get(userId) ?? stored ?? {};
   const roots = { ...(stored ?? before) };
   const room = change({ ...roots[roomId] });
+  if (sameRecord(roots[roomId], room)) return;
   if (Object.keys(room).length > 0) roots[roomId] = room;
   else delete roots[roomId];
   cache.set(userId, roots);
   if (Object.keys(roots).length === 0) removeStorageItemSafe(storage, storageKey(userId));
   else setStorageItemSafe(storage, storageKey(userId), JSON.stringify(roots));
-  notifyChanges(before, roots);
+  notifyChanges(before, roots, reason);
 };
 
 const withoutReadRoots = (room: Record<string, number>, readTs: number) =>
@@ -141,6 +152,12 @@ export const isSeenThreadRoot = (
 export const countSeenThreadRootsAfter = (userId: string, roomId: string, ts: number): number =>
   Object.values(cached(userId)[roomId] ?? {}).filter((rootTs) => rootTs > ts).length;
 
+/** IDs of seen roots newer than the user's main-timeline read time. */
+export const getSeenThreadRootIdsAfter = (userId: string, roomId: string, ts: number): string[] =>
+  Object.entries(cached(userId)[roomId] ?? {})
+    .filter(([, rootTs]) => rootTs > ts)
+    .map(([id]) => id);
+
 /**
  * Remembers that the user opened the thread of `root`, and forgets the roots their receipts have
  * read since: those older than `readTs`, when they last read the main timeline.
@@ -153,7 +170,7 @@ export const rememberSeenThreadRoot = (
 ): void => {
   const eventId = root.getId();
   if (!eventId) return;
-  update(userId, roomId, (room) => {
+  update(userId, roomId, 'remember', (room) => {
     const entries = Object.entries({ ...withoutReadRoots(room, readTs), [eventId]: root.getTs() });
     return Object.fromEntries(entries.sort(([, a], [, b]) => a - b).slice(-MAX_ROOTS_PER_ROOM));
   });
@@ -162,7 +179,7 @@ export const rememberSeenThreadRoot = (
 /** Forgets the roots the user's receipts have read: those older than `readTs`. */
 export const forgetReadThreadRoots = (userId: string, roomId: string, readTs: number): void => {
   if (!cached(userId)[roomId]) return;
-  update(userId, roomId, (room) => withoutReadRoots(room, readTs));
+  update(userId, roomId, 'forget', (room) => withoutReadRoots(room, readTs));
 };
 
 /** Forgets every root of an account, for sign-out. */

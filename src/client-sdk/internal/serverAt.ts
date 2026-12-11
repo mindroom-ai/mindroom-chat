@@ -7,11 +7,15 @@ import type { MindroomHttp, MindroomServer } from '../server';
 const knownServers = new WeakMap<MindroomTransport, Map<string, MindroomServer>>();
 const knownHttp = new WeakMap<MindroomTransport, MindroomHttp>();
 
+// Only app-owned requests can opt into replay, even if a plugin passes extra fields.
+const pluginRequestInit = (init?: RequestInit) => ({ ...init, idempotent: false });
+
 export const httpForTransport = (transport: MindroomTransport): MindroomHttp => {
   const http: MindroomHttp = knownHttp.get(transport) ?? {
     key: transport.key,
-    request: <T>(path: string, init?: RequestInit) => transport.request<T>(path, init),
-    send: (path, init) => transport.send(path, init),
+    request: <T>(path: string, init?: RequestInit) =>
+      transport.request<T>(path, pluginRequestInit(init)),
+    send: (path, init) => transport.send(path, pluginRequestInit(init)),
   };
   knownHttp.set(transport, http);
   return http;

@@ -1,5 +1,6 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
 import {
+  pinnedMatrixTarget,
   readMindroomJson,
   readMindroomResponse,
   responseTargetKeys,
@@ -38,7 +39,8 @@ export const rewrite = async (
     `${API}/rewrite`,
     {
       method: 'POST',
-      ...(targetKey ? { targetKey } : {}),
+      ...(pinnedMatrixTarget(targetKey) ? { targetKey } : {}),
+      idempotent: true,
       timeoutMs: 70_000,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),

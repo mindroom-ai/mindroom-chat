@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Icons, Text } from 'folds';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -9,15 +17,18 @@ import {
   ComposerRadioMenuEntry,
   type ComposerMenuControls,
 } from '../../composer/ComposerMenuButton';
+import { useDetachedDictationCapsule } from '../../composer/dictation/DictationCapsule';
 import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
 import { RoomInput } from '../../composer/RoomInput';
 import { PendingSubmissionPane } from '../../composer/PendingSubmissionPane';
 import { usePendingThreadPane } from '../../composer/usePendingThreadPane';
 import {
+  detachedDictationSendsAtom,
   keepStagedFileNames,
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasContentDraftAtom,
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import { useEditor } from '../../editor/Editor';
@@ -139,6 +150,10 @@ export function AllThreadsComposer({
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
   const destinationAtom = spaceThreadsDestinationAtomFamily(draftKey);
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(destinationAtom);
+  const contentDraftAtom = useMemo(() => spaceThreadsHasContentDraftAtom(draftKey), [draftKey]);
+  const hasContentDraft = useAtomValue(contentDraftAtom);
+  const detachedEntry = useAtomValue(detachedDictationSendsAtom).get(draftKey);
+  const detachedRoomId = detachedEntry?.roomId;
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [lastDestinations, setLastDestination] = useAtom(
     getAllThreadsLastDestinationAtom(myUserId)
@@ -202,15 +217,21 @@ export function AllThreadsComposer({
     ]
   );
   // A persisted draft for an unavailable destination stays parked until moved or cleared.
-  const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === chosenTargetRoomId);
+  // A detached send is pinned to its original room, independently of the draft destination.
+  const pinnedRoomId = detachedRoomId ?? chosenTargetRoomId;
+  const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === pinnedRoomId);
   const targetRoom =
-    chosenTarget ?? (hasDraft && chosenTargetRoomId ? undefined : eligibleRooms[0]);
+    chosenTarget ?? ((hasDraft || detachedEntry) && pinnedRoomId ? undefined : eligibleRooms[0]);
   const targetRoomId = targetRoom?.room.roomId;
+  const detachedRoom = detachedRoomId && roomsById.get(detachedRoomId)?.room;
   const previousAgentFilter = useRef(agentFilter);
   useEffect(() => {
     const audienceChanged = previousAgentFilter.current !== agentFilter;
     previousAgentFilter.current = agentFilter;
-    if (hasDraft) {
+    if (detachedRoomId) {
+      // The editable composer can accumulate a new text/file draft while the send runs.
+      setChosenTargetRoomId(hasContentDraft ? detachedRoomId : undefined);
+    } else if (hasDraft) {
       if (targetRoomId && chosenTargetRoomId === undefined) {
         setChosenTargetRoomId(targetRoomId);
       }
@@ -220,7 +241,15 @@ export function AllThreadsComposer({
     ) {
       setChosenTargetRoomId(undefined);
     }
-  }, [agentFilter, chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
+  }, [
+    agentFilter,
+    chosenTargetRoomId,
+    detachedRoomId,
+    hasContentDraft,
+    hasDraft,
+    setChosenTargetRoomId,
+    targetRoomId,
+  ]);
 
   const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
   const onMessageDelivered = useCallback(
@@ -245,6 +274,11 @@ export function AllThreadsComposer({
   );
 
   const pane = usePendingThreadPane(mx, `${draftKey}:${targetRoomId ?? ''}`, !passive, openThread);
+  // Keep dictation recovery reachable whenever RoomInput is absent or hidden by a pending pane.
+  const parkedDictation = useDetachedDictationCapsule(
+    targetRoom && !pane.id ? undefined : detachedEntry,
+    { canSend: !!detachedRoom && canSendMessageInRoom(detachedRoom, myUserId) }
+  );
   const onRoomMessageSent = useCallback(
     (id: string) => !!targetRoomId && openThread(targetRoomId, id),
     [openThread, targetRoomId]
@@ -290,8 +324,19 @@ export function AllThreadsComposer({
     </span>
   );
 
+  const renderDock = (content: ReactNode) => (
+    <div
+      className={css.ComposerDock}
+      data-space-composer="true"
+      data-space-composer-active-target={targetRoomId}
+    >
+      {content}
+      {parkedDictation}
+    </div>
+  );
+
   if (!targetRoom) {
-    const draftDestination = hasDraft ? chosenTargetRoomId : undefined;
+    const draftDestination = hasDraft ? pinnedRoomId : undefined;
     const notice = draftDestination
       ? t(
           activeRoomIds.includes(draftDestination)
@@ -319,12 +364,12 @@ export function AllThreadsComposer({
       setChosenTargetRoomId(undefined);
       void forgetPastesOutsideDraft(myUserId, draftKey, new Set());
     };
-    return (
-      <div className={css.ComposerDock} data-space-composer="true">
+    return renderDock(
+      <>
         <Text size="T200" className={css.ReadOnlyNotice} role="status" {...ownDirectionLine}>
           {notice}
         </Text>
-        {hasDraft && (
+        {hasDraft && !detachedEntry && (
           <div className={css.ComposerTargetBar}>
             {picker}
             <button type="button" className={overviewCss.SortButton} onClick={clearDraft}>
@@ -334,24 +379,24 @@ export function AllThreadsComposer({
             </button>
           </div>
         )}
-      </div>
+      </>
     );
   }
 
   const useDropdown = screenSize === ScreenSize.Mobile || eligibleRooms.length > MAX_INLINE_PILLS;
 
-  return (
-    <div
-      className={css.ComposerDock}
-      data-space-composer="true"
-      data-space-composer-active-target={targetRoom.room.roomId}
-    >
+  return renderDock(
+    <>
       {pane.id && (
         <PendingSubmissionPane mx={mx} submissionId={pane.id} pane={pane.actions} docked />
       )}
       <div className={css.ComposerDockBody} hidden={!!pane.id}>
         <div className={css.ComposerTargetBar}>
-          {useDropdown ? (
+          {detachedEntry ? (
+            <Text as="span" size="T200" truncate {...ownDirectionLine}>
+              {pickerFace}
+            </Text>
+          ) : useDropdown ? (
             picker
           ) : (
             <>
@@ -398,6 +443,6 @@ export function AllThreadsComposer({
           visiblePendingThreadId={pane.id}
         />
       </div>
-    </div>
+    </>
   );
 }

@@ -8,6 +8,9 @@ export const PHONE_NAV_MENU_BUTTON_ID = 'phone-nav-menu-button';
 /** Whether a phone's navigation drawer (the rail and the section's list over the page) is out. */
 export const phoneNavDrawerOpenAtom = atom(false);
 
+/** Navigation state for a jump to the page itself instead of its section list. */
+export const phoneNavDrawerClosedState = { phoneNavDrawerClosed: true } as const;
+
 /** The drawer's place for the routed section's list, which portals itself there on phones. */
 export const phoneNavSlotAtom = atom<HTMLElement | null>(null);
 

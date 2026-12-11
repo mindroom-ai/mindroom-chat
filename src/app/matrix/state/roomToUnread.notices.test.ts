@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, NotificationCountType } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { putSession } from '../session/sessions';
 import { trustAgentsOfViewer } from '../protocol/untrustedContent';
@@ -70,15 +70,16 @@ const isUnread = (
   event: MatrixEvent,
   { notified = false, members = [READER, AGENT] }: { notified?: boolean; members?: string[] } = {}
 ): boolean => {
-  const count = notified ? 1 : 0;
+  const count = (type: NotificationCountType) =>
+    notified && type === NotificationCountType.Total ? 1 : 0;
   const room = {
     roomId: ROOM_ID,
     getMembers: () => members.map((userId) => ({ userId, membership: 'join' })),
     getEventReadUpTo: () => null,
     getLiveTimeline: () => ({ getEvents: () => [event] }),
     getMyMembership: () => 'join',
-    getUnreadNotificationCount: () => count,
-    getRoomUnreadNotificationCount: () => count,
+    getUnreadNotificationCount: count,
+    getRoomUnreadNotificationCount: count,
     isSpaceRoom: () => false,
   };
   const client = {

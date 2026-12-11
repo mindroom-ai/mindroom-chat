@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { ALL_THREADS_SCOPE_KEY } from '../../composer/roomInputDrafts';
 import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isEmojiRoom, isSpace } from '../../matrix/room';
@@ -9,10 +10,7 @@ import { getAncestorSpaceIds, isInSpace } from '../../matrix/state/spaceAncestor
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { revealDirectionControls } from '../../ui/directional';
-import { ALL_THREADS_SCOPE_KEY } from './allThreadsLastDestination';
 import { getRoomAccentColor } from './roomAccent';
-
-export { ALL_THREADS_SCOPE_KEY } from './allThreadsLastDestination';
 
 export type AllThreadsScope = { kind: 'all' } | { kind: 'space'; space: Room };
 export const ALL_THREADS_SCOPE = { kind: 'all' } as const satisfies AllThreadsScope;

@@ -225,65 +225,82 @@ const body = (nth = 0): unknown => {
   return JSON.parse(String(call?.[1]?.body));
 };
 
-it('sends one rewrite to the Matrix agent that answered while direct was stalled', async () => {
-  vi.useFakeTimers();
-  const direct = vi.fn<typeof fetch>(async (input, init) => {
-    const path = new URL(String(input)).pathname;
-    if (path === '/api/client-sessions') {
-      return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
-    }
-    if (init?.method === 'POST') throw new TypeError('Direct endpoint is still unreachable');
-    return new Promise<Response>((_, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+it.each(['direct', 'matrix'] as const)(
+  'rewrites over Matrix after a %s status hit and direct VPN loss',
+  async (statusCarrier) => {
+    vi.useFakeTimers();
+    const direct = vi.fn<typeof fetch>(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/api/client-sessions') {
+        return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+      }
+      if (init?.method === 'POST') throw new TypeError('Direct endpoint is still unreachable');
+      if (statusCarrier === 'direct') return Response.json(enabled);
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+      });
     });
-  });
-  const sessions = new ClientSessions({
-    apiUrl: WRITER,
-    request: direct,
-    getOpenIdToken: async () => ({
-      access_token: 'test',
-      token_type: 'Bearer',
-      matrix_server_name: 'example.org',
-      expires_in: 60,
-    }),
-  });
-  let statusTarget: string | undefined;
-  const matrix = vi.fn<(path: string, init?: MindroomRequestInit) => Promise<Response>>(
-    async (path) => {
-      const url = new URL(path, WRITER);
-      if (url.pathname.endsWith('/rewrite')) return answer('A clearer sentence.');
-      const response = Response.json({ ...enabled, targetKey: 'ignored-wire-field' });
-      statusTarget = matrixPeerKey(
-        url.searchParams.get('room_id')!,
-        '@mindroom_writer:example.org'
-      );
-      responseTargetKeys.set(response, statusTarget);
-      return response;
+    const sessions = new ClientSessions({
+      apiUrl: WRITER,
+      request: direct,
+      getOpenIdToken: async () => ({
+        access_token: 'test',
+        token_type: 'Bearer',
+        matrix_server_name: 'example.org',
+        expires_in: 60,
+      }),
+    });
+    let statusTarget: string | undefined;
+    const matrix = vi.fn<(path: string, init?: MindroomRequestInit) => Promise<Response>>(
+      async (path) => {
+        const url = new URL(path, WRITER);
+        if (url.pathname.endsWith('/rewrite')) return answer('A clearer sentence.');
+        const response = Response.json({ ...enabled, targetKey: 'ignored-wire-field' });
+        statusTarget = matrixPeerKey(
+          url.searchParams.get('room_id')!,
+          '@mindroom_writer:example.org'
+        );
+        responseTargetKeys.set(response, statusTarget);
+        return response;
+      }
+    );
+    const transport = new MindroomTransport(WRITER, WRITER, sessions, {
+      advertised: true,
+      send: matrix,
+    });
+    mockSessions.set(WRITER, transport);
+    try {
+      const { content } = await mount();
+      if (statusCarrier === 'matrix') {
+        expect(find('AI edit')).toBeUndefined();
+        await act(async () => vi.advanceTimersByTimeAsync(4_000));
+      }
+      await click('AI edit');
+      await click('Run');
+      const rewrites = matrix.mock.calls.filter(([, init]) => init?.method === 'POST');
+      expect(rewrites).toHaveLength(1);
+      expect(rewrites[0]?.[0]).toBe('/api/composer/v1/rewrite');
+      expect(rewrites[0]?.[1]?.idempotent).toBe(true);
+      if (statusCarrier === 'matrix') {
+        expect(statusTarget).toBeDefined();
+        expect(rewrites[0]?.[1]?.targetKey).toBe(statusTarget);
+      } else {
+        expect(rewrites[0]?.[1]).not.toHaveProperty('targetKey');
+        expect(new Headers(direct.mock.lastCall?.[1]?.headers).get('Authorization')).toBe(
+          'Bearer session'
+        );
+      }
+      expect(direct.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+        '/api/client-sessions',
+        '/api/composer/v1/status',
+        ...(statusCarrier === 'direct' ? ['/api/composer/v1/rewrite'] : []),
+      ]);
+      expect(content()).toBe('A clearer sentence.');
+    } finally {
+      transport.dispose();
     }
-  );
-  const transport = new MindroomTransport(WRITER, WRITER, sessions, {
-    advertised: true,
-    send: matrix,
-  });
-  mockSessions.set(WRITER, transport);
-  try {
-    const { content } = await mount();
-    expect(find('AI edit')).toBeUndefined();
-    await act(async () => vi.advanceTimersByTimeAsync(4_000));
-    await click('AI edit');
-    await click('Run');
-    expect(matrix.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([
-      ['/api/composer/v1/rewrite', expect.objectContaining({ targetKey: statusTarget })],
-    ]);
-    expect(direct.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
-      '/api/client-sessions',
-      '/api/composer/v1/status',
-    ]);
-    expect(content()).toBe('A clearer sentence.');
-  } finally {
-    transport.dispose();
   }
-});
+);
 
 it('fixes a docked selection, diffs it, retries the original, and undoes losslessly', async () => {
   const { content, select, editable } = await mount();

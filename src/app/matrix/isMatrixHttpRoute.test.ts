@@ -23,6 +23,8 @@ it.each([
   ['/api/github/request', 'GET', false],
   ['/api/github/token', 'PUT', false],
   ['/api/github/token', 'DELETE', false],
+  ['/api/client/agents', 'GET', true],
+  ['/api/client/agents', 'POST', false],
   ['/api/client-sessions', 'POST', false],
   ['/api/rooms/room/secret-requests/id', 'POST', false],
   ['api/plugins/demo/items', 'GET', false],

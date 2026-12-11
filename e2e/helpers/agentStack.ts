@@ -536,11 +536,19 @@ export const scrollHomeToRoom = async (
 
 export const composer = (page: Page): Locator => page.getByRole('textbox', { name: COMPOSER_NAME });
 
+const submitComposer = async (page: Page): Promise<void> => {
+  await page.keyboard.press('Enter');
+  // A reply to an unconfirmed thread root stays in the editor until the root is confirmed.
+  await expect(composer(page).locator('[data-slate-placeholder="true"]')).toBeVisible({
+    timeout: 30_000,
+  });
+};
+
 /** Types into the composer (a rich-text editor, so keystrokes rather than fill) and sends with Enter. */
 export const sendFromComposer = async (page: Page, text: string): Promise<void> => {
   await composer(page).click();
   await page.keyboard.type(text);
-  await page.keyboard.press('Enter');
+  await submitComposer(page);
 };
 
 export const messageRow = (scope: Page | Locator, eventId: string): Locator =>
@@ -725,7 +733,7 @@ export const mentionHelper = async (page: Page, stack: AgentStack, text: string)
   });
   await page.keyboard.press('Tab');
   await page.keyboard.type(` ${text}`);
-  await page.keyboard.press('Enter');
+  await submitComposer(page);
 };
 
 /** The tester's unread counts in a room as the server has them: its main timeline's and each thread's. */

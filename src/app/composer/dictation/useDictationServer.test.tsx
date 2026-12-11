@@ -232,6 +232,18 @@ afterEach(() => {
 });
 
 describe('useDictationServer', () => {
+  it('keeps the hybrid room route after a direct status hit but records only the direct origin', async () => {
+    const { mount } = await setupPersistedOutageRoom([statusOk()], { fakeTimers: false });
+    const { result } = mount();
+    await flushEffects();
+    expect(result.current).toMatchObject({
+      confirmed: true,
+      apiUrl: 'https://mr.example',
+      originTargetKey: 'https://mr.example',
+      sessions: { directOrigin: 'https://mr.example', hasMatrix: true },
+    });
+  });
+
   it.each([
     [200, 'server'],
     [404, 'native-ios'],
@@ -323,6 +335,7 @@ describe('useDictationServer', () => {
       confirmed: true,
       apiUrl: origin,
       originTargetKey: origin,
+      sessions: { directOrigin: origin, hasMatrix: false },
     });
   });
 
@@ -365,6 +378,7 @@ describe('useDictationServer', () => {
         confirmed: true,
         apiUrl: undefined,
         originTargetKey: matrixPeerKey(roomId, httpAgent),
+        sessions: { key: matrixPeerKey(roomId, httpAgent), hasMatrix: true },
       });
     }
   );

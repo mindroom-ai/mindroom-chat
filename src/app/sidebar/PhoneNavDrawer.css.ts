@@ -8,6 +8,8 @@ import { motion } from '../ui/styles/Motion.css';
 const SLIDE = motion.duration.Slower;
 const EASE = motion.easing.Standard;
 
+const panelInlineLimit = 'min(calc(100% - 56px), 420px)';
+
 // Both layers cover the area below the top bar; the bar stays usable above them.
 const belowTopBar = {
   position: 'absolute',
@@ -49,9 +51,10 @@ export const Scrim = style([
 
 /**
  * The drawer: the rail and the section's list side by side, as wide as the screen leaves room for
- * beside a strip of the scrim, or as wide as the rail when the page has no list. A sheet over the
- * page, it rounds its one free lower corner to 28 px: the top meets the bar and the other edges
- * meet the screen. Off screen past the start edge while closed, and hidden once it got there.
+ * beside a strip of the scrim. Without a list it fits the rail and any notice up to that same
+ * limit. A sheet over the page, it rounds its one free lower corner to 28 px: the top meets the
+ * bar and the other edges meet the screen. Off screen past the start edge while closed, and hidden
+ * once it got there.
  */
 export const Panel = style([
   DefaultReset,
@@ -59,7 +62,8 @@ export const Panel = style([
   {
     zIndex: 1,
     display: 'flex',
-    inlineSize: 'min(calc(100% - 56px), 420px)',
+    inlineSize: panelInlineLimit,
+    maxInlineSize: panelInlineLimit,
     backgroundColor: color.Background.Container,
     boxShadow: `0 0 24px ${color.Other.Shadow}`,
     // Cast the shadow to the side only, never upward onto the top bar.
@@ -81,7 +85,7 @@ export const Panel = style([
       '&[data-animate]': { transition: `transform ${SLIDE} ${EASE}, visibility 0s ${SLIDE}` },
       '&[data-animate][data-open]': { transition: `transform ${SLIDE} ${EASE}` },
       '&[data-swiping]': { transition: 'none !important', visibility: 'visible' },
-      // A page without a list (Threads, Canvases): the rail alone.
+      // A page without a list (Threads, Canvases): size to the rail and any notice.
       '&:has([data-nav-slot]:empty)': { inlineSize: 'auto' },
     },
   },

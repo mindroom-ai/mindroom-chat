@@ -50,5 +50,12 @@ export const Dot = recipe({
   variants: { paused: { true: { opacity: 0.4 }, false: {} } },
 });
 
+// In a narrow drawer, truncate the label before clipping the Discard control.
 // Digits of equal width keep the pill from changing width as the time counts up.
-export const Label = style({ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' });
+export const Label = style({
+  minInlineSize: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+});
