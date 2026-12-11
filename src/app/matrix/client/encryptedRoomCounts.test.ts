@@ -2,6 +2,7 @@ import {
   ClientEvent,
   createClient,
   Direction,
+  EventType,
   MatrixEventEvent,
   MemoryStore,
   NotificationCountType,
@@ -821,9 +822,14 @@ describe('unread counts of an encrypted room', () => {
     content: { [eventId]: { 'm.read': { [ME]: { ts, thread_id: 'main' } } } },
   });
 
-  it.each([false, true])(
-    'subtracts a silent encrypted message after a sync gap (streamed: %s)',
-    async (streamed) => {
+  it.each([
+    { streamed: false, decryptable: true },
+    { streamed: true, decryptable: true },
+    { streamed: false, decryptable: false },
+    { streamed: true, decryptable: false },
+  ])(
+    'subtracts a silent encrypted message after a sync gap (streamed: $streamed, decryptable: $decryptable)',
+    async ({ streamed, decryptable }) => {
       const f = await fixture(true);
       const stopTrust = registerTrustClient(f.mx);
       const message = encrypted('$scheduled', CUSTOM_AGENT, 20);
@@ -835,6 +841,8 @@ describe('unread counts of an encrypted room', () => {
         message.content['io.mindroom.stream_status'] = 'pending';
         edit.content['io.mindroom.stream_status'] = 'completed';
       }
+      const silent = streamed ? edit : message;
+      if (!decryptable) silent.content['io.mindroom.silent_scheduled'] = true;
       try {
         await f.deliver(streamed ? [message, edit] : [message], [readMain('$before-gap', 10)], {
           limited: true,
@@ -842,7 +850,12 @@ describe('unread counts of an encrypted room', () => {
         });
         expect(f.room().getLiveTimeline().getPaginationToken(Direction.Backward)).not.toBeNull();
         expect(f.room().serverUnreadNotifications?.notification_count).toBe(1);
-        if (streamed) {
+        if (!decryptable) {
+          await f.decrypt(f.find(message.event_id), undefined);
+          if (streamed) await f.decrypt(f.find(edit.event_id), undefined);
+          expect(f.find(silent.event_id).isDecryptionFailure()).toBe(true);
+          expect(f.find(silent.event_id).getWireType()).toBe(EventType.RoomMessageEncrypted);
+        } else if (streamed) {
           await f.decrypt(f.find('$scheduled'), { msgtype: 'm.notice', body: 'Thinking...' });
           await f.decrypt(f.find('$scheduled-finish'), {
             ...editContent('completed'),

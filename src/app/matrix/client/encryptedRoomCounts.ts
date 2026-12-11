@@ -182,11 +182,7 @@ const countContext = (
       if (edit && edit.getTs() > readTs) {
         if (silent || isSilentScheduledEvent(edit, room)) {
           // The server counts the finishing edit, not the streaming original or other edits.
-          if (
-            isCountedEvent(event, userId) &&
-            isEncryptedWithoutFailure(edit) &&
-            !edit.isRedacted()
-          )
+          if (isCountedEvent(event, userId) && edit.isEncrypted() && !edit.isRedacted())
             counts.serverOnly += 1;
         } else add(counts, finishedReplyActions(mx, room, event, edit));
       }
@@ -199,7 +195,12 @@ const countContext = (
       continue;
     }
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
-    const actions = silent ? null : mx.getPushActionsForEvent(event);
+    if (silent) {
+      // The wire marker can identify a silent event even without its decryption key.
+      if (event.isEncrypted()) counts.serverOnly += 1;
+      continue;
+    }
+    const actions = mx.getPushActionsForEvent(event);
     add(counts, actions);
     if (!actions?.notify && isEncryptedWithoutFailure(event)) counts.serverOnly += 1;
   }
