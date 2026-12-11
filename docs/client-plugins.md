@@ -301,7 +301,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 76 `server`'s `MindroomHttp` and `useMindroomServerStatus().http`
 - version 77 `MessageRenderer.group` and the `MessageRendererGroup` type
 - version 78 `ui`'s `useThemeName` and `ThemeName`
-- version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent` and `useAgentTrustVersion`
+- version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 
 ## Page zoom
 

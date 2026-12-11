@@ -37,7 +37,8 @@ export const useRoomMindroomAgent = (room: Room | null | undefined, userId: unkn
 
 /** Whether a trusted agent has joined or been invited, following membership and agent trust. */
 export const useHasActiveRoomMindroomAgent = (room: Room | null | undefined): boolean => {
-  const client = useOptionalMatrixClient() ?? room?.client;
+  const activeClient = useOptionalMatrixClient();
+  const client = room?.client ?? activeClient;
   const members = useRoomMembers(client as MatrixClient, client && room ? room.roomId : undefined);
   // Keep the trust subscription alive through client disposal so it sees discovery revoked.
   useAgentTrustVersion(room?.roomId);
