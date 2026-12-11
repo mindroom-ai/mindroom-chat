@@ -17,8 +17,8 @@ export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
   /** Override the direct attempt deadline for a buffered response, without shortening Matrix. */
   directTimeoutMs?: number;
-  /** Internal SDK classification for a GitHub REST GET sent inside a proxy POST. */
-  readOnlyGithubProxy?: boolean;
+  /** Validated inner path of a GitHub REST GET sent inside a proxy POST. */
+  githubProxyReadPath?: string;
   /** Opt in to replay for stateless RPCs whose handler can safely run again across failover. */
   idempotent?: boolean;
   /** Use the carrier that owns an already-established resource, without failover. */
@@ -120,7 +120,7 @@ export const readMindroomResponse = async <T>(
       );
     }
     throw new MindroomServerError('MindRoom request timed out.', 0, undefined, {
-      outcomeUnknown: !isMindroomRead(init.method) && !init.idempotent && !init.readOnlyGithubProxy,
+      outcomeUnknown: !isMindroomRead(init.method) && !init.idempotent && !init.githubProxyReadPath,
     });
   } finally {
     stop();

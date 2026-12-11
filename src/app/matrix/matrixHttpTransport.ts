@@ -148,7 +148,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
-    const mutation = !isMindroomRead(method) && !init.idempotent && !init.readOnlyGithubProxy;
+    const mutation = !isMindroomRead(method) && !init.idempotent && !init.githubProxyReadPath;
     const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
       for (let attempt = 0; ; attempt += 1) {

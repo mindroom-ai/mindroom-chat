@@ -14,10 +14,11 @@ import { mindroomTransports } from './mindroomTransportLifecycle';
 const ORIGIN = 'https://mindroom.example';
 const PATH = '/api/plugins/demo/items';
 const GITHUB = '/api/github/request';
+const githubReadPath = '/repos/owner/repo/pulls';
 const githubRead = {
   method: 'POST',
-  readOnlyGithubProxy: true,
-  body: JSON.stringify({ method: 'GET', path: '/repos/owner/repo/pulls' }),
+  githubProxyReadPath: githubReadPath,
+  body: JSON.stringify({ method: 'GET', path: githubReadPath }),
 };
 const RPC = '/api/composer/v1/rewrite';
 const replayablePost = { method: 'POST', idempotent: true, timeoutMs: 70_000 };

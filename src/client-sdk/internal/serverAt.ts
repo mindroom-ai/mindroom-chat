@@ -8,25 +8,27 @@ import type { MindroomHttp, MindroomServer } from '../server';
 const knownServers = new WeakMap<MindroomTransport, Map<string, MindroomServer>>();
 const knownHttp = new WeakMap<MindroomTransport, MindroomHttp>();
 
-const isReadOnlyGithubProxy = (path: string, { method, body }: RequestInit) => {
+const readOnlyGithubPath = (path: string, { method, body }: RequestInit): string | undefined => {
   if (
     path !== '/api/github/request' ||
     method?.toUpperCase() !== 'POST' ||
     typeof body !== 'string'
   )
-    return false;
+    return undefined;
   try {
     const parsed: unknown = JSON.parse(body);
-    return (
+    if (
       isRecord(parsed) &&
       parsed.method === 'GET' &&
       typeof parsed.path === 'string' &&
       parsed.path.startsWith('/repos/') &&
       parsed.body == null
-    );
+    )
+      return parsed.path;
   } catch {
-    return false;
+    // Malformed JSON is not replayable.
   }
+  return undefined;
 };
 
 // Classify the exact snapshot we send, ignoring any extra replay flags from plugins.
@@ -35,7 +37,7 @@ const pluginRequestInit = (path: string, init?: RequestInit) => {
   return {
     ...snapshot,
     idempotent: false,
-    readOnlyGithubProxy: isReadOnlyGithubProxy(path, snapshot),
+    githubProxyReadPath: readOnlyGithubPath(path, snapshot),
   };
 };
 

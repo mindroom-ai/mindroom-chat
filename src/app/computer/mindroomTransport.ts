@@ -59,7 +59,7 @@ const directRequestInit = ({
   directTimeoutMs: _directTimeoutMs,
   background: _background,
   idempotent: _idempotent,
-  readOnlyGithubProxy: _readOnlyGithubProxy,
+  githubProxyReadPath: _githubProxyReadPath,
   ...init
 }: MindroomRequestInit): RequestInit => init;
 // Give the backup time to answer without shortening the direct read deadline.
@@ -217,7 +217,8 @@ export class MindroomTransport {
       !(init.body instanceof ReadableStream) &&
       isMatrixHttpRoute(routePath, init.method);
     const canFallback = this.matrix !== undefined && carrier === undefined && matrixEligible;
-    const read = isMindroomRead(init.method) || Boolean(init.readOnlyGithubProxy);
+    const githubPath = init.githubProxyReadPath;
+    const read = isMindroomRead(init.method) || Boolean(githubPath);
     const replayable = read || Boolean(init.idempotent);
     if (canFallback && replayable) {
       // Fix the bytes before either carrier can await sign-in or discovery.
@@ -229,7 +230,8 @@ export class MindroomTransport {
           : undefined;
       if (bytes) init = { ...init, body: bytes.slice() };
     }
-    const operation = `${(init.method ?? 'GET').toUpperCase()} ${routePath}`;
+    const resource = githubPath ? `${routePath} ${githubPath}` : routePath;
+    const operation = `${(init.method ?? 'GET').toUpperCase()} ${resource}`;
     const hedgeRetryAt = replayable ? (this.hedgeBackoffs.get(operation) ?? 0) : 0;
     const probe = this.directHealth.pendingProbe;
     if (canFallback && !replayable && probe) {
@@ -265,7 +267,7 @@ export class MindroomTransport {
       const timeout = init.directTimeoutMs ?? init.timeoutMs;
       const attemptMs = Number.isFinite(timeout)
         ? timeout
-        : init.readOnlyGithubProxy
+        : githubPath
           ? DEFAULT_TIMEOUT_MS
           : undefined;
       const directInit = directRequestInit(init);
@@ -303,8 +305,7 @@ export class MindroomTransport {
             const response = await sendMatrix(signal);
             // A proxy 200 can wrap GitHub's refusal. It is useful if direct fails, but
             // must not win a speculative race against a still-pending direct response.
-            const ok =
-              response.ok && (!init.readOnlyGithubProxy || (await isGithubProxySuccess(response)));
+            const ok = response.ok && (!githubPath || (await isGithubProxySuccess(response)));
             const value = await consumeMatrix(response, signal);
             return { ok, value };
           },
