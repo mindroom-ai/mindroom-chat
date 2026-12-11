@@ -1,9 +1,9 @@
 // `@mindroom/client-sdk/ui`, the client SDK's subpath for plugins whose menus, dialogs, pop-outs,
 // rows and text should look like the app's (docs/client-plugins.md "ui"): the app's own
 // components, with the app's props, which keep the app's theme, glass and reading direction, text
-// as the app renders it, and for a surface a plugin draws itself the app's theme kind, its screen
-// size, its PDF frame, the motion of the room's side panels and the mark that keeps its pinches,
-// with the hook that hands them to it.
+// as the app renders it, and for a surface a plugin draws itself the app's theme kind and name,
+// its screen size, its PDF frame, the motion of the room's side panels and the mark that keeps
+// its pinches, with the hook that hands them to it.
 // Like `/core` it only grows, and each addition raises CLIENT_PLUGIN_API_VERSION in
 // scripts/client-plugins.mjs.
 import { useMemo, useSyncExternalStore } from 'react';
@@ -11,10 +11,12 @@ import type { Room } from 'matrix-js-sdk';
 import { useOptionalClientConfig } from '../app/config/useClientConfig';
 import { replaceMatrixUserIdsWithDisplayNames as replaceInApp } from '../app/event-store/threads/threadMessagePreview';
 import { renderLiveMarkdown, useLiveMarkdownReady } from '../app/messages/live/liveMarkdown';
+import { ALL_THEME_NAMES, type ThemeName } from '../app/preferences/themeNames';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
 import { subscribeAppliedTheme } from '../app/theme/appliedTheme';
 import { ThemeKind } from '../app/theme/useTheme';
 
+export type { ThemeName } from '../app/preferences/themeNames';
 export { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
 export { PopOut } from '../app/ui/directional';
 export { IconTooltip } from '../app/ui/IconTooltip';
@@ -53,6 +55,22 @@ const appliedThemeKind = (): ThemeKind =>
  */
 export const useThemeKind = (): ThemeKind =>
   useSyncExternalStore(subscribeAppliedTheme, appliedThemeKind);
+
+const THEME_NAME_SET: ReadonlySet<string> = new Set(ALL_THEME_NAMES);
+const isThemeName = (name: string | undefined): name is ThemeName =>
+  name !== undefined && THEME_NAME_SET.has(name);
+
+const appliedThemeName = (): ThemeName => {
+  const { themeName } = document.documentElement.dataset;
+  return isThemeName(themeName) ? themeName : appliedThemeKind();
+};
+
+/**
+ * The active theme's name, updated even when switching between themes of the same kind.
+ * Falls back to the value of `useThemeKind()` when the root has no recognized theme name.
+ */
+export const useThemeName = (): ThemeName =>
+  useSyncExternalStore(subscribeAppliedTheme, appliedThemeName);
 
 /** `html` with only what the app keeps of a message's HTML, under the app's default policy. */
 export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);

@@ -27,7 +27,7 @@ import {
   PINCH_SURFACE_ATTRIBUTE as APP_PINCH_SURFACE_ATTRIBUTE,
   usePinchSurface as appUsePinchSurface,
 } from '../app/theme/usePinchToZoom';
-import { DarkTheme, LightTheme } from '../app/theme/useTheme';
+import { DarkTheme, LightTheme, MidnightTheme, SilverTheme } from '../app/theme/useTheme';
 import { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
 import { PopOut } from '../app/ui/directional';
 import { IconTooltip } from '../app/ui/IconTooltip';
@@ -50,15 +50,21 @@ import {
   usePanelPresence,
   useScreenSize,
   useThemeKind,
+  useThemeName,
   type PanelMotion,
   type PanelPresence,
   type PanelRegistration,
+  type ThemeName,
 } from './ui';
 
 // The test setup stands folds' plain components in for the glass ones; compare the real modules.
 vi.unmock('../app/ui/glass/GlassPrimitives');
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  delete document.documentElement.dataset.themeKind;
+  delete document.documentElement.dataset.themeName;
+});
 
 describe('@mindroom/client-sdk/ui', () => {
   it("is the app's own components, not copies, so a plugin's menus, dialogs and rows look like the app's", () => {
@@ -88,6 +94,7 @@ describe('@mindroom/client-sdk/ui', () => {
       'usePinchSurface',
       'useScreenSize',
       'useThemeKind',
+      'useThemeName',
     ];
     const panelMotion = ['animatePanel', 'usePanelPresence'];
     // The SDK only grows: a name a plugin imports never goes.
@@ -103,6 +110,7 @@ describe('@mindroom/client-sdk/ui', () => {
     expect(PINCH_CHROME_ATTRIBUTE).toBe(APP_PINCH_CHROME_ATTRIBUTE);
     // The page zoom hands a surface of this hook its pinches.
     expect(ui.usePinchSurface).toBe(appUsePinchSurface);
+    expectTypeOf(useThemeName).returns.toEqualTypeOf<ThemeName>();
   });
 });
 
@@ -446,6 +454,53 @@ describe('useThemeKind', () => {
 
     act(() => applyAppTheme(LightTheme));
     expect(result.current).toBe('light');
+  });
+});
+
+describe('useThemeName', () => {
+  it('reads the active theme when the plugin mounts', () => {
+    applyAppTheme(SilverTheme);
+    expect(renderHook(useThemeName).result.current).toBe('silver');
+  });
+
+  it.each([
+    { initial: LightTheme, next: SilverTheme },
+    { initial: DarkTheme, next: MidnightTheme },
+  ])('follows a same-kind switch from $initial.name to $next.name', ({ initial, next }) => {
+    applyAppTheme(initial);
+    const { result } = renderHook(useThemeName);
+    expect(result.current).toBe(initial.name);
+
+    act(() => applyAppTheme(next));
+    expect(result.current).toBe(next.name);
+  });
+
+  it('follows a switch between light and dark themes', () => {
+    applyAppTheme(SilverTheme);
+    const { result } = renderHook(useThemeName);
+
+    act(() => applyAppTheme(MidnightTheme));
+    expect(result.current).toBe('midnight');
+
+    act(() => applyAppTheme(SilverTheme));
+    expect(result.current).toBe('silver');
+  });
+
+  it('defaults to light when neither theme mark is set', () => {
+    expect(renderHook(useThemeName).result.current).toBe('light');
+  });
+
+  describe.each(['light', 'dark'])('with %s theme kind', (kind) => {
+    it.each([undefined, 'unknown-theme', '', 'toString'])(
+      'falls back to the kind when the name is %j',
+      (name) => {
+        const { dataset } = document.documentElement;
+        dataset.themeKind = kind;
+        if (name !== undefined) dataset.themeName = name;
+
+        expect(renderHook(useThemeName).result.current).toBe(kind);
+      }
+    );
   });
 });
 

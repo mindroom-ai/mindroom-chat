@@ -2,44 +2,62 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
 import { resolveInitialTheme } from './themeBootstrap';
-import { MidnightTheme, SilverTheme } from './useTheme';
+import { DarkTheme, LightTheme, MidnightTheme, SilverTheme } from './useTheme';
 
 const root = document.documentElement;
-const kindOnRoot = () => root.getAttribute('data-theme-kind');
+const cachedConfigKey = 'io.mindroom.client-config:/config.json';
 
 describe('applyAppTheme', () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    delete root.dataset.themeKind;
+    delete root.dataset.themeName;
+    window.localStorage.removeItem(cachedConfigKey);
   });
 
-  it('marks the root element light or dark after the theme it applies', () => {
-    applyAppTheme(MidnightTheme);
-    expect(kindOnRoot()).toBe('dark');
+  it.each([
+    { initial: LightTheme, next: SilverTheme, kind: 'light' },
+    { initial: DarkTheme, next: MidnightTheme, kind: 'dark' },
+  ])(
+    'updates the root theme name when switching between $kind themes',
+    ({ initial, next, kind }) => {
+      applyAppTheme(initial);
+      expect(root.dataset).toMatchObject({ themeKind: kind, themeName: initial.name });
 
-    applyAppTheme(SilverTheme);
-    expect(kindOnRoot()).toBe('light');
-  });
+      applyAppTheme(next);
+      expect(root.dataset).toMatchObject({ themeKind: kind, themeName: next.name });
+    }
+  );
 
   it('marks the root element for the startup theme as well', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    window.localStorage.setItem(cachedConfigKey, JSON.stringify({ defaultTheme: 'midnight' }));
     applyAppTheme(SilverTheme);
 
     applyAppTheme(resolveInitialTheme('/login/'));
-    expect(root.classList.contains('dark-theme')).toBe(true);
-    expect(kindOnRoot()).toBe('dark');
+    expect(root.classList.contains('midnight-theme')).toBe(true);
+    expect(root.dataset).toMatchObject({ themeKind: 'dark', themeName: 'midnight' });
   });
 
-  it('tells each subscriber the kind once the theme is on the page, until it unsubscribes', () => {
-    applyAppTheme(SilverTheme);
-    const heard: Array<[string, boolean, string | null]> = [];
-    const unsubscribe = subscribeAppliedTheme((kind) => {
-      heard.push([kind, root.classList.contains('midnight-theme'), kindOnRoot()]);
+  it('notifies with kind and name after updating the DOM, including same-kind switches', () => {
+    applyAppTheme(LightTheme);
+    const heard = vi.fn();
+    const unsubscribe = subscribeAppliedTheme((kind, name) => {
+      expect(root.dataset).toMatchObject({ themeKind: kind, themeName: name });
+      expect(root.classList.contains(`${name}-theme`)).toBe(true);
+      expect(document.body.classList.contains(`${name}-theme`)).toBe(true);
+      heard(kind, name);
     });
 
-    applyAppTheme(MidnightTheme);
-    unsubscribe();
+    try {
+      applyAppTheme(DarkTheme);
+      applyAppTheme(MidnightTheme);
+    } finally {
+      unsubscribe();
+    }
     applyAppTheme(SilverTheme);
 
-    expect(heard).toEqual([['dark', true, 'dark']]);
+    expect(heard.mock.calls).toEqual([
+      ['dark', 'dark'],
+      ['dark', 'midnight'],
+    ]);
   });
 });

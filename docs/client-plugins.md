@@ -178,6 +178,7 @@ and direction controls (such as U+202E, which reverses what follows) stay as the
 #### A plugin's own surfaces
 
 For a surface a plugin draws itself, such as a side panel with `frame: 'own'` or a page, `ui` also has `useThemeKind()`, `light` or `dark` as the app applies its theme, the person's choice or the system's, rendered again once another kind is on the page, for code that needs the kind, such as a chart's colors (styles take the app's CSS variables);
+`useThemeName(): ThemeName` (hook and type since version 78), the active theme's name, such as `silver` or `midnight`. It triggers a re-render on theme switches, including between themes of the same light or dark kind, and falls back to the value of `useThemeKind()` when no recognized theme name is marked on the root element;
 `useScreenSize()`, `Mobile`, `Tablet` or `Desktop`, the size the app lays out by, rendered again when it changes, so a plugin and the app agree on what a phone is;
 and `pdfFrameUrl(objectUrl)`, the URL for a plugin's own `<iframe>` that shows a PDF it holds as a `blob:` object URL in the browser's viewer: the app's frame page under the app's base path, with the object URL after `#`, since the app's frame policy refuses `blob:` frames;
 the page shows the object URL's bytes as a PDF whatever type its blob carries.
@@ -217,7 +218,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 77), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 78), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -298,6 +299,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 75 `railTabs`, `room`'s `useThreadStatus` and `useThreadStatuses`, and `sidePanel` on `navigateRoom` and `navigateRoomThread`
 - version 76 `server`'s `MindroomHttp` and `useMindroomServerStatus().http`
 - version 77 `MessageRenderer.group` and the `MessageRendererGroup` type
+- version 78 `ui`'s `useThemeName` and `ThemeName`
 
 ## Page zoom
 
