@@ -1,6 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import * as scrollableTableCss from '../../rich-text/ScrollableTable.css';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 
 const surfaceOf = (tone: typeof color.Surface) => ({
@@ -80,6 +79,8 @@ export const MarkdownPage = style({
   overflowWrap: 'anywhere',
 });
 
-globalStyle(`${MarkdownPage} :is(${scrollableTableCss.Hint}, ${scrollableTableCss.Label})`, {
+// Keep ScrollableTable hints and phone row labels at full contrast across all 23 themes
+// without importing ScrollableTable.css at module load.
+globalStyle(`${MarkdownPage} :is([role="region"][aria-describedby] + div, dl dt)`, {
   opacity: 1,
 });
