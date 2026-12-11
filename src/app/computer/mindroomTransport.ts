@@ -477,14 +477,21 @@ export class MindroomTransport {
     const started = this.directHealth.backoff;
     let signInFailed = false;
     let response: Response | undefined;
-    const lifetime =
-      !attempt.buffered && init.signal && typeof AbortSignal.any === 'function'
-        ? {
-            signal: AbortSignal.any([init.signal, this.stop.signal]),
-            cleanup: undefined,
-            detach: undefined,
-          }
-        : combineAbortSignals(init.signal, this.stop.signal);
+    const stop = this.stop.signal;
+    const lifetime = (() => {
+      if (attempt.buffered || !init.signal || typeof AbortSignal.any !== 'function')
+        return combineAbortSignals(init.signal, stop);
+      const handoff = new AbortController();
+      const stopHandoff = () => handoff.abort(stop.reason);
+      if (stop.aborted) stopHandoff();
+      else stop.addEventListener('abort', stopHandoff, { once: true });
+      const detachStop = () => stop.removeEventListener('abort', stopHandoff);
+      return {
+        signal: AbortSignal.any([init.signal, handoff.signal]),
+        cleanup: detachStop,
+        detach: detachStop,
+      };
+    })();
     const deadline =
       attemptMs === undefined ? undefined : abortDeadline(attemptMs, lifetime.signal);
     const attemptSignal = deadline?.signal ?? lifetime.signal;
@@ -549,9 +556,8 @@ export class MindroomTransport {
     } finally {
       deadline?.stop();
       // A raw response's caller must still be able to cancel its body after handoff.
-      if (!attempt.buffered && attempt.succeeded && response?.body)
-        lifetime.detach?.(this.stop.signal);
-      else lifetime.cleanup?.();
+      if (!attempt.buffered && attempt.succeeded && response?.body) lifetime.detach(stop);
+      else lifetime.cleanup();
     }
   }
 

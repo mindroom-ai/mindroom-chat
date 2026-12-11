@@ -1576,7 +1576,7 @@ it.each([false, true])(
 it.each([
   [PATH, {}],
   [GITHUB, githubRead],
-] as const)('preserves caller abort after raw direct response headers (%s)', async (path, init) => {
+] as const)('hands raw response cancellation to the caller (%s)', async (path, init) => {
   const { target, transport, send } = fake();
   target.mockImplementationOnce(
     async (init) =>
@@ -1595,12 +1595,13 @@ it.each([
   const response = await transport.send(path, { ...init, signal: caller.signal });
   if (typeof AbortSignal.any === 'function') expect(listen).not.toHaveBeenCalled();
   const upstream = target.mock.calls[0]?.[0]?.signal;
-  expect(upstream?.aborted).toBe(false);
   const body = response.text();
+  transport.dispose();
+  const abortedByDispose = upstream?.aborted;
   caller.abort();
-  expect(upstream?.reason).toBe(caller.signal.reason);
   await expect(body).rejects.toMatchObject({ name: 'AbortError' });
-  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(abortedByDispose).toBe(false);
+  expect(upstream?.reason).toBe(caller.signal.reason);
   expect(send).not.toHaveBeenCalled();
 });
 
