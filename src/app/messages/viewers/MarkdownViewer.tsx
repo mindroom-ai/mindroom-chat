@@ -6,6 +6,7 @@ import { useAlive } from '../../lib/hooks/useAlive';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
+import { MessageLinkCardContext, MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { parseHtml } from '../../rich-text/parseHtml';
 import {
   isFootnoteHref,
@@ -84,7 +85,12 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
     );
     return (
       <div className={css.MarkdownPage} dir="auto">
-        <FootnoteScopeProvider isolate>{content}</FootnoteScopeProvider>
+        {/* The viewer portal still inherits room context. Keep attachment links out of room cards. */}
+        <MessageLinkCardContext value={undefined}>
+          <MessageLinkHostContext value={undefined}>
+            <FootnoteScopeProvider isolate>{content}</FootnoteScopeProvider>
+          </MessageLinkHostContext>
+        </MessageLinkCardContext>
       </div>
     );
   }, [activeMode, client, sanitizeOptions, text]);

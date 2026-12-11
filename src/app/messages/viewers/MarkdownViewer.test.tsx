@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { copyToClipboard } from '../../lib/dom';
@@ -7,6 +7,7 @@ import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { FootnoteScopeContext } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
+import { MessageLinkCardContext, MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { MAX_FILE_PREVIEW_BYTES } from '../content/fileTextPreview';
 import { renderLiveMarkdown } from '../live/liveMarkdown';
 import { MarkdownViewer } from './MarkdownViewer';
@@ -114,6 +115,32 @@ it.each([
   expect(link.getAttribute('href')).toBe(href);
   expect(link.getAttribute('target')).toBe('_blank');
   expect(link.getAttribute('rel')).toContain('noopener');
+});
+
+it('isolates attachment links from room link cards while retaining link checks', () => {
+  const showCard = vi.fn(() => true);
+  const prUrl = 'https://github.com/example/repo/pull/42';
+  render(
+    <MessageLinkCardContext value={showCard}>
+      <MessageLinkHostContext value="timeline">
+        {view(`[Pull request](${prUrl})\n\n[https://trusted.example](https://other.example)`)}
+      </MessageLinkHostContext>
+    </MessageLinkCardContext>
+  );
+
+  const normal = screen.getByRole('link', { name: 'Pull request' });
+  const misleading = screen.getByRole('link', { name: 'https://trusted.example' });
+  expect(normal.hasAttribute('data-message-link')).toBe(false);
+  expect(misleading.hasAttribute('data-message-link')).toBe(false);
+  expect(normal.getAttribute('title')).toBe(prUrl);
+  expect(normal.getAttribute('target')).toBe('_blank');
+  expect(normal.getAttribute('rel')).toBe('noreferrer noopener');
+
+  expect(fireEvent.click(normal)).toBe(true);
+  expect(showCard).not.toHaveBeenCalled();
+
+  expect(fireEvent.click(misleading)).toBe(false);
+  expect(within(screen.getByRole('dialog')).getByText('https://other.example/')).toBeTruthy();
 });
 
 it('keeps a blocked image badge link accessible by its alt text', () => {
