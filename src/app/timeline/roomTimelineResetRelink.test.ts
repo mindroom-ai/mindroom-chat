@@ -185,7 +185,7 @@ const detached = () => {
   const range = { start: 0, end: 2 };
   set.addEventsToTimeline(events.slice(1, 3).reverse(), true, false, ctx, null);
   const sync = (batch = events.slice(1, 3)) => room.addLiveEvents(batch, { addToState: false });
-  const rebuildTimeline = vi.fn(() => ({ linkedTimelines: [live], range }));
+  const rebuildTimeline = vi.fn(() => ({ linkedTimelines: [set.getLiveTimeline()], range }));
   const setRelinkedTimeline = vi.fn();
   const applyLoadedEventTimeline =
     vi.fn<Parameters<typeof useDetachedRoomTimelineRelink>[0]['applyLoadedEventTimeline']>();
@@ -212,6 +212,9 @@ const detached = () => {
   return {
     events,
     live,
+    ctx,
+    timelineSet: set,
+    reset: (forwardToken?: string) => room.resetLiveTimeline('back', forwardToken),
     sync,
     mount,
     rebuildTimeline,
@@ -247,6 +250,55 @@ describe('useDetachedRoomTimelineRelink', () => {
       1,
       { highlight: false, scrollTo: true }
     );
+  });
+
+  it.each([
+    ['$msg2', '$msg2', 2],
+    ['$missing', '$msg1', 1],
+  ])(
+    'uses the focused event %s if it is in the live chain, otherwise the route',
+    async (focus, anchor, index) => {
+      const state = detached();
+      await state.mount({ focusItemRef: { current: { eventId: focus } } });
+      await act(() => state.sync());
+
+      expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
+        anchor,
+        [state.live],
+        index,
+        { highlight: false, scrollTo: true }
+      );
+      expect(state.rebuildTimeline).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rebuilds a detached non-route view after a full reset with no live events', async () => {
+    const state = detached();
+    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$msg2' } } });
+    await act(async () => {
+      state.reset();
+    });
+
+    const live = state.timelineSet.getLiveTimeline();
+    expect(live.getEvents()).toEqual([]);
+    expect(state.timelineSet.getTimelines()).not.toContain(state.ctx);
+    expect(state.setRelinkedTimeline).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ linkedTimelines: [live] })
+    );
+    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+  });
+
+  it('keeps a detached view that survives a limited reset with no live events', async () => {
+    const state = detached();
+    await state.mount({ eventId: undefined });
+    await act(async () => {
+      state.reset('forward');
+    });
+
+    expect(state.timelineSet.getLiveTimeline().getEvents()).toEqual([]);
+    expect(state.timelineSet.getTimelines()).toContain(state.ctx);
+    expect(state.rebuildTimeline).not.toHaveBeenCalled();
+    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
   });
 
   it('rebuilds if the displayed segment drains without a live anchor', async () => {

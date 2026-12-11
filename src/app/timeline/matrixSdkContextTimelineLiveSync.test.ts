@@ -318,7 +318,7 @@ it.each([false, true])(
     const ctx = set.addTimeline();
     set.addEventsToTimeline([reply('$msg1', 4)], true, false, ctx, null);
     set.addEventsToTimeline([reply('$msg2', 5)], false, false, ctx, 'forward');
-    expect(thread.length).toBe(2); // The forward page has already counted msg2.
+    expect(thread.length).toBe(1); // The detached forward page does not count as live delivery.
     const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
     thread.on(RoomEvent.Timeline, onTimeline);
 
@@ -358,7 +358,7 @@ it.each([false, true])(
     const set = thread.getUnfilteredTimelineSet();
     const ctx = set.addTimeline();
     set.addEventsToTimeline([reply('$msg1', 4)], false, false, ctx, 'forward');
-    expect(thread.length).toBe(2);
+    expect(thread.length).toBe(1);
     const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
     room.on(RoomEvent.Timeline, onTimeline);
     const insert = vi.spyOn(thread, 'insertEventIntoTimeline');
@@ -369,7 +369,7 @@ it.each([false, true])(
       expect(set.getTimelineForEvent('$msg1')).toBe(ctx);
       expect(ids(thread.liveTimeline)).toEqual(['$existing']);
       expect(onTimeline).not.toHaveBeenCalled();
-      expect(thread.length).toBe(2);
+      expect(thread.length).toBe(1);
 
       const liveReply = reply('$msg1', 4);
       await room.addLiveEvents([liveReply], { addToState: false, fromCache: false });

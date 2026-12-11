@@ -83,6 +83,48 @@ describe('paginateRoomHistory', () => {
     expect(getHistoryReplies([edge])).toHaveLength(1);
   });
 
+  it.each(['oldest', undefined])(
+    'keeps only the part of a backward Classic page before the live barrier (end: %s)',
+    async (end) => {
+      const { mx, room, edge: live, request } = setup([]);
+      const timelineSet = room.getUnfilteredTimelineSet();
+      timelineSet.addLiveEvent(new MatrixEvent(raw('$barrier', 3)), { addToState: false });
+      const edge = timelineSet.addTimeline();
+      edge.setPaginationToken('older', Direction.Backward);
+      request.mockResolvedValue({
+        chunk: [
+          raw('$keptReply', 5, inThread),
+          raw('$kept', 4),
+          raw('$barrier', 3),
+          raw('$discardedReply', 2, inThread),
+          raw('$discarded', 1),
+        ],
+        start: 'older',
+        end,
+      });
+
+      await expect(paginateRoomHistory(mx, room, edge, true, 50, true)).resolves.toBe(false);
+
+      expect(edge.getEvents().map((event) => event.getId())).toEqual(['$kept']);
+      expect(live.getEvents().map((event) => event.getId())).toEqual(['$barrier']);
+      expect(getHistoryReplies([edge]).map((event) => event.getId())).toEqual(['$keptReply']);
+      expect(takePageThreadEvents(edge).map((event) => event.getId())).toEqual(['$keptReply']);
+      expect(edge.getBackwardPaginationTokenForCache()).toBeUndefined();
+    }
+  );
+
+  it('refuses to paginate forward from the live timeline in Classic', async () => {
+    const { mx, room, edge, request } = setup([raw('$msg1', 1), raw('$reply', 2, inThread)]);
+    edge.setPaginationToken('newer', Direction.Forward);
+
+    await expect(paginateRoomHistory(mx, room, edge, false, 50, true)).resolves.toBe(false);
+
+    expect(request).not.toHaveBeenCalled();
+    expect(edge.getEvents()).toEqual([]);
+    expect(getHistoryReplies([edge])).toEqual([]);
+    expect(takePageThreadEvents(edge)).toEqual([]);
+  });
+
   it('keeps no replies for the other views, and a redaction of an older event stays out quietly', async () => {
     const { mx, room, edge } = setup([
       {

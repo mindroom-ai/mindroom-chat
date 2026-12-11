@@ -123,19 +123,19 @@ export const useDetachedRoomTimelineRelink = (opts: {
         const live = timelineSet.getLiveTimeline();
         if (linkedTimelines.includes(live)) return;
 
-        const anchorId = view.eventId ?? view.focusItemRef.current?.eventId;
-        const anchorTimeline = anchorId ? timelineSet.getTimelineForEvent(anchorId) : null;
-        if (anchorId && anchorTimeline) {
-          const chain = getLinkedTimelines(live);
-          const index = getEventIdAbsoluteIndex(chain, anchorTimeline, anchorId);
-          if (index !== undefined) {
-            done = true;
-            view.applyLoadedEventTimeline(anchorId, chain, index, {
-              highlight: false,
-              scrollTo: true,
-            });
-            return;
-          }
+        const liveChain = getLinkedTimelines(live);
+        for (const anchorId of [view.focusItemRef.current?.eventId, view.eventId]) {
+          if (!anchorId) continue;
+          const anchorTimeline = timelineSet.getTimelineForEvent(anchorId);
+          if (!anchorTimeline) continue;
+          const index = getEventIdAbsoluteIndex(liveChain, anchorTimeline, anchorId);
+          if (index === undefined) continue;
+          done = true;
+          view.applyLoadedEventTimeline(anchorId, liveChain, index, {
+            highlight: false,
+            scrollTo: true,
+          });
+          return;
         }
         const timelines = timelineSet.getTimelines();
         if (linkedTimelines.some((t) => !t.getEvents().length || !timelines.includes(t))) {
@@ -153,11 +153,19 @@ export const useDetachedRoomTimelineRelink = (opts: {
     ) => {
       if (data?.liveEvent && data.timeline === timelineSet.getLiveTimeline()) schedule();
     };
+    const onTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (
+      eventRoom,
+      resetTimelineSet
+    ) => {
+      if (eventRoom?.roomId === room.roomId && resetTimelineSet === timelineSet) schedule();
+    };
     room.on(RoomEvent.Timeline, onTimeline);
+    room.on(RoomEvent.TimelineReset, onTimelineReset);
     schedule();
     return () => {
       done = true;
       room.removeListener(RoomEvent.Timeline, onTimeline);
+      room.removeListener(RoomEvent.TimelineReset, onTimelineReset);
     };
   }, [linkedTimelines, optsRef, room, threadId]);
 };

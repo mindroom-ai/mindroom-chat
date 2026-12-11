@@ -47,6 +47,8 @@ export const paginateRoomHistory = (
   limit: number,
   keepReplies: boolean
 ): Promise<boolean> => {
+  const timelineSet = edge.getTimelineSet();
+  if (!backwards && edge === timelineSet.getLiveTimeline()) return Promise.resolve(false);
   const dir = backwards ? Direction.Backward : Direction.Forward;
   const token = edge.getPaginationToken(dir);
   if (!edge.canApplyPagination(dir, token)) return Promise.resolve(false);
@@ -56,6 +58,8 @@ export const paginateRoomHistory = (
     .createMessagesRequest(room.roomId, token, limit, dir, edge.getFilter())
     .then(async (response) => {
       if (!edge.canApplyPagination(dir, token)) return false;
+      const liveTimeline = timelineSet.getLiveTimeline();
+      if (!backwards && edge === liveTimeline) return false;
       const mapper = mx.getEventMapper();
       if (response.state) {
         edge
@@ -63,9 +67,30 @@ export const paginateRoomHistory = (
           ?.setUnknownStateEvents(response.state.filter(noUnsafeEventProps).map(mapper));
       }
       const events = response.chunk.filter(noUnsafeEventProps).map(mapper);
-      const [roomEvents, threadedEvents, unknownRelations] = room.partitionThreadedEvents(events);
+      let pageEvents = events;
+      let hitLiveBarrier = false;
+      // Cut the page before partitioning: Classic's thread events bypass the room timeline.
+      if (backwards && edge !== liveTimeline) {
+        const barrierIndex = events.findIndex((event) => {
+          const id = event.getId();
+          return id !== undefined && timelineSet.getTimelineForEvent(id) === liveTimeline;
+        });
+        if (barrierIndex !== -1) {
+          pageEvents = events.slice(0, barrierIndex);
+          hitLiveBarrier = true;
+        }
+      }
+      const [roomEvents, threadedEvents, unknownRelations] = room.partitionThreadedEvents(pageEvents);
       const [placed, relations] = splitTimelinePage(room, roomEvents);
-      edge.getTimelineSet().addEventsToTimeline(placed, backwards, false, edge, response.end);
+      const complete =
+        timelineSet.addEventsToTimeline(
+          placed,
+          backwards,
+          false,
+          edge,
+          hitLiveBarrier ? undefined : response.end
+        ) && !hitLiveBarrier;
+      if (hitLiveBarrier) edge.stopBackPaginationAtLiveBarrier();
       mx.processAggregatedTimelineEvents(room, roomEvents);
       mx.processThreadRoots(
         room,
@@ -77,9 +102,9 @@ export const paginateRoomHistory = (
       );
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
-      if (backwards && atEnd) edge.setPaginationToken(null, dir);
+      if (backwards && complete && atEnd) edge.setPaginationToken(null, dir);
       if (keepReplies) {
-        if (room.hasEncryptionStateEvent()) {
+        if (threadedEvents.length && room.hasEncryptionStateEvent()) {
           const appliedToken = edge.getPaginationToken(dir);
           await Promise.all(
             threadedEvents.map((event) => mx.decryptEventIfNeeded(event).catch(() => undefined))
@@ -89,7 +114,7 @@ export const paginateRoomHistory = (
         const kept = keepHistoryReplies(room, edge, threadedEvents);
         holdPageThreadEvents(room, edge, threadedEvents, kept);
       }
-      return !atEnd;
+      return complete && !atEnd;
     })
     .finally(() => {
       edge.paginationRequests[dir] = null;
