@@ -118,7 +118,7 @@ const LAYERS = [
   ['lib', 'src/boot', 'src/types'],
   ['config', 'i18n', 'preferences', 'routes', 'shortcuts', 'src/sw'],
   ['diagnostics', 'native', 'ui'],
-  ['matrix', 'theme'],
+  ['desktop-profiles', 'matrix', 'theme'],
   ['avatars', 'navigation', 'plugins', 'rich-text', 'server-admin', 'ui-actions', 'usage'],
   ['computer', 'emoji', 'event-store', 'models'],
   ['approvals', 'bug-reports', 'calls', 'connections', 'editor'],

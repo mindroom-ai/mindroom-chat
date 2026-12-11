@@ -400,3 +400,40 @@ describe('debug mode DevTools menu and toggle', () => {
     expect(openDevTools).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each([
+  ['darwin', 'MindRoom'],
+  ['linux', 'File'],
+] as const)('puts the Profiles submenu under %s application actions', (platform, label) => {
+  const onOpenProfile = vi.fn();
+  const onManageProfiles = vi.fn();
+  const menu = buildMenuTemplate(
+    {
+      updateReady: false,
+      canCheck: false,
+      quickCapture: false,
+      profiles: {
+        activeId: 'work',
+        records: [
+          { id: 'default', name: 'Default' },
+          { id: 'work', name: 'Work' },
+        ],
+      },
+    },
+    { onOpenProfile, onManageProfiles },
+    platform
+  );
+  expect(menu[0]?.label).toBe(label);
+  const profiles = flattenItems(menu).find((item) => item.label === 'Profiles')
+    ?.submenu as Electron.MenuItemConstructorOptions[];
+  expect(profiles.map((item) => [item.label, item.checked])).toEqual([
+    ['Default', false],
+    ['Work', true],
+    [undefined, undefined],
+    ['Manage Profiles…', undefined],
+  ]);
+  invokeClick(profiles[0]);
+  invokeClick(profiles[3]);
+  expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith('default');
+  expect(onManageProfiles).toHaveBeenCalledOnce();
+});

@@ -58,3 +58,38 @@ it.each([
   deliver(undefined, approvalStatus);
   expect(listener.mock.calls).toEqual(main ? [[desktopStatus]] : shell ? [[approvalStatus]] : []);
 });
+
+it.each(['--mindroom-profiles=1', '--mindroom-quick-capture=1', '--mindroom-shell-approval=1'])(
+  'exposes the profile bridge and events only on profile windows (%s)',
+  async (arg) => {
+    vi.resetModules();
+    vi.stubGlobal('window', { addEventListener: vi.fn() });
+    const argv = process.argv;
+    try {
+      process.argv = [...argv, arg, '--mindroom-profile-id=work'];
+      await import('./preload');
+    } finally {
+      process.argv = argv;
+    }
+    const bridge = exposeInMainWorld.mock.lastCall![1];
+    const listener = vi.fn();
+    bridge.onShellEvent(listener);
+    const [, deliver] = on.mock.lastCall!;
+    deliver(undefined, { type: 'profiles-changed' });
+    deliver(undefined, { type: 'open-profiles' });
+    if (arg === '--mindroom-profiles=1') {
+      expect(bridge.profiles?.currentId).toBe('work');
+      await bridge.profiles?.list();
+      expect(invoke).toHaveBeenCalledExactlyOnceWith('desktop:profiles-list');
+      expect(bridge.quickCapture).toBeUndefined();
+      expect(bridge.shellApproval).toBeUndefined();
+      expect(listener.mock.calls).toEqual([
+        [{ type: 'profiles-changed' }],
+        [{ type: 'open-profiles' }],
+      ]);
+    } else {
+      expect(bridge.profiles).toBeUndefined();
+      expect(listener).not.toHaveBeenCalled();
+    }
+  }
+);

@@ -1,0 +1,201 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { expect, test, type ElectronApplication } from '@playwright/test';
+import {
+  assertNoUnexpectedViolations,
+  launchDesktop,
+  type DesktopSession,
+} from '../helpers/electronApp';
+
+const title = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle());
+// Electron exposes setters but no getter, so record the native image passed on live refresh.
+const watchIcon = (app: ElectronApplication) =>
+  app.evaluate(({ app, BrowserWindow }) => {
+    const target = app.dock ?? BrowserWindow.getAllWindows()[0];
+    if (!target) throw new Error('Missing native icon target');
+    const apply = target.setIcon.bind(target);
+    target.setIcon = (image: Electron.NativeImage | string) => {
+      if (typeof image !== 'string')
+        Object.assign(globalThis, { profileIcon: image.resize({ width: 32 }).toDataURL() });
+      apply(image);
+    };
+  });
+const iconApplied = (app: ElectronApplication) =>
+  app.evaluate(() => (globalThis as { profileIcon?: string }).profileIcon);
+const profileMenu = (app: ElectronApplication) =>
+  app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()
+      ?.items[0]?.submenu?.items.find((item) => item.label === 'Profiles')
+      ?.submenu?.items.map(({ label, checked }) => ({ label, checked }))
+  );
+const manage = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow, Menu }) => {
+    if (process.platform === 'darwin') BrowserWindow.getAllWindows()[0]?.hide();
+    const submenu = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find(
+      (item) => item.label === 'Profiles'
+    )?.submenu;
+    submenu?.items.find((item) => item.label === 'Manage Profiles…')?.click();
+    return BrowserWindow.getAllWindows()[0]?.isVisible();
+  });
+
+test.afterEach(assertNoUnexpectedViolations);
+
+test('desktop profiles isolate instances and live-sync independent native identities', async () => {
+  test.setTimeout(90_000);
+  // Chromium's Unix singleton socket should use short paths on macOS.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-profiles-'));
+  let primary: DesktopSession | undefined;
+  let secondary: DesktopSession | undefined;
+  try {
+    primary = await launchDesktop({ userData: root, offline: true });
+    await expect(primary.page.locator('input[name="serverInput"]')).toBeVisible();
+    expect(fs.existsSync(path.join(root, 'profiles'))).toBe(false);
+    expect(await manage(primary.app)).toBe(true);
+    const primaryDialog = primary.page.getByRole('dialog', { name: 'Profiles' });
+    await primaryDialog.getByRole('button', { name: 'New profile' }).click();
+    await primaryDialog.getByRole('textbox', { name: 'Profile name' }).fill('Work');
+    await primaryDialog.getByRole('radio', { name: 'Cobalt' }).check();
+    for (const image of await primaryDialog.getByRole('radiogroup').locator('img').all()) {
+      expect(
+        await image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 128)
+      ).toBe(true);
+    }
+    await primaryDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(primaryDialog.getByText('Work', { exact: true })).toBeVisible();
+    const work = await primary.page.evaluate(async () => {
+      const res = await window.mindroomDesktop?.profiles?.list();
+      if (!res?.ok) throw new Error('Could not list profiles');
+      const record = res.value.profiles.find(({ name }) => name === 'Work');
+      if (!record) throw new Error('Missing Work profile');
+      localStorage.setItem('profile-isolation', 'primary');
+      return record;
+    });
+    secondary = await launchDesktop({ userData: root, profile: work.id, offline: true });
+    const { app: primaryApp, page: primaryPage } = primary;
+    const { app: secondaryApp, page: secondaryPage } = secondary;
+    await expect(secondaryPage.locator('input[name="serverInput"]')).toBeVisible();
+    expect(secondaryApp.process().pid).not.toBe(primaryApp.process().pid);
+    const dataPaths = (app: ElectronApplication) =>
+      app.evaluate(({ app }) => [app.getPath('userData'), app.getPath('sessionData')]);
+    expect((await dataPaths(primaryApp))[0]).toBe(root);
+    expect(await dataPaths(secondaryApp)).toEqual(
+      Array<string>(2).fill(path.join(root, 'profiles', work.id))
+    );
+    expect(
+      await secondaryPage.evaluate(() => {
+        const bridge = window.mindroomDesktop;
+        bridge?.setBadge(3);
+        return {
+          currentId: bridge?.profiles?.currentId,
+          singletonBridgesAbsent: [
+            bridge?.update,
+            bridge?.quickCapture,
+            bridge?.desktopAccess,
+            bridge?.shellApproval,
+          ].every((item) => item === undefined),
+          storage: localStorage.getItem('profile-isolation'),
+        };
+      })
+    ).toEqual({ currentId: work.id, singletonBridgesAbsent: true, storage: null });
+    expect(await secondaryApp.evaluate(({ app }) => app.getBadgeCount())).toBe(3);
+    const menu = await profileMenu(secondaryApp);
+    expect(menu).toEqual(
+      expect.arrayContaining([
+        { label: 'Default', checked: false },
+        { label: 'Work', checked: true },
+      ])
+    );
+    expect(await manage(secondaryApp)).toBe(true);
+    const secondaryDialog = secondaryPage.getByRole('dialog', { name: 'Profiles' });
+    await expect(secondaryDialog.getByText('Work', { exact: true })).toBeVisible();
+
+    await watchIcon(primaryApp);
+    await watchIcon(secondaryApp);
+    expect(
+      await primaryPage.evaluate((id) => window.mindroomDesktop?.profiles?.remove(id), work.id)
+    ).toEqual({ ok: false, code: 'PROFILE_RUNNING' });
+    await secondaryPage.evaluate(() => {
+      document.title = '(3) MindRoom Chat';
+    });
+    await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Work');
+
+    await primaryPage.evaluate(async (id) => {
+      const saved = await window.mindroomDesktop?.profiles?.save({
+        id,
+        name: 'Operations',
+        icon: { preset: 'crimson' },
+        openOnLaunch: false,
+      });
+      if (!saved?.ok) throw new Error('Could not rename Work');
+    }, work.id);
+    await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Operations');
+    await expect(secondaryDialog.getByText('Operations', { exact: true })).toBeVisible();
+    await expect
+      .poll(() => profileMenu(secondaryApp))
+      .toContainEqual({ label: 'Operations', checked: true });
+    const workIcon = await iconApplied(secondaryApp);
+    expect(workIcon).toMatch(/^data:image\/png;/);
+
+    // Exercise the real decoder and mask, stubbing only the OS file picker.
+    const artwork = path.resolve(
+      'ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png'
+    );
+    await secondaryApp.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, artwork);
+    await secondaryPage.evaluate(async () => {
+      const profiles = window.mindroomDesktop?.profiles;
+      const image = await profiles?.chooseImage();
+      if (!image?.ok || !image.value?.previewDataUrl.startsWith('data:image/png;'))
+        throw new Error('Could not stage custom icon');
+      const saved = await profiles?.save({
+        id: 'default',
+        name: 'Personal',
+        icon: { stageToken: image.value.stageToken },
+        openOnLaunch: false,
+      });
+      if (!saved?.ok) throw new Error('Could not save custom icon');
+    });
+    await expect.poll(() => title(primaryApp)).toMatch(/ — Personal$/);
+    await expect(primaryDialog.getByText('Personal', { exact: true })).toBeVisible();
+    const personalIcon = await iconApplied(primaryApp);
+    expect(personalIcon).toMatch(/^data:image\/png;/);
+    expect(personalIcon).not.toBe(workIcon);
+
+    // The same argv delivery used during updater coordination reaches only the target profile.
+    const secondaryProcess = secondaryApp.process();
+    const switches =
+      process.platform === 'linux' && process.env.MINDROOM_E2E_NO_SANDBOX === '1'
+        ? ['--no-sandbox']
+        : [];
+    await promisify(execFile)(
+      secondaryProcess.spawnfile,
+      [path.resolve('.'), ...switches, `--profile=${work.id}`, '--mindroom-profile-quit'],
+      {
+        env: { ...process.env, MINDROOM_DESKTOP_USER_DATA: root, MINDROOM_DESKTOP_TEST: '1' },
+        timeout: 15_000,
+      }
+    );
+    await expect.poll(() => secondaryProcess.exitCode).toBe(0);
+    secondary = undefined;
+    expect(fs.existsSync(path.join(root, 'profiles', work.id, 'running.json'))).toBe(false);
+    expect(
+      await primaryPage.evaluate((id) => window.mindroomDesktop?.profiles?.remove(id), work.id)
+    ).toEqual({ ok: true, value: undefined });
+    await expect.poll(() => title(primaryApp)).not.toMatch(/ — Personal$/);
+  } finally {
+    try {
+      if (secondary) await secondary.close();
+    } finally {
+      try {
+        if (primary) await primary.close();
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  }
+});

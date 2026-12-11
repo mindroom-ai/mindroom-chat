@@ -5,6 +5,7 @@ export type MenuState = {
   canCheck: boolean;
   quickCapture: boolean;
   debugMode?: boolean;
+  profiles?: { activeId: string; records: readonly { id: string; name: string }[] };
 };
 
 export type MenuHandlers = {
@@ -12,6 +13,8 @@ export type MenuHandlers = {
   onCheckForUpdates?: () => void;
   onRestartToUpdate?: () => void;
   onQuickCapture?: () => void;
+  onOpenProfile?: (id: string) => void;
+  onManageProfiles?: () => void;
   onToggleDevTools?: () => void;
 };
 
@@ -76,6 +79,28 @@ export const buildMenuTemplate = (
       ]
     : [];
 
+  const profiles = state.profiles;
+  const profileItems: Electron.MenuItemConstructorOptions[] = profiles
+    ? [
+        {
+          label: 'Profiles',
+          submenu: [
+            ...profiles.records.map(({ id, name }): Electron.MenuItemConstructorOptions => ({
+              label: name,
+              type: 'checkbox',
+              checked: id === profiles.activeId,
+              click: (item) => {
+                item.checked = id === profiles.activeId;
+                handlers?.onOpenProfile?.(id);
+              },
+            })),
+            { type: 'separator' },
+            { label: 'Manage Profiles…', click: () => handlers?.onManageProfiles?.() },
+          ],
+        },
+      ]
+    : [];
+
   const shellItem = (
     label: string,
     accelerator: string,
@@ -136,6 +161,7 @@ export const buildMenuTemplate = (
       { role: 'about' },
       { type: 'separator' },
       ...updateItems,
+      ...profileItems,
       { type: 'separator' },
       { role: 'services' },
       { type: 'separator' },
@@ -163,7 +189,10 @@ export const buildMenuTemplate = (
   }
 
   return [
-    { label: 'File', submenu: [{ role: 'close' }, { type: 'separator' }, { role: 'quit' }] },
+    {
+      label: 'File',
+      submenu: [{ role: 'close' }, ...profileItems, { type: 'separator' }, { role: 'quit' }],
+    },
     editMenu,
     viewMenu,
     {

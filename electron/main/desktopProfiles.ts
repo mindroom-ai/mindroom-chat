@@ -1,0 +1,226 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { BrowserWindow, dialog } from 'electron';
+import {
+  DESKTOP_PROFILE_PRESETS,
+  type DesktopProfileRecord,
+  type DesktopProfileSave,
+} from '../../src/app/lib/desktopBridge';
+import { handle } from './ipc';
+import { createProfileIcons, validStageToken } from './profileIcons';
+import {
+  isProfileRunning,
+  missing,
+  pidIsLive,
+  PRIMARY_PROFILE,
+  runningProfilePid,
+  validPreset,
+  validProfileId,
+  type ProfileRegistry,
+} from './profiles';
+
+const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
+const parseId = (args: unknown[]) =>
+  args.length === 1 && validProfileId(args[0]) ? args[0] : undefined;
+function parseSave(args: unknown[]): DesktopProfileSave | undefined {
+  if (args.length !== 1 || !args[0] || typeof args[0] !== 'object') return undefined;
+  const { id, name, icon, openOnLaunch } = args[0] as Partial<DesktopProfileSave>;
+  if (
+    (id !== undefined && !validProfileId(id)) ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 80 ||
+    typeof openOnLaunch !== 'boolean'
+  )
+    return undefined;
+  if (
+    icon !== undefined &&
+    (!icon ||
+      typeof icon !== 'object' ||
+      !('preset' in icon ? validPreset(icon.preset) : validStageToken(icon.stageToken)))
+  )
+    return undefined;
+  return { id, name: name.trim(), icon, openOnLaunch };
+}
+
+export function createDesktopProfiles(
+  registry: ProfileRegistry,
+  activeId: string,
+  launch: (id: string, quit: boolean) => void,
+  onChange: () => void
+) {
+  const icons = createProfileIcons(registry.dir, path.join(__dirname, 'icon.png'));
+  let snapshot = registry.read();
+  let lastStat = '';
+  let watcher: fs.FSWatcher | undefined;
+  let polling: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  const refresh = (): void => {
+    if (closed) return;
+    try {
+      if (!watcher && !polling && fs.existsSync(registry.dir)) {
+        // Darwin FSEvents omits temporary roots, and closing those watches can hang.
+        const realDir = fs.realpathSync(registry.dir);
+        const temporary =
+          process.platform === 'darwin' && /^\/private\/(?:tmp|var\/folders)\//.test(realDir);
+        const poll = () => {
+          polling ??= setInterval(refresh, 1_000).unref();
+        };
+        // FSEvents can drop notifications (e.g. on an untracked volume). Keep the stat check
+        // cheap and independent of whether native focus actually changes.
+        if (process.platform === 'darwin') poll();
+        if (!temporary) {
+          try {
+            watcher = fs.watch(registry.dir, { persistent: false }, (_event, file) => {
+              if (file && file !== 'profiles.json' && !file.startsWith('profiles.json.')) return;
+              clearTimeout(timer);
+              timer = setTimeout(refresh, 150);
+            });
+            watcher.on('error', () => {
+              watcher?.close();
+              watcher = undefined;
+              poll();
+            });
+          } catch {
+            poll();
+          }
+        }
+      }
+      const stat = fs.statSync(registry.file, { throwIfNoEntry: false });
+      const stamp = stat ? `${stat.ino}:${stat.mtimeMs}:${stat.size}` : '';
+      if (stamp === lastStat) return;
+      const next = registry.read();
+      lastStat = stamp;
+      if (next.revision === snapshot.revision) return;
+      snapshot = next;
+      icons.refresh();
+      onChange();
+    } catch (error) {
+      if (!missing(error)) console.warn('Could not refresh desktop profiles:', error);
+    }
+  };
+  const active = () => {
+    const profile = snapshot.profiles.find((record) => record.id === activeId);
+    if (!profile) throw new Error('Missing active desktop profile');
+    return { ...profile, image: icons.get(profile.icon).image, count: snapshot.profiles.length };
+  };
+  const open = (id: string): boolean => {
+    if (!registry.read().profiles.some((profile) => profile.id === id)) return false;
+    launch(id, false);
+    return true;
+  };
+  const register = (mainOwners: () => readonly Electron.WebContents[]): void => {
+    handle('desktop:profiles-list', mainOwners, noArgs, async () => ({
+      ok: true,
+      value: {
+        profiles: registry.read().profiles.map(({ icon, ...profile }) => ({
+          ...profile,
+          preset: icon.kind === 'preset' ? icon.preset : undefined,
+          previewDataUrl: icons.get(icon).previewDataUrl,
+          running: isProfileRunning(registry.profileDir(profile.id)),
+        })),
+        presets: Object.fromEntries(
+          DESKTOP_PROFILE_PRESETS.map((preset) => [
+            preset,
+            icons.get({ kind: 'preset', preset }).previewDataUrl,
+          ])
+        ),
+      },
+    }));
+    handle('desktop:profiles-open', mainOwners, parseId, async (id) =>
+      open(id) ? { ok: true, value: undefined } : { ok: false, code: 'UNKNOWN_PROFILE' }
+    );
+    handle('desktop:profiles-choose-image', mainOwners, noArgs, async (_arg, sender) => {
+      const win = BrowserWindow.fromWebContents(sender);
+      if (!win) return { ok: false, code: 'FORBIDDEN' };
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        properties: ['openFile'],
+        filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg'] }],
+      });
+      const file = filePaths[0];
+      if (canceled || !file) return { ok: true, value: null };
+      try {
+        return { ok: true, value: icons.stage(file) };
+      } catch {
+        return { ok: false, code: 'INVALID_IMAGE' };
+      } finally {
+        refresh();
+      }
+    });
+    handle('desktop:profiles-save', mainOwners, parseSave, async (input) => {
+      const result = registry.locked(() => {
+        const latest = registry.read();
+        const id = input.id ?? randomUUID();
+        const previous = latest.profiles.find((profile) => profile.id === id);
+        if (input.id && !previous) return { ok: false, code: 'UNKNOWN_PROFILE' } as const;
+        let icon: DesktopProfileRecord['icon'] = previous?.icon ?? {
+          kind: 'preset',
+          preset: 'teal',
+        };
+        if (input.icon) {
+          if ('preset' in input.icon) icon = { kind: 'preset', preset: input.icon.preset };
+          else {
+            try {
+              icon = { kind: 'custom', fileName: icons.promote(id, input.icon.stageToken) };
+            } catch {
+              icon = { kind: 'preset', preset: 'teal' };
+            }
+          }
+        }
+        const profile = {
+          id,
+          name: input.name,
+          icon,
+          openOnLaunch: id !== PRIMARY_PROFILE && input.openOnLaunch,
+        };
+        const profiles = previous
+          ? latest.profiles.map((record) => (record.id === id ? profile : record))
+          : [...latest.profiles, profile];
+        registry.write({ ...latest, profiles });
+        icons.prune(profiles);
+        return { ok: true, value: id } as const;
+      });
+      refresh();
+      return result;
+    });
+    handle('desktop:profiles-remove', mainOwners, parseId, async (id) => {
+      const code = registry.remove(id, activeId, icons.prune);
+      refresh();
+      return code ? { ok: false, code } : { ok: true, value: undefined };
+    });
+  };
+
+  const running = () =>
+    registry.read().profiles.flatMap(({ id }) => {
+      if (id === PRIMARY_PROFILE) return [];
+      const pid = runningProfilePid(registry.profileDir(id));
+      return pid === undefined ? [] : [{ id, pid }];
+    });
+  const closeSecondaries = async (): Promise<boolean> => {
+    const siblings = running();
+    for (const { id, pid } of siblings) if (pid !== null) launch(id, true);
+    const stillRunning = () =>
+      running().length > 0 || siblings.some(({ pid }) => pid !== null && pidIsLive(pid));
+    for (let i = 0; i < 15 && stillRunning(); i += 1) await delay(200);
+    return !stillRunning();
+  };
+
+  return {
+    active,
+    open,
+    register,
+    refresh,
+    closeSecondaries,
+    menu: () => ({ activeId, records: snapshot.profiles }),
+    hasRunningSecondaries: () => running().length > 0,
+    close: () => {
+      closed = true;
+      watcher?.close();
+      clearTimeout(timer);
+      clearInterval(polling);
+    },
+  };
+}

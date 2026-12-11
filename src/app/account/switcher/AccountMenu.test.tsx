@@ -64,7 +64,7 @@ const CAROL: AccountMenuAccount = {
 
 const open = (
   others: AccountMenuAccount[],
-  options?: { withManage?: boolean; below?: boolean; avatarUrl?: string }
+  options?: { withManage?: boolean; withProfiles?: boolean; below?: boolean; avatarUrl?: string }
 ) => {
   const withManage = options?.withManage ?? others.length > 0;
   const anchor = document.createElement('button');
@@ -77,6 +77,7 @@ const open = (
     onAddAccount: vi.fn(),
     onSignOut: vi.fn(),
     onManageAccounts: withManage ? vi.fn() : undefined,
+    onOpenProfiles: options?.withProfiles ? vi.fn() : undefined,
     onClose: vi.fn(),
   };
   render(
@@ -330,4 +331,11 @@ describe('AccountMenu', () => {
     screen.getByRole('menuitem', { name: 'Logout' }).focus();
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
+});
+
+it('offers the optional Profiles entry even with only one signed-in account', () => {
+  const { onOpenProfiles, onClose } = open([], { withProfiles: true });
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Profiles…' }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onOpenProfiles).toHaveBeenCalledOnce();
 });

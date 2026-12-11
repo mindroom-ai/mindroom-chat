@@ -31,6 +31,7 @@ import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LogoutDialog } from '../../account/LogoutDialog';
+import { desktopBridge } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
 
 const AVATAR_SIZE = 96;
@@ -241,6 +242,15 @@ export function SettingsTab({
       active={{ userId, displayName, avatarUrl: avatarSrc }}
       others={otherAccounts}
       onOpenSettings={openSettings}
+      onOpenProfiles={
+        desktopBridge()?.profiles
+          ? () => {
+              void import('../../desktop-profiles/desktopProfilesModal')
+                .then(({ openDesktopProfiles }) => openDesktopProfiles(menuButton))
+                .catch(() => undefined);
+            }
+          : undefined
+      }
       onSwitchAccount={handleSwitch}
       onAddAccount={handleAddAccount}
       onSignOut={() => setLeaving('active')}
