@@ -258,6 +258,7 @@ export const CompactThreadCardRow = React.memo(
               render={() => (
                 <CompactThreadCard
                   viewModel={viewModel}
+                  pinned={pinned}
                   freeText={freeText}
                   otherMatchingParticipants={otherMatchingParticipants}
                   onClick={onThreadClick}

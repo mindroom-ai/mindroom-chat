@@ -42,13 +42,13 @@ export function ThreadCardBadges({
           >
             {/* A badge that loads its code waits here, not in place of the page. */}
             <Suspense fallback={null}>
-              {hoverCard ? (
-                <span data-own-hover-card="" style={{ display: 'contents' }}>
-                  {badge}
-                </span>
-              ) : (
-                badge
-              )}
+              <span
+                data-compact-plugin-badge=""
+                data-own-hover-card={hoverCard ? '' : undefined}
+                style={{ display: 'contents' }}
+              >
+                {badge}
+              </span>
             </Suspense>
           </ErrorBoundary>
         );
