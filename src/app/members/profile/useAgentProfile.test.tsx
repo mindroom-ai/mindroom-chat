@@ -214,7 +214,9 @@ describe('useAgentProfile', () => {
       await act(async () => vi.advanceTimersByTimeAsync(7_999));
       expect(result.current.status).toBe('loading');
       expect(peer.onHello).not.toHaveBeenCalled();
-      const profileSignal = fetchProfile.mock.lastCall?.[1]?.signal;
+      const profileSignal = fetchProfile.mock.calls.find(([url]) =>
+        String(url).endsWith('/profile')
+      )?.[1]?.signal;
       expect(profileSignal?.aborted).toBe(false);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
