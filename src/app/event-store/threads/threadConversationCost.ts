@@ -46,7 +46,7 @@ export type ThreadConversationCost = {
 type SummarizeOptions = {
   historyComplete: boolean;
   /** Senders whose cost metadata counts; anyone else can write the same keys. */
-  isTrustedSender: (userId: string) => boolean;
+  isTrustedSender: (userId: string, event: MatrixEvent) => boolean;
   ignoredUserIds?: ReadonlySet<string>;
   getEdits?: (event: MatrixEvent) => readonly MatrixEvent[];
   supersedableIds?: ReadonlySet<string>;
@@ -86,7 +86,7 @@ export const summarizeThreadConversationCost = (
     const sender = event.getSender() ?? '';
     // Edits and reactions carry no cost of their own; a reply's latest edit is read through it.
     if (!eventId || reactionOrEditEvent(event) || event.isRedacted()) return;
-    if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
+    if (!isTrustedSender(sender, event) || ignoredUserIds?.has(sender)) return;
     const { shown, content, pending, aiRunSource } = resolveMessageEdits(
       event,
       getEdits?.(event) ?? []

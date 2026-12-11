@@ -18,6 +18,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback';
+import {
+  getAgentTrustVersion,
+  setKnownMindroomAgents,
+} from '../../matrix/protocol/agentTrustStore';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
@@ -26,7 +30,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
-import { useHomeAgents } from './homeAgents';
+import { canAskIn, useHomeAgents } from './homeAgents';
 
 const ME = '@robin:example.org';
 const HUMAN = '@alex:example.org';
@@ -62,11 +66,12 @@ const room = (roomId: string, messages: MatrixEvent[]) =>
     myUserId: ME,
     isSpaceRoom: () => false,
     getMyMembership: () => 'join',
-    getMember: () => null,
-    currentState: {
-      getStateEvents: (type: string) =>
-        type === 'io.mindroom.server' ? [message(HELPER, 0), message(SCOUT, 0)] : [],
-    },
+    getMember: (userId: string) =>
+      [HELPER, SCOUT].includes(userId)
+        ? { userId, membership: 'join', getMxcAvatarUrl: () => null }
+        : null,
+    getMembers: () => [HELPER, SCOUT].map((userId) => ({ userId, membership: 'join' })),
+    currentState: { getStateEvents: () => [] },
     getLiveTimeline: () => ({
       getEvents: () => messages,
       getState: () => ({ getStateEvents: () => undefined }),
@@ -75,10 +80,34 @@ const room = (roomId: string, messages: MatrixEvent[]) =>
   }) as unknown as Room;
 
 describe('useHomeAgents', () => {
+  it('refreshes when discovery adds a prefix agent outside joined rooms', () => {
+    const mx = Object.assign(new EventEmitter(), {
+      getUserId: () => ME,
+      getRoom: () => null,
+      getAccountData: () => undefined,
+    });
+    vi.mocked(useMatrixClient).mockReturnValue(mx as unknown as MatrixClient);
+    const { result, unmount } = renderHook(() => useHomeAgents());
+    try {
+      const trustVersion = getAgentTrustVersion();
+      expect(result.current).toEqual([]);
+
+      act(() => setKnownMindroomAgents(ME, new Set([HELPER])));
+      expect(result.current.map(({ userId, roomIds }) => ({ userId, roomIds }))).toEqual([
+        { userId: HELPER, roomIds: [] },
+      ]);
+      expect(getAgentTrustVersion()).toBe(trustVersion);
+    } finally {
+      unmount();
+      setKnownMindroomAgents(ME, new Set());
+    }
+  });
+
   it("reads the agents again as one answers in a room's timeline, not as people write", () => {
     const lobby: MatrixEvent[] = [message(SCOUT, 100)];
     const rooms = [room('!lobby', lobby), room('!eng', [message(HELPER, 200)])];
     const mx = Object.assign(new EventEmitter(), {
+      getUserId: () => ME,
       getRoom: (roomId: string) => rooms.find((each) => each.roomId === roomId) ?? null,
       getAccountData: () => undefined,
     });
@@ -128,6 +157,7 @@ describe('useHomeAgents', () => {
     });
     const rooms = [room('!lobby', [answer]), room('!eng', [message(HELPER, 200)]), dm];
     const mx = Object.assign(new EventEmitter(), {
+      getUserId: () => ME,
       getRoom: (roomId: string) => rooms.find((each) => each.roomId === roomId) ?? null,
       getAccountData: () => ({ getContent: () => ({ [HELPER]: ['!dm'] }) }),
     });
@@ -239,6 +269,8 @@ describe('useHomeAgents', () => {
 
     let reads = 0;
     let lobbyAgents = [HELPER, SCOUT];
+    let coderMembership: 'join' | 'leave' | undefined;
+    let coderPublishes = false;
     let lobbyTombstone = false;
     let engRestricted = false;
     let helperName = 'Helper';
@@ -248,16 +280,24 @@ describe('useHomeAgents', () => {
     ];
 
     const makeMember = (userId: string) =>
-      userId === HELPER
-        ? { userId, membership: 'join', rawDisplayName: helperName, getMxcAvatarUrl: () => null }
-        : null;
+      lobbyAgents.includes(userId)
+        ? {
+            userId,
+            membership: userId === CODER ? (coderMembership ?? 'join') : 'join',
+            rawDisplayName: userId === HELPER ? helperName : undefined,
+            getMxcAvatarUrl: () => null,
+          }
+        : userId === CODER && coderMembership === 'leave'
+          ? { userId, membership: 'leave' }
+          : null;
 
     const lobby = {
       ...room('!lobby', [message(SCOUT, 100)]),
       getMember: makeMember,
+      getMembers: () => lobbyAgents.map(makeMember),
       currentState: {
         getStateEvents: (type: string) =>
-          type === MINDROOM_SERVER_EVENT ? lobbyAgents.map((id) => message(id, 0)) : [],
+          type === MINDROOM_SERVER_EVENT && coderPublishes ? [message(CODER, 0, type)] : [],
       },
       getLiveTimeline: () => ({
         getEvents: () => [message(SCOUT, 100)],
@@ -363,11 +403,22 @@ describe('useHomeAgents', () => {
     expect(reads).toBe(1);
     expect(result.current).toBe(unchangedBefore);
 
-    // 1. io.mindroom.server adds an agent (single-pass read + 1 render).
+    // Quiet publisher, no loaded m.room.member and no bound router.
+    coderPublishes = true;
+    fireState(MINDROOM_SERVER_EVENT, CODER);
+    expect(result.current.find((a) => a.userId === CODER)?.roomIds).toEqual(['!lobby']);
+    expect(canAskIn(lobby, CODER)).toBe(true);
+    coderMembership = 'leave';
+    fireState(StateEvent.RoomMember, CODER);
+    expect(result.current.some((a) => a.userId === CODER)).toBe(false);
+    expect(canAskIn(lobby, CODER)).toBe(false);
+
+    // 1. An agent joins (single-pass read + 1 render).
     reads = 0;
     const rendersBeforeAdd = renders;
+    coderMembership = 'join';
     lobbyAgents = [HELPER, SCOUT, CODER];
-    fireState(MINDROOM_SERVER_EVENT, CODER, '!lobby');
+    fireState(StateEvent.RoomMember, CODER, '!lobby');
     expect(reads).toBe(1);
     expect(renders).toBe(rendersBeforeAdd + 1);
     expect(result.current.map((a) => a.userId)).toEqual([HELPER, SCOUT, CODER]);

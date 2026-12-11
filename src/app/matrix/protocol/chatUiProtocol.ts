@@ -1,5 +1,5 @@
 import { type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent } from './agentTrustStore';
 import type { IEncryptedFile } from '../types/common';
 import { readEncryptedFile } from './encryptedFile';
 import {
@@ -254,7 +254,7 @@ export const readCanvasVersion = (
 export const readChatUiAction = (
   event: MatrixEvent,
   viewerId: string,
-  room: Pick<Room, 'roomId' | 'getMember'>
+  room: Pick<Room, 'roomId' | 'getMember' | 'myUserId' | 'currentState'>
 ): ChatUiAction | undefined => {
   const eventId = event.getId();
   const sender = event.getSender();
@@ -265,7 +265,7 @@ export const readChatUiAction = (
     event.getRoomId() !== room.roomId ||
     event.isRedacted() ||
     event.status ||
-    !isMindroomAgentUserIdForViewer(sender, viewerId) ||
+    !isTrustedMindroomAgent(sender, viewerId, room) ||
     room.getMember(sender)?.membership !== 'join' ||
     room.getMember(viewerId)?.membership !== 'join'
   ) {

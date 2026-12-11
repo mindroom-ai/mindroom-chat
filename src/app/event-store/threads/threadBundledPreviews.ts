@@ -132,7 +132,7 @@ export const getBundledThreadPreviews = (
       });
     }
     if (!event) return undefined;
-    if (!title && isFoldedSecretRequestEvent(event, room.myUserId || undefined)) return undefined;
+    if (!title && isFoldedSecretRequestEvent(event, room.myUserId, room)) return undefined;
     return event;
   };
   const latest = bundle.latest_event;

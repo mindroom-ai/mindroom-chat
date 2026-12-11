@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Box, Button, Spinner, Text } from 'folds';
@@ -13,7 +14,7 @@ import * as approvalCss from '../approvals/ThreadApprovals.css';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import {
   collectThreadApprovals,
   isPendingApproval,
@@ -229,14 +230,16 @@ function RoomJobApprovalDialog({
   );
 
   const viewerId = mx.getUserId() ?? undefined;
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const records = useMemo(() => {
     void revision;
+    void trustVersion;
     return collectThreadApprovals(room.getLiveTimeline().getEvents(), room.roomId, null).filter(
       (record) =>
-        isMindroomAgentUserIdForViewer(record.sender, viewerId) &&
+        isTrustedMindroomAgent(record.sender, viewerId, room) &&
         !ignoredUsers.includes(record.sender)
     );
-  }, [revision, room, viewerId, ignoredUsers]);
+  }, [revision, room, viewerId, ignoredUsers, trustVersion]);
 
   const candidateIds = useMemo(() => {
     if (selectedIds) return undefined;

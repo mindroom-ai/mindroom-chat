@@ -51,7 +51,7 @@ class FakeResizeObserver {
   disconnect() {}
 }
 
-const room = { roomId: '!stage:stage.test' } as Room;
+const room = { roomId: '!stage:stage.test', myUserId: '@me:stage.test' } as Room;
 const track = () => ({ attach: vi.fn(), detach: vi.fn() }) as unknown as CallVideoTrack;
 
 const person = (name: string, rest: Partial<CallParticipant> = {}): CallParticipant => ({

@@ -103,6 +103,7 @@ describe('TodoPokeMarker', () => {
           items: [{ id: 'a4\u202Ef1', priority: 'high', title: 'Check \u202Eoverride' }],
         })}
         senderDisplayName="@mindroom_maya:example.org"
+        senderId="@mindroom_maya:example.org"
       />
     );
 

@@ -1,3 +1,5 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -405,19 +407,30 @@ export const useCommandPaletteSource = ({
     [allRoomIds, directRoomIds, getRoom, myUserId]
   );
 
+  const trustVersion = useAgentTrustVersion();
   // One list per query shape, so repeated renders reuse the search index built for it.
-  const userLists = useMemo(
-    () => new Map<string, ExecutableCommandPaletteUserItem[]>(),
-    [
+  const userLists = useMemo(() => {
+    void [
       allRoomIds,
       directUsers,
       dmRoomByUserId,
       orderedRoomIds,
       selectedRoomId,
       startChat,
+      trustVersion,
       useAuthentication,
-    ]
-  );
+    ];
+    return new Map<string, ExecutableCommandPaletteUserItem[]>();
+  }, [
+    allRoomIds,
+    directUsers,
+    dmRoomByUserId,
+    orderedRoomIds,
+    selectedRoomId,
+    startChat,
+    trustVersion,
+    useAuthentication,
+  ]);
   const getUsers = useCallback(
     ({ exhaustive, includeRelatedRooms }: CommandPaletteUserQuery) => {
       const key = `${exhaustive}:${includeRelatedRooms}`;
@@ -444,6 +457,7 @@ export const useCommandPaletteSource = ({
           id: `user:${userId}`,
           kind: 'user',
           userId,
+          isAgent: isTrustedMindroomResponder(userId, myUserId, memberRoom),
           displayName: candidate.displayName ?? dm.displayName ?? localpart,
           localpart,
           dmRoomName: dm.roomName,

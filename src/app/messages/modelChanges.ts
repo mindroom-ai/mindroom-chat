@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { EventStatus, RelationType, type MatrixEvent } from 'matrix-js-sdk';
+import { EventStatus, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent, roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import {
   MODEL_RESULT,
   MODEL_SELECTION,
@@ -26,9 +26,7 @@ export type ModelChange = {
   runtimeDeviceId?: string;
 };
 
-/**
- * One line at the local echo while pending, then at the acknowledgement, with the command hidden.
- */
+/** One line at the local echo while pending, then at the acknowledgement, with the command hidden. */
 export type ModelChangePlan = {
   hiddenEventIds: ReadonlySet<string>;
   byMarkerId: ReadonlyMap<string, ModelChange>;
@@ -39,6 +37,23 @@ export const NO_MODEL_CHANGES: ModelChangePlan = {
   hiddenEventIds: new Set(),
   byMarkerId: new Map(),
 };
+
+export type TrustedRoomAccounts = {
+  room?: Room;
+  trustedAccountIds: ReadonlySet<string>;
+  /** Bound-roster trust for rows inherited from a source room. */
+  trustedAccountIdsForRoom?: (roomId: string) => ReadonlySet<string>;
+};
+
+export const selectTrustedRoomAccounts = (
+  roomId: string | undefined,
+  { room, trustedAccountIds, trustedAccountIdsForRoom }: TrustedRoomAccounts
+): ReadonlySet<string> | undefined =>
+  !room || roomId === room.roomId
+    ? trustedAccountIds
+    : roomId
+      ? trustedAccountIdsForRoom?.(roomId)
+      : undefined;
 
 /**
  * The root of the thread a message is in by the relation the event itself was sent with, which no
@@ -146,35 +161,43 @@ const pendingChange = (
  * Other replies and commands keep their rows, including pairs where either row must stay as it is
  * (`keeps`): one the route or a jump opened, one a plugin hides, or one a fork links to.
  */
-export const planModelChanges = ({
-  events,
-  getContent,
-  trustedAccountIds,
-  ignored,
-  keeps,
-  viewerId,
-  now = Date.now(),
-}: {
-  events: readonly MatrixEvent[];
-  getContent: (event: MatrixEvent) => Record<string, unknown>;
-  trustedAccountIds: ReadonlySet<string>;
-  ignored: ReadonlySet<string>;
-  keeps: (eventId: string) => boolean;
-  viewerId?: string;
-  now?: number;
-}): ModelChangePlan => {
-  if (trustedAccountIds.size === 0) return NO_MODEL_CHANGES;
+export const planModelChanges = (
+  input: TrustedRoomAccounts & {
+    events: readonly MatrixEvent[];
+    getContent: (event: MatrixEvent) => Record<string, unknown>;
+    ignored: ReadonlySet<string>;
+    keeps: (eventId: string) => boolean;
+    viewerId?: string;
+    now?: number;
+  }
+): ModelChangePlan => {
+  const {
+    events,
+    getContent,
+    room,
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    ignored,
+    keeps,
+    viewerId,
+    now = Date.now(),
+  } = input;
+  if (trustedAccountIds.size === 0 && !trustedAccountIdsForRoom) return NO_MODEL_CHANGES;
+  const fromAgent = (sender: string, roomId?: string) =>
+    selectTrustedRoomAccounts(roomId, input)?.has(sender) ||
+    isTrustedMindroomAgent(sender, viewerId, roomTrustContextFor(roomId, room));
   const pending = new Map<string, { change: ModelChange; expiresAt: number }>();
   if (
+    trustedAccountIds.size > 0 &&
     viewerId &&
     !ignored.has(viewerId) &&
-    !trustedAccountIds.has(viewerId) &&
-    !isMindroomAgentUserId(viewerId)
+    !fromAgent(viewerId, room?.roomId)
   ) {
     for (const command of events) {
       const id = command.getId();
       if (
         !id ||
+        (room && command.getRoomId() !== room.roomId) ||
         command.getSender() !== viewerId ||
         !command.getTxnId() ||
         command.getType() !== 'm.room.message' ||
@@ -201,7 +224,7 @@ export const planModelChanges = ({
       (MODEL_RESULT in event.getOriginalContent() || (pending.size > 0 && !!event.replyEventId)) &&
       !event.isRedacted() &&
       !!sender &&
-      trustedAccountIds.has(sender) &&
+      selectTrustedRoomAccounts(event.getRoomId(), input)?.has(sender) &&
       !ignored.has(sender)
     );
   });
@@ -249,8 +272,7 @@ export const planModelChanges = ({
       command.isRedacted() ||
       command.getRoomId() !== result.room_id ||
       ignored.has(senderId) ||
-      trustedAccountIds.has(senderId) ||
-      isMindroomAgentUserId(senderId) ||
+      fromAgent(senderId, result.room_id) ||
       (command.isEncrypted() && !ack.isEncrypted()) ||
       threadRootOf(command) !== result.thread_id ||
       !isAppliedCommand(command, getContent(command), result)

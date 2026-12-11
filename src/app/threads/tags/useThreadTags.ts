@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useEffect, useMemo } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -52,7 +53,11 @@ export const useThreadTags = (room: Room, threadRootId?: string): ThreadTagsStat
   const pendingVersion = usePendingThreadTagsVersion();
   const pinnedEventIds = usePinnedEventIds(room);
 
-  const aggregated = useMemo(() => aggregateThreadTagEvents(events), [events]);
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const aggregated = useMemo(() => {
+    void trustVersion;
+    return aggregateThreadTagEvents(events);
+  }, [events, trustVersion]);
   const liveContent = (threadRootId && aggregated.get(threadRootId)) || EMPTY_CONTENT;
   const content = useMemo(
     () =>

@@ -102,6 +102,7 @@ const rootEvent = new MatrixEvent({
 });
 const room = {
   roomId: '!room:test',
+  myUserId: '@me:test',
   getThread: () => undefined,
   findEventById: () => rootEvent,
 } as unknown as Room;
@@ -412,7 +413,7 @@ describe('ThreadActionsMenu rows', () => {
 
 describe("ThreadActionsMenu's sections", () => {
   it('groups open-thread actions with unlabelled triage on top and dividers between sections', () => {
-    state.members = [{ userId: '@mindroom_research:example.org', membership: 'join' }];
+    state.members = [{ userId: '@mindroom_research:test', membership: 'join' }];
     renderMenu({ onHideDetails: () => undefined });
 
     expect(menuLayout()).toEqual([
@@ -461,7 +462,7 @@ describe("ThreadActionsMenu's sections", () => {
   });
 
   it('traverses items across MenuGroups including MenuSwitchEntry with ArrowDown and ArrowUp', () => {
-    state.members = [{ userId: '@mindroom_research:example.org', membership: 'join' }];
+    state.members = [{ userId: '@mindroom_research:test', membership: 'join' }];
     renderMenu({ onHideDetails: () => undefined });
     const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
     const step = (key: string) => {
@@ -589,7 +590,7 @@ describe("ThreadActionsMenu's tool calls switch", () => {
   afterEach(() => clearToolCallOverrides(SESSION));
 
   it('shows or hides the tool calls of this thread only in place without closing the menu', () => {
-    state.members = [{ userId: '@mindroom_research:example.org', membership: 'join' }];
+    state.members = [{ userId: '@mindroom_research:test', membership: 'join' }];
     const onClose = vi.fn();
     renderMenu({ onClose });
     expect(entry()?.getAttribute('role')).toBe('menuitemcheckbox');
@@ -618,7 +619,7 @@ describe("ThreadActionsMenu's tool calls switch", () => {
   });
 
   it('is there while an agent is still invited, as in the room menu', () => {
-    state.members = [{ userId: '@mindroom_research:example.org', membership: 'invite' }];
+    state.members = [{ userId: '@mindroom_research:test', membership: 'invite' }];
     renderMenu();
     expect(entry()?.textContent).toBe('Show Tool Calls');
   });

@@ -73,6 +73,7 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
     },
     room: {
       roomId: '!room:example.org',
+      myUserId: '@alice:example.org',
       hasEncryptionStateEvent: () => roomState.roomEncrypted,
       getMembers: () => roomState.members,
       getMember: (userId: string) => roomState.members.find((member) => member.userId === userId),

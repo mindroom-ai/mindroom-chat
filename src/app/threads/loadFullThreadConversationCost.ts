@@ -19,7 +19,7 @@ import {
 import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import {
   getAiRunInfo,
   getAiRunTokenCounts,
@@ -162,9 +162,14 @@ const costCache = (mx: MatrixClient, shutdown: AbortSignal) => {
     // Sync may have suppressed edits from a blocked sender since the snapshot was read.
     if (event.getType() === (EventType.IgnoredUserList as string)) dispose();
   };
+  const stopTrust = subscribeAgentTrust((roomId) => {
+    if (roomId) onDeleteRoom(roomId);
+    else dispose();
+  }, mx);
   function dispose() {
     entries.clear();
     unsubscribe();
+    stopTrust();
     mx.off(ClientEvent.AccountData, onAccountData);
     shutdown.removeEventListener('abort', dispose);
     costCaches.delete(mx);
@@ -205,7 +210,14 @@ export const watchConversationCost = (
   const cached = bypassCache ? undefined : lookupCache(args);
   let scope: CostScope | undefined = cached;
   let threads = scope?.threads ?? new Map<string, Set<string>>();
-  const isTrustedSender = (userId: string) => isMindroomAgentUserIdForViewer(userId, viewerId);
+  const isTrustedSender = (userId: string, event: MatrixEvent) => {
+    const id = event.getRoomId();
+    return isTrustedMindroomAgent(
+      userId,
+      viewerId,
+      id && id !== room.roomId ? mx.getRoom(id) : room
+    );
+  };
   const redactions = new Map<string, MatrixEvent>();
   // Only IDs are queued during a drain. No sync object can extend the detached snapshot.
   const touched = new Set<string>();
@@ -375,9 +387,14 @@ export const watchConversationCost = (
     if (threads.has(id) || displayed?.threads.has(id)) refresh({ clear: true });
   };
   const unsubscribe = subscribe(mx, { onEvent, onDecrypted, onReset, onMembership, onDeleteRoom });
+  const stopTrust = subscribeAgentTrust((id) => {
+    if (!id || id === room.roomId || threads.has(id) || displayed?.threads.has(id))
+      refresh({ clear: true });
+  }, mx);
   const stop = () => {
     read.abort();
     unsubscribe();
+    stopTrust();
     lifetime.removeEventListener('abort', stop);
     shutdown.removeEventListener('abort', stop);
   };

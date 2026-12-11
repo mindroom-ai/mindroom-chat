@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { Avatar, Icon, Icons, Text, toRem } from 'folds';
 import { useResizeObserver } from '../lib/hooks/useResizeObserver';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { NameWithUserId } from '../matrix/NameWithUserId';
 import type { CallParticipant } from './RoomCall';
 import { CallMemberAvatar, CallTile, ScreenTile, useCallMemberProfile } from './CallTile';
@@ -141,6 +142,7 @@ type VoiceStageProps = { room: Room; people: CallParticipant[]; microphone: bool
  */
 function VoiceStage({ room, people: devices, microphone }: VoiceStageProps) {
   const { t } = useTranslation();
+  useAgentTrustVersion(room.roomId);
   const people = byPerson(devices);
   const others = people.filter((participant) => !participant.local);
   const speaker = others.find((participant) => participant.speaking);
@@ -159,7 +161,7 @@ function VoiceStage({ room, people: devices, microphone }: VoiceStageProps) {
   // Agents listen while nobody talks; quiet people are just quiet, so nothing is said of them. An
   // agent the call still waits for is not listening yet: its face says it is awaited.
   const agentsOnly = others.every(
-    ({ userId, connected }) => connected && isMindroomAgentUserId(userId)
+    ({ userId, connected }) => connected && isTrustedMindroomResponder(userId, room.myUserId, room)
   );
   let status: ReactNode;
   if (speaker) status = <SpeakingLine room={room} userId={speaker.userId} />;

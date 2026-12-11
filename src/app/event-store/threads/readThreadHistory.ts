@@ -52,7 +52,7 @@ export type ThreadHistorySources = {
   cutoffEventId?: string;
   liveEvents?: readonly MatrixEvent[];
   redactions?: readonly MatrixEvent[];
-  isTrustedSender?: (userId: string) => boolean;
+  isTrustedSender?: (userId: string, event: MatrixEvent) => boolean;
   ignoredUserIds?: ReadonlySet<string>;
   onThread?: (roomId: string, threadId: string) => void;
 };
@@ -100,7 +100,10 @@ const readHop = async (
     );
   const fetchRelations = (relation: Parameters<typeof fetchCostRelations>[1], eventId = threadId) =>
     to(
-      fetchCostRelations({ mx, scheduler, roomId: room.roomId, eventId, mapEvent, signal }, relation)
+      fetchCostRelations(
+        { mx, scheduler, roomId: room.roomId, eventId, mapEvent, signal },
+        relation
+      )
     );
   // /relations doesn't contain the root. Read it in parallel and cancel on close or shutdown.
   const initial = await whileReading(
@@ -146,7 +149,7 @@ const readHop = async (
   const fallbackEdits = new Map<string, MatrixEvent[]>();
   const trusted = (event: MatrixEvent) => {
     const sender = event.getSender() ?? '';
-    return isTrustedSender(sender) && !ignoredUserIds?.has(sender);
+    return isTrustedSender(sender, event) && !ignoredUserIds?.has(sender);
   };
   // Local edits are evidence only; rendering may have folded stale metadata into their content.
   for (const row of local) {

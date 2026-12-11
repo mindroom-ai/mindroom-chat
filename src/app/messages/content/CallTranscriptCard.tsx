@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EventType, type MatrixClient, type Room, type RoomMember } from 'matrix-js-sdk';
@@ -10,10 +11,7 @@ import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
-import {
-  isMindroomAgentUserId,
-  isMindroomAgentUserIdForViewer,
-} from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import {
   callTranscriptSpeakersTrusted,
@@ -64,16 +62,19 @@ const useSpeakersFromServer = (
 ): ReadonlySet<string> => {
   const [found, setFound] = useState(NOBODY);
   const { callId, turns } = transcript;
+  const trustVersion = useAgentTrustVersion(roomId);
   const unlistedKey = useMemo(() => {
-    const posted = isMindroomAgentUserIdForViewer(sender, client.getUserId() ?? undefined);
+    void trustVersion;
+    const viewer = client.getUserId();
+    const posted = isTrustedMindroomAgent(sender, viewer, roomId);
     if (callId === undefined || !posted) return '';
     const listed = new Set(members.map((member) => member.userId));
     const speakers = new Set(turns.map((turn) => turn.sender));
     return [...speakers]
-      .filter((userId) => !listed.has(userId) && !isMindroomAgentUserId(userId))
+      .filter((userId) => !listed.has(userId) && !isTrustedMindroomAgent(userId, viewer, roomId))
       .sort()
       .join('\0');
-  }, [callId, client, members, sender, turns]);
+  }, [callId, client, members, roomId, sender, trustVersion, turns]);
   useEffect(() => {
     if (!roomId || !unlistedKey) return undefined;
     let current = true;
@@ -270,7 +271,9 @@ export function CallTranscriptCard({
   // The room's members load in the background; a speaker who joins them later is trusted then.
   const members = useRoomMembers(client, roomId ?? '');
   const fromServer = useSpeakersFromServer(client, transcript, sender, roomId, members);
+  const trustVersion = useAgentTrustVersion(roomId);
   const trusted = useMemo(() => {
+    void trustVersion;
     const counted = speakerMemberships(transcript);
     const speakers = new Set(
       members
@@ -281,9 +284,10 @@ export function CallTranscriptCard({
       transcript,
       sender,
       client.getUserId() ?? undefined,
-      (userId) => speakers.has(userId) || fromServer.has(userId)
+      (userId) => speakers.has(userId) || fromServer.has(userId),
+      room ?? roomId
     );
-  }, [client, fromServer, members, sender, transcript]);
+  }, [client, fromServer, members, room, roomId, sender, transcript, trustVersion]);
   if (!trusted) return <>{fallback}</>;
 
   return (

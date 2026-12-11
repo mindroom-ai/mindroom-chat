@@ -1,3 +1,5 @@
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -83,6 +85,7 @@ export const useCommandPalettePeople: UseCommandPalettePeople = (text, enabled) 
   const useAuthentication = useMediaAuthentication();
   const startChat = useStartDirectChat();
   const myUserId = client.getSafeUserId();
+  const trustVersion = useAgentTrustVersion();
   const term = text.trim();
   const settled = useSettledText(term, COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS);
   const asking = enabled && term.length > 0 && settled === term;
@@ -117,12 +120,14 @@ export const useCommandPalettePeople: UseCommandPalettePeople = (text, enabled) 
   const offerTyped = (status === 'done' || status === 'error') && typedId !== undefined;
   const typedInfo = offerTyped ? profile.data : undefined;
   const items = useMemo(() => {
+    void trustVersion;
     const toItem = (user: ServerUserDirectoryUser, typed: boolean) => {
       const localpart = getMxIdLocalPart(user.userId) ?? user.userId;
       const item: ExecutableCommandPaletteUserItem = {
         id: `user:${user.userId}`,
         kind: 'user',
         userId: user.userId,
+        isAgent: isTrustedMindroomResponder(user.userId, myUserId),
         displayName: user.displayName ?? localpart,
         localpart,
         avatarUrl: getCommandPaletteAvatarUrl(client, user.avatarMxcUrl, useAuthentication),
@@ -149,7 +154,17 @@ export const useCommandPalettePeople: UseCommandPalettePeople = (text, enabled) 
       );
     }
     return rows;
-  }, [client, found, myUserId, offerTyped, startChat, typedId, typedInfo, useAuthentication]);
+  }, [
+    client,
+    found,
+    myUserId,
+    offerTyped,
+    startChat,
+    trustVersion,
+    typedId,
+    typedInfo,
+    useAuthentication,
+  ]);
 
   return useMemo(() => ({ status, items }), [items, status]);
 };

@@ -12,10 +12,13 @@ import {
   isSilentScheduledRawEvent,
 } from '../../matrix/protocol/silentScheduleRun';
 
-const isStreamingEdit = (edit: MatrixEvent): boolean => {
+const isStreamingEdit = (edit: MatrixEvent, roomId: string): boolean => {
   if (!isUnreadableYet(edit)) return isAiRunStreaming(edit.getContent());
   // After a failed decryption, getContent() is the SDK's error placeholder, not the wire status.
-  return canReadAgentWireMetadata(edit.getSender()) && isAiRunStreaming(edit.getWireContent());
+  return (
+    canReadAgentWireMetadata(edit.getSender(), edit.getRoomId?.() ?? roomId) &&
+    isAiRunStreaming(edit.getWireContent())
+  );
 };
 
 // An agent's reply counts from when it was sent, not from each edit while it streams.
@@ -27,7 +30,7 @@ export const getThreadEditActivityTs = (
   edit &&
   (!target || edit.getSender() === target.getSender()) &&
   !isSilentScheduledEvent(edit, room) &&
-  !isStreamingEdit(edit)
+  !isStreamingEdit(edit, room.roomId)
     ? edit.getTs()
     : undefined;
 
@@ -70,7 +73,10 @@ const getBundledThreadLatestEventTs = (
   const latestEditTs =
     latestEdit &&
     !isSilentScheduledRawEvent(latestEdit, room) &&
-    !isAiRunStreaming(latestEdit.content ?? {})
+    !(
+      canReadAgentWireMetadata(latestEdit.sender, room.roomId) &&
+      isAiRunStreaming(latestEdit.content ?? {})
+    )
       ? getPositiveTs(latestEdit.origin_server_ts)
       : undefined;
 

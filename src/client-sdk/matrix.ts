@@ -5,8 +5,11 @@
 // the URLs the app's media use.
 // Like `/core` it only grows, and each addition raises CLIENT_PLUGIN_API_VERSION.
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { useAgentTrustVersion } from '../app/matrix/hooks/useAgentTrustVersion';
+import { useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { getPowersLevelFromMatrixEvent, usePowerLevels } from '../app/matrix/hooks/usePowerLevels';
 import { getRoomCreators, useRoomCreators } from '../app/matrix/hooks/useRoomCreators';
+import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 import {
   getRoomPermissionsAPI,
   useRoomPermissions as useAppRoomPermissions,
@@ -15,10 +18,42 @@ import { mxcUrlToHttp as appMxcUrlToHttp } from '../app/matrix/mediaUrl';
 import { getStateEvent } from '../app/matrix/room';
 import { StateEvent } from '../app/matrix/types/room';
 
+import {
+  hasActiveRoomMindroomAgent,
+  isTrustedMindroomAgent,
+} from '../app/matrix/protocol/agentTrustStore';
+
+export { hasActiveRoomMindroomAgent, useAgentTrustVersion, useRoomMembers };
+
+/** Whether this room's viewing account can trust agent-authored metadata from `userId`. */
+export const isRoomMindroomAgent = (room: Room, userId: unknown): boolean =>
+  isTrustedMindroomAgent(userId, room.myUserId, room);
+
+/** The answer `isRoomMindroomAgent` gives, rendered again when the room's agent trust changes. */
+export const useRoomMindroomAgent = (room: Room | null | undefined, userId: unknown): boolean => {
+  useAgentTrustVersion(room?.roomId);
+  return !!room && isRoomMindroomAgent(room, userId);
+};
+
+/** Whether a trusted agent has joined or been invited, following membership and agent trust. */
+export const useHasActiveRoomMindroomAgent = (room: Room | null | undefined): boolean => {
+  const activeClient = useOptionalMatrixClient();
+  const client = room?.client ?? activeClient;
+  const members = useRoomMembers(client as MatrixClient, client && room ? room.roomId : undefined);
+  // Keep the trust subscription alive through client disposal so it sees discovery revoked.
+  useAgentTrustVersion(room?.roomId);
+  return (
+    !!room &&
+    hasActiveRoomMindroomAgent(
+      room,
+      client?.getRoom?.(room.roomId) === room ? members : room.getMembers()
+    )
+  );
+};
+
 export { AuthenticatedImage } from '../app/avatars/AuthenticatedImage';
 export { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 export { useMediaAuthentication } from '../app/matrix/hooks/useMediaAuthentication';
-export { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 export { getMemberDisplayName } from '../app/matrix/room';
 export {
   hasActiveMindroomAgent,

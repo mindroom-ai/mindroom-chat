@@ -15,6 +15,7 @@ import { isRecord } from '../../lib/isRecord';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { findPlacedEvent } from '../../matrix/room';
 import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduledWork';
 import {
@@ -406,12 +407,18 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
   threadChanges.forEach((name) => room.on(name, onThread));
   roomChanges.forEach((name) => room.on(name, onEvent));
   clientChanges.forEach((name) => client.on(name, onEvent));
+  const unsubscribeTrust = subscribeAgentTrust((changedRoomId) => {
+    if (changedRoomId && changedRoomId !== room.roomId) return;
+    delete catalog.snapshot;
+    invalidate(room, catalog, true);
+  }, client);
   // Registering can call dispose synchronously if the client closed during setup.
   let unsubscribeClose: (() => void) | undefined = undefined;
   const dispose = (id?: string) => {
     if ((id && id !== room.roomId) || catalogs.get(room) !== catalog) return;
     unsubscribeClose?.();
     unsubscribeRevocation();
+    unsubscribeTrust();
     client.removeListener(ClientEvent.DeleteRoom, dispose);
     catalogs.delete(room);
     catalog.unsubscribeRecovery?.();

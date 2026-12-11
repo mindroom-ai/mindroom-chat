@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
@@ -22,7 +22,17 @@ import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
 import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
-import { useDiscoverableMindroomAgents } from './useDiscoverableMindroomAgents';
+import {
+  getAgentTrustVersion,
+  isTrustedMindroomAgent,
+  publishKnownMindroomAgents,
+  registerTrustClient,
+} from '../../matrix/protocol/agentTrustStore';
+import {
+  DiscoverableMindroomAgentsFeature,
+  useDiscoverableMindroomAgents,
+  useKnownMindroomAgents,
+} from './useDiscoverableMindroomAgents';
 
 const VIEWER = '@alice:example.org';
 const HELPER = '@helper:example.org';
@@ -55,7 +65,8 @@ const deferredResponse = () => {
 };
 const clients = new Set<MatrixClient>();
 let queryClient: QueryClient;
-const client = () => createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+const client = () =>
+  createClient({ baseUrl: 'https://example.org', userId: VIEWER, accessToken: 'test' });
 const addRoom = (mx: MatrixClient, name: string, carrier?: string, origin?: string) => {
   const room = new Room(`!${name}:example.org`, mx, VIEWER);
   const event = (type: string, sender: string, content: Record<string, unknown>) =>
@@ -73,6 +84,20 @@ const addRoom = (mx: MatrixClient, name: string, carrier?: string, origin?: stri
   return room;
 };
 
+const addPeers = (room: Room, ...peers: string[]) =>
+  room.currentState.setStateEvents(
+    peers.map(
+      (sender) =>
+        new MatrixEvent({
+          room_id: room.roomId,
+          type: 'm.room.member',
+          sender,
+          state_key: sender,
+          content: { membership: 'join' },
+        })
+    )
+  );
+
 const bindRouter = (room: Room, router: string) => {
   const state = { room_id: room.roomId, state_key: '', sender: router };
   room.currentState.setStateEvents([
@@ -86,9 +111,8 @@ const bindRouter = (room: Room, router: string) => {
   ]);
 };
 
-const mount = (
+const wrapperFor = (
   mx: MatrixClient,
-  room: Room,
   computers?: NonNullable<ClientConfig['mindroom']>['computers'],
   preference: string | null = null
 ) => {
@@ -96,7 +120,7 @@ const mount = (
   const store = createStore();
   store.set(getComputerServicePreferenceAtom(VIEWER), preference);
   const config: ClientConfig = { mindroom: { computers } };
-  const wrapper = ({ children }: { children: ReactNode }) => (
+  return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <Provider store={store}>
         <MatrixClientProvider value={mx}>
@@ -105,12 +129,22 @@ const mount = (
       </Provider>
     </QueryClientProvider>
   );
-  return renderHook(useDiscoverableMindroomAgents, { initialProps: room, wrapper });
 };
+
+const mount = (
+  mx: MatrixClient,
+  room: Room | undefined,
+  computers?: NonNullable<ClientConfig['mindroom']>['computers'],
+  preference?: string | null
+) =>
+  renderHook(useDiscoverableMindroomAgents, {
+    initialProps: room,
+    wrapper: wrapperFor(mx, computers, preference),
+  });
 
 beforeEach(() => {
   queryClient = new QueryClient();
-  vi.mocked(readOpenIdBinding).mockResolvedValue(true);
+  vi.mocked(readOpenIdBinding).mockClear().mockResolvedValue(true);
   send.mockReset().mockImplementation(async () => Response.json(agents()));
   probe
     .mockReset()
@@ -127,25 +161,277 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it('queries a hybrid room backend only once when it matches the deployment URL', async () => {
+it('updates the invite roster when discovery publishes a prefix agent outside joined rooms', () => {
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    const { result } = renderHook(() => useKnownMindroomAgents(), { wrapper: wrapperFor(mx) });
+    const trustVersion = getAgentTrustVersion();
+    expect(result.current.size).toBe(0);
+
+    act(() => publishKnownMindroomAgents(mx, new Set([OTHER_AGENT])));
+    expect(result.current).toEqual(new Set([OTHER_AGENT]));
+    expect(getAgentTrustVersion()).toBe(trustVersion);
+
+    act(dispose);
+    expect(result.current.size).toBe(0);
+  } finally {
+    dispose();
+  }
+});
+
+it('refreshes and revokes discovery trust without remounting or changing focus', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    send.mockImplementation(async () => Response.json(agents(TEAM)));
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(isTrustedMindroomAgent(TEAM, VIEWER)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+  }
+});
+
+it.each([401, 403])('withdraws only the roster that returns a final %s', async (status) => {
+  vi.useFakeTimers();
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  const shared = '@shared:example.org';
+  const roster = (ids: string[]) =>
+    Response.json({ agents: ids.map((user_id) => ({ user_id, kind: 'agent' })) });
+  try {
+    send.mockImplementation(async (origin) =>
+      roster(origin === DEPLOYMENT ? [HELPER, shared] : [TEAM, shared])
+    );
+    const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT }, PERSONAL);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(result.current).toEqual(new Set([HELPER, TEAM, shared]));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+
+    send.mockImplementation(async (origin) =>
+      origin === DEPLOYMENT ? new Response(null, { status }) : roster([TEAM, shared])
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(result.current).toEqual(new Set([TEAM, shared]));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(isTrustedMindroomAgent(shared, VIEWER)).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
+it('retries a failed shell discovery when Invite opens', async () => {
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    send.mockImplementationOnce(async () => new Response(null, { status: 503 }));
+    mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: ['discoverable-mindroom-agents'], exact: false })?.state.status
+      ).toBe('error')
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const { result } = renderHook(useKnownMindroomAgents, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        </QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.has(HELPER)).toBe(true));
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+  }
+});
+
+it('always probes the foreground room Matrix carrier even when direct HTTP answers', async () => {
   const mx = client();
   const apiUrl = 'https://api.example.org';
   const room = addRoom(mx, 'room', agent, apiUrl);
   addRoom(mx, 'same-deployment', agent, apiUrl);
-  const request = vi.spyOn(MindroomTransport.prototype, 'withResponse');
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async () => Response.json(agents(TEAM)));
   const { result } = mount(mx, room, { apiUrl, trustedApiUrls: [apiUrl] });
-  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
   expect(send).toHaveBeenCalledExactlyOnceWith(
     apiUrl,
     PATH,
     expect.objectContaining({ method: 'GET', redirect: 'error' })
   );
-  expect(request).toHaveBeenCalledTimes(1);
-  expect(request.mock.contexts[0]).toMatchObject({
-    key: `hybrid:${apiUrl}|room:${room.roomId}`,
+  expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
+    PATH,
+    expect.objectContaining({ carrier: 'matrix', background: false })
+  );
+  expect(matrixSend.mock.calls[0]?.[1]).toMatchObject({
+    directTimeoutMs: 8_000,
+    timeoutMs: 30_000,
   });
-  expect(request.mock.calls[0]?.[1]).toMatchObject({ directTimeoutMs: 8_000, timeoutMs: 30_000 });
-  expect(request.mock.calls[0]?.[1].background).not.toBe(true);
+  expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
+});
+
+it.each([false, true])(
+  'promotes an in-flight background probe (cached roster: %s)',
+  async (cached) => {
+    const mx = client();
+    const room = addRoom(mx, 'carrier', agent);
+    const foreground = deferredResponse();
+    const Wrapper = wrapperFor(mx);
+    const Invite = () => {
+      useKnownMindroomAgents(room);
+      return null;
+    };
+    const tree = (open: boolean) => (
+      <Wrapper>
+        <DiscoverableMindroomAgentsFeature />
+        {open && <Invite />}
+      </Wrapper>
+    );
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockImplementation((_path, init) => {
+        if (!init?.background) return foreground.promise;
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            {
+              once: true,
+            }
+          );
+        });
+      });
+    if (cached) matrixSend.mockResolvedValueOnce(Response.json(agents()));
+    const view = render(tree(false));
+    if (cached) {
+      await waitFor(() =>
+        expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual([
+          [expect.any(Array), [HELPER]],
+        ])
+      );
+      act(() => {
+        void queryClient.refetchQueries();
+      });
+    }
+    const backgroundCall = cached ? 1 : 0;
+    await waitFor(() =>
+      expect(matrixSend.mock.calls[backgroundCall]?.[1]).toMatchObject({ background: true })
+    );
+    const signal = matrixSend.mock.calls[backgroundCall]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    await act(async () => view.rerender(tree(true)));
+    expect(signal?.aborted).toBe(true);
+    expect(matrixSend.mock.calls[backgroundCall + 1]?.[1]).toMatchObject({ background: false });
+    expect(matrixSend).toHaveBeenCalledTimes(backgroundCall + 2);
+
+    const foregroundSignal = matrixSend.mock.calls[backgroundCall + 1]?.[1]?.signal;
+    view.rerender(tree(false));
+    await act(async () => view.rerender(tree(true)));
+    expect(foregroundSignal?.aborted).toBe(false);
+    expect(matrixSend).toHaveBeenCalledTimes(backgroundCall + 2);
+    await act(async () => foreground.resolve(Response.json(agents(TEAM))));
+  }
+);
+
+it.each(['empty', 'denied'])(
+  'keeps a Matrix roster after Invite closes, until it becomes %s',
+  async (revocation) => {
+    const mx = client();
+    const room = addRoom(mx, 'carrier', agent, DEPLOYMENT);
+    addRoom(mx, 'unprobed', OTHER_AGENT, DEPLOYMENT);
+    const stopTrust = registerTrustClient(mx);
+    const Wrapper = wrapperFor(mx, { apiUrl: DEPLOYMENT, trustedApiUrls: [DEPLOYMENT] });
+    const Invite = () => <div>{[...useKnownMindroomAgents(room)].join(',')}</div>;
+    const tree = (open: boolean) => (
+      <Wrapper>
+        <DiscoverableMindroomAgentsFeature />
+        {open && <Invite />}
+      </Wrapper>
+    );
+    send.mockImplementation(async () => Response.json({ agents: [] }));
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json(agents()))
+      .mockResolvedValueOnce(
+        revocation === 'empty' ? Response.json({ agents: [] }) : new Response(null, { status: 403 })
+      );
+    try {
+      const view = render(tree(false));
+      await waitFor(() =>
+        expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual([
+          [expect.any(Array), []],
+        ])
+      );
+      expect(matrixSend).not.toHaveBeenCalled();
+      view.rerender(tree(true));
+      await view.findByText(HELPER);
+      view.rerender(tree(false));
+      expect(isTrustedMindroomAgent(HELPER, VIEWER, room)).toBe(true);
+
+      await act(async () => queryClient.refetchQueries({ type: 'active' }));
+      await waitFor(() => expect(isTrustedMindroomAgent(HELPER, VIEWER, room)).toBe(false));
+      expect(matrixSend.mock.contexts).toMatchObject([
+        { target: { roomId: room.roomId } },
+        { target: { roomId: room.roomId } },
+      ]);
+    } finally {
+      stopTrust();
+    }
+  }
+);
+
+it('removes the exact Invite registration when overlapping A, B, A rooms close', async () => {
+  const mx = client();
+  const a = addRoom(mx, 'a', agent);
+  const b = addRoom(mx, 'b', OTHER_AGENT);
+  const Wrapper = wrapperFor(mx);
+  const Invite = ({ room }: { room: Room }) => {
+    useKnownMindroomAgents(room);
+    return null;
+  };
+  const tree = (oldA: boolean, showB: boolean, newA: boolean) => (
+    <Wrapper>
+      <DiscoverableMindroomAgentsFeature />
+      {oldA && <Invite room={a} />}
+      {showB && <Invite room={b} />}
+      {newA && <Invite room={a} />}
+    </Wrapper>
+  );
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async () => Response.json(agents()));
+  const view = render(tree(true, false, false));
+  await waitFor(() =>
+    expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual([
+      [expect.any(Array), [HELPER]],
+      [expect.any(Array), [HELPER]],
+    ])
+  );
+  view.rerender(tree(true, true, false));
+  view.rerender(tree(true, true, true));
+
+  const expectForeground = async (room: Room) => {
+    matrixSend.mockClear();
+    await act(async () => queryClient.refetchQueries({ type: 'active' }));
+    expect(matrixSend).toHaveBeenCalledTimes(2);
+    const foreground = matrixSend.mock.calls.findIndex(([, init]) => init?.background === false);
+    expect(matrixSend.mock.contexts[foreground]).toMatchObject({ target: { roomId: room.roomId } });
+  };
+  view.rerender(tree(false, true, true));
+  await expectForeground(a);
+  view.rerender(tree(false, true, false));
+  await expectForeground(b);
 });
 
 it.each([true, false])(
@@ -245,7 +531,7 @@ it('waits for the matching primary query and treats an empty 200 as success', as
   expect(matrixSend).not.toHaveBeenCalled();
 });
 
-it('falls back to the current room Matrix carrier when its direct endpoint returns 404', async () => {
+it('discovers the foreground room over Matrix without waiting for direct HTTP', async () => {
   const mx = client();
   const room = addRoom(mx, 'current', agent);
   const primary = deferredResponse();
@@ -255,19 +541,17 @@ it('falls back to the current room Matrix carrier when its direct endpoint retur
     .mockResolvedValue(Response.json(agents()));
   const { result } = mount(mx, room, { apiUrl: DEPLOYMENT });
 
-  await act(async () => {});
-  expect(matrixSend).not.toHaveBeenCalled();
-  await act(async () => primary.resolve(new Response(null, { status: 404 })));
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  await act(async () => primary.resolve(new Response(null, { status: 404 })));
   expect(send).toHaveBeenCalledTimes(1);
   expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
     PATH,
-    expect.objectContaining({ carrier: 'matrix', background: true })
+    expect.objectContaining({ carrier: 'matrix', background: false })
   );
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
 });
 
-it('only probes one Matrix room per bound router after a shared direct endpoint returns 404', async () => {
+it('tries distinct peer sets sharing a bound router when the older room fails', async () => {
   const mx = client();
   const room = addRoom(mx, 'current', agent);
   const other = addRoom(mx, 'other', OTHER_AGENT);
@@ -276,34 +560,202 @@ it('only probes one Matrix room per bound router after a shared direct endpoint 
   send.mockResolvedValueOnce(new Response(null, { status: 404 }));
   const matrixSend = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
-    .mockResolvedValue(Response.json(agents()));
-  const { result } = mount(mx, room, { apiUrl: DEPLOYMENT });
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(agents()));
+  const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
 
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
   expect(send).toHaveBeenCalledTimes(1);
-  expect(matrixSend).toHaveBeenCalledTimes(1);
+  expect(matrixSend.mock.contexts).toMatchObject([
+    { target: { roomId: room.roomId } },
+    { target: { roomId: other.roomId } },
+  ]);
 });
 
-it('discovers distinct bound routers behind the same unsupported deployment URL', async () => {
+it('publishes a reachable sibling roster to Invite after the shell carrier fails', async () => {
   const mx = client();
-  const first = addRoom(mx, 'first', agent);
-  const second = addRoom(mx, 'second', OTHER_AGENT);
-  bindRouter(first, agent);
-  bindRouter(second, OTHER_AGENT);
-  send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const older = addRoom(mx, 'older', agent);
+  const reachable = addRoom(mx, 'reachable', agent);
+  bindRouter(older, agent);
+  bindRouter(reachable, agent);
+  const dispose = registerTrustClient(mx);
+  const failure = deferredResponse();
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockReturnValueOnce(failure.promise)
+    .mockResolvedValueOnce(Response.json(agents()));
+  try {
+    const shell = mount(mx, undefined);
+    await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(1));
+    const invite = renderHook(useKnownMindroomAgents, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        </QueryClientProvider>
+      ),
+    });
+    await act(async () => failure.resolve(new Response(null, { status: 503 })));
+    await waitFor(() => expect(invite.result.current).toEqual(new Set([HELPER])));
+    expect(shell.result.current).toEqual(new Set([HELPER]));
+    expect(matrixSend.mock.contexts).toMatchObject([
+      { target: { roomId: older.roomId } },
+      { target: { roomId: reachable.roomId } },
+    ]);
+    invite.unmount();
+    expect(isTrustedMindroomAgent(HELPER, VIEWER, reachable)).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
+it('promotes the Invite room when an equivalent older room has an empty roster', async () => {
+  const mx = client();
+  const older = addRoom(mx, 'older', agent);
+  const opened = addRoom(mx, 'opened', agent);
+  bindRouter(older, agent);
+  bindRouter(opened, agent);
+  const stopTrust = registerTrustClient(mx);
   const matrixSend = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
     .mockResolvedValueOnce(Response.json({ agents: [] }))
     .mockResolvedValueOnce(Response.json(agents()));
-  const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
+  const Wrapper = wrapperFor(mx);
+  const Invite = () => <div>{[...useKnownMindroomAgents(opened)].join(',')}</div>;
+  const tree = (open: boolean) => (
+    <Wrapper>
+      <DiscoverableMindroomAgentsFeature />
+      {open && <Invite />}
+    </Wrapper>
+  );
+  try {
+    const view = render(tree(false));
+    await waitFor(() =>
+      expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual(
+        expect.arrayContaining([[expect.any(Array), []]])
+      )
+    );
+    expect(matrixSend).toHaveBeenCalledTimes(1);
 
-  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(matrixSend.mock.contexts).toEqual([
-    expect.objectContaining({ target: expect.objectContaining({ roomId: first.roomId }) }),
-    expect.objectContaining({ target: expect.objectContaining({ roomId: second.roomId }) }),
+    view.rerender(tree(true));
+    await view.findByText(HELPER);
+    expect(matrixSend.mock.contexts).toMatchObject([
+      { target: { roomId: older.roomId } },
+      { target: { roomId: opened.roomId } },
+    ]);
+    expect(matrixSend.mock.calls[1]?.[1]).toMatchObject({ carrier: 'matrix', background: false });
+
+    view.rerender(tree(false));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER, opened)).toBe(true);
+  } finally {
+    stopTrust();
+  }
+});
+
+it('backs off a failed route with a healthy sibling to five minutes', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  const older = addRoom(mx, 'older', agent);
+  const reachable = addRoom(mx, 'reachable', agent);
+  bindRouter(older, agent);
+  bindRouter(reachable, agent);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockImplementation(async () => Response.json(agents()));
+  const { result } = mount(mx, undefined);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(result.current).toEqual(new Set([HELPER]));
+  expect(matrixSend).toHaveBeenCalledTimes(2);
+
+  const olderProbes = () =>
+    matrixSend.mock.contexts.filter(
+      (context) => (context as { target: { roomId: string } }).target.roomId === older.roomId
+    ).length;
+  await act(async () => vi.advanceTimersByTimeAsync(30_010));
+  expect(olderProbes()).toBe(1);
+  await act(async () => vi.advanceTimersByTimeAsync(270_010));
+  expect(olderProbes()).toBe(2);
+});
+
+it('deduplicates unbound installations by the entire unordered peer set', async () => {
+  const mx = client();
+  const third = '@mindroom_third:example.org';
+  const ab = addRoom(mx, 'ab', agent);
+  const ac = addRoom(mx, 'ac', agent);
+  const ba = addRoom(mx, 'ba', OTHER_AGENT);
+  addPeers(ab, OTHER_AGENT);
+  addPeers(ac, third);
+  addPeers(ba, agent);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json(agents()))
+    .mockResolvedValueOnce(Response.json(agents(TEAM)));
+  const { result } = mount(mx, undefined);
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
+  expect(matrixSend.mock.contexts).toMatchObject([
+    { target: { roomId: ab.roomId } },
+    { target: { roomId: ac.roomId } },
   ]);
 });
+
+it('retains S3 trust after a transient Matrix refresh failure and retries sooner', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  addRoom(mx, 'carrier', agent);
+  const dispose = registerTrustClient(mx);
+  try {
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json(agents()))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(agents(TEAM)));
+    mount(mx, undefined);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(matrixSend).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(270_010));
+    expect(matrixSend).toHaveBeenCalledTimes(2);
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(matrixSend).toHaveBeenCalledTimes(3);
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(isTrustedMindroomAgent(TEAM, VIEWER)).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
+it.each([true, false])(
+  'discovers distinct Matrix installations behind one unsupported deployment URL (bound: %s)',
+  async (bound) => {
+    const mx = client();
+    const first = addRoom(mx, 'first', agent);
+    const second = addRoom(mx, 'second', OTHER_AGENT);
+    const duplicate = addRoom(mx, 'duplicate', agent);
+    if (bound) {
+      bindRouter(first, agent);
+      bindRouter(second, OTHER_AGENT);
+      bindRouter(duplicate, agent);
+    }
+    send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json({ agents: [] }))
+      .mockResolvedValueOnce(Response.json(agents()));
+    const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
+
+    await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(matrixSend.mock.contexts).toEqual([
+      expect.objectContaining({ target: expect.objectContaining({ roomId: first.roomId }) }),
+      expect.objectContaining({ target: expect.objectContaining({ roomId: second.roomId }) }),
+    ]);
+  }
+);
 
 it('discovers a distinct bound router when the hybrid primary succeeds over Matrix', async () => {
   const mx = client();
@@ -383,7 +835,7 @@ it('discovers a second Matrix installation even when the first has an empty rost
   ]);
 });
 
-it('only probes one room per Matrix installation, even if the representative fails', async () => {
+it('stops probing equivalent rooms after the first reachable sibling', async () => {
   const mx = client();
   const first = addRoom(mx, 'first', agent);
   for (let i = 0; i < 50; i += 1) addRoom(mx, `duplicate-${i}`, agent);
@@ -396,9 +848,12 @@ it('only probes one room per Matrix installation, even if the representative fai
   const { result } = mount(mx, addRoom(mx, 'human'));
 
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
-  expect(matrixSend).toHaveBeenCalledTimes(2);
-  expect(request.mock.contexts[0]).toMatchObject({ key: matrixPeerKey(first.roomId) });
-  expect(request.mock.contexts[1]).toMatchObject({ key: matrixPeerKey('!other:example.org') });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(3));
+  expect(request.mock.contexts).toEqual([
+    expect.objectContaining({ key: matrixPeerKey(first.roomId) }),
+    expect.objectContaining({ key: matrixPeerKey('!other:example.org') }),
+    expect.objectContaining({ key: matrixPeerKey('!duplicate-0:example.org') }),
+  ]);
 });
 
 it.each([null, PERSONAL, ''])(
@@ -544,6 +999,52 @@ it('aborts and discards a late answer when the viewer changes', async () => {
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
   await act(async () => answer.resolve(Response.json(agents(TEAM))));
   expect(result.current).toEqual(new Set([HELPER]));
+});
+
+it('discovers custom agents without an open room and clears trust when the client stops', async () => {
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await waitFor(() => expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true));
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    dispose();
+  }
+  expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+});
+
+it('discovers distinct Matrix installations from the shell even with a successful direct fallback', async () => {
+  const mx = client();
+  const first = addRoom(mx, 'first', OTHER_AGENT);
+  const duplicate = addRoom(mx, 'duplicate', OTHER_AGENT);
+  bindRouter(first, OTHER_AGENT);
+  bindRouter(duplicate, OTHER_AGENT);
+  // These rooms have no published origin; both routes inherit the deployment URL.
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValue(Response.json(agents(TEAM)));
+  const dm = addRoom(mx, 'routerless-dm');
+  const dispose = registerTrustClient(mx);
+  try {
+    const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
+    expect(isTrustedMindroomAgent(TEAM, VIEWER, dm)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(matrixSend).toHaveBeenCalledTimes(1);
+    expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: first.roomId } });
+  } finally {
+    dispose();
+  }
+});
+
+it('does not discover or query rosters without an authenticated client', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
+  await act(async () => {});
+  expect(result.current.size).toBe(0);
+  expect(readOpenIdBinding).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('uses a warm legacy room over a cold room on the same deployment during cooldown', async () => {

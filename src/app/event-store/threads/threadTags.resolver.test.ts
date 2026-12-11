@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { Room } from 'matrix-js-sdk';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { getRoomThreadTagSnapshotMap } from '../../threads/tags/threadTagSnapshots';
 import { putSession } from '../../matrix/session/sessions';
 import {
   aggregateThreadTagEvents,
@@ -69,4 +72,28 @@ describe.each(FORMATS)('the resolver of a $format resolved tag', ({ stateKey, co
   it('is nobody without a sender, which leaves the thread unresolved', () => {
     expect(tagsOf(undefined)).toBeUndefined();
   });
+});
+
+it('updates cached room tag attribution when an authenticated agent is revoked', () => {
+  const custom = '@helper:example.org';
+  const roomId = '!room:example.org';
+  const event = new MatrixEvent({
+    type: MINDROOM_THREAD_TAGS_EVENT,
+    state_key: buildPerTagStateKey('$root', RESOLVED_TAG),
+    content: RESOLVED,
+    sender: custom,
+    event_id: '$tag',
+    room_id: roomId,
+  });
+  const state = { getStateEvents: () => [event] };
+  const room = { roomId, getLiveTimeline: () => ({ getState: () => state }) } as unknown as Room;
+  const resolver = () =>
+    getRoomThreadTagSnapshotMap(room).get('$root')?.content.tags[RESOLVED_TAG]?.set_by;
+  setKnownMindroomAgents(VIEWER, new Set([custom]));
+  try {
+    expect(resolver()).toBe(ALICE);
+  } finally {
+    setKnownMindroomAgents(VIEWER, new Set());
+  }
+  expect(resolver()).toBe(custom);
 });

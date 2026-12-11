@@ -172,6 +172,27 @@ export class SubagentRunStore {
     roomIds.forEach((roomId) => this.notify(roomId));
   }
 
+  /** Withdraw revoked runs from every reader, even when the sender stops sending frames. */
+  public pruneUntrusted(
+    changedRoomId: string | undefined,
+    isTrusted: (run: SubagentRun) => boolean
+  ): void {
+    for (const [roomId, runs] of this.rooms) {
+      if (changedRoomId && roomId !== changedRoomId) continue;
+      let changed = false;
+      for (const [runId, run] of runs) {
+        if (isTrusted(run)) continue;
+        runs.delete(runId);
+        const key = runKey(roomId, runId);
+        clearTimeout(this.expiries.get(key));
+        this.expiries.delete(key);
+        changed = true;
+      }
+      if (!runs.size) this.rooms.delete(roomId);
+      if (changed) this.changed(roomId);
+    }
+  }
+
   private expireLater({ roomId, run, meta }: SubagentRun): void {
     const key = runKey(roomId, run);
     clearTimeout(this.expiries.get(key));

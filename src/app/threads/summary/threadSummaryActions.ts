@@ -8,7 +8,7 @@ import {
   THREAD_SUMMARY_METADATA_KEY,
 } from '../../matrix/protocol/threadSummary';
 import { createSessionId } from '../../matrix/session/sessions';
-import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
@@ -143,7 +143,10 @@ export const requestThreadSummary = async (
   agentId: string
 ): Promise<void> => {
   validateTarget(mx, room, threadId);
-  if (!isMindroomAgentUserId(agentId) || room.getMember(agentId)?.membership !== 'join') {
+  if (
+    !isTrustedMindroomResponder(agentId, room.myUserId, room) ||
+    room.getMember(agentId)?.membership !== 'join'
+  ) {
     throw new Error('Choose an agent that is joined to this room.');
   }
   await sendThreadAction(mx, room, threadId, {

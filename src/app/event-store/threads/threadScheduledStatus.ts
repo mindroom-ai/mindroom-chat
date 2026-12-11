@@ -1,5 +1,5 @@
 import type { Room } from 'matrix-js-sdk';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import {
   isPendingScheduledTaskStatus,
@@ -82,5 +82,5 @@ export const getRoomThreadSchedules = (room: Room) =>
   buildRoomThreadSchedules(
     room.currentState
       .getStateEvents(MINDROOM_SCHEDULED_TASK_EVENT)
-      .filter((event) => isMindroomAgentUserIdForViewer(event.getSender(), room.myUserId))
+      .filter((event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room))
   );
