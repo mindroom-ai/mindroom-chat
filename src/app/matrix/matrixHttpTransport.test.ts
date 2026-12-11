@@ -301,20 +301,29 @@ it.each([
   }
 );
 
-it('retries at most once even for an idempotent POST on repeated epoch mismatch', async () => {
-  const t = setup();
-  t.onHttp.mockImplementation((request) =>
-    t.reply(request, {
-      v: 1,
-      error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
-    })
-  );
-  await expect(
-    t.carrier.send(rewritePath, { method: 'POST', idempotent: true })
-  ).rejects.toMatchObject({ status: 409, outcomeUnknown: false });
-  expect(t.hellos).toHaveLength(2);
-  expect(t.requests).toHaveLength(2);
-});
+it.each([
+  [rewritePath, { idempotent: true }, 2],
+  ['/api/github/request', { githubProxyReadPath: '/graphql' }, 2],
+  ['/api/github/request', {}, 1],
+] as const)(
+  'bounds POST envelopes on repeated epoch mismatch (%s, %j)',
+  async (path, init, count) => {
+    const t = setup();
+    t.onHttp.mockImplementation((request) =>
+      t.reply(request, {
+        v: 1,
+        error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
+      })
+    );
+    await expect(t.carrier.send(path, { method: 'POST', ...init })).rejects.toMatchObject({
+      status: 409,
+      outcomeUnknown: false,
+    });
+    expect(t.hellos).toHaveLength(count);
+    expect(t.requests).toHaveLength(count);
+    expect(t.put).toHaveBeenCalledTimes(count);
+  }
+);
 
 it('still rejects GET with a body before discovering a peer', async () => {
   const t = setup();

@@ -1425,9 +1425,16 @@ describe('ComputerPanel', () => {
     expect(container.textContent).toContain('Watch mode');
   });
 
-  it('gives up starting after about three minutes of transient failures', async () => {
+  it.each([
+    [
+      'unreachable',
+      'Unable to reach the computer service. Computer display requires a direct server connection.',
+    ],
+    ['cancelled', 'Computer request cancelled.'],
+  ] as const)('gives up starting after about three minutes when %s', async (failure, message) => {
     vi.useFakeTimers();
     const request = vi.fn(async () => {
+      if (failure === 'cancelled') throw new DOMException('Aborted', 'AbortError');
       throw new TypeError('Failed to fetch');
     }) as unknown as typeof fetch;
     renderPanel({ request });
@@ -1436,7 +1443,7 @@ describe('ComputerPanel', () => {
     expect(container.textContent).toContain('Connecting to computer…');
     await advance(10_000);
     expect(container.textContent).toContain('Computer unavailable');
-    expect(container.textContent).toContain('Unable to reach the computer service.');
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(message);
     const attempts = createRequests(request).length;
     await advance(60_000);
     expect(createRequests(request)).toHaveLength(attempts);

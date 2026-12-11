@@ -4,6 +4,7 @@ import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomReq
 import {
   DEFAULT_TIMEOUT_MS,
   isMindroomRead,
+  isMindroomReplayable,
   matrixPeerKey,
   pinnedMatrixTarget,
   responseTargetKeys,
@@ -148,7 +149,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
-    const mutation = !isMindroomRead(method) && !init.idempotent && !init.githubProxyReadPath;
+    const mutation = !isMindroomReplayable(init);
     const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
       for (let attempt = 0; ; attempt += 1) {

@@ -1,5 +1,6 @@
 // The room transport adapters that `/server`'s hooks give plugins, and the direct server adapter
 // that `/fixtures` gives fixture pages. Not a subpath: only the SDK's own modules import it.
+import { Kind, OperationTypeNode, parse, type OperationDefinitionNode } from 'graphql';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { mindroomTransport, type MindroomTransport } from '../../app/computer/mindroomTransport';
 import { isRecord } from '../../app/lib/isRecord';
@@ -7,6 +8,27 @@ import type { MindroomHttp, MindroomServer } from '../server';
 
 const knownServers = new WeakMap<MindroomTransport, Map<string, MindroomServer>>();
 const knownHttp = new WeakMap<MindroomTransport, MindroomHttp>();
+
+const isGithubGraphqlRead = (body: unknown): boolean => {
+  if (!isRecord(body) || typeof body.query !== 'string' || !body.query.trim()) return false;
+  let operation: OperationDefinitionNode | undefined;
+  for (const definition of parse(body.query, { noLocation: true }).definitions) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) continue;
+    if (
+      definition.kind !== Kind.OPERATION_DEFINITION ||
+      definition.operation !== OperationTypeNode.QUERY ||
+      operation
+    )
+      return false;
+    operation = definition;
+  }
+  const { operationName } = body;
+  return (
+    !!operation &&
+    (operationName == null ||
+      (typeof operationName === 'string' && operationName === operation.name?.value))
+  );
+};
 
 const readOnlyGithubPath = (path: string, { method, body }: RequestInit): string | undefined => {
   if (
@@ -17,16 +39,18 @@ const readOnlyGithubPath = (path: string, { method, body }: RequestInit): string
     return undefined;
   try {
     const parsed: unknown = JSON.parse(body);
+    if (!isRecord(parsed)) return undefined;
     if (
-      isRecord(parsed) &&
       parsed.method === 'GET' &&
       typeof parsed.path === 'string' &&
       parsed.path.startsWith('/repos/') &&
       parsed.body == null
     )
       return parsed.path;
+    if (parsed.method === 'POST' && parsed.path === '/graphql' && isGithubGraphqlRead(parsed.body))
+      return parsed.path;
   } catch {
-    // Malformed JSON is not replayable.
+    // Malformed JSON or GraphQL is not replayable.
   }
   return undefined;
 };

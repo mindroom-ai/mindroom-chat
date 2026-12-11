@@ -100,6 +100,8 @@ export type ComputerPanelProps = {
 const getErrorMessage = (error: unknown): string => {
   if (error instanceof ComputerApiError) {
     if (error.status === 401) return 'Your computer session expired. Start a new session.';
+    if (error.status === 0 && error.message === 'Unable to reach the computer service.')
+      return `${error.message} Computer display requires a direct server connection.`;
     return error.message;
   }
   return 'Unable to open the computer.';

@@ -19,7 +19,9 @@ import { resolveComputerApiUrl } from './api';
 import { clientSessions, type ClientSessions } from './clientSessions';
 import {
   DEFAULT_TIMEOUT_MS,
-  isMindroomRead,
+  STATUS_READ_TIMEOUTS,
+  isMindroomReadRequest,
+  isMindroomReplayable,
   matrixPeerKey,
   pinnedMatrixTarget,
   MindroomBodyReadError,
@@ -82,10 +84,13 @@ type DirectAttempt = {
   succeeded: boolean;
 };
 
-const isGithubProxySuccess = async (response: Response) => {
+const isGithubProxySuccess = async (response: Response, githubPath: string) => {
   try {
     const body = await readMindroomJson(response.clone());
-    return isRecord(body) && typeof body.status === 'number' && body.status < 400;
+    if (!isRecord(body) || typeof body.status !== 'number' || body.status >= 400) return false;
+    if (githubPath !== '/graphql') return true;
+    const payload: unknown = typeof body.body === 'string' ? JSON.parse(body.body) : body.body;
+    return isRecord(payload) && !(Array.isArray(payload.errors) && payload.errors.length > 0);
   } catch {
     return false;
   }
@@ -128,10 +133,6 @@ const readWithBackup = async <T>(
 export class MindroomTransport {
   private readonly directHealth: DirectOriginHealth;
 
-  private readonly stopWatchingOnline?: () => void;
-
-  private readonly hedgeBackoffs = new Map<string, number>();
-
   private disposed = false;
 
   private readonly lastRequests = new Set<() => Promise<unknown>>();
@@ -141,21 +142,9 @@ export class MindroomTransport {
     readonly directOrigin: string | undefined,
     private readonly direct?: ClientSessions,
     private readonly matrix?: MindroomCarrier,
-    directHealth?: DirectOriginHealth
+    private readonly sharedHealth?: DirectOriginHealth
   ) {
-    this.directHealth = directHealth ?? new DirectOriginHealth();
-    if (!directHealth && direct && matrix) {
-      const reset = () => {
-        this.directHealth.reset();
-        this.resetHedgeBackoffs();
-      };
-      const window = globalThis.window;
-      window?.addEventListener('online', reset);
-      this.stopWatchingOnline = () => {
-        window?.removeEventListener('online', reset);
-        reset();
-      };
-    }
+    this.directHealth = sharedHealth ?? new DirectOriginHealth();
   }
 
   get hasMatrix() {
@@ -171,19 +160,15 @@ export class MindroomTransport {
     this.matrix?.update?.(target);
   }
 
-  resetHedgeBackoffs() {
-    this.hedgeBackoffs.clear();
-  }
-
   private backOffOperation(operation: string) {
+    const { backoff, hedgeBackoffs } = this.directHealth;
     const now = Date.now();
-    if (now < Math.max(this.directHealth.backoff.retryAt, this.hedgeBackoffs.get(operation) ?? 0))
-      return;
-    for (const [key, retryAt] of this.hedgeBackoffs) {
-      if (retryAt <= now) this.hedgeBackoffs.delete(key);
+    if (now < Math.max(backoff.retryAt, hedgeBackoffs.get(operation) ?? 0)) return;
+    for (const [key, retryAt] of hedgeBackoffs) {
+      if (retryAt <= now) hedgeBackoffs.delete(key);
     }
     // A slow or failed operation does not establish that the origin is unreachable.
-    this.hedgeBackoffs.set(operation, now + INITIAL_DIRECT_BACKOFF_MS);
+    hedgeBackoffs.set(operation, now + INITIAL_DIRECT_BACKOFF_MS);
   }
 
   send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
@@ -218,8 +203,9 @@ export class MindroomTransport {
       isMatrixHttpRoute(routePath, init.method);
     const canFallback = this.matrix !== undefined && carrier === undefined && matrixEligible;
     const githubPath = init.githubProxyReadPath;
-    const read = isMindroomRead(init.method) || Boolean(githubPath);
-    const replayable = read || Boolean(init.idempotent);
+    const read = isMindroomReadRequest(init);
+    const replayable = isMindroomReplayable(init);
+    if (canFallback && this.direct) this.directHealth.usedHybrid = true;
     if (canFallback && replayable) {
       // Fix the bytes before either carrier can await sign-in or discovery.
       const { body } = init;
@@ -231,18 +217,33 @@ export class MindroomTransport {
       if (bytes) init = { ...init, body: bytes.slice() };
     }
     const resource = githubPath ? `${routePath} ${githubPath}` : routePath;
-    const operation = `${(init.method ?? 'GET').toUpperCase()} ${resource}`;
-    const hedgeRetryAt = replayable ? (this.hedgeBackoffs.get(operation) ?? 0) : 0;
-    const probe = this.directHealth.pendingProbe;
-    if (canFallback && !read && probe) {
+    const operation = `${this.key}\n${(init.method ?? 'GET').toUpperCase()} ${resource}`;
+    const { hedgeBackoffs } = this.directHealth;
+    const direct = this.direct;
+    const probe = () => {
+      if (!canFallback || read || !direct) return undefined;
+      return (
+        this.directHealth.pendingProbe ??
+        (this.directHealth.needsRevalidation
+          ? this.directHealth.probeReachability(direct)
+          : undefined)
+      );
+    };
+    let pending = probe();
+    if (pending) {
       // Decide the carrier before dispatch, without tying the shared probe to this caller.
       const deadline = Number.isFinite(init.timeoutMs)
         ? abortDeadline(init.timeoutMs!, init.signal)
         : undefined;
       try {
         const signal = deadline?.signal ?? init.signal ?? undefined;
-        await untilAborted(probe, signal);
-        if (signal?.aborted) throw cancelled();
+        do {
+          await untilAborted(pending, signal);
+          if (signal?.aborted) throw cancelled();
+          if (this.disposed) throw noDirect();
+          // A link change during the wait may have invalidated the probe's result.
+          pending = probe();
+        } while (pending);
       } catch (error) {
         if (deadline?.expired() && !init.signal?.aborted)
           throw noAnswer('MindRoom request timed out before dispatch.');
@@ -250,10 +251,22 @@ export class MindroomTransport {
       } finally {
         deadline?.stop();
       }
-      if (this.disposed) throw noDirect();
     }
+    const hedgeRetryAt = replayable ? (hedgeBackoffs.get(operation) ?? 0) : 0;
     const backedOff =
       canFallback && Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
+    const hedged =
+      buffered &&
+      replayable &&
+      canFallback &&
+      (this.matrix?.hasPeer || this.matrix?.advertised) &&
+      !init.background;
+    const directTimeoutMs =
+      init.directTimeoutMs ??
+      init.timeoutMs ??
+      (buffered && canFallback && read && !hedged
+        ? STATUS_READ_TIMEOUTS.directTimeoutMs
+        : undefined);
     const sendMatrix = (signal = init.signal) => {
       if (!this.matrix || carrier === 'direct' || requiresIntegrity) throw noDirect();
       // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
@@ -262,11 +275,9 @@ export class MindroomTransport {
     };
     const consumeMatrix = (response: Response, signal?: AbortSignal | null) =>
       untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
-    if (this.direct && carrier !== 'matrix' && !backedOff) {
-      const direct = this.direct;
-      const timeout = init.directTimeoutMs ?? init.timeoutMs;
-      const attemptMs = Number.isFinite(timeout)
-        ? timeout
+    if (direct && carrier !== 'matrix' && !backedOff) {
+      const attemptMs = Number.isFinite(directTimeoutMs)
+        ? directTimeoutMs
         : githubPath
           ? DEFAULT_TIMEOUT_MS
           : undefined;
@@ -288,13 +299,7 @@ export class MindroomTransport {
           fallback
         );
       let result: T;
-      if (
-        buffered &&
-        replayable &&
-        canFallback &&
-        (this.matrix?.hasPeer || this.matrix?.advertised) &&
-        !init.background
-      ) {
+      if (hedged) {
         // An advertisement or a cached hello makes Matrix worth trying, but neither says
         // that this resource is available. Keep direct in flight until an answer wins.
         result = await readWithBackup(
@@ -305,7 +310,8 @@ export class MindroomTransport {
             const response = await sendMatrix(signal);
             // A proxy 200 can wrap GitHub's refusal. It is useful if direct fails, but
             // must not win a speculative race against a still-pending direct response.
-            const ok = response.ok && (!githubPath || (await isGithubProxySuccess(response)));
+            const ok =
+              response.ok && (!githubPath || (await isGithubProxySuccess(response, githubPath)));
             const value = await consumeMatrix(response, signal);
             return { ok, value };
           },
@@ -313,7 +319,7 @@ export class MindroomTransport {
             attempt.succeeded = false;
             if (attempt.headersReceived || this.disposed) return;
             this.backOffOperation(operation);
-            if (read) this.directHealth.probeReachability(direct);
+            if (read) void this.directHealth.probeReachability(direct);
           }
         );
       } else {
@@ -324,7 +330,7 @@ export class MindroomTransport {
       // Only a direct success that survived the race can restore the direct route.
       if (attempt.succeeded && !init.signal?.aborted && !this.disposed) {
         this.directHealth.reset();
-        this.hedgeBackoffs.delete(operation);
+        hedgeBackoffs.delete(operation);
       }
       return result;
     }
@@ -332,9 +338,18 @@ export class MindroomTransport {
     try {
       response = await sendMatrix();
     } catch (error) {
-      // We didn't try direct, and Matrix discovery failed before dispatch. Never retry an RPC.
-      if (backedOff && error instanceof MatrixHttpDiscoveryError)
-        return this.sendUsing(path, { ...init, carrier: 'direct' }, consume, buffered);
+      // Discovery failed before dispatch. Don't test an unvalidated origin with a write.
+      if (
+        backedOff &&
+        (read || !this.directHealth.needsRevalidation) &&
+        error instanceof MatrixHttpDiscoveryError
+      )
+        return this.sendUsing(
+          path,
+          { ...init, carrier: 'direct', directTimeoutMs },
+          consume,
+          buffered
+        );
       throw error;
     }
     return consumeMatrix(response, init.signal);
@@ -405,7 +420,7 @@ export class MindroomTransport {
           this.directHealth.advanceBackoff(started);
         } else {
           if (attempt.replayable) this.backOffOperation(attempt.operation);
-          if (!attempt.headersReceived && expired) this.directHealth.probeReachability(direct);
+          if (!attempt.headersReceived && expired) void this.directHealth.probeReachability(direct);
         }
       }
       if (!signInFailed && !attempt.replayable)
@@ -487,7 +502,7 @@ export class MindroomTransport {
 
   dispose(): void {
     this.disposed = true;
-    this.stopWatchingOnline?.();
+    if (!this.sharedHealth) this.directHealth.reset();
     this.lastRequests.clear();
     this.matrix?.dispose?.();
   }
