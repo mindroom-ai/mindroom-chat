@@ -45,7 +45,11 @@ const openRoom = async (page: Page, user: DisposableUser, roomId: string, thread
   );
   const roomPath = `/home/${encodeURIComponent(roomId)}`;
   await page.goto(threadId ? `${roomPath}?threadId=${encodeURIComponent(threadId)}` : roomPath);
-  if (!threadId) await expect(page.locator('[data-compact-room-list]')).toBeVisible();
+  if (!threadId) {
+    await expect(
+      page.getByRole('button', { name: 'Compact view', exact: true, pressed: true })
+    ).toBeVisible();
+  }
 };
 
 const openCompactRoom = async (page: Page, tag: string) => {
@@ -101,7 +105,7 @@ const expectPromotedThread = async (page: Page, file: string, caption: string) =
   await expect(sentRows.getByText(caption, { exact: true })).toBeVisible({ timeout: 30_000 });
 };
 
-test('compact room opens a pending thread before uploading and promotes it after the send', async ({
+test('compact room opens a pending thread while uploading and promotes it after the send', async ({
   page,
 }) => {
   const footer = await openCompactRoom(page, 'held');
@@ -190,7 +194,7 @@ test('cancelling a queued upload in an existing thread restores the caption with
   await expect(row.getByRole('status')).toHaveText(QUEUED);
   await expect(row.getByText(caption, { exact: true })).toBeVisible();
   await expect(row.getByText(file, { exact: true })).toBeVisible();
-  await expect(composer).toHaveText('');
+  await expect(composer.locator('[data-slate-string]')).toHaveCount(0);
   const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
   await expect(cancel).toBeVisible();
   await held;
