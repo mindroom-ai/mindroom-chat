@@ -9,6 +9,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { isAwaitingDecryption } from '../matrix/decryptionWaits';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { readReplyPhase } from '../matrix/protocol/aiRun';
 import {
   getEditedEvent,
@@ -16,6 +17,7 @@ import {
   getLatestMessageContent,
   hasUndecryptedNewerEdit,
 } from '../matrix/room';
+import { shouldShowSteeredSeam } from '../messages/agent-run/steeredSeamVisibility';
 import type { InlineSecretRequestPlan } from '../messages/inlineSecretRequests';
 import { withWarmupActivity } from '../messages/live/useLiveReplyContent';
 import {
@@ -182,6 +184,7 @@ export const planPluginMessageGroups = (
     if (
       content.msgtype === 'm.bad.encrypted' ||
       readReplyPhase(content) === 'live' ||
+      (shouldShowSteeredSeam(content) && isMindroomAgentUserIdForViewer(sender, rows.viewerId)) ||
       rows.isQuietMarker?.(event)
     )
       return flush();

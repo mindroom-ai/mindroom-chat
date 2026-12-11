@@ -1317,6 +1317,7 @@ const plugin: ClientPlugin = {
       },
     },
     {
+      trust: 'server',
       match: (event) => !!batchKey(event)?.trim(),
       Component: BatchItem,
       group: { key: batchKey, Component: BatchGroup },

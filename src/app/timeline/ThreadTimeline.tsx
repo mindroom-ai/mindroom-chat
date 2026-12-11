@@ -31,6 +31,7 @@ import {
 import {
   useRoomEventOpenController,
   useRoomEventRouteOpenController,
+  type OpenRoomEventHandler,
 } from './roomEventOpenController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
@@ -1178,7 +1179,29 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });
-  const minimap = useRoomTimelineMinimap({ threadEvents, scrollRef, contentRef, handleOpenEvent });
+  const openMinimapEvent = useMemo<OpenRoomEventHandler>(() => {
+    if (pluginGroups.byAnchor.size === 0) return handleOpenEvent;
+    const anchorByTail = new Map<string, string>();
+    for (const [anchorId, { members }] of pluginGroups.byAnchor) {
+      for (const { pluginEvent } of members) {
+        if (pluginEvent.eventId !== anchorId) anchorByTail.set(pluginEvent.eventId, anchorId);
+      }
+    }
+    // Clicks still focus and reveal the original event. Scrubbing only scrolls to existing rows.
+    return (id, highlight, onScroll, options) =>
+      handleOpenEvent(
+        options?.updateFocus === false ? (anchorByTail.get(id) ?? id) : id,
+        highlight,
+        onScroll,
+        options
+      );
+  }, [handleOpenEvent, pluginGroups.byAnchor]);
+  const minimap = useRoomTimelineMinimap({
+    threadEvents,
+    scrollRef,
+    contentRef,
+    handleOpenEvent: openMinimapEvent,
+  });
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
 

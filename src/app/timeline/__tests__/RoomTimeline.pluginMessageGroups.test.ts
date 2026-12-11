@@ -141,6 +141,25 @@ it('quotes the shared thread root once in Classic view and opens the thread from
   expect(navigateRoomThreadMock).toHaveBeenCalledWith('!room:example.org', rootId);
 });
 
+it('keeps a completed steered reply and its seam visible in Classic view', async () => {
+  await mount([
+    row('$partial', {
+      threadRootId: rootId,
+      content: {
+        msgtype: 'm.text',
+        body: 'Partial answer',
+        batch: 'sample',
+        'io.mindroom.stream_status': 'completed',
+        [AI_RUN_METADATA_KEY]: { version: 1, status: 'completed', ended_for: 'steer' },
+      },
+    }),
+    row('$continued', { threadRootId: rootId }),
+  ]);
+  expect(groups()).toEqual([]);
+  expect(drawn()).toEqual([rootId, '$partial', '$continued']);
+  expect(view.root.findAllByProps({ 'data-steered-seam': '' })).toHaveLength(1);
+});
+
 it('falls back to every member independently after a group crashes', async () => {
   const Message = await getMessage();
   groupRendererMock.renderer!.group!.Component = () => {

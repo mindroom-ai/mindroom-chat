@@ -587,6 +587,64 @@ test('groups adjacent matches, but keeps singletons and reveals a linked member'
     await expect(page.locator('[data-example-batch-group]')).toHaveCount(0);
   }));
 
+test('scrubs to the anchor of a grouped human reply and reveals the reply on click', ({
+  browser,
+}) =>
+  onBuild(browser, {}, async (page, data) => {
+    const { roomId, person, other } = data;
+    const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Minimap batch test',
+    });
+    const reply = (body: string, batch?: string) =>
+      sendRoomMessage(HOMESERVER, other.accessToken, roomId, {
+        msgtype: 'm.text',
+        body,
+        'com.example.batch': batch,
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      });
+    for (let i = 1; i <= 7; i += 1) {
+      await reply(`Before ${i}.\nThe file is ready.\nReview is pending.`);
+    }
+    const head = await reply('First human batch entry', 'minimap');
+    const tail = await reply('Second human batch entry', 'minimap');
+    for (let i = 1; i <= 7; i += 1) {
+      await reply(`After ${i}.\nThe file is ready.\nReview is pending.`);
+    }
+    await signIn(page, data);
+    await page.goto(threadPath({ ...data, rootId }));
+
+    const rail = page.getByTestId('timeline-minimap').getByRole('slider');
+    // The root, seven earlier replies, the two batch entries, and seven later replies.
+    await expect(rail).toHaveAttribute('aria-valuemax', '16', { timeout: 60_000 });
+    const box = (await rail.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const stripeY = (index: number) => box.y + (index / 16) * box.height;
+    const anchor = row(page, head);
+    const anchorTop = () => anchor.evaluate((el) => el.getBoundingClientRect().top);
+
+    await page.mouse.move(x, stripeY(12));
+    await page.mouse.down();
+    await page.mouse.move(x, stripeY(8));
+    await expect(anchor).toBeInViewport();
+    await expect(anchor.locator('[data-example-batch-group] li')).toHaveText([
+      'First human batch entry',
+      'Second human batch entry',
+    ]);
+    const top = await anchorTop();
+
+    await page.mouse.move(x, stripeY(9));
+    await expect(rail).toHaveAttribute('aria-valuetext', 'Second human batch entry');
+    await page.mouse.up();
+    expect(Math.abs((await anchorTop()) - top)).toBeLessThan(4);
+    await expect(row(page, tail)).toHaveCount(0);
+
+    await page.mouse.click(x, stripeY(9));
+    await expect(row(page, tail).locator('[data-example-batch-item]')).toHaveText(
+      'Second human batch entry'
+    );
+  }));
+
 const isThreadReceipt = (request: Request, rootId: string, eventId: string) =>
   request.method() === 'POST' &&
   /\/receipt\/m\.read(?:\.private)?\//.test(request.url()) &&
