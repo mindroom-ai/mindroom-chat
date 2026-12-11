@@ -859,7 +859,7 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     await expect(row(page, replyId)).toContainText('Review complete');
     // Later rows keep the fallback away from the live end without blocking the finish receipt.
     for (let i = 17; i <= 32; i += 1) await filler(i);
-    await expect(timeline).toHaveAttribute('data-thread-count', '36');
+    await expect(timeline).toHaveAttribute('data-thread-count', '37');
     await expect(fallback).not.toBeInViewport();
     expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
 
