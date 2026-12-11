@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { EventStatus, MsgType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { EventStatus, MsgType, type MatrixEvent } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
+import {
+  isTrustedMindroomResponder,
+  roomTrustContextFor,
+} from '../matrix/protocol/agentTrustStore';
+import { selectTrustedRoomAccounts, type TrustedRoomAccounts } from './modelChanges';
 import { isVoiceMessageContent } from './content/voiceMessageContent';
 import { hasLongTextMetadata } from '../matrix/protocol/longText';
 import {
@@ -44,36 +48,31 @@ const TRANSCRIBING_MS = 60_000;
  * answer (other people in the room, mentions-only mode or voice off), or end early on any later
  * responder event in the timeline.
  */
-export const planVoiceTranscripts = ({
-  events,
-  getContent,
-  room,
-  trustedAccountIds,
-  trustedAccountIdsForRoom,
-  ignored,
-  revealed,
-  viewerId,
-  expectsAnswer,
-  hasThreadReplies,
-}: {
-  events: readonly MatrixEvent[];
-  getContent: (event: MatrixEvent) => Record<string, unknown>;
-  room?: Room;
-  trustedAccountIds: ReadonlySet<string>;
-  /** Bound-roster trust for rows inherited from a source room. */
-  trustedAccountIdsForRoom?: (roomId: string) => ReadonlySet<string>;
-  ignored: ReadonlySet<string>;
-  revealed: ReadonlySet<string>;
-  viewerId: string | undefined;
-  /** Whether someone joined may answer; asked only once a fresh own voice message exists. */
-  expectsAnswer: () => boolean;
-  hasThreadReplies: (event: MatrixEvent) => boolean;
-}): VoiceTranscriptPlan => {
+export const planVoiceTranscripts = (
+  input: TrustedRoomAccounts & {
+    events: readonly MatrixEvent[];
+    getContent: (event: MatrixEvent) => Record<string, unknown>;
+    ignored: ReadonlySet<string>;
+    revealed: ReadonlySet<string>;
+    viewerId: string | undefined;
+    /** Whether someone joined may answer; asked only once a fresh own voice message exists. */
+    expectsAnswer: () => boolean;
+    hasThreadReplies: (event: MatrixEvent) => boolean;
+  }
+): VoiceTranscriptPlan => {
+  const {
+    events,
+    getContent,
+    room,
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    ignored,
+    revealed,
+    viewerId,
+    expectsAnswer,
+    hasThreadReplies,
+  } = input;
   // Every version of an echo carries the flag, so the cheap read of the first finds them.
-  const roomFor = (event: MatrixEvent) => {
-    const id = event.getRoomId?.();
-    return !id || id === room?.roomId ? room : id;
-  };
   const echoes =
     trustedAccountIds.size === 0 && !trustedAccountIdsForRoom
       ? []
@@ -81,10 +80,7 @@ export const planVoiceTranscripts = ({
           if (!isVisibleRouterVoiceEcho(event.getOriginalContent())) return false;
           const sender = event.getSender();
           if (!sender || ignored.has(sender) || event.isRedacted()) return false;
-          const roomId = event.getRoomId();
-          return !room || room.roomId === roomId
-            ? trustedAccountIds.has(sender)
-            : !!roomId && trustedAccountIdsForRoom?.(roomId).has(sender) === true;
+          return selectTrustedRoomAccounts(event.getRoomId(), input)?.has(sender) === true;
         });
   const byId = new Map(echoes.length > 0 ? events.map((event) => [event.getId(), event]) : []);
   const hiddenEventIds = new Set<string>();
@@ -147,7 +143,11 @@ export const planVoiceTranscripts = ({
         if (
           !sender ||
           ignored.has(sender) ||
-          !isTrustedMindroomResponder(sender, viewerId, roomFor(event))
+          !isTrustedMindroomResponder(
+            sender,
+            viewerId,
+            roomTrustContextFor(event.getRoomId?.(), room)
+          )
         )
           continue;
         latestAgentTs = ts;

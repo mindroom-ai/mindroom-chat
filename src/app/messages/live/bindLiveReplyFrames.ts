@@ -23,6 +23,15 @@ import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
 /** The patched SDK keeps decryption failures with this id prefix out of its key retries. */
 export const SYNTHETIC_EVENT_ID_PREFIX = '$io.mindroom.live.';
 
+export const subscribeLiveFrameTrust = (
+  mx: MatrixClient,
+  prune: (roomId: string | undefined, trusts: (sender: string, id: string) => boolean) => void
+): (() => void) =>
+  subscribeAgentTrust((roomId) => {
+    const viewer = mx.getUserId();
+    prune(roomId, (sender, id) => isTrustedMindroomAgent(sender, viewer, mx.getRoom(id)));
+  }, mx);
+
 /**
  * Hands the content of each `eventType` frame the client syncs to `receive` until the returned
  * function runs. Room and sender come from the sync section that delivered a frame, never from
@@ -176,12 +185,9 @@ export const bindLiveReplyFrames = (
       store.ingest(roomId, sender, frame, Date.now());
     }
   );
-  const stopTrust = subscribeAgentTrust((roomId) => {
-    const viewer = mx.getUserId();
-    store.pruneUntrusted(roomId, (sender, id) =>
-      isTrustedMindroomAgent(sender, viewer, mx.getRoom(id))
-    );
-  }, mx);
+  const stopTrust = subscribeLiveFrameTrust(mx, (roomId, trusts) =>
+    store.pruneUntrusted(roomId, trusts)
+  );
   return () => {
     stopTrust();
     unbind();

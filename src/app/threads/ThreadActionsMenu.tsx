@@ -172,7 +172,6 @@ export function ThreadActionsMenu({
   const pinned = pinning.pinnedEventIds.includes(rootId);
   const snoozeNow = useSnoozeNow([tags.snoozedUntilTs]);
   const snoozed = isSnoozedAt(tags.snoozedUntilTs, snoozeNow);
-  useAgentTrustVersion(room.roomId);
   const canSummarize = getThreadSummaryActionError(mx, room, rootId) === undefined;
   const showTags = tags.canEdit
     ? rootLoaded || tags.displayTags.length > 0

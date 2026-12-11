@@ -121,8 +121,10 @@ export const useMessageRowHidden = (
   viewerId: string | undefined
 ): ((event: PluginEvent) => boolean) | undefined => {
   const config = usePluginClientConfig();
+  const trustVersion = useAgentTrustVersion();
   const test = useCallback(
     (event: PluginEvent) => {
+      void trustVersion;
       // 🔒 Only MindRoom's own messages may go unseen: another account could hide a prompt to the
       // agents from the people in the room.
       if (!isTrustedMindroomAgent(event.sender, viewerId, event.roomId)) return false;
@@ -140,7 +142,7 @@ export const useMessageRowHidden = (
         return false;
       }
     },
-    [config, viewerId]
+    [config, trustVersion, viewerId]
   );
   return hasHiddenRenderers() ? test : undefined;
 };

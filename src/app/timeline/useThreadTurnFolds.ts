@@ -5,7 +5,11 @@ import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
-import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
+import {
+  isTrustedMindroomAgent,
+  roomTrustContextFor,
+  type RoomTrustContext,
+} from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   parseWorkflowRunCard,
@@ -55,12 +59,7 @@ export const turnRowWaits = (
   { room, timelineSet, getContent, pendingApprovalIds, viewerId, now }: TurnRowContext
 ): boolean => {
   const eventId = event.getId() ?? '';
-  const eventRoomId = event.getRoomId?.();
-  const author = threadRowAuthor(
-    event,
-    viewerId,
-    !eventRoomId || eventRoomId === room.roomId ? room : eventRoomId
-  );
+  const author = threadRowAuthor(event, viewerId, roomTrustContextFor(event.getRoomId?.(), room));
   if (author === 'unknown') return true;
   if (pendingApprovalIds?.has(eventId)) return true;
   if (MINDROOM_SECRET_REQUEST_KEY in event.getOriginalContent()) {
@@ -213,10 +212,7 @@ export const useThreadTurnFolds = ({
   const trustVersion = useAgentTrustVersion();
   const folds = useMemo(() => {
     void trustVersion;
-    const roomFor = (event: MatrixEvent) => {
-      const id = event.getRoomId?.();
-      return !id || id === room.roomId ? room : id;
-    };
+    const roomFor = (event: MatrixEvent) => roomTrustContextFor(event.getRoomId?.(), room);
     if (!threadId) return [];
     const now = Date.now();
     return planThreadTurnFolds(events, {

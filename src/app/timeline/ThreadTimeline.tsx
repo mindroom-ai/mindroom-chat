@@ -412,13 +412,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const {
-    trustedAccountIds,
-    trustedAccountIdsForRoom,
-    viewerId,
-    membershipRevision,
-    trustVersion,
-  } = useTrustedRoomAccounts(room, ignoredUsersSet);
+  const { trustedAccountIds, trustedAccountIdsForRoom, viewerId, membershipRevision } =
+    useTrustedRoomAccounts(room, ignoredUsersSet);
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
     const args = {
@@ -484,19 +479,34 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => ({ hiddenEventIds: drawnSecretRequestIds }),
     [drawnSecretRequestIds]
   );
+  const foldPlanBase = useMemo(() => {
+    void membershipRevision;
+    return {
+      events: threadEvents,
+      getContent: getRowContent,
+      room,
+      trustedAccountIds,
+      trustedAccountIdsForRoom,
+      ignored: ignoredUsersSet,
+      viewerId,
+    };
+  }, [
+    threadEvents,
+    getRowContent,
+    room,
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    ignoredUsersSet,
+    viewerId,
+    membershipRevision,
+  ]);
   const voiceTranscripts = useVoiceTranscriptPlan(
     useMemo(() => {
-      void [trustVersion, membershipRevision];
+      const { room, viewerId, ignored } = foldPlanBase;
       return {
-        events: threadEvents,
-        getContent: getRowContent,
-        room,
-        trustedAccountIds,
-        trustedAccountIdsForRoom,
-        ignored: ignoredUsersSet,
+        ...foldPlanBase,
         revealed,
-        viewerId,
-        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, ignoredUsersSet),
+        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, ignored),
         hasThreadReplies: (event: MatrixEvent) => {
           const id = event.getId();
           return (
@@ -505,47 +515,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           );
         },
       };
-    }, [
-      threadEvents,
-      getRowContent,
-      ignoredUsersSet,
-      revealed,
-      viewerId,
-      room,
-      trustedAccountIds,
-      trustedAccountIdsForRoom,
-      trustVersion,
-      membershipRevision,
-    ])
+    }, [foldPlanBase, revealed])
   );
   const { forksByPoint } = feature;
   const modelChanges = useModelChangePlan(
-    useMemo(() => {
-      void [trustVersion, membershipRevision];
-      return {
-        events: threadEvents,
-        getContent: getRowContent,
-        room,
-        trustedAccountIds,
-        trustedAccountIdsForRoom,
-        ignored: ignoredUsersSet,
-        viewerId,
+    useMemo(
+      () => ({
+        ...foldPlanBase,
         keeps: (id: string) => revealed.has(id) || isHiddenByPluginId(id) || forksByPoint.has(id),
-      };
-    }, [
-      threadEvents,
-      getRowContent,
-      room,
-      trustedAccountIds,
-      trustedAccountIdsForRoom,
-      membershipRevision,
-      trustVersion,
-      ignoredUsersSet,
-      viewerId,
-      revealed,
-      isHiddenByPluginId,
-      forksByPoint,
-    ])
+      }),
+      [foldPlanBase, revealed, isHiddenByPluginId, forksByPoint]
+    )
   );
   const replyCards = useReplyCardPlan(
     room,

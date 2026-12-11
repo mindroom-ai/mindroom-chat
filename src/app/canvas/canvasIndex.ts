@@ -39,7 +39,7 @@ export const canvasSessionId = (mx: MatrixClient): string =>
 
 // Keep the local record when trust is lost: the event may no longer be loaded when trust returns.
 export const isTrustedCanvasEntry = (mx: MatrixClient, entry: CanvasListEntry): boolean =>
-  isTrustedMindroomAgent(entry.agentUserId, mx.getSafeUserId(), mx.getRoom(entry.roomId));
+  isTrustedMindroomAgent(entry.agentUserId, mx.getSafeUserId(), mx.getRoom?.(entry.roomId));
 
 /**
  * Lists a canvas this user can open, applies an update of a listed one, forgets a deleted one, or

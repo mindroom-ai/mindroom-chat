@@ -5,7 +5,7 @@ import {
 } from '../../event-store/threads/threadScheduledStatus';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
-import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
+import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import {
   createExpiryTimer,
   MINDROOM_ACTIVE_RUNS_EVENT,

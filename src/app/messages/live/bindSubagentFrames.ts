@@ -1,8 +1,11 @@
 import { useEffect } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { isTrustedMindroomAgent, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { parseSubagentFrame, SUBAGENT_FRAME_EVENT_TYPE } from '../../matrix/protocol/subagentFrame';
-import { bindLiveFrames, SYNTHETIC_EVENT_ID_PREFIX } from './bindLiveReplyFrames';
+import {
+  bindLiveFrames,
+  subscribeLiveFrameTrust,
+  SYNTHETIC_EVENT_ID_PREFIX,
+} from './bindLiveReplyFrames';
 import { getSubagentRunStore, type SubagentRunStore } from './subagentRunStore';
 
 // Under the prefix the patched SDK keeps out of its key retries, apart from the reply frames' ids.
@@ -25,12 +28,9 @@ export const bindSubagentFrames = (
       if (frame) store.ingest(roomId, sender, frame, Date.now());
     }
   );
-  const stopTrust = subscribeAgentTrust((roomId) => {
-    const viewer = mx.getUserId();
-    store.pruneUntrusted(roomId, (run) =>
-      isTrustedMindroomAgent(run.sender, viewer, mx.getRoom(run.roomId))
-    );
-  }, mx);
+  const stopTrust = subscribeLiveFrameTrust(mx, (roomId, trusts) =>
+    store.pruneUntrusted(roomId, (run) => trusts(run.sender, run.roomId))
+  );
   return () => {
     stopTrust();
     unbind();

@@ -1,3 +1,5 @@
+import { isRecord } from '../../lib/isRecord';
+
 /** Levels keyed by event type, user ID or notification key. */
 type LevelMap = Record<string, number>;
 
@@ -34,15 +36,13 @@ const DEFAULT_ACTION_LEVEL: Record<PowerLevelAction, number> = {
 
 const DEFAULT_NOTIFICATION_LEVEL: LevelMap = { room: MODERATOR_LEVEL };
 
-const isLevel = (value: unknown): value is number =>
+export const isLevel = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 
 const readLevelMap = (value: unknown): LevelMap | undefined => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, number] =>
-      isLevel(entry[1])
-    )
+    Object.entries(value).filter((entry): entry is [string, number] => isLevel(entry[1]))
   );
 };
 

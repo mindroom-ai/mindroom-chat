@@ -99,9 +99,6 @@ const isCountedEvent = (event: MatrixEvent, userId: string): boolean => {
   return !(typeof relationType === 'string' && UNCOUNTED_RELATIONS.has(relationType));
 };
 
-const isEncryptedWithoutFailure = (event: MatrixEvent): boolean =>
-  event.isEncrypted() && !event.isDecryptionFailure();
-
 const add = (counts: Counts, actions: ReturnType<MatrixClient['getPushActionsForEvent']>) => {
   if (actions?.notify) counts.total += 1;
   if (actions?.tweaks?.highlight) counts.highlight += 1;
@@ -202,7 +199,8 @@ const countContext = (
     }
     const actions = mx.getPushActionsForEvent(event);
     add(counts, actions);
-    if (!actions?.notify && isEncryptedWithoutFailure(event)) counts.serverOnly += 1;
+    if (!actions?.notify && event.isEncrypted() && !event.isDecryptionFailure())
+      counts.serverOnly += 1;
   }
   return counts;
 };

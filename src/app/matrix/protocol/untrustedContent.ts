@@ -281,10 +281,10 @@ export const installEventContentGuard = (): void => {
     if (isClean(content, this)) return content as T;
     const sender = this.getSender();
     return memo(originalCache, this, content, () =>
-      sanitizeContent(
+      sanitizeContentForSender(
         content,
-        isTrustedAgentSender(sender, getEventTrustRoomId(this)),
-        isMindroomAgentUserId(sender)
+        sender,
+        isTrustedAgentSender(sender, getEventTrustRoomId(this))
       )
     ) as T;
   };

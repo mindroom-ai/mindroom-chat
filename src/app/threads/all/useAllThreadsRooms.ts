@@ -24,7 +24,7 @@ import {
   subscribeAgentTrust,
 } from '../../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
-import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
+import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
@@ -284,9 +284,6 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       if (isAgentTrustStateEvent(type)) {
         dirtyRoom(id);
         if (latest.current.directIds.has(id)) changedDirects.add(id);
-        metadataDirty = true;
-        schedule();
-      } else if (type === (StateEvent.RoomCreate as string) && event.getStateKey() === '') {
         metadataDirty = true;
         schedule();
       }

@@ -5,9 +5,7 @@ import {
   KnownMembership,
   MatrixError,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
-  type RoomMember,
 } from 'matrix-js-sdk';
 import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import {
@@ -17,10 +15,10 @@ import {
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
 import {
   MODERATOR_LEVEL,
-  getPowersLevelFromMatrixEvent,
+  parsePowerLevels,
   readPowerLevel,
   type IPowerLevels,
-} from '../../matrix/hooks/usePowerLevels';
+} from '../../matrix/protocol/powerLevels';
 import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
 import { getStateEvent } from '../../matrix/room';
@@ -36,14 +34,13 @@ export const detachedGrantErrorAtom = atom<DetachedGrantError | undefined>(undef
 const hasIntegerPowerLevels = (version: string): boolean =>
   /^\d+$/.test(version) && Number(version) >= 10;
 
-const isEligibleAgent = (userId: string, viewerId: string, room?: Room): boolean => {
-  const membership = room?.getMember(userId)?.membership;
+const isEligibleAgent = (userId: string, viewerId: string, room: Room): boolean => {
+  const membership = room.getMember(userId)?.membership;
   if (membership === KnownMembership.Ban) return false;
   return (
     isTrustedMindroomResponder(userId, viewerId, room) ||
     // The grant runs after invite(), when sync may already show the new membership.
-    (!!room &&
-      room.myUserId === viewerId &&
+    (room.myUserId === viewerId &&
       membership === KnownMembership.Invite &&
       isAnchoredRoomRosterMember(room, userId, viewerId) &&
       !isRoomOwnerUserId(room, userId))
@@ -113,19 +110,20 @@ export const evaluateModeratorGrant = (
 };
 
 export const hasModeratorMindroomAgent = (
-  members: readonly Pick<RoomMember, 'membership' | 'userId'>[],
+  room: Room,
   viewerId: string,
   levels: IPowerLevels,
   creators: ReadonlySet<string>,
-  level: number,
-  room?: Room
+  level: number
 ): boolean =>
-  members.some(
-    ({ membership, userId }) =>
-      (membership === KnownMembership.Join || membership === KnownMembership.Invite) &&
-      isEligibleAgent(userId, viewerId, room) &&
-      powerOf(userId, levels, creators) >= level
-  );
+  room
+    .getMembers()
+    .some(
+      ({ membership, userId }) =>
+        (membership === KnownMembership.Join || membership === KnownMembership.Invite) &&
+        isEligibleAgent(userId, viewerId, room) &&
+        powerOf(userId, levels, creators) >= level
+    );
 
 export const grantRoleName = (tags: PowerLevelTags, level: number, t: TFunction): string => {
   const name = tags[level]?.name;
@@ -198,9 +196,7 @@ export const grantRoomModeratorRights = (
       if (!isNotFoundError(error)) return { kind: 'failed', detail: errorDetail(error) };
     }
 
-    const levels = getPowersLevelFromMatrixEvent(
-      liveContent ? ({ getContent: () => liveContent } as MatrixEvent) : undefined
-    );
+    const levels = parsePowerLevels(liveContent);
     const decision = evaluateModeratorGrant(
       room,
       targetId,

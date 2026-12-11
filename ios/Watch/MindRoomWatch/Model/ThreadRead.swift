@@ -50,13 +50,12 @@ func threadEvents(_ jsons: [String]) -> ThreadEvents? {
 
 /// A thread as the watch shows it, built with the room's trust as it is at this moment: the threads list, an
 /// open thread and a notification all build here, so they fold the same voice echoes.
-@MainActor
-func threadSnapshot(_ events: ThreadEvents, trust: RoomTrust, userId: String) -> ThreadSnapshot {
-    ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId, now: Date(), trust: trust.accounts)
+func threadSnapshot(_ events: ThreadEvents, accounts: TrustedAccounts, userId: String) -> ThreadSnapshot {
+    ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId, now: Date(), trust: accounts)
 }
 
-/// Sendable payload shared by the list and an open thread. Only threads with a custom sender keep the JSON needed
-/// to apply a trust change without going back to the server.
+/// Sendable payload shared by the list and an open thread. Threads with marked voice echoes or possible custom senders
+/// keep the JSON needed to apply a trust change without going back to the server.
 struct ThreadRead: Sendable {
     let snapshot: ThreadSnapshot
     let trustJSON: [String]?
@@ -76,16 +75,14 @@ struct ThreadRead: Sendable {
         }
         let undecrypted = events.root["type"] as? String == "m.room.encrypted"
             || events.related.contains { $0["type"] as? String == "m.room.encrypted" }
-        let snapshot = ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId,
-                                            now: Date(), trust: accounts)
+        let snapshot = threadSnapshot(events, accounts: accounts, userId: userId)
         return Self(snapshot: snapshot, trustJSON: kept, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
     }
 
     @concurrent
     func rebuild(userId: String, accounts: TrustedAccounts) async -> ThreadRead? {
         guard !Task.isCancelled, let trustJSON, let events = threadEvents(trustJSON) else { return nil }
-        let snapshot = ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId,
-                                            now: Date(), trust: accounts)
+        let snapshot = threadSnapshot(events, accounts: accounts, userId: userId)
         return Self(snapshot: snapshot, trustJSON: trustJSON, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
     }
 }

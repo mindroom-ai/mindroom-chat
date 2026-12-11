@@ -2,7 +2,6 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { StateEvent } from '../types/room';
 import { isMindroomAgentUserIdForViewer, isMindroomOwnerUserId } from './agentIdentity';
-import { parsePowerLevels } from './powerLevels';
 import { readRoomCreators } from './roomCreators';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -11,7 +10,7 @@ import {
   trustedRouterUserId,
 } from './routerBinding';
 
-type TrustRoom = Pick<Room, 'roomId' | 'myUserId' | 'getMember' | 'currentState'>;
+export type TrustRoom = Pick<Room, 'roomId' | 'myUserId' | 'getMember' | 'currentState'>;
 
 const stateEvent = (room: TrustRoom, type: string, key: string): MatrixEvent | undefined =>
   room.currentState
@@ -29,7 +28,7 @@ export const roomBoundRoster = (room: TrustRoom): BoundRoster | undefined => {
   const creators = create
     ? readRoomCreators(create.getWireContent(), create.getSender())
     : undefined;
-  const boundUserId = trustedRouterUserId(binding, parsePowerLevels(levels), creators, levels);
+  const boundUserId = trustedRouterUserId(binding, levels, creators);
   if (!boundUserId) return undefined;
   const roster = stateEvent(room, MINDROOM_ACCOUNTS_STATE_EVENT, boundUserId);
   return { boundUserId, ...readBoundRoomAccounts(boundUserId, roster) };
@@ -50,13 +49,12 @@ export const isRoomOwnerUserId = (room: TrustRoom | null | undefined, userId: un
   typeof userId === 'string' &&
   (isMindroomOwnerUserId(userId) || (!!room && isAnchoredRoomOwner(room, userId)));
 
-const isAnchoredRoomOwner = (room: TrustRoom, userId: string): boolean => {
-  const bound = roomBoundRoster(room);
-  return (
-    bound?.ownerUserId === userId &&
-    isMindroomAgentUserIdForViewer(bound.boundUserId, room.myUserId)
-  );
-};
+const isAnchoredRoomOwner = (
+  room: TrustRoom,
+  userId: string,
+  bound: BoundRoster | null | undefined = roomBoundRoster(room)
+): boolean =>
+  bound?.ownerUserId === userId && isMindroomAgentUserIdForViewer(bound.boundUserId, room.myUserId);
 
 /** The anchored roster vouches for the identity, independently of membership. */
 export const isAnchoredRoomRosterMember = (
@@ -86,22 +84,31 @@ export const isTrustedMindroomAgent = (
   viewerId: string | null | undefined,
   room?: TrustRoom | null,
   knownAgentIds?: ReadonlySet<string>,
-  isAnchored = isAnchoredRoomAgent
-): boolean =>
-  typeof userId === 'string' &&
-  isUserId(userId) &&
-  !!viewerId &&
-  getMxIdServer(userId) === getMxIdServer(viewerId) &&
-  (isMindroomAgentUserIdForViewer(userId, viewerId) ||
-    knownAgentIds?.has(userId) === true ||
-    (!!room && room.myUserId === viewerId && isAnchored(room, userId, viewerId)));
+  readBound: (room: TrustRoom) => BoundRoster | null | undefined = roomBoundRoster
+): boolean => {
+  if (
+    typeof userId !== 'string' ||
+    !isUserId(userId) ||
+    !viewerId ||
+    getMxIdServer(userId) !== getMxIdServer(viewerId)
+  )
+    return false;
+  if (isMindroomAgentUserIdForViewer(userId, viewerId) || knownAgentIds?.has(userId)) return true;
+  if (room?.myUserId !== viewerId) return false;
+  const bound = readBound(room);
+  return !!bound && isAnchoredRoomAgent(room, userId, viewerId, bound);
+};
 
 export const isTrustedMindroomResponder = (
   userId: unknown,
   viewerId: string | null | undefined,
   room?: TrustRoom | null,
   knownAgentIds?: ReadonlySet<string>,
-  isAnchored = isAnchoredRoomAgent
+  readBound: (room: TrustRoom) => BoundRoster | null | undefined = roomBoundRoster
 ): boolean =>
-  isTrustedMindroomAgent(userId, viewerId, room, knownAgentIds, isAnchored) &&
-  !isRoomOwnerUserId(room?.myUserId === viewerId ? room : undefined, userId);
+  typeof userId === 'string' &&
+  isTrustedMindroomAgent(userId, viewerId, room, knownAgentIds, readBound) &&
+  !isMindroomOwnerUserId(userId) &&
+  (!room ||
+    room.myUserId !== viewerId ||
+    !isAnchoredRoomOwner(room, userId, readBound(room) ?? null));

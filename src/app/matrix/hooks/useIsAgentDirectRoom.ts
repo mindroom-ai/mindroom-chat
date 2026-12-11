@@ -2,7 +2,7 @@ import { RoomEvent, RoomStateEvent, type MatrixEvent, type Room } from 'matrix-j
 import { useCallback, useSyncExternalStore } from 'react';
 import { useAgentTrustVersion } from './useAgentTrustVersion';
 import { isAgentDirectRoom } from '../protocol/agentDirectRoom';
-import { isAgentTrustStateEvent } from '../protocol/agentRoomState';
+import { isAgentTrustStateEvent } from '../protocol/roomAgentTrust';
 import { useMDirectContent } from '../state/mDirectList';
 
 /** Follow live changes to the DM partner, active membership and the trusted agent roster. */

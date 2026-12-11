@@ -345,7 +345,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const hasAgentModerator =
     roomGrantLevel !== undefined &&
     membersLoaded &&
-    hasModeratorMindroomAgent(room.getMembers(), me, levels, creators, roomGrantLevel, room);
+    hasModeratorMindroomAgent(room, me, levels, creators, roomGrantLevel);
   const grantModerator = grantOverride ?? (membersLoaded && !hasAgentModerator);
   const roleName = roomGrantLevel !== undefined ? grantRoleName(tags, roomGrantLevel, t) : '';
   const moderatorLabel =

@@ -386,6 +386,46 @@ describe('Canvases', () => {
     expect(titles()).toEqual([]);
   });
 
+  it('refetches a detached canvas redacted while unpinned and does not index it after trust arrives', async () => {
+    const sender = '@planner:example.org';
+    const pins = { canvases: [{ room_id: pinRoom, event_id: '$elsewhere' }] };
+    mocks.pins = pins;
+    mocks.load.mockResolvedValue(pinnedEvent(sender));
+    await render();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    expect(await listCanvases(SESSION)).toEqual([]);
+
+    mocks.pins = { canvases: [] };
+    await act(async () => root!.render(<Canvases />));
+    const redaction = {
+      type: 'm.room.redaction',
+      event_id: '$redaction',
+      room_id: pinRoom,
+      redacts: '$elsewhere',
+      sender: VIEWER,
+      origin_server_ts: 2,
+      content: {},
+      unsigned: {},
+    };
+    act(() =>
+      mocks.listeners.get(RoomEvent.Timeline)?.(new MatrixEvent(redaction), { roomId: pinRoom })
+    );
+    mocks.load.mockResolvedValue(
+      new MatrixEvent({
+        ...pinnedEvent(sender).event,
+        content: {},
+        unsigned: { redacted_because: redaction },
+      })
+    );
+
+    mocks.pins = pins;
+    await act(async () => root!.render(<Canvases />));
+    await act(async () => setKnownMindroomAgents(VIEWER, new Set([sender])));
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(await listCanvases(SESSION)).toEqual([]);
+    expect(titles()).toEqual([]);
+  });
+
   it('still lists the detached pin after an unauthorized redaction names it', async () => {
     const sender = '@planner:example.org';
     mocks.load.mockResolvedValue(pinnedEvent(sender));

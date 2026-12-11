@@ -4,12 +4,8 @@ import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from './activeRunsContract';
-import {
-  agentRoomState,
-  isRoomBoundAgent,
-  selectAgentSelfState,
-  useAgentRoomState,
-} from './agentRoomState';
+import { agentRoomState, selectAgentSelfState, useAgentRoomState } from './agentRoomState';
+import { roomBoundRoster } from './roomAgentTrust';
 import { MINDROOM_ACCOUNTS_STATE_EVENT, MINDROOM_ROUTER_STATE_EVENT } from './routerBinding';
 
 const viewer = '@alice:example.org';
@@ -118,7 +114,7 @@ describe('useAgentRoomState', () => {
       });
     });
     expect(result.current).toEqual([]);
-    expect(isRoomBoundAgent(room, jarvis)).toBe(true);
+    expect(roomBoundRoster(room)?.roster.has(jarvis)).toBe(true);
 
     // The backend republishes the roster using joined members. Do not retain revoked trust.
     act(() => {
@@ -126,7 +122,7 @@ describe('useAgentRoomState', () => {
         ev(MINDROOM_ACCOUNTS_STATE_EVENT, router, router, { accounts: [] }),
       ]);
     });
-    expect(isRoomBoundAgent(room, jarvis)).toBe(false);
+    expect(roomBoundRoster(room)?.roster.has(jarvis)).toBe(false);
   });
 
   it('rejects a federated trusted-roster publisher on io.mindroom.server while active_runs accepts a trusted custom-username agent', async () => {

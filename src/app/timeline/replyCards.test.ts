@@ -1,6 +1,9 @@
-import { MatrixEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
-import { NO_REPLY_CARDS, planReplyCards } from './replyCards';
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NO_REPLY_CARDS, planReplyCards, useReplyCardPlan } from './replyCards';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   parseScheduledTaskStateEvent,
@@ -12,6 +15,11 @@ const HELPER = '@mindroom_helper:example.org';
 const SCOUT = '@mindroom_scout:example.org';
 const ALICE = '@alice:example.org';
 const THREAD = '$root';
+
+const schedules = vi.hoisted(() => ({ events: [] as MatrixEvent[] }));
+vi.mock('../schedules/useScheduledTaskEvents', () => ({
+  useScheduledTaskEvents: () => schedules.events,
+}));
 
 const inThread = (answered: string, fallback = false) => ({
   rel_type: 'm.thread',
@@ -172,5 +180,38 @@ describe('planReplyCards', () => {
     expect(plan([reply('$reply')], [task({ source_event_id: '$ask' }, 'completed')])).toBe(
       NO_REPLY_CARDS
     );
+  });
+});
+
+describe('useReplyCardPlan', () => {
+  afterEach(() => {
+    cleanup();
+    setKnownMindroomAgents(ALICE, new Set());
+    schedules.events = [];
+  });
+
+  it('replans custom-agent reply cards when trust changes without a new input', () => {
+    const sender = '@helper:example.org';
+    const taskEvent = task({ source_event_id: '$ask' });
+    schedules.events = [taskEvent];
+    const client = createClient({ baseUrl: 'https://example.org', userId: ALICE });
+    const replyRoom = new Room('!room:example.org', client, ALICE);
+    const input = {
+      threadId: THREAD,
+      events: [reply('$reply', sender)],
+      viewerId: ALICE,
+      isHidden: () => false,
+      revealed: new Set<string>(),
+    };
+    const { result } = renderHook(() => useReplyCardPlan(replyRoom, input, 0));
+    expect(result.current).toBe(NO_REPLY_CARDS);
+
+    act(() => setKnownMindroomAgents(ALICE, new Set([sender])));
+    expect(result.current.byReply.get('$reply')).toEqual([
+      { reminder: parseScheduledTaskStateEvent(taskEvent) },
+    ]);
+
+    act(() => setKnownMindroomAgents(ALICE, new Set()));
+    expect(result.current).toBe(NO_REPLY_CARDS);
   });
 });

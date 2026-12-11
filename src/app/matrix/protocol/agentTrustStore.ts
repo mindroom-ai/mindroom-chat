@@ -12,20 +12,17 @@ import {
 import { matchesEnum } from '../../lib/matchesEnum';
 import {
   isAgentTrustStateEvent,
-  isAnchoredRoomAgent,
   isTrustedMindroomAgent as trustsAgent,
   isTrustedMindroomResponder as trustsResponder,
   roomBoundRoster,
+  type TrustRoom,
 } from './roomAgentTrust';
 
 const clients = new Map<MatrixClient, string>();
 const disposedClients = new WeakSet<MatrixClient>();
 const knownAgents = new Map<string, ReadonlySet<string>>();
 const roomVersions = new Map<string, number>();
-const cachedRooms = new WeakMap<
-  Exclude<RoomTrustContext, string | null>,
-  ReturnType<typeof roomBoundRoster> | null
->();
+const cachedRooms = new WeakMap<TrustRoom, ReturnType<typeof roomBoundRoster> | null>();
 const listeners = new Set<{ listener: (roomId?: string) => void; client?: MatrixClient }>();
 let version = 0;
 let globalVersion = 0;
@@ -75,7 +72,7 @@ export const publishKnownMindroomAgents = (
   if (viewerId) setKnownMindroomAgents(viewerId, ids);
 };
 
-const cachedBinding = (room: Exclude<RoomTrustContext, string | null>) => {
+const cachedBinding = (room: TrustRoom) => {
   const cached = cachedRooms.get(room);
   if (cached !== undefined) return cached;
   const bound = roomBoundRoster(room) ?? null;
@@ -177,15 +174,15 @@ const roomForViewer = (roomId: string, viewerId: string): Room | undefined => {
   return undefined;
 };
 
-export type RoomTrustContext =
-  Pick<Room, 'roomId' | 'myUserId' | 'currentState' | 'getMember'> | string | null;
+export type RoomTrustContext = TrustRoom | string | null;
+
+export const roomTrustContextFor = (
+  roomId: string | undefined,
+  room?: TrustRoom
+): RoomTrustContext | undefined => (!roomId || roomId === room?.roomId ? room : roomId);
+
 const resolveRoom = (room: RoomTrustContext | undefined, viewerId: string) =>
   typeof room === 'string' ? roomForViewer(room, viewerId) : room;
-
-const cachedAnchor: typeof isAnchoredRoomAgent = (room, sender, viewer) => {
-  const bound = cachedBinding(room);
-  return !!bound && isAnchoredRoomAgent(room, sender, viewer, bound);
-};
 
 const withTrustContext =
   (check: typeof trustsAgent) =>
@@ -198,7 +195,7 @@ const withTrustContext =
       viewerId,
       room,
       knownAgents.get(viewerId),
-      registered ? cachedAnchor : undefined
+      registered ? cachedBinding : undefined
     );
   };
 
@@ -207,7 +204,7 @@ export const isTrustedMindroomResponder = withTrustContext(trustsResponder);
 
 /** Whether a joined or invited member is a trusted MindRoom agent for this room's viewer. */
 export const hasActiveRoomMindroomAgent = (
-  room: (Exclude<RoomTrustContext, string | null> & Pick<Room, 'getMembers'>) | null | undefined,
+  room: (TrustRoom & Pick<Room, 'getMembers'>) | null | undefined,
   members: readonly Pick<RoomMember, 'membership' | 'userId'>[] = room?.getMembers?.() ?? []
 ): boolean =>
   !!room &&

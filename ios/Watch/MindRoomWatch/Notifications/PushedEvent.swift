@@ -53,7 +53,7 @@ enum PushedEvent {
             if ThreadSnapshot.pushedRequiresRoomTrust(event, related: events.related, viewer: userId) {
                 await trustRead.value
             }
-            let pushed = threadSnapshot(events, trust: trust, userId: userId).pushed(eventId: eventId)
+            let pushed = threadSnapshot(events, accounts: trust.accounts, userId: userId).pushed(eventId: eventId)
             switch pushed {
             case let .approval(card, actionable): return .approval(card, actionable: actionable, roomId: roomId)
             case let .question(question): return .question(question, roomId: roomId, threadId: rootId)

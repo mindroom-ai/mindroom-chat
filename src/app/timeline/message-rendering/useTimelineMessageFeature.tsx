@@ -410,13 +410,7 @@ const readQuietMarker = (
   const sender = event.getSender() ?? undefined;
   if (!isTrustedMindroomAgent(sender, viewerId, room)) return null;
   const senderDisplayName = sender ? room.getMember?.(sender)?.name : undefined;
-  return readAgentNoticeMarker(
-    content,
-    event.getTs(),
-    room.roomId,
-    senderDisplayName,
-    event.getSender()
-  );
+  return readAgentNoticeMarker(content, event.getTs(), room.roomId, senderDisplayName, sender);
 };
 
 /**
@@ -721,15 +715,11 @@ export const useTimelineMessageFeature = ({
       const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
       const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
+      const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
       const collapseMode =
         inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
           ? 'always-expanded'
-          : getCollapsibleMessageMode(
-              eventId,
-              content,
-              liveExpansionIds,
-              isTrustedMindroomAgent(event.getSender(), userId, eventRoom)
-            );
+          : getCollapsibleMessageMode(eventId, content, liveExpansionIds, isAgentReply);
       // A text drawer owns its fold; keep the message fold on its caption, not the whole file.
       const foldCaptionOnly =
         collapseMode !== 'always-expanded' &&
@@ -747,7 +737,6 @@ export const useTimelineMessageFeature = ({
           {children}
         </CollapsibleMessage>
       );
-      const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId =
         kind === 'sticker' ? undefined : shouldShowReply(row, data.workflowRunShelves);

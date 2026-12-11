@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import type { RegisteredPlugin } from './registry';
 import {
   useMessagePreview,
@@ -78,6 +79,7 @@ const hiddenOf = (event: PluginEvent, config: ClientConfig = {}) => {
 
 afterEach(() => {
   cleanup();
+  setKnownMindroomAgents(VIEWER, new Set());
   registry.splice(0);
   vi.restoreAllMocks();
 });
@@ -228,6 +230,23 @@ describe('useMessageRowHidden', () => {
     const event = message(AGENT);
     expect(hiddenOf(event)).toBe(true);
     expect(hidden).toHaveBeenCalledWith(event);
+  });
+
+  it('refreshes the hiding callback as custom-agent trust is granted and revoked', () => {
+    registry.push(plugin('alpha', renderer({ hidden: () => true })));
+    const event = message('@helper:example.org');
+    const { result } = renderHook(() => useMessageRowHidden(VIEWER), { wrapper: withConfig({}) });
+    const untrusted = result.current;
+    expect(untrusted?.(event)).toBe(false);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set([event.sender])));
+    const trusted = result.current;
+    expect(trusted).not.toBe(untrusted);
+    expect(trusted?.(event)).toBe(true);
+
+    act(() => setKnownMindroomAgents(VIEWER, new Set()));
+    expect(result.current).not.toBe(trusted);
+    expect(result.current?.(event)).toBe(false);
   });
 
   it('keeps the row when hidden says no or gives anything but true', () => {

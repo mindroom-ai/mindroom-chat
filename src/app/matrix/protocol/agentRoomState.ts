@@ -10,19 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { isMindroomAgentUserIdForViewer } from './agentIdentity';
 import { isTrustedMindroomAgent, subscribeAgentTrust } from './agentTrustStore';
-import {
-  isAgentTrustStateEvent,
-  isMemberJoinedOrUnloaded,
-  roomBoundRoster,
-} from './roomAgentTrust';
-
-export { isAgentTrustStateEvent, roomBoundRoster } from './roomAgentTrust';
-
-/** Display-only roster recognition, including departed senders. Not an anchored trust check. */
-export const isRoomBoundAgent = (room: Room, userId: string): boolean => {
-  const bound = roomBoundRoster(room);
-  return !!bound && (bound.boundUserId === userId || bound.roster.has(userId));
-};
+import { isAgentTrustStateEvent, isMemberJoinedOrUnloaded } from './roomAgentTrust';
 
 export type AgentRoomStateOptions = {
   /** Use viewer-authenticated and anchored trust for room-scoped agent self-state. */

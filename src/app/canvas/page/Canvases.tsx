@@ -157,6 +157,10 @@ export function Canvases() {
     if (!entries) return undefined;
     if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
     const { events } = fetched.current;
+    const pinnedIds = new Set(pins.map(({ canvasId }) => canvasId));
+    for (const [canvasId, pending] of events) {
+      if (pending !== null && !pinnedIds.has(canvasId)) events.delete(canvasId);
+    }
     let active = true;
     for (const { roomId, canvasId } of pins) {
       if (entries.some((entry) => entry.canvasId === canvasId)) {
