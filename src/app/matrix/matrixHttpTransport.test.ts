@@ -264,6 +264,94 @@ it('P8: keeps 24 KiB inline, switches after the UTF-8 envelope cap and after the
 
 const rewritePath = '/api/composer/v1/rewrite';
 
+const delayHello = (t: ReturnType<typeof setup>, ms: number, epoch = P2_RESPONSE.epoch) => {
+  t.onHello.mockImplementation((request) => {
+    setTimeout(() => {
+      t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id: request.request_id, epoch });
+    }, ms);
+  });
+};
+
+it('times out before dispatch when a cold hello outlasts the POST budget', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  delayHello(t, 6_000);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrier.send(rewritePath, { method: 'POST', timeoutMs: 5_000 }).catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      status: 0,
+      message: 'MindRoom Matrix HTTP request timed out.',
+      outcomeUnknown: undefined,
+    })
+  );
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(t.carrier.hasPeer).toBe(true); // The shared discovery still completed.
+  expect(t.onHttp).not.toHaveBeenCalled();
+});
+
+it('spends only the remaining POST budget waiting for a reply after cold hello', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  delayHello(t, 3_000);
+  t.onHttp.mockImplementation(() => undefined);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrier.send(rewritePath, { method: 'POST', timeoutMs: 5_000 }).catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(t.onHttp).toHaveBeenCalledTimes(1);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ status: 0, outcomeUnknown: true })
+  );
+});
+
+it('shares the original POST deadline across an idempotent epoch mismatch retry', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  await t.carrier.discover();
+  t.restart();
+  delayHello(t, 1_000, staleEpoch);
+  t.onHttp
+    .mockImplementationOnce((request) => {
+      setTimeout(() => {
+        t.reply(request, {
+          v: 1,
+          error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true },
+        });
+      }, 2_000);
+    })
+    .mockImplementation(() => undefined);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrier
+    .send(rewritePath, { method: 'POST', idempotent: true, timeoutMs: 5_000 })
+    .catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(t.requests).toMatchObject([{ epoch: P2_RESPONSE.epoch }, { epoch: staleEpoch }]);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ status: 0, outcomeUnknown: undefined })
+  );
+});
+
+it.each([0, -1])('rejects a POST budget of %i ms before discovery', async (timeoutMs) => {
+  const t = setup();
+  await expect(t.carrier.send(rewritePath, { method: 'POST', timeoutMs })).rejects.toMatchObject({
+    status: 0,
+    message: 'MindRoom Matrix HTTP request timed out.',
+    outcomeUnknown: undefined,
+  });
+  expect(t.onHello).not.toHaveBeenCalled();
+  expect(t.onHttp).not.toHaveBeenCalled();
+});
+
 it.each([
   ['GET', false],
   ['HEAD', false],
