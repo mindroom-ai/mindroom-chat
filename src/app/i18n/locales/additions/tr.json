@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Kapat"
     },
+    "markdownViewer": {
+      "viewMode": "Görünüm modu",
+      "rendered": "Biçimlendirilmiş",
+      "raw": "Ham",
+      "download": "İndir",
+      "retryDownload": "İndirmeyi tekrar dene",
+      "tooLargeToRender": "Dosya biçimlendirilmiş önizleme için çok büyük. Kaynak metin gösteriliyor."
+    },
     "eventSourceViewer": {
       "metaEventId": "Olay",
       "metaType": "Tür",

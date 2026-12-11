@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text, as } from 'folds';
@@ -21,7 +21,12 @@ const PLAIN_LANGUAGES = new Set(['', 'text', 'plaintext']);
 /** The title (file name), the content, and its language (a `language-<langName>` class on the `pre`). */
 type TextSource = { name: string; langName: string; text: string };
 
-type TextViewerProps = TextSource & { requestClose: () => void };
+type TextViewerProps = TextSource & {
+  requestClose: () => void;
+  subheader?: ReactNode;
+  body?: ReactNode;
+  contentClassName?: string;
+};
 
 /**
  * Full-height read-only view of a text file or event source, with copy and close actions. The name
@@ -29,11 +34,18 @@ type TextViewerProps = TextSource & { requestClose: () => void };
  * order they hold; Copy All copies the text as it is.
  */
 export const TextViewer = as<'div', TextViewerProps>(
-  ({ className, langName, name, requestClose, text, ...props }, ref) => {
+  (
+    { className, langName, name, requestClose, text, subheader, body, contentClassName, ...props },
+    ref
+  ) => {
     const { t } = useTranslation();
     const [copied, setCopied] = useState(false);
     const shownName = revealDirectionControls(name);
-    const revealedText = useMemo(() => revealDirectionControls(text), [text]);
+    const showSource = body === undefined;
+    const revealedText = useMemo(
+      () => (showSource ? revealDirectionControls(text) : ''),
+      [showSource, text]
+    );
     const safeLangName = typeof langName === 'string' ? langName.trim() : '';
     const shouldHighlight =
       !PLAIN_LANGUAGES.has(safeLangName.toLowerCase()) &&
@@ -70,16 +82,21 @@ export const TextViewer = as<'div', TextViewerProps>(
           </Chip>
           <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
         </Header>
-        <PageScroll className={css.TextViewerContent}>
-          <pre
-            className={classNames(css.TextViewerPre, safeLangName && `language-${safeLangName}`)}
-          >
-            {shouldHighlight ? (
-              <PrismCode code={revealedText} language={safeLangName} />
-            ) : (
-              <code>{revealedText}</code>
-            )}
-          </pre>
+        {subheader}
+        <PageScroll className={classNames(css.TextViewerContent, contentClassName)}>
+          {body !== undefined ? (
+            body
+          ) : (
+            <pre
+              className={classNames(css.TextViewerPre, safeLangName && `language-${safeLangName}`)}
+            >
+              {shouldHighlight ? (
+                <PrismCode code={revealedText} language={safeLangName} />
+              ) : (
+                <code>{revealedText}</code>
+              )}
+            </pre>
+          )}
         </PageScroll>
       </Box>
     );

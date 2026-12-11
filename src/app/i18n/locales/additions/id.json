@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "Tutup"
     },
+    "markdownViewer": {
+      "viewMode": "Mode tampilan",
+      "rendered": "Terformat",
+      "raw": "Mentah",
+      "download": "Unduh",
+      "retryDownload": "Coba unduh lagi",
+      "tooLargeToRender": "File ini terlalu besar untuk pratinjau terformat. Teks sumber ditampilkan."
+    },
     "eventSourceViewer": {
       "metaEventId": "Acara",
       "metaType": "Jenis",

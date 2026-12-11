@@ -253,6 +253,14 @@
     "textViewer": {
       "close": "Chiudi"
     },
+    "markdownViewer": {
+      "viewMode": "Modalità di visualizzazione",
+      "rendered": "Formattato",
+      "raw": "Sorgente",
+      "download": "Scarica",
+      "retryDownload": "Riprova download",
+      "tooLargeToRender": "Il file è troppo grande per un’anteprima formattata. Viene mostrato il testo sorgente."
+    },
     "eventSourceViewer": {
       "metaEventId": "Evento",
       "metaType": "Tipo",

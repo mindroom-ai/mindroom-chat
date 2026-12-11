@@ -253,6 +253,14 @@
     "textViewer": {
       "close": "Fermer"
     },
+    "markdownViewer": {
+      "viewMode": "Mode d’affichage",
+      "rendered": "Mis en forme",
+      "raw": "Brut",
+      "download": "Télécharger",
+      "retryDownload": "Réessayer le téléchargement",
+      "tooLargeToRender": "Le fichier est trop volumineux pour un aperçu mis en forme. Le texte brut est affiché."
+    },
     "eventSourceViewer": {
       "metaEventId": "Événement",
       "metaType": "Type",

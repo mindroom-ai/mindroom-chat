@@ -7,8 +7,9 @@ import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachment
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { MarkdownViewer } from '../viewers/MarkdownViewer';
 import { FileContent } from './FileContent';
-import { getFileLanguageName } from './fileTextPreview';
+import { getFileLanguageName, isMarkdownFile } from './fileTextPreview';
 import * as css from './FileRow.css';
 import {
   InlineTextAttachmentLoading,
@@ -67,6 +68,7 @@ function TextFilePreview({
   );
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
+  const markdown = isMarkdownFile(body, mimeType);
   const language = getFileLanguageName(body, mimeType);
   return (
     <>
@@ -124,7 +126,21 @@ function TextFilePreview({
           )}
         </div>
       )}
-      {media.renderViewer(body, language)}
+      {media.renderViewer(
+        body,
+        language,
+        markdown
+          ? ({ name, text, blob, requestClose }) => (
+              <MarkdownViewer
+                name={name}
+                text={text}
+                blob={blob}
+                client={client}
+                requestClose={requestClose}
+              />
+            )
+          : undefined
+      )}
     </>
   );
 }

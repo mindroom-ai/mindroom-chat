@@ -268,6 +268,14 @@
     "textViewer": {
       "close": "إغلاق"
     },
+    "markdownViewer": {
+      "viewMode": "وضع العرض",
+      "rendered": "منسّق",
+      "raw": "خام",
+      "download": "تنزيل",
+      "retryDownload": "إعادة محاولة التنزيل",
+      "tooLargeToRender": "هذا الملف كبير جدًا للمعاينة المنسّقة. يُعرض النص الأصلي."
+    },
     "eventSourceViewer": {
       "metaEventId": "الحدث",
       "metaType": "النوع",

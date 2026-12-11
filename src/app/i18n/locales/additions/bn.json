@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "বন্ধ করুন"
     },
+    "markdownViewer": {
+      "viewMode": "দেখার মোড",
+      "rendered": "বিন্যাসসহ",
+      "raw": "মূল লেখা",
+      "download": "ডাউনলোড করুন",
+      "retryDownload": "আবার ডাউনলোড করার চেষ্টা করুন",
+      "tooLargeToRender": "বিন্যাসসহ দেখানোর জন্য ফাইলটি খুব বড়। মূল লেখা দেখানো হচ্ছে।"
+    },
     "eventSourceViewer": {
       "metaEventId": "ইভেন্ট",
       "metaType": "ধরন",

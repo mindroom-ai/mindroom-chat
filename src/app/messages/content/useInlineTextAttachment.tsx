@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Spinner } from 'folds';
 import { TextViewer } from '../viewers/TextViewer';
 import { ViewerOverlay } from './FileContent';
@@ -7,14 +7,17 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
-import { decodeInlinePreviewText } from './fileTextPreview';
+import { decodeInlinePreviewText, MAX_FILE_PREVIEW_BYTES } from './fileTextPreview';
 import {
   AttachmentByteLimitError,
   downloadCachedAttachment,
 } from '../../event-store/cache/attachmentRepository';
 
-const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
 type ManualRequest = 'preview' | 'full';
+type TextAttachment = { text: string; blob: Blob };
+type RenderContent = (
+  args: TextAttachment & { name: string; requestClose: () => void }
+) => ReactNode;
 
 export const inlineTextAttachmentKey = (
   client: MatrixClient,
@@ -52,9 +55,9 @@ export function useInlineTextAttachment({
 }) {
   const [requested, setRequested] = useState<ManualRequest | null>();
   const [failed, setFailed] = useState<ManualRequest>();
-  const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
+  const [loaded, setLoaded] = useState<TextAttachment | 'binary' | 'oversize'>();
   const [showPreview, setShowPreview] = useState(false);
-  const [viewerText, setViewerText] = useState<string>();
+  const [viewer, setViewer] = useState<TextAttachment>();
   const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
   const eligible =
     autoPreview && size !== undefined && size > 0 && size <= MAX_TEXT_HIGHLIGHT_LENGTH;
@@ -82,10 +85,11 @@ export function useInlineTextAttachment({
       const bytes = await blob.arrayBuffer();
       if (signal.aborted) return;
       const text = decodeInlinePreviewText(bytes);
+      const attachment = text === undefined ? undefined : { text, blob };
       const fits = blob.size <= MAX_FILE_PREVIEW_BYTES;
-      setLoaded(text === undefined ? 'binary' : fits ? { text } : 'oversize');
-      if (text !== undefined) {
-        if (intent === 'full' || !fits) setViewerText(text);
+      setLoaded(attachment === undefined ? 'binary' : fits ? attachment : 'oversize');
+      if (attachment !== undefined) {
+        if (intent === 'full' || !fits) setViewer(attachment);
         else setShowPreview(true);
       }
       setFailed(undefined);
@@ -114,14 +118,23 @@ export function useInlineTextAttachment({
     else setRequested('preview');
   };
   const open = (intent: ManualRequest) => {
-    if (intent === 'full' && text !== undefined) setViewerText(text);
+    if (intent === 'full' && typeof loaded === 'object') setViewer(loaded);
     else setRequested(intent);
   };
-  const closeViewer = () => setViewerText(undefined);
-  const renderViewer = (name: string, langName: string) =>
-    viewerText !== undefined && (
+  const closeViewer = () => setViewer(undefined);
+  const renderViewer = (name: string, langName: string, renderContent?: RenderContent) =>
+    viewer !== undefined && (
       <ViewerOverlay label={name} onClose={closeViewer}>
-        <TextViewer name={name} text={viewerText} langName={langName} requestClose={closeViewer} />
+        {renderContent ? (
+          renderContent({ name, ...viewer, requestClose: closeViewer })
+        ) : (
+          <TextViewer
+            name={name}
+            text={viewer.text}
+            langName={langName}
+            requestClose={closeViewer}
+          />
+        )}
       </ViewerOverlay>
     );
   return {

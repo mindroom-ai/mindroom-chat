@@ -253,6 +253,14 @@
     "textViewer": {
       "close": "Cerrar"
     },
+    "markdownViewer": {
+      "viewMode": "Modo de visualización",
+      "rendered": "Con formato",
+      "raw": "Sin formato",
+      "download": "Descargar",
+      "retryDownload": "Reintentar descarga",
+      "tooLargeToRender": "El archivo es demasiado grande para la vista previa con formato. Se muestra el texto original."
+    },
     "eventSourceViewer": {
       "metaEventId": "Evento",
       "metaType": "Tipo",

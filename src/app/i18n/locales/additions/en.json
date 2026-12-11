@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Close"
     },
+    "markdownViewer": {
+      "viewMode": "View mode",
+      "rendered": "Rendered",
+      "raw": "Raw",
+      "download": "Download",
+      "retryDownload": "Retry Download",
+      "tooLargeToRender": "This file is too large for a formatted preview. Showing raw source."
+    },
     "eventSourceViewer": {
       "metaEventId": "Event",
       "metaType": "Type",

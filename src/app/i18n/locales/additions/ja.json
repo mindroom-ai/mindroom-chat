@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "閉じる"
     },
+    "markdownViewer": {
+      "viewMode": "表示モード",
+      "rendered": "整形済み",
+      "raw": "ソース",
+      "download": "ダウンロード",
+      "retryDownload": "ダウンロードを再試行する",
+      "tooLargeToRender": "ファイルが大きすぎるため、整形プレビューの代わりにソースを表示しています。"
+    },
     "eventSourceViewer": {
       "metaEventId": "イベント",
       "metaType": "種類",

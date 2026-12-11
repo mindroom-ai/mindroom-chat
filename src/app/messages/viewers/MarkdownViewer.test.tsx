@@ -1,0 +1,227 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createClient } from 'matrix-js-sdk';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { copyToClipboard } from '../../lib/dom';
+import { saveFile } from '../../native/nativeFileSave';
+import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { FootnoteScopeContext } from '../../rich-text/Footnote';
+import { LinkFaviconContext } from '../../rich-text/MessageLink';
+import { MAX_FILE_PREVIEW_BYTES } from '../content/fileTextPreview';
+import { renderLiveMarkdown } from '../live/liveMarkdown';
+import { MarkdownViewer } from './MarkdownViewer';
+
+vi.mock('../../lib/dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/dom')>()),
+  copyToClipboard: vi.fn(async () => true),
+}));
+vi.mock('../../native/nativeFileSave', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeFileSave')>()),
+  saveFile: vi.fn(),
+}));
+vi.mock('../live/liveMarkdown', { spy: true });
+
+const FILENAME = 'release-notes.md';
+const client = createClient({ baseUrl: 'https://matrix.example.org' });
+const button = (name: string) => screen.getByRole('button', { name });
+const tab = (name: string) => screen.getByRole('tab', { name });
+const mockedSave = vi.mocked(saveFile);
+const readBytes = (blob: Blob) =>
+  new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+
+const view = (text: string, blob?: Blob) => (
+  <MarkdownViewer name={FILENAME} text={text} blob={blob} client={client} requestClose={vi.fn()} />
+);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockedSave.mockReset().mockResolvedValue(true);
+});
+afterEach(cleanup);
+
+it('renders the Markdown document and jumps to its own scoped footnotes', () => {
+  const source = [
+    '# Release notes',
+    '',
+    '- Faster exports',
+    '- Clearer labels',
+    '',
+    '> Available in the next release.',
+    '',
+    '| Feature | Status |',
+    '| --- | --- |',
+    '| Export | Ready |',
+    '',
+    '```js',
+    'const ready = true;',
+    '```',
+    '',
+    'The limit is $x^2$.[^limit]',
+    '',
+    '[^limit]: Measured at startup.',
+  ].join('\n');
+  const { container } = render(
+    <FootnoteScopeContext value="message">{view(source)}</FootnoteScopeContext>
+  );
+
+  expect(screen.getByRole('heading', { name: 'Release notes', level: 1 })).toBeTruthy();
+  expect(screen.getByText('Faster exports').closest('ul')).not.toBeNull();
+  expect(screen.getByText('Available in the next release.').closest('blockquote')).not.toBeNull();
+  expect(screen.getByRole('cell', { name: 'Ready' }).closest('table')).not.toBeNull();
+  expect(container.querySelector('pre code')?.textContent).toBe('const ready = true;');
+  expect(container.querySelector('.katex')).not.toBeNull();
+
+  const reference = screen.getByRole('link', { name: '[1]' });
+  const note = screen.getByText('Measured at startup.', { exact: false }).closest('li');
+  expect(note?.id).toBeTruthy();
+  expect(note?.id).not.toMatch(/^(?:message-)?fn1$/);
+  expect(reference.getAttribute('href')).toBe(`#${note?.id}`);
+  fireEvent.click(reference);
+  expect(document.activeElement).toBe(note);
+});
+
+it('sanitizes untrusted HTML and does not mount attachment images or site icons', () => {
+  const source = [
+    '<script>console.log("draft")</script>',
+    '',
+    '<!-- draft-only comment -->',
+    '',
+    '<a href="javascript:void(0)">Invalid script link</a>',
+    '<a href="data:text/plain,draft">Invalid data link</a>',
+    '',
+    '<img src="https://example.org/cover.png" onerror="console.log(1)" alt="Remote cover">',
+    '<img src="mxc://example.org/cover" alt="Matrix cover">',
+    '',
+    '[Guide](https://example.org/guide) or https://example.org/notes',
+  ].join('\n');
+  const { container } = render(<LinkFaviconContext value>{view(source)}</LinkFaviconContext>);
+
+  expect(container.querySelector('script, img, [onerror]')).toBeNull();
+  expect(container.innerHTML).not.toContain('draft-only comment');
+  expect(screen.getByText('Invalid script link').getAttribute('href')).toBeNull();
+  expect(screen.getByText('Invalid data link').getAttribute('href')).toBeNull();
+  expect(container.textContent).toContain('Matrix cover');
+  const link = screen.getByRole('link', { name: 'Guide' });
+  expect(link.getAttribute('href')).toBe('https://example.org/guide');
+  expect(link.getAttribute('rel')).toContain('noopener');
+  expect(screen.getByRole('link', { name: 'https://example.org/notes' })).toBeTruthy();
+});
+
+it('switches modes by click and keyboard, leaves Escape alone and copies raw source', async () => {
+  const requestClose = vi.fn();
+  const onKeyDown = vi.fn();
+  const name = 'release\u202e-notes.md';
+  const text = '# Release notes\n\nReady \u202efor review\n';
+  const { container } = render(
+    <div onKeyDown={onKeyDown}>
+      <MarkdownViewer name={name} text={text} client={client} requestClose={requestClose} />
+    </div>
+  );
+  const rendered = tab('Rendered');
+  const raw = tab('Raw');
+  expect(screen.getByRole('tablist', { name: 'View mode' })).toBeTruthy();
+  expect(rendered.getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByTitle('release<U+202E>-notes.md')).toBeTruthy();
+  fireEvent.click(button('Copy All'));
+  await waitFor(() => expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(text));
+
+  fireEvent.click(raw);
+  expect(raw.getAttribute('aria-selected')).toBe('true');
+  expect(rendered.tabIndex).toBe(-1);
+  expect(raw.tabIndex).toBe(0);
+  expect(container.querySelector('pre code')?.textContent).toBe(text.replace('\u202e', '<U+202E>'));
+  expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+  expect(renderLiveMarkdown).toHaveBeenCalledTimes(1);
+
+  fireEvent.keyDown(raw, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(rendered);
+  expect(screen.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  fireEvent.keyDown(rendered, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(raw);
+  fireEvent.keyDown(raw, { key: 'Home' });
+  expect(document.activeElement).toBe(rendered);
+  fireEvent.keyDown(rendered, { key: 'End' });
+  expect(document.activeElement).toBe(raw);
+  expect(fireEvent.keyDown(raw, { key: 'Escape' })).toBe(true);
+  expect(onKeyDown).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'Escape' }));
+
+  fireEvent.click(button('Close'));
+  expect(requestClose).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['UTF-8', [0xef, 0xbb, 0xbf, 0x23, 0x20, 0x41]],
+  ['UTF-16LE', [0xff, 0xfe, 0x23, 0, 0x20, 0, 0x41, 0]],
+  ['UTF-16BE', [0xfe, 0xff, 0, 0x23, 0, 0x20, 0, 0x41]],
+] as const)('saves the original %s bytes, including the BOM, as octet-stream', async (_, bytes) => {
+  render(view('# A', new Blob([new Uint8Array(bytes)], { type: 'text/markdown' })));
+  await act(async () => {
+    fireEvent.click(button('Download'));
+  });
+
+  const [saved, name, mime] = mockedSave.mock.calls[0]!;
+  expect([name, mime]).toEqual([FILENAME, 'application/octet-stream']);
+  expect(saved).toBeInstanceOf(Blob);
+  expect((saved as Blob).type).toBe(mime);
+  expect(await readBytes(saved as Blob)).toEqual(new Uint8Array(bytes));
+});
+
+it('disables Download while pending, then lets the reader retry after failure', async () => {
+  const text = '# Release notes';
+  let reject!: (error: Error) => void;
+  const promise = new Promise<boolean>((_resolve, fail) => {
+    reject = fail;
+  });
+  mockedSave.mockReturnValueOnce(promise);
+  render(view(text));
+
+  fireEvent.click(button('Download'));
+  expect((button('Download') as HTMLButtonElement).disabled).toBe(true);
+  expect(button('Download').getAttribute('aria-busy')).toBe('true');
+  fireEvent.click(button('Download'));
+  expect(mockedSave).toHaveBeenCalledOnce();
+  await act(async () => reject(new Error('Save failed')));
+
+  const retry = button('Retry Download') as HTMLButtonElement;
+  expect(retry.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(retry);
+  });
+  expect(screen.queryByRole('button', { name: 'Retry Download' })).toBeNull();
+  expect((button('Download') as HTMLButtonElement).disabled).toBe(false);
+  const [saved] = mockedSave.mock.calls[1]!;
+  expect([...(await readBytes(saved as Blob))]).toEqual([...new TextEncoder().encode(text)]);
+});
+
+it.each([
+  ['text length', `# Release notes\n\n${'x'.repeat(MAX_TEXT_HIGHLIGHT_LENGTH)}`, undefined],
+  ['blob size', '# Release notes', new Blob([new Uint8Array(MAX_FILE_PREVIEW_BYTES + 1)])],
+] as const)(
+  'never formats a document above the %s limit, even on keyboard navigation',
+  (_, text, blob) => {
+    const { container, rerender } = render(view(text, blob));
+    const rendered = tab('Rendered') as HTMLButtonElement;
+    const raw = tab('Raw');
+    expect(rendered.disabled).toBe(true);
+    expect(raw.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText(/too large for a formatted preview/)).toBeTruthy();
+    expect(container.querySelector('pre code')?.textContent).toBe(text);
+    fireEvent.keyDown(raw, { key: 'Home' });
+    expect(document.activeElement).toBe(raw);
+    expect(renderLiveMarkdown).not.toHaveBeenCalled();
+
+    rerender(view('# Release notes'));
+    fireEvent.click(rendered);
+    expect(screen.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    rerender(view(text, blob));
+    expect(rendered.disabled).toBe(true);
+    expect(raw.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+    expect(renderLiveMarkdown).toHaveBeenCalledOnce();
+  }
+);

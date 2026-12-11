@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeInlinePreviewText,
   getFileLanguageName,
+  isMarkdownFile,
   isTextPreviewableFile,
 } from './fileTextPreview';
 
@@ -145,6 +146,28 @@ describe('isTextPreviewableFile', () => {
       expect(isTextPreviewableFile('sample.txt', mimeType)).toBe(false);
     }
   );
+});
+
+describe('isMarkdownFile', () => {
+  it.each([
+    ['release-notes.md', OCTET_STREAM, true, 'markdown'],
+    ['guide.MARKDOWN', 'text/plain', true, 'markdown'],
+    ['guide.markdown', undefined, true, 'markdown'],
+    ['guide', 'text/markdown', true, 'markdown'],
+    ['guide.md', 'TEXT/X-MARKDOWN; charset=utf-8', true, 'markdown'],
+    ['README', 'text/markdown', true, 'markdown'],
+    ['notes.txt', 'text/x-markdown', true, 'markdown'],
+    ['notes.txt', 'application/json', false, 'json'],
+    ['script.py', 'text/markdown', false, 'python'],
+    ['config.json', 'text/markdown', false, 'json'],
+    ['guide.md', 'text/html', false, 'markdown'],
+    ['guide.md', 'application/pdf', false, 'markdown'],
+    ['notes.txt', 'text/plain', false, 'plaintext'],
+    [null, {}, false, 'plaintext'],
+  ] as const)('checks %s with MIME %s', (name, mime, markdown, sourceLanguage) => {
+    expect(isMarkdownFile(name, mime)).toBe(markdown);
+    expect(getFileLanguageName(name, mime)).toBe(sourceLanguage);
+  });
 });
 
 describe('decodeInlinePreviewText', () => {
