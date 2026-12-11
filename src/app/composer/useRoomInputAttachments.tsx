@@ -401,6 +401,15 @@ export const useRoomInputAttachments = ({
         const item = files.flatMap((file) => items.get(file) ?? []);
         release(target, files);
         store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item });
+        if (!userId) return;
+        for (const entry of item) {
+          const paste = entry.metadata.mindroomPasteAttachment;
+          if (paste && entry.originalFile instanceof Blob)
+            void entry.originalFile
+              .text()
+              .then((text) => keepPasteText(userId, key, paste.fileName, text))
+              .catch(() => undefined);
+        }
       },
       enroll: (items) => {
         const known = new Set(enrolled.current.map((item) => item.file));
@@ -447,6 +456,7 @@ export const useRoomInputAttachments = ({
     store,
     syncEnrolled,
     syncUploadWatches,
+    userId,
     view,
   ]);
 
@@ -997,13 +1007,10 @@ export const useRoomInputAttachments = ({
 
   // Collapsed or claimed cards are unmounted; auto-upload newly ready items here.
   useEffect(() => {
-    if (deferUpload || (boardOpen && boardItems.length === visibleItems.length) || !uploadItem)
-      return;
-    const hiddenItems = boardOpen
-      ? visibleItems.filter((item) => claimed.has(item.file))
-      : visibleItems;
+    if (deferUpload || !uploadItem || (boardOpen && !claimed.size)) return;
     const encrypted = room.hasEncryptionStateEvent();
-    for (const item of hiddenItems) {
+    for (const item of visibleItems) {
+      if (boardOpen && !claimed.has(item.file)) continue;
       if (!isUploadItemReady(item) || (encrypted && !item.encInfo)) continue;
       const uploadAtom = roomUploadAtomFamily(item.file);
       if (store.get(uploadAtom).status !== UploadStatus.Idle) continue;
@@ -1014,18 +1021,7 @@ export const useRoomInputAttachments = ({
       }
       void uploadItem(item).catch(() => undefined);
     }
-  }, [
-    boardOpen,
-    boardItems.length,
-    claimed,
-    deferUpload,
-    maxUploadSize,
-    mx,
-    room,
-    store,
-    uploadItem,
-    visibleItems,
-  ]);
+  }, [boardOpen, claimed, deferUpload, maxUploadSize, room, store, uploadItem, visibleItems]);
 
   // "Remove all" on the board removes the board's files, and `remove` cancels those still
   // uploading. A file that is not on the board (a recording a send holds) keeps its upload.

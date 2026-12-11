@@ -13,7 +13,12 @@ import {
   getRoomInputDraftKey,
   roomIdToMsgDraftAtomFamily,
 } from './roomInputDrafts';
-import { clearKeptPastes, keepPasteText, readKeptPasteTexts } from './keptPastes';
+import {
+  clearKeptPastes,
+  forgetPastesOutsideDraft,
+  keepPasteText,
+  readKeptPasteTexts,
+} from './keptPastes';
 import {
   createRoomInputPasteMarkerElement,
   getRoomInputPasteMarkerFileNames,
@@ -123,6 +128,22 @@ describe('large pastes in a draft restored after a reload', () => {
     expect([...getRoomInputPasteMarkerFileNames(editor.children)]).toEqual([marker.fileName]);
     expect(feature.lostPastes).toBe(false);
     expect(await feature.settlePastes()).toBe(true);
+  });
+
+  it('keeps restaged paste text with the confirmed thread after the origin draft is pruned', async () => {
+    const originKey = getRoomInputDraftKey(USER, ROOM_ID);
+    const threadKey = getRoomInputDraftKey(USER, ROOM_ID, '$file1');
+    await keepPasteText(USER, originKey, marker.fileName, LOG);
+    const { feature } = await openRestoredDraft();
+    const file = feature.access.snapshot().staged[0]!.file;
+
+    act(() => feature.access.restage!(ROOM_ID, [file], threadKey));
+    await forgetPastesOutsideDraft(USER, originKey, new Set());
+    await expect
+      .poll(async () =>
+        (await readKeptPasteTexts(USER, [marker.fileName], threadKey)).get(marker.fileName)
+      )
+      .toBe(LOG);
   });
 
   it('keeps a leading mention and trailing paste staged and serialized after a whole-draft AI edit', async () => {

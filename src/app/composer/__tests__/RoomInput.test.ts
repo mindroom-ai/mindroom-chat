@@ -19,6 +19,7 @@ import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
+import { PendingSubmissionPane, usePendingThread } from '../PendingSubmissionPane';
 import { pendingUploadSendsAtom } from '../pendingUploadSend';
 import { UploadBoardHeader } from '../upload/UploadBoard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
@@ -85,6 +86,7 @@ vi.mock('idb', async (importOriginal) => {
 });
 
 const ROOM_ID = '!room:example.org';
+const USER_ID = '@me:example.org';
 const OTHER_ROOM_ID = '!other:example.org';
 const THIRD_ROOM_ID = '!third:example.org';
 
@@ -279,6 +281,7 @@ vi.mock('folds', () => {
     Button,
     Chip: Button,
     Dialog: Wrapper,
+    Header: Wrapper,
     Icon: () => React.createElement('span'),
     IconButton: Button,
     Icons: new Proxy(
@@ -1049,6 +1052,29 @@ const queuePrimaryVoiceSend = (
   });
 };
 
+const PendingRoomInput = ({
+  context,
+  input,
+}: {
+  context?: string;
+  input: React.ReactElement<React.ComponentProps<typeof RoomInput>>;
+}) => {
+  const pendingThread = usePendingThread(
+    context,
+    (id) => input.props.onRoomMessageSent?.(id) === true
+  );
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.cloneElement(input, { pendingThread }),
+    pendingThread.selected &&
+      React.createElement(PendingSubmissionPane, {
+        pending: pendingThread.selected,
+        back: pendingThread.back,
+      })
+  );
+};
+
 const createRoomInputTree = (
   store: ReturnType<typeof createStore>,
   props?: {
@@ -1058,6 +1084,7 @@ const createRoomInputTree = (
     threadId?: string;
     threadingEnabled?: boolean;
     onRoomMessageSent?: (eventId: string) => boolean | void;
+    pendingPane?: { context?: string };
     keyedRoomSubtree?: boolean;
     encryptedRoom?: boolean;
     forkFrom?: ThreadForkRef;
@@ -1084,10 +1111,15 @@ const createRoomInputTree = (
     onRestoreDestination: props?.onRestoreDestination,
     ask: props?.ask,
   });
+  const composer = props?.pendingPane
+    ? React.createElement(PendingRoomInput, { context: props.pendingPane.context, input })
+    : input;
   return React.createElement(
     Provider,
     { store },
-    props?.view ? React.createElement(ConversationViewContext, { value: props.view }, input) : input
+    props?.view
+      ? React.createElement(ConversationViewContext, { value: props.view }, composer)
+      : composer
   );
 };
 
@@ -1218,6 +1250,90 @@ afterEach(() => {
 });
 
 describe('RoomInput', () => {
+  it.each(['Back', 'promotion'])(
+    'keeps the undelivered file and caption together in the confirmed Compact thread after %s',
+    async (action) => {
+      const onRoomMessageSent = vi.fn(() => true);
+      const { store, renderer } = await renderRoomInput(createStore(), {
+        pendingPane: { context: ROOM_ID },
+        onRoomMessageSent,
+      });
+      const first = createUploadItem(new File(['first'], 'first.txt'));
+      const second = createUploadItem(new File(['second'], 'second.txt'));
+      act(() => stageUploadItems(store, [first, second], [first.file, second.file]));
+      const caption = 'Please review both files';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      const delivery = createDeferred<{ event_id: string }>();
+      mxState.sendMessage
+        .mockReturnValueOnce(delivery.promise)
+        .mockRejectedValueOnce(new Error('Delivery failed'));
+
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+      const pane = renderer.root.findByType(PendingSubmissionPane);
+      expect(pane.props.back).toBeTypeOf('function');
+      if (action === 'Back') {
+        await act(async () => pane.findByType('button').props.onClick());
+        expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
+      }
+      await act(async () => {
+        delivery.resolve({ event_id: '$file1' });
+        await sending;
+      });
+
+      expect(
+        mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+      ).toEqual(['first.txt', 'second.txt']);
+      if (action === 'Back') expect(onRoomMessageSent).not.toHaveBeenCalled();
+      else expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file1');
+      const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$file1');
+      expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual([
+        { ...second, deliveryError: 'Delivery failed' },
+      ]);
+      expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
+        { type: 'paragraph', children: [{ text: caption }] },
+      ]);
+      expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('uses ordinary thread navigation when a room-mode room in Compact has no pending pane', async () => {
+    threadModeState.mode = 'room';
+    const onRoomMessageSent = vi.fn(() => true);
+    const { store, renderer } = await renderRoomInput(createStore(), {
+      pendingPane: {},
+      onRoomMessageSent,
+    });
+    const item = createUploadItem(new File(['file'], 'report.txt'));
+    act(() => stageUploadItems(store, [item], [item.file]));
+    const delivery = createDeferred<{ event_id: string }>();
+    mxState.sendMessage.mockReturnValueOnce(delivery.promise);
+
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID);
+    const pending = store.get(pendingUploadSendsAtom).get(key);
+    expect(pending).toBeDefined();
+    expect(pending?.promote).toBeUndefined();
+    expect(renderer.root.findByType(PendingSubmissionPane).props.back).toBeUndefined();
+    await act(async () => {
+      delivery.resolve({ event_id: '$report' });
+      await sending;
+    });
+    expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$report');
+    act(() => renderer.unmount());
+  });
+
   it('names each icon button, as its tooltip does', async () => {
     const { renderer } = await renderRoomInput();
     const labels = renderer.root
@@ -3464,7 +3580,8 @@ describe('RoomInput', () => {
     mxState.sendMessage
       .mockResolvedValueOnce({ event_id: '$root' })
       .mockRejectedValueOnce(new Error('Tail send failed'));
-    const { renderer } = await renderRoomInput(store);
+    // Without a thread root, the failed tail stays in the inline session for the voice send to retry.
+    const { renderer } = await renderRoomInput(store, { threadingEnabled: false });
     await submitComposer();
     await openVoiceRecorder(renderer);
 
@@ -5395,7 +5512,6 @@ describe('RoomInput main-room next-thread model pick', () => {
 });
 
 describe("RoomInput as Home's ask field", () => {
-  const USER_ID = '@me:example.org';
   const HELPER = '@mindroom_helper:example.org';
   const homeDraft = () => roomIdToMsgDraftAtomFamily(getHomeAskDraftKey(USER_ID));
   const roomDraft = (roomId: string) =>

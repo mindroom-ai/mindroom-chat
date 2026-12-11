@@ -756,7 +756,10 @@ export const useRoomInputSendSessionController = ({
       session.composer.attachments.remove(session.roomId, [file]);
       if (pending?.promote) {
         const root = isRoot ? session.rootEventId : sentEventIdToNotify;
-        if (root && pending.promote(root)) session.openedThreadId = root;
+        if (root) {
+          session.openedThreadId = root;
+          if (!pending.promote(root)) session.openedThreadId = undefined;
+        }
       } else if (sentEventIdToNotify) {
         if (pending && session.failFast && !session.threadingEnabled)
           session.deferredRoomEventId ??= sentEventIdToNotify;
@@ -842,8 +845,8 @@ export const useRoomInputSendSessionController = ({
               const retryContext = session.threadId ? session.composerContext : undefined;
               if (
                 session.sentFiles.size === 0 ||
-                ((session.threadId || session.rootEventId) &&
-                  !session.composer.showsContext(retryContext))
+                session.rootEventId ||
+                (session.threadId && !session.composer.showsContext(retryContext))
               ) {
                 pending.finish('restore');
                 return;
@@ -1037,7 +1040,7 @@ export const useRoomInputSendSessionController = ({
           forkStart
         );
         const nextRootModel = acquireRootModel(nextContext, Boolean(batch?.fileItems.length));
-        if (isSessionStalled(existingSession)) {
+        if (!pending && isSessionStalled(existingSession)) {
           // The session waits for the person to retry an attachment; the text does not wait
           // with it and gets its row at once.
           const session = createSendSession(nextContext, [], {
@@ -1158,7 +1161,7 @@ export const useRoomInputSendSessionController = ({
         pending.abortSession = (stop) => {
           if (stop === 'dispose') return clearSendSession(activeSlot);
           const { composer: owner, composerContext: origin, roomId: target } = session;
-          const root = session.failFast || !owner.showsContext() ? session.rootEventId : undefined;
+          const root = session.rootEventId;
           if (root || (threadView && !stagedDraftKey && !owner.showsContext(origin))) {
             const key = getRoomInputDraftKey(mx.getUserId() ?? '', target, root ?? origin.threadId);
             const unsent = session.orderedFiles.filter((file) => !session.sentFiles.has(file));
