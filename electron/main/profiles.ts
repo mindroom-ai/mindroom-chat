@@ -131,13 +131,10 @@ export function createProfileRegistry(primaryDir: string) {
   };
   const read = (): Registry => {
     checkDirectory(dir);
-    let value: Registry;
-    try {
-      value = readJson(file) as Registry;
-    } catch (error) {
-      if (!missing(error)) throw error;
-      return { version: 1, revision: 0, profiles: [defaultProfile] };
-    }
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return { version: 1, revision: 0, profiles: [defaultProfile] };
+    if (!stat.isFile()) throw new Error('Profile registry is not a regular file');
+    const value = readJson(file) as Registry;
     if (
       value?.version !== 1 ||
       !Number.isSafeInteger(value.revision) ||

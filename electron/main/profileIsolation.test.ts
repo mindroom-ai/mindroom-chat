@@ -158,7 +158,9 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
     expect(spies.configure).toHaveBeenCalledWith(
       expect.objectContaining({ screenShare: true, updater: primary })
     );
-    expect(spies.ipc.mock.calls.map(([channel]) => channel)).toContain('desktop:set-badge');
+    expect(spies.ipc.mock.calls.map(([channel]) => channel)).toEqual(
+      expect.arrayContaining(['desktop:set-badge', 'desktop:profiles-list'])
+    );
   } finally {
     close();
   }
@@ -180,9 +182,9 @@ it.each(['malformed JSON', '{"version":2}', null])(
       expect(spies.show).toHaveBeenCalledOnce();
       expect(spies.configure).toHaveBeenCalledWith(expect.objectContaining({ profile: undefined }));
       expect(JSON.stringify(buildFromTemplate.mock.calls)).not.toContain('Manage Profiles');
-      expect(spies.ipc.mock.calls.some(([channel]) => channel.startsWith('desktop:profiles-'))).toBe(
-        false
-      );
+      expect(
+        spies.ipc.mock.calls.some(([channel]) => channel.startsWith('desktop:profiles-'))
+      ).toBe(false);
       expect(showMessageBox).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ type: 'warning', detail: expect.stringContaining(registry.file) })

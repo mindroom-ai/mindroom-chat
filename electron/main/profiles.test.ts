@@ -95,6 +95,15 @@ it('commits CRUD as atomic replacements with increasing revisions and cleans sta
   expect(fs.readdirSync(registry.dir)).toEqual(['profiles.json']);
 });
 
+it('does not treat a dangling registry symlink as a fresh install', () => {
+  fs.mkdirSync(registry.dir);
+  const target = path.join(root, 'unavailable-registry');
+  fs.symlinkSync(target, registry.file);
+  expect(registry.read).toThrow('not a regular file');
+  expect(() => add(record('work'))).toThrow('not a regular file');
+  expect(fs.readlinkSync(registry.file)).toBe(target);
+});
+
 it('serializes concurrent writers in separate OS processes without losing revisions', async () => {
   const { outputFiles } = await build({
     stdin: {

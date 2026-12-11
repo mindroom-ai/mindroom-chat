@@ -32,8 +32,11 @@ export function createLinuxProfileBadge(primaryDir: string, publish: (count: num
           } | null;
           const { startedAt, count } = badge ?? {};
           if (
-            typeof startedAt !== 'number' || !Number.isFinite(startedAt) ||
-            typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0
+            typeof startedAt !== 'number' ||
+            !Number.isFinite(startedAt) ||
+            typeof count !== 'number' ||
+            !Number.isSafeInteger(count) ||
+            count < 0
           )
             continue;
           total += count;
@@ -80,9 +83,10 @@ export function createLinuxProfileBadge(primaryDir: string, publish: (count: num
       }
     },
     close(): void {
-      if (closed || local === undefined) return;
+      if (closed) return;
       closed = true;
       clearInterval(timer);
+      if (local === undefined) return;
       try {
         fs.rmSync(ownFile, { force: true });
         refresh();
