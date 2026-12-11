@@ -695,7 +695,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     expect(extractText(getRows(renderer)[0]!)).toContain('Alpha Agent');
   });
 
-  it('classifies a custom-named agent in browse and search without granting moderator rights', async () => {
+  it('classifies an authenticated custom agent in browse and search and grants the selected role', async () => {
     const helper = '@helper:example.org';
     const coder = '@mindroom_coder:example.org';
     const maya = '@maya:example.org';
@@ -744,7 +744,12 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
     await clickAsync(getRowAction(getRowByText(renderer, helper)));
     expect(mx.invite).toHaveBeenCalledWith(room.roomId, helper, undefined);
-    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    expect(mx.sendStateEvent).toHaveBeenCalledWith(
+      room.roomId,
+      'm.room.power_levels',
+      expect.objectContaining({ users: expect.objectContaining({ [helper]: 50 }) }),
+      ''
+    );
     act(() => renderer.unmount());
   });
 

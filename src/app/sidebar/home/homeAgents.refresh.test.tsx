@@ -63,12 +63,11 @@ const room = (roomId: string, messages: MatrixEvent[]) =>
     isSpaceRoom: () => false,
     getMyMembership: () => 'join',
     getMember: (userId: string) =>
-      [HELPER, SCOUT].includes(userId) ? { userId, membership: 'join' } : null,
+      [HELPER, SCOUT].includes(userId)
+        ? { userId, membership: 'join', getMxcAvatarUrl: () => null }
+        : null,
     getMembers: () => [HELPER, SCOUT].map((userId) => ({ userId, membership: 'join' })),
-    currentState: {
-      getStateEvents: (type: string) =>
-        type === 'm.room.power_levels' ? [message(HELPER, 0), message(SCOUT, 0)] : [],
-    },
+    currentState: { getStateEvents: () => [] },
     getLiveTimeline: () => ({
       getEvents: () => messages,
       getState: () => ({ getStateEvents: () => undefined }),
@@ -252,17 +251,19 @@ describe('useHomeAgents', () => {
     ];
 
     const makeMember = (userId: string) =>
-      userId === HELPER
-        ? { userId, membership: 'join', rawDisplayName: helperName, getMxcAvatarUrl: () => null }
+      lobbyAgents.includes(userId)
+        ? {
+            userId,
+            membership: 'join',
+            rawDisplayName: userId === HELPER ? helperName : undefined,
+            getMxcAvatarUrl: () => null,
+          }
         : null;
 
     const lobby = {
       ...room('!lobby', [message(SCOUT, 100)]),
       getMember: makeMember,
-      currentState: {
-        getStateEvents: (type: string) =>
-          type === MINDROOM_SERVER_EVENT ? lobbyAgents.map((id) => message(id, 0)) : [],
-      },
+      getMembers: () => lobbyAgents.map(makeMember),
       getLiveTimeline: () => ({
         getEvents: () => [message(SCOUT, 100)],
         getState: () => ({
@@ -367,11 +368,11 @@ describe('useHomeAgents', () => {
     expect(reads).toBe(1);
     expect(result.current).toBe(unchangedBefore);
 
-    // 1. io.mindroom.server adds an agent (single-pass read + 1 render).
+    // 1. An agent joins (single-pass read + 1 render).
     reads = 0;
     const rendersBeforeAdd = renders;
     lobbyAgents = [HELPER, SCOUT, CODER];
-    fireState(MINDROOM_SERVER_EVENT, CODER, '!lobby');
+    fireState(StateEvent.RoomMember, CODER, '!lobby');
     expect(reads).toBe(1);
     expect(renders).toBe(rendersBeforeAdd + 1);
     expect(result.current.map((a) => a.userId)).toEqual([HELPER, SCOUT, CODER]);

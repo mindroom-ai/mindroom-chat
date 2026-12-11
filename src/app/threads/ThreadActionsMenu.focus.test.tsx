@@ -85,7 +85,7 @@ const room = {
   getMyMembership: () => 'join',
   getThread: () => undefined,
   findEventById: () => rootEvent,
-  currentState: { maySendEvent: () => true },
+  currentState: { getStateEvents: () => [], maySendEvent: () => true },
 } as unknown as Room;
 
 describe('ThreadActionsMenu focus while saving', () => {

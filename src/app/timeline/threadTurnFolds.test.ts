@@ -202,9 +202,9 @@ describe('threadRowAuthor', () => {
     ["a person's sticker", event({ type: 'm.sticker', content: { body: 'sticker' } }), 'person'],
     ["an agent's message", event({ sender: AGENT }), 'agent'],
     [
-      'a message with agent run metadata from another name',
+      'a message with agent run metadata from an untrusted sender',
       event({ content: { body: 'Done', 'io.mindroom.ai_run': { status: 'completed' } } }),
-      'agent',
+      'person',
     ],
     ["a person's redacted message", event({ redacted: true, content: {} }), 'person'],
     ["an agent's redacted message", event({ sender: AGENT, redacted: true, content: {} }), 'agent'],

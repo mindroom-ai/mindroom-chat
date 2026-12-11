@@ -501,6 +501,7 @@ describe('the shared room actions', () => {
     const earlyLoad = vi.fn(() => new Promise<boolean>((r) => (resolveEarly = r)));
     const earlyRoom = {
       roomId: '!early-close:example.org',
+      myUserId: '@me:example.org',
       isSpaceRoom: () => false,
       currentState: {},
       membersLoaded: () => earlyLoaded,
@@ -533,6 +534,7 @@ describe('the shared room actions', () => {
       const skipLoad = vi.fn(() => Promise.resolve(true));
       const candidate = {
         roomId: id,
+        myUserId: '@me:example.org',
         isSpaceRoom: () => isSpace,
         membersLoaded: () => membersLoaded,
         getMembers: () => [...initial],

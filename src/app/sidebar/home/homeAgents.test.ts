@@ -251,7 +251,7 @@ describe('readHomeAgents', () => {
 
   it('selects valid 1:1 DMs, preferring most recently answered joined DM over invites and ignoring stale/multi-member rooms', () => {
     const GUEST = '@guest:example.org';
-    const stale = room('!stale', { agents: [HELPER], count: 2 });
+    const stale = room('!stale', { agents: [HELPER], members: { [HELPER]: 'leave' }, count: 2 });
     const rooms = [
       room('!lobby', { agents: [HELPER, SCOUT], messages: [[HELPER, 100]] }),
       room('!group', { members: { [HELPER]: 'join' }, count: 4 }),
@@ -291,7 +291,7 @@ describe('readHomeAgents', () => {
       lastUsedTs: 0,
     });
     // Strict 1:1 checks: stale state-only room and known 3rd join/invite member are rejected.
-    expect(canAskIn(stale, HELPER)).toBe(true);
+    expect(canAskIn(stale, HELPER)).toBe(false);
     expect(isDirectRoomWith(stale, HELPER)).toBe(false);
     const dmWith = (membership: string) =>
       room('!3rd', { members: { [HELPER]: 'join', [GUEST]: membership }, count: 2 });

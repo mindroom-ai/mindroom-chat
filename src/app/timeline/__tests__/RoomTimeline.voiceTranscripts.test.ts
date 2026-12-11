@@ -1,6 +1,13 @@
 import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import React from 'react';
-import { MatrixEvent, RoomMember, RoomMemberEvent, RoomState, type Room } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  RoomMember,
+  RoomMemberEvent,
+  RoomState,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -107,7 +114,7 @@ const makeRoomWithState = (...args: Parameters<typeof makeRoom>) => {
     removeListener: roomState.removeListener.bind(roomState),
   });
   disposeTrust?.();
-  disposeTrust = registerTrustClient(room.client);
+  disposeTrust = registerTrustClient(room.client as unknown as MatrixClient);
   return room;
 };
 
@@ -238,7 +245,7 @@ describe('a voice echo in an open thread', () => {
   it.each([true, false])(
     'folds a joined custom agent echo only when listed (%s)',
     async (listed) => {
-      if (listed) setRoster([AGENT]);
+      if (listed) setRoster([CUSTOM_AGENT]);
       const { renderer } = await openThread(ROUTER, CUSTOM_AGENT, {
         joinedMembers: [VIEWER, CUSTOM_AGENT],
       });

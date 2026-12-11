@@ -218,7 +218,8 @@ export const planWorkflowRunShelves = (rows: ShelfRows) =>
   groupFinishedRuns(collectCandidates(rows));
 
 export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
-  const store = getWorkflowRunStore(useMatrixClient());
+  const mx = useMatrixClient();
+  const store = getWorkflowRunStore(mx);
   const { roomId, viewerId } = rows;
   const trustVersion = useAgentTrustVersion();
   const pluginConfig = usePluginClientConfig();
@@ -236,10 +237,11 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
   const getLive = useCallback(
     (run: string) => {
       void trustVersion;
-      const live = store.get(roomId, run);
-      return live && isTrustedMindroomAgent(live.sender, viewerId, roomId) ? live : undefined;
+      const room = mx.getRoom(roomId);
+      return store.getView(roomId, run, (sender) => isTrustedMindroomAgent(sender, viewerId, room))
+        ?.live;
     },
-    [roomId, store, trustVersion, viewerId]
+    [mx, roomId, store, trustVersion, viewerId]
   );
   const getSnapshot = useCallback(
     () =>

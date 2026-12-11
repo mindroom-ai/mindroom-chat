@@ -62,6 +62,7 @@ const makeRoom = ({
       : main.findLast((event) => event.getTs() <= receiptTs)?.getId();
   return {
     roomId: '!room:example.org',
+    myUserId: ME,
     getLiveTimeline: () => ({
       getEvents: () => main,
       getPaginationToken: () => (olderHistory ? 'older' : null),

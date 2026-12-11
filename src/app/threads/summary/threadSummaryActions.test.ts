@@ -54,7 +54,7 @@ const setup = () => {
     getMember: (id: string) =>
       id === '@mindroom_helper:test' ? { membership: 'join' } : undefined,
     getMyMembership: () => 'join',
-    currentState: { maySendEvent: () => true },
+    currentState: { getStateEvents: () => [], maySendEvent: () => true },
   } as unknown as Room;
   const sendMessage = vi.fn().mockResolvedValue({ event_id: '$summary' });
   const mx = {
