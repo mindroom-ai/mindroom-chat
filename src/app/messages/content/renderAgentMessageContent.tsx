@@ -726,7 +726,7 @@ export const renderAgentMessageContent = (
     ) : undefined;
   }
 
-  const isStreaming = fromMindroomAgent && isAiRunStreaming(content);
+  const isStreaming = (fromMindroomAgent || !mEvent) && isAiRunStreaming(content);
   const { pluginFormattedBody } = options;
   const pluginContent =
     !getFormattedMessageBody(content) && pluginFormattedBody
