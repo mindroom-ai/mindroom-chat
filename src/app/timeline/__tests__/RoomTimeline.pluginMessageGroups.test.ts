@@ -3,6 +3,7 @@ import React from 'react';
 import { MatrixEventEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
+import type { MessageProps } from '../../messages/Message';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
@@ -25,8 +26,24 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 
 const getMessage = async () => (await import('../../messages/Message')).Message;
+const importRealMessage = () =>
+  vi.importActual<typeof import('../../messages/Message')>('../../messages/Message');
 
-importBeforeTests(() => import('../RoomTimeline'));
+vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
+vi.mock('../../bug-reports/MessageBugReportItem', () => ({
+  MessageBugReportItem: () => null,
+  useCanReportMessageBug: () => false,
+}));
+
+importBeforeTests(async () => {
+  // Keep the timeline harness's Message double and fill in what the real row needs.
+  const roomHelpers = await import('../../matrix/room');
+  vi.doMock('../../matrix/room', () => ({ ...roomHelpers, getMemberAvatarMxc: () => undefined }));
+  vi.doUnmock('../../messages/layout/layout');
+  await import('../RoomTimeline');
+  await importRealMessage();
+});
+
 const rootId = '$root';
 const agent = '@mindroom_sample:example.org';
 const row = (id: string, options: Parameters<typeof makeEvent>[1] = {}) =>
@@ -115,15 +132,42 @@ it('keeps the anchor chrome and reveals a previously absorbed tail on a permalin
   const jump = await mount([row('$head'), row('$tail')]);
   expect(groups()).toEqual(['$head $tail']);
   expect(drawn()).toEqual([rootId, '$head']);
-  expect(view.root.findAllByType(Message).find(({ props }) => props.grouped)?.props).toMatchObject({
+  expect(
+    view.root.findAllByType(Message).find(({ props }) => props.groupedEventIds)?.props
+  ).toMatchObject({
     'data-message-id': '$head',
     'data-message-item': 1,
     collapse: false,
-    grouped: true,
+    groupedEventIds: ['$head', '$tail'],
   });
   await jump('$tail');
   expect(groups()).toEqual([]);
   expect(drawn()).toContain('$tail');
+});
+
+it.each([
+  { sender: '@person:example.org', liveEventIds: ['$head', '$tail'] },
+  { sender: agent, liveEventIds: [] },
+])('mounts mid-turn chips by group sender: $sender', async ({ sender, liveEventIds }) => {
+  const Message = await getMessage();
+  const { Message: RealMessage } = await importRealMessage();
+  const { MidTurnLiveChip } = await import('../../messages/agent-run/MidTurnLiveChip');
+  groupRendererMock.renderer!.trust = 'server';
+  await mount([row('$head', { sender }), row('$tail', { sender })]);
+  expect(groups()).toEqual(['$head $tail']);
+
+  const anchor = view.root
+    .findAllByType(Message)
+    .find(({ props }) => props['data-message-id'] === '$head');
+  expect(anchor?.props.groupedEventIds).toEqual(['$head', '$tail']);
+
+  let rowView!: ReturnType<typeof create>;
+  await act(async () => {
+    rowView = create(React.createElement(RealMessage, anchor!.props as MessageProps));
+  });
+  expect(
+    rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
+  ).toEqual(liveEventIds);
 });
 
 it('renders the day divider above the grouped message inside its anchor tile', async () => {

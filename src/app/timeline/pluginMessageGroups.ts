@@ -287,10 +287,12 @@ export const usePluginGroupAnchorMeasurements = (
     if (before.size === 0 && current.size === 0) return;
     events.forEach((event, index) => {
       const id = event.getId();
+      if (!id || hiddenIds.has(id)) return;
+      const previousGroup = before.get(id);
+      const currentGroup = current.get(id);
       if (
-        id &&
-        !hiddenIds.has(id) &&
-        before.get(id)?.contentKey !== current.get(id)?.contentKey &&
+        (previousGroup?.contentKey !== currentGroup?.contentKey ||
+          previousGroup?.Component !== currentGroup?.Component) &&
         !virtualizer.elementsCache.get(id)?.isConnected
       ) {
         const itemIndex = index + indexOffset;
@@ -342,8 +344,10 @@ export const createGroupedReplyAboveVirtualizer = <
         for (const {
           pluginEvent: { eventId },
         } of group.members.slice(1)) {
-          if (targets.has(eventId)) {
-            tiles.set(eventId, tile);
+          const memberTarget = targets.get(eventId);
+          if (memberTarget) {
+            // The receipt guard falls back to the member's own bounds without rescanning the tile.
+            tiles.set(eventId, memberTarget);
           } else {
             // A unified card does not expose each member. Wait for its trailing edge.
             if (anchorReadable === undefined && bounds) {

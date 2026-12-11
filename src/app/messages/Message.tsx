@@ -535,8 +535,8 @@ type MessageAppearance = {
   collapse: boolean;
   /** The surrounding shelf supplies the timeline layout. */
   embedded?: boolean;
-  /** A group uses its anchor's chrome but has no single-event controls. */
-  grouped?: boolean;
+  /** IDs of all group members, including the anchor. A group has no single-event controls. */
+  groupedEventIds?: readonly string[];
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
@@ -861,7 +861,7 @@ export function Message({
   mEvent,
   collapse,
   embedded,
-  grouped = false,
+  groupedEventIds,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
@@ -897,6 +897,7 @@ export function Message({
 }: MessageProps) {
   const client = useMatrixClient();
   const { t } = useTranslation();
+  const grouped = Boolean(groupedEventIds?.length);
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
@@ -1025,8 +1026,10 @@ export function Message({
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
-  const showMidTurn =
-    !grouped && !toolRows && confirmed && !edit && !onOpenInOriginalThread && !mEvent.isRedacted();
+  const midTurnEventIds =
+    !toolRows && !edit && !onOpenInOriginalThread && !mEvent.isRedacted()
+      ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
+      : [];
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
   const startEdit = () => onEditId?.(eventId);
@@ -1183,7 +1186,14 @@ export function Message({
         ) : (
           children
         )}
-        {showMidTurn && <MidTurnLiveChip mx={client} roomId={room.roomId} eventId={eventId} />}
+        {midTurnEventIds.map((midTurnEventId) => (
+          <MidTurnLiveChip
+            key={midTurnEventId}
+            mx={client}
+            roomId={room.roomId}
+            eventId={midTurnEventId}
+          />
+        ))}
         {reactions}
       </>
     );

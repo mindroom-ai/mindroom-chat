@@ -448,7 +448,7 @@ describe('usePluginGroupAnchorMeasurements', () => {
     resizeItem.mockClear();
     const update = (next: PluginMessageGroupPlan | undefined, hiddenIds = next?.hiddenEventIds) =>
       rerender({ plan: next, hiddenIds: hiddenIds ?? new Set(), estimate: (index) => 40 + index });
-    return { input, resizeItem, update };
+    return { input, plan, resizeItem, update };
   };
 
   it('resets an unmounted anchor to its fresh estimate when its group dissolves', () => {
@@ -476,7 +476,20 @@ describe('usePluginGroupAnchorMeasurements', () => {
     }
   });
 
-  it('does not reset an anchor with an unchanged content key', () => {
+  it('resets an offscreen anchor when the winning component changes but its content does not', () => {
+    const { input, plan, resizeItem, update } = setup();
+    const Component = () => null;
+    registry[0]!.messageRenderers = [{ ...render, group: { ...render.group, Component } }, render];
+    const next = planPluginMessageGroups(input, undefined);
+    expect(next.byAnchor.get('$head')).toMatchObject({
+      Component,
+      contentKey: plan.byAnchor.get('$head')!.contentKey,
+    });
+    update(next);
+    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(2, 42);
+  });
+
+  it('does not reset an anchor with the same content key and component', () => {
     const { input, resizeItem, update } = setup();
     update(planPluginMessageGroups(input, undefined));
     expect(resizeItem).not.toHaveBeenCalled();
@@ -559,14 +572,14 @@ it('uses the exact member bounds for mounted fallback rows, even without scroll 
   const virtualizer = { elementsCache: new Map([['$head', tile]]) };
   const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan, null);
   const targets = grouped.elementsCache;
-  expect(scan).toHaveBeenCalledExactlyOnceWith('[data-message-id]');
 
   for (const { id, tail } of tails) {
     const target = targets.get(id);
-    expect(target).toBe(tile);
-    expect(getEventElementById(target, id)).toBe(tail);
+    expect(target).toBe(tail);
+    expect(getEventElementById(target, id) ?? target).toBe(tail);
     expect(virtualizer.elementsCache.has(id)).toBe(false);
   }
+  expect(scan).toHaveBeenCalledExactlyOnceWith('[data-message-id]');
 });
 
 it('withholds a finish receipt until the unread group trailing edge is readable', async () => {
