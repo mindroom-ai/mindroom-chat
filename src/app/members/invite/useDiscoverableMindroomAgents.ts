@@ -17,7 +17,11 @@ import {
 } from '../../computer/useRoomMindroomServer';
 import { useClientConfig } from '../../config/useClientConfig';
 import { isRecord } from '../../lib/isRecord';
-import { readMindroomJson, readMindroomResponse } from '../../lib/mindroomHttp';
+import {
+  readMindroomJson,
+  readMindroomResponse,
+  STATUS_READ_TIMEOUTS,
+} from '../../lib/mindroomHttp';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdServer, isUserId } from '../../matrix/matrix';
@@ -107,7 +111,7 @@ const rosterOptions = (
         '/api/client/agents',
         {
           method: 'GET',
-          timeoutMs: 8000,
+          ...STATUS_READ_TIMEOUTS,
           redirect: 'error',
           signal,
           ...(matrix ? { carrier: 'matrix', background } : {}),

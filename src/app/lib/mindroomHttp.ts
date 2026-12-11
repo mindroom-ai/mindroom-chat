@@ -9,9 +9,16 @@ import {
 
 export { isMindroomRead };
 
+export const DEFAULT_TIMEOUT_MS = 30_000;
+export const STATUS_READ_TIMEOUTS = { directTimeoutMs: 8_000, timeoutMs: DEFAULT_TIMEOUT_MS };
+
 export type MindroomCarrierKind = 'direct' | 'matrix';
 export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
+  /** Override the direct attempt deadline for a buffered response, without shortening Matrix. */
+  directTimeoutMs?: number;
+  /** Validated inner path of a GitHub REST GET sent inside a proxy POST. */
+  githubProxyReadPath?: string;
   /** Opt in to replay for stateless RPCs whose handler can safely run again across failover. */
   idempotent?: boolean;
   /** Use the carrier that owns an already-established resource, without failover. */
@@ -94,7 +101,8 @@ export const readMindroomResponse = async <T>(
   consume: (response: Response) => Promise<T> | T
 ): Promise<T> => {
   if (route.withResponse) return route.withResponse(path, init, consume);
-  const { timeoutMs } = init;
+  const timeoutMs =
+    (init.carrier === 'matrix' ? undefined : init.directTimeoutMs) ?? init.timeoutMs;
   if (timeoutMs === undefined || !Number.isFinite(timeoutMs))
     return route.send(path, init).then(consume);
   const { signal, expired, stop } = abortDeadline(timeoutMs, init.signal);
@@ -112,7 +120,7 @@ export const readMindroomResponse = async <T>(
       );
     }
     throw new MindroomServerError('MindRoom request timed out.', 0, undefined, {
-      outcomeUnknown: !isMindroomRead(init.method) && !init.idempotent,
+      outcomeUnknown: !isMindroomRead(init.method) && !init.idempotent && !init.githubProxyReadPath,
     });
   } finally {
     stop();

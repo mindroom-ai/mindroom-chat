@@ -2,14 +2,19 @@
 import React, { useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, atom, createStore } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createEditor, Node, Transforms, type Descendant, type Editor } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
+import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { createSessionId } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
+import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/roomCatalog';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import {
@@ -19,13 +24,19 @@ import {
 } from '../useRoomInputSendSessionController';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
 import {
+  ALL_THREADS_SCOPE_KEY,
   composersHoldUnsavedWork,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
+  getHomeAskDraftKey,
   getRoomInputDraftKey,
+  getSpaceThreadsDraftKey,
+  restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   roomUploadAtomFamily,
+  spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasDraftAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
 import { createBrowserCaptureFactory } from './dictationAudioCapture';
@@ -70,7 +81,8 @@ vi.mock('../capture/captureJournal', async (importOriginal) => ({
   releaseCapture: (id: string) => mocks.releaseCapture(id),
 }));
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${Object.values(params).join(':')}` : key,
@@ -105,6 +117,10 @@ const makeDoc = (text = ''): Descendant[] => [
 ];
 const readEditorText = (editor: Editor): string =>
   editor.children.map((n) => Node.string(n)).join('\n');
+function NoticeAddress() {
+  const { pathname, search } = useLocation();
+  return <output>{pathname + search}</output>;
+}
 const makeRoom = (roomId = '!room:example.org', name = 'General', encrypted = false): Room =>
   ({
     roomId,
@@ -656,7 +672,14 @@ describe('dictationSendHandoff', () => {
 
   it('handles off-thread failure notice, remounted Retry & send, Insert partial, and Discard', async () => {
     const store = createStore();
-    const room = makeRoom('!r1:example.org', 'Design');
+    const room = Object.assign(makeRoom('!r1:example.org', 'Design'), {
+      getCanonicalAlias: () => null,
+    });
+    const mx = {
+      getRoom: () => room,
+      getHomeserverUrl: () => 'https://example.org',
+      getUserId: () => '@alice:example.org',
+    } as unknown as MatrixClient;
     const keyA = getRoomInputDraftKey('@alice:example.org', room.roomId, '$threadA');
     const replyDraft: IReplyDraft = { userId: '@bob:example.org', eventId: '$ev1', body: 'Orig' };
     const file = new File(['a'], 'doc.txt', { type: 'text/plain' });
@@ -667,7 +690,7 @@ describe('dictationSendHandoff', () => {
       metadata: { markedAsSpoiler: false },
     };
 
-    // 1. Off-thread failure renders DictationSendErrorNotice; reopening on a new view clears it and retries.
+    // 1. Off-thread failure links to the composer that can retry in a new view.
     const s1 = makeMockSession();
     const startSendSession = vi.fn<(options?: StartRoomInputSendSessionOptions) => Promise<void>>(
       async () => undefined
@@ -677,6 +700,7 @@ describe('dictationSendHandoff', () => {
     startDetachedDictationSend(
       makeStartInput({
         store,
+        mx,
         room,
         session: s1.session,
         ownerKey: keyA,
@@ -698,8 +722,22 @@ describe('dictationSendHandoff', () => {
     );
     const notice = render(
       <Provider store={store}>
-        <DictationSendErrorNotice />
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter initialEntries={['/threads/']}>
+            <NoticeAddress />
+            <DictationSendErrorNotice />
+          </MemoryRouter>
+        </MatrixClientProvider>
       </Provider>
+    );
+    // The title arrives after the dictation detaches, but before its finish result.
+    storeThreadSummaryInState(
+      createSessionId('https://example.org', '@alice:example.org'),
+      room.roomId,
+      '$threadA',
+      {
+        summaryText: '  Release checklist  ',
+      }
     );
     await act(async () => {
       s1.resolveFinish({
@@ -715,10 +753,22 @@ describe('dictationSendHandoff', () => {
       ownerKey: keyA,
       roomName: 'Design',
       kind: 'failed',
+      target: {
+        kind: 'thread',
+        roomId: room.roomId,
+        threadId: '$threadA',
+        threadTitle: 'Release checklist',
+      },
     });
-    expect(screen.getByRole('alert').textContent).toContain(
-      'composer.dictation.sendFailedOffThread:Design'
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'composer.dictation.noticeFailed composer.dictation.noticeOpen:Release checklist',
+      })
     );
+    expect(screen.getByRole('status').textContent).toBe(
+      '/home/!r1%3Aexample.org?threadId=%24threadA'
+    );
+    expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
 
     const editor2 = withInlineElements(createEditor());
     editor2.children = makeDoc();
@@ -1501,7 +1551,14 @@ describe('dictationSendHandoff', () => {
 
   it('surfaces off-thread empty transcription in detachedDictationErrorAtom without sending', async () => {
     const store = createStore();
-    const room = makeRoom('!r1:example.org', 'Design');
+    const root = new MatrixEvent({
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Release notes' },
+    });
+    const room = Object.assign(makeRoom('!r1:example.org', 'Design'), {
+      findEventById: () => root,
+      getThread: () => undefined,
+    });
     const keyA = getRoomInputDraftKey('@alice:example.org', room.roomId, '$threadA');
     const replyDraft: IReplyDraft = { userId: '@bob:example.org', eventId: '$ev1', body: 'Orig' };
     const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
@@ -1511,12 +1568,6 @@ describe('dictationSendHandoff', () => {
     const restoreReplyDraft = vi.fn();
     const restoreRootModelDraft = vi.fn();
     const sEmpty = makeMockSession();
-
-    const notice = render(
-      <Provider store={store}>
-        <DictationSendErrorNotice />
-      </Provider>
-    );
 
     startDetachedDictationSend(
       makeStartInput({
@@ -1550,14 +1601,145 @@ describe('dictationSendHandoff', () => {
       ownerKey: keyA,
       roomName: 'Design',
       kind: 'noSpeech',
+      target: {
+        kind: 'thread',
+        roomId: room.roomId,
+        threadId: '$threadA',
+        threadTitle: 'Release notes',
+      },
     });
-    expect(screen.getByRole('alert').textContent).toContain(
-      'composer.dictation.noSpeechOffThread:Design'
-    );
     expect(restoreReplyDraft).toHaveBeenCalledWith(replyDraft);
     expect(restoreRootModelDraft).toHaveBeenCalledWith(room, rootModel);
-    notice.unmount();
   });
+
+  it.each([
+    [getAllThreadsScopeKey(ALL_THREADS_SCOPE), { kind: 'allThreads' }, 'retry'],
+    [
+      '!engineering:example.org',
+      { kind: 'spaceThreads', spaceId: '!engineering:example.org' },
+      'discard',
+    ],
+  ] as const)(
+    'pins a detached send to its room for the %s composer',
+    async (scopeKey, target, action) => {
+      const store = createStore();
+      const room = makeRoom('!design:example.org', 'Design');
+      const send = makeMockSession();
+      const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', scopeKey);
+      const destination = spaceThreadsDestinationAtomFamily(ownerKey);
+      const hasDraft = spaceThreadsHasDraftAtom(ownerKey);
+      const mx = {
+        getRoom: (id: string) => (id === room.roomId ? room : null),
+      } as unknown as MatrixClient;
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          mx,
+          room,
+          session: send.session,
+          ownerKey,
+          sessions: {
+            startSendSession: async (options) => {
+              options?.onTextConsumed?.();
+            },
+            restoreText: vi.fn(),
+          },
+        })
+      );
+      expect(store.get(destination)).toBeUndefined();
+      expect(store.get(hasDraft)).toBe(true);
+      await failFinish(send);
+      expect(store.get(destination)).toBeUndefined();
+      expect(getDetached(store, ownerKey)?.roomId).toBe(room.roomId);
+      expect(store.get(hasDraft)).toBe(true);
+      expect(store.get(detachedDictationErrorAtom)).toMatchObject({ ownerKey, target });
+
+      const failed = getDetached(store, ownerKey)!;
+      if (action === 'discard') {
+        await failed.discard();
+      } else {
+        failed.retryAndSend();
+        send.resolveRetry({ status: 'completed', text: 'Release notes' });
+        await vi.waitFor(() => expect(store.get(hasDraft)).toBe(false));
+      }
+      expect(store.get(hasDraft)).toBe(false);
+      expect(store.get(destination)).toBeUndefined();
+    }
+  );
+
+  it('cleans up the detached send and notice when restoring the draft throws', async () => {
+    const store = createStore();
+    const send = makeMockSession();
+    const input = makeStartInput({
+      store,
+      session: send.session,
+      docSnapshot: makeDoc('Typed before dictating'),
+      sessions: {
+        startSendSession: vi.fn(async () => undefined),
+        restoreText: () => {
+          throw new Error('Could not restore draft');
+        },
+      },
+    });
+    startDetachedDictationSend(input);
+    await failFinish(send);
+    expect(store.get(detachedDictationErrorAtom)?.ownerKey).toBe(input.ownerKey);
+
+    await expect(getDetached(store, input.ownerKey)!.discard()).rejects.toThrow(
+      'Could not restore draft'
+    );
+    expect(getDetached(store, input.ownerKey)).toBeUndefined();
+    expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+  });
+
+  it('does not leave a destination for a dictation-only send on account switch', async () => {
+    const store = createStore();
+    const room = makeRoom();
+    const send = makeMockSession();
+    const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', '!empty-switch:example.org');
+    startDetachedDictationSend(makeStartInput({ store, room, session: send.session, ownerKey }));
+    await failFinish(send);
+
+    forgetComposerStateOfSession(store);
+
+    expect(getDetached(store, ownerKey)).toBeUndefined();
+    expect(store.get(spaceThreadsDestinationAtomFamily(ownerKey))).toBeUndefined();
+    expect(store.get(spaceThreadsHasDraftAtom(ownerKey))).toBe(false);
+  });
+
+  it.each(['discard', 'switch'])(
+    'keeps the destination when %s restores a typed draft',
+    async (action) => {
+      const store = createStore();
+      const room = makeRoom();
+      const send = makeMockSession();
+      const ownerKey = getSpaceThreadsDraftKey(
+        '@alice:example.org',
+        `!draft-${action}:example.org`
+      );
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: send.session,
+          ownerKey,
+          docSnapshot: makeDoc('Typed before dictating'),
+          sessions: {
+            startSendSession: vi.fn(async () => undefined),
+            restoreText: (_context, fragment) => restoreTextToDraft(store, ownerKey, fragment),
+          },
+        })
+      );
+      await failFinish(send);
+      if (action === 'discard') await getDetached(store, ownerKey)!.discard();
+      else forgetComposerStateOfSession(store);
+
+      expect(store.get(spaceThreadsDestinationAtomFamily(ownerKey))).toBe(room.roomId);
+      expect(store.get(roomIdToMsgDraftAtomFamily(ownerKey))).toEqual(
+        makeDoc('Typed before dictating')
+      );
+    }
+  );
 
   it('retains journal across transcription and retries, deleting only after send, fallback save, partial insert, or confirmed discard', async () => {
     const store = createStore();
@@ -2137,6 +2319,81 @@ describe('dictationSendHandoff', () => {
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
   });
 
+  it.each(['success', 'failure', 'account switch'])(
+    'keeps the All Threads destination pinned until a deferred voice caption settles (%s)',
+    async (outcome) => {
+      const store = createStore();
+      const room = makeRoom('!design:example.org', 'Design');
+      const ownerKey = getSpaceThreadsDraftKey('@alice:example.org', ALL_THREADS_SCOPE_KEY);
+      const destination = spaceThreadsDestinationAtomFamily(ownerKey);
+      const draft = roomIdToMsgDraftAtomFamily(ownerKey);
+      const caption = makeDoc('Review notes');
+      const captionGate = deferred<void>();
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture();
+      const journalId = 'journal-all-threads-voice-caption';
+      const send = makeMockSession('recording', journalId, voiceAudio);
+      const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+        options?.onUploadSent?.(voiceItem.file);
+        await captionGate.promise;
+        if (outcome === 'failure') throw new Error('Trailing caption failed');
+      });
+      // The mounted editor does not flush the restored text to the draft atom immediately.
+      const restoreText = vi.fn();
+      const unregister = registerMountedDictationOwner(store, ownerKey, {
+        insertDictatedText: vi.fn(),
+        restoreText,
+        restoreReplyDraft: vi.fn(),
+        restoreAttachments: vi.fn(),
+        onCommandProblem: vi.fn(),
+        onNoSpeech: vi.fn(),
+      });
+
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          ownerKey,
+          session: send.session,
+          docSnapshot: caption,
+          prepareAttachmentsForSend: async (_room, items) => items,
+          sessions: { startSendSession, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem: async () => 'mxc://example.org/voice',
+        })
+      );
+      await failFinish(send);
+      getDetached(store, ownerKey)!.sendAsVoice();
+      await vi.waitFor(() => expect(mocks.deleteCapture).toHaveBeenCalledWith(journalId));
+      expect(send.session.completeVoiceFallback).toHaveBeenCalledTimes(1);
+      expect(getDetached(store, ownerKey)).toMatchObject({ roomId: room.roomId, status: 'sending' });
+      expect(store.get(draft)).toEqual([]);
+      expect(store.get(destination)).toBeUndefined();
+
+      if (outcome === 'account switch') {
+        forgetComposerStateOfSession(store);
+        expect(getDetached(store, ownerKey)).toBeUndefined();
+        expect(send.session.reset).toHaveBeenCalledTimes(1);
+      } else if (outcome === 'success') {
+        // If an empty draft has a saved destination, release it once the caption succeeds.
+        store.set(destination, room.roomId);
+      }
+      await act(async () => captionGate.resolve());
+
+      expect(getDetached(store, ownerKey)).toBeUndefined();
+      expect(store.get(draft)).toEqual([]);
+      expect(mocks.deleteCapture).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseCapture).not.toHaveBeenCalled();
+      if (outcome === 'failure') {
+        expect(restoreText).toHaveBeenCalledExactlyOnceWith(caption);
+        expect(store.get(destination)).toBe(room.roomId);
+      } else {
+        expect(restoreText).not.toHaveBeenCalled();
+        expect(store.get(destination)).toBeUndefined();
+      }
+      unregister();
+    }
+  );
+
   it('keeps entry failed and journal intact when startSendSession resolves without sending voiceItem', async () => {
     const store = createStore();
     const room = makeRoom('!noop-send:example.org', 'Noop Send');
@@ -2487,73 +2744,83 @@ describe('dictationSendHandoff', () => {
     expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-oversized');
   });
 
-  it('skips already-sent Home companion and reuses its created threadId when retrying Send as voice', async () => {
-    const store = createStore();
-    const room = makeRoom('!home-partial:example.org', 'Home Partial');
-    const key = getRoomInputDraftKey('@alice:example.org', room.roomId);
-    const photoItem = makeFileItem('photo.png', 'image/png', 'img');
-    const { access } = makeAttachmentAccess([photoItem]);
-    access.enroll([photoItem]);
+  it.each(['home', 'room'] as const)(
+    'reuses a companion-created thread on voice retry but links back to the %s composer',
+    async (kind) => {
+      const store = createStore();
+      const room = makeRoom('!home-partial:example.org', 'Home Partial');
+      const userId = '@alice:example.org';
+      const key =
+        kind === 'home' ? getHomeAskDraftKey(userId) : getRoomInputDraftKey(userId, room.roomId);
+      const photoItem = makeFileItem('photo.png', 'image/png', 'img');
+      const { access } = makeAttachmentAccess([photoItem]);
+      access.enroll([photoItem]);
 
-    const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
-      name: 'voice.wav',
-      duration: 1_900,
-      bar: 320,
-    });
-    const s = makeMockSession('recording', 'j-home-partial', voiceAudio);
-    const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
-    const onSendingChange = vi.fn();
-    const onLocalEcho = vi.fn();
+      const { voiceAudio, voiceItem, createVoiceUploadItems } = makeVoiceFixture({
+        name: 'voice.wav',
+        duration: 1_900,
+        bar: 320,
+      });
+      const s = makeMockSession('recording', 'j-home-partial', voiceAudio);
+      const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
+      const onSendingChange = vi.fn();
+      const onLocalEcho = vi.fn();
 
-    let sendAttempt = 0;
-    const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
-      if ((sendAttempt += 1) === 1) {
-        // Even if a local echo (~room:txn) fires first, createdThreadId must record ONLY the
-        // real server rootEventId from onUploadSent.
-        opts?.onLocalEchoCreated?.('~home-partial:txn-1', room);
-        opts?.onUploadSent?.(photoItem.file, '$root-home-photo');
-        throw new Error('Voice send 503');
+      let sendAttempt = 0;
+      const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
+        if ((sendAttempt += 1) === 1) {
+          // Even if a local echo (~room:txn) fires first, createdThreadId must record ONLY the
+          // real server rootEventId from onUploadSent.
+          opts?.onLocalEchoCreated?.('~home-partial:txn-1', room);
+          opts?.onUploadSent?.(photoItem.file, '$root-home-photo');
+          throw new Error('Voice send 503');
+        }
+        opts?.onUploadSent?.(voiceItem.file, '$root-home-photo');
+      });
+
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
+          room,
+          session: s.session,
+          ownerKey: key,
+          stagedSnapshot: [photoItem],
+          tracksEnrollment: true,
+          rootModel,
+          attachments: access,
+          ask: kind === 'home' ? { ...HOME_ASK, onLocalEcho, onSendingChange } : undefined,
+          prepareAttachmentsForSend: vi.fn(async (_r, items) => items),
+          sessions: { startSendSession, restoreText: vi.fn() },
+          createVoiceUploadItems,
+          uploadItem: vi.fn(async () => 'mxc://example.org/upload'),
+        })
+      );
+      await failFinish(s);
+
+      // Attempt 1: photo sends & creates thread $root-home-photo, voice fails -> stays failed, journal intact.
+      getDetached(store, key)!.sendAsVoice();
+      await expectFailed(store, key, 'Voice send 503');
+      expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([photoItem, voiceItem]);
+      expect(startSendSession.mock.calls[0]?.[0]?.context?.threadId).toBeUndefined();
+      expect(startSendSession.mock.calls[0]?.[0]?.rootModel).toEqual(rootModel);
+      expect(mocks.deleteCapture).not.toHaveBeenCalled();
+      expect(store.get(detachedDictationErrorAtom)?.target).toEqual(
+        kind === 'home' ? { kind } : { kind, roomId: room.roomId }
+      );
+
+      // Attempt 2: skips already-sent photo, sends ONLY voiceItem inside $root-home-photo with rootModel: null.
+      getDetached(store, key)!.sendAsVoice();
+      await vi.waitFor(() => expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false));
+      if (kind === 'home') {
+        expect(onLocalEcho).toHaveBeenCalledWith('~home-partial:txn-1', room);
+        expect(onSendingChange).toHaveBeenCalledWith(false);
       }
-      opts?.onUploadSent?.(voiceItem.file, '$root-home-photo');
-    });
-
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
-        room,
-        session: s.session,
-        ownerKey: key,
-        stagedSnapshot: [photoItem],
-        tracksEnrollment: true,
-        rootModel,
-        attachments: access,
-        ask: { ...HOME_ASK, onLocalEcho, onSendingChange },
-        prepareAttachmentsForSend: vi.fn(async (_r, items) => items),
-        sessions: { startSendSession, restoreText: vi.fn() },
-        createVoiceUploadItems,
-        uploadItem: vi.fn(async () => 'mxc://example.org/upload'),
-      })
-    );
-    await failFinish(s);
-
-    // Attempt 1: photo sends & creates thread $root-home-photo, voice fails -> stays failed, journal intact.
-    getDetached(store, key)!.sendAsVoice();
-    await expectFailed(store, key, 'Voice send 503');
-    expect(startSendSession.mock.calls[0]?.[0]?.batch?.fileItems).toEqual([photoItem, voiceItem]);
-    expect(startSendSession.mock.calls[0]?.[0]?.context?.threadId).toBeUndefined();
-    expect(startSendSession.mock.calls[0]?.[0]?.rootModel).toEqual(rootModel);
-    expect(mocks.deleteCapture).not.toHaveBeenCalled();
-
-    // Attempt 2: skips already-sent photo, sends ONLY voiceItem inside $root-home-photo with rootModel: null.
-    getDetached(store, key)!.sendAsVoice();
-    await vi.waitFor(() => expect(store.get(detachedDictationSendsAtom).has(key)).toBe(false));
-    expect(onLocalEcho).toHaveBeenCalledWith('~home-partial:txn-1', room);
-    expect(startSendSession.mock.calls[1]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
-    expect(startSendSession.mock.calls[1]?.[0]?.context?.threadId).toBe('$root-home-photo');
-    expect(startSendSession.mock.calls[1]?.[0]?.rootModel).toBeNull();
-    expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-partial');
-    expect(onSendingChange).toHaveBeenCalledWith(false);
-  });
+      expect(startSendSession.mock.calls[1]?.[0]?.batch?.fileItems).toEqual([voiceItem]);
+      expect(startSendSession.mock.calls[1]?.[0]?.context?.threadId).toBe('$root-home-photo');
+      expect(startSendSession.mock.calls[1]?.[0]?.rootModel).toBeNull();
+      expect(mocks.deleteCapture).toHaveBeenCalledWith('j-home-partial');
+    }
+  );
 
   it('passes composerFallback: [] on Home to prevent live draft duplication and maps internal busy controller errors cleanly', async () => {
     const store = createStore();

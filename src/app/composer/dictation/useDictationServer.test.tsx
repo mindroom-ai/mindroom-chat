@@ -14,6 +14,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { matrixPeerKey } from '../../lib/mindroomHttp';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
+import { HELLO_TIMEOUT_MS } from '../../matrix/matrixHttpProtocol';
 import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
 import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
@@ -301,7 +302,7 @@ describe('useDictationServer', () => {
       expect(onHello).toHaveBeenCalled();
       expect(result.current.mode).toBeUndefined();
       expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
-      await act(async () => vi.advanceTimersByTimeAsync(6_000));
+      await act(async () => vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS));
       expect(result.current.mode).toBe(persisted ? undefined : 'native-ios');
       expect(result.current.temporarilyUnavailable).toBe(persisted);
       expect(state.send).not.toHaveBeenCalled();
@@ -327,7 +328,7 @@ describe('useDictationServer', () => {
     expect(state.send).not.toHaveBeenCalled();
     expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
 
-    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    await act(async () => vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS));
     expect(state.send).toHaveBeenCalledTimes(1);
     expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
     expect(result.current).toMatchObject({
@@ -355,7 +356,7 @@ describe('useDictationServer', () => {
       const { result } = renderServerHook(mx, { roomId, store });
       await flushEffects();
       await act(async () => vi.dynamicImportSettled());
-      await act(async () => vi.advanceTimersByTimeAsync(6_000));
+      await act(async () => vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS));
       expect(state.send).toHaveBeenCalledTimes(1);
       expect(onHttp).not.toHaveBeenCalled();
       expect(result.current.confirmed).toBe(false);

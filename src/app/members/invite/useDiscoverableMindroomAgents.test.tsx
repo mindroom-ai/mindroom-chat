@@ -237,8 +237,12 @@ it('always probes the foreground room Matrix carrier even when direct HTTP answe
   );
   expect(matrixSend).toHaveBeenCalledExactlyOnceWith(
     PATH,
-    expect.objectContaining({ carrier: 'matrix', background: false, timeoutMs: 8000 })
+    expect.objectContaining({ carrier: 'matrix', background: false })
   );
+  expect(matrixSend.mock.calls[0]?.[1]).toMatchObject({
+    directTimeoutMs: 8_000,
+    timeoutMs: 30_000,
+  });
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
 });
 

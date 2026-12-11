@@ -19,6 +19,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import {
   PHONE_NAV_MENU_BUTTON_ID,
   PHONE_SLIDE_OUT_MS,
+  phoneNavDrawerClosedState,
   phoneNavDrawerOpenAtom,
   phoneNavSectionRootAtom,
   phonePageElementAtom,
@@ -438,6 +439,39 @@ describe('PhoneNavDrawer', () => {
         screen.getByRole('button', { name: 'mindroomUi.threads.mindroomRoomViewHeader.back' })
       );
       expect(router.state.location.pathname).toBe('/home');
+      expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('reveals the Home page instead of its section list on an explicit jump to the page', async () => {
+    const store = createStore();
+    const router = createMemoryRouter(
+      [
+        {
+          element: (
+            <>
+              <Outlet />
+              <PhoneNavDrawer nav={null} />
+            </>
+          ),
+          children: [
+            { path: '/threads', element: null },
+            { path: '/home', element: <HomeSectionRoot /> },
+          ],
+        },
+      ],
+      { initialEntries: ['/threads'] }
+    );
+    const view = renderPhoneDrawerRoute(store, <RouterProvider router={router} />);
+    try {
+      await domAct(async () => router.navigate('/home/', { state: phoneNavDrawerClosedState }));
+      expect(router.state.location.pathname).toBe('/home/');
+      expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
+      await domAct(async () => router.navigate('/threads'));
+      await domAct(async () => router.navigate(-1));
+      expect(router.state.location.pathname).toBe('/home/');
       expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
     } finally {
       view.unmount();

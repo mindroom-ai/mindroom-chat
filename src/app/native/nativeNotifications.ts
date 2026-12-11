@@ -44,6 +44,7 @@ type MindRoomNotificationsPlugin = {
   syncAvatars(payload: NativeNotificationAvatarSync): Promise<NativeNotificationAvatarSyncResult>;
   storeAvatar(payload: NativeNotificationAvatarStore): Promise<void>;
   clearAvatarCache(): Promise<void>;
+  setBadgeCount(payload: { count: number }): Promise<void>;
 };
 
 let notificationsPlugin: MindRoomNotificationsPlugin | undefined;
@@ -60,6 +61,7 @@ export const isNativeNotificationsAvailable = (): boolean =>
 
 /** The last change of the shared accounts or their avatar cache that was asked for. */
 let lastChange: Promise<void> = Promise.resolve();
+let lastBadgeChange: Promise<void> = Promise.resolve();
 
 /**
  * Asks the app for a change (an account shared, the accounts reconciled, the avatar cache
@@ -114,4 +116,15 @@ export const storeNativeNotificationAvatar = async (
 export const clearNativeNotificationAvatarCache = async (): Promise<void> => {
   if (!isNativeNotificationsAvailable()) return;
   await inSubmissionOrder(() => getNotificationsPlugin().clearAvatarCache());
+};
+
+/** Sets the iOS icon badge in submission order, without waiting for account or avatar changes. */
+export const setNativeNotificationBadgeCount = async (count: number): Promise<void> => {
+  if (!isNativeNotificationsAvailable()) return;
+  const normalized = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  const result = lastBadgeChange.then(() =>
+    getNotificationsPlugin().setBadgeCount({ count: normalized })
+  );
+  lastBadgeChange = result.catch(() => undefined);
+  await result;
 };

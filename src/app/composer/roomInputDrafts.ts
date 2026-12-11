@@ -29,6 +29,7 @@ import {
 import { composerStateKey } from '../navigation/conversationView';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
+import type { ThreadForkRef } from '../event-store/threads/threadFork';
 
 // TUploadItem is declared with the upload state; this module keeps exporting it.
 export type { TUploadItem } from '../matrix/state/upload';
@@ -92,20 +93,26 @@ export const getRoomInputDraftKey = (userId: string, roomId: string, threadId?: 
 /** The key of Home's ask field draft: one per account, whichever room it is to go to. */
 export const getHomeAskDraftKey = (userId: string): string => JSON.stringify([userId]);
 
-/** The key of a space's All threads composer draft: one per account and space. */
-export const getSpaceThreadsDraftKey = (userId: string, spaceId: string): string =>
-  JSON.stringify([userId, null, 'space-threads', spaceId]);
+/** Draft scope for the app-wide All threads composer, which has no space ID. */
+export const ALL_THREADS_SCOPE_KEY = 'all-threads';
 
-const isSpaceThreadsDraftKey = (draftKey: string): boolean => {
+/** The key of an All threads composer draft: one per account and scope. */
+export const getSpaceThreadsDraftKey = (userId: string, scopeKey: string): string =>
+  JSON.stringify([userId, null, 'space-threads', scopeKey]);
+
+export const parseSpaceThreadsDraftKey = (draftKey: string): string | undefined => {
   const parsed = parseDraftKey(draftKey);
-  return (
-    parsed.length === 4 &&
+  return parsed.length === 4 &&
     typeof parsed[0] === 'string' &&
     parsed[1] === null &&
     parsed[2] === 'space-threads' &&
     typeof parsed[3] === 'string'
-  );
+    ? parsed[3]
+    : undefined;
 };
+
+const isSpaceThreadsDraftKey = (draftKey: string): boolean =>
+  parseSpaceThreadsDraftKey(draftKey) !== undefined;
 
 /** Where Home's ask draft goes: the agent and the room, null for a direct chat yet to start. */
 export type HomeAskDestination = {
@@ -311,8 +318,8 @@ export const spaceThreadsDestinationAtomFamily = atomFamily((draftKey: string) =
   createDestinationAtom(spaceThreadsEntryAtomFamily(draftKey))
 );
 
-/** Whether a space's All threads composer holds text, staged files, or kept lost-file names. */
-export const spaceThreadsHasDraftAtom = (draftKey: string) => {
+/** Text or files associated with the draft destination, independent of any detached send. */
+export const spaceThreadsHasContentDraftAtom = (draftKey: string) => {
   const entryAtom = spaceThreadsEntryAtomFamily(draftKey);
   return atom(
     (get) =>
@@ -320,6 +327,12 @@ export const spaceThreadsHasDraftAtom = (draftKey: string) => {
       get(roomIdToUploadItemsAtomFamily(draftKey)).length > 0 ||
       hasKeptFiles(draftKey)
   );
+};
+
+/** Whether a space's All threads composer holds text, attachments, or a detached dictation send. */
+export const spaceThreadsHasDraftAtom = (draftKey: string) => {
+  const contentDraft = spaceThreadsHasContentDraftAtom(draftKey);
+  return atom((get) => get(contentDraft) || get(detachedDictationSendsAtom).has(draftKey));
 };
 
 /**
@@ -594,11 +607,20 @@ export type DetachedDictationSend = {
   readonly abort: () => void;
 };
 
-/** Non-blocking shell notice when a detached dictation send fails or detects no speech off-thread. */
+export type DetachedDictationErrorTarget =
+  | { kind: 'thread'; roomId: string; threadId: string; threadTitle?: string }
+  | { kind: 'fork'; roomId: string; forkFrom: ThreadForkRef; threadTitle?: string }
+  | { kind: 'room'; roomId: string }
+  | { kind: 'allThreads' }
+  | { kind: 'spaceThreads'; spaceId: string; spaceName?: string }
+  | { kind: 'home' };
+
+/** Non-blocking shell notice when a detached dictation send fails or detects no speech elsewhere. */
 export type DetachedDictationError = {
   readonly ownerKey: string;
   readonly roomName: string;
   readonly kind: 'failed' | 'noSpeech';
+  readonly target: DetachedDictationErrorTarget;
 };
 
 /** In-flight and failed background Finish & Send dictations, keyed by stable composer send key. */

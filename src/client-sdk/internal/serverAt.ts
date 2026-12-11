@@ -2,20 +2,51 @@
 // that `/fixtures` gives fixture pages. Not a subpath: only the SDK's own modules import it.
 import type { MatrixClient } from 'matrix-js-sdk';
 import { mindroomTransport, type MindroomTransport } from '../../app/computer/mindroomTransport';
+import { isRecord } from '../../app/lib/isRecord';
 import type { MindroomHttp, MindroomServer } from '../server';
 
 const knownServers = new WeakMap<MindroomTransport, Map<string, MindroomServer>>();
 const knownHttp = new WeakMap<MindroomTransport, MindroomHttp>();
 
-// Only app-owned requests can opt into replay, even if a plugin passes extra fields.
-const pluginRequestInit = (init?: RequestInit) => ({ ...init, idempotent: false });
+const readOnlyGithubPath = (path: string, { method, body }: RequestInit): string | undefined => {
+  if (
+    path !== '/api/github/request' ||
+    method?.toUpperCase() !== 'POST' ||
+    typeof body !== 'string'
+  )
+    return undefined;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (
+      isRecord(parsed) &&
+      parsed.method === 'GET' &&
+      typeof parsed.path === 'string' &&
+      parsed.path.startsWith('/repos/') &&
+      parsed.body == null
+    )
+      return parsed.path;
+  } catch {
+    // Malformed JSON is not replayable.
+  }
+  return undefined;
+};
+
+// Classify the exact snapshot we send, ignoring any extra replay flags from plugins.
+const pluginRequestInit = (path: string, init?: RequestInit) => {
+  const snapshot = { ...init };
+  return {
+    ...snapshot,
+    idempotent: false,
+    githubProxyReadPath: readOnlyGithubPath(path, snapshot),
+  };
+};
 
 export const httpForTransport = (transport: MindroomTransport): MindroomHttp => {
   const http: MindroomHttp = knownHttp.get(transport) ?? {
     key: transport.key,
     request: <T>(path: string, init?: RequestInit) =>
-      transport.request<T>(path, pluginRequestInit(init)),
-    send: (path, init) => transport.send(path, pluginRequestInit(init)),
+      transport.request<T>(path, pluginRequestInit(path, init)),
+    send: (path, init) => transport.send(path, pluginRequestInit(path, init)),
   };
   knownHttp.set(transport, http);
   return http;

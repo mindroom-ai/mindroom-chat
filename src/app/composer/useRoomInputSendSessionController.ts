@@ -78,7 +78,7 @@ type SendSession = RoomInputSendSessionState & {
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
   beforeSend?: StartRoomInputSendSessionOptions['beforeSend'];
   onLocalEchoCreated?: StartRoomInputSendSessionOptions['onLocalEchoCreated'];
-  onTextConsumed?: () => void;
+  onTextConsumed?: StartRoomInputSendSessionOptions['onTextConsumed'];
   /** What the session uses of the composer that started it, taken at Send. */
   composer: SessionComposer;
   /** The thread its root opened (Compact): the session parks for that thread's composer. */
@@ -233,9 +233,10 @@ export type StartRoomInputSendSessionOptions = {
   onLocalEchoCreated?: (eventId: string, room: Room) => void;
   /**
    * Invoked once when this send's text is handed off to Matrix (local echo / send completed) OR
-   * restored via `composerFallback`, OR when `textContent` is undefined and the send finishes.
+   * restored via `composerFallback` (passed as the argument), OR when `textContent` is undefined
+   * and the send finishes.
    */
-  onTextConsumed?: () => void;
+  onTextConsumed?: (restoredDraft?: Descendant[]) => void;
 };
 
 export type RoomInputReplyDraftContext = Pick<RoomInputSendContext, 'roomId' | 'replyDraft'>;
@@ -411,10 +412,10 @@ const clearReplyDraftForSession = (session: SendSession) => {
   });
 };
 
-const consumeSessionText = (session: SendSession) => {
+const consumeSessionText = (session: SendSession, restoredDraft?: Descendant[]) => {
   const callback = session.onTextConsumed;
   session.onTextConsumed = undefined;
-  callback?.();
+  callback?.(restoredDraft);
 };
 
 const restoreComposerFallback = (session: SendSession) => {
@@ -426,7 +427,7 @@ const restoreComposerFallback = (session: SendSession) => {
   const fragment = session.composerFallback;
   session.composerFallback = undefined;
   if (fragment) session.composer.restoreText(session.composerContext, fragment);
-  consumeSessionText(session);
+  consumeSessionText(session, fragment);
 };
 
 const getSessionUploads = (session: SendSession): [Upload[], TUploadContent[]] => {
@@ -893,7 +894,7 @@ export const useRoomInputSendSessionController = ({
       const restoreResetFallback = () => {
         if (!composerAlreadyReset || !composerFallback) return;
         restoreText(targetComposerContext, composerFallback);
-        onTextConsumed?.();
+        onTextConsumed?.(composerFallback);
       };
       const existingSession = activeSlot.session;
       if (existingSession) {

@@ -1,13 +1,13 @@
 import {
   readMindroomJson,
   readMindroomResponse,
+  STATUS_READ_TIMEOUTS,
   responseTargetKeys,
   type MindroomFetch,
   type MindroomRequestInit,
 } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 
-const GET_TIMEOUT_MS = 8_000;
 const MUTATION_TIMEOUT_MS = 30_000;
 const MAX_TIMESTAMP_MS = 8.64e15;
 
@@ -75,7 +75,7 @@ export const fetchRoomTriggers = (
   readMindroomResponse(
     transport,
     triggersPath(roomId),
-    { ...route, signal, timeoutMs: GET_TIMEOUT_MS, redirect: 'error' },
+    { ...route, signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
     async (res) => {
       const rows = res.ok ? parseRoomTriggersResponse(await readMindroomJson(res)) : null;
       return rows && { rows, targetKey: responseTargetKeys.get(res) };
@@ -92,7 +92,7 @@ export const fetchClientTriggers = (
   readMindroomResponse(
     transport,
     '/api/client/triggers',
-    { signal, timeoutMs: GET_TIMEOUT_MS, redirect: 'error' },
+    { signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
     async (res) => {
       if (res.status === 404) return 'unsupported';
       if (!res.ok) return null;

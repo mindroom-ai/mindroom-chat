@@ -12,11 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptionClient } from '../app/calls/transcription/api';
 import type { AgentServer } from '../app/computer/agentServer';
 import { clientSessions } from '../app/computer/clientSessions';
+import { MindroomTransport } from '../app/computer/mindroomTransport';
 import { disposeMindroomTransports } from '../app/computer/mindroomTransportLifecycle';
 import { ClientConfigProvider } from '../app/config/useClientConfig';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { setup as setupMatrixHttp } from '../app/matrix/matrixHttpTransport.testHarness';
-import { serverAt } from './internal/serverAt';
+import { httpForTransport, serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
   MindroomServerError,
@@ -287,9 +288,21 @@ describe('useMindroomServerStatus', () => {
     ]);
   });
 
-  it.each(['request', 'send'] as const)(
-    'does not replay a dispatched SDK %s mutation with an extra idempotent field',
-    async (method) => {
+  it.each([
+    ['request', '', undefined],
+    ['send', '', undefined],
+    ['request', '', '{'],
+    ['send', '', new Uint8Array([1])],
+    ['request', '', JSON.stringify({ path: '/repos/owner/repo' })],
+    ['request', '', JSON.stringify({ method: 'get', path: '/repos/owner/repo' })],
+    ['send', '', JSON.stringify({ method: 'PATCH', path: '/repos/owner/repo' })],
+    ['request', '', JSON.stringify({ method: 'GET', path: '/graphql' })],
+    ['request', '', JSON.stringify({ method: 'GET', path: 'repos/owner/repo' })],
+    ['request', '', JSON.stringify({ method: 'GET', path: '/repos/owner/repo', body: {} })],
+    ['request', '?room=x', JSON.stringify({ method: 'GET', path: '/repos/owner/repo' })],
+  ] as const)(
+    'does not replay an unclassified SDK %s mutation (%j, %j), even with extra flags',
+    async (method, suffix, body) => {
       const matrix = joinedAgentRoom();
       const answers = fakeFetch();
       const found = server(DEPLOYMENT);
@@ -299,8 +312,13 @@ describe('useMindroomServerStatus', () => {
       answers.route.mockImplementationOnce(() => {
         throw new TypeError('direct connection lost');
       });
-      const path = '/api/github/request';
-      const init = { method: 'POST', idempotent: true };
+      const path = `/api/github/request${suffix}`;
+      const init = {
+        method: 'POST',
+        body,
+        idempotent: true,
+        githubProxyReadPath: '/repos/owner/repo/pulls',
+      };
       await expect(found[method](path, init)).rejects.toMatchObject({
         status: 0,
         outcomeUnknown: true,
@@ -312,6 +330,75 @@ describe('useMindroomServerStatus', () => {
       expect(matrix.requests).toHaveLength(0);
     }
   );
+
+  it.each(['request', 'send'] as const)(
+    'replays a read-only GitHub proxy SDK %s on direct failure and Matrix epoch mismatch',
+    async (method) => {
+      const matrix = joinedAgentRoom();
+      const answers = fakeFetch();
+      const found = server(DEPLOYMENT);
+      if (!found) throw new Error('expected a hybrid server');
+      answers.route.mockImplementationOnce(() => {
+        throw new TypeError('direct connection lost');
+      });
+      matrix.onHttp.mockImplementationOnce((request) =>
+        matrix.reply(request, {
+          v: 1,
+          error: { code: 'epoch_mismatch', message: 'Server restarted.', retryable: true },
+        })
+      );
+      const path = '/api/github/request';
+      const init = {
+        method: 'post',
+        body: JSON.stringify({ method: 'GET', path: '/repos/owner/repo/pulls', body: null }),
+      };
+      const response = await found[method](path, init);
+      expect(response instanceof Response ? await response.json() : response).toEqual({
+        name: 'code',
+      });
+      expect(answers.routes()).toEqual([`${DEPLOYMENT}${path}`]);
+      expect(answers.last()?.init).toMatchObject(init);
+      expect(answers.last()?.init).not.toHaveProperty('githubProxyReadPath');
+      expect(matrix.hellos).toHaveLength(2);
+      expect(matrix.requests).toMatchObject([
+        { method: 'POST', path },
+        { method: 'POST', path },
+      ]);
+    }
+  );
+
+  it('backs off only the GitHub resource served by the Matrix hedge', async () => {
+    vi.useFakeTimers();
+    const answers = fakeFetch();
+    const direct = clientSessions(mx, DEPLOYMENT);
+    const path = '/api/github/request';
+    const read = (id: number) => ({
+      method: 'POST',
+      body: JSON.stringify({ method: 'GET', path: `/repos/owner/repo/pulls/${id}` }),
+    });
+    const publicPr = { status: 200, body: { id: 1 } };
+    const privatePr = { status: 200, body: { id: 2 } };
+    const send = vi.fn(async (_path: string, init?: RequestInit) =>
+      json(init?.body === read(1).body ? publicPr : { status: 404 })
+    );
+    const transport = new MindroomTransport(DEPLOYMENT, DEPLOYMENT, direct, { hasPeer: true, send });
+    try {
+      await direct.token();
+      answers.request.mockReturnValueOnce(new Promise<Response>(() => undefined));
+      const http = httpForTransport(transport);
+      const pending = http.request(path, read(1));
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(pending).resolves.toEqual(publicPr);
+      expect(answers.routes()).toEqual([`${DEPLOYMENT}/api/plugins`]);
+
+      expect(await (await http.send(path, read(1))).json()).toEqual(publicPr);
+      answers.route.mockReturnValueOnce(json(privatePr));
+      await expect(http.request(path, read(2))).resolves.toEqual(privatePr);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      transport.dispose();
+    }
+  });
 
   it('exposes stable HTTP without a server in a joined Matrix-only room after pending settles', async () => {
     const matrix = joinedAgentRoom();
