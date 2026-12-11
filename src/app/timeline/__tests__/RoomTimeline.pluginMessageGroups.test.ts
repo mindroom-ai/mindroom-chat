@@ -44,6 +44,8 @@ vi.mock('../../lib/portalOverlay', () => ({
   modalSheetOpen: () => false,
   hasBlockingPortalOverlay: () => false,
 }));
+vi.mock('../../messages/viewers/TextViewer', () => ({ TextViewer: () => null }));
+vi.mock('../../messages/viewers/EventSourceViewer', () => ({ EventSourceViewer: () => null }));
 vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
 vi.mock('../../bug-reports/MessageBugReportItem', () => ({
   MessageBugReportItem: () => null,
