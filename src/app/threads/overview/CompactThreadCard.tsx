@@ -339,6 +339,7 @@ function CompactThreadCardBase({
               key={tagName}
               name={tagName}
               label={highlightMatchText(tagName, terms)}
+              variant="card"
             />
           ))}
           {tags.length > maxTags && (

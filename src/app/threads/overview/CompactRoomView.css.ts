@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { footerInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
@@ -485,6 +486,17 @@ export const TitleText = style({
   WebkitBoxOrient: 'vertical',
   WebkitLineClamp: '2',
   overflow: 'hidden',
+  '@media': {
+    // Match the desktop screen class. Keep the B300 line height and the tour's phone titles.
+    [`(min-width: ${TABLET_MAX_WIDTH + 1}px)`]: {
+      selectors: {
+        '&&:not([data-touch-actions="true"] *)': {
+          fontSize: config.fontSize.T300,
+          fontWeight: config.fontWeight.W600,
+        },
+      },
+    },
+  },
 });
 
 // A fixed slot for the short ages ("now", "1m", "59m", "23h"): a label that ticks to another
