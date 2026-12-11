@@ -36,14 +36,16 @@ describe('DictationClient', () => {
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status', {
       method: 'GET',
       signal: expect.any(AbortSignal),
-      timeoutMs: 8_000,
+      directTimeoutMs: 8_000,
+      timeoutMs: 30_000,
     });
 
     await client.status('!room:example.org');
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status?room_id=!room%3Aexample.org', {
       method: 'GET',
       signal: expect.any(AbortSignal),
-      timeoutMs: 8_000,
+      directTimeoutMs: 8_000,
+      timeoutMs: 30_000,
     });
   });
 

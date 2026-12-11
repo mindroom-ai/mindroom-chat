@@ -5,6 +5,7 @@ import {
   readMindroomJson,
   readMindroomRefusal,
   readMindroomResponse,
+  STATUS_READ_TIMEOUTS,
   responseTargetKeys,
   type MindroomFetch,
   type MindroomRequestInit,
@@ -97,7 +98,7 @@ export class DictationClient {
     const query = roomId ? `?room_id=${encodeURIComponent(roomId)}` : '';
     return this.sendJsonAnswer<DictationStatus>(
       `/status${query}`,
-      { method: 'GET', signal, timeoutMs: 8_000 },
+      { method: 'GET', signal, ...STATUS_READ_TIMEOUTS },
       (status) => {
         if (typeof status?.enabled !== 'boolean') {
           throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);

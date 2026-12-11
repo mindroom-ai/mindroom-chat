@@ -18,6 +18,7 @@ import {
 } from './matrixHttp.testFixtures';
 import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
 import {
+  HELLO_TIMEOUT_MS,
   HTTP_HELLO_RESPONSE_TYPE,
   HTTP_REQUEST_TYPE,
   HTTP_RESPONSE_TYPE,
@@ -113,7 +114,7 @@ it('reaches a background steward outside the first admitted batch', async () => 
   });
   t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
   const result = t.carrier.send(getPath, { background: true });
-  await vi.advanceTimersByTimeAsync(9_999);
+  await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS - 1);
   expect(t.helloRecipientCounts).toEqual([12]);
   await vi.advanceTimersByTimeAsync(1);
   await expect(result).resolves.toMatchObject({ status: 200 });

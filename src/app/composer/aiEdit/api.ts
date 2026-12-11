@@ -3,6 +3,7 @@ import {
   pinnedMatrixTarget,
   readMindroomJson,
   readMindroomResponse,
+  STATUS_READ_TIMEOUTS,
   responseTargetKeys,
   type MindroomFetch,
 } from '../../lib/mindroomHttp';
@@ -77,7 +78,7 @@ const fetchStatus = async (
     return await readMindroomResponse(
       sessions,
       `${API}/status${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
-      { method: 'GET', timeoutMs: 8_000 },
+      { method: 'GET', ...STATUS_READ_TIMEOUTS },
       async (response) => {
         if (!response.ok) return statusUnavailable(response.status) ? null : undefined;
         const status = (await readMindroomJson(response)) as ComposerAiStatus;

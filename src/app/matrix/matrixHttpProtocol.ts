@@ -24,10 +24,9 @@ export const HTTP_RESPONSE_TYPE = 'io.mindroom.http.response';
 const MAX_INLINE_BODY_BYTES = 24_576;
 const MAX_ENVELOPE_JSON_BYTES = 40_960;
 const MAX_MXC_BODY_BYTES = 8 * 1024 * 1024;
-export const DEFAULT_TIMEOUT_MS = 30_000;
 export const MIN_TIMEOUT_MS = 1000;
 const MAX_TIMEOUT_MS = 75_000;
-export const HELLO_TIMEOUT_MS = 6000;
+export const HELLO_TIMEOUT_MS = 15_000;
 export const MXC_IO_MAX_TIMEOUT_MS = 30_000;
 
 export { isHttpMethod };

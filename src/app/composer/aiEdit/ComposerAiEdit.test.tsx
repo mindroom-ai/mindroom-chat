@@ -293,7 +293,7 @@ it.each(['direct', 'matrix'] as const)(
       expect(direct.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
         '/api/client-sessions',
         '/api/composer/v1/status',
-        ...(statusCarrier === 'direct' ? ['/api/composer/v1/rewrite'] : []),
+        ...(statusCarrier === 'direct' ? ['/api/composer/v1/rewrite'] : ['/api/plugins']),
       ]);
       expect(content()).toBe('A clearer sentence.');
     } finally {

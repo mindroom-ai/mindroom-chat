@@ -133,7 +133,7 @@ it('queries a hybrid room backend only once when it matches the deployment URL',
   expect(request.mock.contexts[0]).toMatchObject({
     key: `hybrid:${apiUrl}|room:${room.roomId}`,
   });
-  expect(request.mock.calls[0]?.[1].timeoutMs).toBe(8000);
+  expect(request.mock.calls[0]?.[1]).toMatchObject({ directTimeoutMs: 8_000, timeoutMs: 30_000 });
   expect(request.mock.calls[0]?.[1].background).not.toBe(true);
 });
 
