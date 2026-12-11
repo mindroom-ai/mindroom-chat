@@ -81,10 +81,9 @@ export const prepareDeferredPendingSubmission = async ({
   });
   const cancel = () => abort.abort();
   const isAborted = () => abort.signal.aborted || !sameAccount();
-  const canRecover = () => mounted() || isPendingThreadWatched(mx, submissionId, projection.thread);
-  let waiting = false;
+  let waitingForRecovery: (() => boolean) | undefined;
   const onPaneClosed = () => {
-    if (waiting && !canRecover()) cancel();
+    if (waitingForRecovery?.() === false) cancel();
   };
   const lifecycle = createPendingSubmissionLifecycle(
     store,
@@ -106,7 +105,7 @@ export const prepareDeferredPendingSubmission = async ({
     { cancel, onAccountExit: cancel, onPaneClosed }
   );
   const publishPreparing = () => {
-    if (!waiting && !isAborted())
+    if (!waitingForRecovery && !isAborted())
       lifecycle.publish({ phase: 'uploading', orderedFiles: orderedFiles() });
   };
   const releaseInitial = protectPasteItems(staged);
@@ -153,29 +152,28 @@ export const prepareDeferredPendingSubmission = async ({
       // A failed paste still on the board can be retried. A missing card cannot.
       if (result.missingPasteMarker && !hasPasteMarkerInText(textContent, failed)) return;
       if (failed.length === 0) break;
-      if (!canRecover()) return;
       const errors = failed.flatMap((item) => {
         const upload = store.get(roomUploadAtomFamily(item.file));
         return upload.status === UploadStatus.Error ? [upload.error] : [];
       });
-      // Without the pane, return the caption and leave the file staged for Compress.
-      if (!paneOpened && errors.some(isTooLargeError)) return;
-      waiting = true;
+      const tooLarge = errors.some(isTooLargeError);
+      // A 413 belongs in the pane only while it is visible. Otherwise restore the draft for Compress.
+      const canRecover = () =>
+        (!tooLarge && mounted()) || isPendingThreadWatched(mx, submissionId, projection.thread);
+      if (!canRecover()) return;
+      waitingForRecovery = canRecover;
       const choice = new Promise<'retry' | 'text-only'>((resolve) =>
         lifecycle.publish({
           phase: 'failed',
           orderedFiles: orderedFiles(),
           error: errors[0],
-          retry:
-            failed.some(isUploadItemReady) && !errors.some(isTooLargeError)
-              ? () => resolve('retry')
-              : undefined,
+          retry: !tooLarge && failed.some(isUploadItemReady) ? () => resolve('retry') : undefined,
           sendTextOnly: () => resolve('text-only'),
         })
       );
       // eslint-disable-next-line no-await-in-loop
       const next = await Promise.race([aborted, choice]);
-      waiting = false;
+      waitingForRecovery = undefined;
       if (next === 'text-only') {
         items = [];
         break;

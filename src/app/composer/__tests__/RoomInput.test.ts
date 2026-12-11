@@ -6645,6 +6645,90 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
+  it.for(
+    ['Home Ask', 'All Threads'].flatMap((surface) =>
+      ['before', 'after'].map((back) => ({ surface, back }))
+    )
+  )(
+    'restores the $surface draft for Compress on Back $back a 413',
+    async (test, { onTestFinished }) => {
+      const home = test.surface === 'Home Ask';
+      const stagedDraftKey = home
+        ? getHomeAskDraftKey(USER_ID)
+        : getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+      const store = createStore();
+      const editor = createEditor();
+      const Dock = () => {
+        const [id, setId] = React.useState<string>();
+        const pendingThread = {
+          open: (submissionId: string) => {
+            setId(submissionId);
+            return true;
+          },
+          dismiss: () => setId(undefined),
+          promote: () => false,
+        };
+        return React.createElement(
+          React.Fragment,
+          null,
+          id &&
+            React.createElement(PendingSubmissionPane, {
+              mx: mxState as never,
+              submissionId: id,
+              pane: pendingThread,
+            }),
+          createRoomInputTree(store, {
+            editor,
+            stagedDraftKey,
+            view: home ? HOME_ASK_VIEW : undefined,
+            ask: home ? askProps() : undefined,
+            pendingThread,
+            visiblePendingThreadId: id,
+          })
+        );
+      };
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(React.createElement(Dock));
+      });
+      onTestFinished(async () => act(async () => renderer.unmount()));
+
+      const file = new File(['Log line\n'.repeat(2000)], 'large.log', { type: 'text/plain' });
+      await act(async () => fileInputState.onDrop?.([file]));
+      stageComposerText('The log');
+      resetEditorOnNextSend();
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      const pane = renderer.root.findByType(PendingSubmissionPane);
+      const { submissionId } = pane.props;
+      const back = pane.findAllByType(Chip).find(({ props }) => props.children === 'Back')!;
+      if (test.back === 'before') {
+        await act(async () => back.props.onClick());
+        expect(readPendingSubmission(mxState as never, submissionId)?.phase).toBe('uploading');
+      }
+      await act(async () =>
+        upload.reject(new MatrixError({ errcode: 'M_TOO_LARGE', error: 'too big' }, 413))
+      );
+      if (test.back === 'after') {
+        expect(readPendingSubmission(mxState as never, submissionId)?.phase).toBe('failed');
+        expect(renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(false);
+        await act(async () => back.props.onClick());
+      }
+      expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+      await sending;
+      expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(editor, [
+        { type: 'paragraph', children: [{ text: 'The log' }] },
+      ]);
+      const card = renderer.root.findByType(UploadCardRenderer);
+      expect(card.props).toMatchObject({ fileItem: { file }, canUseOriginal: true });
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['retry', 'send text only', '413'])(
     'recovers a deferred All Threads room-mode upload failure via %s without sending an incomplete batch',
     async (outcome) => {

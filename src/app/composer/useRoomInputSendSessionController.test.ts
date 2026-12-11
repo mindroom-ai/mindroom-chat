@@ -449,10 +449,15 @@ const renderHarness = (
 describe('pending submissions', () => {
   beforeEach(() => vi.clearAllMocks());
   const id = 'send-at-press';
-  const start = (api: HarnessApi, body = 'caption', open = () => true) => {
+  const start = (
+    api: HarnessApi,
+    body = 'caption',
+    open = () => true,
+    initialUpload = loadingUpload
+  ) => {
     const file = createFile('queued.txt');
     api.selectedFilesRef.current = [createUploadItem(file)];
-    api.uploadsRef.current = [loadingUpload(file)];
+    changeUpload(api, initialUpload(file));
     const promote = vi.fn(() => true);
     const started = act(async () =>
       api.startSendSession({
@@ -475,18 +480,26 @@ describe('pending submissions', () => {
       getDefaultStore().set(uploadAtom, { mxc: upload.mxc });
   };
 
-  it.each([
-    { mode: 'existing-thread', outcome: 'retry', threadId: '$thread', threadingEnabled: true },
-    { mode: 'room', outcome: 'text-only', threadId: undefined, threadingEnabled: false },
-  ])(
-    'holds the $mode caption on upload failure until $outcome',
-    async ({ mode, outcome, threadId, threadingEnabled }) => {
+  it.for(
+    [
+      { mode: 'existing-thread', outcome: 'retry', threadId: '$thread', threadingEnabled: true },
+      { mode: 'room', outcome: 'text-only', threadId: undefined, threadingEnabled: false },
+    ].flatMap((scenario) => ['before', 'after'].map((failure) => ({ ...scenario, failure })))
+  )(
+    'holds the $mode caption on upload failure $failure Send until $outcome',
+    async ({ mode, outcome, threadId, threadingEnabled, failure }, { onTestFinished }) => {
       const retryUpload = vi.fn();
       const { api, mx, unmount } = renderHarness({ threadId, threadingEnabled, retryUpload });
+      onTestFinished(unmount);
       const open = vi.fn(() => true);
-      const { file, started } = start(api, 'caption', open);
+      const { file, started } = start(
+        api,
+        'caption',
+        open,
+        failure === 'before' ? prepErrorUpload : loadingUpload
+      );
       await started;
-      await act(async () => changeUpload(api, prepErrorUpload(file)));
+      if (failure === 'after') await act(async () => changeUpload(api, prepErrorUpload(file)));
 
       const pending = readPendingSubmission(mx as never, id);
       expect(open).not.toHaveBeenCalled();
@@ -512,7 +525,6 @@ describe('pending submissions', () => {
         expect(api.selectedFilesRef.current).toEqual([createUploadItem(file)]);
       }
       expect(readPendingSubmission(mx as never, id)).toBeUndefined();
-      unmount();
     }
   );
 

@@ -1173,9 +1173,13 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
+      // A failed auto-upload needs recovery even if there is nothing left to wait for.
       const capturedProjection =
         projection &&
-        (candidateItems.some(isWaitingOnUpload) || readPendingSubmission(mx, submissionId))
+        (candidateItems.some(
+          ({ file }) => uploadByFile.get(file)?.status !== UploadStatus.Success
+        ) ||
+          readPendingSubmission(mx, submissionId))
           ? projection
           : undefined;
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
