@@ -995,12 +995,15 @@ export const useRoomInputAttachments = ({
     )
   );
 
-  // When the board is collapsed, cards are unmounted; auto-upload newly ready items here.
+  // Collapsed or claimed cards are unmounted; auto-upload newly ready items here.
   useEffect(() => {
     if (deferUpload || (boardOpen && boardItems.length === visibleItems.length) || !uploadItem)
       return;
+    const hiddenItems = boardOpen
+      ? visibleItems.filter((item) => claimed.has(item.file))
+      : visibleItems;
     const encrypted = room.hasEncryptionStateEvent();
-    for (const item of visibleItems) {
+    for (const item of hiddenItems) {
       if (!isUploadItemReady(item) || (encrypted && !item.encInfo)) continue;
       const uploadAtom = roomUploadAtomFamily(item.file);
       if (store.get(uploadAtom).status !== UploadStatus.Idle) continue;
@@ -1014,6 +1017,7 @@ export const useRoomInputAttachments = ({
   }, [
     boardOpen,
     boardItems.length,
+    claimed,
     deferUpload,
     maxUploadSize,
     mx,

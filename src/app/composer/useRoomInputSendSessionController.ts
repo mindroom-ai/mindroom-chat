@@ -669,20 +669,13 @@ export const useRoomInputSendSessionController = ({
           throw error;
         }
       );
-      if (localEvent && !session.deferredRoomEventId) {
+      if (localEvent) {
         // The message has its own row from here on: pending, then sent, or "Not sent" with Retry
         // and Delete. So the session does not wait for the server, and the client's queue sends
         // the next message after this one.
         sent.catch(() => undefined);
       } else {
-        // Wait to navigate, but let the SDK own recovery once the caption has an echo.
-        if (localEvent) consumeSessionText(session);
-        await sent.catch((error: unknown) => {
-          const { pending } = session;
-          if (!session.deferredRoomEventId || !pending?.active()) throw error;
-          pending.finish('restore');
-          discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
-        });
+        await sent;
       }
 
       if (session.pending && !session.pending.active()) return;

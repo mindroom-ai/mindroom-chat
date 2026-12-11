@@ -5572,13 +5572,20 @@ describe("RoomInput as Home's ask field", () => {
     room.renderer.unmount();
   });
 
-  it.each([true, false])(
-    'Home reports the first attachment after confirmation in thread mode or full delivery in room mode (threading: %s)',
-    async (threadingEnabled) => {
+  it.each([
+    { threadingEnabled: true, accepted: true },
+    { threadingEnabled: false, accepted: true },
+    { threadingEnabled: false, accepted: false },
+  ])(
+    'Home waits for a room-mode caption without an SDK echo (threading: $threadingEnabled, accepted: $accepted)',
+    async ({ threadingEnabled, accepted }) => {
       const store = createStore();
+      const room: Room = createRoom(ROOM_ID);
+      vi.spyOn(room, 'getEventForTxnId').mockReturnValue(undefined);
       const onLocalEcho = vi.fn();
       const onRoomMessageSent = vi.fn(() => threadingEnabled);
       const { renderer } = await renderRoomInput(store, {
+        room,
         view: HOME_ASK_VIEW,
         threadingEnabled,
         onRoomMessageSent,
@@ -5594,7 +5601,8 @@ describe("RoomInput as Home's ask field", () => {
         });
         store.set(roomUploadAtomFamily(item.file), { mxc: 'mxc://mindroom/note' });
       });
-      stageComposerText('Follow-up caption');
+      const body = 'Follow-up caption';
+      stageComposerText(body);
       resetEditorOnNextSend();
       const first = createDeferred<{ event_id: string }>();
       const caption = createDeferred<{ event_id: string }>();
@@ -5611,10 +5619,19 @@ describe("RoomInput as Home's ask field", () => {
       expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
       expect(onRoomMessageSent).toHaveBeenCalledTimes(threadingEnabled ? 1 : 0);
       await act(async () => {
-        caption.resolve({ event_id: '$caption' });
+        if (accepted) caption.resolve({ event_id: '$caption' });
+        else caption.reject(new Error('Caption rejected before an SDK echo'));
         await sending;
       });
-      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$upload-root');
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      if (accepted) expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$upload-root');
+      else {
+        expect(onRoomMessageSent).not.toHaveBeenCalled();
+        expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+          customEditorState.editor,
+          [{ type: 'paragraph', children: [{ text: body }] }]
+        );
+      }
       expect(onLocalEcho).not.toHaveBeenCalled();
       renderer.unmount();
     }
@@ -5729,10 +5746,12 @@ describe("RoomInput as Home's ask field", () => {
     { switchAccount: true, accepted: false },
     { switchAccount: false, accepted: false },
   ])(
-    'recovers a room-mode caption from exactly one place (switch: $switchAccount, accepted: $accepted)',
+    'leaves a room-mode caption with its SDK echo and transaction ID (switch: $switchAccount, accepted: $accepted)',
     async ({ switchAccount, accepted }) => {
       const store = createStore();
+      const file = createDeferred<{ event_id: string }>();
       const response = createDeferred<Response>();
+      const captionTxnId = 'txn-caption';
       const sdk = createClient({
         baseUrl: 'https://example.org',
         userId: USER_ID,
@@ -5745,8 +5764,9 @@ describe("RoomInput as Home's ask field", () => {
       vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
       mxState.getRoom.mockReturnValue(room);
       mxState.cancelPendingEvent.mockImplementation((event) => sdk.cancelPendingEvent(event));
+      mxState.makeTxnId.mockReturnValueOnce('txn-file').mockReturnValueOnce(captionTxnId);
       mxState.sendMessage
-        .mockResolvedValueOnce({ event_id: '$file' })
+        .mockReturnValueOnce(file.promise)
         .mockImplementationOnce((roomId, content, txnId) =>
           sdk.sendMessage(roomId, content as never, txnId)
         );
@@ -5777,15 +5797,23 @@ describe("RoomInput as Home's ask field", () => {
         await act(async () => {
           sending = getPrimarySendButton(renderer).props.onClick();
         });
+        expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+        expect(onRoomMessageSent).not.toHaveBeenCalled();
+        expect(store.get(pendingUploadSendsAtom).size).toBe(1);
+
+        await act(async () => file.resolve({ event_id: '$file' }));
         const [echo] = room.getPendingEvents();
         expect(echo?.getContent().body).toBe(body);
         expect(echo?.status).toBe(EventStatus.SENDING);
-        expect(onRoomMessageSent).not.toHaveBeenCalled();
+        expect(echo?.getTxnId()).toBe(captionTxnId);
+        expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file');
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        expect(store.get(homeDraft())).toEqual([]);
+        await act(async () => sending);
 
         if (switchAccount) {
           storedSessions.active = nextAccount;
           act(() => forgetComposerStateOfSession(store));
-          expect(store.get(homeDraft())).toEqual([]);
         }
 
         await act(async () => {
@@ -5797,23 +5825,17 @@ describe("RoomInput as Home's ask field", () => {
                   { status: 403 }
                 )
           );
-          await sending;
+          await vi.waitFor(() =>
+            expect(echo?.status).toBe(accepted ? EventStatus.SENT : EventStatus.NOT_SENT)
+          );
         });
         expect(store.get(pendingUploadSendsAtom).size).toBe(0);
         expect(store.get(homeDraft())).toEqual([]);
-        expect(onRoomMessageSent).not.toHaveBeenCalled();
-        if (switchAccount) {
-          expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
-          expect(mxState.cancelPendingEvent).not.toHaveBeenCalled();
-          expect(echo?.status).toBe(accepted ? EventStatus.SENT : EventStatus.NOT_SENT);
-        } else {
-          expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
-            customEditorState.editor,
-            [{ type: 'paragraph', children: [{ text: body }] }]
-          );
-          expect(mxState.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
-          expect(room.getPendingEvents()).toEqual([]);
-        }
+        expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$file');
+        expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+        expect(mxState.cancelPendingEvent).not.toHaveBeenCalled();
+        expect(room.getPendingEvents()).toContain(echo);
+        expect(echo?.getTxnId()).toBe(captionTxnId);
       } finally {
         storedSessions.active = undefined;
         storedSessions.list = [];
