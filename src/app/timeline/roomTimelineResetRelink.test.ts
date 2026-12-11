@@ -1,10 +1,13 @@
 import { EventEmitter } from 'events';
 import React, { type Dispatch, type SetStateAction } from 'react';
-import { RoomEvent, type EventTimeline, type Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, RoomEvent, type EventTimeline } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import type { Timeline } from '../event-store/timeline/timelinePagination';
-import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
+import { getEmptyTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  useDetachedRoomTimelineRelink,
+  useRoomTimelineResetRelink,
+} from './roomTimelineResetRelink';
 
 const makeEventTimeline = (): EventTimeline => ({ __timeline: true }) as unknown as EventTimeline;
 
@@ -158,4 +161,120 @@ describe('useRoomTimelineResetRelink', () => {
 
     expect(state.setTimeline).toHaveBeenCalledWith(state.rebuiltTimeline);
   });
+});
+
+const detached = () => {
+  const userId = '@alice:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+  const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
+  const events = ['$old', '$msg1', '$msg2', '$later'].map(
+    (id, i) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: room.roomId,
+        sender: userId,
+        type: 'm.room.message',
+        origin_server_ts: i,
+        content: { msgtype: 'm.text', body: id },
+      })
+  );
+  const set = room.getUnfilteredTimelineSet();
+  set.addLiveEvent(events[0]!, { addToState: false });
+  const live = set.getLiveTimeline();
+  const ctx = set.addTimeline();
+  const range = { start: 0, end: 2 };
+  set.addEventsToTimeline(events.slice(1, 3).reverse(), true, false, ctx, null);
+  const sync = (batch = events.slice(1, 3)) => room.addLiveEvents(batch, { addToState: false });
+  const rebuildTimeline = vi.fn(() => ({ linkedTimelines: [live], range }));
+  const setRelinkedTimeline = vi.fn();
+  const applyLoadedEventTimeline =
+    vi.fn<Parameters<typeof useDetachedRoomTimelineRelink>[0]['applyLoadedEventTimeline']>();
+  const mount = async (
+    overrides: Partial<Parameters<typeof useDetachedRoomTimelineRelink>[0]> = {}
+  ) => {
+    const DetachedHarness = () => {
+      useDetachedRoomTimelineRelink({
+        room,
+        eventId: '$msg1',
+        timeline: { linkedTimelines: [ctx], range },
+        focusItemRef: { current: undefined },
+        applyLoadedEventTimeline,
+        rebuildTimeline,
+        setRelinkedTimeline,
+        ...overrides,
+      });
+      return null;
+    };
+    await act(async () => {
+      create(React.createElement(DetachedHarness));
+    });
+  };
+  return {
+    events,
+    live,
+    sync,
+    mount,
+    rebuildTimeline,
+    setRelinkedTimeline,
+    applyLoadedEventTimeline,
+  };
+};
+
+describe('useDetachedRoomTimelineRelink', () => {
+  it('coalesces the sync batch and rebinds at the target without rebuilding', async () => {
+    const state = detached();
+    state.applyLoadedEventTimeline.mockImplementation(() => {
+      expect(state.live.getEvents().at(-1)?.getId()).toBe('$msg2');
+    });
+    await state.mount();
+    await act(() => state.sync());
+    expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
+      '$msg1',
+      [state.live],
+      1,
+      { highlight: false, scrollTo: true }
+    );
+    expect(state.rebuildTimeline).not.toHaveBeenCalled();
+  });
+
+  it('recovers a promotion before subscribing, using the current focus without a route', async () => {
+    const state = detached();
+    await state.sync();
+    await state.mount({ eventId: undefined, focusItemRef: { current: { eventId: '$msg1' } } });
+    expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
+      '$msg1',
+      [state.live],
+      1,
+      { highlight: false, scrollTo: true }
+    );
+  });
+
+  it('rebuilds if the displayed segment drains without a live anchor', async () => {
+    const state = detached();
+    await state.mount({ eventId: '$missing' });
+    await act(() => state.sync());
+    expect(state.setRelinkedTimeline).toHaveBeenCalledExactlyOnceWith(
+      state.rebuildTimeline.mock.results[0]?.value
+    );
+    expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+  });
+
+  it.each(['open in flight', 'historical permalink', 'thread view'])(
+    'does not interfere with a %s',
+    async (mode) => {
+      const state = detached();
+      await state.mount(
+        mode === 'open in flight'
+          ? { timeline: getEmptyTimeline() }
+          : mode === 'thread view'
+            ? { threadId: '$thread' }
+            : {}
+      );
+      await act(() =>
+        state.sync(mode === 'historical permalink' ? state.events.slice(-1) : undefined)
+      );
+      expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+      expect(state.rebuildTimeline).not.toHaveBeenCalled();
+    }
+  );
 });

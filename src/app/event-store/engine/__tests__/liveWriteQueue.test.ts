@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { _createAndReEmitRoom } from 'matrix-js-sdk/lib/sync';
 
 const persistChunkMock = vi.hoisted(() => ({
   fn: vi.fn(),
@@ -138,6 +139,33 @@ describe('liveWriteQueue & SyncEngine IDB isolation', () => {
     resetCacheHealthForTesting();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('persists context events once live sync adds them to the live timeline', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    mockPersistRoomChunk.mockImplementation(persistChunkMock.real!);
+    const userId = '@alice:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    const room = _createAndReEmitRoom(mx, '!room:example.org', {});
+    mx.store.storeRoom(room);
+    const engine = createSyncEngine({ mx, gapTracker: makeStubGapTracker() });
+    const events = ['$msg1', '$msg2'].map((id, index) =>
+      makeTextEvent(room.roomId, id, userId, index + 1)
+    );
+    const set = room.getUnfilteredTimelineSet();
+    engine.start();
+    try {
+      set.addEventsToTimeline([...events].reverse(), true, false, set.addTimeline(), null);
+      expect(mockPersistRoomChunk).not.toHaveBeenCalled();
+      await room.addLiveEvents(events, { addToState: false });
+      await vi.waitFor(async () => {
+        const cached = await loadLatestCachedRoomEvents(engine.sessionId, room.roomId, 10);
+        expect(cached.events.map(({ event_id }) => event_id)).toEqual(['$msg1', '$msg2']);
+      });
+    } finally {
+      engine.stop();
+    }
   });
 
   it('coalesces same-turn live writes per (room, thread) and drains single-flight', async () => {

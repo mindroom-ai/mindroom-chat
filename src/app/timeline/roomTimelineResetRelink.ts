@@ -3,10 +3,18 @@ import {
   useRef,
   type Dispatch,
   type MutableRefObject,
+  type RefObject,
   type SetStateAction,
 } from 'react';
 import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
-import { getLiveTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
+import {
+  getEventIdAbsoluteIndex,
+  getLiveTimeline,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import type { ApplyLoadedEventTimeline } from './roomEventOpenController';
 
 type ScrollToBottomState = {
   count: number;
@@ -39,7 +47,7 @@ export const useRoomTimelineResetRelink = ({
   useEffect(() => {
     const relinkIfOrphaned = () => {
       const view = viewRef.current;
-      if (view.threadId || view.eventId) return;
+      if (view.threadId || view.eventId || !view.timeline.linkedTimelines.length) return;
       if (view.timeline.linkedTimelines.includes(getLiveTimeline(room))) return;
 
       const rebuiltTimeline = rebuildTimeline();
@@ -68,4 +76,88 @@ export const useRoomTimelineResetRelink = ({
       room.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
     };
   }, [room, rebuildTimeline, setTimeline, isViewportAtBottomNow, scrollToBottomRef]);
+};
+
+/** Follow a detached event into the live timeline once sync delivers its authoritative copy. */
+export const useDetachedRoomTimelineRelink = (opts: {
+  room: Room;
+  threadId?: string;
+  eventId?: string;
+  timeline: Timeline;
+  focusItemRef: RefObject<{ eventId?: string } | undefined>;
+  applyLoadedEventTimeline: ApplyLoadedEventTimeline;
+  rebuildTimeline: () => Timeline;
+  setRelinkedTimeline: (timeline: Timeline) => void;
+}): void => {
+  const {
+    room,
+    threadId,
+    timeline: { linkedTimelines },
+  } = opts;
+  const optsRef = useLatestRef(opts);
+  useEffect(() => {
+    const timelineSet = room.getUnfilteredTimelineSet();
+    if (
+      threadId ||
+      !linkedTimelines.length ||
+      linkedTimelines.includes(timelineSet.getLiveTimeline())
+    )
+      return;
+
+    let scheduled = false;
+    let done = false;
+    const schedule = () => {
+      if (scheduled || done) return;
+      scheduled = true;
+      // The live timeline must contain the whole synchronous sync batch before rebinding.
+      queueMicrotask(() => {
+        scheduled = false;
+        const view = optsRef.current;
+        if (
+          done ||
+          view.room !== room ||
+          view.threadId ||
+          view.timeline.linkedTimelines !== linkedTimelines
+        )
+          return;
+        const live = timelineSet.getLiveTimeline();
+        if (linkedTimelines.includes(live)) return;
+
+        const anchorId = view.eventId ?? view.focusItemRef.current?.eventId;
+        const anchorTimeline = anchorId ? timelineSet.getTimelineForEvent(anchorId) : null;
+        if (anchorId && anchorTimeline) {
+          const chain = getLinkedTimelines(live);
+          const index = getEventIdAbsoluteIndex(chain, anchorTimeline, anchorId);
+          if (index !== undefined) {
+            done = true;
+            view.applyLoadedEventTimeline(anchorId, chain, index, {
+              highlight: false,
+              scrollTo: true,
+            });
+            return;
+          }
+        }
+        const timelines = timelineSet.getTimelines();
+        if (linkedTimelines.some((t) => !t.getEvents().length || !timelines.includes(t))) {
+          done = true;
+          view.setRelinkedTimeline(view.rebuildTimeline());
+        }
+      });
+    };
+    const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+      _event,
+      _room,
+      _start,
+      _removed,
+      data
+    ) => {
+      if (data?.liveEvent && data.timeline === timelineSet.getLiveTimeline()) schedule();
+    };
+    room.on(RoomEvent.Timeline, onTimeline);
+    schedule();
+    return () => {
+      done = true;
+      room.removeListener(RoomEvent.Timeline, onTimeline);
+    };
+  }, [linkedTimelines, optsRef, room, threadId]);
 };

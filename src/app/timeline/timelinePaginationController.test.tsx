@@ -452,12 +452,13 @@ const mountLoader = ({
 };
 
 const makeRoom = (encrypted: boolean) => {
-  const timelineSet = {} as EventTimelineSet;
+  const getTimelineForEvent = vi.fn<(id: string) => EventTimeline | null>().mockReturnValue(null);
+  const timelineSet = { getTimelineForEvent } as unknown as EventTimelineSet;
   const room = {
     getUnfilteredTimelineSet: () => timelineSet,
     hasEncryptionStateEvent: () => encrypted,
   } as unknown as Room;
-  return { room, timelineSet };
+  return { room, timelineSet, getTimelineForEvent };
 };
 
 /** The Full view's filters: thread replies show in the room, nothing hidden is shown. */
@@ -490,6 +491,78 @@ const loadedChain = () => {
 };
 
 describe('useEventTimelineLoader', () => {
+  it.each(['context', 'decryption', 'page'])(
+    'follows the event into live sync during %s',
+    async (stage) => {
+      const target = message('$target');
+      const holder = makeTimeline('context', [target], { back: 'before' });
+      const live = makeTimeline('live', [message('$older'), target]);
+      const { client, getEventTimeline, paginateEventTimeline } = makeClient();
+      const { room, getTimelineForEvent } = makeRoom(true);
+      const pending = defer();
+      getEventTimeline.mockImplementation(async () => {
+        if (stage === 'context') await pending.promise;
+        return sdk(holder);
+      });
+      if (stage === 'decryption') decryptMock.mockReturnValueOnce(pending.promise);
+      paginateEventTimeline.mockImplementation(async () => {
+        await pending.promise;
+        return true;
+      });
+      const onLoad = vi.fn<LoadHandler>();
+      const onError = vi.fn();
+      const { view } = mountLoader({
+        client,
+        room,
+        onLoad,
+        onError,
+        filterOpts: fullViewFilters(room),
+      });
+      let load: Promise<void> | undefined;
+      await act(async () => {
+        load = view.load('$target');
+      });
+      expect(onLoad).not.toHaveBeenCalled();
+      expect(paginateEventTimeline).toHaveBeenCalledTimes(stage === 'page' ? 1 : 0);
+
+      holder.events.length = 0;
+      getTimelineForEvent.mockReturnValue(sdk(live));
+      await act(async () => {
+        pending.resolve();
+        await load;
+      });
+
+      expect(decryptMock).toHaveBeenLastCalledWith(client, sdk(live));
+      expect(onLoad).toHaveBeenCalledExactlyOnceWith('$target', [sdk(live)], 1, undefined);
+      expect(onError).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([false, true])('ignores a superseded same-room load (failure: %s)', async (fail) => {
+    const { client, getEventTimeline } = makeClient();
+    const first = makeTimeline('first', [message('$first')]);
+    const second = makeTimeline('second', [message('$second')]);
+    const pending = defer();
+    getEventTimeline
+      .mockImplementationOnce(async () => {
+        await pending.promise;
+        return sdk(first);
+      })
+      .mockResolvedValueOnce(sdk(second));
+    const onLoad = vi.fn<LoadHandler>();
+    const onError = vi.fn();
+    const { view } = mountLoader({ client, room: makeRoom(false).room, onLoad, onError });
+    await act(async () => {
+      const superseded = view.load('$first');
+      await view.load('$second');
+      if (fail) pending.reject(new Error('offline'));
+      else pending.resolve();
+      await superseded;
+    });
+    expect(onLoad).toHaveBeenCalledExactlyOnceWith('$second', [sdk(second)], 0, undefined);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it('decrypts only the returned timeline of an encrypted room before it reports the load', async () => {
     const { holder } = loadedChain();
     const { client, getEventTimeline } = makeClient();

@@ -1518,6 +1518,7 @@ const makeRoom = ({
   const timelineSet = {
     findEventById: getEventFromTimelines,
     getLiveTimeline: () => roomLiveTimeline,
+    getTimelines: () => [roomLiveTimeline, ...timelinesByEventId.values()],
     getTimelineForEvent: (eventId: string) =>
       currentLiveEvents.some((event) => event.getId() === eventId)
         ? roomLiveTimeline

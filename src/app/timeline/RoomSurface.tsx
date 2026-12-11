@@ -35,7 +35,10 @@ import { useTimelinePagination } from './timelinePaginationController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useRoomCacheHydrationController } from './roomCacheHydrationController';
 import { useRoomCachedBackState } from './useRoomCachedBackState';
-import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
+import {
+  useDetachedRoomTimelineRelink,
+  useRoomTimelineResetRelink,
+} from './roomTimelineResetRelink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
@@ -375,7 +378,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   );
 
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
-  const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
+  const eventOpen = useRoomEventOpenController({
     ...filters,
     alive,
     effectiveViewMode: viewMode,
@@ -409,6 +412,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadSortFreezeState,
     threadSummaryInfoMap: threadIndex.threadSummaryInfoMap,
   });
+  const { handleOpenEvent, openRoomEventRoute } = eventOpen;
   useRoomEventRouteOpenController({
     effectiveViewMode: viewMode,
     entryReturned: props.entryReturned,
@@ -462,12 +466,21 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
   useRoomTimelineResetRelink({
     room,
-    eventId,
+    eventId: eventId ?? (liveTimelineLinked ? undefined : focusItem?.eventId),
     timeline,
     rebuildTimeline: buildInitialTimeline,
     setTimeline: setRelinkedTimeline,
     isViewportAtBottomNow: isViewportAtLatestNow,
     scrollToBottomRef,
+  });
+  useDetachedRoomTimelineRelink({
+    room,
+    eventId,
+    timeline,
+    focusItemRef,
+    applyLoadedEventTimeline: eventOpen.applyLoadedEventTimeline,
+    rebuildTimeline: buildInitialTimeline,
+    setRelinkedTimeline,
   });
   const handleRoomRefresh = useCallback(
     () => setTimeline(buildInitialTimeline()),
