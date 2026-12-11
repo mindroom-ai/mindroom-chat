@@ -77,7 +77,6 @@ const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: str
 type MatrixRead<T> = { ok: boolean; value: T };
 type DirectAttempt = {
   operation: string;
-  read: boolean;
   replayable: boolean;
   headersReceived: boolean;
   succeeded: boolean;
@@ -274,7 +273,6 @@ export class MindroomTransport {
       const directInit = directRequestInit(init);
       const attempt: DirectAttempt = {
         operation,
-        read,
         replayable,
         headersReceived: false,
         succeeded: false,
@@ -403,13 +401,11 @@ export class MindroomTransport {
       )
         throw failure;
       if (fallback && !this.disposed) {
-        if (!attempt.headersReceived && (!expired || signInFailed)) {
+        if (!attempt.headersReceived && !expired) {
           this.directHealth.advanceBackoff(started);
         } else {
           if (attempt.replayable) this.backOffOperation(attempt.operation);
-          if (!attempt.headersReceived && expired && attempt.read) {
-            this.directHealth.probeReachability(direct);
-          }
+          if (!attempt.headersReceived && expired) this.directHealth.probeReachability(direct);
         }
       }
       if (!signInFailed && !attempt.replayable)

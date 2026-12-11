@@ -615,23 +615,47 @@ it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503',
   expect(target).not.toHaveBeenCalled();
 });
 
-it('backs off direct when a read deadline expires during sign-in', async () => {
+it('keeps HTTPS healthy across rooms when cold sign-in outlasts a status deadline', async () => {
   vi.useFakeTimers();
-  const { transport, signIn, target } = fake(true, false);
+  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
+  const { sessions, signIn, target, request } = fake(false);
+  vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+  const send = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json({ enabled: false }))
+    .mockImplementation(async () => new Response(null, { status: 404 }));
+  const room = (roomId: string) =>
+    mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId } });
+  const status = '/api/dictation/v1/status';
   const session = deferredResponse();
   signIn.mockReturnValueOnce(session.promise);
-  const pending = expect(
-    transport.withResponse(PATH, { directTimeoutMs: 8_000 }, (response) => response.text())
-  ).resolves.toBe('matrix');
-  await vi.advanceTimersByTimeAsync(8_000);
-  await pending;
+  target
+    .mockResolvedValueOnce(Response.json({ plugins: [] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true }));
 
-  session.resolve(
-    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
-  );
-  await vi.advanceTimersByTimeAsync(0);
-  expect(await (await transport.send('/api/dictation/v1/status')).text()).toBe('matrix');
-  expect(target).not.toHaveBeenCalled();
+  try {
+    const first = room('!first:matrix.example').request(status, { directTimeoutMs: 8_000 });
+    await vi.advanceTimersByTimeAsync(8_000);
+    await expect(first).resolves.toEqual({ enabled: false });
+    expect(target).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    session.resolve(
+      Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(room('!second:matrix.example').request(status)).resolves.toEqual({
+      enabled: true,
+    });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      `${ORIGIN}/api/client-sessions`,
+      `${ORIGIN}/api/plugins`,
+      `${ORIGIN}${status}`,
+    ]);
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    closeClient(mx);
+  }
 });
 
 it('preserves a 401 sign-in refusal with a stalled body without sending the POST', async () => {
@@ -664,22 +688,33 @@ it('propagates a target 503 without replaying the mutation over Matrix', async (
   expect(send).not.toHaveBeenCalled();
 });
 
-it('times out a blackholed non-idempotent POST without trying a backup', async () => {
+it('fails a timed-out call join without replaying it and routes the next heartbeat to Matrix', async () => {
   vi.useFakeTimers();
-  const { transport, target, send } = fake();
-  target.mockImplementationOnce(() => new Promise(() => undefined));
+  const { transport, request, target, send } = fake();
+  const path = '/api/call-transcripts/v1/rooms/!room%3Aexample.org/call';
+  const init = { method: 'POST', timeoutMs: 15_000 };
+  target.mockReturnValue(new Promise(() => undefined));
+  send.mockResolvedValueOnce(Response.json({ call: { id: 'call-1' } }));
 
-  const rejected = vi.fn<(error: unknown) => void>();
-  void transport.request(RPC, { method: 'POST', timeoutMs: 70_000 }).catch(rejected);
-  await vi.advanceTimersByTimeAsync(69_999);
-  expect(target).toHaveBeenCalledTimes(1);
-  expect(rejected).not.toHaveBeenCalled();
+  const first = expect(transport.request(path, init)).rejects.toMatchObject({
+    status: 0,
+    outcomeUnknown: true,
+  });
+  await vi.advanceTimersByTimeAsync(15_000);
+  await first;
   expect(send).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(rejected).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ name: 'MindroomServerError', status: 0, outcomeUnknown: true })
-  );
+
+  await vi.advanceTimersByTimeAsync(5_000); // The next heartbeat starts 20 seconds after the first.
+  const heartbeat = transport.request(path, init);
+  await vi.advanceTimersByTimeAsync(2_999);
   expect(send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1); // The origin probe's 8-second deadline expires.
+  expect(send).toHaveBeenCalledExactlyOnceWith(path, init);
+  await expect(heartbeat).resolves.toEqual({ call: { id: 'call-1' } });
+  expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method])).toEqual([
+    [`${ORIGIN}${path}`, 'POST'],
+    [`${ORIGIN}/api/plugins`, 'GET'],
+  ]);
 });
 
 it.each(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])(
@@ -779,7 +814,7 @@ it.each([false, true])(
   'keeps POST deadlines local and only replays when idempotent (%s)',
   async (idempotent) => {
     vi.useFakeTimers();
-    const { target, transport, send } = fake(true, !idempotent);
+    const { request, target, transport, send } = fake(true, !idempotent);
     target.mockImplementationOnce(
       ({ signal } = {}) =>
         new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
@@ -795,14 +830,20 @@ it.each([false, true])(
         });
     await vi.advanceTimersByTimeAsync(8_000);
     await settled;
-    expect(target).toHaveBeenCalledTimes(1);
+    const directUrls = () => request.mock.calls.slice(1).map(([url]) => url);
+    expect(directUrls()).toEqual([`${ORIGIN}${RPC}`, `${ORIGIN}/api/plugins`]);
     expect(send).toHaveBeenCalledTimes(idempotent ? 1 : 0);
 
     await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
     const retry = await transport.send(RPC, init);
     if (idempotent) expect(await retry.text()).toBe('matrix');
     else expect(await retry.json()).toEqual({ plugins: [] });
-    expect(target).toHaveBeenCalledTimes(idempotent ? 2 : 3);
+    expect(directUrls()).toEqual([
+      `${ORIGIN}${RPC}`,
+      `${ORIGIN}/api/plugins`,
+      `${ORIGIN}${PATH}`,
+      ...(idempotent ? [] : [`${ORIGIN}${RPC}`]),
+    ]);
   }
 );
 

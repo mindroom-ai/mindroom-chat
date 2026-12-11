@@ -212,14 +212,15 @@ describe('useAgentProfile', () => {
       await act(async () => vi.advanceTimersByTimeAsync(7_999));
       expect(result.current.status).toBe('loading');
       expect(peer.onHello).not.toHaveBeenCalled();
-      expect(fetchProfile.mock.lastCall?.[1]?.signal?.aborted).toBe(false);
+      const profileSignal = fetchProfile.mock.lastCall?.[1]?.signal;
+      expect(profileSignal?.aborted).toBe(false);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
         await vi.dynamicImportSettled();
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(result.current.status).toBe('loading');
-      expect(fetchProfile.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+      expect(profileSignal?.aborted).toBe(true);
       expect(peer.onHello).toHaveBeenCalledOnce();
       await act(async () => vi.advanceTimersByTimeAsync(10_000));
       expect(peer.onHttp).toHaveBeenCalledOnce();
