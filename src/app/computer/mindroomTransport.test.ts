@@ -1609,6 +1609,65 @@ it('propagates AbortError without Matrix failover or backoff', async () => {
   expect(target).toHaveBeenCalledTimes(2);
 });
 
+it('rejects pending token and socket requests on disposal without opening a socket', async () => {
+  vi.useFakeTimers();
+  const socketConstructor = vi.fn(class extends EventTarget {});
+  vi.stubGlobal('WebSocket', socketConstructor);
+  const { signIn, transport } = fake(false);
+  const session = deferredResponse();
+  signIn.mockReturnValueOnce(session.promise);
+
+  const pending = Promise.allSettled([transport.token(), transport.openSocket('/api/ws')]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signIn).toHaveBeenCalledOnce();
+  transport.dispose();
+  session.resolve(sessionReply());
+  await vi.advanceTimersByTimeAsync(0);
+
+  const rejection = {
+    status: 'rejected',
+    reason: { message: 'No direct MindRoom server is available.', status: 0 },
+  };
+  expect(await pending).toMatchObject([rejection, rejection]);
+  expect(socketConstructor).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'preserves a caller abort on a pending token (disposed: %s)',
+  async (dispose) => {
+    vi.useFakeTimers();
+    const { signIn, transport } = fake(false);
+    const session = deferredResponse();
+    signIn.mockReturnValueOnce(session.promise);
+    const caller = new AbortController();
+
+    const pending = expect(transport.token({ signal: caller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signIn).toHaveBeenCalledOnce();
+    caller.abort();
+    if (dispose) transport.dispose();
+    session.resolve(sessionReply());
+    await pending;
+  }
+);
+
+it('does not close a socket already handed to the caller on disposal', async () => {
+  const closeSocket = vi.fn();
+  const socketConstructor = vi.fn(
+    class extends EventTarget {
+      close = closeSocket;
+    }
+  );
+  vi.stubGlobal('WebSocket', socketConstructor);
+  const { transport } = fake(false);
+
+  expect(await transport.openSocket('/api/ws')).toBeInstanceOf(socketConstructor);
+  transport.dispose();
+  expect(closeSocket).not.toHaveBeenCalled();
+});
+
 it('checks the direct bearer after a pre-open socket close even during direct backoff', async () => {
   vi.useFakeTimers();
   vi.stubGlobal(
@@ -1743,6 +1802,28 @@ it.each([false, true])(
     expect(signIn).toHaveBeenCalledOnce();
   }
 );
+
+it('backs up a stalled replayable POST on cold Matrix after 8s with the remaining budget', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake(true, false);
+  target.mockReturnValueOnce(deferredResponse().promise);
+  send.mockResolvedValueOnce(Response.json({ from: 'matrix' }));
+
+  const pending = transport.request(RPC, replayablePost);
+  void pending.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(7_999);
+  const signal = target.mock.lastCall?.[0]?.signal;
+  expect(signal?.aborted).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send).toHaveBeenCalledExactlyOnceWith(RPC, {
+    ...replayablePost,
+    timeoutMs: 62_000,
+    signal: expect.any(AbortSignal),
+  });
+  await expect(pending).resolves.toEqual({ from: 'matrix' });
+  expect(signal?.aborted).toBe(true);
+});
 
 it('sends an idempotent operation in hedge backoff straight to cold Matrix', async () => {
   vi.useFakeTimers();

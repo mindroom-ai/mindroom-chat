@@ -299,14 +299,17 @@ export class ClientSessions {
    * signs in again only on a 401: a refused origin or membership never ends the user's other
    * sessions through repeated sign-ins.
    */
-  async openSocket(path: string): Promise<WebSocket> {
+  async openSocket(path: string, signal?: AbortSignal): Promise<WebSocket> {
+    if (signal?.aborted) throw cancelled();
     const url = this.url(path);
     if (this.session && this.session === this.unverified) {
       this.unverified = undefined;
-      await this.send('/api/plugins').catch(() => undefined);
+      await this.send('/api/plugins', { signal }).catch(() => undefined);
+      if (signal?.aborted) throw cancelled();
     }
-    const session = await this.currentSession();
+    const session = await this.currentSession(signal);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (signal?.aborted) throw cancelled();
     const socket = new WebSocket(url, [SESSION_PROTOCOL, `${SESSION_PROTOCOL}.${session.token}`]);
     let opened = false;
     socket.addEventListener('open', () => {

@@ -416,7 +416,7 @@ export class MindroomTransport {
           fallback
         );
       let result: T;
-      if (buffered && canFallback && (read || (warm && replayable))) {
+      if (buffered && canFallback && replayable) {
         // Cold or background discovery gets a later start, not a shorter direct deadline.
         const delay = read
           ? warm
@@ -612,12 +612,33 @@ export class MindroomTransport {
 
   async token(options?: Parameters<ClientSessions['token']>[0]): Promise<string> {
     if (!this.direct || this.disposed) throw noDirect();
-    return this.direct.token(options);
+    const { signal, cleanup } = combineAbortSignals(options?.signal, this.stop.signal);
+    try {
+      const token = await this.direct.token({ ...options, signal });
+      if (this.disposed) throw noDirect();
+      return token;
+    } catch (error) {
+      if (this.disposed && !options?.signal?.aborted) throw noDirect();
+      throw error;
+    } finally {
+      cleanup();
+    }
   }
 
   async openSocket(path: string): Promise<WebSocket> {
     if (!this.direct || this.disposed) throw noDirect();
-    return this.direct.openSocket(path);
+    let socket: WebSocket;
+    try {
+      socket = await this.direct.openSocket(path, this.stop.signal);
+    } catch (error) {
+      if (this.disposed) throw noDirect();
+      throw error;
+    }
+    if (this.disposed) {
+      socket.close();
+      throw noDirect();
+    }
+    return socket;
   }
 
   beforeRevoke(fn: () => Promise<unknown>): () => void {
