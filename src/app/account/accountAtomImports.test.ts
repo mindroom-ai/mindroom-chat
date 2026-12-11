@@ -1,18 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { TYPE_AWARE_RULES } from '../../../scripts/eslint-shared.mjs';
+import { syntaxOnlyEslint } from '../../test/syntaxOnlyEslint';
 
 // The lint rule that keeps module-level atoms on jotai's `atom`, which the account state test
 // follows. It covers every file, so the text is linted under two modules.
-const eslint = new ESLint({
-  cwd: fileURLToPath(new URL('../../../', import.meta.url)),
-  overrideConfig: {
-    files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-    languageOptions: { parserOptions: { project: null } },
-    rules: Object.fromEntries(Object.keys(TYPE_AWARE_RULES).map((rule) => [rule, 'off'])),
-  },
-});
+const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../', import.meta.url)));
 const SHELL_MODULE = 'src/app/shell/accountState.ts';
 const ONBOARDING_MODULE = 'src/app/account/onboarding/WelcomeNotice.tsx';
 
@@ -25,7 +17,7 @@ const restrictedImports = async (source: string, filePath = SHELL_MODULE) => {
 describe('atoms the account state test follows', () => {
   beforeAll(async () => {
     await eslint.calculateConfigForFile(SHELL_MODULE);
-  }, 60_000);
+  }, 30_000);
 
   it.each([
     "import { atomWithStorage } from 'jotai/utils';\n\nexport const a = atomWithStorage('k', 1);",

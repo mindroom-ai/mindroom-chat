@@ -1,16 +1,8 @@
 import { fileURLToPath } from 'node:url';
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { TYPE_AWARE_RULES } from '../../../../scripts/eslint-shared.mjs';
+import { syntaxOnlyEslint } from '../../../test/syntaxOnlyEslint';
 
-const eslint = new ESLint({
-  cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
-  overrideConfig: {
-    files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-    languageOptions: { parserOptions: { project: null } },
-    rules: Object.fromEntries(Object.keys(TYPE_AWARE_RULES).map((rule) => [rule, 'off'])),
-  },
-});
+const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../../', import.meta.url)));
 const consumerPath = 'src/app/ui/glass/SurfaceConsumer.tsx';
 const adapterPath = 'src/app/ui/glass/GlassPrimitives.tsx';
 
@@ -24,7 +16,7 @@ describe('shared surface import boundary', () => {
   // Warm up the flat config and plugins separately from the lint probes.
   beforeAll(async () => {
     await eslint.calculateConfigForFile(consumerPath);
-  }, 60_000);
+  }, 30_000);
 
   it.each([
     "import { Menu } from 'folds';\n\nexport { Menu };",

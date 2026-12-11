@@ -1,18 +1,10 @@
 import { fileURLToPath } from 'node:url';
-import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { TYPE_AWARE_RULES } from '../../../scripts/eslint-shared.mjs';
+import { syntaxOnlyEslint } from '../../test/syntaxOnlyEslint';
 
 // The ESLint rule of eslint.config.mjs that keeps physical sides (left, right) out of the styles of
 // src, so the interface mirrors in right-to-left languages. Made-up paths get the rule by pattern.
-const eslint = new ESLint({
-  cwd: fileURLToPath(new URL('../../../', import.meta.url)),
-  overrideConfig: {
-    files: ['**/*.{ts,tsx,js,jsx,mjs,cjs}'],
-    languageOptions: { parserOptions: { project: null } },
-    rules: Object.fromEntries(Object.keys(TYPE_AWARE_RULES).map((rule) => [rule, 'off'])),
-  },
-});
+const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../', import.meta.url)));
 const STYLE_FILE = 'src/app/ui/Example.css.ts';
 const COMPONENT = 'src/app/ui/Example.tsx';
 
@@ -29,7 +21,7 @@ describe('logical sides in styles', () => {
   // Warm up the flat config and plugins separately from the lint probes.
   beforeAll(async () => {
     await eslint.calculateConfigForFile(STYLE_FILE);
-  }, 60_000);
+  }, 30_000);
 
   it.each([
     'export const x = style({ marginLeft: a });',
