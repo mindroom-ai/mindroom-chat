@@ -47,7 +47,9 @@ const isPanelTransformTransitionRunning = (panel: HTMLElement): boolean =>
 
 /** The drawer follows navigation: out at a section's own page, away on any other. */
 const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean) => void) => {
-  const { key, pathname } = useLocation();
+  const { key, pathname, state } = useLocation();
+  const openPage =
+    (state as { phoneNavDrawerClosed?: boolean } | null)?.phoneNavDrawerClosed === true;
   // An alias address shows no page until it turns into a room ID (a replace): that step decides,
   // as the navigation that opened the alias (a push from Search, a pop back) would have.
   const resolvingAlias = pathnameContainsAliasRoute(pathname);
@@ -69,8 +71,12 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
     const sectionRoot = store.get(phoneNavSectionRootAtom) === key;
     const fromSectionRoot = wasSectionRoot.current;
     wasSectionRoot.current = sectionRoot;
-    setOpen((open) => nextPhoneNavDrawerOpen(open, sectionRoot, decidingAction, fromSectionRoot));
-  }, [key, rootKey, action, resolvingAlias, setOpen, store]);
+    setOpen((open) =>
+      openPage && decidingAction !== NavigationType.Pop
+        ? false
+        : nextPhoneNavDrawerOpen(open, sectionRoot, decidingAction, fromSectionRoot)
+    );
+  }, [key, rootKey, action, resolvingAlias, openPage, setOpen, store]);
 };
 
 /**

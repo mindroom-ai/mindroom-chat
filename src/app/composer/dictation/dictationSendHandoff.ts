@@ -9,6 +9,7 @@ import {
   type Editor,
 } from 'slate';
 import { createParagraphElement, isEmptyEditor, withInlineElements } from '../../editor/utils';
+import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import { isSignalBridgeRoom } from '../../matrix/bridgeDetection';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
@@ -26,8 +27,12 @@ import {
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
+  parseSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomUploadAtomFamily,
+  spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasContentDraftAtom,
+  spaceThreadsHasDraftAtom,
   type DetachedDictationError,
   type DetachedDictationSend,
   type IReplyDraft,
@@ -44,6 +49,7 @@ import {
 import { deleteCapture, releaseCapture } from '../capture/captureJournal';
 import { captureAccountGuard, trackCaptureDiscard } from '../capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictationSession';
+import { resolveErrorTarget } from './dictationErrorTarget';
 import { insertDictatedText } from './insertDictatedText';
 
 export {
@@ -170,6 +176,7 @@ export type StartDetachedDictationSendInput = {
   commandsSnapshot: Record<string, SlashCommand>;
   mindroomCommands: readonly AgentCommandItem[];
   ask?: DetachedDictationAsk;
+  forkFrom?: ThreadForkRef;
   attachments: RoomInputAttachmentAccess;
   sessions: {
     startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
@@ -203,7 +210,6 @@ export type HandoffComposerDictationInput = Omit<
   threadId?: string;
   replyDraft?: IReplyDraft;
   threadingEnabled: boolean;
-  forkFrom?: unknown;
   savedSelection: BaseRange | null;
   commands: Record<string, SlashCommand>;
   preExistingContent?: IContent;
@@ -286,6 +292,10 @@ export const startDetachedDictationSend = (
   const { store, mx, ownerKey, sendContext, composerContext, session, ask, attachments } = input;
   const { roomId, replyDraft } = sendContext;
   const sameAccount = captureAccountGuard(store);
+  const destinationAtom =
+    parseSpaceThreadsDraftKey(ownerKey) === undefined
+      ? undefined
+      : spaceThreadsDestinationAtomFamily(ownerKey);
   const isDeferredSend = Boolean(ask || input.prepareAttachmentsForSend);
   let currentStaged = input.stagedSnapshot;
   const enrolledFileRefs = new Set(currentStaged.map((item) => item.file));
@@ -293,6 +303,7 @@ export const startDetachedDictationSend = (
   let createdThreadId: string | undefined;
   let aborted = false;
   let accountRestored = false;
+  let sendSessionOwnsDraft = false;
   const journalId = session.getJournalId();
   let currentEntry!: DetachedDictationSend;
   const isLive = () => !aborted && sameAccount();
@@ -339,35 +350,55 @@ export const startDetachedDictationSend = (
     store.set(detachedDictationSendsAtom, next);
   };
 
+  const releaseEmptyDraftDestination = () => {
+    // An unmounted composer doesn't get onRoomMessageSent after its last file is consumed.
+    if (
+      destinationAtom &&
+      isLive() &&
+      store.get(destinationAtom) === roomId &&
+      !store.get(spaceThreadsHasDraftAtom(ownerKey))
+    ) {
+      store.set(destinationAtom, undefined);
+    }
+  };
+
   const restoreDocOnAccountSwitch = () => {
-    if (accountRestored || !hasDocContent(input.docSnapshot)) return;
+    if (accountRestored || sendSessionOwnsDraft || !hasDocContent(input.docSnapshot)) return;
     accountRestored = true;
     if (input.ownUserId && listSessions().some((entry) => entry.userId === input.ownUserId)) {
+      if (destinationAtom) store.set(destinationAtom, roomId);
       restoreTextToDraft(store, input.draftKey, input.docSnapshot);
     }
   };
 
   const restoreTextFragment = (fragment: Descendant[]) => {
+    if (destinationAtom) store.set(destinationAtom, roomId);
     const owner = getMountedOwner(store, ownerKey);
     if (owner) owner.restoreText(fragment);
     else input.sessions.restoreText(composerContext, fragment);
   };
 
   const restoreDraftAndCleanup = (fragment: Descendant[]) => {
-    removeEntry();
-    clearMatchingError();
-    const owner = getMountedOwner(store, ownerKey);
-    if (hasDocContent(fragment)) restoreTextFragment(fragment);
-    if (replyDraft) {
-      if (owner) owner.restoreReplyDraft(replyDraft);
-      else input.restoreReplyDraft(replyDraft);
+    try {
+      if (hasDocContent(fragment)) restoreTextFragment(fragment);
+      const owner = getMountedOwner(store, ownerKey);
+      if (replyDraft) {
+        if (owner) owner.restoreReplyDraft(replyDraft);
+        else input.restoreReplyDraft(replyDraft);
+      }
+      if (input.rootModel) {
+        input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
+      }
+      const activeStaged = getActiveStaged();
+      if (activeStaged.length > 0 && owner) {
+        if (destinationAtom) store.set(destinationAtom, roomId);
+        owner.restoreAttachments(roomId, activeStaged);
+      }
+      clearEnrollments();
+    } finally {
+      removeEntry();
+      clearMatchingError();
     }
-    if (input.rootModel) {
-      input.restoreRootModelDraft?.(mx.getRoom(roomId) ?? sendContext.room, input.rootModel);
-    }
-    const activeStaged = getActiveStaged();
-    if (activeStaged.length > 0) owner?.restoreAttachments(roomId, activeStaged);
-    clearEnrollments();
     ask?.onSendingChange?.(false);
   };
 
@@ -415,15 +446,25 @@ export const startDetachedDictationSend = (
     return currentEntry;
   };
 
+  const showError = (kind: DetachedDictationError['kind']) => {
+    store.set(detachedDictationErrorAtom, {
+      ownerKey,
+      roomName: input.roomName,
+      kind,
+      target: resolveErrorTarget({
+        mx,
+        ownerKey,
+        roomId,
+        threadId: sendContext.threadId,
+        forkFrom: input.forkFrom,
+        isHomeAsk: ask !== undefined,
+      }),
+    });
+  };
+
   const markFailed = (errorMessage?: string) => {
     setEntryStatus('failed', errorMessage);
-    if (!getMountedOwner(store, ownerKey)) {
-      store.set(detachedDictationErrorAtom, {
-        ownerKey,
-        roomName: input.roomName,
-        kind: 'failed',
-      });
-    }
+    if (!getMountedOwner(store, ownerKey)) showError('failed');
   };
 
   const detectBlockedSlashCommand = (
@@ -623,11 +664,7 @@ export const startDetachedDictationSend = (
       if (mountedOwner) {
         mountedOwner.onNoSpeech();
       } else {
-        store.set(detachedDictationErrorAtom, {
-          ownerKey,
-          roomName: input.roomName,
-          kind: 'noSpeech',
-        });
+        showError('noSpeech');
       }
       return;
     }
@@ -661,16 +698,31 @@ export const startDetachedDictationSend = (
     if (input.rootModel && !effectiveRootModel) {
       input.restoreRootModelDraft?.(liveRoom, input.rootModel);
     }
-    removeEntry();
+    // All Threads needs the entry's room pin until the send controller reports the message.
+    if (!destinationAtom) removeEntry();
     clearMatchingError();
     if (textContent) input.dismissLostNotices?.();
 
-    let textConsumed = false;
-    const onTextConsumed = () => {
-      if (textConsumed) return;
-      textConsumed = true;
+    let textOutcome: 'consumed' | 'restored' | undefined;
+    const onTextConsumed = (restoredDraft?: Descendant[]) => {
+      if (textOutcome) return;
+      textOutcome = restoredDraft && hasDocContent(restoredDraft) ? 'restored' : 'consumed';
+      if (destinationAtom) {
+        // A live editor may not have saved the restored text to its draft atom yet.
+        if (
+          textOutcome === 'restored' &&
+          isLive() &&
+          store.get(detachedDictationSendsAtom).get(ownerKey) === currentEntry
+        ) {
+          store.set(destinationAtom, roomId);
+        }
+        removeEntry();
+        if (textOutcome === 'consumed') releaseEmptyDraftDestination();
+      }
       settleJournal();
     };
+    // After handoff the send controller, not account-switch cleanup, owns draft restoration.
+    sendSessionOwnsDraft = true;
     try {
       await input.sessions.startSendSession({
         ...buildSendSessionBase(liveRoom, textContent),
@@ -683,11 +735,11 @@ export const startDetachedDictationSend = (
     } catch (error) {
       // eslint-disable-next-line no-console
       console.warn('[dictation-send] could not send dictated message', error);
-      if (!textConsumed && isLive()) {
-        restoreDraftAndCleanup(mergedFallback);
-      }
-      onTextConsumed();
+      const fallback = !textOutcome && isLive() ? mergedFallback : undefined;
+      if (fallback) restoreDraftAndCleanup(fallback);
+      onTextConsumed(fallback);
     } finally {
+      if (textOutcome !== 'restored') releaseEmptyDraftDestination();
       if (sameAccount()) ask?.onSendingChange?.(false);
     }
   };
@@ -758,6 +810,7 @@ export const startDetachedDictationSend = (
       sendStaged = preparedStaged.items;
     }
 
+    const holdPinForCaption = Boolean(destinationAtom && isDeferredSend && textContent);
     let voiceItem: TUploadItem | undefined;
     let voiceCommitted = false;
     try {
@@ -784,7 +837,9 @@ export const startDetachedDictationSend = (
       const commitVoice = () => {
         if (voiceCommitted) return;
         voiceCommitted = true;
-        removeEntry();
+        // Don't restore on account switch when the in-flight caption may already be sent.
+        if (holdPinForCaption) sendSessionOwnsDraft = true;
+        else removeEntry();
         clearMatchingError();
         if (textContent) input.dismissLostNotices?.();
         settleJournal(session.completeVoiceFallback().journalId ?? journalId);
@@ -810,6 +865,7 @@ export const startDetachedDictationSend = (
       }
 
       let keepFailedOnError = false;
+      let restoredCaption = false;
       try {
         await input.sessions.startSendSession({
           ...buildSendSessionBase(liveRoom, textContent),
@@ -846,9 +902,12 @@ export const startDetachedDictationSend = (
             abortDetachedSend();
           }
         } else if (textContent && isLive()) {
+          restoredCaption = true;
           restoreTextFragment(mergedFallback);
         }
       } finally {
+        if (holdPinForCaption && voiceCommitted) removeEntry();
+        if (!restoredCaption) releaseEmptyDraftDestination();
         if (sameAccount() && !keepFailedOnError) ask?.onSendingChange?.(false);
       }
     } finally {
@@ -896,6 +955,13 @@ export const startDetachedDictationSend = (
     restoreDocOnAccountSwitch();
   }
 
+  if (destinationAtom && sameAccount()) {
+    // The entry pins a detached send. Keep a separate destination only for a text/file draft.
+    store.set(
+      destinationAtom,
+      store.get(spaceThreadsHasContentDraftAtom(ownerKey)) ? roomId : undefined
+    );
+  }
   const entry = setEntryStatus('sending');
   const finishPromise = session.finish();
   void finishPromise.then(handleFinishResult, () => handleFinishResult({ status: 'cancelled' }));
