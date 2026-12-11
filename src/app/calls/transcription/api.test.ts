@@ -393,7 +393,7 @@ describe('TranscriptionClient routes', () => {
     ]);
   });
 
-  it('fails over and backs off direct when the live response stalls after its headers', async () => {
+  it('falls back for one live poll when the direct body stalls, then polls Direct again', async () => {
     const server = fakeServer();
     const emptyLive = () => json({ call: CALL, lines: [], names: {} });
     server.route
@@ -414,9 +414,7 @@ describe('TranscriptionClient routes', () => {
     });
     const transport = new MindroomTransport(API_URL, API_URL, sessions, { send });
     const caller = new AbortController();
-    const onLive = vi.fn(() => {
-      if (send.mock.calls.length === 2) caller.abort();
-    });
+    const onLive = vi.fn();
     const onFailure = vi.fn();
     const finished = pollLiveCall(
       new TranscriptionClient(transport),
@@ -439,7 +437,8 @@ describe('TranscriptionClient routes', () => {
       expect(caller.signal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(2_000);
       expect(onLive).toHaveBeenCalledTimes(2);
-      expect(server.calls()).toHaveLength(1);
+      expect(server.calls()).toHaveLength(2);
+      expect(send).toHaveBeenCalledOnce();
     } finally {
       caller.abort();
       await finished;
