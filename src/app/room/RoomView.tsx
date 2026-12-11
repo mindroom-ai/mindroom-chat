@@ -26,6 +26,8 @@ import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import { editableActiveElement } from '../lib/dom';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
+import { PendingSubmissionPane, usePendingThread } from '../composer/PendingSubmissionPane';
+import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import { RoomInput } from '../composer/RoomInput';
 import { moveMessageDraft } from '../composer/roomInputDrafts';
 import { computerOwnsKeyboardEvent } from '../computer/computerFocus';
@@ -346,6 +348,41 @@ export function RoomView(props: RoomViewProps) {
     onExitCrossRoomFork?.();
   }, [onExitCrossRoomFork]);
   const columnOpen = !!openThreadId || !!crossRoomFork;
+  // An upgraded room takes no more messages; its notice leads to the replacement.
+  const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
+  const composerShown = canMessage && !tombstone;
+  // Under a plugin's cover, behind a side panel or under the thread column filling the page, the
+  // composer takes no keys.
+  const covered = useAtomValue(conversationCoveredAtom);
+  // A side panel in the page's place hides the thread column too; a plugin's cover leaves it.
+  const behindPanel = useAtomValue(conversationBehindPanelAtom);
+  // A Compact send whose root opens its thread: the focus, in the room's composer as it went, goes
+  // on in the thread's composer, also where the column fills the page and the room's goes.
+  const focusOpenedThread = useRef(false);
+  const { handleRoomMessageSent } = threadState;
+  const onRoomMessageSent = useCallback(
+    (eventId: string) => {
+      const opened = handleRoomMessageSent(eventId);
+      const focused = areaRef.current?.ownerDocument.activeElement;
+      focusOpenedThread.current = opened && !!focused && !!areaRef.current?.contains(focused);
+      return opened;
+    },
+    [handleRoomMessageSent]
+  );
+  const roomMode = useRoomThreadMode(roomId, true);
+  const pendingThread = usePendingThread(
+    viewMode === 'compact' &&
+      roomMode !== 'room' &&
+      !columnOpen &&
+      !liveLayer &&
+      !covered &&
+      !behindPanel &&
+      composerShown
+      ? `${roomId}:${entryKey ?? ''}`
+      : undefined,
+    onRoomMessageSent
+  );
+  const pendingFills = !!pendingThread.selected && threadFillsPage;
   const { handleThreadLoadError } = threadState;
   const threadLoadFailed = useCallback(
     (failedThreadId: string) => {
@@ -413,8 +450,8 @@ export function RoomView(props: RoomViewProps) {
   const peekingForwardThreadId = liveLayer?.kind === 'forward-peek' ? liveLayer.threadId : null;
   const peekingForwardOnly = peekingForwardThreadId !== null && !columnOpen;
   const renderedThreadId = openThreadId ?? peekingForwardThreadId ?? undefined;
-  const renderColumn = columnOpen || peekingForwardThreadId !== null;
-  const columnFillsOrPeeks = columnFills || peekingForwardOnly;
+  const renderColumn = !!pendingThread.selected || columnOpen || peekingForwardThreadId !== null;
+  const columnFillsOrPeeks = pendingFills || columnFills || peekingForwardOnly;
   const peekingOnly = columnFills && (peekingBack || slidingForward);
   const peekFocusEventId = columnFills && peekingBack ? liveLayer.focusEventId : undefined;
 
@@ -463,15 +500,7 @@ export function RoomView(props: RoomViewProps) {
     deletedRoot.current = openThreadId;
     threadState.handleThreadRootDeleted();
   });
-  // An upgraded room takes no more messages; its notice leads to the replacement.
-  const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
-  const composerShown = canMessage && !tombstone;
-  // Under a plugin's cover, behind a side panel or under the thread column filling the page, the
-  // composer takes no keys.
-  const covered = useAtomValue(conversationCoveredAtom);
-  // A side panel in the page's place hides the thread column too; a plugin's cover leaves it.
-  const behindPanel = useAtomValue(conversationBehindPanelAtom);
-  const hidden = covered || behindPanel || columnFills;
+  const hidden = covered || behindPanel || columnFills || pendingFills;
   // Under the column that fills the page, or with focus inside the beside thread column,
   // typing and Escape go to the column's composer instead.
   const focusColumn = useRef<() => void>(undefined);
@@ -540,7 +569,7 @@ export function RoomView(props: RoomViewProps) {
     [myUserId, roomId, store]
   );
   // The column filling the page hides the room's messages and their composer under it.
-  useInert(areaRef, columnFills);
+  useInert(areaRef, columnFills || pendingFills);
   useInert(columnRef, peekingForwardOnly);
   const setUnderThread = useSetAtom(conversationUnderThreadAtom);
   useEffect(() => {
@@ -549,26 +578,13 @@ export function RoomView(props: RoomViewProps) {
     return () => setUnderThread(false);
   }, [columnFills, setUnderThread]);
   useLayoutEffect(() => {
-    if (!columnFills) return;
+    if (!columnFills && !pendingFills) return;
     // Focus left there goes, as behind a side panel (Room.tsx): a browser need not move it off an
     // element that turns inert, and keys would reach it.
     const area = areaRef.current;
     const focused = area?.ownerDocument.activeElement;
     if (focused && area?.contains(focused)) (focused as HTMLElement).blur();
-  }, [columnFills]);
-  // A Compact send whose root opens its thread: the focus, in the room's composer as it went, goes
-  // on in the thread's composer, also where the column fills the page and the room's goes.
-  const focusOpenedThread = useRef(false);
-  const { handleRoomMessageSent } = threadState;
-  const onRoomMessageSent = useCallback(
-    (eventId: string) => {
-      const opened = handleRoomMessageSent(eventId);
-      const focused = areaRef.current?.ownerDocument.activeElement;
-      focusOpenedThread.current = opened && !!focused && !!areaRef.current?.contains(focused);
-      return opened;
-    },
-    [handleRoomMessageSent]
-  );
+  }, [columnFills, pendingFills]);
   useEffect(() => {
     focusOpenedThread.current = false;
   }, [openThreadId]);
@@ -745,14 +761,18 @@ export function RoomView(props: RoomViewProps) {
               editor={editor}
               fileDropContainerRef={areaRef}
               onRoomMessageSent={onRoomMessageSent}
+              pendingThread={pendingThread}
               pauseModelDiscovery={peekingOnly}
             />
           )
         }
         passive={peekingOnly}
         bottomNotice={!hidden}
-        collapsed={columnFills && liveLayer === null}
-        keepAliveOnCollapse={phone && viewMode === 'compact' && !threadState.threadColumns}
+        collapsed={pendingFills || (columnFills && liveLayer === null)}
+        keepComposerMounted={pendingFills}
+        keepAliveOnCollapse={
+          pendingFills || (phone && viewMode === 'compact' && !threadState.threadColumns)
+        }
         conversationRef={conversationRef}
       >
         <ConversationCover key={roomId} room={room} conversationRef={conversationRef} />
@@ -773,7 +793,9 @@ export function RoomView(props: RoomViewProps) {
           onKeyDown={noteThreadColumnKey}
         >
           <div ref={columnRef} style={COLUMN_STYLE}>
-            {!crossRoomFork && !peekingForwardOnly && threadState.threadNotFound ? (
+            {pendingThread.selected ? (
+              <PendingSubmissionPane pending={pendingThread.selected} back={pendingThread.back} />
+            ) : !crossRoomFork && !peekingForwardOnly && threadState.threadNotFound ? (
               // A thread that is not this room's, nor of any joined room the client knows. Filling
               // the page, the column has the room's header the room area hides.
               <>

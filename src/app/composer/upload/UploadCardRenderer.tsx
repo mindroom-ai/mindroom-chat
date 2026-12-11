@@ -117,7 +117,6 @@ export function UploadStatusLine({
             </Text>
           </Chip>
         ) : (
-          !blockedError &&
           !tooLarge &&
           onRetry && (
             <Chip type="button" variant="Critical" radii="Pill" onClick={onRetry}>
@@ -158,6 +157,7 @@ type UploadCardRendererProps = UploadHandlers & {
   isEncrypted?: boolean;
   /** Starts uploading on mount; false defers encryption and upload until Send (Home). */
   autoUpload?: boolean;
+  onDeferredRetry?: () => void;
 };
 
 /** A staged composer attachment: uploads on mount (unless deferred) and shows progress, errors and options. */
@@ -165,6 +165,7 @@ export const UploadCardRenderer = ({
   fileItem,
   isEncrypted,
   autoUpload = true,
+  onDeferredRetry,
   setMetadata,
   onRemove,
   onUseOriginal,
@@ -306,7 +307,9 @@ export const UploadCardRenderer = ({
         </>
       }
       bottom={
-        compression?.status === 'compressing' ? (
+        upload.status === UploadStatus.Success && fileItem.deliveryError ? (
+          <UploadCardError>{fileItem.deliveryError}</UploadCardError>
+        ) : compression?.status === 'compressing' ? (
           <CompressingProgressLine
             progressAtom={compression.progressAtom}
             label={t('sharedUi.uploadCardRenderer.compressing')}
@@ -319,7 +322,9 @@ export const UploadCardRenderer = ({
             zipFailedMessage={zipFailedMessage}
             onCompressToZip={canCompressToZip ? () => onCompressToZip(fileItem) : undefined}
             compressToZipLabel={t('sharedUi.uploadCardRenderer.compressToZip')}
-            onRetry={autoUpload ? () => void startUpload() : undefined}
+            onRetry={
+              autoUpload ? (!blocked ? () => void startUpload() : undefined) : onDeferredRetry
+            }
             retryLabel={t('sharedUi.uploadCardRenderer.retry')}
           />
         )

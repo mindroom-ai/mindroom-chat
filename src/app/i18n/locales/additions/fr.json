@@ -2377,6 +2377,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "Création du fil",
+      "queuedUntilUploadsFinish": "En attente de la fin des téléversements"
+    },
     "voicePausedInThisRoom": "L'enregistrement vocal est en pause — terminez ou supprimez l'enregistrement non envoyé ailleurs dans ce salon",
     "voiceThreadRootUnsent": "Le fil de ce message vocal n'a pas de premier message envoyé. Réessayez une fois ce message envoyé, ou supprimez l'enregistrement.",
     "voiceIndicator": {

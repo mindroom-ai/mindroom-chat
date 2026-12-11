@@ -2201,6 +2201,10 @@
     }
   },
   "composer": {
+    "pendingSubmission": {
+      "startingThread": "正在创建话题",
+      "queuedUntilUploadsFinish": "已排队，等待上传完成"
+    },
     "voicePausedInThisRoom": "录音已暂停 — 完成或放弃在此房间其他位置未发送的录音",
     "voiceThreadRootUnsent": "此语音消息所在的话题没有已发送的第一条消息。请在该消息发送后重试，或放弃此录音。",
     "voiceIndicator": {

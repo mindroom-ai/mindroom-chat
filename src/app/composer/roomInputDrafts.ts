@@ -4,6 +4,7 @@
  * attachments (only their names are kept), and a voice message whose send failed.
  */
 import { atom, type createStore, type WritableAtom } from 'jotai';
+import { pendingUploadSendsAtom } from './pendingUploadSend';
 import { atomFamily } from 'jotai-family';
 import type { Descendant } from 'slate';
 import type { IEventRelation, Room } from 'matrix-js-sdk';
@@ -679,6 +680,7 @@ export const composerOfferAtom = (
  * restores it.
  */
 export const composersHoldUnsavedWork = (store: JotaiStore): boolean =>
+  store.get(pendingUploadSendsAtom).size > 0 ||
   store.get(liveCaptureAtom) !== undefined ||
   store.get(pendingVoiceSendDraftAtom) !== undefined ||
   store.get(captureDiscardsInFlightAtom) > 0 ||
@@ -714,6 +716,7 @@ export const forgetComposerStateOfSession = (store: JotaiStore): void => {
   dropEveryEntry(homeAskPendingAtomFamily);
   store.set(voiceAutoSendPendingAtom, false);
   endLiveCapturesOfAccount(store);
+  store.get(pendingUploadSendsAtom).forEach((pending) => pending.finish('dispose'));
   store.get(detachedDictationSendsAtom).forEach((entry) => entry.abort());
   store.set(detachedDictationSendsAtom, new Map());
   store.set(detachedDictationErrorAtom, undefined);

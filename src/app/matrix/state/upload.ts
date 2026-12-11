@@ -4,7 +4,7 @@
  * does; `{ progress }`, `{ mxc }`, and `{ error }` report the outcome directly. `TUploadItem` is a
  * file staged for upload with what is sent for it.
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import { atom, useAtomValue, useStore, type Atom, type WritableAtom } from 'jotai';
 import type { MatrixClient, MatrixError, UploadProgress, UploadResponse } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -93,6 +93,7 @@ export type TUploadItem = UploadPayload & {
   metadata: TUploadMetadata;
   /** Preparing the file (for example encrypting it) failed; it cannot be uploaded. */
   prepError?: MatrixError;
+  deliveryError?: string;
   /** Client-side media compression state for staged images and videos. */
   compression?: UploadCompression;
 };
@@ -196,15 +197,6 @@ export const useBindUploadAtom = (
 ): BoundUpload => {
   const store = useStore();
   const upload = useAtomValue(uploadAtom);
-  const requestRef = useRef<Promise<UploadResponse>>(undefined);
-
-  useEffect(
-    () => () => {
-      requestRef.current = undefined;
-    },
-    [uploadAtom]
-  );
-
   const startUpload = useCallback(async (): Promise<void> => {
     const current = store.get(uploadAtom);
     if (current.status === UploadStatus.Loading || current.status === UploadStatus.Success) return;
@@ -215,18 +207,18 @@ export const useBindUploadAtom = (
 
     const { file } = current;
     let request: Promise<UploadResponse> | undefined;
-    const isCurrent = () => request !== undefined && requestRef.current === request;
     await uploadContent(client, file, {
       name: file instanceof File ? file.name : undefined,
       fileType: file.type || undefined,
       hideFilename,
       onPromise: (promise) => {
         request = promise;
-        requestRef.current = request;
         store.set(uploadAtom, { promise: request });
       },
       onProgress: (progress) => {
-        if (isCurrent()) store.set(uploadAtom, { progress });
+        const tracked = store.get(uploadAtom);
+        if (tracked.status === UploadStatus.Loading && tracked.promise === request)
+          store.set(uploadAtom, { progress });
       },
       // The atom settles itself from the request it was given (success, no URI, or failure).
     });
@@ -234,7 +226,6 @@ export const useBindUploadAtom = (
 
   const cancelUpload = useCallback(async (): Promise<void> => {
     const current = store.get(uploadAtom);
-    requestRef.current = undefined;
     if (current.status !== UploadStatus.Loading) return;
     store.set(uploadAtom, { status: UploadStatus.Idle });
     client.cancelUpload(current.promise);

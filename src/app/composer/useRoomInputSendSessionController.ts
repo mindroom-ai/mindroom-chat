@@ -10,18 +10,26 @@ import {
 import { useStore } from 'jotai';
 import { IContent, MatrixClient, RelationType, Room } from 'matrix-js-sdk';
 import { Descendant, Editor } from 'slate';
+import { BlockType } from '../editor/types';
 import { resetEditor, resetEditorHistory, restoreEditorContent } from '../editor/utils';
 import {
+  getRoomInputDraftKey,
   IReplyDraft,
+  restoreTextToDraft,
   roomUploadAtomFamily,
   threadViewVoiceComposersAtom,
   voiceComposerKey,
 } from './roomInputDrafts';
+import type { PendingUploadSend } from './pendingUploadSend';
 import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { useInConversationView } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
-import { hasPasteMarkerInText, type RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import {
+  hasPasteMarkerInText,
+  trackedAttachments,
+  type RoomInputAttachmentAccess,
+} from './roomInputAttachmentAccess';
 import { isTooLargeError, TUploadContent } from '../matrix/matrix';
 import { isSignalBridgeRoom } from '../matrix/bridgeDetection';
 import {
@@ -74,6 +82,8 @@ type SendSession = RoomInputSendSessionState & {
   replyCleared: boolean;
   signalBridgedRoom: boolean;
   failFast: boolean;
+  pending?: PendingUploadSend;
+  deferredRoomEventId?: string;
   uploads?: Upload[];
   onUploadSent?: (file: TUploadContent, rootEventId?: string) => void;
   beforeSend?: StartRoomInputSendSessionOptions['beforeSend'];
@@ -104,8 +114,8 @@ type SessionComposer = {
    * that opened the message's thread.
    */
   reportSent: (context: ComposerContext, eventId: string) => boolean;
-  /** False once the composer unmounted: no one can retry the session's files then. */
-  mounted: () => boolean;
+  /** Whether the composer is mounted and, if given, still shows this draft. */
+  showsContext: (context?: ComposerContext) => boolean;
 };
 
 /**
@@ -142,6 +152,12 @@ const reportSentFromSession = (session: SendSession, eventId: string) => {
     session.openedThreadId = undefined;
   }
 };
+
+const sentRoomEventId = (
+  { replyDraft, threadId }: SendSession,
+  eventId: string | undefined,
+  relation: IContent['m.relates_to']
+) => getRoomMessageSentNotificationEventId({ eventId, relation, replyDraft, threadId });
 
 /**
  * The key of a mounted view of the thread `threadId` opened (`mountedViewKeys`, by
@@ -205,6 +221,7 @@ export type RoomInputSendContext = {
 };
 
 export type StartRoomInputSendSessionOptions = {
+  pending?: PendingUploadSend;
   textContent?: IContent;
   midTurnMode?: MidTurnMode;
   /** True when `midTurnMode` was explicitly picked from the Send menu rather than defaulted. */
@@ -296,6 +313,7 @@ const createSendSession = (
     | 'composerFallback'
     | 'composerContext'
     | 'failFast'
+    | 'pending'
     | 'uploads'
     | 'onUploadSent'
     | 'beforeSend'
@@ -418,6 +436,16 @@ const consumeSessionText = (session: SendSession, restoredDraft?: Descendant[]) 
   callback?.(restoredDraft);
 };
 
+/** Updates the captured draft, not the outgoing caption that references the accepted file. */
+const forgetDeliveredPaste = (nodes: Descendant[] = [], fileName: string): void => {
+  nodes.forEach((node, index) => {
+    if (!('children' in node)) return;
+    if (node.type === BlockType.PasteMarker && node.fileName === fileName)
+      nodes.splice(index, 1, { text: '' });
+    else forgetDeliveredPaste(node.children, fileName);
+  });
+};
+
 const restoreComposerFallback = (session: SendSession) => {
   // A caption that failed before it had a row of its own (its long-text file did not
   // upload, or an earlier upload of a lifecycle-complete send failed) goes back into the
@@ -431,9 +459,23 @@ const restoreComposerFallback = (session: SendSession) => {
 };
 
 const getSessionUploads = (session: SendSession): [Upload[], TUploadContent[]] => {
-  const { staged, enrolled, uploads } = session.composer.attachments.snapshot(session.roomId);
-  const activeFiles = new Set([...staged, ...enrolled].map((fileItem) => fileItem.file));
-  return [session.uploads ?? uploads, Array.from(activeFiles)];
+  const snapshot = session.composer.attachments.snapshot(session.roomId);
+  return [session.uploads ?? snapshot.uploads, [...trackedAttachments(snapshot).keys()]];
+};
+
+const pendingBatchStatus = (session: SendSession) => {
+  const snapshot = session.composer.attachments.snapshot(session.roomId);
+  const items = trackedAttachments(snapshot);
+  const status = session.orderedFiles.map((file) => {
+    const item = items.get(file);
+    if (!item || item.prepError || item.compression?.status === 'zipFailed')
+      return UploadStatus.Error;
+    return item.compression?.status === 'compressing'
+      ? UploadStatus.Idle
+      : snapshot.uploads.find((upload) => upload.file === file)?.status;
+  });
+  if (status.includes(UploadStatus.Error)) return 'failed';
+  return status.every((entry) => entry === UploadStatus.Success) ? 'ready' : 'wait';
 };
 
 const isReleasableTooLargeItem = (
@@ -449,9 +491,11 @@ const isReleasableTooLargeItem = (
 // active send session while keeping them staged on the board so Compress (.zip) is available
 // immediately. Large paste attachments are not zip-eligible and keep their existing enrollment.
 const releaseTooLargeUploads = (session: SendSession): void => {
-  const { staged, enrolled, uploads } = session.composer.attachments.snapshot(session.roomId);
-  const itemsByFile = new Map([...enrolled, ...staged].map((item) => [item.file, item]));
-  const uploadMap = new Map((session.uploads ?? uploads).map((upload) => [upload.file, upload]));
+  const snapshot = session.composer.attachments.snapshot(session.roomId);
+  const itemsByFile = trackedAttachments(snapshot);
+  const uploadMap = new Map(
+    (session.uploads ?? snapshot.uploads).map((upload) => [upload.file, upload])
+  );
   const droppedFiles = session.orderedFiles.filter(
     (file) =>
       !session.sentFiles.has(file) &&
@@ -537,13 +581,11 @@ export const useRoomInputSendSessionController = ({
   composerContextRef.current = { roomId, threadId: composerThreadId };
   const onRoomMessageSentRef = useLatestRef(onRoomMessageSent);
 
-  const isMounted = useCallback(() => mountedRef?.current ?? true, [mountedRef]);
   const showsContext = useCallback(
-    (context: ComposerContext) =>
-      isMounted() &&
-      composerContextRef.current.roomId === context.roomId &&
-      composerContextRef.current.threadId === context.threadId,
-    [isMounted]
+    (context?: ComposerContext) =>
+      (mountedRef?.current ?? true) &&
+      (!context || sameComposerContext(composerContextRef.current, context)),
+    [mountedRef]
   );
   const restoreText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
@@ -594,24 +636,16 @@ export const useRoomInputSendSessionController = ({
       }
       if (!relation) session.rootModel = undefined;
       const txnId = mx.makeTxnId();
+      if (session.pending?.active() === false) return settleFork?.();
       const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
-      sendPromise.then(
-        (response) => settleFork?.(response.event_id),
-        () => settleFork?.()
-      );
       const localEvent = session.room.getEventForTxnId(txnId);
       const localEventId = localEvent?.getId();
       let roomMessageSentNotified = false;
 
       const notifyRoomMessageSent = (eventId: string | undefined) => {
-        if (!eventId || roomMessageSentNotified) return;
+        if (!eventId || roomMessageSentNotified || session.pending) return;
 
-        const sentEventIdToNotify = getRoomMessageSentNotificationEventId({
-          eventId,
-          relation,
-          replyDraft: session.replyDraft,
-          threadId: session.threadId,
-        });
+        const sentEventIdToNotify = sentRoomEventId(session, eventId, relation);
         if (!sentEventIdToNotify) return;
 
         roomMessageSentNotified = true;
@@ -625,19 +659,26 @@ export const useRoomInputSendSessionController = ({
         notifyRoomMessageSent(localEventId);
       }
 
-      const sent = sendPromise.then((response) => {
-        notifyRoomMessageSent(response.event_id);
-      });
+      const sent = sendPromise.then(
+        ({ event_id }) => {
+          settleFork?.(event_id);
+          notifyRoomMessageSent(event_id);
+        },
+        (error: unknown) => {
+          settleFork?.();
+          throw error;
+        }
+      );
       if (localEvent) {
         // The message has its own row from here on: pending, then sent, or "Not sent" with Retry
         // and Delete. So the session does not wait for the server, and the client's queue sends
         // the next message after this one.
         sent.catch(() => undefined);
       } else {
-        // Without a row of its own, a failed text goes back to the composer.
         await sent;
       }
 
+      if (session.pending && !session.pending.active()) return;
       session.textPending = false;
       consumeSessionText(session);
       clearReplyDraftForSession(session);
@@ -648,12 +689,8 @@ export const useRoomInputSendSessionController = ({
   const sendSessionUpload = useCallback(
     async (session: SendSession, file: TUploadContent, mxc: string, isRoot: boolean) => {
       const { attachments, buildUploadMessageContent } = session.composer;
-      const { staged, enrolled } = attachments.snapshot(session.roomId);
-      const fileItem =
-        staged.find((item) => item.file === file) ?? enrolled.find((item) => item.file === file);
-      if (!fileItem) {
-        throw new Error('Missing upload item for send session.');
-      }
+      const fileItem = trackedAttachments(attachments.snapshot(session.roomId)).get(file);
+      if (!fileItem) throw new Error('Missing upload item for send session.');
 
       const content = await buildUploadMessageContent(fileItem, mxc, session.signalBridgedRoom);
       const contentWithMidTurn = session.midTurnMode
@@ -679,29 +716,32 @@ export const useRoomInputSendSessionController = ({
         settleFork?.();
         throw new BeforeSendRefusedError();
       }
-      if (!relation) session.rootModel = undefined;
       const txnId = mx.makeTxnId();
+      const eventContent = withSubmissionMarker(session, contentWithRelation, file);
+      const { pending } = session;
+      if (
+        pending &&
+        ((pending.cancellable && pendingBatchStatus(session) !== 'ready') || !pending.admit())
+      ) {
+        settleFork?.();
+        return;
+      }
       const response = await mx
-        .sendMessage(
-          session.roomId,
-          withSubmissionMarker(session, contentWithRelation, file) as never,
-          txnId
-        )
+        .sendMessage(session.roomId, eventContent as never, txnId)
         .catch((error: unknown) => {
           settleFork?.();
           // The composer keeps the attachment to send again; drop the unsent echo.
           discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
           throw error;
         });
+      if (!relation) session.rootModel = undefined;
       settleFork?.(response.event_id);
-      const sentEventIdToNotify = getRoomMessageSentNotificationEventId({
-        eventId: response.event_id,
-        relation,
-        replyDraft: session.replyDraft,
-        threadId: session.threadId,
-      });
+      if (pending && !pending.active()) return;
+      const sentEventIdToNotify = sentRoomEventId(session, response.event_id, relation);
 
       session.sentFiles.add(file);
+      const paste = fileItem.metadata.mindroomPasteAttachment;
+      if (pending && paste) forgetDeliveredPaste(session.composerFallback, paste.fileName);
       session.failedFiles.delete(file);
       if (session.mode === 'auto-thread-upload-root' && isRoot) {
         // A root that joined a fork another message started keeps that thread for the rest.
@@ -714,7 +754,17 @@ export const useRoomInputSendSessionController = ({
       clearReplyDraftForSession(session);
       // The composer that took the send over meanwhile holds the file now.
       session.composer.attachments.remove(session.roomId, [file]);
-      if (sentEventIdToNotify) reportSentFromSession(session, sentEventIdToNotify);
+      if (pending?.promote) {
+        const root = isRoot ? session.rootEventId : sentEventIdToNotify;
+        if (root) {
+          session.openedThreadId = root;
+          if (!pending.promote(root)) session.openedThreadId = undefined;
+        }
+      } else if (sentEventIdToNotify) {
+        if (pending && session.failFast && !session.threadingEnabled)
+          session.deferredRoomEventId ??= sentEventIdToNotify;
+        else reportSentFromSession(session, sentEventIdToNotify);
+      }
     },
     [mx]
   );
@@ -730,6 +780,7 @@ export const useRoomInputSendSessionController = ({
       if (sendSlot.queued.length === 0) sendSlot.unpark?.();
       session?.composer.attachments.clearEnrollment(session.orderedFiles);
       if (session && !session.textPending) consumeSessionText(session);
+      session?.pending?.finish();
       notifySlot(sendSlot);
     },
     [mx]
@@ -743,17 +794,27 @@ export const useRoomInputSendSessionController = ({
       try {
         while (sendSlot.session) {
           const session = sendSlot.session;
+          if (session.pending?.cancellable) {
+            const admission = pendingBatchStatus(session);
+            if (admission === 'wait') return;
+            if (admission === 'failed') {
+              session.pending.finish('restore');
+              return;
+            }
+          }
           if (!session.failFast) releaseTooLargeUploads(session);
 
           const step = resolveRoomInputSendStep(session, ...getSessionUploads(session));
 
           if (step.kind === 'wait') {
             // Once its composer went, no one can retry or remove the files it waits for.
-            if (!session.composer.mounted() && isSessionStalled(session))
+            if (!session.composer.showsContext() && isSessionStalled(session))
               clearSendSession(sendSlot);
             return;
           }
           if (step.kind === 'complete') {
+            if (session.deferredRoomEventId)
+              reportSentFromSession(session, session.deferredRoomEventId);
             clearSendSession(sendSlot);
             return;
           }
@@ -762,6 +823,8 @@ export const useRoomInputSendSessionController = ({
             try {
               await sendSessionText(session);
             } catch (error) {
+              if (sendSlot.session !== session) return;
+              if (session.failFast && session.pending) throw error;
               // Only a text that never got a row of its own fails here.
               restoreComposerFallback(session);
               if (session.failFast) {
@@ -774,9 +837,26 @@ export const useRoomInputSendSessionController = ({
           try {
             await sendSessionUpload(session, step.file, step.mxc, step.isRoot);
           } catch (error) {
-            if (session.failFast) {
-              throw error;
+            if (sendSlot.session !== session) return;
+            const { pending } = session;
+            if (pending) {
+              if (!(error instanceof BeforeSendRefusedError))
+                session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
+              const retryContext = session.threadId ? session.composerContext : undefined;
+              if (
+                session.sentFiles.size === 0 ||
+                session.rootEventId ||
+                (session.threadId && !session.composer.showsContext(retryContext))
+              ) {
+                pending.finish('restore');
+                return;
+              }
+              if (!session.failFast) {
+                session.pending = undefined;
+                pending.finish();
+              }
             }
+            if (session.failFast) throw error;
             if (error instanceof BeforeSendRefusedError) {
               if (session.textPending) restoreComposerFallback(session);
               clearSendSession(sendSlot);
@@ -789,6 +869,7 @@ export const useRoomInputSendSessionController = ({
             }
             session.failedFiles.add(step.file);
           }
+          if (sendSlot.session !== session) return;
         }
       } finally {
         sendSlot.processing = false;
@@ -838,6 +919,7 @@ export const useRoomInputSendSessionController = ({
         midTurnMode,
         explicitMidTurnMode = false,
         rootModel,
+        pending,
         batch,
         context,
         completeWithinCall = false,
@@ -851,6 +933,7 @@ export const useRoomInputSendSessionController = ({
       }: StartRoomInputSendSessionOptions = {},
       sendSlot: SendSlot = slotRef.current
     ) => {
+      if (pending && !pending.active()) return;
       // The session takes what it needs of this composer now: it may outlive it.
       const composer: SessionComposer = {
         attachments,
@@ -858,7 +941,7 @@ export const useRoomInputSendSessionController = ({
         clearReplyDraft,
         restoreText,
         reportSent,
-        mounted: isMounted,
+        showsContext,
       };
       const acquireRootModel = (target: RoomInputSendContext, hasFiles = false) => {
         if (rootModel !== undefined) return rootModel ?? undefined;
@@ -878,6 +961,16 @@ export const useRoomInputSendSessionController = ({
         (isMidTurnMode(midTurnMode) ? midTurnMode : undefined) ?? readMidTurnMode(textContent);
       const targetComposerContext = composerContext ?? { roomId, threadId: composerThreadId };
       let activeSlot = sendSlot;
+      if (
+        pending &&
+        activeSlot.processing &&
+        !activeSlot.session &&
+        activeSlot === slotRef.current
+      ) {
+        activeSlot = createSendSlot();
+        slotRef.current = activeSlot;
+        setSlot(activeSlot);
+      }
       if (
         activeSlot === slotRef.current &&
         ((composerContext &&
@@ -899,6 +992,7 @@ export const useRoomInputSendSessionController = ({
       const existingSession = activeSlot.session;
       if (existingSession) {
         if (completeWithinCall) {
+          if (pending) return pending.finish('restore');
           restoreResetFallback();
           throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
         }
@@ -918,7 +1012,10 @@ export const useRoomInputSendSessionController = ({
           onTextConsumed?.();
           return;
         }
-        if (hasFailedPasteMarkerInText(textContent, attachments.snapshot(context?.roomId).staged)) {
+        if (
+          !pending &&
+          hasFailedPasteMarkerInText(textContent, attachments.snapshot(context?.roomId).staged)
+        ) {
           restoreResetFallback();
           return;
         }
@@ -943,7 +1040,7 @@ export const useRoomInputSendSessionController = ({
           forkStart
         );
         const nextRootModel = acquireRootModel(nextContext, Boolean(batch?.fileItems.length));
-        if (isSessionStalled(existingSession)) {
+        if (!pending && isSessionStalled(existingSession)) {
           // The session waits for the person to retry an attachment; the text does not wait
           // with it and gets its row at once.
           const session = createSendSession(nextContext, [], {
@@ -974,6 +1071,7 @@ export const useRoomInputSendSessionController = ({
                 midTurnMode: resolvedMidTurnMode,
                 explicitMidTurnMode,
                 rootModel: nextRootModel ?? null,
+                pending,
                 batch,
                 context: nextContext,
                 composerFallback: nextFallback,
@@ -1005,10 +1103,12 @@ export const useRoomInputSendSessionController = ({
         ...(batch ? [] : enrolled.map((item) => item.file)),
       ]);
       const candidateItems = (batch?.fileItems ?? staged).filter(
-        (fileItem) => isUploadItemReady(fileItem) && !heldFiles.has(fileItem.file)
+        (fileItem) => (pending || isUploadItemReady(fileItem)) && !heldFiles.has(fileItem.file)
       );
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
-        !completeWithinCall && isReleasableTooLargeItem(fileItem, uploadByFile.get(fileItem.file));
+        !pending &&
+        !completeWithinCall &&
+        isReleasableTooLargeItem(fileItem, uploadByFile.get(fileItem.file));
       const droppedTooLargeFiles = batch
         ? candidateItems.filter(isDroppedTooLarge).map((item) => item.file)
         : [];
@@ -1017,11 +1117,12 @@ export const useRoomInputSendSessionController = ({
       }
       const sendItems = candidateItems.filter((fileItem) => !isDroppedTooLarge(fileItem));
       const sendFiles = sendItems.map((item) => item.file);
+      if (pending && sendFiles.length !== pending.items.length) return pending.finish('restore');
       if (sendFiles.length === 0 && !textContent) {
         onTextConsumed?.();
         return;
       }
-      if (hasFailedPasteMarkerInText(textContent, staged)) {
+      if (!pending && hasFailedPasteMarkerInText(textContent, staged)) {
         restoreResetFallback();
         return;
       }
@@ -1045,6 +1146,7 @@ export const useRoomInputSendSessionController = ({
         rootModel: acquireRootModel(sendContext, sendFiles.length > 0),
         composerContext: targetComposerContext,
         failFast: completeWithinCall,
+        pending,
         uploads: batch?.uploads,
         onUploadSent,
         beforeSend,
@@ -1055,6 +1157,22 @@ export const useRoomInputSendSessionController = ({
       session.originParkKey =
         stagedDraftKey ?? voiceComposerKey({ ...targetComposerContext, threadView });
       activeSlot.session = session;
+      if (pending)
+        pending.abortSession = (stop) => {
+          if (stop === 'dispose') return clearSendSession(activeSlot);
+          const { composer: owner, composerContext: origin, roomId: target } = session;
+          const root = session.rootEventId;
+          if (root || (threadView && !stagedDraftKey && !owner.showsContext(origin))) {
+            const key = getRoomInputDraftKey(mx.getUserId() ?? '', target, root ?? origin.threadId);
+            const unsent = session.orderedFiles.filter((file) => !session.sentFiles.has(file));
+            owner.attachments.restage?.(target, unsent, key);
+            if (root && session.textPending && session.composerFallback)
+              restoreTextToDraft(store, key, session.composerFallback);
+          }
+          if (root) consumeSessionText(session);
+          else restoreComposerFallback(session);
+          clearSendSession(activeSlot);
+        };
       busySlotsOf(mx).add(activeSlot);
       // The session wakes on its own uploads, with or without its composer.
       const unsubscribes = sendFiles.map((file) =>
@@ -1082,15 +1200,15 @@ export const useRoomInputSendSessionController = ({
         await processSendSession(activeSlot);
       } catch (error) {
         if (completeWithinCall) {
+          if (pending) return pending.finish('restore');
           const failedSession = activeSlot.session;
-          if (failedSession?.textPending) {
-            restoreComposerFallback(failedSession);
-          }
+          if (failedSession?.textPending) restoreComposerFallback(failedSession);
           clearSendSession(activeSlot);
         }
         throw error;
       }
       if (completeWithinCall && activeSlot.session) {
+        if (pending) return pending.finish('restore');
         clearSendSession(activeSlot);
         throw new Error(LIFECYCLE_COMPLETE_UNFINISHED_ERROR);
       }
@@ -1113,7 +1231,7 @@ export const useRoomInputSendSessionController = ({
       clearReplyDraft,
       restoreText,
       reportSent,
-      isMounted,
+      showsContext,
       mx,
       store,
       parkSlot,
@@ -1183,36 +1301,30 @@ export const useRoomInputSendSessionController = ({
     parked.unpark = undefined;
     parked.repark = undefined;
     const previous = session.composer.attachments;
-    const { staged, enrolled } = previous.snapshot(session.roomId);
-    const items = new Map(
-      // The board's copy of a file is the newest.
-      [...enrolled, ...staged]
-        .filter(
-          (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
-        )
-        .map((item) => [item.file, item])
+    const items = [...trackedAttachments(previous.snapshot(session.roomId)).values()].filter(
+      (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
     );
     session.composer = {
       ...session.composer,
       attachments,
       restoreText,
       reportSent,
-      mounted: isMounted,
+      showsContext,
     };
     // Files from another board (the room's, taken over by a thread's view) leave that one.
     const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
     if (previous !== attachments) {
       previous.release(
         session.roomId,
-        [...items.keys()].filter((file) => !onBoard.has(file))
+        items.map((item) => item.file).filter((file) => !onBoard.has(file))
       );
     }
-    attachments.append(session.roomId, [...items.values()]);
-    attachments.enroll([...items.values()]);
+    attachments.append(session.roomId, items);
+    attachments.enroll(items);
     parked.adopted = true;
     slotRef.current = parked;
     setSlot(parked);
-  }, [attachments, composerKey, isMounted, mx, ownBusy, parkVersion, reportSent, restoreText]);
+  }, [attachments, composerKey, mx, ownBusy, parkVersion, reportSent, restoreText, showsContext]);
 
   // Unmounting with a send under way parks it for the next composer of the same key.
   // Always bind repark so a post-unmount send (such as background dictation) can park too.
