@@ -234,7 +234,7 @@ export class MindroomTransport {
     const operation = `${(init.method ?? 'GET').toUpperCase()} ${resource}`;
     const hedgeRetryAt = replayable ? (this.hedgeBackoffs.get(operation) ?? 0) : 0;
     const probe = this.directHealth.pendingProbe;
-    if (canFallback && !replayable && probe) {
+    if (canFallback && !read && probe) {
       // Decide the carrier before dispatch, without tying the shared probe to this caller.
       const deadline = Number.isFinite(init.timeoutMs)
         ? abortDeadline(init.timeoutMs!, init.signal)

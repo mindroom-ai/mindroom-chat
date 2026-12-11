@@ -408,6 +408,48 @@ it('uses Matrix for a waiting mutation when the probe encounters sign-in 503', a
   expect(target).not.toHaveBeenCalled();
 });
 
+it('waits for the shared origin probe before sending an idempotent POST', async () => {
+  vi.useFakeTimers();
+  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
+  const { request, sessions } = fake(false);
+  vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+  const send = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async () => Response.json({ carrier: 'matrix' }));
+  const room = (roomId: string, advertised: boolean) =>
+    mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId, advertised } });
+  const probe = deferredResponse();
+  const probeUrl = `${ORIGIN}/api/plugins`;
+  const blackhole = new Promise<Response>(() => undefined);
+  await sessions.token();
+  request.mockImplementation((url) => (url === probeUrl ? probe.promise : blackhole));
+
+  try {
+    const read = room('!first:matrix.example', true).request(PATH);
+    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.dynamicImportSettled();
+    await expect(read).resolves.toEqual({ carrier: 'matrix' });
+    expect(request).toHaveBeenCalledWith(probeUrl, expect.anything());
+
+    const path = '/api/dictation/v1/transcribe';
+    const pending = room('!second:matrix.example', false).request(path, {
+      method: 'POST',
+      idempotent: true,
+      timeoutMs: 45_000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).not.toHaveBeenCalledWith(`${ORIGIN}${path}`, expect.anything());
+    expect(send).toHaveBeenCalledOnce();
+
+    probe.reject(new TypeError('offline'));
+    await expect(pending).resolves.toEqual({ carrier: 'matrix' });
+    expect(send.mock.calls.map(([sentPath]) => sentPath)).toEqual([PATH, path]);
+    expect(request).not.toHaveBeenCalledWith(`${ORIGIN}${path}`, expect.anything());
+  } finally {
+    closeClient(mx);
+  }
+});
+
 it('bounds mutation probe waits without dispatching or aborting the shared probe', async () => {
   vi.useFakeTimers();
   const { transport, request, target, send } = fake();
