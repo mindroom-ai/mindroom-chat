@@ -231,7 +231,10 @@ export const useCrossRoomThreadIndex = () => {
     const activeRunsRefreshers = new Map<string, () => void>();
     const scheduleWatchers = new Map<
       string,
-      { refresh: () => void; start: (nextExpiryTs: number | undefined) => void }
+      {
+        refresh: (reconcileEntries?: boolean) => void;
+        start: (nextExpiryTs: number | undefined) => void;
+      }
     >();
     let disposed = false;
     let idleHandle: number | undefined;
@@ -544,11 +547,12 @@ export const useCrossRoomThreadIndex = () => {
       });
       syncActiveRuns(false);
       let watchingSchedules = false;
-      const refreshSchedules = () => {
+      const refreshSchedules = (reconcileEntries = true) => {
         if (!roomDisposers.has(room.roomId)) return;
         const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
         watchingSchedules = true;
         schedulesTimer.arm(nextExpiryTs);
+        if (!reconcileEntries) return;
         store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
           if (entry.roomId !== room.roomId) return;
           const next = getThreadScheduledStatus(statusMap, entry.threadRootId);
@@ -812,7 +816,16 @@ export const useCrossRoomThreadIndex = () => {
       enqueueTrackedEntriesContainingEvent(room, event);
     };
 
+    const refreshExpiryWatchers = (roomId: string) => {
+      activeRunsRefreshers.get(roomId)?.();
+      // The trust callback already queues the affected entries for a rebuild.
+      scheduleWatchers.get(roomId)?.refresh(false);
+    };
     const unsubscribeTrust = subscribeAgentTrust((roomId) => {
+      if (!isEffectCurrent()) return;
+      // Trust can expose a deadline without a new run or schedule state event.
+      if (roomId === undefined) roomDisposers.forEach((_, id) => refreshExpiryWatchers(id));
+      else refreshExpiryWatchers(roomId);
       store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
         if (roomId === undefined || entry.roomId === roomId) {
           enqueueThread(entry.roomId, entry.threadRootId);

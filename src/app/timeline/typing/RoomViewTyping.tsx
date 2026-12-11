@@ -341,7 +341,9 @@ const useAgentsAwaitingApproval = (room: Room, threadId: string | undefined): Se
       ),
     [threadId]
   );
-  return useAgentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, select);
+  return useAgentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, select, {
+    useRoomAwareTrust: true,
+  });
 };
 
 /**

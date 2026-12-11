@@ -82,10 +82,10 @@ public struct ThreadSnapshot: Equatable, Sendable {
     public let openQuestion: Question?
     /// Milliseconds since the epoch of the newest message or its newest edit: a reply streams on in edits.
     public let latestTs: Int
-    /// Every message and card in order, each card as its edits say it with no deadline applied, and the cards
-    /// this person may decide: `at(_:)` tells `entries`, `approvals` and `pendingApproval` from them.
+    /// Every message and card in order, each card as its edits say it with no deadline applied.
+    /// `at(_:)` tells `entries`, `approvals` and `pendingApproval` from them for this viewer.
     private let all: [Entry]
-    private let decidable: Set<String>
+    private let viewer: String
 
     /// Where the thread opens: at what waits for the person, else at the newest answer.
     public var focusId: String? {
@@ -237,7 +237,6 @@ public struct ThreadSnapshot: Equatable, Sendable {
         let reply = conversation.last { ($0["sender"] as? String) != ownUserId && isPreviewMessage($0) }.map(message)
         let cards = conversation.compactMap { ApprovalCard.parse($0, viewer: ownUserId, trust: trust) }
             .map { $0.applying(edits: cardEdits, now: .distantPast) }
-        let decidable = cards.filter { $0.approverUserId == nil || $0.approverUserId == ownUserId }
         // As the web client: only the newest agent reply asks (not an internal relay of a message), until
         // the person writes or reacts, for 7 days, and only when it answers this person.
         var openQuestion: Question?
@@ -267,7 +266,7 @@ public struct ThreadSnapshot: Equatable, Sendable {
             heading: summary ?? (all.first?.id == rootId ? nil : title), isVoiceRoot: isVoiceRoot,
             voiceFile: isVoiceRoot ? root.content["filename"] as? String ?? root.content["body"] as? String : nil,
             reply: reply, openQuestion: openQuestion, latestTs: latestTs,
-            all: all, decidable: Set(decidable.map(\.eventId))).at(now)
+            all: all, viewer: ownUserId).at(now)
     }
 }
 
@@ -371,7 +370,7 @@ extension ThreadSnapshot {
             guard case let .approval(card) = entry else { return nil }
             return card.applying(edits: [], now: now)
         }
-        let pending = cards.last { $0.status == .pending && decidable.contains($0.eventId) }
+        let pending = Self.latestPendingApproval(in: cards, viewer: viewer)
         snapshot.approvals = cards
         snapshot.pendingApproval = pending
         snapshot.entries = all.compactMap { entry -> Entry? in
@@ -379,6 +378,10 @@ extension ThreadSnapshot {
             return card.status != .pending || card.eventId == pending?.eventId ? .approval(card) : nil
         }
         return snapshot
+    }
+
+    private static func latestPendingApproval(in cards: [ApprovalCard], viewer: String) -> ApprovalCard? {
+        cards.last { $0.status == .pending && ($0.approverUserId == nil || $0.approverUserId == viewer) }
     }
 }
 
@@ -428,17 +431,30 @@ extension ThreadSnapshot {
     /// Ordinary messages use the same notification fallback regardless of the room's roster.
     /// Questions depend on the conversation; a prefixed approval only needs the roster if a
     /// newer custom sender could supply the pending card instead.
-    public static func pushedRequiresRoomTrust(_ event: JSON, related: [JSON], viewer: String) -> Bool {
-        let sender = event["sender"] as? String
-        guard let sender, MindRoomAgent.sameServer(sender, viewer) else { return false }
+    public static func pushedRequiresRoomTrust(_ event: JSON, related: [JSON], viewer: String, now: Date = Date()) -> Bool {
+        guard let sender = event["sender"] as? String, MindRoomAgent.sameServer(sender, viewer) else { return false }
         if event["type"] as? String == ApprovalCard.eventType {
             if !MindRoomAgent.isAgent(sender, viewer: viewer) { return true }
-            return related.contains { other in
-                guard let otherSender = other["sender"] as? String else { return false }
-                return other["type"] as? String == ApprovalCard.eventType && other.replacedEventId == nil
-                    && !other.isRedacted && other.timestamp >= event.timestamp
-                    && MindRoomAgent.sameServer(otherSender, viewer) && !MindRoomAgent.isAgent(otherSender, viewer: viewer)
+            guard let id = event.eventId else { return false }
+            let cardEvents = related.filter {
+                $0["type"] as? String == ApprovalCard.eventType && $0.replacedEventId == nil
+                    && $0.content["io.mindroom.thread_summary"] == nil
             }
+            let candidates = Set(cardEvents.compactMap { other -> String? in
+                guard other.timestamp >= event.timestamp, let sender = other["sender"] as? String,
+                      MindRoomAgent.sameServer(sender, viewer), !MindRoomAgent.isAgent(sender, viewer: viewer) else { return nil }
+                return sender
+            })
+            guard !candidates.isEmpty else { return false }
+            // Hypothetical trust is only for deciding whether to wait, never for displaying or acting on a card.
+            let possibleTrust = TrustedAccounts(agents: candidates)
+            let edits = related.filter { ApprovalCard.editTarget($0) != nil }
+            let cards = cardEvents.sorted { $0.timestamp < $1.timestamp }.compactMap {
+                ApprovalCard.parse($0, viewer: viewer, trust: possibleTrust)?.applying(edits: edits, now: now)
+            }
+            let prefixed = cards.filter { MindRoomAgent.isAgent($0.sender, viewer: viewer) }
+            return latestPendingApproval(in: prefixed, viewer: viewer)?.eventId == id
+                && latestPendingApproval(in: cards, viewer: viewer)?.eventId != id
         }
         guard event["type"] as? String == "m.room.message", let id = event.eventId else { return false }
         return Question.parse(event, latestEdit: shownEdits(of: [event], among: related)[id]) != nil

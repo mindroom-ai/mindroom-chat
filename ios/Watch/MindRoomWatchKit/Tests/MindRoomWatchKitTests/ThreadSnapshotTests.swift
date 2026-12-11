@@ -134,11 +134,29 @@ final class ThreadSnapshotTests: XCTestCase {
         let prefixApproval = card("$prefix", 3)
         var customApproval = card("$custom", 4)
         customApproval["sender"] = "@helper:x"
-        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(ordinary, related: [customApproval], viewer: me))
-        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [], viewer: me))
-        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [customApproval], viewer: me))
-        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(customApproval, related: [], viewer: me))
-        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(question("$q", 5), related: [], viewer: me))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(ordinary, related: [customApproval], viewer: me, now: now))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [prefixApproval, customApproval], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(customApproval, related: [], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(question("$q", 5), related: [], viewer: me, now: now))
+    }
+
+    func testNewerCustomApprovalOnlyNeedsRoomStateWhenItCanDisplaceThePushedCard() {
+        let prefix = card("$prefix", 3)
+        let helper = "@helper:x"
+        let forSomeoneElse = card("$other", 4, sender: helper, extra: ["approver_user_id": "@anna:x"])
+        let expired = card("$expired", 5, sender: helper, extra: ["expires_at": "1970-01-01T00:01:00Z"])
+        let custom = card("$custom", 6, sender: helper, extra: ["approver_user_id": me])
+        let edit = event("$decided", 7, sender: helper, type: ApprovalCard.eventType, [
+            "m.new_content": ["status": "approved"], "m.relates_to": ["rel_type": "m.replace", "event_id": "$custom"],
+        ])
+        let pending = [prefix, forSomeoneElse, expired, custom]
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: [prefix, forSomeoneElse], viewer: me, now: now))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: [prefix, expired], viewer: me, now: now))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: pending + [edit], viewer: me, now: now))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: pending, viewer: me, now: now))
+        let newerPrefix = card("$newer", 8)
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefix, related: pending + [newerPrefix], viewer: me, now: now))
     }
 
     func testAPushedEditIsAboutTheMessageItFinished() {
