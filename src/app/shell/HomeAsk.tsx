@@ -448,7 +448,7 @@ function HomeAskField({ agents, first, failedNotice, open, fileDropContainerRef 
   return (
     <div ref={askRef} className={css.Ask}>
       {visiblePendingId && (
-        <PendingSubmissionPane mx={mx} submissionId={visiblePendingId} pane={pane.actions} />
+        <PendingSubmissionPane mx={mx} submissionId={visiblePendingId} pane={pane.actions} docked />
       )}
       <div hidden={!!visiblePendingId}>
         {composerRoom ? (
