@@ -809,40 +809,44 @@ describe('timeline message feature', () => {
   });
 
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
-    const state = new RoomState('!room:example.org');
-    const sender = '@reader:example.org';
-    const event = makeEvent('$message', { sender }) as unknown as MatrixEvent;
-    const room = Object.assign(makeRoom(), {
-      currentState: state,
-      getMember: (userId: string) => state.getMember(userId),
-    }) as unknown as Room;
-    const tilePlacement = { start: 0 };
-    const { renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
-      room,
-      tilePlacement,
-    });
-    const message = () => renderedContent(renderer)[0]!;
-    const originalContent = message().props.getContent;
-    tilePlacement.start = 100;
-    update();
-    expect(message().props.getContent).toBe(originalContent);
-    expect(message().props.displayName).toBe(sender);
+    // Keep the room state construction and sender profile update in the same millisecond.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const state = new RoomState('!room:example.org');
+      const sender = '@reader:example.org';
+      const event = makeEvent('$message', { sender }) as unknown as MatrixEvent;
+      const room = Object.assign(makeRoom(), {
+        currentState: state,
+        getMember: (userId: string) => state.getMember(userId),
+      }) as unknown as Room;
+      const tilePlacement = { start: 0 };
+      const { renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
+        room,
+        tilePlacement,
+      });
+      const message = () => renderedContent(renderer)[0]!;
+      const originalContent = message().props.getContent;
+      tilePlacement.start = 100;
+      update();
+      expect(message().props.getContent).toBe(originalContent);
+      expect(message().props.displayName).toBe(sender);
 
-    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(state.getLastModifiedTime() + 1);
-    state.setStateEvents([
-      new MatrixEvent({
-        event_id: '$member',
-        type: 'm.room.member',
-        room_id: room.roomId,
-        state_key: sender,
-        sender,
-        content: { membership: 'join', displayname: 'Reader' },
-      }),
-    ]);
-    now.mockRestore();
-    tilePlacement.start = 200;
-    update();
-    expect(message().props.displayName).toBe('Reader');
+      state.setStateEvents([
+        new MatrixEvent({
+          event_id: '$member',
+          type: 'm.room.member',
+          room_id: room.roomId,
+          state_key: sender,
+          sender,
+          content: { membership: 'join', displayname: 'Reader' },
+        }),
+      ]);
+      tilePlacement.start = 200;
+      update();
+      expect(message().props.displayName).toBe('Reader');
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('places approval history once for message, approval fallback and decrypted approval rows', async () => {
