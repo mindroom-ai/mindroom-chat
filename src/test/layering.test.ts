@@ -53,8 +53,7 @@ async function layeringOptions(path: string): Promise<LayeringOptions | undefine
 }
 
 describe('domain layering lint', () => {
-  // Loading the flat config (parser, TypeScript, plugins) takes several seconds on the first call,
-  // which can pass Vitest's 5 s default under a full-suite run.
+  // Warm up the flat config and plugins separately from the lint probes.
   beforeAll(async () => {
     await eslint.calculateConfigForFile(probeIn('lib'));
   }, 30_000);
