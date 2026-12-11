@@ -348,7 +348,11 @@ const buildOptions = ({
     // Reply fallbacks (MSC2781) and executable or invisible content are dropped with their text.
     nonTextTags: ['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'mx-reply'],
     // An image left without a source (`mxc://`, or what `imageSource` returned) is dropped.
-    exclusiveFilter: (frame) => frame.tag === 'img' && !frame.attribs.src,
+    exclusiveFilter: (frame) => {
+      // sanitize-html stores a renamed tag on frame.name and keeps the original on frame.tag.
+      const outputTag = (frame as typeof frame & { name?: string }).name ?? frame.tag;
+      return outputTag === 'img' && !frame.attribs.src;
+    },
     disallowedTagsMode: 'discard',
   };
 };

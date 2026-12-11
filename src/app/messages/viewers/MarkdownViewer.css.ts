@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 
@@ -77,10 +77,4 @@ export const MarkdownPage = style({
   paddingBlock: config.space.S400,
   lineHeight: 1.6,
   overflowWrap: 'anywhere',
-});
-
-// Keep ScrollableTable hints and phone row labels at full contrast across all 23 themes
-// without importing ScrollableTable.css at module load.
-globalStyle(`${MarkdownPage} :is([role="region"][aria-describedby] + div, dl dt)`, {
-  opacity: 1,
 });

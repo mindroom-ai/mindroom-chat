@@ -1,8 +1,6 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isTag } from 'domhandler';
 import { Icon, Icons, Text } from 'folds';
-import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-react-parser';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
@@ -35,9 +33,7 @@ const MARKDOWN_VIEWER_SANITIZE_POLICY: SanitizeCustomHtmlOptions['policy'] = {
     },
     img: (_tagName, attribs) => ({
       tagName: 'span',
-      // The shared sanitizer's source-less image filter still sees the original tag name.
-      // Give it a placeholder that sanitize-html does not enumerate or output.
-      attribs: Object.defineProperty({}, 'src', { value: 'blocked' }),
+      attribs: {},
       text: attribs.alt ?? '',
     }),
   },
@@ -72,28 +68,12 @@ export function MarkdownViewer({ name, text, source, requestClose }: MarkdownVie
       ...sanitizeOptions,
       policy: MARKDOWN_VIEWER_SANITIZE_POLICY,
     });
-    const baseParser = getReactCustomHtmlParser(client, undefined, {
+    const parserOptions = getReactCustomHtmlParser(client, undefined, {
       linkifyOpts: LINKIFY_OPTS,
       httpsImages: false,
       mxcImages: false,
       showLinkFavicons: false,
     });
-    const baseReplace = baseParser.replace;
-    const parserOptions: HTMLReactParserOptions & {
-      childrenOptions: HTMLReactParserOptions;
-    } = {
-      ...baseParser,
-      get childrenOptions(): HTMLReactParserOptions {
-        return parserOptions;
-      },
-      replace: (domNode: DOMNode, index: number) => {
-        if (isTag(domNode) && domNode.name === 'a' && !domNode.attribs.href) {
-          // Keep the DOM ancestor for Linkify's check, but never render an anchor.
-          return <span>{domToReact(domNode.children as DOMNode[], parserOptions)}</span>;
-        }
-        return baseReplace?.call(parserOptions, domNode, index);
-      },
-    };
     const content = parseHtml(sanitized, parserOptions);
     return (
       <div className={css.MarkdownPage} dir="auto">
@@ -191,7 +171,7 @@ export function MarkdownViewer({ name, text, source, requestClose }: MarkdownVie
       langName="markdown"
       requestClose={requestClose}
       subheader={toolbar}
-      contentProps={{
+      viewportProps={{
         id: panelId,
         role: 'tabpanel',
         'aria-labelledby': tabId(activeMode),

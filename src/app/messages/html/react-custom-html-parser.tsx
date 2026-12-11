@@ -811,6 +811,10 @@ export const getReactCustomHtmlParser = (
           );
         case 'a': {
           const { href } = attribs;
+          if (!href?.trim()) {
+            // Keep the DOM `<a>` ancestor so Linkify skips child text, without rendering an anchor.
+            return <span>{domToReact(children as DOMNode[], parserOptions)}</span>;
+          }
           stripLinkTextBidi(children);
           if (isFootnoteHref(href)) {
             const isBackref = hasClass(attribs.class, 'footnote-backref');
@@ -837,7 +841,7 @@ export const getReactCustomHtmlParser = (
           }
           const content = domToReact(children as DOMNode[], parserOptions);
           const hasSpoiler = containsSpoiler(children);
-          if (href && testMatrixTo(href)) {
+          if (testMatrixTo(href)) {
             const trimmedText = textContent(children).trim();
             // A link whose text is its own URL has nothing to say beyond where it leads,
             // unless a spoiler hides it.

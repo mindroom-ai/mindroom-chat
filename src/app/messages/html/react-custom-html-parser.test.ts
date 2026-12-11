@@ -1835,6 +1835,24 @@ describe('useToolTraceMarkerParserOptions', () => {
 });
 
 describe('getReactCustomHtmlParser', () => {
+  it.each([
+    [
+      'missing',
+      '<a>https://docs.example.org/guide <strong>https://docs.example.org/bold</strong></a>',
+      'https://docs.example.org/guide <strong>https://docs.example.org/bold</strong>',
+    ],
+    ['blank', '<a href="   ">https://docs.example.org/blank</a>', 'https://docs.example.org/blank'],
+  ])('renders a %s href as a span without auto-linking its contents', (_label, html, content) => {
+    expect(renderCustomHtmlMarkup(html)).toBe(`<span>${content}</span>`);
+  });
+
+  it('does not auto-link text when sanitization removes the href', () => {
+    const html = sanitizeCustomHtml(
+      '<a href="javascript:alert(1)">https://docs.example.org/js</a>'
+    );
+    expect(renderCustomHtmlMarkup(html)).toBe('<span>https://docs.example.org/js</span>');
+  });
+
   it('renders Matrix user links as mentions only outside inline and fenced code', () => {
     const userId = '@alice:example.org';
     const matrixTo = `https://matrix.to/#/${userId}`;
