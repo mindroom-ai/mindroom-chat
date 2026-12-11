@@ -1,7 +1,7 @@
 import React from 'react';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, Room, MatrixEvent, type IEvent } from 'matrix-js-sdk';
+import { createClient, Room, MatrixEvent, type IRoomEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { Direction, RoomEvent } from 'matrix-js-sdk';
@@ -70,73 +70,83 @@ const makeTimeline = (events: unknown[]) =>
   }) as never;
 
 describe('useRoomPaginationCommandController', () => {
-  it('does not insert a cached page after navigation changes rooms during the read', async () => {
-    const timeline = makeTimeline([makeRoomEvent('$loaded')]);
-    let finishSnapshot!: (snapshot: unknown) => void;
-    loadRoomCachedPaginationSnapshotMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishSnapshot = resolve;
-        })
-    );
-    const roomIdRef = { current: '!room:server' };
-    const roomPaginatingBackRef = { current: false };
-    const room = {
-      roomId: '!room:server',
-      addEventsToTimeline: vi.fn(),
-      partitionThreadedEvents: vi.fn((events) => [events, [], []]),
-      processThreadRoots: vi.fn(),
-      hasEncryptionStateEvent: () => false,
-      relations: {},
-    };
-    const setTimeline = vi.fn();
-    const setRoomHasMoreCachedBack = vi.fn();
-    let callback!: (backwards: boolean) => Promise<void>;
-    let renderer!: ReactTestRenderer;
-    function Harness() {
-      callback = useRoomPaginationCommandController({
-        alive: () => true,
-        handleTimelinePagination: vi.fn(),
-        mx: { getEventMapper: () => (event: unknown) => event } as never,
-        beginRoomCacheWrite: () => vi.fn(),
-        recalibrateFilterOptsRef: { current: undefined },
-        room: room as never,
-        roomIdRef,
-        roomPaginatingBackRef,
-        prefetchDepthRef: { current: 50 },
-        sessionId: 'session',
-        setRoomHasMoreCachedBack,
-        setTimeline,
-        threadId: undefined,
-        threadIdRef: { current: undefined },
-        timeline: { linkedTimelines: [timeline], range: { start: 0, end: 1 } },
-      });
-      return null;
-    }
-    await act(async () => {
-      renderer = create(React.createElement(Harness));
-    });
-    try {
-      const work = callback(true);
-      roomIdRef.current = '!other:server';
-      finishSnapshot({
-        status: 'cache-hit',
-        events: [makeRoomEvent('$cached')],
-        beforeToken: null,
-        hasMoreCachedBack: false,
-      });
+  it.each(['room change', 'retired timeline'])(
+    'does not insert a cached page after a %s during the read',
+    async (retiredBy) => {
+      const timeline = makeTimeline([makeRoomEvent('$loaded')]);
+      let finishSnapshot!: (snapshot: unknown) => void;
+      loadRoomCachedPaginationSnapshotMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishSnapshot = resolve;
+          })
+      );
+      const roomIdRef = { current: '!room:example.org' };
+      let registered = true;
+      const roomPaginatingBackRef = { current: false };
+      const room = {
+        roomId: '!room:example.org',
+        getUnfilteredTimelineSet: () => ({
+          getTimelines: () => (registered ? [timeline] : []),
+          findEventById: () => undefined,
+        }),
+        eventShouldLiveIn: () => ({ shouldLiveInRoom: true }),
+        addEventsToTimeline: vi.fn(),
+        partitionThreadedEvents: vi.fn((events) => [events, [], []]),
+        processThreadRoots: vi.fn(),
+        hasEncryptionStateEvent: () => false,
+        relations: {},
+      };
+      const setTimeline = vi.fn();
+      const setRoomHasMoreCachedBack = vi.fn();
+      let callback!: (backwards: boolean) => Promise<void>;
+      let renderer!: ReactTestRenderer;
+      function Harness() {
+        callback = useRoomPaginationCommandController({
+          alive: () => true,
+          handleTimelinePagination: vi.fn(),
+          mx: { getEventMapper: () => (event: unknown) => event } as never,
+          beginRoomCacheWrite: () => vi.fn(),
+          recalibrateFilterOptsRef: { current: undefined },
+          room: room as never,
+          roomIdRef,
+          roomPaginatingBackRef,
+          prefetchDepthRef: { current: 50 },
+          sessionId: 'session',
+          setRoomHasMoreCachedBack,
+          setTimeline,
+          threadId: undefined,
+          threadIdRef: { current: undefined },
+          timeline: { linkedTimelines: [timeline], range: { start: 0, end: 1 } },
+        });
+        return null;
+      }
       await act(async () => {
-        await work;
+        renderer = create(React.createElement(Harness));
       });
+      try {
+        const work = callback(true);
+        if (retiredBy === 'room change') roomIdRef.current = '!other:example.org';
+        else registered = false;
+        finishSnapshot({
+          status: 'cache-hit',
+          events: [makeRoomEvent('$cached')],
+          beforeToken: null,
+          hasMoreCachedBack: false,
+        });
+        await act(async () => {
+          await work;
+        });
 
-      expect(room.addEventsToTimeline).not.toHaveBeenCalled();
-      expect(setTimeline).not.toHaveBeenCalled();
-      expect(setRoomHasMoreCachedBack).not.toHaveBeenCalled();
-      expect(roomPaginatingBackRef.current).toBe(false);
-    } finally {
-      renderer.unmount();
+        expect(room.addEventsToTimeline).not.toHaveBeenCalled();
+        expect(setTimeline).not.toHaveBeenCalled();
+        expect(setRoomHasMoreCachedBack).not.toHaveBeenCalled();
+        expect(roomPaginatingBackRef.current).toBe(false);
+      } finally {
+        renderer.unmount();
+      }
     }
-  });
+  );
 
   it('joins and clears an active backward pagination', async () => {
     const timeline = makeTimeline([makeRoomEvent('$loaded')]);
@@ -718,7 +728,7 @@ it.each([
     const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
     const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
     mx.store.storeRoom(room);
-    const message = (id: string, ts: number): IEvent => ({
+    const message = (id: string, ts: number): IRoomEvent => ({
       event_id: id,
       room_id: room.roomId,
       sender: userId,
