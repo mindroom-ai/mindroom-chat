@@ -76,29 +76,44 @@ export const validateBeforeDispatch = async <T>(
   }
 };
 
+export type DirectResponseOptions = { buffered: boolean; canFallback: boolean };
+
 export const directLifetime = (
   init: MindroomRequestInit,
   stop: AbortSignal,
   watchdog: AbortSignal,
-  buffered: boolean
+  { buffered, canFallback }: DirectResponseOptions
 ) => {
   const { signal: caller, directTimeoutMs, timeoutMs, githubProxyReadPath } = init;
+  const read = isMindroomReadRequest(init);
+  const requestedTimeout =
+    directTimeoutMs ?? timeoutMs ?? (githubProxyReadPath ? DEFAULT_TIMEOUT_MS : undefined);
+  const timeout = Math.min(
+    requestedTimeout ?? Infinity,
+    !read && Number.isFinite(timeoutMs) ? timeoutMs! : Infinity
+  );
+  const timedAttempt = buffered && Number.isFinite(timeout);
+  const timedBody = buffered && canFallback && read && requestedTimeout === undefined;
+  const deadline = timedAttempt || timedBody ? new AbortController() : undefined;
   // For a raw response, keep caller aborts after detaching our own lifetimes.
   const rawCaller = !buffered && typeof AbortSignal.any === 'function' ? caller : undefined;
-  const lifetime = combineAbortSignals(rawCaller ? undefined : caller, stop, watchdog);
-  const timeout = Math.min(
-    directTimeoutMs ?? timeoutMs ?? (githubProxyReadPath ? DEFAULT_TIMEOUT_MS : Infinity),
-    !isMindroomReadRequest(init) && Number.isFinite(timeoutMs) ? timeoutMs! : Infinity
+  const lifetime = combineAbortSignals(
+    rawCaller ? undefined : caller,
+    stop,
+    watchdog,
+    deadline?.signal
   );
-  const deadline =
-    buffered && Number.isFinite(timeout) ? abortDeadline(timeout, lifetime.signal) : undefined;
+  const expireAfter = (ms: number) => setTimeout(() => deadline?.abort(), ms);
+  let timer = timedAttempt ? expireAfter(timeout) : undefined;
   return {
-    signal: rawCaller
-      ? AbortSignal.any([rawCaller, lifetime.signal])
-      : (deadline?.signal ?? lifetime.signal),
-    expired: () => deadline?.expired() ?? false,
+    signal: rawCaller ? AbortSignal.any([rawCaller, lifetime.signal]) : lifetime.signal,
+    startBody() {
+      // A default body budget must not preempt the header watchdog on a slow, healthy origin.
+      if (timedBody) timer = expireAfter(DEFAULT_TIMEOUT_MS);
+    },
+    expired: () => deadline?.signal.aborted ?? false,
     release(handedOff: boolean) {
-      deadline?.stop();
+      clearTimeout(timer);
       if (handedOff) {
         lifetime.detach(stop);
         lifetime.detach(watchdog);
@@ -236,29 +251,33 @@ export class DirectOriginHealth {
     if (generation !== this.linkGeneration) return;
     // Change carrier without cancelling sign-in for callers that still need Direct.
     const { state } = this;
-    const now = Date.now();
     // Concurrent failures are one wave. A sign-in refusal can extend a network cooldown.
     if (
       state.kind === 'matrix' &&
-      now < state.nextProbeAt &&
+      Date.now() < state.nextProbeAt &&
       (reason === 'unreachable' || state.reason === reason)
     ) {
       this.state = { ...state, unverified: false };
     } else {
-      const max = BACKOFF_MS.length - 1;
-      const step =
-        reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
-      this.state = {
-        kind: 'matrix',
-        step,
-        nextProbeAt: now + BACKOFF_MS[step]!,
-        reason,
-        unverified: false,
-      };
+      this.backOffMatrix(reason);
     }
     for (const [pending, abort] of this.headerlessReplays) {
       if (pending()) abort();
     }
+  }
+
+  private backOffMatrix(reason: 'unreachable' | 'signin') {
+    const { state } = this;
+    const max = BACKOFF_MS.length - 1;
+    const step =
+      reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
+    this.state = {
+      kind: 'matrix',
+      step,
+      nextProbeAt: Date.now() + BACKOFF_MS[step]!,
+      reason,
+      unverified: false,
+    };
   }
 
   async waitForProbe(direct: ClientSessions, signal: AbortSignal): Promise<boolean> {
@@ -338,7 +357,11 @@ export class DirectOriginHealth {
         if (stop.signal.aborted) return false;
         // ClientSessions.send throws nonzero statuses only for sign-in, not for /api/plugins.
         if (this.healthUnsupported && error instanceof MindroomServerError && error.status !== 0) {
-          if (!isSignInFailoverStatus(error.status)) return error;
+          if (!isSignInFailoverStatus(error.status)) {
+            // Keep Matrix recovery paced without treating the refusal as a new carrier outage.
+            if (this.state.kind === 'matrix') this.backOffMatrix(this.state.reason);
+            return error;
+          }
           reason = 'signin';
         }
       } finally {

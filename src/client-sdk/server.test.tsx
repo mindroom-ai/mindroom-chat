@@ -15,6 +15,7 @@ import { clientSessions } from '../app/computer/clientSessions';
 import { MindroomTransport } from '../app/computer/mindroomTransport';
 import { disposeMindroomTransports } from '../app/computer/mindroomTransportLifecycle';
 import { ClientConfigProvider } from '../app/config/useClientConfig';
+import { DEFAULT_TIMEOUT_MS } from '../app/lib/mindroomHttp';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { setup as setupMatrixHttp } from '../app/matrix/matrixHttpTransport.testHarness';
 import { httpForTransport, serverAt } from './internal/serverAt';
@@ -294,6 +295,37 @@ describe('useMindroomServerStatus', () => {
       { method: 'GET', path, query: 'a=1' },
       { method: 'POST', path: '/api/github/request' },
     ]);
+  });
+
+  it('falls back to Matrix when an ordinary SDK GET stalls after Direct headers', async () => {
+    vi.useFakeTimers();
+    const matrix = joinedAgentRoom();
+    const answers = fakeFetch();
+    const found = server(DEPLOYMENT);
+    if (!found) throw new Error('expected a hybrid server');
+    const path = '/api/plugins/example/hello';
+    const stalled = new Response(new ReadableStream());
+    answers.route.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(stalled), 500))
+    );
+
+    const pending = found.request(path);
+    await vi.advanceTimersByTimeAsync(500);
+    const directSignal = answers.last()?.init.signal;
+    expect(stalled.bodyUsed).toBe(true);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
+    expect(directSignal?.aborted).toBe(false);
+    expect(matrix.requests).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(directSignal?.aborted).toBe(true);
+    await expect(pending).resolves.toEqual({ name: 'code' });
+    expect(matrix.requests).toMatchObject([{ method: 'GET', path }]);
+
+    answers.route.mockReturnValueOnce(json({ direct: true }));
+    await expect(found.request(path)).resolves.toEqual({ direct: true });
+    expect(answers.health).toHaveBeenCalledOnce();
+    expect(matrix.requests).toHaveLength(1);
   });
 
   it.each([

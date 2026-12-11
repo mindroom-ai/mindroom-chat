@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import * as config from '../config/useClientConfig';
 import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import {
+  DEFAULT_TIMEOUT_MS,
   matrixPeerKey,
   readMindroomJson,
   responseTargetKeys,
@@ -527,6 +528,44 @@ it('backs off in Matrix for 30s, 60s, 120s and 300s and probes only off the crit
   expect(responseTargetKeys.get(await transport.send(PATH))).toBe(ORIGIN);
 });
 
+it.each(['cooldown expiry', 'reconnect'] as const)(
+  'backs off legacy sign-in after a 429 on %s while reads stay on Matrix',
+  async (trigger) => {
+    vi.useFakeTimers();
+    const {
+      direct: { probe, target, signIn },
+      room,
+    } = sharedOrigin();
+    vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockImplementation(async () =>
+      Response.json('matrix')
+    );
+    probe.mockResolvedValueOnce(legacyHealthReply());
+    signIn.mockResolvedValueOnce(sessionReply(1));
+    target.mockRejectedValueOnce(new TypeError('offline'));
+    const route = room();
+    await expect(route.request(PATH)).resolves.toBe('matrix');
+
+    if (trigger === 'reconnect') window.dispatchEvent(new Event('online'));
+    else await vi.advanceTimersByTimeAsync(30_000);
+    signIn.mockImplementation(async () => Response.json({}, { status: 429 }));
+    await expect(route.request(PATH)).resolves.toBe('matrix');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signIn).toHaveBeenCalledTimes(2);
+
+    await expect(route.request(PATH)).resolves.toBe('matrix');
+    await vi.advanceTimersByTimeAsync(59_999);
+    await expect(route.request(PATH)).resolves.toBe('matrix');
+    expect(signIn).toHaveBeenCalledTimes(2);
+
+    signIn.mockImplementation(async () => sessionReply());
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(route.request(PATH)).resolves.toBe('matrix');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signIn).toHaveBeenCalledTimes(3);
+    await expect(route.request(PATH)).resolves.toEqual({ plugins: [] });
+  }
+);
+
 it.each([403, 502, 503, 504])(
   'fails over before target dispatch on sign-in %i, starting at max backoff',
   async (status) => {
@@ -988,7 +1027,7 @@ it.each(['direct', 'matrix', 'failed probe'] as const)(
   }
 );
 
-it('rejects a write when legacy recovery refuses sign-in before Matrix discovery finishes', async () => {
+it('returns the legacy recovery refusal to a write awaiting Matrix discovery', async () => {
   vi.useFakeTimers();
   const { transport, probe, matrix, signIn, send, target } = fake(true, false);
   probe.mockResolvedValueOnce(Response.json({}, { status: 404 }));
@@ -999,14 +1038,15 @@ it('rejects a write when legacy recovery refuses sign-in before Matrix discovery
   send.mockClear();
   await vi.advanceTimersByTimeAsync(30_000);
   matrix.discover.mockImplementationOnce(() => after(500, () => undefined));
-  signIn.mockImplementationOnce(() => after(100, () => Response.json({}, { status: 401 })));
+  const body = { detail: 'Too many sign-ins' };
+  signIn.mockImplementationOnce(() => after(100, () => Response.json(body, { status: 429 })));
   const rejected = vi.fn<(error: unknown) => void>();
   void transport.send(PATH, { method: 'POST', timeoutMs: 15_000 }).catch(rejected);
 
   await vi.advanceTimersByTimeAsync(100);
   expect(matrix.discover).toHaveBeenCalledOnce();
   expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.any(MindroomServerError));
-  expect(rejected.mock.lastCall?.[0]).toMatchObject({ status: 401 });
+  expect(rejected.mock.lastCall?.[0]).toMatchObject({ status: 429, body });
   await vi.advanceTimersByTimeAsync(400);
   expect(target).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
@@ -1387,6 +1427,7 @@ it.each([
   [PATH, {}],
   [GITHUB, githubRead],
 ] as const)('hands raw response cancellation to the caller (%s)', async (path, init) => {
+  vi.useFakeTimers();
   const { target, transport, send } = fake();
   await transport.send(PATH); // Use an already validated carrier to test the raw handoff itself.
   target.mockClear();
@@ -1408,6 +1449,8 @@ it.each([
   if (typeof AbortSignal.any === 'function') expect(listen).not.toHaveBeenCalled();
   const upstream = target.mock.calls[0]?.[0]?.signal;
   const body = response.text();
+  await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS + 1);
+  expect(upstream?.aborted).toBe(false);
   transport.dispose();
   const abortedByDispose = upstream?.aborted;
   caller.abort();

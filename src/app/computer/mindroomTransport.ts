@@ -42,6 +42,7 @@ import {
   noDirect,
   timedOutBeforeDispatch,
   validateBeforeDispatch,
+  type DirectResponseOptions,
 } from './mindroomTransportLifecycle';
 
 const COLD_MATRIX_WARM_DELAY_MS = 400;
@@ -205,7 +206,7 @@ export class MindroomTransport {
       return Number.isFinite(timeoutMs) ? { ...init, timeoutMs } : init;
     };
     const sendDirect = (fallback?: () => Promise<T>) =>
-      this.sendDirect(path, dispatchInit(), consume, buffered, fallback);
+      this.sendDirect(path, dispatchInit(), consume, { buffered, canFallback }, fallback);
     const sendMatrix = () => {
       checkDispatch(this.stop.signal, init.signal);
       if (!matrix || carrier === 'direct' || directRequired) throw noDirect();
@@ -243,7 +244,7 @@ export class MindroomTransport {
     path: string,
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T,
-    buffered: boolean,
+    options: DirectResponseOptions,
     fallback?: () => Promise<T>
   ): Promise<T> {
     checkDispatch(this.stop.signal, init.signal);
@@ -252,11 +253,11 @@ export class MindroomTransport {
     const replayable = isMindroomReplayable(init);
     const generation = health.linkGeneration;
     const watchdog = new AbortController();
-    const { signal, expired, release } = directLifetime(
+    const { signal, startBody, expired, release } = directLifetime(
       init,
       this.stop.signal,
       watchdog.signal,
-      buffered
+      options
     );
     let response: Response | undefined;
     let signInFailed = false;
@@ -274,9 +275,10 @@ export class MindroomTransport {
       if (signal.aborted) throw cancelled();
       if (!isGatewayError(response.status)) health.recordDirectOk(generation);
       if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
+      startBody();
       const result = await untilAborted(Promise.resolve(consume(response)), signal);
       if (signal.aborted) throw cancelled();
-      handedOff = !buffered && !!response.body;
+      handedOff = !options.buffered && !!response.body;
       return result;
     } catch (error) {
       const timedOut = expired();
