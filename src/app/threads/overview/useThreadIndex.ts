@@ -727,8 +727,9 @@ export const useThreadIndex = ({
   const builtRecordMapsRef = useRef(threadId ? undefined : reuseCacheRef?.current.baseRecordMaps);
   const baseRecordMaps = useMemo(() => {
     if (warmPeek) return EMPTY_RECORD_MAPS;
-    // External hydration can refresh mutable SDK/cache-backed sources without changing map identity.
+    // Hydration and trust changes can affect records without changing any input maps.
     void overviewRefreshCounter;
+    void trustVersion;
     const stats = isDeepTraceRecording()
       ? {
           root_count: 0,
@@ -766,6 +767,7 @@ export const useThreadIndex = ({
     return built;
   }, [
     warmPeek,
+    trustVersion,
     threadId,
     compactViewRequested,
     room,

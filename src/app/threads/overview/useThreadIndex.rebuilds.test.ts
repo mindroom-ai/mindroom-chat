@@ -16,6 +16,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 
 const state = vi.hoisted(() => ({
   list: {
@@ -153,6 +154,48 @@ describe('useThreadIndex record builds', () => {
     expect(result.current.threadListSettled).toBe(true);
     expect(vi.mocked(buildThreadIndexRecordMaps).mock.calls.length).toBe(builds);
     expect(result.current.compactThreadRecordMap).toBe(records);
+  });
+
+  it('rebuilds a Compact preview when discovery grants or revokes trust in a silent wake', () => {
+    const agent = '@helper:server';
+    const wake = {
+      ...root('$wake', agent).event,
+      origin_server_ts: 2000,
+      content: {
+        msgtype: 'm.text',
+        body: 'Scheduled wake',
+        'io.mindroom.silent_scheduled': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    state.pinnedEvents = [
+      new MatrixEvent({
+        ...root('$root').event,
+        unsigned: {
+          'm.relations': {
+            'm.thread': { count: 1, latest_event: wake, 'io.mindroom.latest_reply': wake },
+          },
+        },
+      }),
+    ];
+    const { result } = renderHook(useThreadIndex, { initialProps: options() });
+    const record = () => result.current.compactThreadRecordMap.get('$root');
+    const untrusted = record();
+    expect(untrusted?.presentation.latestReplyPreviewText).toBe('Scheduled wake');
+
+    try {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set([agent])));
+      const trusted = record();
+      expect(trusted).toBeDefined();
+      expect(trusted).not.toBe(untrusted);
+      expect(trusted?.presentation.latestReplyPreviewText).toBeUndefined();
+
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+      expect(record()).not.toBe(trusted);
+      expect(record()?.presentation.latestReplyPreviewText).toBe('Scheduled wake');
+    } finally {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+    }
   });
 
   it('counts are not settled on the render that turns the thread list off', () => {

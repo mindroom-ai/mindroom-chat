@@ -24,18 +24,19 @@ public enum CallServerResolver {
         // An explicit but unusable policy must not fall back to discovery.
         guard !hasAllowlist || !allowed.isEmpty else { return nil }
 
-        // As on iPhone, a room roster alone cannot authorize a new API origin.
-        var agents = Set<String>()
+        var joinedMembers = Set<String>()
         for event in state where event["type"] as? String == "m.room.member" {
-            guard let id = event["state_key"] as? String, MindRoomAgent.isAgent(id, viewer: userId) else { continue }
-            if event.content["membership"] as? String == "join" { agents.insert(id) } else { agents.remove(id) }
+            guard let id = event["state_key"] as? String else { continue }
+            if event.content["membership"] as? String == "join" { joinedMembers.insert(id) } else { joinedMembers.remove(id) }
         }
-        guard !agents.isEmpty else { return nil }
+        guard !joinedMembers.isEmpty else { return nil }
 
+        // A room roster alone cannot authorize a published API origin.
         let published = state.compactMap { event -> (origin: String, timestamp: Int)? in
             guard event["type"] as? String == "io.mindroom.server", !event.isRedacted,
                   let sender = event["sender"] as? String, sender == event["state_key"] as? String,
-                  agents.contains(sender), let value = event.content["api_origin"] as? String,
+                  joinedMembers.contains(sender), MindRoomAgent.isAgent(sender, viewer: userId),
+                  let value = event.content["api_origin"] as? String,
                   let origin = normalizeOrigin(value, allowLoopback: allowLoopback),
                   !hasAllowlist || allowed.contains(origin) else { return nil }
             return (origin, jsonExactInt(event["origin_server_ts"]) ?? 0)
@@ -44,7 +45,10 @@ public enum CallServerResolver {
         if let published {
             return ResolvedCallServer(origin: published.origin, requiresAudienceBinding: published.origin != configuredDefault)
         }
-        return configuredDefault.map { ResolvedCallServer(origin: $0, requiresAudienceBinding: false) }
+        guard let configuredDefault else { return nil }
+        let trusted = TrustedAccounts.inRoom(state: state, viewer: userId)
+        guard joinedMembers.contains(where: { trusted.isAgent($0, viewer: userId) }) else { return nil }
+        return ResolvedCallServer(origin: configuredDefault, requiresAudienceBinding: false)
     }
 
     /// A canonical HTTPS or literal private-IP HTTP origin, not a URL with credentials, a path, or a query.
