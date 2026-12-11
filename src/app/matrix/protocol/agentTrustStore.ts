@@ -9,7 +9,9 @@ import {
   type RoomMember,
   type RoomState,
 } from 'matrix-js-sdk';
+import { getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { isMindroomAgentUserIdForViewer } from './agentIdentity';
 import {
   isAgentTrustStateEvent,
   isTrustedMindroomAgent as trustsAgent,
@@ -24,8 +26,10 @@ const knownAgents = new Map<string, ReadonlySet<string>>();
 const roomVersions = new Map<string, number>();
 const cachedRooms = new WeakMap<TrustRoom, ReturnType<typeof roomBoundRoster> | null>();
 const listeners = new Set<{ listener: (roomId?: string) => void; client?: MatrixClient }>();
+const knownAgentListeners = new Set<() => void>();
 let version = 0;
 let globalVersion = 0;
+let knownAgentsVersion = 0;
 
 export const getAgentTrustVersion = (roomId?: string): number =>
   roomId === undefined ? version : Math.max(globalVersion, roomVersions.get(roomId) ?? 0);
@@ -52,12 +56,34 @@ const invalidate = (roomId?: string): void => {
   listeners.forEach(({ listener }) => listener(roomId));
 };
 
+export const getKnownMindroomAgentsVersion = (): number => knownAgentsVersion;
+
+export const subscribeKnownMindroomAgents = (listener: () => void): (() => void) => {
+  knownAgentListeners.add(listener);
+  return () => knownAgentListeners.delete(listener);
+};
+
+const notifyKnownAgents = (): void => {
+  knownAgentsVersion += 1;
+  knownAgentListeners.forEach((listener) => listener());
+};
+
+const affectsAgentTrust = (viewerId: string, id: string): boolean =>
+  isUserId(id) &&
+  isUserId(viewerId) &&
+  getMxIdServer(id) === getMxIdServer(viewerId) &&
+  !isMindroomAgentUserIdForViewer(id, viewerId);
+
 export const setKnownMindroomAgents = (viewerId: string, ids: ReadonlySet<string>): void => {
   const before = knownAgents.get(viewerId);
   if (ids.size === (before?.size ?? 0) && [...ids].every((id) => before?.has(id))) return;
+  const trustChanged =
+    [...ids].some((id) => !before?.has(id) && affectsAgentTrust(viewerId, id)) ||
+    [...(before ?? [])].some((id) => !ids.has(id) && affectsAgentTrust(viewerId, id));
   if (ids.size) knownAgents.set(viewerId, new Set(ids));
   else knownAgents.delete(viewerId);
-  invalidate();
+  notifyKnownAgents();
+  if (trustChanged) invalidate();
 };
 
 export const getKnownMindroomAgents = (viewerId: string | null) =>
@@ -159,7 +185,7 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
       cachedRooms.delete(room);
     }
     rooms.clear();
-    if (![...clients.values()].includes(viewer)) knownAgents.delete(viewer);
+    if (![...clients.values()].includes(viewer) && knownAgents.delete(viewer)) notifyKnownAgents();
     invalidate();
   };
 };

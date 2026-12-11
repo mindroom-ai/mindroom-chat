@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
 import {
   MatrixEventEvent,
@@ -26,7 +33,9 @@ import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { agentRoomState } from '../../matrix/protocol/agentRoomState';
 import {
   getKnownMindroomAgents,
+  getKnownMindroomAgentsVersion,
   isTrustedMindroomResponder,
+  subscribeKnownMindroomAgents,
 } from '../../matrix/protocol/agentTrustStore';
 import {
   isAnchoredRoomAgent,
@@ -341,6 +350,11 @@ export const useHomeAgents = (): HomeAgent[] => {
   const roomIds = useAtomValue(navigationRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
   const trustVersion = useAgentTrustVersion();
+  const knownAgentsVersion = useSyncExternalStore(
+    subscribeKnownMindroomAgents,
+    getKnownMindroomAgentsVersion,
+    getKnownMindroomAgentsVersion
+  );
   const threadSig = useAtomValue(useMemo(() => agentThreadIndexSignatureAtom(mx), [mx]));
   const [eventVersion, bumpEvent] = useForceUpdate();
 
@@ -350,11 +364,11 @@ export const useHomeAgents = (): HomeAgent[] => {
   const trackedRoomIdsRef = useRef<ReadonlySet<string>>(new Set());
 
   const agents = useMemo(() => {
-    void [directs, threadSig, eventVersion, trustVersion];
+    void [directs, threadSig, eventVersion, trustVersion, knownAgentsVersion];
     const next = readHomeAgents(mx, roomIds, store.get(crossRoomThreadIndexAtom).entries.values());
     const prev = prevAgentsRef.current;
     return prev && sameHomeAgents(prev, next) ? prev : next;
-  }, [store, mx, roomIds, directs, threadSig, eventVersion, trustVersion]);
+  }, [store, mx, roomIds, directs, threadSig, eventVersion, trustVersion, knownAgentsVersion]);
 
   useLayoutEffect(() => {
     mxRef.current = mx;

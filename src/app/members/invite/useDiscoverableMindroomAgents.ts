@@ -30,7 +30,7 @@ import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdent
 import {
   publishKnownMindroomAgents,
   getKnownMindroomAgents,
-  subscribeAgentTrust,
+  subscribeKnownMindroomAgents,
 } from '../../matrix/protocol/agentTrustStore';
 import { joinedModelCandidates } from '../../matrix/runtimeDeviceTrust';
 
@@ -321,5 +321,5 @@ export const useKnownMindroomAgents = (room?: Room): ReadonlySet<string> => {
       );
   }, [client, mx, viewerId]);
   const snapshot = () => getKnownMindroomAgents(viewerId) ?? EMPTY;
-  return useSyncExternalStore(subscribeAgentTrust, snapshot, snapshot);
+  return useSyncExternalStore(subscribeKnownMindroomAgents, snapshot, snapshot);
 };

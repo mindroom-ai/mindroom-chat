@@ -18,7 +18,12 @@ import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
 import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
 import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
-import { registerTrustClient, isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import {
+  getAgentTrustVersion,
+  isTrustedMindroomAgent,
+  publishKnownMindroomAgents,
+  registerTrustClient,
+} from '../../matrix/protocol/agentTrustStore';
 import {
   DiscoverableMindroomAgentsFeature,
   useDiscoverableMindroomAgents,
@@ -144,6 +149,25 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   localStorage.clear();
+});
+
+it('updates the invite roster when discovery publishes a prefix agent outside joined rooms', () => {
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    const { result } = renderHook(() => useKnownMindroomAgents(), { wrapper: wrapperFor(mx) });
+    const trustVersion = getAgentTrustVersion();
+    expect(result.current.size).toBe(0);
+
+    act(() => publishKnownMindroomAgents(mx, new Set([OTHER_AGENT])));
+    expect(result.current).toEqual(new Set([OTHER_AGENT]));
+    expect(getAgentTrustVersion()).toBe(trustVersion);
+
+    act(dispose);
+    expect(result.current.size).toBe(0);
+  } finally {
+    dispose();
+  }
 });
 
 it('refreshes and revokes discovery trust without remounting or changing focus', async () => {

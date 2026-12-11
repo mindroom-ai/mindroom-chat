@@ -18,6 +18,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback';
+import {
+  getAgentTrustVersion,
+  setKnownMindroomAgents,
+} from '../../matrix/protocol/agentTrustStore';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
@@ -76,6 +80,29 @@ const room = (roomId: string, messages: MatrixEvent[]) =>
   }) as unknown as Room;
 
 describe('useHomeAgents', () => {
+  it('refreshes when discovery adds a prefix agent outside joined rooms', () => {
+    const mx = Object.assign(new EventEmitter(), {
+      getUserId: () => ME,
+      getRoom: () => null,
+      getAccountData: () => undefined,
+    });
+    vi.mocked(useMatrixClient).mockReturnValue(mx as unknown as MatrixClient);
+    const { result, unmount } = renderHook(() => useHomeAgents());
+    try {
+      const trustVersion = getAgentTrustVersion();
+      expect(result.current).toEqual([]);
+
+      act(() => setKnownMindroomAgents(ME, new Set([HELPER])));
+      expect(result.current.map(({ userId, roomIds }) => ({ userId, roomIds }))).toEqual([
+        { userId: HELPER, roomIds: [] },
+      ]);
+      expect(getAgentTrustVersion()).toBe(trustVersion);
+    } finally {
+      unmount();
+      setKnownMindroomAgents(ME, new Set());
+    }
+  });
+
   it("reads the agents again as one answers in a room's timeline, not as people write", () => {
     const lobby: MatrixEvent[] = [message(SCOUT, 100)];
     const rooms = [room('!lobby', lobby), room('!eng', [message(HELPER, 200)])];
