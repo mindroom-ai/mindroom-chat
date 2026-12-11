@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -78,12 +78,42 @@ export function pidIsLive(pid: number): boolean {
 const validPid = (pid: unknown): pid is number =>
   typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
+function processStartId(pid: number): string | undefined {
+  if (process.platform === 'linux') {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The command name may contain spaces or parentheses. The start clock tick is field 22.
+    const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    const boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    if (!ticks || !boot) throw new Error('Could not read Linux process start identity');
+    return `linux:${boot}:${ticks}`;
+  }
+  if (process.platform === 'darwin') {
+    const start = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C', TZ: 'UTC' },
+      timeout: 1_000,
+    }).trim();
+    if (!start) throw new Error('Could not read macOS process start identity');
+    return `darwin:${start}`;
+  }
+  return undefined;
+}
+
 // Undefined means stopped; null means ambiguous. Never delete on ambiguous evidence.
 function markerPid(file: string): number | null | undefined {
   try {
-    const record = readJson(file) as { pid?: unknown } | null;
+    const record = readJson(file) as { pid?: unknown; startId?: unknown } | null;
     if (!validPid(record?.pid)) return null;
-    return pidIsLive(record.pid) ? record.pid : undefined;
+    const { pid, startId } = record;
+    if (!pidIsLive(pid)) return undefined;
+    if (startId === undefined) return pid;
+    if (typeof startId !== 'string' || !startId) return null;
+    try {
+      return processStartId(pid) === startId ? pid : undefined;
+    } catch {
+      // The owner may have exited between the liveness probe and the identity lookup.
+      return pidIsLive(pid) ? null : undefined;
+    }
   } catch (error) {
     return missing(error) ? undefined : null;
   }
@@ -111,10 +141,11 @@ export function markProfileRunning(dir: string, protectShutdown: boolean): () =>
     if (markerPid(stopping) !== undefined) throw new Error('Profile is still shutting down');
     fs.rmSync(stopping, { force: true });
   }
-  atomicWrite(file, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+  const startId = protectShutdown ? processStartId(process.pid) : undefined;
+  atomicWrite(file, JSON.stringify({ pid: process.pid, startedAt: Date.now(), startId }));
   return () => {
     // Electron releases SingletonLock before flushing Chromium's cookies and DOM storage.
-    // Move the PID atomically so other instances can still see it until this process exits.
+    // Move the owner record atomically so other instances can see it until this process exits.
     if (protectShutdown) fs.renameSync(file, stopping);
     else fs.rmSync(file, { force: true });
   };

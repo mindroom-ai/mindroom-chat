@@ -13,7 +13,6 @@ import { createProfileIcons, validStageToken } from './profileIcons';
 import {
   isProfileRunning,
   missing,
-  pidIsLive,
   PRIMARY_PROFILE,
   runningProfilePid,
   validPreset,
@@ -200,10 +199,9 @@ export function createDesktopProfiles(
       return pid === undefined ? [] : [{ id, pid }];
     });
   const closeSecondaries = async (): Promise<boolean> => {
-    const siblings = running();
-    for (const { id, pid } of siblings) if (pid !== null) launch(id, true);
-    const stillRunning = () =>
-      running().length > 0 || siblings.some(({ pid }) => pid !== null && pidIsLive(pid));
+    for (const { id, pid } of running()) if (pid !== null) launch(id, true);
+    // The running/stopping markers cover native teardown. Recheck their owners, not bare PIDs.
+    const stillRunning = () => running().length > 0;
     for (let i = 0; i < 15 && stillRunning(); i += 1) await delay(200);
     return !stillRunning();
   };

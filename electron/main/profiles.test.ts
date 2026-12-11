@@ -202,6 +202,34 @@ it('protects profile data after Chromium releases its lock but while the PID is 
   }
 });
 
+it('allows relaunch and deletion after a stopped profile PID is reused', () => {
+  add(record('work'));
+  const dir = registry.profileDir('work');
+  const finish = markProfileRunning(dir, true);
+  finish();
+  const stopping = path.join(dir, 'stopping.json');
+  const { pid, startedAt, startId } = JSON.parse(fs.readFileSync(stopping, 'utf8')) as {
+    pid: number;
+    startedAt: number;
+    startId: string;
+  };
+  expect(pid).toBe(process.pid);
+  expect(startId).toMatch(/^(darwin|linux):.+$/);
+
+  // The PID still answers a liveness probe, but belongs to a different process creation.
+  const reusePid = () =>
+    fs.writeFileSync(stopping, JSON.stringify({ pid, startedAt, startId: `${startId}-old` }));
+  reusePid();
+  expect(isProfileRunning(dir)).toBe(false);
+  const stopNewOwner = markProfileRunning(dir, true);
+  expect(fs.existsSync(stopping)).toBe(false);
+  expect(isProfileRunning(dir)).toBe(true);
+  stopNewOwner();
+  reusePid();
+  expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+  expect(fs.existsSync(dir)).toBe(false);
+});
+
 it('launches the correct executable and passes each command argument separately', () => {
   const args = {
     appPath: '/source path',
