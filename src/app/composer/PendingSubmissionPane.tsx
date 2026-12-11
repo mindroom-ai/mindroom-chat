@@ -1,5 +1,5 @@
 import { useLayoutEffect, useReducer, useRef } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { Box, Chip, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -7,6 +7,7 @@ import { Header } from '../ui/glass/GlassPrimitives';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { revealDirectionControls } from '../ui/directional';
 import { UploadStatus, type TUploadItem } from '../matrix/state/upload';
+import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { roomUploadAtomFamily } from './roomInputDrafts';
 import { UploadCard, UploadCardProgress } from './upload/UploadCard';
 import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
@@ -14,11 +15,13 @@ import * as css from './PendingSubmissionPane.css';
 
 /** Selection belongs to the host, not to the send that can outlive it. */
 export function usePendingThread(context: string | undefined, open: (id: string) => boolean) {
+  const store = useStore();
   const [, render] = useReducer((version: number) => version + 1, 0);
-  const selection = useRef<{ context: string; token: symbol }>(undefined);
+  const selection = useRef<{ context: string; pending: PendingUploadSend }>(undefined);
   const live = useRef({ context, open });
   live.current = { context, open };
   const sends = useAtomValue(pendingUploadSendsAtom);
+  const selected = selection.current?.context === context ? selection.current?.pending : undefined;
   useLayoutEffect(
     () => () => {
       selection.current = undefined;
@@ -31,37 +34,32 @@ export function usePendingThread(context: string | undefined, open: (id: string)
   };
   return {
     back,
-    selected:
-      context && selection.current?.context === context
-        ? [...sends.values()].find((pending) => pending.token === selection.current?.token)
-        : undefined,
+    selected: selected && [...sends.values()].includes(selected) ? selected : undefined,
     select: (pending: PendingUploadSend) => {
       if (!context) return;
-      const chosen = { context, token: pending.token };
+      const chosen = { context, pending };
       selection.current = chosen;
       render();
       pending.promote = (id) => {
         if (selection.current !== chosen || live.current.context !== context) return false;
         back();
+        if (store.get(phonePageElementAtom) && store.get(phoneLayerOpenAtom)) return false;
         return live.current.open(id);
       };
     },
   };
 }
 
-function PendingCard({ item }: { item: TUploadItem }) {
-  const upload = useAtomValue(roomUploadAtomFamily(item.file));
-  const total = upload.status === UploadStatus.Loading ? upload.progress.total : item.file.size;
-  const sent =
-    upload.status === UploadStatus.Success
-      ? total
-      : upload.status === UploadStatus.Loading
-        ? upload.progress.loaded
-        : 0;
+function PendingCard({ item: { file, originalFile } }: { item: TUploadItem }) {
+  const upload = useAtomValue(roomUploadAtomFamily(file));
+  const { loaded, total } =
+    upload.status === UploadStatus.Loading
+      ? upload.progress
+      : { loaded: upload.status === UploadStatus.Success ? file.size : 0, total: file.size };
   return (
-    <UploadCard outlined bottom={<UploadCardProgress sentBytes={sent} totalBytes={total} />}>
+    <UploadCard outlined bottom={<UploadCardProgress sentBytes={loaded} totalBytes={total} />}>
       <Text as="bdi" size="H6" truncate>
-        {revealDirectionControls(item.originalFile.name)}
+        {revealDirectionControls(originalFile.name)}
       </Text>
     </UploadCard>
   );
@@ -82,11 +80,9 @@ export function PendingSubmissionPane({
       {t('threadActions.cancel')}
     </Chip>
   );
+  const className = classNames(css.Pane, docked && css.DockedPane);
   return (
-    <section
-      className={classNames(css.Pane, docked && css.DockedPane)}
-      data-pending-submission={back ? 'pane' : 'row'}
-    >
+    <section className={className} data-pending-submission={back ? 'pane' : 'row'}>
       {back && (
         <Header size="500" className={SheetTitleBar}>
           <Chip type="button" radii="Pill" onClick={back}>

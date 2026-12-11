@@ -35,6 +35,10 @@ export type AttachmentSnapshot = {
   uploads: Upload[];
 };
 
+// Enrollment outlives its board; prefer the board's newer copy while it exists.
+export const trackedAttachments = ({ staged, enrolled }: AttachmentSnapshot) =>
+  new Map([...enrolled, ...staged].map((item) => [item.file, item]));
+
 /** Whether a composer attachment snapshot holds at least one file without a prep or upload error. */
 export const hasSendableStagedFiles = ({
   staged,

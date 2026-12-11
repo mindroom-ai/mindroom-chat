@@ -51,6 +51,7 @@ import {
   getTooLargeError,
   hasSendableStagedFiles,
   MEDIA_UPLOAD_SIZE_KEY,
+  trackedAttachments,
   type AttachmentSnapshot,
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
@@ -384,16 +385,18 @@ export const useRoomInputAttachments = ({
       remove,
       release,
       deliveryError: (target, file, error) => {
-        const list = composerUploadItemsAtom(listKey(target), view);
-        const item = store.get(list).find((entry) => entry.file === file);
+        const item = trackedAttachments(snapshot(target)).get(file);
         if (!item) return;
-        const replacement = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
-        store.set(list, { type: 'REPLACE', item, replacement });
+        const next = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
+        enrolled.current = enrolled.current.map((it) => (it.file === file ? next : it));
+        const list = composerUploadItemsAtom(listKey(target), view);
+        store.set(list, { type: 'REPLACE', item, replacement: next });
       },
       restage: (target, files, key) => {
-        const items = snapshot(target).staged.filter((item) => files.includes(item.file));
+        const items = trackedAttachments(snapshot(target));
+        const item = files.flatMap((file) => items.get(file) ?? []);
         release(target, files);
-        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: items });
+        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item });
       },
       enroll: (items) => {
         const known = new Set(enrolled.current.map((item) => item.file));

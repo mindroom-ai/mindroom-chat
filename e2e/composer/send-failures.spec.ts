@@ -27,8 +27,8 @@ import {
 
 // A message the person typed is never lost and never merged into another one. A send that fails
 // keeps its own row, marked "Not sent" with Retry and Delete, and the composer keeps whatever is
-// typed after it; messages written offline each show a pending row at once, a text sent after a
-// failed attachment too, and they go out in order when the connection returns. Sends fail through
+// typed after it; texts written offline each show a pending row at once and go out in order when
+// the connection returns. Sends fail through
 // route interception (a 500 from the homeserver) or the browser going offline. Runs on a desktop
 // (1280 by 800, light) and a phone (390 by 844 with touch, dark), in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit, against the disposable
@@ -185,25 +185,6 @@ const send = async (page: Page, layout: Layout, text: string): Promise<void> => 
   }
 };
 
-/** Stages a small text file through Attach files (on a phone, in More actions). */
-const attachFile = async (page: Page, layout: Layout, name: string): Promise<void> => {
-  const chooser = page.waitForEvent('filechooser');
-  if (layout.name === 'phone') {
-    await page.getByRole('button', { name: 'More actions', exact: true }).tap();
-    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).tap();
-  } else {
-    await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-  }
-  await (
-    await chooser
-  ).setFiles({
-    name,
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Tide table for the weekend: high water 06:12 and 18:40.\n'),
-  });
-  await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
-};
-
 const openPage = async (
   browser: Browser,
   layout: Layout,
@@ -315,17 +296,14 @@ const failedSendKeepsItsRow = async (browser: Browser, layout: Layout, label: st
 };
 
 /**
- * Offline, in a thread: three texts, then a file whose upload fails at once, an empty send, and
- * one more text. Every text shows its pending row at once, in order; back online they all go out
- * in order, once each, and the file goes out when its upload is retried.
+ * Offline in a thread, texts show pending rows immediately, then go out in order once reconnected.
+ * Attachment failure and media Retry are covered in pending-upload-thread-pane.spec.ts.
  */
 const offlineSendsQueueVisibly = async (browser: Browser, layout: Layout, label: string) => {
   const world = await seed(`offline_${label}`);
   const { context, page } = await openPage(browser, layout, world, world.rootId);
   try {
-    const last = `Off ${label} message 4 about the tide table`;
-    const texts = [1, 2, 3].map((n) => `Off ${label} message ${n} about the tide table`);
-    const fileName = `tide-table-${label}.txt`;
+    const texts = [1, 2, 3, 4].map((n) => `Off ${label} message ${n} about the tide table`);
     await context.setOffline(true);
     for (const text of texts) {
       // eslint-disable-next-line no-await-in-loop
@@ -333,15 +311,6 @@ const offlineSendsQueueVisibly = async (browser: Browser, layout: Layout, label:
       // eslint-disable-next-line no-await-in-loop
       await expect(rowOf(page, text)).toBeVisible({ timeout: 5_000 });
     }
-    await attachFile(page, layout, fileName);
-    await expect(page.getByRole('button', { name: 'Retry', exact: true }).first()).toBeVisible({
-      timeout: 15_000,
-    });
-    // Send with only the failed file staged, then one more text.
-    await send(page, layout, '');
-    await send(page, layout, last);
-    await expect(rowOf(page, last)).toBeVisible({ timeout: 5_000 });
-    texts.push(last);
     await expectEmptyComposer(page);
     for (const text of texts) {
       // eslint-disable-next-line no-await-in-loop
@@ -366,17 +335,7 @@ const offlineSendsQueueVisibly = async (browser: Browser, layout: Layout, label:
     expect(await rowOrder(page, texts)).toEqual(texts);
     await expectEmptyComposer(page);
 
-    // The file stays staged with its upload's Retry; retried, it goes out once.
-    await press(layout, page.getByRole('button', { name: 'Retry', exact: true }).first());
-    await expect
-      .poll(async () => (await serverBodies(world)).filter((body) => body === fileName).length, {
-        timeout: 30_000,
-      })
-      .toBe(1);
     await shot(page, `${label}-2-online`);
-    const bodies = await serverBodies(world);
-    expect(bodies.filter((body) => texts.includes(body))).toEqual(texts);
-    await expectEmptyComposer(page);
   } finally {
     await context.close();
   }

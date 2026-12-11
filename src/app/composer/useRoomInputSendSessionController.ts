@@ -24,7 +24,11 @@ import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRoute
 import { useInConversationView } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
-import { hasPasteMarkerInText, type RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import {
+  hasPasteMarkerInText,
+  trackedAttachments,
+  type RoomInputAttachmentAccess,
+} from './roomInputAttachmentAccess';
 import { isTooLargeError, TUploadContent } from '../matrix/matrix';
 import { isSignalBridgeRoom } from '../matrix/bridgeDetection';
 import {
@@ -437,20 +441,20 @@ const restoreComposerFallback = (session: SendSession) => {
 };
 
 const getSessionUploads = (session: SendSession): [Upload[], TUploadContent[]] => {
-  const { staged, enrolled, uploads } = session.composer.attachments.snapshot(session.roomId);
-  const activeFiles = new Set([...staged, ...enrolled].map((fileItem) => fileItem.file));
-  return [session.uploads ?? uploads, Array.from(activeFiles)];
+  const snapshot = session.composer.attachments.snapshot(session.roomId);
+  return [session.uploads ?? snapshot.uploads, [...trackedAttachments(snapshot).keys()]];
 };
 
 const pendingBatchStatus = (session: SendSession) => {
-  const { staged, uploads } = session.composer.attachments.snapshot(session.roomId);
+  const snapshot = session.composer.attachments.snapshot(session.roomId);
+  const items = trackedAttachments(snapshot);
   const status = session.orderedFiles.map((file) => {
-    const item = staged.find((entry) => entry.file === file);
+    const item = items.get(file);
     if (!item || item.prepError || item.compression?.status === 'zipFailed')
       return UploadStatus.Error;
     return item.compression?.status === 'compressing'
       ? UploadStatus.Idle
-      : uploads.find((upload) => upload.file === file)?.status;
+      : snapshot.uploads.find((upload) => upload.file === file)?.status;
   });
   if (status.includes(UploadStatus.Error)) return 'failed';
   return status.every((entry) => entry === UploadStatus.Success) ? 'ready' : 'wait';
@@ -469,9 +473,11 @@ const isReleasableTooLargeItem = (
 // active send session while keeping them staged on the board so Compress (.zip) is available
 // immediately. Large paste attachments are not zip-eligible and keep their existing enrollment.
 const releaseTooLargeUploads = (session: SendSession): void => {
-  const { staged, enrolled, uploads } = session.composer.attachments.snapshot(session.roomId);
-  const itemsByFile = new Map([...enrolled, ...staged].map((item) => [item.file, item]));
-  const uploadMap = new Map((session.uploads ?? uploads).map((upload) => [upload.file, upload]));
+  const snapshot = session.composer.attachments.snapshot(session.roomId);
+  const itemsByFile = trackedAttachments(snapshot);
+  const uploadMap = new Map(
+    (session.uploads ?? snapshot.uploads).map((upload) => [upload.file, upload])
+  );
   const droppedFiles = session.orderedFiles.filter(
     (file) =>
       !session.sentFiles.has(file) &&
@@ -669,12 +675,8 @@ export const useRoomInputSendSessionController = ({
   const sendSessionUpload = useCallback(
     async (session: SendSession, file: TUploadContent, mxc: string, isRoot: boolean) => {
       const { attachments, buildUploadMessageContent } = session.composer;
-      const { staged, enrolled } = attachments.snapshot(session.roomId);
-      const fileItem =
-        staged.find((item) => item.file === file) ?? enrolled.find((item) => item.file === file);
-      if (!fileItem) {
-        throw new Error('Missing upload item for send session.');
-      }
+      const fileItem = trackedAttachments(attachments.snapshot(session.roomId)).get(file);
+      if (!fileItem) throw new Error('Missing upload item for send session.');
 
       const content = await buildUploadMessageContent(fileItem, mxc, session.signalBridgedRoom);
       const contentWithMidTurn = session.midTurnMode
@@ -741,10 +743,13 @@ export const useRoomInputSendSessionController = ({
       clearReplyDraftForSession(session);
       // The composer that took the send over meanwhile holds the file now.
       session.composer.attachments.remove(session.roomId, [file]);
-      if (pending) {
+      if (pending?.promote) {
         const root = isRoot ? session.rootEventId : sentEventIdToNotify;
-        if (root && pending.promote?.(root)) session.openedThreadId = root;
-      } else if (sentEventIdToNotify) reportSentFromSession(session, sentEventIdToNotify);
+        if (root && pending.promote(root)) session.openedThreadId = root;
+      } else if (sentEventIdToNotify && (!pending || session.forkStart)) {
+        // A fork draft has no pending pane, but still opens its confirmed fork root.
+        reportSentFromSession(session, sentEventIdToNotify);
+      }
     },
     [mx]
   );
@@ -1300,14 +1305,8 @@ export const useRoomInputSendSessionController = ({
     parked.unpark = undefined;
     parked.repark = undefined;
     const previous = session.composer.attachments;
-    const { staged, enrolled } = previous.snapshot(session.roomId);
-    const items = new Map(
-      // The board's copy of a file is the newest.
-      [...enrolled, ...staged]
-        .filter(
-          (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
-        )
-        .map((item) => [item.file, item])
+    const items = [...trackedAttachments(previous.snapshot(session.roomId)).values()].filter(
+      (item) => session.orderedFiles.includes(item.file) && !session.sentFiles.has(item.file)
     );
     session.composer = {
       ...session.composer,
@@ -1321,11 +1320,11 @@ export const useRoomInputSendSessionController = ({
     if (previous !== attachments) {
       previous.release(
         session.roomId,
-        [...items.keys()].filter((file) => !onBoard.has(file))
+        items.map((item) => item.file).filter((file) => !onBoard.has(file))
       );
     }
-    attachments.append(session.roomId, [...items.values()]);
-    attachments.enroll([...items.values()]);
+    attachments.append(session.roomId, items);
+    attachments.enroll(items);
     parked.adopted = true;
     slotRef.current = parked;
     setSlot(parked);

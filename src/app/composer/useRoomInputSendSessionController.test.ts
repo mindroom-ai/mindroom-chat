@@ -2005,26 +2005,42 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
     expect(onRoomMessageSent).toHaveBeenCalledWith('~!room:example.org:txn-0');
   });
 
-  it('puts the reference on the root upload, and the caption joins the thread it opens', async () => {
-    const onRoomMessageSent = vi.fn(() => true);
-    const { api, mx } = renderHarness({ forkFrom: ref, onRoomMessageSent });
-    const file = createFile('itinerary.pdf');
-    api.selectedFilesRef.current = [createUploadItem(file)];
-    api.uploadsRef.current = [successUpload(file)];
+  it.each([false, true])(
+    'opens the confirmed fork root and sends the caption in it (pending claim: %s)',
+    async (claimed) => {
+      const onRoomMessageSent = vi.fn(() => true);
+      const { api, mx } = renderHarness({ forkFrom: ref, onRoomMessageSent });
+      const file = createFile('itinerary.pdf');
+      const items = [createUploadItem(file)];
+      api.selectedFilesRef.current = items;
+      api.uploadsRef.current = [successUpload(file)];
+      const pending = claimed
+        ? claimPendingUpload(
+            getDefaultStore(),
+            'fork-draft',
+            mx as never,
+            { room: { roomId: '!room:example.org' } as never, items },
+            vi.fn()
+          )
+        : undefined;
 
-    await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'With this plan' } });
-    });
+      await act(async () => {
+        await api.startSendSession({
+          pending,
+          textContent: { msgtype: 'm.text', body: 'With this plan' },
+        });
+      });
 
-    expect(sentBodies(mx)).toEqual(['itinerary.pdf', 'With this plan']);
-    expect(mx.sendMessage.mock.calls[0]![1]).toMatchObject(threadForkContent(ref));
-    expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('m.relates_to');
-    const caption = mx.sendMessage.mock.calls[1]![1] as Record<string, unknown>;
-    expect(caption['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-0' });
-    expect(caption).not.toHaveProperty('io.mindroom.fork');
-    expect(onRoomMessageSent).toHaveBeenCalledTimes(1);
-    expect(onRoomMessageSent).toHaveBeenCalledWith('$event-0');
-  });
+      expect(sentBodies(mx)).toEqual(['itinerary.pdf', 'With this plan']);
+      expect(mx.sendMessage.mock.calls[0]![1]).toMatchObject(threadForkContent(ref));
+      expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('m.relates_to');
+      const caption = mx.sendMessage.mock.calls[1]![1] as Record<string, unknown>;
+      expect(caption['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-0' });
+      expect(caption).not.toHaveProperty('io.mindroom.fork');
+      expect(onRoomMessageSent).toHaveBeenCalledTimes(1);
+      expect(onRoomMessageSent).toHaveBeenCalledWith('$event-0');
+    }
+  );
 
   it('keeps the reference on the event of a first message too large for one', async () => {
     const { api, mx } = renderHarness({ forkFrom: ref });

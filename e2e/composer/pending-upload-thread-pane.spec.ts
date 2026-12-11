@@ -13,6 +13,8 @@ const password = 'pending-upload-spec-password';
 const run = Date.now().toString(36);
 const caption = 'Please review the attached handover notes.';
 const file = 'handover-notes.txt';
+const uploadRoute = /\/_matrix\/media\/[^/]+\/upload(?:\?|$)/;
+const sendRoute = '**/send/m.room.message/**';
 
 const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) });
@@ -48,19 +50,25 @@ const start = async (page: Page, label: string, inThread = false) => {
   const upload = new Promise<'ok' | 'error'>((resolve) => {
     releaseUpload = resolve;
   });
-  await page.route(/\/_matrix\/media\/[^/]+\/upload(?:\?|$)/, async (route) => {
+  await page.route(uploadRoute, async (route) => {
     if ((await upload) === 'ok') await route.continue();
     else
       await route.fulfill({ status: 500, json: { errcode: 'M_UNKNOWN', error: 'Upload failed' } });
   });
   const sends: string[] = [];
-  await page.route('**/send/m.room.message/**', async (route) => {
+  await page.route(sendRoute, async (route) => {
     const { body } = route.request().postDataJSON() as { body: string };
     sends.push(body);
     await route.continue();
   });
   const chooser = page.waitForEvent('filechooser');
-  await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
+  const more = composer.getByRole('button', { name: 'More actions', exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+  } else {
+    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
+  }
   await (
     await chooser
   ).setFiles({
@@ -105,16 +113,32 @@ for (const back of [false, true]) {
   });
 }
 
-test('upload failure returns the caption and the file to the editable board', async ({ page }) => {
+test('upload failure restores the draft; media Retry uploads but only a new Send delivers', async ({
+  page,
+}) => {
   const { releaseUpload, sends, editor, composer } = await start(page, 'error');
   await expect(page.getByRole('heading', { name: 'Starting thread' })).toBeVisible();
   releaseUpload('error');
   await expect(editor).toHaveText(caption);
-  await expect(composer.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  const retry = composer.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
   await expect(composer.getByText(file, { exact: true })).toBeVisible();
   await expect(page.locator('[data-pending-submission]')).toHaveCount(0);
   expect(sends).toEqual([]);
   await shot(page, 'upload-failed');
+
+  await page.unroute(uploadRoute);
+  const retried = page.waitForResponse((r) => uploadRoute.test(r.url()) && r.ok());
+  await retry.click();
+  await retried;
+  await expect(retry).toHaveCount(0);
+  await expect(composer.getByRole('progressbar')).toHaveCount(0);
+  await expect(editor).toHaveText(caption);
+  expect(sends).toEqual([]);
+
+  await composer.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => sends).toEqual([file, caption]);
+  await expect(page).toHaveURL(/threadId=.*(?:%24|\$)/);
 });
 
 test('existing thread: Stay keeps the queued row alive, and Cancel restores the caption', async ({
@@ -140,4 +164,72 @@ test('existing thread: Stay keeps the queued row alive, and Cancel restores the 
   releaseUpload('ok');
   await expect(composer.getByRole('progressbar')).toHaveCount(0);
   expect(sends).toEqual([]);
+});
+
+test('leaving a thread destroys its board but the queued batch still sends', async ({ page }) => {
+  const { releaseUpload, sends, composer } = await start(page, 'leave', true);
+  await page
+    .getByTestId('thread-column')
+    .getByRole('button', { name: 'Back', exact: true })
+    .click();
+  await expect(composer).toHaveCount(0);
+  releaseUpload('ok');
+  await expect.poll(() => sends).toEqual([file, caption]);
+  await expect(page).not.toHaveURL(/threadId=/);
+});
+
+test('delivery rejected after the thread unmounts restores its caption, file and error', async ({
+  page,
+}) => {
+  const { releaseUpload, composer, editor, sends } = await start(page, 'delivery', true);
+  const threadUrl = page.url();
+  await page
+    .getByTestId('thread-column')
+    .getByRole('button', { name: 'Back', exact: true })
+    .click();
+  await expect(composer).toHaveCount(0);
+  await page.route(
+    sendRoute,
+    (route) =>
+      route.fulfill({ status: 400, json: { errcode: 'M_UNKNOWN', error: 'Delivery rejected' } }),
+    { times: 1 }
+  );
+  const rejected = page.waitForResponse(
+    (r) => r.url().includes('/send/m.room.message/') && r.status() === 400
+  );
+  releaseUpload('ok');
+  await rejected;
+  // Wait for recovery before remounting, so the new view has to adopt the canonical draft.
+  await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  await page.evaluate((to) => {
+    history.pushState({}, '', to);
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  }, threadUrl);
+  await expect(editor).toHaveText(caption);
+  await expect(composer.getByText(file, { exact: true })).toBeVisible();
+  await expect(composer.getByText('M_UNKNOWN: Delivery rejected', { exact: true })).toBeVisible();
+  expect(sends).toEqual([]);
+  await composer.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => sends).toEqual([file, caption]);
+  await expect(page.locator('[data-pending-submission]')).toHaveCount(0);
+});
+
+test('confirmation under the phone navigation drawer sends without changing the route', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { releaseUpload, sends } = await start(page, 'drawer');
+  const pane = page.locator('[data-pending-submission="pane"]');
+  await expect(pane).toBeVisible();
+  const roomUrl = page.url();
+  const drawer = page.locator('#phone-nav-menu-button');
+  await drawer.click();
+  await expect(drawer).toHaveAttribute('aria-expanded', 'true');
+  releaseUpload('ok');
+  await expect.poll(() => sends).toEqual([file, caption]);
+  await expect(pane).toHaveCount(0);
+  await expect(page).toHaveURL(roomUrl);
+  await expect(drawer).toHaveAttribute('aria-expanded', 'true');
+  await drawer.click();
+  await expect(page).toHaveURL(roomUrl);
 });

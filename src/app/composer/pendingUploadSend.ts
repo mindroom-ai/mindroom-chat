@@ -5,7 +5,6 @@ import type { TUploadItem } from '../matrix/state/upload';
 
 export type PendingUploadStop = 'restore' | 'dispose';
 export type PendingUploadSend = {
-  token: symbol;
   room: Room;
   caption?: string;
   items: TUploadItem[];
@@ -37,7 +36,6 @@ export const claimPendingUpload = (
   };
   const pending: PendingUploadSend = {
     ...details,
-    token: Symbol(key),
     cancellable: true,
     active: () => store.get(pendingUploadSendsAtom).get(key) === pending,
     admit: () => {
