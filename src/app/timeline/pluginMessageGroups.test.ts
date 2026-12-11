@@ -269,16 +269,19 @@ const projectClassicRows = (room: Room, linkedTimelines: EventTimeline[]) => {
   ).map(({ event }) => event);
 };
 
-it.each(['SDK thread timeline', 'room timeline'])(
-  'splits Classic SDK thread replies at a wake held in the %s',
-  (source) => {
+it.each([
+  { source: 'SDK thread timeline', threadWake: true },
+  { source: 'room timeline', threadWake: true },
+  { source: 'room timeline', threadWake: false },
+])(
+  'splits Classic SDK thread replies at a wake in the $source (thread relation: $threadWake)',
+  ({ source, threadWake }) => {
     const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
     const relation = withRelation('m.thread');
     const head = event('$a', { content: relation });
-    const wake = silentWake({
-      event_id: '$silentWake',
-      content: { ...relation, 'io.mindroom.silent_scheduled': true },
-    });
+    const wake = threadWake
+      ? silentWake({ content: { ...relation, 'io.mindroom.silent_scheduled': true } })
+      : silentWake();
     const tail = event('$b', { content: relation, origin_server_ts: START + 2 });
     const sdkWake = source === 'SDK thread timeline';
     const linkedTimelines = [sdkWake ? classicTimeline(root) : classicTimeline(root, wake)];
@@ -307,38 +310,46 @@ it.each(['SDK thread timeline', 'room timeline'])(
   }
 );
 
-it('splits Classic replies at a wake held in retained room history', () => {
-  const room = {
-    roomId: ROOM,
-    myUserId: VIEWER,
-    getThreads: () => [],
-    relations: { aggregateParentEvent: vi.fn() },
-  } as unknown as Room;
-  const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
-  const later = event('$later', { sender: VIEWER, origin_server_ts: START + 2 });
-  const timeline = classicTimeline(root, later);
-  const relation = withRelation('m.thread');
-  const head = event('$h1', { content: relation });
-  const wake = silentWake({
-    event_id: '$silentWake',
-    // At equal timestamps the wake's ID puts it after $h1.
-    origin_server_ts: START,
-    content: { ...relation, 'io.mindroom.silent_scheduled': true },
-  });
-  const tail = event('$h2', { content: relation, origin_server_ts: START + 1 });
-  keepHistoryReplies(room, timeline, [head, wake, tail]);
+it.each(['retained history', 'room timeline'])(
+  'splits Classic retained replies at a wake in the %s',
+  (source) => {
+    const room = {
+      roomId: ROOM,
+      myUserId: VIEWER,
+      getThreads: () => [],
+      relations: { aggregateParentEvent: vi.fn() },
+    } as unknown as Room;
+    const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
+    const later = event('$later', { sender: VIEWER, origin_server_ts: START + 3 });
+    const relation = withRelation('m.thread');
+    const head = event('$h1', { content: relation });
+    const tail = event('$h2', { content: relation, origin_server_ts: START + 2 });
+    const historyWake = source === 'retained history';
+    const wake = historyWake
+      ? silentWake({
+          event_id: '$silentWake',
+          // At equal timestamps the wake's ID puts it after $h1.
+          origin_server_ts: START,
+          content: { ...relation, 'io.mindroom.silent_scheduled': true },
+        })
+      : silentWake();
+    const timeline = historyWake
+      ? classicTimeline(root, later)
+      : classicTimeline(root, wake, later);
+    keepHistoryReplies(room, timeline, historyWake ? [head, wake, tail] : [head, tail]);
 
-  const linkedTimelines = [timeline];
-  const visible = projectClassicRows(room, linkedTimelines);
-  expect(visible).toEqual([root, head, tail, later]);
-  const input = rows(visible);
-  expect(planPluginMessageGroups(input, undefined).anchorByTail.get('$h2')).toBe('$h1');
-  const breakBeforeEventIds = collectRoomSilentWakeBreaks(linkedTimelines, room, visible, true);
-  expect(breakBeforeEventIds).toEqual(new Set(['$h2']));
-  expect(planPluginMessageGroups({ ...input, breakBeforeEventIds }, undefined).byAnchor.size).toBe(
-    0
-  );
-});
+    const linkedTimelines = [timeline];
+    const visible = projectClassicRows(room, linkedTimelines);
+    expect(visible).toEqual([root, head, tail, later]);
+    const input = rows(visible);
+    expect(planPluginMessageGroups(input, undefined).anchorByTail.get('$h2')).toBe('$h1');
+    const breakBeforeEventIds = collectRoomSilentWakeBreaks(linkedTimelines, room, visible, true);
+    expect(breakBeforeEventIds).toEqual(new Set(['$h2']));
+    expect(
+      planPluginMessageGroups({ ...input, breakBeforeEventIds }, undefined).byAnchor.size
+    ).toBe(0);
+  }
+);
 
 it.each(['thread', 'cross-room fork prefix'])(
   'preserves wake boundaries in a %s projection',
