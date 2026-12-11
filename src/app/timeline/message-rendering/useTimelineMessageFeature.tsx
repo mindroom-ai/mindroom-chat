@@ -117,6 +117,8 @@ import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
+import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
+import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 
 /**
  * The settings below come from the user's preferences; `hideActivity` keeps read receipts
@@ -156,11 +158,13 @@ const latestConfirmedOwnMessage = (
  */
 const shouldShowReply = (
   row: TimelineMessageRow,
-  shelves: TimelineMessageData['workflowRunShelves']
+  { workflowRunShelves, pluginGroups }: TimelineMessageData
 ): string | undefined => {
   const replyEventId = genuineReplyEventId(row.event);
   return replyEventId !== undefined &&
-    (replyEventId !== row.previousEventId || shelves?.byAnchor.has(replyEventId))
+    (replyEventId !== row.previousEventId ||
+      workflowRunShelves?.byAnchor.has(replyEventId) ||
+      pluginGroups?.byAnchor.has(replyEventId))
     ? replyEventId
     : undefined;
 };
@@ -292,17 +296,6 @@ const useMessagePermissions = (room: Room, userId: string | null) => {
     canRedactOthers: permissions.action('redact', userId),
   };
 };
-
-/** A row is still on its way to the server while its event, or its edit, is in one of these. */
-const PENDING_SEND_STATUSES: ReadonlySet<EventStatus | null> = new Set([
-  EventStatus.ENCRYPTING,
-  EventStatus.QUEUED,
-  EventStatus.SENDING,
-]);
-
-/** The edit carries the send state of an edited row while it is still being sent or failed. */
-const getSendStateEvent = (event: MatrixEvent, editedEvent: MatrixEvent | undefined) =>
-  editedEvent?.status ? editedEvent : event;
 
 /**
  * Rows that arrived live open once, however long, and fold like history afterwards. Marking
@@ -545,6 +538,30 @@ export const useTimelineMessageFeature = ({
     },
     [navigateRoomThread, room.roomId]
   );
+  // Classic view shows thread replies in the room. The quote opens the thread, and a
+  // plugin group of replies from the same thread needs it only once.
+  const renderThreadRootQuote = useCallback(
+    ({ event, eventId, timelineSet }: TimelineMessageRow, data: TimelineMessageData) => {
+      const rootId = event.threadRootId;
+      if (
+        threadId ||
+        !showThreadRepliesInRoom ||
+        !rootId ||
+        rootId === eventId ||
+        captionShowsHiddenPaste(data.pasteAttachments, eventId, rootId)
+      )
+        return undefined;
+      return (
+        <Reply
+          room={room}
+          replyEventId={rootId}
+          timelineSet={timelineSet}
+          onClick={() => navigateRoomThread(room.roomId, rootId)}
+        />
+      );
+    },
+    [navigateRoomThread, room, showThreadRepliesInRoom, threadId]
+  );
 
   /**
    * The quiet marker line a row renders as (`readQuietMarker`), or null. Reads the content the row
@@ -588,12 +605,13 @@ export const useTimelineMessageFeature = ({
     (
       row: TimelineMessageRow,
       data: TimelineMessageData,
-      shelved?: { receipt: ReactNode; showEventId: boolean }
+      options?: { shelf?: { receipt: ReactNode; showEventId: boolean }; groupTail?: boolean }
     ): ReactNode | null => {
       void liveExpansionRevision;
       void roomMembersReady;
       void roomState;
       void roomStateModifiedAt;
+      const shelved = options?.shelf;
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
@@ -612,8 +630,8 @@ export const useTimelineMessageFeature = ({
         kind === 'message' &&
         (!!editedEvent || !event.isDecryptionFailure?.()) &&
         hasUndecryptedNewerEdit(eventId, event, timelineSet, editedEvent);
-      // The shelf tracks replacements for all its members in the anchor's row capture.
-      const renderedEvents = shelved ? undefined : renderedEventsRef.current;
+      // Multi-message rows track replacements for all members in the anchor's row capture.
+      const renderedEvents = options ? undefined : renderedEventsRef.current;
       renderedEvents?.push(...getPendingEdits(eventId, event, timelineSet));
       const content = (
         kind === 'approval'
@@ -744,21 +762,7 @@ export const useTimelineMessageFeature = ({
         userId ?? undefined
       );
       const cards = data.replyCards?.byReply.get(eventId);
-      const replyEventId =
-        kind === 'sticker' ? undefined : shouldShowReply(row, data.workflowRunShelves);
-      // The classic view shows thread replies in the room; each quotes its thread's root, and the
-      // quote opens the thread.
-      const rootInline =
-        event.threadRootId &&
-        captionShowsHiddenPaste(data.pasteAttachments, eventId, event.threadRootId);
-      const threadQuoteRootId =
-        !threadId &&
-        showThreadRepliesInRoom &&
-        !replyEventId &&
-        !rootInline &&
-        event.threadRootId !== eventId
-          ? event.threadRootId
-          : undefined;
+      const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -873,7 +877,7 @@ export const useTimelineMessageFeature = ({
         <React.Fragment key={eventId}>
           <Message
             data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
-            data-message-item={shelved ? undefined : row.index}
+            data-message-item={shelved || options?.groupTail ? undefined : row.index}
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
@@ -912,14 +916,9 @@ export const useTimelineMessageFeature = ({
                       : data.handleOpenReply
                   }
                 />
-              ) : threadQuoteRootId ? (
-                <Reply
-                  room={room}
-                  replyEventId={threadQuoteRootId}
-                  timelineSet={row.timelineSet}
-                  onClick={() => navigateRoomThread(room.roomId, threadQuoteRootId)}
-                />
-              ) : undefined
+              ) : (
+                renderThreadRootQuote(row, data)
+              )
             }
             reactions={
               kind !== 'sticker' ? (
@@ -1047,6 +1046,7 @@ export const useTimelineMessageFeature = ({
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
+      renderThreadRootQuote,
       room,
       roomMembersReady,
       roomState,
@@ -1080,22 +1080,57 @@ export const useTimelineMessageFeature = ({
       }
       if (deferUntilDecrypted(event)) return null;
       const shelf = data.workflowRunShelves?.byAnchor.get(eventId);
-      if (!shelf) {
-        renderedEventsRef.current?.push(event);
-        return renderMessageRow(row, data);
+      if (shelf)
+        return renderWorkflowRunShelfRow({
+          row,
+          group: shelf,
+          room,
+          threadId,
+          forkPrefixEventIds: data.forkPrefixEventIds,
+          renderedEvents: renderedEventsRef.current,
+          renderMember: (memberRow, receipt, visible) =>
+            renderMessageRow(memberRow, data, { shelf: { receipt, showEventId: visible } }),
+        });
+      const group = data.pluginGroups?.byAnchor.get(eventId);
+      if (group) {
+        const prefix = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
+        const eventRoom = rowEventRoom(client, room, event, prefix);
+        const { openSenderProfile } = getRoomRenderers(eventRoom);
+        return renderPluginMessageGroupRow({
+          row,
+          group,
+          readOnly: !!prefix,
+          chrome: {
+            room: eventRoom,
+            messageLayout,
+            messageSpacing,
+            hour24Clock,
+            dateFormatString,
+            onUserClick: openSenderProfile,
+            onUsernameClick: openSenderProfile,
+            reply: renderThreadRootQuote(row, data),
+          },
+          renderedEvents: renderedEventsRef.current,
+          renderMember: (memberRow, groupTail) => renderMessageRow(memberRow, data, { groupTail }),
+        });
       }
-      return renderWorkflowRunShelfRow({
-        row,
-        group: shelf,
-        room,
-        threadId,
-        forkPrefixEventIds: data.forkPrefixEventIds,
-        renderedEvents: renderedEventsRef.current,
-        renderMember: (memberRow, receipt, visible) =>
-          renderMessageRow(memberRow, data, { receipt, showEventId: visible }),
-      });
+      renderedEventsRef.current?.push(event);
+      return renderMessageRow(row, data);
     },
-    [deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room, threadId]
+    [
+      client,
+      dateFormatString,
+      deferUntilDecrypted,
+      decryptions,
+      getRoomRenderers,
+      hour24Clock,
+      messageLayout,
+      messageSpacing,
+      renderMessageRow,
+      renderThreadRootQuote,
+      room,
+      threadId,
+    ]
   );
 
   /**

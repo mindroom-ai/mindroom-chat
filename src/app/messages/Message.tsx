@@ -535,10 +535,13 @@ type MessageAppearance = {
   collapse: boolean;
   /** The surrounding shelf supplies the timeline layout. */
   embedded?: boolean;
+  /** IDs of all group members, including the anchor. A group has no single-event controls. */
+  groupedEventIds?: readonly string[];
   highlight: boolean;
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
   hideReadReceipts?: boolean;
+  hideMidTurnChips?: boolean;
   hour24Clock?: boolean;
   dateFormatString?: string;
 };
@@ -859,6 +862,7 @@ export function Message({
   mEvent,
   collapse,
   embedded,
+  groupedEventIds,
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
@@ -872,6 +876,7 @@ export function Message({
   messageLayout = MessageLayout.Modern,
   messageSpacing = '400',
   hideReadReceipts = false,
+  hideMidTurnChips,
   hour24Clock = false,
   dateFormatString,
   reply,
@@ -894,6 +899,7 @@ export function Message({
 }: MessageProps) {
   const client = useMatrixClient();
   const { t } = useTranslation();
+  const grouped = Boolean(groupedEventIds?.length);
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
@@ -935,6 +941,7 @@ export function Message({
     // The row's portaled dialogs do not press or focus the row itself.
     if (!evt.currentTarget.contains(evt.target as Node)) return;
     pressedPointer.current = evt.pointerType;
+    if (grouped) return;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
     tapWhileShown.current =
@@ -988,7 +995,7 @@ export function Message({
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
   const rowActive = !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor);
-  const toolbarVisible = rowActive && !hasInlineCanvas;
+  const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
   const setBaseRef = useCallback(
@@ -1011,13 +1018,20 @@ export function Message({
   );
   // An agent reply's run details, and for a long reply the file with its whole text, which
   // loads while the menu is open (never on mere hover) so that Copy Text copies all of it.
-  const { aiRunInfo, longTextSource, resolvedLongTextContent, longTextLoading } =
-    useMessageControls(content, !!menuAnchor, mEvent);
+  const {
+    aiRunInfo: runInfo,
+    longTextSource,
+    resolvedLongTextContent,
+    longTextLoading,
+  } = useMessageControls(content, !!menuAnchor, mEvent);
+  const aiRunInfo = grouped ? undefined : runInfo;
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
-  const showMidTurn =
-    !toolRows && confirmed && !edit && !onOpenInOriginalThread && !mEvent.isRedacted();
+  const midTurnEventIds =
+    !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
+      ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
+      : [];
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
   const startEdit = () => onEditId?.(eventId);
@@ -1174,7 +1188,14 @@ export function Message({
         ) : (
           children
         )}
-        {showMidTurn && <MidTurnLiveChip mx={client} roomId={room.roomId} eventId={eventId} />}
+        {midTurnEventIds.map((midTurnEventId) => (
+          <MidTurnLiveChip
+            key={midTurnEventId}
+            mx={client}
+            roomId={room.roomId}
+            eventId={midTurnEventId}
+          />
+        ))}
         {reactions}
       </>
     );
@@ -1412,12 +1433,12 @@ export function Message({
         embedded={embedded}
         space={messageSpacing}
         selected={!!menuAnchor || edit}
-        onContextMenu={openMenuAtPointer}
-        onKeyDown={openMenuFromKey}
-        {...longPress}
+        onContextMenu={grouped ? undefined : openMenuAtPointer}
+        onKeyDown={grouped ? onKeyDown : openMenuFromKey}
+        {...(!grouped && longPress)}
         onPointerDownCapture={noteRowPointer}
         onFocusCapture={noteRowFocus}
-        onClick={hideToolbarOnTap}
+        onClick={grouped ? undefined : hideToolbarOnTap}
         {...hoverProps}
         {...focusWithinProps}
         {...props}
@@ -1431,6 +1452,8 @@ export function Message({
       </MessageBase>
     );
   };
+
+  if (grouped) return renderBody();
 
   // An agent reply owns its Reply details dialog, which its header and menu open. Every message
   // renders through the controls, so a streaming reply whose run details arrive with a later

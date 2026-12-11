@@ -21,7 +21,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 ### `core`
 
-`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
 
 ### `matrix`
 
@@ -217,7 +217,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 76), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 77), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -297,6 +297,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 74 `matrix`'s `AuthenticatedImage`
 - version 75 `railTabs`, `room`'s `useThreadStatus` and `useThreadStatuses`, and `sidePanel` on `navigateRoom` and `navigateRoomThread`
 - version 76 `server`'s `MindroomHttp` and `useMindroomServerStatus().http`
+- version 77 `MessageRenderer.group` and the `MessageRendererGroup` type
 
 ## Page zoom
 
@@ -362,7 +363,7 @@ A plugin's module runs then, before `config.json` has loaded, so a plugin reads 
 
 ## Message renderers
 
-Message renderers (`src/app/plugins/messageRenderers.ts`) are the first kind: `{ match, Component, trust?, preview?, hidden? }`.
+Message renderers (`src/app/plugins/messageRenderers.ts`) are the first kind: `{ match, Component, trust?, preview?, hidden?, group? }`.
 `RenderMessageContent` asks them before its own renderers, wherever it renders a message body: timelines, pins, and search results short enough to show whole.
 `match(event)` is pure and synchronous, and sees the content the app renders the message from, latest edit included; `Component` renders it.
 Only a MindRoom agent on the viewer's homeserver may send the messages a renderer takes, or with `trust: 'server'` anyone on that homeserver.
@@ -374,6 +375,18 @@ The app asks only the renderer the timeline would pick, after the trust check an
 no row quotes a message it hides among the thread's loaded rows, as an agent's answer would quote the message that woke it;
 a thread's root, a message outside any thread and the message a route or a jump opens keep their rows, and so does a `hidden` that throws (logged once per plugin) or gives anything but `true`.
 Activity, the Threads page and Compact's thread cards still list the message, Activity and the Threads page with its `preview`.
+
+### Timeline groups (API v77)
+
+`group: { key, Component }` can combine two or more adjacent matches into one row in a room or an open thread. The host applies account and deployment plugin preferences, sender trust and `match` in the usual order. Only the winning renderer's `key(event)` runs, with the latest edited content. It must be pure and synchronous. Keys are trimmed; undefined or blank leaves the message standalone. A throw or other return type is logged once per plugin tag and leaves the row standalone too.
+
+A group shares the same renderer instance, key, sender, room, thread and fork prefix. It never crosses a date, author-time, unread or fold boundary, or reaches beyond the loaded room window. State and non-message rows, redactions, unreadable messages or newer edits, pending or failed sends, streaming replies, thread roots or messages with thread replies, genuine reply quotes, reactions (or an unavailable relation index), quiet markers and rows with host overlays stay separate. So do messages being edited, fork points, and targets revealed by a permalink, jump, or Find. Grouping pauses during Find and in latest-first room order. Singletons still use the single-event renderer.
+A reply with a finishing edit stays separate in an open thread so its completion notice and read receipt still work. Steered replies with a host continuation marker also stay separate.
+Automation prompts that start a turn stay separate, and even a hidden wake-up breaks a group.
+
+`Component` receives `{ events: readonly PluginEvent[] }`, including the head, in chronological order. The row uses the head's identity, avatar, sender and timestamp under the normal author-collapse and layout rules. It has no single-message toolbar, context menu or reply details, and the host does not clip the group or add an originals toggle. Grouped human messages retain per-member mid-turn status chips. If the group component crashes, the host logs and reports the plugin failure and displays every member through its normal individual row, retrying the group when its component, members or content change.
+Individual message actions are available when a member is revealed by a permalink or jump.
+In Classic view, a group of thread replies quotes the thread root once, and the quote opens the thread.
 
 ## Message body formatters
 
