@@ -828,22 +828,23 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     await page.mouse.wheel(0, -6000);
     await expect(latest).toBeVisible();
 
-    const tail = await send(agent, 'Unread fallback entry', batch);
-    for (let i = 17; i <= 32; i += 1) await filler(i);
-    await expect(timeline).toHaveAttribute('data-thread-count', '36');
+    const tailBody = `Unread fallback entry. ${'The file is ready for review. '.repeat(20).trim()}`;
+    const tail = await send(agent, tailBody, batch);
+    await expect(timeline).toHaveAttribute('data-thread-count', '20');
     await scroll.evaluate((el) => {
-      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+      el.scrollTop = el.scrollHeight - el.clientHeight - 200;
     });
     const fallback = row(page, tail);
-    await expect(fallback.locator('[data-example-batch-item]')).toHaveText('Unread fallback entry');
+    await expect(fallback.locator('[data-example-batch-item]')).toHaveText(tailBody);
     await fallback.evaluate((el) => {
       const scroller = el.closest('[data-timeline-rows]')!.parentElement!.parentElement!;
       scroller.scrollTop +=
-        el.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom - 8;
+        el.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom - 16;
     });
     await expect(row(page, replyId)).toBeInViewport();
     await expect(row(page, head)).toBeInViewport();
     await expect(fallback).not.toBeInViewport();
+    await expect(latest).toBeVisible();
 
     const requests: Request[] = [];
     page.on('request', (request) => requests.push(request));
@@ -856,8 +857,9 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
       },
     });
     await expect(row(page, replyId)).toContainText('Review complete');
-    await filler(33);
-    await expect(timeline).toHaveAttribute('data-thread-count', '37');
+    // Later rows keep the fallback away from the live end without blocking the finish receipt.
+    for (let i = 17; i <= 32; i += 1) await filler(i);
+    await expect(timeline).toHaveAttribute('data-thread-count', '36');
     await expect(fallback).not.toBeInViewport();
     expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
 
