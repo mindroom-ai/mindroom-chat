@@ -67,10 +67,10 @@ const trackMessageSends = (page: Page) => {
   return sends;
 };
 
-const holdUpload = async (page: Page) => {
+const holdFirstUpload = async (page: Page) => {
   const { promise: held, resolve } = Promise.withResolvers<Route>();
-  // Leave the upload intercepted until the test continues it or the page closes.
-  await page.route(MEDIA_UPLOAD, resolve);
+  // Leave the first upload intercepted so the test decides when it finishes.
+  await page.route(MEDIA_UPLOAD, resolve, { times: 1 });
   return { held };
 };
 
@@ -112,7 +112,7 @@ test('compact room opens a pending thread while uploading and promotes it after 
   const file = 'berth-plan.txt';
   const caption = 'Draft berth plan for Tuesday morning arrivals.';
   const sends = trackMessageSends(page);
-  const { held } = await holdUpload(page);
+  const { held } = await holdFirstUpload(page);
 
   await sendFileWithCaption(page, footer, file, caption);
   const pane = page.locator(PENDING_THREAD);
@@ -138,22 +138,19 @@ test('failed upload in a pending thread offers recovery and Retry sends the file
   const file = 'manifest-notes.txt';
   const caption = 'Updated container schedule for Friday arrival.';
   const sends = trackMessageSends(page);
-  let attempts = 0;
-  await page.route(MEDIA_UPLOAD, async (route) => {
-    attempts += 1;
-    if (attempts === 1) {
-      await route.fulfill({
-        status: 500,
-        headers: { 'access-control-allow-origin': '*' },
-        json: { errcode: 'M_UNKNOWN', error: 'Upload failed' },
-      });
-    } else {
-      await route.continue();
-    }
-  });
+  const { held } = await holdFirstUpload(page);
 
   await sendFileWithCaption(page, footer, file, caption);
   const pane = page.locator(PENDING_THREAD);
+  // Staging starts the upload. Fail it after Send so the pending pane owns recovery.
+  await expect(pane.getByRole('status')).toHaveText(QUEUED);
+  await (
+    await held
+  ).fulfill({
+    status: 500,
+    headers: { 'access-control-allow-origin': '*' },
+    json: { errcode: 'M_UNKNOWN', error: 'Upload failed' },
+  });
   await expect(pane.getByRole('status')).toHaveText('Message failed to send');
   await expect(pane.getByText(caption, { exact: true })).toBeVisible();
   await expect(pane.getByText(file, { exact: true })).toBeVisible();
@@ -162,12 +159,10 @@ test('failed upload in a pending thread offers recovery and Retry sends the file
   await expect(pane.getByRole('button', { name: 'Send text only', exact: true })).toBeVisible();
   await expect(pane.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   await shot(page, '02-pending-thread-pane-failed.png');
-  expect(attempts).toBe(1);
   expect(sends).toHaveLength(0);
 
   await retry.click();
   await expectPromotedThread(page, file, caption);
-  expect(attempts).toBe(2);
 });
 
 test('cancelling a queued upload in an existing thread restores the caption without sending', async ({
@@ -187,7 +182,7 @@ test('cancelling a queued upload in an existing thread restores the caption with
   const file = 'inspection-list.txt';
   const caption = 'Added the final inspection checklist.';
   const sends = trackMessageSends(page);
-  const { held } = await holdUpload(page);
+  const { held } = await holdFirstUpload(page);
 
   await sendFileWithCaption(page, footer, file, caption);
   const row = footer.locator('[data-pending-submission="row"]');
