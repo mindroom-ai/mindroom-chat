@@ -75,7 +75,12 @@ const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: str
 };
 
 type MatrixRead<T> = { ok: boolean; value: T };
-type DirectAttempt = { replayable: boolean; headersReceived: boolean; succeeded: boolean };
+type DirectAttempt = {
+  operation: string;
+  replayable: boolean;
+  headersReceived: boolean;
+  succeeded: boolean;
+};
 
 const isGithubProxySuccess = async (response: Response) => {
   try {
@@ -170,14 +175,14 @@ export class MindroomTransport {
     this.hedgeBackoffs.clear();
   }
 
-  private backOffAfterHedge(operation: string) {
+  private backOffOperation(operation: string) {
     const now = Date.now();
     if (now < Math.max(this.directHealth.backoff.retryAt, this.hedgeBackoffs.get(operation) ?? 0))
       return;
     for (const [key, retryAt] of this.hedgeBackoffs) {
       if (retryAt <= now) this.hedgeBackoffs.delete(key);
     }
-    // A hedge only proved that Matrix served this operation, not that direct is down.
+    // A hedge win or body failure tells us about this operation, not origin reachability.
     this.hedgeBackoffs.set(operation, now + INITIAL_DIRECT_BACKOFF_MS);
   }
 
@@ -264,7 +269,12 @@ export class MindroomTransport {
           ? DEFAULT_TIMEOUT_MS
           : undefined;
       const directInit = directRequestInit(init);
-      const attempt: DirectAttempt = { replayable, headersReceived: false, succeeded: false };
+      const attempt: DirectAttempt = {
+        operation,
+        replayable,
+        headersReceived: false,
+        succeeded: false,
+      };
       const sendDirect = (signal: AbortSignal | null | undefined, fallback?: () => Promise<T>) =>
         this.sendDirect(
           direct,
@@ -302,7 +312,7 @@ export class MindroomTransport {
             attempt.succeeded = false;
             if (attempt.headersReceived || this.disposed) return;
             if (read) this.directHealth.probeReachability(direct);
-            else this.backOffAfterHedge(operation);
+            else this.backOffOperation(operation);
           }
         );
       } else {
@@ -389,9 +399,10 @@ export class MindroomTransport {
         )
       )
         throw failure;
-      // A failed body can need replay without making the origin unreachable for other rooms.
-      if (fallback && !attempt.headersReceived && !this.disposed)
-        this.directHealth.advanceBackoff(started);
+      if (fallback && !this.disposed) {
+        if (!attempt.headersReceived) this.directHealth.advanceBackoff(started);
+        else if (attempt.replayable) this.backOffOperation(attempt.operation);
+      }
       if (!signInFailed && !attempt.replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
       if (!fallback) throw failure;
