@@ -115,7 +115,26 @@ afterEach(() => {
   clients.forEach(disposeMindroomTransports);
   clients.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   localStorage.clear();
+});
+
+it('refreshes and revokes discovery trust without remounting or changing focus', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    send.mockImplementation(async () => Response.json(agents(TEAM)));
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(isTrustedMindroomAgent(TEAM, VIEWER)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+  }
 });
 
 it('queries a hybrid room backend only once when it matches the deployment URL', async () => {

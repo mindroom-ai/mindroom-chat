@@ -58,7 +58,7 @@ describe.each([
     expect(classify({ ...state, type: SILENT_SCHEDULE_RUN_EVENT_TYPE }, room)).toBe(false);
   });
 
-  it('accepts a remote sender explicitly vouched for by the room’s trusted router', () => {
+  it('does not confer silent status through a foreign or unanchored roster', () => {
     const room = roomFor(FIRST);
     const router = '@steward:first.example';
     const rostered = '@custom_helper:second.example';
@@ -70,7 +70,7 @@ describe.each([
       state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
       state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [rostered] }),
     ]);
-    expect(classify(marked(rostered), room)).toBe(true);
+    expect(classify(marked(rostered), room)).toBe(false);
   });
 });
 

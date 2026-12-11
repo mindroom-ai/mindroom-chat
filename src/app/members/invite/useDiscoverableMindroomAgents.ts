@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { queryOptions, useQueries, type UseQueryResult } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useQueries,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { useComputerServicePreference } from '../../computer/computerServiceSettings';
@@ -37,6 +42,8 @@ const clientScope = (mx: MatrixClient) => {
 };
 
 type Roster = readonly string[] | 'unsupported';
+const rosterKey = (mx: MatrixClient, viewerId: string) =>
+  ['discoverable-mindroom-agents', clientScope(mx), viewerId] as const;
 
 const parseAgentIds = (body: unknown, viewerId: string): readonly string[] | undefined => {
   if (!isRecord(body) || !Array.isArray(body.agents)) return undefined;
@@ -56,8 +63,10 @@ const rosterOptions = (
 ) =>
   queryOptions<Roster>({
     // A hybrid route's foreground answer (including 404) must not stand in for its Matrix carrier.
-    queryKey: ['discoverable-mindroom-agents', clientScope(mx), viewerId, route.key, background],
+    queryKey: [...rosterKey(mx, viewerId), route.key, background],
     staleTime: (query) => (query.state.data === 'unsupported' ? UNSUPPORTED_CACHE_MS : CACHE_MS),
+    refetchInterval: (query) =>
+      query.state.data === 'unsupported' ? UNSUPPORTED_CACHE_MS : CACHE_MS,
     gcTime: UNSUPPORTED_CACHE_MS,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -190,6 +199,20 @@ export function DiscoverableMindroomAgentsFeature() {
 
 export const useKnownMindroomAgents = (): ReadonlySet<string> => {
   const mx = useMatrixClient();
-  const snapshot = () => getKnownMindroomAgents(mx.getUserId()) ?? EMPTY;
+  const client = useQueryClient();
+  const viewerId = mx.getAccessToken() ? mx.getUserId() : null;
+  useEffect(() => {
+    // Opening Invite should not wait for the shell's next refresh after a failed startup request.
+    if (viewerId)
+      void client.refetchQueries(
+        {
+          queryKey: rosterKey(mx, viewerId),
+          type: 'active',
+          predicate: (query) => query.isStale() || query.state.status === 'error',
+        },
+        { cancelRefetch: false }
+      );
+  }, [client, mx, viewerId]);
+  const snapshot = () => getKnownMindroomAgents(viewerId) ?? EMPTY;
   return useSyncExternalStore(subscribeAgentTrust, snapshot, snapshot);
 };

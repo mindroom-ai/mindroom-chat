@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { parseSubagentFrame, SUBAGENT_FRAME_EVENT_TYPE } from '../../matrix/protocol/subagentFrame';
 import { bindLiveFrames, SYNTHETIC_EVENT_ID_PREFIX } from './bindLiveReplyFrames';
 import { getSubagentRunStore, type SubagentRunStore } from './subagentRunStore';
@@ -24,7 +25,14 @@ export const bindSubagentFrames = (
       if (frame) store.ingest(roomId, sender, frame, Date.now());
     }
   );
+  const stopTrust = subscribeAgentTrust((roomId) => {
+    const viewer = mx.getUserId();
+    store.pruneUntrusted(roomId, (run) =>
+      isTrustedMindroomAgent(run.sender, viewer, mx.getRoom(run.roomId))
+    );
+  });
   return () => {
+    stopTrust();
     unbind();
     store.clear();
   };

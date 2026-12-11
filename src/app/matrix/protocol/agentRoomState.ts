@@ -9,6 +9,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { isMindroomAgentUserIdForViewer } from './agentIdentity';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from './agentTrustStore';
 import {
   isAgentTrustStateEvent,
   isMemberJoinedOrUnloaded,
@@ -47,6 +48,8 @@ export type AgentRoomStateOptions = {
    * account-wide / origin-sensitive state such as `io.mindroom.server`.
    */
   includeTrustedRoster?: boolean;
+  /** Use viewer-authenticated and anchored trust for room-scoped agent self-state. */
+  useRoomAwareTrust?: boolean;
 };
 
 /**
@@ -87,9 +90,19 @@ export const selectAgentSelfState = (
 export const agentRoomState = (
   room: Room,
   eventType: string,
-  { includeTrustedRoster = false }: AgentRoomStateOptions = {}
+  { includeTrustedRoster = false, useRoomAwareTrust = false }: AgentRoomStateOptions = {}
 ): MatrixEvent[] => {
   const events = room.currentState.getStateEvents(eventType);
+  if (useRoomAwareTrust)
+    return events.filter((event) => {
+      const sender = event.getSender();
+      return (
+        !!sender &&
+        event.getStateKey() === sender &&
+        isMemberJoinedOrUnloaded(room, sender) &&
+        isTrustedMindroomAgent(sender, room.myUserId, room)
+      );
+    });
   const needsTrustedRoster =
     includeTrustedRoster &&
     events.some((event) => {
@@ -118,13 +131,13 @@ const sameEvents = (a: MatrixEvent[], b: MatrixEvent[]): boolean =>
 const useAgentRoomStateEvents = (
   room: Room | null,
   eventType: string,
-  includeTrustedRoster = false
+  { includeTrustedRoster = false, useRoomAwareTrust = false }: AgentRoomStateOptions = {}
 ): MatrixEvent[] => {
   const [version, refresh] = useForceUpdate();
   const events = useMemo(() => {
     void version;
-    return room ? agentRoomState(room, eventType, { includeTrustedRoster }) : [];
-  }, [room, eventType, includeTrustedRoster, version]);
+    return room ? agentRoomState(room, eventType, { includeTrustedRoster, useRoomAwareTrust }) : [];
+  }, [room, eventType, includeTrustedRoster, useRoomAwareTrust, version]);
   const renderedEvents = useRef(events);
   // Synchronously with the commit, so an event that lands before passive effects compares with what is shown.
   useLayoutEffect(() => {
@@ -143,12 +156,13 @@ const useAgentRoomStateEvents = (
       if (
         !isMindroomAgentUserIdForViewer(userId, room.myUserId) &&
         !renderedEvents.current.some((e) => e.getSender() === userId) &&
+        !(useRoomAwareTrust && isTrustedMindroomAgent(userId, room.myUserId, room)) &&
         !(includeTrustedRoster && roomTrustedAgents(room).has(userId))
       )
         return;
       if (
         !sameEvents(
-          agentRoomState(room, eventType, { includeTrustedRoster }),
+          agentRoomState(room, eventType, { includeTrustedRoster, useRoomAwareTrust }),
           renderedEvents.current
         )
       )
@@ -157,17 +171,26 @@ const useAgentRoomStateEvents = (
     room.on(RoomStateEvent.Events, onState);
     room.on(RoomStateEvent.Members, onMember);
     room.on(RoomEvent.CurrentStateUpdated, refresh);
+    const stopTrust = useRoomAwareTrust
+      ? subscribeAgentTrust((id) => {
+          if (!id || id === room.roomId) refresh();
+        })
+      : undefined;
     // Catch state or membership updates that landed between render and passive effect attachment.
     if (
-      !sameEvents(agentRoomState(room, eventType, { includeTrustedRoster }), renderedEvents.current)
+      !sameEvents(
+        agentRoomState(room, eventType, { includeTrustedRoster, useRoomAwareTrust }),
+        renderedEvents.current
+      )
     )
       refresh();
     return () => {
+      stopTrust?.();
       room.removeListener(RoomStateEvent.Events, onState);
       room.removeListener(RoomStateEvent.Members, onMember);
       room.removeListener(RoomEvent.CurrentStateUpdated, refresh);
     };
-  }, [room, eventType, includeTrustedRoster, refresh]);
+  }, [room, eventType, includeTrustedRoster, useRoomAwareTrust, refresh]);
   return events;
 };
 
@@ -178,6 +201,6 @@ export const useAgentRoomState = <T>(
   select: (events: MatrixEvent[]) => T,
   options?: AgentRoomStateOptions
 ): T => {
-  const events = useAgentRoomStateEvents(room, eventType, options?.includeTrustedRoster ?? false);
+  const events = useAgentRoomStateEvents(room, eventType, options);
   return useMemo(() => select(events), [select, events]);
 };
