@@ -74,11 +74,11 @@ const appliedThemeName = (): ThemeName => {
 export const useThemeName = (): ThemeName =>
   useSyncExternalStore(subscribeAppliedTheme, appliedThemeName);
 
-// Vanilla Extract serializes the palette values, not their frozen state.
-Object.values(themePalettes).forEach((palette) => Object.freeze(palette));
-
 /** The active theme's resolved colours, frozen and shared by all consumers. */
-export const useThemePalette = (): ThemePalette => themePalettes[useThemeName()];
+export const useThemePalette = (): ThemePalette =>
+  // Vanilla Extract doesn't serialize the frozen state. Freeze here so other SDK exports
+  // don't pull the palette table into the bundle.
+  Object.freeze(themePalettes[useThemeName()]);
 
 /** `html` with only what the app keeps of a message's HTML, under the app's default policy. */
 export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);

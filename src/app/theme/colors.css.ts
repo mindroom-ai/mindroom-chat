@@ -1249,30 +1249,6 @@ const tokyoNightPalette: Palette = {
   },
 };
 
-export const lightTheme = createTheme(color, lightPalette);
-export const silverTheme = createTheme(color, silverPalette);
-export const sakuraTheme = createTheme(color, sakuraPalette);
-export const matchaTheme = createTheme(color, matchaPalette);
-export const catppuccinLatteTheme = createTheme(color, catppuccinLattePalette);
-export const gruvboxLightTheme = createTheme(color, gruvboxLightPalette);
-export const solarizedLightTheme = createTheme(color, solarizedLightPalette);
-export const darkTheme = createTheme(color, darkPalette);
-export const midnightTheme = createTheme(color, midnightPalette);
-export const butterTheme = createTheme(color, butterPalette);
-export const greenTheme = createTheme(color, greenPalette);
-export const orangeTheme = createTheme(color, orangePalette);
-export const blackTheme = createTheme(color, blackPalette);
-export const oceanTheme = createTheme(color, oceanPalette);
-export const wineTheme = createTheme(color, winePalette);
-export const synthwaveTheme = createTheme(color, synthwavePalette);
-export const catppuccinMochaTheme = createTheme(color, catppuccinMochaPalette);
-export const draculaTheme = createTheme(color, draculaPalette);
-export const gruvboxDarkTheme = createTheme(color, gruvboxDarkPalette);
-export const nordTheme = createTheme(color, nordPalette);
-export const rosePineTheme = createTheme(color, rosePinePalette);
-export const solarizedDarkTheme = createTheme(color, solarizedDarkPalette);
-export const tokyoNightTheme = createTheme(color, tokyoNightPalette);
-
 const palettesByName: Record<ThemeName, Palette> = {
   light: lightPalette,
   silver: silverPalette,
@@ -1299,10 +1275,16 @@ const palettesByName: Record<ThemeName, Palette> = {
   tokyoNight: tokyoNightPalette,
 };
 
-const mapPalettes = <T>(project: (palette: Palette) => T): Record<ThemeName, T> =>
+const mapPalettes = <T>(project: (palette: Palette, name: string) => T): Record<ThemeName, T> =>
   Object.fromEntries(
-    Object.entries(palettesByName).map(([name, palette]) => [name, project(palette)])
+    Object.entries(palettesByName).map(([name, palette]) => [name, project(palette, name)])
   ) as Record<ThemeName, T>;
+
+export const themeClasses: Record<ThemeName, string> = mapPalettes((palette, name) =>
+  createTheme(color, palette, `${name}Theme`)
+);
+export const lightTheme = themeClasses.light;
+export const darkTheme = themeClasses.dark;
 
 /** Each theme's page colour, its Background.Container, which the document shows behind the app. */
 export const pageColors = mapPalettes((palette) => palette.Background.Container);
