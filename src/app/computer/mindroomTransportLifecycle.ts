@@ -64,11 +64,8 @@ export class DirectOriginHealth {
     if (!force && Date.now() < started.retryAt) return undefined;
     const stop = new AbortController();
     const deadline = abortDeadline(STATUS_READ_TIMEOUTS.directTimeoutMs, stop.signal);
-    let signInFailed = false;
     const pending = direct
-      .send('/api/plugins', { method: 'GET', signal: deadline.signal }, () => {
-        signInFailed = true;
-      })
+      .send('/api/plugins', { method: 'GET', signal: deadline.signal })
       .then(
         () => {
           // Any target HTTP response proves reachability; abort the unused response body.
@@ -77,8 +74,8 @@ export class DirectOriginHealth {
         },
         (error: unknown) => {
           if (stop.signal.aborted) return undefined;
+          // Target HTTP replies resolve; a nonzero error here comes from session acquisition.
           if (
-            signInFailed &&
             error instanceof MindroomServerError &&
             error.status !== 0 &&
             error.status !== 403 &&

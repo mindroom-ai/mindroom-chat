@@ -292,21 +292,24 @@ export class MindroomTransport {
         if (!canDiscover || matrixReady) return { carrier: 'matrix', raced: matrixReady };
 
         // Race only validation. The usual replay rules still apply after selecting a route.
-        const probe = this.waitForProbe(direct, true, race.signal).then((ready) => {
-          if (!ready) throw noDirect();
-          return 'direct' as const;
-        });
+        const probe = this.waitForProbe(direct, true, race.signal).then(
+          (ready) => {
+            if (!ready) throw noDirect();
+            return 'direct' as const;
+          },
+          (error: unknown) => {
+            // An explicit refusal decides the request; Promise.any must not discard it.
+            if (error instanceof MindroomServerError && error.status !== 0)
+              return { refusal: error };
+            throw error;
+          }
+        );
         const winner = await untilAborted(Promise.any([startDiscover(), probe]), signal);
         this.checkDispatch(signal);
+        if (typeof winner !== 'string') throw winner.refusal;
         return { carrier: winner, raced: true };
       } catch (error) {
-        if (error instanceof AggregateError) {
-          const failures = error.errors as unknown[];
-          const refusal = failures.find(
-            (item) => item instanceof MindroomServerError && item.status !== 0
-          );
-          throw refusal ?? failures[0];
-        }
+        if (error instanceof AggregateError) throw (error.errors as unknown[])[0];
         throw error;
       } finally {
         raceStop.abort();
@@ -360,11 +363,9 @@ export class MindroomTransport {
       selection = await this.resolveWriteCarrier(direct, init, startedAt, hedgeRetryAt);
       this.checkDispatch(init.signal);
     }
-    const skipDirect = selection?.carrier === 'matrix';
-    const backedOff =
-      canFallback &&
-      !selection &&
-      Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
+    const useMatrixFirst = selection
+      ? selection.carrier === 'matrix'
+      : canFallback && Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
     const warm = !init.background && (this.matrix?.hasPeer || this.matrix?.advertised);
     const sendMatrix = (signal = init.signal) => {
       this.checkDispatch(signal);
@@ -375,7 +376,7 @@ export class MindroomTransport {
     };
     const consumeMatrix = (response: Response, signal?: AbortSignal | null) =>
       untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
-    if (direct && carrier !== 'matrix' && !backedOff && !skipDirect) {
+    if (direct && carrier !== 'matrix' && !useMatrixFirst) {
       const timeout =
         init.directTimeoutMs ?? init.timeoutMs ?? (githubPath ? DEFAULT_TIMEOUT_MS : undefined);
       const attemptMs = buffered && Number.isFinite(timeout) ? timeout : undefined;
@@ -441,11 +442,7 @@ export class MindroomTransport {
     try {
       response = await sendMatrix();
     } catch (error) {
-      if (
-        !canFallback ||
-        (!backedOff && !skipDirect) ||
-        !(error instanceof MatrixHttpDiscoveryError)
-      )
+      if (!canFallback || !useMatrixFirst || !(error instanceof MatrixHttpDiscoveryError))
         throw error;
       this.checkDispatch(init.signal);
       // A stale cached peer (or legacy carrier) may never have raced direct validation.

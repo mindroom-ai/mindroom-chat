@@ -617,6 +617,72 @@ it.each(['JSON', 'stalled'] as const)(
   }
 );
 
+it('preserves a renewal refusal after a cached bearer fails the reconnect probe', async () => {
+  const { matrix, direct, transport, callPath } = realHybrid();
+  const body = { error: 'Sign-in refused' };
+  try {
+    await transport.request(PATH); // Cache the HTTPS bearer and mark the origin hybrid.
+    await transport.send(getPath, { carrier: 'matrix' }); // An authenticated peer is available.
+    window.dispatchEvent(new Event('online'));
+    direct.request.mockClear();
+    direct.target.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    direct.signIn.mockResolvedValueOnce(Response.json(body, { status: 401 }));
+
+    await expect(transport.request(callPath, { method: 'POST' })).rejects.toMatchObject({
+      name: 'MindroomServerError',
+      status: 401,
+      body,
+      outcomeUnknown: undefined,
+    });
+    expect(direct.request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`${ORIGIN}/api/plugins`, 'GET'],
+      [`${ORIGIN}/api/client-sessions`, 'POST'],
+    ]);
+    expect(matrix.put).toHaveBeenCalledOnce(); // The initial GET, no mutation.
+  } finally {
+    closeClient(matrix.mx);
+  }
+});
+
+it('stops a forced probe race on explicit sign-in refusal even when cold Matrix can answer', async () => {
+  vi.useFakeTimers();
+  const { matrix, direct, transport, callPath } = realHybrid();
+  const body = { error: 'Sign-in refused' };
+  try {
+    // Put HTTPS in backoff while leaving Matrix cold.
+    const seed = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json({}));
+    direct.signIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await transport.send(PATH);
+    seed.mockRestore();
+
+    const answerHello = matrix.onHello.getMockImplementation()!;
+    matrix.onHello.mockImplementation((request, recipients) => {
+      setTimeout(() => answerHello(request, recipients), 2_000);
+    });
+    direct.signIn.mockImplementationOnce(() =>
+      after(1_000, () => Response.json(body, { status: 401 }))
+    );
+    const refused = vi.fn<(error: unknown) => void>();
+    void transport.request(callPath, { method: 'POST' }).catch(refused);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(refused).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 401, body, outcomeUnknown: undefined })
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(matrix.put).not.toHaveBeenCalled();
+    expect(direct.target).not.toHaveBeenCalled();
+    const hellos = matrix.hellos.length;
+    expect(hellos).toBeGreaterThan(0);
+    await transport.send(getPath, { carrier: 'matrix' });
+    expect(matrix.hellos).toHaveLength(hellos); // The cold hello succeeded and was cached.
+  } finally {
+    closeClient(matrix.mx);
+  }
+});
+
 it.each(['healthy', 'backed off'] as const)(
   'never dispatches a queued HTTPS write after client close (%s)',
   async (health) => {
