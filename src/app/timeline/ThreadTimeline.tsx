@@ -93,6 +93,7 @@ import { isPluginHiddenRow } from './pluginHiddenRows';
 import {
   createGroupedReplyAboveVirtualizer,
   createGroupedTurnContentLookup,
+  usePluginGroupAnchorMeasurements,
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import {
@@ -844,6 +845,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     virtualizer,
     threadEvents,
     turnFolds.view,
+    estimateSize,
+    threadLeadingOffset
+  );
+  usePluginGroupAnchorMeasurements(
+    virtualizer,
+    threadEvents,
+    pluginGroups,
+    threadHiddenIds,
     estimateSize,
     threadLeadingOffset
   );

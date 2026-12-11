@@ -29,7 +29,7 @@ import {
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
-import { usePluginGroupPlan } from './pluginMessageGroups';
+import { usePluginGroupAnchorMeasurements, usePluginGroupPlan } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
@@ -515,6 +515,14 @@ export function RoomRowsTimeline({
   useThreadApprovalRowMeasurements(
     virtualizer,
     roomWindowRows,
+    groupedTailIds ?? EMPTY_IDS,
+    estimateSize,
+    roomLeadingOffset
+  );
+  usePluginGroupAnchorMeasurements(
+    virtualizer,
+    roomWindowRows,
+    pluginGroups,
     groupedTailIds ?? EMPTY_IDS,
     estimateSize,
     roomLeadingOffset

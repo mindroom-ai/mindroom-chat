@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { Virtualizer } from '@tanstack/react-virtual';
 import { act, renderHook } from '@testing-library/react';
 import {
   EventStatus,
@@ -7,12 +8,19 @@ import {
   type IEvent,
   type Thread,
 } from 'matrix-js-sdk';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { LIVE_ACTIVITY_KEY } from '../messages/live/useLiveReplyContent';
 import type { MessageRenderer, PluginEvent } from '../plugins/messageRenderers';
-import { createGroupedReplyAboveVirtualizer, planPluginMessageGroups } from './pluginMessageGroups';
+import {
+  createGroupedReplyAboveVirtualizer,
+  planPluginMessageGroups,
+  usePluginGroupAnchorMeasurements,
+  type PluginMessageGroupPlan,
+} from './pluginMessageGroups';
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -101,6 +109,7 @@ it('does not visit events when grouping is disabled or there are no enabled grou
 
 it('uses the trimmed key of the winning renderer and latest edit, skipping hidden or rowless events', () => {
   const patch = edit();
+  patch.event.content![SOURCE_KIND_KEY] = 'scheduled'; // An edit does not start a turn.
   const input = rows([
     event('$head', { content: { ...content, batch: ' a ' } }),
     event('$hidden'),
@@ -130,6 +139,56 @@ it('does not group when the winning renderer has no group but a later renderer d
   const input = rows([event('$head'), event('$tail')]);
   expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
   expect(key).not.toHaveBeenCalled();
+});
+
+it.each(['scheduled', 'external_trigger', 'reactive_trigger', 'hook_dispatch', 'hook'])(
+  'keeps adjacent %s prompts separate',
+  (kind) => {
+    const prompt = {
+      ...content,
+      [SOURCE_KIND_KEY]: kind,
+      ...(kind === 'hook' && { 'com.mindroom.original_sender': '@person:example.org' }),
+    };
+    const input = rows([
+      event('$before'),
+      event('$prompt1', { content: prompt }),
+      event('$prompt2', { content: prompt }),
+      event('$head'),
+      event('$tail'),
+    ]);
+    const plan = planPluginMessageGroups(input, undefined);
+    expect([...plan.anchorByTail]).toEqual([['$tail', '$head']]);
+    expect(key.mock.calls.map(([row]) => row.eventId)).toEqual(['$before', '$head', '$tail']);
+  }
+);
+
+it.each(['rowless', 'hidden'])('splits a group at a %s silent schedule wake-up', (visibility) => {
+  const wake = event('$wake', {
+    type: visibility === 'rowless' ? SILENT_SCHEDULE_TRIGGER_EVENT_TYPE : 'm.room.message',
+    content: { ...content, [SOURCE_KIND_KEY]: 'silent_scheduled' },
+  });
+  const input = rows([event('$a'), event('$b'), wake, event('$c'), event('$d')]);
+  if (visibility === 'hidden') input.isHidden = (e) => e === wake;
+  const plan = planPluginMessageGroups(input, undefined);
+  expect([...plan.anchorByTail]).toEqual([
+    ['$b', '$a'],
+    ['$d', '$c'],
+  ]);
+});
+
+it('groups ordinary same-person messages and a plain hook with a server-trusted renderer', () => {
+  registry[0]!.messageRenderers = [{ ...render, trust: 'server' }];
+  const sender = '@person:example.org';
+  const input = rows([
+    event('$head', { sender }),
+    event('$tail', { sender }),
+    event('$hook', { sender, content: { ...content, [SOURCE_KIND_KEY]: 'hook' } }),
+  ]);
+  const plan = planPluginMessageGroups(input, undefined);
+  expect([...plan.anchorByTail]).toEqual([
+    ['$tail', '$head'],
+    ['$hook', '$head'],
+  ]);
 });
 
 it('changes the group boundary reset key only when member IDs or content change', () => {
@@ -364,6 +423,72 @@ it.each<Split>([
   expect(key).toHaveBeenCalledTimes(2);
 });
 
+describe('usePluginGroupAnchorMeasurements', () => {
+  const setup = (anchor?: HTMLElement) => {
+    const input = {
+      ...rows([event('$before'), event('$head'), event('$tail'), event('$last')]),
+      pinnedIds: blocked('$before'),
+    };
+    const plan = planPluginMessageGroups(input, undefined);
+    const resizeItem = vi.fn();
+    const virtualizer = {
+      elementsCache: new Map(anchor ? [['$head', anchor]] : []),
+      resizeItem,
+    } as unknown as Virtualizer<HTMLDivElement, Element>;
+    type Props = {
+      plan: PluginMessageGroupPlan | undefined;
+      hiddenIds: ReadonlySet<string>;
+      estimate: (index: number) => number;
+    };
+    const { rerender } = renderHook<void, Props>(
+      ({ plan: next, hiddenIds, estimate }: Props) =>
+        usePluginGroupAnchorMeasurements(virtualizer, input.events, next, hiddenIds, estimate, 1),
+      { initialProps: { plan, hiddenIds: plan.hiddenEventIds, estimate: () => 24 } }
+    );
+    resizeItem.mockClear();
+    const update = (next: PluginMessageGroupPlan | undefined, hiddenIds = next?.hiddenEventIds) =>
+      rerender({ plan: next, hiddenIds: hiddenIds ?? new Set(), estimate: (index) => 40 + index });
+    return { input, resizeItem, update };
+  };
+
+  it('resets an unmounted anchor to its fresh estimate when its group dissolves', () => {
+    const { resizeItem, update } = setup();
+    update(undefined);
+    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(2, 42);
+  });
+
+  it('resets a detached anchor to its fresh estimate when its membership changes', () => {
+    const { input, resizeItem, update } = setup(document.createElement('div'));
+    update(
+      planPluginMessageGroups({ ...input, pinnedIds: new Set(['$before', '$last']) }, undefined)
+    );
+    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(2, 42);
+  });
+
+  it('lets a connected anchor measure itself when its group dissolves', () => {
+    const anchor = document.body.appendChild(document.createElement('div'));
+    try {
+      const { resizeItem, update } = setup(anchor);
+      update(undefined);
+      expect(resizeItem).not.toHaveBeenCalled();
+    } finally {
+      anchor.remove();
+    }
+  });
+
+  it('does not reset an anchor with an unchanged content key', () => {
+    const { input, resizeItem, update } = setup();
+    update(planPluginMessageGroups(input, undefined));
+    expect(resizeItem).not.toHaveBeenCalled();
+  });
+
+  it('does not reset a former anchor that is now hidden', () => {
+    const { resizeItem, update } = setup();
+    update(undefined, blocked('$head'));
+    expect(resizeItem).not.toHaveBeenCalled();
+  });
+});
+
 const appendTile = (inner: HTMLElement, id: string) => {
   const tile = inner.appendChild(document.createElement('div'));
   const append = (eventId: string) => {
@@ -373,6 +498,13 @@ const appendTile = (inner: HTMLElement, id: string) => {
   };
   return { tile, head: append(id), append };
 };
+
+const groupTailIds = ['$tail1', '$tail2', '$tail3', '$tail4'];
+const multiMemberPlan = () =>
+  planPluginMessageGroups(
+    rows([event('$head'), ...groupTailIds.map((id) => event(id))]),
+    undefined
+  );
 
 it.each([
   { label: 'only the day divider is readable', top: 280, bottom: 350, exposed: false },
@@ -393,14 +525,21 @@ it.each([
     tile.prepend(divider);
     tile.getBoundingClientRect = () => new DOMRect(0, top - 30, 200, bottom - top + 30);
     head.getBoundingClientRect = () => new DOMRect(0, top, 200, bottom - top);
-    const plan = planPluginMessageGroups(rows([event('$head'), event('$tail')]), undefined);
+    const scan = vi.spyOn(tile, 'querySelectorAll');
+    const plan = multiMemberPlan();
     const virtualizer = { elementsCache: new Map([['$head', tile]]) };
 
     const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan, scroller);
-    expect(grouped.elementsCache.get('$tail')).toBe(exposed ? head : undefined);
-    expect(virtualizer.elementsCache.has('$tail')).toBe(false);
+    const targets = grouped.elementsCache;
+    expect(scan).toHaveBeenCalledExactlyOnceWith('[data-message-id]');
     const withoutScroller = createGroupedReplyAboveVirtualizer(virtualizer, plan, null);
-    expect(withoutScroller.elementsCache.has('$tail')).toBe(false);
+    const withoutBounds = withoutScroller.elementsCache;
+    expect(scan).toHaveBeenCalledTimes(2);
+    for (const id of groupTailIds) {
+      expect(targets.get(id)).toBe(exposed ? head : undefined);
+      expect(virtualizer.elementsCache.has(id)).toBe(false);
+      expect(withoutBounds.has(id)).toBe(false);
+    }
   } finally {
     scroller.remove();
   }
@@ -409,17 +548,25 @@ it.each([
 it('uses the exact member bounds for mounted fallback rows, even without scroll bounds', () => {
   const inner = document.createElement('div');
   const { tile, head, append } = appendTile(inner, '$head');
-  const tail = append('$tail');
   head.getBoundingClientRect = () => new DOMRect(0, 280, 200, 70);
-  tail.getBoundingClientRect = () => new DOMRect(0, 350, 200, 20);
-  const plan = planPluginMessageGroups(rows([event('$head'), event('$tail')]), undefined);
+  const tails = groupTailIds.map((id, index) => {
+    const tail = append(id);
+    tail.getBoundingClientRect = () => new DOMRect(0, 350 + index * 20, 200, 20);
+    return { id, tail };
+  });
+  const scan = vi.spyOn(tile, 'querySelectorAll');
+  const plan = multiMemberPlan();
   const virtualizer = { elementsCache: new Map([['$head', tile]]) };
   const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan, null);
-  const target = grouped.elementsCache.get('$tail');
+  const targets = grouped.elementsCache;
+  expect(scan).toHaveBeenCalledExactlyOnceWith('[data-message-id]');
 
-  expect(target).toBe(tile);
-  expect(getEventElementById(target, '$tail')).toBe(tail);
-  expect(virtualizer.elementsCache.has('$tail')).toBe(false);
+  for (const { id, tail } of tails) {
+    const target = targets.get(id);
+    expect(target).toBe(tile);
+    expect(getEventElementById(target, id)).toBe(tail);
+    expect(virtualizer.elementsCache.has(id)).toBe(false);
+  }
 });
 
 it('withholds a finish receipt until the unread group trailing edge is readable', async () => {

@@ -1,13 +1,10 @@
-import type { VirtualItem } from '@tanstack/react-virtual';
-import { useMemo } from 'react';
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { EventStatus, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import {
-  getEventElementById,
-  shouldRenderUnreadDividerAt,
-} from '../event-store/timeline/timelineScrollUtils';
+import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
@@ -15,11 +12,13 @@ import {
 import { isAwaitingDecryption } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { readReplyPhase } from '../matrix/protocol/aiRun';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
   getEventReactions,
   getLatestMessageContent,
   hasUndecryptedNewerEdit,
+  reactionOrEditEvent,
 } from '../matrix/room';
 import { shouldShowSteeredSeam } from '../messages/agent-run/steeredSeamVisibility';
 import type { InlineSecretRequestPlan } from '../messages/inlineSecretRequests';
@@ -105,6 +104,18 @@ const hasOverlay = (rows: GroupRows, id: string): boolean =>
   !!rows.secretRequestPlan?.byReply.has(id) ||
   !!rows.workflowRunShelves?.byAnchor.has(id);
 
+// Match startsTurn's wake-up check without treating ordinary person messages as barriers.
+const isAutomationTurnStart = (event: MatrixEvent): boolean => {
+  if (reactionOrEditEvent(event)) return false;
+  const content = event.getOriginalContent();
+  const kind = content[SOURCE_KIND_KEY];
+  return (
+    typeof kind === 'string' &&
+    (/^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/.test(kind) ||
+      (kind === 'hook' && 'com.mindroom.original_sender' in content))
+  );
+};
+
 /** A single chronological pass over the loaded rows, without changing their positions. */
 export const planPluginMessageGroups = (
   rows: GroupRows,
@@ -143,13 +154,16 @@ export const planPluginMessageGroups = (
     const eventId = event.getId();
     if (!eventId) return;
     const foldBreak = rows.isFoldBreak?.(eventId);
+    const automationTurnStart = isAutomationTurnStart(event);
     if (
       !foldBreak &&
       (isRowlessTimelineEvent(event) ||
         rows.workflowRunShelves?.hiddenEventIds.has(eventId) ||
         rows.isHidden(event))
-    )
+    ) {
+      if (automationTurnStart) flush();
       return;
+    }
     const eventAbsoluteIndex = rows.getAbsoluteIndex?.(index);
     if (
       shouldRenderUnreadDividerAt({
@@ -165,6 +179,7 @@ export const planPluginMessageGroups = (
     const type = event.getType();
     if (
       foldBreak ||
+      automationTurnStart ||
       !sender ||
       event.getStateKey() !== undefined ||
       getTimelineMessageKind(type) !== 'message' ||
@@ -253,6 +268,38 @@ export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean) => {
   }, [config, enabled, rows]);
 };
 
+/** Reset stale offscreen anchor sizes when their group changes. Mounted rows measure themselves. */
+export const usePluginGroupAnchorMeasurements = (
+  virtualizer: Virtualizer<HTMLDivElement, Element>,
+  events: readonly MatrixEvent[],
+  plan: PluginMessageGroupPlan | undefined,
+  hiddenIds: ReadonlySet<string>,
+  estimate: (index: number) => number,
+  indexOffset = 0
+): void => {
+  const estimateRef = useRef(estimate);
+  estimateRef.current = estimate;
+  const previous = useRef<PluginMessageGroupPlan['byAnchor']>(NO_PLUGIN_GROUPS.byAnchor);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    const current = plan?.byAnchor ?? NO_PLUGIN_GROUPS.byAnchor;
+    previous.current = current;
+    if (before.size === 0 && current.size === 0) return;
+    events.forEach((event, index) => {
+      const id = event.getId();
+      if (
+        id &&
+        !hiddenIds.has(id) &&
+        before.get(id)?.contentKey !== current.get(id)?.contentKey &&
+        !virtualizer.elementsCache.get(id)?.isConnected
+      ) {
+        const itemIndex = index + indexOffset;
+        virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
+      }
+    });
+  }, [virtualizer, events, plan, hiddenIds, indexOffset]);
+};
+
 /** Turn detection uses normalized plugin content, including that of absorbed tails. */
 export const createGroupedTurnContentLookup = (
   getRowContent: (event: MatrixEvent) => Record<string, unknown>,
@@ -285,12 +332,17 @@ export const createGroupedReplyAboveVirtualizer = <
         if (typeof id !== 'string') continue;
         const group = plan.byAnchor.get(id);
         if (!group) continue;
-        const anchorTarget = getEventElementById(tile, id) ?? tile;
+        const targets = new Map<string, HTMLElement>();
+        for (const element of tile.querySelectorAll<HTMLElement>('[data-message-id]')) {
+          const targetId = element.getAttribute('data-message-id');
+          if (targetId && !targets.has(targetId)) targets.set(targetId, element);
+        }
+        const anchorTarget = targets.get(id) ?? tile;
         let anchorReadable: boolean | undefined;
         for (const {
           pluginEvent: { eventId },
         } of group.members.slice(1)) {
-          if (getEventElementById(tile, eventId)) {
+          if (targets.has(eventId)) {
             tiles.set(eventId, tile);
           } else {
             // A unified card does not expose each member. Wait for its trailing edge.
