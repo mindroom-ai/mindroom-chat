@@ -63,6 +63,7 @@ const makeRoomEvent = (eventId: string, threadRootId?: string) =>
 const makeTimeline = (events: unknown[]) =>
   ({
     getEvents: () => events,
+    getBackwardPaginationTokenForCache: () => 'before-token',
     getPaginationToken: (direction: Direction) =>
       direction === Direction.Backward ? 'before-token' : undefined,
     setPaginationToken: vi.fn(),

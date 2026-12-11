@@ -1114,7 +1114,7 @@ index f75db56b7..376564e94 100644
       * Determine where two events appear in the timeline relative to one another
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
-index 47f49ab2e..27f1389bc 100644
+index 47f49ab2e..e8416f973 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 @@ -20,6 +20,7 @@ import { logger } from "../logger.js";
@@ -1354,7 +1354,7 @@ index 47f49ab2e..27f1389bc 100644
          continue; // abort splicing - try next event
        }
        timeline.setNeighbouringTimeline(existingTimeline, direction);
-@@ -434,20 +531,34 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -434,20 +531,39 @@ export class EventTimelineSet extends TypedEventEmitter {
        didUpdate = true;
      }
  
@@ -1367,13 +1367,15 @@ index 47f49ab2e..27f1389bc 100644
      // new information, we update the pagination token for whatever
      // timeline we ended up on.
 -    if (lastEventWasNew || !didUpdate) {
-+    // A backward page from the live chain can restore a stopped edge if it ends at that edge.
++    const unanchored = toStartOfTimeline && timeline.hasUnanchoredBackwardPaginationToken();
++    const lastEventId = events.at(-1)?.getId();
++    // A page that reconnects a stopped edge can continue even if it ends inside that segment.
 +    const reconnectedBackEdge =
-+      toStartOfTimeline &&
++      unanchored &&
 +      typeof paginationToken === "string" &&
-+      timeline.isBackPaginationStoppedAtLiveBarrier() &&
++      lastEventId !== undefined &&
++      this._eventIdToTimeline.get(lastEventId) === timeline &&
 +      !timeline.getNeighbouringTimeline(direction) &&
-+      events.at(-1)?.getId() === timeline.getEvents()[0]?.getId() &&
 +      this.isTimelineInLiveChain(timeline);
 +    if (lastEventWasNew || !didUpdate || reconnectedBackEdge) {
        if (direction === EventTimeline.FORWARDS && timeline === this.liveTimeline) {
@@ -1385,13 +1387,17 @@ index 47f49ab2e..27f1389bc 100644
 -        return;
 +        return false;
        }
-       timeline.setPaginationToken(paginationToken ?? null, direction);
+-      timeline.setPaginationToken(paginationToken ?? null, direction);
++      // A cache page without cursor proof must not replace an in-progress recovery cursor.
++      if (unanchored && paginationToken === undefined) return true;
++      const reachedStart = lastEventId !== undefined && lastEventId === timeline.getEvents()[0]?.getId();
++      timeline.setPaginationToken(paginationToken ?? null, direction, unanchored && !reachedStart);
      }
 +    return true;
    }
  
    /**
-@@ -469,7 +580,11 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -469,7 +585,11 @@ export class EventTimelineSet extends TypedEventEmitter {
          return;
        }
      }
@@ -1404,7 +1410,7 @@ index 47f49ab2e..27f1389bc 100644
      if (timeline) {
        if (duplicateStrategy === DuplicateStrategy.Replace) {
          debuglog("EventTimelineSet.addLiveEvent: replacing duplicate event " + event.getId());
-@@ -492,6 +607,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -492,6 +612,7 @@ export class EventTimelineSet extends TypedEventEmitter {
        }
        return;
      }
@@ -1412,7 +1418,7 @@ index 47f49ab2e..27f1389bc 100644
      this.addEventToTimeline(event, this.liveTimeline, {
        toStartOfTimeline: false,
        fromCache,
-@@ -527,6 +643,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -527,6 +648,7 @@ export class EventTimelineSet extends TypedEventEmitter {
                  "in timelineSet(threadId=${this.thread?.id})`);
      }
      const eventId = event.getId();
@@ -1420,7 +1426,7 @@ index 47f49ab2e..27f1389bc 100644
      this.relations.aggregateParentEvent(event);
      this.relations.aggregateChildEvent(event, this);
  
-@@ -543,6 +660,13 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -543,6 +665,13 @@ export class EventTimelineSet extends TypedEventEmitter {
        logger.warn(`EventTimelineSet.addEventToTimeline: Ignoring ${eventDebugString} that does not belong ` + `in timeline=${timeline.toString()} timelineSet(threadId=${this.thread?.id})`);
        return;
      }
@@ -1434,7 +1440,7 @@ index 47f49ab2e..27f1389bc 100644
      timeline.addEvent(event, {
        toStartOfTimeline,
        roomState,
-@@ -589,6 +713,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -589,6 +718,7 @@ export class EventTimelineSet extends TypedEventEmitter {
                  "in timelineSet(threadId=${this.thread?.id})`);
      }
      const eventId = event.getId();
@@ -1442,7 +1448,7 @@ index 47f49ab2e..27f1389bc 100644
      this.relations.aggregateParentEvent(event);
      this.relations.aggregateChildEvent(event, this);
  
-@@ -606,6 +731,13 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -606,6 +736,13 @@ export class EventTimelineSet extends TypedEventEmitter {
        return;
      }
  
@@ -1456,7 +1462,7 @@ index 47f49ab2e..27f1389bc 100644
      // Find the event that this event is related to - the "parent"
      const parentEventId = event.relationEventId;
      if (!parentEventId) {
-@@ -622,9 +754,9 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -622,9 +759,9 @@ export class EventTimelineSet extends TypedEventEmitter {
      const parentEvent = this.findEventById(parentEventId);
      const timelineEvents = timeline.getEvents();
  
@@ -1469,7 +1475,7 @@ index 47f49ab2e..27f1389bc 100644
      let insertIndex = parentIndex;
      for (; insertIndex < timelineEvents.length; insertIndex++) {
        const nextEvent = timelineEvents[insertIndex];
-@@ -668,6 +800,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -668,6 +805,7 @@ export class EventTimelineSet extends TypedEventEmitter {
        this._eventIdToTimeline.delete(oldEventId);
        this._eventIdToTimeline.set(newEventId, existingTimeline);
      } else if (!this.filter || this.filter.filterRoomTimeline([localEvent]).length) {
@@ -1477,7 +1483,7 @@ index 47f49ab2e..27f1389bc 100644
        this.addEventToTimeline(localEvent, this.liveTimeline, {
          toStartOfTimeline: false,
          addToState: false
-@@ -699,6 +832,20 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -699,6 +837,20 @@ export class EventTimelineSet extends TypedEventEmitter {
      return removed;
    }
  
@@ -1498,7 +1504,7 @@ index 47f49ab2e..27f1389bc 100644
    /**
     * Determine where two events appear in the timeline relative to one another
     *
-@@ -752,23 +899,15 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -752,23 +904,15 @@ export class EventTimelineSet extends TypedEventEmitter {
      // linkedlist to see which comes first.
  
      // first work forwards from timeline1
@@ -1529,7 +1535,7 @@ index 47f49ab2e..27f1389bc 100644
  
      // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts b/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
-index 3dfd2fa39..62e1dc166 100644
+index 3dfd2fa39..6ed7f9ea1 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
 @@ -45,10 +45,13 @@ export declare class EventTimeline {
@@ -1542,26 +1548,31 @@ index 3dfd2fa39..62e1dc166 100644
      private endState?;
      private startToken;
      private endToken;
-+    private backPaginationStoppedAtLiveBarrier;
++    private backwardPaginationTokenUnanchored;
      private prevTimeline;
      private nextTimeline;
      paginationRequests: Record<Direction, Promise<boolean> | null>;
-@@ -166,6 +169,14 @@ export declare class EventTimeline {
+@@ -164,8 +167,17 @@ export declare class EventTimeline {
+      * @param direction -    EventTimeline.BACKWARDS to set the pagination
+      *   token for going backwards in time; EventTimeline.FORWARDS to set the
       *   pagination token for going forwards in time.
-      */
-     setPaginationToken(token: string | null, direction: Direction): void;
+-     */
+-    setPaginationToken(token: string | null, direction: Direction): void;
++     * @param unanchored - The backward token resumes inside the segment, not at its start.
++     */
++    setPaginationToken(token: string | null, direction: Direction, unanchored?: boolean): void;
 +    /** Whether a page requested from this cursor can still mutate this timeline. */
 +    canApplyPagination(direction: Direction, token: string | null): boolean;
 +    /** Stop paging backwards from this segment without claiming the room's start. */
 +    stopBackPaginationAtLiveBarrier(): void;
-+    /** Whether backward pagination stopped on an overlap on the wrong side of live. */
-+    isBackPaginationStoppedAtLiveBarrier(): boolean;
++    /** Whether the backward cursor lacks proof at the start of this segment. */
++    hasUnanchoredBackwardPaginationToken(): boolean;
 +    /** Backward cursor for a persisted page; undefined when there is no continuity proof. */
 +    getBackwardPaginationTokenForCache(): string | null | undefined;
      /**
       * Get the next timeline in the series
       *
-@@ -188,6 +199,8 @@ export declare class EventTimeline {
+@@ -188,6 +200,8 @@ export declare class EventTimeline {
       * it is already set.
       */
      setNeighbouringTimeline(neighbour: EventTimeline, direction: Direction): void;
@@ -1570,7 +1581,7 @@ index 3dfd2fa39..62e1dc166 100644
      /**
       * Add a new event to the timeline, and update the state
       *
-@@ -207,6 +220,17 @@ export declare class EventTimeline {
+@@ -207,6 +221,17 @@ export declare class EventTimeline {
       * @internal
       */
      insertEvent(event: MatrixEvent, insertIndex: number, roomState: RoomState, addToState: boolean): void;
@@ -1589,7 +1600,7 @@ index 3dfd2fa39..62e1dc166 100644
       * Remove an event from the timeline
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.js b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
-index 18c3f4590..7ab05f448 100644
+index 18c3f4590..2dcb7c9cb 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 @@ -57,12 +57,15 @@ export class EventTimeline {
@@ -1604,20 +1615,26 @@ index 18c3f4590..7ab05f448 100644
      // `endState`, but for things like the notification timeline which mix multiple rooms we store the tokens ourselves.
      _defineProperty(this, "startToken", null);
      _defineProperty(this, "endToken", null);
-+    _defineProperty(this, "backPaginationStoppedAtLiveBarrier", false);
++    _defineProperty(this, "backwardPaginationTokenUnanchored", false);
      _defineProperty(this, "prevTimeline", null);
      _defineProperty(this, "nextTimeline", null);
      _defineProperty(this, "paginationRequests", {
-@@ -244,6 +247,8 @@ export class EventTimeline {
+@@ -242,8 +245,13 @@ export class EventTimeline {
+    * @param direction -    EventTimeline.BACKWARDS to set the pagination
+    *   token for going backwards in time; EventTimeline.FORWARDS to set the
     *   pagination token for going forwards in time.
++   * @param unanchored - The backward token resumes inside the segment, not at its start.
     */
-   setPaginationToken(token, direction) {
-+    // Clearing an already stopped cursor is not new proof of exhaustion.
-+    if (direction === Direction.Backward && token !== null) this.backPaginationStoppedAtLiveBarrier = false;
+-  setPaginationToken(token, direction) {
++  setPaginationToken(token, direction, unanchored) {
++    if (direction === Direction.Backward) {
++      // Clearing an unanchored cursor is not itself proof of exhaustion.
++      this.backwardPaginationTokenUnanchored = unanchored ?? (token === null && this.backwardPaginationTokenUnanchored);
++    }
      if (this.roomId) {
        this.getState(direction).paginationToken = token;
      } else if (direction === Direction.Backward) {
-@@ -253,6 +258,28 @@ export class EventTimeline {
+@@ -253,6 +261,27 @@ export class EventTimeline {
      }
    }
  
@@ -1628,25 +1645,24 @@ index 18c3f4590..7ab05f448 100644
 +
 +  /** Stop paging backwards from this segment without claiming the room's start. */
 +  stopBackPaginationAtLiveBarrier() {
-+    this.setPaginationToken(null, Direction.Backward);
-+    this.backPaginationStoppedAtLiveBarrier = true;
++    this.setPaginationToken(null, Direction.Backward, true);
 +  }
 +
-+  /** Whether backward pagination stopped on an overlap on the wrong side of live. */
-+  isBackPaginationStoppedAtLiveBarrier() {
-+    return this.backPaginationStoppedAtLiveBarrier;
++  /** Whether the backward cursor lacks proof at the start of this segment. */
++  hasUnanchoredBackwardPaginationToken() {
++    return this.backwardPaginationTokenUnanchored;
 +  }
 +
 +  /** Backward cursor for a persisted page; undefined when there is no continuity proof. */
 +  getBackwardPaginationTokenForCache() {
-+    if (this.backPaginationStoppedAtLiveBarrier || this.prevTimeline) return undefined;
++    if (this.backwardPaginationTokenUnanchored || this.prevTimeline) return undefined;
 +    return this.getPaginationToken(Direction.Backward);
 +  }
 +
    /**
     * Get the next timeline in the series
     *
-@@ -299,6 +326,15 @@ export class EventTimeline {
+@@ -299,6 +328,15 @@ export class EventTimeline {
      this.setPaginationToken(null, direction);
    }
  
@@ -1662,7 +1678,7 @@ index 18c3f4590..7ab05f448 100644
    /**
     * Add a new event to the timeline, and update the state
     *
-@@ -345,6 +381,7 @@ export class EventTimeline {
+@@ -345,6 +383,7 @@ export class EventTimeline {
        insertIndex = this.events.length;
      }
      this.events.splice(insertIndex, 0, event); // insert element
@@ -1670,7 +1686,7 @@ index 18c3f4590..7ab05f448 100644
      if (toStartOfTimeline) {
        this.baseIndex++;
      }
-@@ -385,6 +422,24 @@ export class EventTimeline {
+@@ -385,6 +424,24 @@ export class EventTimeline {
        }
      }
      this.events.splice(insertIndex, 0, event); // insert element
@@ -6922,7 +6938,7 @@ index ada9c5c..4d65bb1 100644
      if (!leftEvent || !rightEvent) {
          // Without the events themselves, we can't find their thread or
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
-index 47291e44b..24d672a0e 100644
+index 47291e44b..2b582de63 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 @@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
@@ -7223,7 +7239,7 @@ index 47291e44b..24d672a0e 100644
                  continue; // abort splicing - try next event
              }
  
-@@ -582,19 +688,33 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -582,19 +688,38 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              didUpdate = true;
          }
  
@@ -7236,13 +7252,15 @@ index 47291e44b..24d672a0e 100644
          // new information, we update the pagination token for whatever
          // timeline we ended up on.
 -        if (lastEventWasNew || !didUpdate) {
-+        // A backward page from the live chain can restore a stopped edge if it ends at that edge.
++        const unanchored = toStartOfTimeline && timeline.hasUnanchoredBackwardPaginationToken();
++        const lastEventId = events.at(-1)?.getId();
++        // A page that reconnects a stopped edge can continue even if it ends inside that segment.
 +        const reconnectedBackEdge =
-+            toStartOfTimeline &&
++            unanchored &&
 +            typeof paginationToken === "string" &&
-+            timeline.isBackPaginationStoppedAtLiveBarrier() &&
++            lastEventId !== undefined &&
++            this._eventIdToTimeline.get(lastEventId) === timeline &&
 +            !timeline.getNeighbouringTimeline(direction) &&
-+            events.at(-1)?.getId() === timeline.getEvents()[0]?.getId() &&
 +            this.isTimelineInLiveChain(timeline);
 +        if (lastEventWasNew || !didUpdate || reconnectedBackEdge) {
              if (direction === EventTimeline.FORWARDS && timeline === this.liveTimeline) {
@@ -7253,13 +7271,17 @@ index 47291e44b..24d672a0e 100644
 -                return;
 +                return false;
              }
-             timeline.setPaginationToken(paginationToken ?? null, direction);
+-            timeline.setPaginationToken(paginationToken ?? null, direction);
++            // A cache page without cursor proof must not replace an in-progress recovery cursor.
++            if (unanchored && paginationToken === undefined) return true;
++            const reachedStart = lastEventId !== undefined && lastEventId === timeline.getEvents()[0]?.getId();
++            timeline.setPaginationToken(paginationToken ?? null, direction, unanchored && !reachedStart);
          }
 +        return true;
      }
  
      /**
-@@ -614,7 +734,17 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -614,7 +739,17 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              }
          }
  
@@ -7278,7 +7300,7 @@ index 47291e44b..24d672a0e 100644
          if (timeline) {
              if (duplicateStrategy === DuplicateStrategy.Replace) {
                  debuglog("EventTimelineSet.addLiveEvent: replacing duplicate event " + event.getId());
-@@ -638,6 +768,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -638,6 +773,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
  
@@ -7286,7 +7308,7 @@ index 47291e44b..24d672a0e 100644
          this.addEventToTimeline(event, this.liveTimeline, {
              toStartOfTimeline: false,
              fromCache,
-@@ -678,6 +809,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -678,6 +814,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          }
  
          const eventId = event.getId()!;
@@ -7294,7 +7316,7 @@ index 47291e44b..24d672a0e 100644
          this.relations.aggregateParentEvent(event);
          this.relations.aggregateChildEvent(event, this);
  
-@@ -698,6 +830,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -698,6 +835,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
  
@@ -7308,7 +7330,7 @@ index 47291e44b..24d672a0e 100644
          timeline.addEvent(event, {
              toStartOfTimeline,
              roomState,
-@@ -752,6 +891,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -752,6 +896,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          }
  
          const eventId = event.getId()!;
@@ -7316,7 +7338,7 @@ index 47291e44b..24d672a0e 100644
          this.relations.aggregateParentEvent(event);
          this.relations.aggregateChildEvent(event, this);
  
-@@ -772,6 +912,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -772,6 +917,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
  
@@ -7330,7 +7352,7 @@ index 47291e44b..24d672a0e 100644
          // Find the event that this event is related to - the "parent"
          const parentEventId = event.relationEventId;
          if (!parentEventId) {
-@@ -790,9 +937,9 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -790,9 +942,9 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
  
          const timelineEvents = timeline.getEvents();
  
@@ -7343,7 +7365,7 @@ index 47291e44b..24d672a0e 100644
          let insertIndex = parentIndex;
          for (; insertIndex < timelineEvents.length; insertIndex++) {
              const nextEvent = timelineEvents[insertIndex];
-@@ -837,6 +984,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -837,6 +989,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              this._eventIdToTimeline.delete(oldEventId);
              this._eventIdToTimeline.set(newEventId, existingTimeline);
          } else if (!this.filter || this.filter.filterRoomTimeline([localEvent]).length) {
@@ -7351,7 +7373,7 @@ index 47291e44b..24d672a0e 100644
              this.addEventToTimeline(localEvent, this.liveTimeline, {
                  toStartOfTimeline: false,
                  addToState: false,
-@@ -869,6 +1017,20 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -869,6 +1022,20 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          return removed;
      }
  
@@ -7372,7 +7394,7 @@ index 47291e44b..24d672a0e 100644
      /**
       * Determine where two events appear in the timeline relative to one another
       *
-@@ -926,23 +1088,15 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -926,23 +1093,15 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          // linkedlist to see which comes first.
  
          // first work forwards from timeline1
@@ -7403,7 +7425,7 @@ index 47291e44b..24d672a0e 100644
  
          // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline.ts b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
-index 20b7016cc..55c4221af 100644
+index 20b7016cc..95a21869d 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 @@ -75,6 +75,8 @@ export class EventTimeline {
@@ -7419,20 +7441,26 @@ index 20b7016cc..55c4221af 100644
      // `endState`, but for things like the notification timeline which mix multiple rooms we store the tokens ourselves.
      private startToken: string | null = null;
      private endToken: string | null = null;
-+    private backPaginationStoppedAtLiveBarrier = false;
++    private backwardPaginationTokenUnanchored = false;
  
      private prevTimeline: EventTimeline | null = null;
      private nextTimeline: EventTimeline | null = null;
-@@ -278,6 +281,8 @@ export class EventTimeline {
+@@ -276,8 +279,13 @@ export class EventTimeline {
+      * @param direction -    EventTimeline.BACKWARDS to set the pagination
+      *   token for going backwards in time; EventTimeline.FORWARDS to set the
       *   pagination token for going forwards in time.
++     * @param unanchored - The backward token resumes inside the segment, not at its start.
       */
-     public setPaginationToken(token: string | null, direction: Direction): void {
-+        // Clearing an already stopped cursor is not new proof of exhaustion.
-+        if (direction === Direction.Backward && token !== null) this.backPaginationStoppedAtLiveBarrier = false;
+-    public setPaginationToken(token: string | null, direction: Direction): void {
++    public setPaginationToken(token: string | null, direction: Direction, unanchored?: boolean): void {
++        if (direction === Direction.Backward) {
++            // Clearing an unanchored cursor is not itself proof of exhaustion.
++            this.backwardPaginationTokenUnanchored = unanchored ?? (token === null && this.backwardPaginationTokenUnanchored);
++        }
          if (this.roomId) {
              this.getState(direction)!.paginationToken = token;
          } else if (direction === Direction.Backward) {
-@@ -287,6 +292,28 @@ export class EventTimeline {
+@@ -287,6 +295,27 @@ export class EventTimeline {
          }
      }
  
@@ -7443,25 +7471,24 @@ index 20b7016cc..55c4221af 100644
 +
 +    /** Stop paging backwards from this segment without claiming the room's start. */
 +    public stopBackPaginationAtLiveBarrier(): void {
-+        this.setPaginationToken(null, Direction.Backward);
-+        this.backPaginationStoppedAtLiveBarrier = true;
++        this.setPaginationToken(null, Direction.Backward, true);
 +    }
 +
-+    /** Whether backward pagination stopped on an overlap on the wrong side of live. */
-+    public isBackPaginationStoppedAtLiveBarrier(): boolean {
-+        return this.backPaginationStoppedAtLiveBarrier;
++    /** Whether the backward cursor lacks proof at the start of this segment. */
++    public hasUnanchoredBackwardPaginationToken(): boolean {
++        return this.backwardPaginationTokenUnanchored;
 +    }
 +
 +    /** Backward cursor for a persisted page; undefined when there is no continuity proof. */
 +    public getBackwardPaginationTokenForCache(): string | null | undefined {
-+        if (this.backPaginationStoppedAtLiveBarrier || this.prevTimeline) return undefined;
++        if (this.backwardPaginationTokenUnanchored || this.prevTimeline) return undefined;
 +        return this.getPaginationToken(Direction.Backward);
 +    }
 +
      /**
       * Get the next timeline in the series
       *
-@@ -339,6 +366,15 @@ export class EventTimeline {
+@@ -339,6 +368,15 @@ export class EventTimeline {
          this.setPaginationToken(null, direction);
      }
  
@@ -7477,7 +7504,7 @@ index 20b7016cc..55c4221af 100644
      /**
       * Add a new event to the timeline, and update the state
       *
-@@ -386,6 +422,7 @@ export class EventTimeline {
+@@ -386,6 +424,7 @@ export class EventTimeline {
          }
  
          this.events.splice(insertIndex, 0, event); // insert element
@@ -7485,7 +7512,7 @@ index 20b7016cc..55c4221af 100644
          if (toStartOfTimeline) {
              this.baseIndex++;
          }
-@@ -428,6 +465,24 @@ export class EventTimeline {
+@@ -428,6 +467,24 @@ export class EventTimeline {
          }
  
          this.events.splice(insertIndex, 0, event); // insert element

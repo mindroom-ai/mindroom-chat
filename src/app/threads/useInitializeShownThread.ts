@@ -38,7 +38,7 @@ const persistShownThreadPage = async (
     thread.getUnfilteredTimelineSet().getLiveTimeline(),
     Direction.Backward
   );
-  const beforeToken = first.getPaginationToken(Direction.Backward) ?? null;
+  const beforeToken = first.getBackwardPaginationTokenForCache();
   const relationSnapshotComplete = beforeToken === null;
   const rootEvent = thread.rootEvent;
   const expectedReplyCount = rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined;

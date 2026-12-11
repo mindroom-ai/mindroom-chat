@@ -172,53 +172,79 @@ it('does not cross the live end of a forward page', async () => {
   expect(ids(live)).toEqual(['$old1', '$old2']);
 });
 
-it('keeps the whole limited batch despite a detached context hit, and can link back to its remainder', async () => {
-  const { mx, room, set, sync, open } = await setup();
-  const reset = vi.spyOn(room, 'resetLiveTimeline');
-  const previous = set.getLiveTimeline();
-  const m0 = event('$m0', 3);
-  const ctx = (await open(msg2(), [msg1(), m0]))!;
-  const request = vi.spyOn(mx, 'createMessagesRequest');
-  request.mockResolvedValueOnce({
-    start: 'back',
-    end: 'old-live',
-    chunk: [old2().event as IEvent],
-  });
-  await mx.paginateEventTimeline(ctx, { backwards: true });
-  expect(ctx.getPaginationToken(Direction.Backward)).toBeNull();
-  const earlier = event('$earlier', 3);
-  await sync([earlier, msg1(), msg2()], { limited: true });
+it.each([
+  { provider: 'SDK', remainder: 2 },
+  { provider: 'SDK', remainder: 3 },
+  { provider: 'SDK', remainder: 4 },
+  { provider: 'app', remainder: 3 },
+])(
+  '$provider keeps the limited batch and pages through a stopped context remainder ($remainder events)',
+  async ({ provider, remainder }) => {
+    const { mx, room, set, sync, open } = await setup();
+    const reset = vi.spyOn(room, 'resetLiveTimeline');
+    const previous = set.getLiveTimeline();
+    const retained = Array.from({ length: remainder }, (_, i) => event(`$m${i}`, 100 + i));
+    const newestFirst = [...retained].reverse();
+    const first = event('$msg1', 199);
+    const last = event('$msg2', 200);
+    const ctx = (await open(last, [first, ...newestFirst]))!;
+    const request = vi.spyOn(mx, 'createMessagesRequest');
+    const paginate = (edge: typeof ctx) =>
+      provider === 'SDK'
+        ? mx.paginateEventTimeline(edge, { backwards: true, limit: 2 })
+        : paginateRoomHistory(mx, room, edge, true, 2, false);
+    request.mockResolvedValueOnce({
+      start: 'back',
+      end: 'old-live',
+      chunk: [old2().event as IEvent],
+    });
+    await paginate(ctx);
+    expect(ctx.getPaginationToken(Direction.Backward)).toBeNull();
+    await sync([event('$earlier', 198), first, last], { limited: true });
 
-  const live = set.getLiveTimeline();
-  expect(reset).toHaveBeenCalledExactlyOnceWith('prev', 'since');
-  expect(live).not.toBe(previous);
-  expect(ids(live)).toEqual(['$earlier', '$msg1', '$msg2']);
-  expect(ids(ctx)).toEqual(['$m0']);
-  expect(ctx.getPaginationToken(Direction.Forward)).toBeNull();
-  expect(ctx.getBaseIndex()).toBe(1);
+    const live = set.getLiveTimeline();
+    expect(reset).toHaveBeenCalledExactlyOnceWith('prev', 'since');
+    expect(live).not.toBe(previous);
+    expect(ids(live)).toEqual(['$earlier', '$msg1', '$msg2']);
+    expect(ids(ctx)).toEqual(retained.map((event) => event.getId()));
+    expect(ctx.getPaginationToken(Direction.Forward)).toBeNull();
+    expect(ctx.getBaseIndex()).toBe(remainder);
 
-  request.mockResolvedValueOnce({ start: 'prev', end: 'older', chunk: [m0.event as IEvent] });
-  await mx.paginateEventTimeline(live, { backwards: true });
-  expect(live.getNeighbouringTimeline(Direction.Backward)).toBe(ctx);
-  expect(ctx.getNeighbouringTimeline(Direction.Forward)).toBe(live);
-  expect(live.getNeighbouringTimeline(Direction.Forward)).toBeNull();
-  expect(ctx.getNeighbouringTimeline(Direction.Backward)).toBeNull();
-  expect(set.compareEventOrdering('$m0', '$msg1')).toBe(-1);
-  expect(ctx.getPaginationToken(Direction.Backward)).toBe('older');
-
-  request.mockResolvedValueOnce({ start: 'older', end: 'oldest', chunk: [old2().event as IEvent] });
-  await mx.paginateEventTimeline(ctx, { backwards: true });
-  expect(request).toHaveBeenLastCalledWith(
-    roomId,
-    'older',
-    undefined,
-    Direction.Backward,
-    undefined
-  );
-  expect(ctx.getNeighbouringTimeline(Direction.Backward)).toBe(previous);
-  expect(previous.getNeighbouringTimeline(Direction.Forward)).toBe(ctx);
-  expect(ids(previous)).toEqual(['$old1', '$old2']);
-});
+    const history = [...newestFirst, old2(), old1()];
+    let token = 'prev';
+    for (let start = 0; start < remainder + 1; start += 2) {
+      const nextToken = `older-${start + 2}`;
+      request.mockResolvedValueOnce({
+        start: token,
+        end: nextToken,
+        chunk: history.slice(start, start + 2).map((event) => event.event as IEvent),
+      });
+      await paginate(start === 0 ? live : ctx);
+      expect(request).toHaveBeenLastCalledWith(roomId, token, 2, Direction.Backward, undefined);
+      token = nextToken;
+      if (start + 2 <= remainder) {
+        expect(ctx.getPaginationToken(Direction.Backward)).toBe(token);
+        expect(ctx.getBackwardPaginationTokenForCache()).toBe(
+          start + 2 === remainder ? token : undefined
+        );
+      }
+    }
+    expect(previous.getNeighbouringTimeline(Direction.Forward)).toBe(ctx);
+    expect(ctx.getNeighbouringTimeline(Direction.Backward)).toBe(previous);
+    expect(ctx.getNeighbouringTimeline(Direction.Forward)).toBe(live);
+    expect(live.getNeighbouringTimeline(Direction.Backward)).toBe(ctx);
+    expect(live.getNeighbouringTimeline(Direction.Forward)).toBeNull();
+    expect(set.compareEventOrdering('$m0', '$msg1')).toBe(-1);
+    expect([...ids(previous), ...ids(ctx), ...ids(live)]).toEqual([
+      '$old1',
+      '$old2',
+      ...retained.map((event) => event.getId()),
+      '$earlier',
+      '$msg1',
+      '$msg2',
+    ]);
+  }
+);
 
 it.each([true, false])(
   'recognizes limited sync overlap only on the live chain (linked: %s)',

@@ -76,7 +76,7 @@ export const isCompleteFetchedThreadSnapshot = (
   threadId: string,
   rootEvent: MatrixEvent | undefined,
   events: MatrixEvent[],
-  beforeToken: string | null,
+  beforeToken: string | null | undefined,
   expectedReplyCount?: number
 ): boolean =>
   isCompleteCachedThreadSnapshot({
