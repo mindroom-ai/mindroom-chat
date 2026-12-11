@@ -2,7 +2,7 @@
 import { act, Profiler, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
-import { createEditor, Transforms, type Descendant } from 'slate';
+import { createEditor, Transforms, type Descendant, type Range } from 'slate';
 import { withHistory } from 'slate-history';
 import { Editable, ReactEditor, Slate, withReact } from 'slate-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -106,6 +106,13 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+const setDomRange = (editor: ReactEditor, range: Range) => {
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(ReactEditor.toDOMRange(editor, range));
+  document.dispatchEvent(new Event('selectionchange'));
+};
+
 async function mount({
   text = 'A rough sentence.',
   status = Response.json(enabled),
@@ -120,7 +127,7 @@ async function mount({
   status?: Response;
   voice?: DictationTranscriber;
   phone?: boolean;
-  statusProbe?: () => Response;
+  statusProbe?: () => Response | Promise<Response>;
   initialDraft?: Descendant[];
   ownerKey?: string;
   recipientId?: string;
@@ -140,11 +147,13 @@ async function mount({
     autocomplete,
     recipient,
     phoneLayout,
+    hidden,
   }: {
     id: string;
     autocomplete: boolean;
     recipient?: string;
     phoneLayout: boolean;
+    hidden: boolean;
   }) {
     const container = useRef<HTMLDivElement>(null);
     const ai = useComposerAiEdit({
@@ -152,7 +161,7 @@ async function mount({
       roomId: id,
       ownerKey: ownerKey ?? id,
       recipientId: recipient,
-      hidden: false,
+      hidden,
       autocomplete,
       trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
@@ -195,7 +204,8 @@ async function mount({
     id = roomId,
     autocomplete = false,
     recipient = recipientId,
-    phoneLayout = phone
+    phoneLayout = phone,
+    hidden = false
   ) =>
     act(async () =>
       root.render(
@@ -205,21 +215,23 @@ async function mount({
             autocomplete={autocomplete}
             recipient={recipient}
             phoneLayout={phoneLayout}
+            hidden={hidden}
           />
         </Provider>
       )
     );
   await render();
-  const select = (start: number, end: number) =>
-    act(async () =>
-      Transforms.select(editor, {
-        anchor: { path: [0, 0], offset: start },
-        focus: { path: [0, 0], offset: end },
-      })
-    );
-  const content = () => toPlainText(editor.children);
   const editable = host.querySelector<HTMLElement>('[contenteditable]')!;
-  return { editor, content, select, editable, render, store, sent, pillRendered };
+  const selectRange = (range: Range) =>
+    act(async () => {
+      editable.focus();
+      Transforms.select(editor, range);
+      setDomRange(editor, range);
+    });
+  const select = (start: number, end: number) =>
+    selectRange({ anchor: { path: [0, 0], offset: start }, focus: { path: [0, 0], offset: end } });
+  const content = () => toPlainText(editor.children);
+  return { editor, content, select, selectRange, editable, render, store, sent, pillRendered };
 }
 const find = (name: string) =>
   [...host.querySelectorAll('button')].find(
@@ -371,18 +383,13 @@ it('fixes a phone selection, diffs it, retries the original, and undoes lossless
 });
 
 it('preserves a hanging paragraph break in Diff, Retry, Undo and Redo', async () => {
-  const { editor, content } = await mount({
+  const { editor, content, selectRange } = await mount({
     initialDraft: ['alpha', 'beta'].map((text) => ({
       type: BlockType.Paragraph,
       children: [{ text }],
     })),
   });
-  await act(async () =>
-    Transforms.select(editor, {
-      anchor: { path: [0, 0], offset: 0 },
-      focus: { path: [1, 0], offset: 0 },
-    })
-  );
+  await selectRange({ anchor: { path: [0, 0], offset: 0 }, focus: { path: [1, 0], offset: 0 } });
   send.mockResolvedValueOnce(answer('ALPHA')).mockResolvedValueOnce(answer('Alpha'));
   await click('Fix');
   expect(body()).toMatchObject({ target_text: 'alpha\n' });
@@ -448,13 +455,8 @@ it('retries a leading newline beside bold text from the original selection, with
   const original = [
     { type: BlockType.Paragraph, children: [heading, { text: 'rough sentence.' }] },
   ];
-  const { editor, content } = await mount({ initialDraft: original });
-  await act(async () =>
-    Transforms.select(editor, {
-      anchor: { path: [0, 1], offset: 0 },
-      focus: { path: [0, 1], offset: 5 },
-    })
-  );
+  const { editor, content, selectRange } = await mount({ initialDraft: original });
+  await selectRange({ anchor: { path: [0, 1], offset: 0 }, focus: { path: [0, 1], offset: 5 } });
   send.mockResolvedValueOnce(answer('\nclean')).mockResolvedValueOnce(answer('polished'));
   await click('Fix');
   expect(content()).toBe('Title: \nclean sentence.');
@@ -526,9 +528,7 @@ it('hides the phone pill on blur without losing the Slate range, then shows it o
   vi.useFakeTimers();
   const { editor, editable, select } = await mount();
   const outside = host.appendChild(document.createElement('input'));
-  await act(async () => editable.focus());
   await select(2, 7);
-  await selectDom(editable, 2, 7);
   const saved = editor.selection;
   const pill = find('Fix')!.closest('[role="group"]')!;
 
@@ -549,9 +549,72 @@ it('hides the phone pill on blur without losing the Slate range, then shows it o
   expect(editor.selection).toEqual(saved);
 });
 
+it('does not show the phone pill if AI becomes available after the selection was dismissed', async () => {
+  let resolveStatus!: (response: Response) => void;
+  const pendingStatus = new Promise<Response>((resolve) => {
+    resolveStatus = resolve;
+  });
+  const { editor, editable, select } = await mount({ statusProbe: () => pendingStatus });
+  expect(find('AI edit')).toBeUndefined();
+  await select(2, 7);
+  const saved = editor.selection;
+  expect(saved).not.toBeNull();
+  expect(window.getSelection()?.toString()).toBe('rough');
+
+  await act(async () => {
+    editable.blur();
+    clearDomSelection();
+  });
+  expect(document.activeElement).not.toBe(editable);
+  expect(editor.selection).toEqual(saved);
+  await act(async () => resolveStatus(Response.json(enabled)));
+  expect(find('AI edit')).toBeDefined();
+  expect(find('Fix')).toBeUndefined();
+  expect(editor.selection).toEqual(saved);
+});
+
+it('does not bring back the dismissed phone pill when the conversation is uncovered', async () => {
+  const { editor, select, render } = await mount();
+  await select(2, 7);
+  const saved = editor.selection!;
+  const outside = find('Send')!;
+  expect(find('Fix')).toBeDefined();
+
+  await act(async () => outside.focus());
+  expect(document.activeElement).toBe(outside);
+  expect(find('Fix')).toBeUndefined();
+  await render(undefined, false, undefined, true, true);
+  expect(find('AI edit')).toBeUndefined();
+  // Simulate a browser that leaves the DOM range in the editor after blur.
+  await act(async () => setDomRange(editor, saved));
+  expect(window.getSelection()?.toString()).toBe('rough');
+  await render();
+  expect(find('AI edit')).toBeDefined();
+  expect(find('Fix')).toBeUndefined();
+  expect(editor.selection).toEqual(saved);
+});
+
+it('keeps the phone pill when its buttons receive focus, and hides when focus leaves', async () => {
+  vi.useFakeTimers();
+  const { editor, select } = await mount();
+  await select(2, 7);
+  const saved = editor.selection!;
+  const fix = find('Fix')!;
+  const prompt = find('Prompt…')!;
+  await act(async () => fix.focus());
+  expect(document.activeElement).toBe(fix);
+  // jsdom collapses selection on focus; model a browser that retains the range instead.
+  await act(async () => setDomRange(editor, saved));
+  expect(fix.isConnected).toBe(true);
+  await act(async () => prompt.focus());
+  expect(document.activeElement).toBe(prompt);
+
+  await act(async () => find('Send')!.focus());
+  expect(fix.isConnected).toBe(false);
+});
+
 it('runs Fix when a phone press blurs the editor before the click', async () => {
   const { editable, select } = await mount();
-  await act(async () => editable.focus());
   await select(2, 7);
   const fix = find('Fix')!;
   expect((await touch(fix, 'pointerdown')).defaultPrevented).toBe(true);
@@ -572,7 +635,6 @@ it.each(['pointerup', 'pointercancel'])(
   async (end) => {
     vi.useFakeTimers();
     const { editable, select } = await mount();
-    await act(async () => editable.focus());
     await select(2, 7);
     await touch(find('Fix')!, 'pointerdown');
     await act(async () => {
@@ -593,17 +655,29 @@ it.each(['pointerup', 'pointercancel'])(
   }
 );
 
-it('does not re-render the phone pill as selection handles move and Fix uses the live range', async () => {
-  const { editable, pillRendered, select } = await mount();
-  await act(async () => editable.focus());
+it('hides after a phone press clears the DOM selection without blurring the editor', async () => {
+  vi.useFakeTimers();
+  const { editable, select, pillRendered } = await mount();
   await select(2, 7);
-  await selectDom(editable, 2, 7);
+  pillRendered.mockClear();
+  await touch(find('Fix')!, 'pointerdown');
+  await act(async () => clearDomSelection());
+  expect(document.activeElement).toBe(editable);
+  await touch(window, 'pointerup');
+  expect(find('Fix')).toBeDefined();
+  expect(pillRendered).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTime(PRESS_SETTLE_MS));
+  expect(document.activeElement).toBe(editable);
+  expect(find('Fix')).toBeUndefined();
+});
+
+it('does not re-render the phone pill as selection handles move and Fix uses the live range', async () => {
+  const { pillRendered, select } = await mount();
+  await select(2, 7);
   expect(find('Fix')).toBeDefined();
   pillRendered.mockClear();
   await select(2, 12);
-  await selectDom(editable, 2, 12);
   await select(2, 16);
-  await selectDom(editable, 2, 16);
   expect(pillRendered).not.toHaveBeenCalled();
   send.mockResolvedValueOnce(answer('clean phrase'));
   await click('Fix');
@@ -671,7 +745,9 @@ it('keeps the original range through prompt focus and dismisses review on a manu
   await click('Prompt…');
   const prompt = host.querySelector<HTMLInputElement>('input')!;
   expect(host.textContent).toContain('Selection');
-  await select(0, 0); // Slate's current selection need not match the range the prompt captured.
+  // Change Slate's current selection without stealing focus from the prompt.
+  await act(async () => Transforms.select(editor, { path: [0, 0], offset: 0 }));
+  expect(document.activeElement).toBe(prompt);
   prompt.value = 'Be precise';
   send.mockResolvedValueOnce(answer('concise')).mockResolvedValueOnce(answer('Ready to send.'));
   await key(prompt, 'Enter');
@@ -805,9 +881,8 @@ it.each([
   { text: '  ', status: Response.json(enabled) },
 ])('shows no AI controls when unavailable or the draft is blank', async (options) => {
   const errors = vi.spyOn(console, 'error');
-  const { select, editable, editor } = await mount(options);
+  const { select, editable } = await mount(options);
   await select(0, 2);
-  await act(async () => ReactEditor.focus(editor));
   await key(editable, 'E', {
     code: 'KeyE',
     keyCode: 69,
@@ -1051,7 +1126,7 @@ it.each(['Cancel via Enter', 'room switch', 'parking the window'])(
     else if (reason === 'parking the window') await act(async () => parkLiveCapture(store));
     else {
       const cancel = find('Cancel')!;
-      cancel.focus();
+      await act(async () => cancel.focus());
       expect(document.activeElement).toBe(cancel);
       const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
       // jsdom doesn't synthesize a click for a button's default Enter activation.

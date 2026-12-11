@@ -1,10 +1,8 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
-  type PointerEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -18,7 +16,7 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { isComposingKey, matchesHotkey } from '../../shortcuts/shortcuts';
-import { PRESS_SETTLE_MS } from '../composerExpansion';
+import { usePressHold } from '../composerExpansion';
 import { ComposerIconButton } from '../RoomInput.css';
 import { presets, type useComposerAiEdit } from './useComposerAiEdit';
 import { wordDiff } from './wordDiff';
@@ -78,9 +76,11 @@ export function AiEditSelectionPill({
   );
 }
 
-function hasVisibleSelection(editable: HTMLElement) {
+function hasVisibleSelection(editable: HTMLElement, pill: HTMLElement | null) {
   const selection = window.getSelection();
   return (
+    (editable.contains(document.activeElement) ||
+      Boolean(pill?.contains(document.activeElement))) &&
     selection !== null &&
     !selection.isCollapsed &&
     selection.rangeCount > 0 &&
@@ -93,74 +93,54 @@ function PhoneSelectionPill({ ai, editor, root }: Omit<SelectionPillProps, 'rang
   const { t } = useTranslation();
   const pill = useRef<HTMLDivElement>(null);
   const editable = useRef<HTMLElement>(null);
-  const pressing = useRef(false);
-  const pressEnd = useRef<() => void>(undefined);
-  const pressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [dismissed, setDismissed] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const sync = useCallback(() => {
+    const element = editable.current;
+    setVisible(element !== null && hasVisibleSelection(element, pill.current));
+  }, []);
+  const onPressingChange = useCallback(
+    (held: boolean) => {
+      // iOS may blur on press; keep the button mounted until its click has landed.
+      if (!held) sync();
+    },
+    [sync]
+  );
+  const { active: pressActive, reset: resetPress, onPointerDown } = usePressHold(onPressingChange);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let element: HTMLElement | null | undefined;
     try {
       element = ReactEditor.toDOMNode(editor, editor);
     } catch {
       element = root.current?.querySelector<HTMLElement>('[contenteditable]');
     }
+    editable.current = element ?? null;
+    // Slate can retain a range after the live selection has been dismissed.
+    sync();
     if (!element) return undefined;
-    editable.current = element;
 
-    const blur = (event: FocusEvent) => {
-      if (
-        pressing.current ||
-        (event.relatedTarget instanceof Node && pill.current?.contains(event.relatedTarget))
-      )
-        return;
-      setDismissed(true);
-    };
-    const focus = () => {
-      if (hasVisibleSelection(element)) setDismissed(false);
+    const blur = ({ relatedTarget }: FocusEvent) => {
+      const intoPill = relatedTarget instanceof Node && pill.current?.contains(relatedTarget);
+      if (pressActive() || intoPill) return;
+      setVisible(false);
     };
     const selectionChange = () => {
-      if (hasVisibleSelection(element)) setDismissed(false);
-      else if (!pressing.current) setDismissed(true);
+      if (hasVisibleSelection(element, pill.current)) setVisible(true);
+      else if (!pressActive()) setVisible(false);
     };
     element.addEventListener('blur', blur);
-    element.addEventListener('focus', focus);
+    element.addEventListener('focus', sync);
     document.addEventListener('selectionchange', selectionChange);
     return () => {
       element.removeEventListener('blur', blur);
-      element.removeEventListener('focus', focus);
+      element.removeEventListener('focus', sync);
       document.removeEventListener('selectionchange', selectionChange);
-      pressEnd.current?.();
-      clearTimeout(pressTimer.current);
-      pressing.current = false;
+      resetPress();
       editable.current = null;
     };
-  }, [editor, root]);
+  }, [editor, root, sync, pressActive, resetPress]);
 
-  const onPointerDown = ({ pointerId }: PointerEvent<HTMLDivElement>) => {
-    const element = editable.current;
-    if (!element || pressEnd.current) return;
-    clearTimeout(pressTimer.current);
-    pressing.current = true;
-    const end = (event: globalThis.PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      pressEnd.current?.();
-      // iOS may blur on press; keep the button mounted until its click has landed.
-      pressTimer.current = setTimeout(() => {
-        pressing.current = false;
-        if (!hasVisibleSelection(element) && document.activeElement !== element) setDismissed(true);
-      }, PRESS_SETTLE_MS);
-    };
-    window.addEventListener('pointerup', end, true);
-    window.addEventListener('pointercancel', end, true);
-    pressEnd.current = () => {
-      window.removeEventListener('pointerup', end, true);
-      window.removeEventListener('pointercancel', end, true);
-      pressEnd.current = undefined;
-    };
-  };
-
-  if (dismissed) return null;
+  if (!visible) return null;
   // Keep the bar out of the editor's flow so WKWebView's native selection stays aligned.
   return (
     <div
@@ -169,6 +149,12 @@ function PhoneSelectionPill({ ai, editor, root }: Omit<SelectionPillProps, 'rang
       role="group"
       aria-label={t('composer.aiEdit.selection')}
       onPointerDown={onPointerDown}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        const staysInside =
+          relatedTarget instanceof Node &&
+          (currentTarget.contains(relatedTarget) || editable.current?.contains(relatedTarget));
+        if (!pressActive() && !staysInside) setVisible(false);
+      }}
     >
       <SelectionActions ai={ai} />
     </div>
