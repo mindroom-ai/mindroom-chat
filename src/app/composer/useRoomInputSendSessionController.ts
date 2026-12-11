@@ -91,7 +91,7 @@ type SendSession = RoomInputSendSessionState & {
   composerFallback?: Descendant[];
   composerContext: ComposerContext;
   stagedDraftKey?: string;
-  textSendStarted?: boolean;
+  textHandedToMatrix?: boolean;
   replyCleared: boolean;
   signalBridgedRoom: boolean;
   failFast: boolean;
@@ -410,7 +410,9 @@ const consumeSessionText = (session: SendSession) => {
 
 const restoreSessionDraft = (session: SendSession, restoreText = true, accountExit = false) => {
   const fragment =
-    restoreText && !(accountExit && session.textSendStarted) ? session.composerFallback : undefined;
+    restoreText && !(accountExit && session.textHandedToMatrix)
+      ? session.composerFallback
+      : undefined;
   if (restoreText) {
     session.textPending = false;
     session.composerFallback = undefined;
@@ -570,7 +572,7 @@ export const useRoomInputSendSessionController = ({
       }
       const txnId = mx.makeTxnId();
       session.firstSendStarted = true;
-      session.textSendStarted = true;
+      session.textHandedToMatrix = true;
       const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
       session.publish?.('sending');
       sendPromise.then(
@@ -607,11 +609,19 @@ export const useRoomInputSendSessionController = ({
         notifyRoomMessageSent(localEventId);
       }
 
-      const sent = sendPromise.then((response) => {
-        if (!relation) session.rootModel = undefined;
-        notifyRoomMessageSent(response.event_id);
-        if (!session.cancelled) session.onMessageDelivered?.();
-      });
+      const sent = sendPromise.then(
+        (response) => {
+          if (!relation) session.rootModel = undefined;
+          notifyRoomMessageSent(response.event_id);
+          if (!session.cancelled) session.onMessageDelivered?.();
+        },
+        (error: unknown) => {
+          if (awaitRootConfirmation) discardFailedLocalEcho(mx, localEvent);
+          // A rejected text without a retryable echo still belongs to the composer.
+          if (awaitRootConfirmation || !localEvent) session.textHandedToMatrix = false;
+          throw error;
+        }
+      );
       if (localEvent && !awaitRootConfirmation) {
         // The message has its own row from here on: pending, then sent, or "Not sent" with Retry
         // and Delete. So the session does not wait for the server, and the client's queue sends
@@ -619,10 +629,7 @@ export const useRoomInputSendSessionController = ({
         sent.catch(() => undefined);
       } else {
         // Without a row of its own, a failed text goes back to the composer.
-        await sent.catch((error: unknown) => {
-          if (awaitRootConfirmation) discardFailedLocalEcho(mx, localEvent);
-          throw error;
-        });
+        await sent;
       }
 
       if (session.cancelled) return;

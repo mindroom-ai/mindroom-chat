@@ -62,7 +62,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
 } from './roomInputDrafts';
-import type { TUploadItem } from '../matrix/state/upload';
+import { isUploadItemReady, type TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { ConversationViewContext, useConversationHidden } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
@@ -868,13 +868,21 @@ export function RoomInput({
       if (approvedDraftChanged()) return;
       if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = takeText();
-      // With nothing to send in a deferred composer, there is no send to track.
-      if (deferredDraft && !textContent && !attachments.hasSendableFiles) return;
       const initialSnapshot = deferredDraft ? attachments.access.snapshot() : undefined;
+      // A captured file that is already too large still needs recovery, not a caption-only send.
+      const capturedItems = initialSnapshot
+        ? initialSnapshot.staged.filter(
+            (item) =>
+              isUploadItemReady(item) &&
+              !initialSnapshot.enrolled.some((held) => held.file === item.file)
+          )
+        : [];
+      const preparing =
+        stagedDraftKey !== undefined && initialSnapshot !== undefined && capturedItems.length > 0;
       if (
-        deferredDraft &&
-        !attachments.hasSendableFiles &&
-        hasMissingPasteAttachmentForText(textContent, initialSnapshot!.staged, [])
+        initialSnapshot &&
+        !preparing &&
+        (!textContent || hasMissingPasteAttachmentForText(textContent, initialSnapshot.staged, []))
       ) {
         return;
       }
@@ -901,7 +909,6 @@ export function RoomInput({
       };
       setSubmitPending(true);
       ask?.onSendingChange?.(true);
-      const preparing = stagedDraftKey !== undefined && attachments.hasSendableFiles;
       try {
         if (preparing) {
           deferredSendPendingRef.current = true;
@@ -914,7 +921,8 @@ export function RoomInput({
             stagedDraftKey,
             options: sendOptions,
             threadingEnabled,
-            snapshot: initialSnapshot!,
+            staged: initialSnapshot.staged,
+            capturedItems,
             itemsAtom: attachments.itemsAtom,
             prepareForSend: attachments.prepareForSend,
             uploadItem: (item) =>

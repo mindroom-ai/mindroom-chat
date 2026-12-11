@@ -9,7 +9,6 @@ import {
   hasMissingPasteAttachmentForText,
   hasPasteMarkerInText,
   prepareAndUploadDeferredAttachments,
-  type AttachmentSnapshot,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
 import { roomUploadAtomFamily, type StagedList } from './roomInputDrafts';
@@ -27,7 +26,8 @@ type DeferredSubmission = {
   options: StartRoomInputSendSessionOptions &
     Required<Pick<StartRoomInputSendSessionOptions, 'submissionId' | 'projection'>>;
   threadingEnabled: boolean;
-  snapshot: AttachmentSnapshot;
+  staged: TUploadItem[];
+  capturedItems: TUploadItem[];
   itemsAtom: StagedList;
   prepareForSend: Attempt['prepareForSend'];
   uploadItem: NonNullable<Attempt['uploadItem']>;
@@ -51,7 +51,8 @@ export const prepareDeferredPendingSubmission = async ({
   stagedDraftKey,
   options,
   threadingEnabled,
-  snapshot: { staged, enrolled },
+  staged,
+  capturedItems,
   itemsAtom,
   prepareForSend,
   uploadItem,
@@ -67,13 +68,7 @@ export const prepareDeferredPendingSubmission = async ({
 }: DeferredSubmission) => {
   const { submissionId, projection, textContent } = options;
   const canSend = () => options.beforeSend?.(room) !== false;
-  const originals = new Set(
-    staged
-      .filter(
-        (item) => isUploadItemReady(item) && !enrolled.some((held) => held.file === item.file)
-      )
-      .map((item) => item.originalFile)
-  );
+  const originals = new Set(capturedItems.map((item) => item.originalFile));
   const selected = () => store.get(itemsAtom).filter((item) => originals.has(item.originalFile));
   const orderedFiles = () => selected().map(({ file }) => file);
   const abort = new AbortController();

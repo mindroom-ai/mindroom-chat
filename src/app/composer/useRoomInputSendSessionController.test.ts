@@ -968,24 +968,51 @@ describe('pending submissions', () => {
     thread.unmount();
   });
 
-  it('does not restore text handed to Matrix when switching accounts during Send text only', async () => {
-    const { api, mx, unmount, restoreComposerFallbackForRoom } = renderHarness();
-    const { file, started } = start(api);
-    await started;
-    await act(async () => changeUpload(api, prepErrorUpload(file)));
-    const response = createDeferred<{ event_id: string }>();
-    mx.sendMessage.mockReturnValueOnce(response.promise);
-    await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
-    expect(sentBodies(mx)).toEqual(['caption']);
-    await act(async () => {
-      forgetPendingSubmissions(getDefaultStore());
-      response.resolve({ event_id: '$sent-after-switch' });
-    });
-    expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
-    expect(mocks.restoreEditorContent).not.toHaveBeenCalled();
-    expect(readPendingSubmission(mx as never, id)).toBeUndefined();
-    unmount();
-  });
+  it.each(['outstanding', 'rejected'])(
+    'preserves caption ownership on account switch after a %s text-only send',
+    async (state) => {
+      const { api, mx, unmount, localEvents, restoreComposerFallbackForRoom } = renderHarness();
+      const { file, started } = start(api);
+      await started;
+      await act(async () => changeUpload(api, prepErrorUpload(file)));
+      const echo = {
+        getId: () => '~!room:example.org:txn-0',
+        status: EventStatus.SENDING as EventStatus,
+      };
+      localEvents.set('txn-0', echo);
+      const response = createDeferred<{ event_id: string }>();
+      mx.sendMessage.mockReturnValueOnce(response.promise);
+      await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
+      expect(sentBodies(mx)).toEqual(['caption']);
+      if (state === 'rejected') {
+        echo.status = EventStatus.NOT_SENT;
+        await act(async () => response.reject(new Error('send refused')));
+        expect(mx.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
+        expect(readPendingSubmission(mx as never, id)).toMatchObject({
+          phase: 'failed',
+          firstSendStarted: true,
+          cancel: undefined,
+          retry: expect.any(Function),
+        });
+      }
+      await act(async () => {
+        forgetPendingSubmissions(getDefaultStore());
+        if (state === 'outstanding') response.resolve({ event_id: '$sent-after-switch' });
+      });
+      if (state === 'rejected') {
+        expect(restoreComposerFallbackForRoom).toHaveBeenCalledExactlyOnceWith(
+          '!room:example.org',
+          [{ type: 'paragraph', children: [{ text: 'caption draft' }] }],
+          undefined
+        );
+      } else {
+        expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
+      }
+      expect(mocks.restoreEditorContent).not.toHaveBeenCalled();
+      expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+      unmount();
+    }
+  );
 
   it('drains queued text when a lifecycle-complete send fails before producing an event', async () => {
     const { api, mx, unmount } = renderHarness();

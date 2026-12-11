@@ -6890,6 +6890,43 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
+  it.for(['Home Ask', 'All Threads'])(
+    'keeps the %s caption with its only attachment when it already exceeds the advertised limit',
+    async (surface, { onTestFinished }) => {
+      const home = surface === 'Home Ask';
+      const stagedDraftKey = home
+        ? getHomeAskDraftKey(USER_ID)
+        : getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+      const store = createStore();
+      mediaConfigState.maxUploadSize = 100;
+      const { renderer } = await renderRoomInput(store, {
+        stagedDraftKey,
+        ask: home ? askProps() : undefined,
+        view: home ? HOME_ASK_VIEW : undefined,
+        threadingEnabled: false,
+      });
+      onTestFinished(async () => act(async () => renderer.unmount()));
+      const file = new File(['log line\n'.repeat(100)], 'report.txt', { type: 'text/plain' });
+      await act(async () => fileInputState.onDrop?.([file]));
+      const caption = 'Please review the log';
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+
+      expect(mxState.uploadContent).not.toHaveBeenCalled();
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      expect(renderer.root.findByType(UploadCardRenderer).props).toMatchObject({
+        fileItem: { file },
+        canUseOriginal: true,
+      });
+      expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+        customEditorState.editor,
+        [{ type: 'paragraph', children: [{ text: caption }] }]
+      );
+    }
+  );
+
   it('ignores Enter and Send button clicks while a deferred attachment upload is pending', async () => {
     const spaceKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
     const store = createStore();
