@@ -1,5 +1,5 @@
 import React, { createRef } from 'react';
-import { Provider, atom, createStore } from 'jotai';
+import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Transforms } from 'slate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,8 @@ import { TUploadItem, UploadStatus } from '../matrix/state/upload';
 import { toMatrixUploadError } from '../matrix/matrix';
 import type { PasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import { UploadBoardHeader } from './upload/UploadBoard';
+import { useRoomInputUploadTransport } from './useRoomInputUploadTransport';
+import { claimPendingUpload, pendingUploadSendsAtom } from './pendingUploadSend';
 import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { createRoomInputPasteMarkerElement } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
@@ -100,7 +102,6 @@ const renderHarness = (
   prepare: Parameters<typeof useRoomInputAttachments>[0]['createUploadItems'] = async () => [],
   options?: {
     stagedListKey?: string;
-    sendingDeferred?: boolean;
     view?: string;
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
@@ -120,17 +121,17 @@ const renderHarness = (
     threadId,
     roomId = ROOM_ID,
     room = initialRoom,
-    sendingDeferred = options?.sendingDeferred,
   }: {
     threadId?: string;
     roomId?: string;
     room?: Room;
-    sendingDeferred?: boolean;
   }) => {
     saveDraft = useRoomInputDraft(
       editor,
       getRoomInputDraftKey('@tester:example.org', roomId, threadId)
     );
+    const transport = useRoomInputUploadTransport(mx as never, store, room);
+    const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(options?.stagedListKey ?? '');
     feature = useRoomInputAttachments({
       mx: mx as never,
       userId: '@tester:example.org',
@@ -144,13 +145,12 @@ const renderHarness = (
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,
-      sendingDeferred,
+      pendingUpload,
+      uploadItem: transport.uploadItem,
     });
     return feature.board;
   };
-  const wrap = (
-    props: { threadId?: string; roomId?: string; room?: Room; sendingDeferred?: boolean } = {}
-  ) =>
+  const wrap = (props: { threadId?: string; roomId?: string; room?: Room } = {}) =>
     React.createElement(
       Provider,
       { store },
@@ -178,8 +178,6 @@ const renderHarness = (
     changeThread: (threadId: string) => act(() => renderer.update(wrap({ threadId }))),
     changeRoom: (roomId: string, room?: Room) =>
       act(() => renderer.update(wrap({ roomId, room: room ?? initialRoom }))),
-    setSendingDeferred: (sendingDeferred: boolean) =>
-      act(() => renderer.update(wrap({ sendingDeferred }))),
     onEditorChange: () => {
       saveDraft();
       feature.onEditorChange();
@@ -956,7 +954,7 @@ describe('attachment staging ownership', () => {
     }
   });
 
-  it('disables Use original while sendingDeferred is true while keeping explicit Remove separate', async () => {
+  it('hides only the claimed files from the editable board and restores them after Cancel', async () => {
     mediaCompressMocks.compressImage.mockReset();
     const rawImg = new File(['raw'], 'shot.png', { type: 'image/png' });
     Object.defineProperty(rawImg, 'size', { value: 120 * 1024 });
@@ -971,7 +969,6 @@ describe('attachment staging ownership', () => {
     const homeKey = 'home-sending-deferred';
     const harness = renderHarness(async () => [], {
       stagedListKey: homeKey,
-      sendingDeferred: false,
       view: HOME_ASK_VIEW,
       draftKey: homeKey,
     });
@@ -988,32 +985,35 @@ describe('attachment staging ownership', () => {
     const cardBefore = harness.renderer.root.findByType(UploadCardRenderer);
     expect(cardBefore.props.canUseOriginal).toBe(true);
 
-    // Once deferred send starts, Use original is hidden and calling onUseOriginal is ignored.
-    harness.setSendingDeferred(true);
-    const cardDuring = harness.renderer.root.findByType(UploadCardRenderer);
-    expect(cardDuring.props.canUseOriginal).toBe(false);
-    await act(async () => {
-      cardDuring.props.onUseOriginal(harness.feature.access.snapshot().staged[0]);
-      await Promise.resolve();
-    });
-    expect(harness.feature.access.snapshot().staged[0]?.file).toBe(compressedImg);
-
-    // Explicit Remove still works independently while sendingDeferred is true.
-    act(() => {
-      cardDuring.props.onRemove(compressedImg);
-    });
-    expect(harness.feature.access.snapshot().staged).toHaveLength(0);
-
-    // Re-enabling after deferred send finishes/fails restores canUseOriginal.
-    harness.setSendingDeferred(false);
-    const stagedAgain: TUploadItem = {
-      file: compressedImg,
-      originalFile: compressedImg,
-      encInfo: undefined,
+    const staged = harness.feature.access.snapshot().staged[0]!;
+    const extraFile = new File(['another'], 'extra.txt');
+    const extra = {
+      file: extraFile,
+      originalFile: extraFile,
       metadata: { markedAsSpoiler: false },
-      compression: { status: 'compressed', sourceFile: rawImg, originalSize: rawImg.size },
+      encInfo: undefined,
     };
-    act(() => harness.feature.access.append(ROOM_ID, [stagedAgain]));
+    let pending: ReturnType<typeof claimPendingUpload>;
+    act(() => {
+      pending = claimPendingUpload(
+        harness.store,
+        homeKey,
+        harness.mx as never,
+        {
+          room: makeTestRoom(ROOM_ID),
+          items: [staged],
+        },
+        vi.fn()
+      );
+      harness.feature.access.append(ROOM_ID, [extra]);
+    });
+    const cardDuring = harness.renderer.root.findByType(UploadCardRenderer);
+    expect(cardDuring.props.fileItem).toBe(extra);
+    act(() => {
+      cardDuring.props.onRemove(extraFile);
+    });
+    expect(harness.feature.access.snapshot().staged).toEqual([staged]);
+    act(() => pending?.cancel());
     expect(harness.renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(true);
   });
 });

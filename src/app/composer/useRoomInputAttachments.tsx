@@ -38,7 +38,7 @@ import {
   UploadStatus,
 } from '../matrix/state/upload';
 import { getDataTransferFiles } from '../lib/dom';
-import { uploadContent, type TUploadContent } from '../matrix/matrix';
+import { getMatrixUploadErrorMessage, type TUploadContent } from '../matrix/matrix';
 import { useMediaConfig } from '../matrix/hooks/useMediaConfig';
 import {
   createPasteId,
@@ -52,8 +52,10 @@ import {
   hasSendableStagedFiles,
   MEDIA_UPLOAD_SIZE_KEY,
   type AttachmentSnapshot,
+  type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
+import type { PendingUploadSend } from './pendingUploadSend';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { buildDiagnosticsExport } from '../diagnostics/diagnosticsExport';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
@@ -85,8 +87,8 @@ type UseRoomInputAttachmentsOptions = {
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
   stagedListKey?: string;
-  /** True while a deferred send is in flight; disables per-card "Use original" swaps. */
-  sendingDeferred?: boolean;
+  pendingUpload?: PendingUploadSend;
+  uploadItem?: (item: TUploadItem) => Promise<string>;
 };
 
 type RoomInputAttachments = {
@@ -102,7 +104,11 @@ type RoomInputAttachments = {
   /** Synchronous check for whether Send should be blocked while attachments are preparing. */
   isPreparingNow: () => boolean;
   /** Prepares deferred staged files for `targetRoom` (encrypting iff encrypted) right before upload. */
-  prepareForSend: (targetRoom: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
+  prepareForSend: (
+    targetRoom: Room,
+    items?: TUploadItem[],
+    options?: DeferredPreparation
+  ) => Promise<TUploadItem[]>;
   onPaste: (event: ClipboardEvent<HTMLElement>) => void;
   /** Drops paste attachments whose marker left the editor. */
   onEditorChange: () => void;
@@ -163,7 +169,8 @@ export const useRoomInputAttachments = ({
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
-  sendingDeferred = false,
+  pendingUpload,
+  uploadItem,
 }: UseRoomInputAttachmentsOptions): RoomInputAttachments => {
   const store = useStore();
   const deferUpload = stagedListKey !== undefined;
@@ -179,6 +186,9 @@ export const useRoomInputAttachments = ({
   const itemsAtom = composerUploadItemsAtom(listKey(roomId), view);
   const roomItems = useAtomValue(itemsAtom);
   const [boardOpen, setBoardOpen] = useState(true);
+  useEffect(() => {
+    if (pendingUpload) setBoardOpen(true);
+  }, [pendingUpload]);
 
   // Which draft owns a staged paste file.
   const owners = useRef(new Map<TUploadContent, string | undefined>());
@@ -373,6 +383,18 @@ export const useRoomInputAttachments = ({
       append,
       remove,
       release,
+      deliveryError: (target, file, error) => {
+        const list = composerUploadItemsAtom(listKey(target), view);
+        const item = store.get(list).find((entry) => entry.file === file);
+        if (!item) return;
+        const replacement = { ...item, deliveryError: getMatrixUploadErrorMessage(error, 'send') };
+        store.set(list, { type: 'REPLACE', item, replacement });
+      },
+      restage: (target, files, key) => {
+        const items = snapshot(target).staged.filter((item) => files.includes(item.file));
+        release(target, files);
+        store.set(roomIdToUploadItemsAtomFamily(key), { type: 'PUT', item: items });
+      },
       enroll: (items) => {
         const known = new Set(enrolled.current.map((item) => item.file));
         enrolled.current = [...enrolled.current, ...items.filter((item) => !known.has(item.file))];
@@ -388,7 +410,7 @@ export const useRoomInputAttachments = ({
         notify();
       },
       protectPasteItems: (items) => {
-        const files = items.map((item) => item.file);
+        const files = items.map((item) => item.originalFile);
         files.forEach((file) => leases.current.set(file, (leases.current.get(file) ?? 0) + 1));
         let released = false;
         return () => {
@@ -434,7 +456,7 @@ export const useRoomInputAttachments = ({
       (item) =>
         isPasteItem(item) &&
         !item.prepError &&
-        !leases.current.has(item.file) &&
+        !leases.current.has(item.originalFile) &&
         // A file a send session claimed stays until the session sends or drops it.
         !enrolled.current.some((entry) => entry.file === item.file) &&
         !present.has(item.metadata.mindroomPasteAttachment!.fileName)
@@ -563,7 +585,7 @@ export const useRoomInputAttachments = ({
     store,
     current,
     deferUpload,
-    sendingDeferred,
+    sendingDeferred: deferUpload && !!pendingUpload,
     maxUploadSize,
     owners,
     enrolled,
@@ -573,31 +595,56 @@ export const useRoomInputAttachments = ({
     notify,
   });
 
+  // A new view of a thread takes files left under its durable draft key.
+  useEffect(() => {
+    if (!draftKey || !view || stagedListKey) return undefined;
+    const parked = roomIdToUploadItemsAtomFamily(draftKey);
+    const adopt = () => {
+      const items = store.get(parked);
+      if (!items.length) return;
+      store.set(parked, { type: 'RESET' });
+      access.append(roomId, items);
+    };
+    adopt();
+    return store.sub(parked, adopt);
+  }, [access, draftKey, roomId, stagedListKey, store, view]);
+
   // Commits deferred staged files to `targetRoom` at Send time: encrypts iff `targetRoom` is
   // encrypted, resets transient errors for retry, and blocks files over the server's size limit.
   const prepareForSend = useCallback(
-    async (targetRoom: Room, explicitItems?: TUploadItem[]): Promise<TUploadItem[]> => {
+    async (
+      targetRoom: Room,
+      explicitItems?: TUploadItem[],
+      options?: DeferredPreparation
+    ): Promise<TUploadItem[]> => {
       const targetAtom = composerUploadItemsAtom(listKey(targetRoom.roomId), view);
       const enrolledSet = new Set(enrolled.current.map((entry) => entry.file));
+      const readyForPrep = (item: TUploadItem) =>
+        isUploadItemReady(options?.retry ? { ...item, prepError: undefined } : item);
       const candidates = (
         explicitItems ?? access.snapshot().staged.filter((item) => !enrolledSet.has(item.file))
-      ).filter(isUploadItemReady);
+      ).filter(readyForPrep);
+      if (options?.onReplace && candidates.length !== explicitItems?.length) return [];
       if (!deferUpload || candidates.length === 0) return candidates;
 
       const startGen = getMediaCompressionGeneration();
       const encrypted = targetRoom.hasEncryptionStateEvent();
       const ready: TUploadItem[] = [];
       for (const item of candidates) {
+        if (options?.isAborted?.()) return [];
         const liveBefore = store.get(targetAtom).find((entry) => entry.file === item.file);
-        if (!liveBefore || !isUploadItemReady(liveBefore)) continue;
+        if (!liveBefore || !readyForPrep(liveBefore)) continue;
         const tooLarge = getTooLargeError(liveBefore.originalFile.size, maxUploadSize);
         if (tooLarge) {
           store.set(roomUploadAtomFamily(liveBefore.file), { error: tooLarge });
+          if (options?.onReplace) break;
           continue;
         }
         const upload = store.get(roomUploadAtomFamily(liveBefore.file));
         const needsPrep =
-          !!liveBefore.encInfo !== encrypted || upload.status === UploadStatus.Error;
+          !!liveBefore.encInfo !== encrypted ||
+          upload.status === UploadStatus.Error ||
+          !!liveBefore.prepError;
         if (!needsPrep) {
           ready.push(liveBefore);
           continue;
@@ -614,7 +661,7 @@ export const useRoomInputAttachments = ({
           targetRoom,
           () => liveBefore.metadata
         );
-        if (getMediaCompressionGeneration() !== startGen) return [];
+        if (getMediaCompressionGeneration() !== startGen || options?.isAborted?.()) return [];
         const liveAfter = store.get(targetAtom).find((entry) => entry.file === liveBefore.file);
         if (!prepared || !liveAfter) continue;
         const replacement: TUploadItem = {
@@ -635,6 +682,7 @@ export const useRoomInputAttachments = ({
         ) {
           store.set(roomUploadAtomFamily(replacement.file), { status: UploadStatus.Idle });
         }
+        options?.onReplace?.(liveAfter, replacement);
         store.set(targetAtom, { type: 'REPLACE', item: liveAfter, replacement });
         if (replacement.file !== liveAfter.file) roomUploadAtomFamily.remove(liveAfter.file);
         const preparedTooLarge = !replacement.prepError
@@ -651,6 +699,7 @@ export const useRoomInputAttachments = ({
         syncUploadWatches();
         notify();
         if (isReady) ready.push(replacement);
+        else if (options?.onReplace) break;
       }
       return ready;
     },
@@ -908,7 +957,12 @@ export const useRoomInputAttachments = ({
 
   // Rendering reads the owner map, so a staged list change re-renders through `roomItems`.
   const visibleItems = useStableList(roomItems.filter(ownedByCurrent));
-  const visibleFiles = useMemo(() => visibleItems.map((item) => item.file), [visibleItems]);
+  const boardItems = useStableList(
+    visibleItems.filter(
+      (item) => !pendingUpload?.items.some((claimed) => claimed.file === item.file)
+    )
+  );
+  const visibleFiles = useMemo(() => boardItems.map((item) => item.file), [boardItems]);
   const observerAtom = useMemo(
     () => createUploadFamilyObserverAtom(roomUploadAtomFamily, visibleFiles),
     [visibleFiles]
@@ -939,7 +993,7 @@ export const useRoomInputAttachments = ({
 
   // When the board is collapsed, cards are unmounted; auto-upload newly ready items here.
   useEffect(() => {
-    if (deferUpload || boardOpen || typeof mx.uploadContent !== 'function') return;
+    if (deferUpload || (boardOpen && !pendingUpload) || !uploadItem) return;
     const encrypted = room.hasEncryptionStateEvent();
     for (const item of visibleItems) {
       if (!isUploadItemReady(item) || (encrypted && !item.encInfo)) continue;
@@ -950,15 +1004,19 @@ export const useRoomInputAttachments = ({
         store.set(uploadAtom, { error: tooLarge });
         continue;
       }
-      void uploadContent(mx, item.file, {
-        name: item.file instanceof File ? item.file.name : undefined,
-        fileType: item.file.type || undefined,
-        hideFilename: item.encInfo !== undefined,
-        onPromise: (promise) => store.set(uploadAtom, { promise }),
-        onProgress: (progress) => store.set(uploadAtom, { progress }),
-      });
+      void uploadItem(item).catch(() => undefined);
     }
-  }, [boardOpen, deferUpload, maxUploadSize, mx, room, store, visibleItems]);
+  }, [
+    boardOpen,
+    deferUpload,
+    maxUploadSize,
+    mx,
+    pendingUpload,
+    room,
+    store,
+    uploadItem,
+    visibleItems,
+  ]);
 
   // "Remove all" on the board removes the board's files, and `remove` cancels those still
   // uploading. A file that is not on the board (a recording a send holds) keeps its upload.
@@ -984,7 +1042,7 @@ export const useRoomInputAttachments = ({
   };
 
   const board =
-    visibleItems.length > 0 ? (
+    boardItems.length > 0 ? (
       <UploadBoard
         inline={deferUpload}
         header={
@@ -999,7 +1057,7 @@ export const useRoomInputAttachments = ({
       >
         {boardOpen && (
           <UploadBoardContent>
-            {visibleItems.map((item) => (
+            {boardItems.map((item) => (
               <UploadCardRenderer
                 key={`${visibleFiles.indexOf(item.file)}:${item.file.name}`}
                 isEncrypted={room.hasEncryptionStateEvent()}
@@ -1011,7 +1069,19 @@ export const useRoomInputAttachments = ({
                 onRemove={(file) => access.remove(current.current.roomId, [file])}
                 onUseOriginal={(fileItem) => void restoreOriginal(fileItem)}
                 onCompressToZip={(fileItem) => void compressToZip(fileItem)}
-                canUseOriginal={!sendingDeferred && !enrolledFiles.has(item.file)}
+                canUseOriginal={!enrolledFiles.has(item.file)}
+                onDeferredRetry={
+                  deferUpload && uploadItem
+                    ? () => {
+                        const isAborted = () => current.current.room !== room;
+                        void prepareForSend(room, [item], { isAborted, retry: true })
+                          .then(([prepared]) =>
+                            prepared && !isAborted() ? uploadItem(prepared) : undefined
+                          )
+                          .catch(() => undefined);
+                      }
+                    : undefined
+                }
               />
             ))}
           </UploadBoardContent>

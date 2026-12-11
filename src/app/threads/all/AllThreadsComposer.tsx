@@ -19,6 +19,8 @@ import {
 } from '../../composer/ComposerMenuButton';
 import { useDetachedDictationCapsule } from '../../composer/dictation/DictationCapsule';
 import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
+import { PendingSubmissionPane, usePendingThread } from '../../composer/PendingSubmissionPane';
+import { pendingUploadSendsAtom } from '../../composer/pendingUploadSend';
 import { RoomInput } from '../../composer/RoomInput';
 import {
   detachedDictationSendsAtom,
@@ -37,7 +39,7 @@ import {
   isLocalEchoEventId,
 } from '../../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -144,6 +146,8 @@ export function AllThreadsComposer({
   const store = useStore();
   const screenSize = useScreenSizeContext();
   const passive = usePassivePeek();
+  const paused = usePanePaused();
+  const pending = useAtomValue(pendingUploadSendsAtom).get(draftKey);
   const editor = useEditor();
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
@@ -219,8 +223,14 @@ export function AllThreadsComposer({
   // A detached send is pinned to its original room, independently of the draft destination.
   const pinnedRoomId = detachedRoomId ?? chosenTargetRoomId;
   const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === pinnedRoomId);
-  const targetRoom =
-    chosenTarget ?? ((hasDraft || detachedEntry) && pinnedRoomId ? undefined : eligibleRooms[0]);
+  const targetRoom = pending
+    ? (roomsById.get(pending.room.roomId) ?? {
+        room: pending.room,
+        badgeLabel: pending.room.name,
+        accentColor: undefined,
+      })
+    : (chosenTarget ??
+      ((hasDraft || detachedEntry) && pinnedRoomId ? undefined : eligibleRooms[0]));
   const targetRoomId = targetRoom?.room.roomId;
   const detachedRoom = detachedRoomId && roomsById.get(detachedRoomId)?.room;
   const parkedDictation = useDetachedDictationCapsule(targetRoom ? undefined : detachedEntry, {
@@ -230,6 +240,7 @@ export function AllThreadsComposer({
   useEffect(() => {
     const audienceChanged = previousAgentFilter.current !== agentFilter;
     previousAgentFilter.current = agentFilter;
+    if (pending) return;
     if (detachedRoomId) {
       // The editable composer can accumulate a new text/file draft while the send runs.
       setChosenTargetRoomId(hasContentDraft ? detachedRoomId : undefined);
@@ -249,6 +260,7 @@ export function AllThreadsComposer({
     detachedRoomId,
     hasContentDraft,
     hasDraft,
+    pending,
     setChosenTargetRoomId,
     targetRoomId,
   ]);
@@ -275,6 +287,15 @@ export function AllThreadsComposer({
     ]
   );
 
+  const pane = usePendingThread(
+    !paused && !passive && roomThreadMode !== 'room' && targetRoomId
+      ? `${draftKey}:${targetRoomId}`
+      : undefined,
+    onRoomMessageSent
+  );
+  const chooseTarget = (id: string) => {
+    if (!store.get(pendingUploadSendsAtom).has(draftKey)) setChosenTargetRoomId(id);
+  };
   const pickerLabel = t(
     targetRoom ? 'spaceThreads.composer.chooseRoomAria' : 'allThreads.scope.moveDraft'
   );
@@ -294,7 +315,7 @@ export function AllThreadsComposer({
         face={{
           content: (
             <>
-              {targetRoom && <RoomDot color={targetRoom.accentColor} />}
+              {targetRoom?.accentColor && <RoomDot color={targetRoom.accentColor} />}
               <Text as="span" size="T200" truncate {...ownDirectionLine}>
                 {pickerFace}
               </Text>
@@ -308,7 +329,7 @@ export function AllThreadsComposer({
             rooms={eligibleRooms}
             targetId={targetRoomId}
             choose={controls.choose}
-            onSelect={setChosenTargetRoomId}
+            onSelect={chooseTarget}
           />
         )}
       </ComposerMenuButton>
@@ -379,7 +400,7 @@ export function AllThreadsComposer({
   return renderDock(
     <>
       <div className={css.ComposerTargetBar}>
-        {detachedEntry ? (
+        {detachedEntry || pending ? (
           <Text as="span" size="T200" truncate {...ownDirectionLine}>
             {pickerFace}
           </Text>
@@ -401,7 +422,7 @@ export function AllThreadsComposer({
                     active && overviewCss.SortButtonActive
                   )}
                   aria-pressed={active}
-                  onClick={() => setChosenTargetRoomId(item.room.roomId)}
+                  onClick={() => chooseTarget(item.room.roomId)}
                   data-space-composer-target={item.room.roomId}
                 >
                   <RoomDot color={item.accentColor} />
@@ -414,17 +435,21 @@ export function AllThreadsComposer({
           </>
         )}
       </div>
-      <RoomInput
-        editor={editor}
-        fileDropContainerRef={fileDropContainerRef}
-        roomId={targetRoom.room.roomId}
-        room={targetRoom.room}
-        stagedDraftKey={draftKey}
-        threadingEnabled={roomThreadMode !== 'room'}
-        pauseModelDiscovery={passive}
-        onRestoreDestination={setChosenTargetRoomId}
-        onRoomMessageSent={onRoomMessageSent}
-      />
+      {pane.selected && <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />}
+      <div hidden={!!pane.selected}>
+        <RoomInput
+          pendingThread={pane}
+          editor={editor}
+          fileDropContainerRef={fileDropContainerRef}
+          roomId={targetRoom.room.roomId}
+          room={targetRoom.room}
+          stagedDraftKey={draftKey}
+          threadingEnabled={roomThreadMode !== 'room'}
+          pauseModelDiscovery={passive}
+          onRestoreDestination={setChosenTargetRoomId}
+          onRoomMessageSent={onRoomMessageSent}
+        />
+      </div>
     </>
   );
 }

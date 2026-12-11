@@ -54,6 +54,8 @@ export type RoomInputAttachmentAccess = {
   remove: (roomId: string, files: TUploadContent[]) => void;
   /** Takes files off the board without cancelling their uploads: another composer took them. */
   release: (roomId: string, files: TUploadContent[]) => void;
+  deliveryError?: (roomId: string, file: TUploadContent, error: unknown) => void;
+  restage?: (roomId: string, files: TUploadContent[], draftKey: string) => void;
   enroll: (items: TUploadItem[]) => void;
   /** Releases the files a send session claimed with `enroll`. */
   clearEnrollment: (files: TUploadContent[]) => void;
@@ -111,6 +113,13 @@ export const hasMissingPasteAttachmentForText = (
       return fileName !== undefined && !uploadedPasteFiles.has(fileName);
     })
   );
+};
+
+export type DeferredPreparation = {
+  isAborted?: () => boolean;
+  /** Tracks replacements as part of an all-or-nothing batch. */
+  onReplace?: (item: TUploadItem, next: TUploadItem) => void;
+  retry?: boolean;
 };
 
 export type DeferredAttachmentSendResult = {

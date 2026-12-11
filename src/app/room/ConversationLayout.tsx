@@ -175,6 +175,7 @@ export type ConversationLayoutProps = {
   collapsed?: boolean;
   /** Keep an already shown Compact overview mounted behind a filling thread. */
   keepAliveOnCollapse?: boolean;
+  keepComposerMounted?: boolean;
   /** The element a plugin's cover hides: timeline, dock and footer. */
   conversationRef?: RefObject<HTMLDivElement | null>;
   /** Layers over the conversation, under the header: the plugin cover. */
@@ -267,6 +268,7 @@ export function ConversationLayout({
   composer,
   collapsed = false,
   keepAliveOnCollapse = false,
+  keepComposerMounted = false,
   conversationRef,
   children,
 }: ConversationLayoutProps) {
@@ -357,7 +359,7 @@ export function ConversationLayout({
             <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
               {keepTimelineMounted ? timelineWithDock : null}
             </Activity>
-            {!collapsed && (
+            {(!collapsed || keepComposerMounted) && (
               <>
                 {bottomNotice && !paneCollapsed && !panePassive && (
                   <NoticeSlot
@@ -369,6 +371,8 @@ export function ConversationLayout({
                 <div
                   ref={footerRef}
                   className={classNames(overlay.Footer, phone && overlay.FooterOnPhone)}
+                  hidden={collapsed}
+                  inert={collapsed}
                   data-room-footer="true"
                   data-footer-of={threadId ? 'thread' : 'room'}
                 >

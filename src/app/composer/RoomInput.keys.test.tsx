@@ -20,6 +20,7 @@ import { roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
+import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
 
@@ -34,7 +35,7 @@ type EditorProps = {
 const state = vi.hoisted(() => ({
   editorProps: undefined as EditorProps | undefined,
   mentionHasSuggestions: true,
-  startSendSession: vi.fn(async () => undefined),
+  startSendSession: vi.fn(async (_options?: StartRoomInputSendSessionOptions) => undefined),
   commands: {},
   /** The thread the composer last asked for its commands in. */
   commandThread: undefined as string | undefined,
@@ -57,6 +58,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
 vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
+
+vi.mock('./PendingSubmissionPane', () => ({ PendingSubmissionPane: () => null }));
 
 vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
@@ -188,6 +191,7 @@ vi.mock('./RoomInputExtensions', () => ({
   RoomInputReplyContext: () => null,
 }));
 vi.mock('./useRoomInputSendSessionController', () => ({
+  skipsRootModel: () => false,
   useRoomInputSendSessionController: () => ({
     startSendSession: state.startSendSession,
     restoreText: state.restoreSentText,
@@ -201,6 +205,7 @@ vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: {
       snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
+      protectPasteItems: () => () => {},
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
     hasSendableFiles: hasSendableStagedFiles({
@@ -399,23 +404,32 @@ describe('composer', () => {
       const sendButtonProps = renderer!.root.findByType(ComposerSendButton).props;
       expect(sendButtonProps.empty).toBe(false);
       expect(sendButtonProps.hasContent()).toBe(true);
+      const finish = async (options?: StartRoomInputSendSessionOptions) => {
+        options?.pending?.finish();
+        return undefined;
+      };
+      state.startSendSession.mockImplementationOnce(finish).mockImplementationOnce(finish);
       await act(async () => {
         await sendButtonProps.onSend('steer');
       });
-      expect(state.startSendSession).toHaveBeenCalledWith({
-        textContent: undefined,
-        midTurnMode: 'steer',
-        explicitMidTurnMode: true,
-      });
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: undefined,
+          midTurnMode: 'steer',
+          explicitMidTurnMode: true,
+        })
+      );
       state.startSendSession.mockClear();
       await act(async () => {
         await sendButtonProps.onSend();
       });
-      expect(state.startSendSession).toHaveBeenCalledWith({
-        textContent: undefined,
-        midTurnMode: 'queue',
-        explicitMidTurnMode: false,
-      });
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: undefined,
+          midTurnMode: 'queue',
+          explicitMidTurnMode: false,
+        })
+      );
     });
 
     it('disables the Send button menu when staged files all have upload errors', async () => {

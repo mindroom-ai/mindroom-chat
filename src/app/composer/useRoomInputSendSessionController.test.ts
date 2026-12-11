@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
+import { claimPendingUpload } from './pendingUploadSend';
 import { ConversationViewContext } from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
@@ -2374,6 +2375,59 @@ describe('useRoomInputSendSessionController submission markers', () => {
       { id, more: true },
       { id, more: false },
     ]);
+  });
+
+  it('cancels while building content, permits an immediate retry, and refuses Cancel once admitted', async () => {
+    const build = createDeferred<IContent>();
+    const delivery = createDeferred<{ event_id: string }>();
+    const { api, mx, editor } = renderHarness({
+      buildUploadMessageContent: vi.fn(buildFileContent).mockReturnValueOnce(build.promise),
+    });
+    const file = createFile('handover.txt');
+    const items = [createUploadItem(file)];
+    api.selectedFilesRef.current = items;
+    api.uploadsRef.current = [successUpload(file)];
+    const submit = () => {
+      const pending = claimPendingUpload(
+        getDefaultStore(),
+        'cancel-build',
+        mx as never,
+        {
+          room: { roomId: '!room:example.org' } as never,
+          items,
+        },
+        vi.fn()
+      )!;
+      const sending = api.startSendSession({
+        pending,
+        batch: { fileItems: items },
+        textContent: { msgtype: 'm.text', body: 'Caption' },
+      });
+      return { pending, sending };
+    };
+    let first!: ReturnType<typeof submit>;
+    act(() => {
+      first = submit();
+    });
+    act(() => first.pending.cancel());
+    expect(mocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(editor, editor.children);
+    expect(api.selectedFilesRef.current).toEqual(items);
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    mx.sendMessage.mockReturnValueOnce(delivery.promise);
+    let retry!: ReturnType<typeof submit>;
+    await act(async () => {
+      retry = submit();
+    });
+    expect(retry.pending.cancellable).toBe(false);
+    act(() => retry.pending.cancel());
+    expect(retry.pending.active()).toBe(true);
+    await act(async () => {
+      build.resolve(await buildFileContent(items[0]!, 'mxc://mindroom/stale'));
+      delivery.resolve({ event_id: '$root' });
+      await Promise.all([first.sending, retry.sending]);
+    });
+    expect(mocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(sentBodies(mx)).toEqual(['handover.txt', 'Caption']);
   });
 
   it('holds a built file back while another file it waits for uploads again', async () => {

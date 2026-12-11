@@ -12,6 +12,7 @@ import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
+import { pendingUploadSendsAtom } from '../pendingUploadSend';
 import { UploadBoardHeader } from '../upload/UploadBoard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
 import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
@@ -268,6 +269,7 @@ vi.mock('folds', () => {
   return {
     Box: Wrapper,
     Button,
+    Chip: Button,
     Dialog: Wrapper,
     Icon: () => React.createElement('span'),
     IconButton: Button,
@@ -385,6 +387,11 @@ vi.mock('../../emoji/board/LazyEmojiBoard', () => ({
   EmojiBoard: () => null,
 }));
 
+vi.mock('../upload/UploadCard', () => ({
+  UploadCard: 'pending-card',
+  UploadCardProgress: 'pending-progress',
+}));
+
 vi.mock('../upload/UploadCardRenderer', () => ({
   UploadCardRenderer: ({
     fileItem,
@@ -446,10 +453,14 @@ vi.mock('../upload/UploadBoard', async () => {
 });
 
 // The accounts signed in on this browser: none, unless a test names them.
-const storedSessions = vi.hoisted(() => ({ list: [] as Array<{ userId: string }> }));
+const storedSessions = vi.hoisted(() => ({
+  list: [] as Array<{ userId: string; sessionId?: string }>,
+  active: undefined as { sessionId: string } | undefined,
+}));
 vi.mock('../../matrix/session/sessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/session/sessions')>()),
   listSessions: () => storedSessions.list,
+  getActiveSession: () => storedSessions.active,
 }));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
@@ -1352,7 +1363,7 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it('uses primary Send for a successful file mixed with a prep-error file', async () => {
+  it('keeps the whole batch staged when a file has a prep error', async () => {
     const store = createStore();
     const { renderer } = await renderRoomInput(store);
     const failed = new File(['failed'], 'failed.txt', { type: 'text/plain' });
@@ -1391,11 +1402,12 @@ describe('RoomInput', () => {
       await primarySendButtons[0]!.props.onClick();
     });
 
-    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
-    expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
-      body: 'sendable.txt',
-      url: 'mxc://mindroom/sendable',
-    });
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID)).map((item) => item.file)).toEqual([
+      failed,
+      sendable,
+    ]);
+    expect(store.get(roomUploadAtomFamily(sendable)).status).toBe(UploadStatus.Success);
 
     renderer.unmount();
   });
@@ -1539,6 +1551,9 @@ describe('RoomInput', () => {
       customEditorState.props!.onChange?.();
     });
 
+    const pasteFile = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))[0]!.file;
+    const media = createDeferred<{ content_uri: string }>();
+    store.set(roomUploadAtomFamily(pasteFile), { promise: media.promise });
     await submitComposer();
 
     // The caption sends after the paste upload; the session-start editor reset clears the
@@ -1547,10 +1562,7 @@ describe('RoomInput', () => {
     expect(mxState.sendMessage).not.toHaveBeenCalled();
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toHaveLength(1);
 
-    const pasteFile = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))[0]!.file;
-    await act(async () => {
-      store.set(roomUploadAtomFamily(pasteFile), { mxc: 'mxc://mindroom/paste' });
-    });
+    await act(async () => media.resolve({ content_uri: 'mxc://mindroom/paste' }));
 
     expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
     expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({
@@ -2463,42 +2475,22 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
-  it('uses translated recovery guidance while another attachment session is active', async () => {
+  it('blocks primary voice Send while the same draft is claimed by an upload', async () => {
     const store = createStore();
     const companion = new File(['attachment'], 'active-session.txt', { type: 'text/plain' });
     const upload = createDeferred<{ content_uri: string }>();
     stageUploadItems(store, [createUploadItem(companion)]);
     store.set(roomUploadAtomFamily(companion), { promise: upload.promise });
     const { renderer } = await renderRoomInput(store);
-
     await submitComposer();
     await openVoiceRecorder(renderer);
     const voice = new File(['voice'], 'voice.m4a', { type: 'audio/mp4' });
     queuePrimaryVoiceSend(voice, 600);
-    await act(async () => {
-      await expect(getPrimarySendButton(renderer).props.onClick()).rejects.toThrow(
-        'Another attachment send is still in progress or needs attention. Wait for it, or retry or remove failed attachments, then send this message again.'
-      );
-    });
-
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
     expect(mxState.sendMessage).not.toHaveBeenCalled();
-    expect(store.get(voiceAutoSendPendingAtom)).toBe(false);
-    // The recorder keeps the recording it failed to send (useVoiceRecorder does that).
-    await act(async () => {
-      store.set(pendingVoiceSendDraftAtom, {
-        file: voice,
-        duration: 600,
-        context: voiceRecorderState.props!.getSendContext(),
-      });
-    });
-
-    await act(async () => {
-      store.set(roomUploadAtomFamily(companion), { mxc: 'mxc://mindroom/active-session.txt' });
-    });
-    await updateRoomInput(renderer, store);
+    expect(voiceRecorderState.send).not.toHaveBeenCalled();
+    await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/active-session.txt' }));
     await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(1));
-
-    queuePrimaryVoiceSend(voice, 600);
     await submitComposer();
 
     expect(
@@ -3457,8 +3449,11 @@ describe('RoomInput', () => {
     const store = createStore();
     const companion = new File(['attachment'], 'example.txt', { type: 'text/plain' });
     const item = createUploadItem(companion);
-    stageUploadItems(store, [item], [companion]);
-    mxState.sendMessage.mockRejectedValueOnce(new Error('initial attachment send failed'));
+    const root = new File(['root'], 'root.txt', { type: 'text/plain' });
+    stageUploadItems(store, [createUploadItem(root), item], [root, companion]);
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: '$root' })
+      .mockRejectedValueOnce(new Error('Tail send failed'));
     const { renderer } = await renderRoomInput(store);
     await submitComposer();
     await openVoiceRecorder(renderer);
@@ -3470,7 +3465,7 @@ describe('RoomInput', () => {
     let sending!: Promise<void>;
     await act(async () => {
       sending = getPrimarySendButton(renderer).props.onClick();
-      await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(3));
     });
 
     await act(async () => {
@@ -5592,7 +5587,7 @@ describe("RoomInput as Home's ask field", () => {
       resetEditorOnNextSend();
       mxState.sendMessage.mockResolvedValueOnce({ event_id: '$upload-root' });
       await act(async () => getPrimarySendButton(renderer).props.onClick());
-      expect(onRoomMessageSent).toHaveBeenCalledWith('$upload-root');
+      expect(onRoomMessageSent).not.toHaveBeenCalled();
       expect(onLocalEcho).not.toHaveBeenCalled();
       renderer.unmount();
     }
@@ -5685,6 +5680,12 @@ describe("RoomInput as Home's ask field", () => {
     expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
     expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
     expect(store.get(homeUploadsAtom)).toHaveLength(1);
+    const [unsent] = store.get(homeUploadsAtom);
+    expect(unsent?.deliveryError).toBe('transient send failure');
+    expect(store.get(roomUploadAtomFamily(unsent!.file))).toMatchObject({
+      status: UploadStatus.Success,
+      mxc: 'mxc://mindroom/report-1',
+    });
     expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
 
     mxState.sendMessage.mockResolvedValueOnce({ event_id: '$sent-retry' });
@@ -5694,6 +5695,116 @@ describe("RoomInput as Home's ask field", () => {
     expect(store.get(homeUploadsAtom)).toHaveLength(0);
     expect(onSendingChange.mock.calls).toEqual([[true], [false], [true], [false]]);
     renderer.unmount();
+  });
+
+  it('cancels encrypted preparation without allowing a late replacement to overwrite a retry', async () => {
+    const store = createStore();
+    const { renderer } = await renderRoomInput(store, {
+      view: HOME_ASK_VIEW,
+      encryptedRoom: true,
+      ask: askProps(),
+    });
+    const key = getHomeAskDraftKey(USER_ID);
+    const list = composerUploadItemsAtom(key, HOME_ASK_VIEW);
+    const file = createUploadItem(new File(['report'], 'report.txt'));
+    act(() => store.set(list, { type: 'PUT', item: file }));
+    const prep = createDeferred<Awaited<ReturnType<typeof encryptionState.encryptAttachment>>>();
+    encryptionState.encryptAttachment.mockReturnValueOnce(prep.promise);
+    stageComposerText('Original caption');
+    resetEditorOnNextSend();
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    await vi.waitFor(() => expect(encryptionState.encryptAttachment).toHaveBeenCalledTimes(1));
+    const first = store.get(pendingUploadSendsAtom).get(key)!;
+    act(() => first.cancel());
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(store.get(list)).toEqual([file]);
+    expect(mxState.uploadContent).not.toHaveBeenCalled();
+    stageComposerText('Original caption');
+    resetEditorOnNextSend();
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    const encrypted = await encryptionState.encryptAttachment(new ArrayBuffer(0));
+    await act(async () => {
+      prep.resolve(encrypted);
+      await sending;
+    });
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(store.get(list)).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it('keeps the successful MXC and offers destination-aware Retry after a mixed encrypted upload failure', async () => {
+    const store = createStore();
+    const { renderer } = await renderRoomInput(store, {
+      view: HOME_ASK_VIEW,
+      encryptedRoom: true,
+      ask: askProps(),
+    });
+    const staged = composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW);
+    const originals = ['one.txt', 'two.txt'].map((name) => new File([name], name));
+    await act(async () =>
+      store.set(staged, { type: 'PUT', item: originals.map((file) => createUploadItem(file)) })
+    );
+    stageComposerText('Review both attachments');
+    resetEditorOnNextSend();
+    mxState.uploadContent
+      .mockResolvedValueOnce({ content_uri: 'mxc://mindroom/one' })
+      .mockRejectedValueOnce(new Error('Upload failed'));
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    const [first, second] = store.get(staged);
+    expect(first?.encInfo).toBeDefined();
+    expect(second?.file).not.toBe(originals[1]);
+    expect(store.get(roomUploadAtomFamily(second!.file)).status).toBe(UploadStatus.Error);
+    const failedCard = renderer.root
+      .findAllByType(UploadCardRenderer)
+      .find((card) => card.props.fileItem === second);
+    expect(failedCard?.props.onDeferredRetry).toBeTypeOf('function');
+    await act(async () => failedCard?.props.onDeferredRetry());
+    await vi.waitFor(() =>
+      expect(store.get(roomUploadAtomFamily(store.get(staged)[1]!.file)).status).toBe(
+        UploadStatus.Success
+      )
+    );
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(3);
+    expect(mxState.uploadContent.mock.calls[2]?.[0]).not.toBe(originals[1]);
+    expect(mxState.uploadContent.mock.calls[2]?.[1]).toMatchObject({ includeFilename: false });
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+
+  it('moves the unsent tail of a deferred send to the confirmed thread draft', async () => {
+    const store = createStore();
+    const { renderer } = await renderRoomInput(store, { view: HOME_ASK_VIEW, ask: askProps() });
+    const staged = composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW);
+    const [first, second] = ['first.txt', 'second.txt'].map((name) =>
+      createUploadItem(new File([name], name))
+    );
+    await act(async () => store.set(staged, { type: 'PUT', item: [first!, second!] }));
+    stageComposerText('Do not start a second thread');
+    resetEditorOnNextSend();
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: '$root' })
+      .mockRejectedValueOnce(new Error('Delivery failed'));
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+    expect(store.get(staged)).toEqual([]);
+    expect(store.get(homeDraft())).toEqual([]);
+    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$root');
+    expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
+      { type: 'paragraph', children: [{ text: 'Do not start a second thread' }] },
+    ]);
+    expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual([
+      { ...second, deliveryError: 'Delivery failed' },
+    ]);
+    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+    act(() => renderer.unmount());
   });
 
   it('does not send text with a dangling paste marker when a Home paste attachment upload fails, and restores the draft for retry', async () => {
@@ -6391,7 +6502,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     renderer.unmount();
   });
 
-  it('disables Use original during Home Ask deferred upload and re-enables it if upload fails', async () => {
+  it('shows passive cards during a Home upload and returns to the editable board on failure', async () => {
     const store = createStore();
     const dropRef = createRef<HTMLElement>();
     const onSendingChange = vi.fn();
@@ -6446,15 +6557,8 @@ describe('RoomInput media compression send and voice invariants', () => {
     });
 
     await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledTimes(1));
-    const cardDuringSend = renderer.root.findByType(UploadCardRenderer);
-    expect(cardDuringSend.props.canUseOriginal).toBe(false);
-
-    // Even if invoked programmatically while deferred upload is in flight, Use original is ignored.
-    await act(async () => {
-      cardDuringSend.props.onUseOriginal(store.get(homeUploadsAtom)[0]);
-      await Promise.resolve();
-    });
-    expect(store.get(homeUploadsAtom)[0]?.file).toBe(compressedImg);
+    expect(renderer.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
+    expect(renderer.root.findByProps({ 'data-pending-submission': 'row' })).toBeDefined();
 
     // Completing upload sends both the compressed image and the caption.
     await act(async () => {
@@ -6491,76 +6595,84 @@ describe('RoomInput media compression send and voice invariants', () => {
     });
   });
 
-  it('bails out cleanly on account switch during Home Ask deferred upload without sending or touching the active composer', async () => {
-    const store = createStore();
-    const dropRef = createRef<HTMLElement>();
-    const onSendingChange = vi.fn();
-    const previousSessions = storedSessions.list;
-    storedSessions.list = [{ userId: '@me:example.org' }];
+  it.each([true, false])(
+    'disposes a pending Home upload and restores a draft only if the account is retained (%s)',
+    async (kept) => {
+      const store = createStore();
+      const dropRef = createRef<HTMLElement>();
+      const onSendingChange = vi.fn();
+      const previousSessions = storedSessions.list;
+      storedSessions.active = { sessionId: 'original-session' };
+      storedSessions.list = kept ? [{ userId: '@me:example.org', ...storedSessions.active }] : [];
 
-    const { renderer } = await renderRoomInput(store, {
-      view: HOME_ASK_VIEW,
-      fileDropContainerRef: dropRef,
-      ask: {
-        agentUserId: '@mindroom_helper:example.org',
-        placeholder: 'Ask Helper anything...',
-        pickers: null,
-        canSend: () => true,
-        onSendingChange,
-      },
-    });
-
-    try {
-      const rawImg = makeSizedFile('home-shot.png', 'image/png', 160 * 1024);
-      const compressedImg = makeSizedFile('home-shot.webp', 'image/webp', 28 * 1024);
-      mediaCompressionMocks.compressImage.mockResolvedValueOnce({
-        file: compressedImg,
-        originalSize: rawImg.size,
-        compressedSize: compressedImg.size,
+      const { renderer } = await renderRoomInput(store, {
+        view: HOME_ASK_VIEW,
+        fileDropContainerRef: dropRef,
+        ask: {
+          agentUserId: '@mindroom_helper:example.org',
+          placeholder: 'Ask Helper anything...',
+          pickers: null,
+          canSend: () => true,
+          onSendingChange,
+        },
       });
 
-      await act(async () => {
-        fileInputState.onDrop?.([rawImg]);
-        await Promise.resolve();
-      });
-      await vi.waitFor(() => expect(getPrimarySendButton(renderer).props.disabled).toBe(false));
+      try {
+        const rawImg = makeSizedFile('home-shot.png', 'image/png', 160 * 1024);
+        const compressedImg = makeSizedFile('home-shot.webp', 'image/webp', 28 * 1024);
+        mediaCompressionMocks.compressImage.mockResolvedValueOnce({
+          file: compressedImg,
+          originalSize: rawImg.size,
+          compressedSize: compressedImg.size,
+        });
 
-      const uploadGate = createDeferred<{ content_uri: string }>();
-      mxState.uploadContent.mockReturnValueOnce(uploadGate.promise);
-      stageComposerText('Summarize my screenshot');
-      resetEditorOnNextSend();
+        await act(async () => {
+          fileInputState.onDrop?.([rawImg]);
+          await Promise.resolve();
+        });
+        await vi.waitFor(() => expect(getPrimarySendButton(renderer).props.disabled).toBe(false));
 
-      let sendPromise!: Promise<void>;
-      await act(async () => {
-        sendPromise = getPrimarySendButton(renderer).props.onClick();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledTimes(1));
-      expect(onSendingChange.mock.calls).toEqual([[true]]);
+        const uploadGate = createDeferred<{ content_uri: string }>();
+        mxState.uploadContent.mockReturnValueOnce(uploadGate.promise);
+        stageComposerText('Summarize my screenshot');
+        resetEditorOnNextSend();
 
-      // Switch accounts while Home Ask deferred upload is in flight.
-      await act(async () => {
-        forgetComposerStateOfSession(store);
-        uploadGate.resolve({ content_uri: 'mxc://mindroom/home-shot' });
-        await sendPromise;
-        await Promise.resolve();
-      });
+        let sendPromise!: Promise<void>;
+        await act(async () => {
+          sendPromise = getPrimarySendButton(renderer).props.onClick();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        await vi.waitFor(() => expect(mxState.uploadContent).toHaveBeenCalledTimes(1));
+        expect(onSendingChange.mock.calls).toEqual([[true]]);
 
-      expect(mxState.sendMessage).not.toHaveBeenCalled();
-      expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
-      expect(onSendingChange.mock.calls).toEqual([[true]]);
-      const oldHomeDraft = store.get(
-        roomIdToMsgDraftAtomFamily(getHomeAskDraftKey('@me:example.org'))
-      ) as Array<{ children?: Array<{ text?: string }> }>;
-      expect(oldHomeDraft[0]?.children?.[0]?.text).toBe('Summarize my screenshot');
-    } finally {
-      storedSessions.list = previousSessions;
-      act(() => {
-        renderer.unmount();
-      });
+        // Switch accounts while Home Ask deferred upload is in flight.
+        await act(async () => {
+          forgetComposerStateOfSession(store);
+          uploadGate.resolve({ content_uri: 'mxc://mindroom/home-shot' });
+          await sendPromise;
+          await Promise.resolve();
+        });
+
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+        expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+        expect(onSendingChange.mock.calls).toEqual([[true]]);
+        const oldHomeDraft = store.get(
+          roomIdToMsgDraftAtomFamily(getHomeAskDraftKey('@me:example.org'))
+        ) as Array<{ children?: Array<{ text?: string }> }>;
+        expect(oldHomeDraft[0]?.children?.[0]?.text).toBe(
+          kept ? 'Summarize my screenshot' : undefined
+        );
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      } finally {
+        storedSessions.list = previousSessions;
+        storedSessions.active = undefined;
+        act(() => {
+          renderer.unmount();
+        });
+      }
     }
-  });
+  );
 
   const cardFor = (renderer: ReactTestRenderer, file: File) =>
     renderer.root.findAllByType(UploadCardRenderer).find((c) => c.props.fileItem.file === file);
@@ -6577,7 +6689,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     });
   };
 
-  it('releases enrollment when an in-flight Send upload fails with 413 so Compress (.zip) works without stranding sibling files or caption', async () => {
+  it('restores the caption and both files after a 413 so Compress (.zip) works', async () => {
     const store = createStore();
     const { renderer } = await renderRoomInput(store, { fileDropContainerRef: createRef() });
     const bigLog = new File(['MindRoom log line\n'.repeat(2000)], 'huge.log', {
@@ -6603,34 +6715,21 @@ describe('RoomInput media compression send and voice invariants', () => {
       .mockResolvedValueOnce({ event_id: '$small-root' })
       .mockResolvedValueOnce({ event_id: '$caption' });
     await act(async () => getPrimarySendButton(renderer).props.onClick());
-    expect(cardFor(renderer, bigLog)?.props.canUseOriginal).toBe(false);
-    expect(cardFor(renderer, okTxt)?.props.canUseOriginal).toBe(false);
-
-    // 413 releases huge.log enrollment while okTxt remains enrolled and finishes sending with caption.
-    await act(async () => {
-      bigGate.reject(err413());
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(cardFor(renderer, bigLog)?.props.canUseOriginal).toBe(true));
-    expect(cardFor(renderer, okTxt)?.props.canUseOriginal).toBe(false);
-
-    await act(async () => {
-      okGate.resolve({ content_uri: 'mxc://mindroom/small' });
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(2));
-    expect(mxState.sendMessage.mock.calls.map((c) => (c[1] as { body: string }).body)).toEqual([
-      'small.txt',
-      'Here are the logs',
-    ]);
+    expect(renderer.root.findAllByType(UploadCardRenderer)).toHaveLength(0);
+    await act(async () => bigGate.reject(err413()));
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledTimes(1);
+    expect(cardFor(renderer, bigLog)?.props.canUseOriginal).toBe(true);
+    expect(cardFor(renderer, okTxt)?.props.canUseOriginal).toBe(true);
+    await act(async () => okGate.resolve({ content_uri: 'mxc://mindroom/small' }));
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     const bigCard = cardFor(renderer, bigLog)!;
     await act(async () => bigCard.props.onCompressToZip(bigCard.props.fileItem));
     await vi.waitFor(() => {
       const staged = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID));
-      expect(staged).toHaveLength(1);
-      expect(staged[0]?.originalFile.name).toBe('huge.log.zip');
-      expect(staged[0]?.compression).toEqual({ status: 'compressed', originalSize: bigLog.size });
+      expect(staged).toHaveLength(2);
+      const archive = staged.find((item) => item.originalFile.name === 'huge.log.zip');
+      expect(archive?.compression).toEqual({ status: 'compressed', originalSize: bigLog.size });
     });
 
     // Single-file Send -> 413 with no caption also completes cleanly and releases enrollment.
@@ -6648,7 +6747,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     act(() => store.set(roomUploadAtomFamily(solo), { promise: soloGate.promise }));
     stageComposerText('');
     await act(async () => getPrimarySendButton(renderer).props.onClick());
-    expect(cardFor(renderer, solo)?.props.canUseOriginal).toBe(false);
+    expect(cardFor(renderer, solo)).toBeUndefined();
     await act(async () => {
       soloGate.reject(err413());
       await Promise.resolve();
@@ -6658,7 +6757,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     act(() => renderer.unmount());
   });
 
-  it('keeps a 413 large paste attachment enrolled and staged on Send instead of dropping it as an orphan', async () => {
+  it('keeps a 413 large paste staged but releases enrollment without sending the caption', async () => {
     const store = createStore();
     const paste1 = makePasteItem('413a', 'huge paste');
     const paste2 = makePasteItem('413b', 'huge paste 2');
@@ -6676,12 +6775,12 @@ describe('RoomInput media compression send and voice invariants', () => {
       await act(async () => getPrimarySendButton(renderer).props.onClick());
     };
 
-    // 1. Already-413 paste stays enrolled across editor reset.
+    // An already-failed paste stays staged across the editor reset.
     await sendAndClearEditor('see pasted log', '$paste-caption');
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toHaveLength(1);
-    expect(cardFor(renderer, paste1.file)?.props.canUseOriginal).toBe(false);
+    expect(cardFor(renderer, paste1.file)?.props.canUseOriginal).toBe(true);
 
-    // 2. In-flight paste failing with 413 after Send also stays enrolled and staged.
+    // An in-flight paste also returns to the board after it fails.
     const gate = createDeferred<{ content_uri: string }>();
     await act(async () => {
       cardFor(renderer, paste1.file)?.props.onRemove(paste1.file);
@@ -6697,7 +6796,8 @@ describe('RoomInput media compression send and voice invariants', () => {
       await Promise.resolve();
     });
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toHaveLength(1);
-    expect(cardFor(renderer, paste2.file)?.props.canUseOriginal).toBe(false);
+    expect(cardFor(renderer, paste2.file)?.props.canUseOriginal).toBe(true);
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     act(() => renderer.unmount());
   });
