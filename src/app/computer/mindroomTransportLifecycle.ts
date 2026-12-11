@@ -57,10 +57,10 @@ export class DirectOriginHealth {
     this.revalidationRequired ||= probeFailed;
   }
 
-  probeReachability(direct: ClientSessions) {
+  probeReachability(direct: ClientSessions, force = false) {
     if (this.probe) return this.probe.pending;
     const started = this.backoff;
-    if (Date.now() < started.retryAt) return undefined;
+    if (!force && Date.now() < started.retryAt) return undefined;
     const stop = new AbortController();
     const deadline = abortDeadline(STATUS_READ_TIMEOUTS.directTimeoutMs, stop.signal);
     const pending = direct
@@ -102,7 +102,11 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   const native = Capacitor.isNativePlatform();
   const window = native ? undefined : globalThis.window;
   window?.addEventListener('online', changed);
-  const handle = native ? Network.addListener('networkStatusChange', changed) : undefined;
+  const handle = native
+    ? Network.addListener('networkStatusChange', (status) => {
+        if (status.connected) changed();
+      })
+    : undefined;
   void handle?.catch(() => undefined);
   const unregister = onClientClose(mx, () => disposeMindroomTransports(mx));
   const state = {

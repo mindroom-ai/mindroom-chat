@@ -24,8 +24,16 @@ const githubRead = {
   githubProxyReadPath: githubReadPath,
   body: JSON.stringify({ method: 'GET', path: githubReadPath }),
 };
+const graphqlRead = (query: string) => ({
+  method: 'POST',
+  body: JSON.stringify({ method: 'POST', path: '/graphql', body: { query } }),
+});
 const RPC = '/api/composer/v1/rewrite';
 const replayablePost = { method: 'POST', idempotent: true, timeoutMs: 70_000 };
+const after = <T>(ms: number, value: () => T) =>
+  new Promise<T>((resolve) => {
+    setTimeout(() => resolve(value()), ms);
+  });
 const deferredResponse = () => {
   let resolve!: (value: Response) => void;
   let reject!: (error: unknown) => void;
@@ -130,34 +138,58 @@ it('allows a five-second direct response its full budget while Matrix is specula
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each([
-  ['cold', false, false],
-  ['background', true, true],
-  ['warm', true, false],
-] as const)(
-  'limits only the serial direct body wait on a %s hybrid read',
-  async (mode, hasPeer, background) => {
+const readModes = [
+  ['cold', false, false, 8_000],
+  ['background', true, true, 8_000],
+  ['warm', true, false, 4_000],
+] as const;
+
+it.each(readModes)(
+  'keeps a slow direct body on a %s hybrid read when Matrix cannot help',
+  async (mode, hasPeer, background, delay) => {
     vi.useFakeTimers();
     const { target, transport, send } = fake(true, hasPeer);
-    const warm = mode === 'warm';
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     target.mockResolvedValueOnce(new Response(readable));
-    send.mockResolvedValueOnce(
-      warm ? new Response(null, { status: 403 }) : Response.json('matrix')
-    );
+    if (mode === 'warm') send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    else send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
     const result = transport.request(PATH, { background });
-    await vi.advanceTimersByTimeAsync(7_999);
-    expect(send).toHaveBeenCalledTimes(warm ? 1 : 0);
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(send).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(send).toHaveBeenCalledOnce();
-    expect(target.mock.calls[0]?.[0]?.signal?.aborted).toBe(!warm);
-    if (warm) {
-      await vi.advanceTimersByTimeAsync(1_000);
-      const writer = writable.getWriter();
-      await writer.write(new TextEncoder().encode('"direct"'));
-      await writer.close();
-    }
-    await expect(result).resolves.toBe(warm ? 'direct' : 'matrix');
+    await vi.advanceTimersByTimeAsync(9_000 - delay);
+    expect(target.mock.calls[0]?.[0]?.signal?.aborted).toBe(false);
+    const writer = writable.getWriter();
+    await writer.write(new TextEncoder().encode('"direct"'));
+    await writer.close();
+    await expect(result).resolves.toBe('direct');
+  }
+);
+
+it.each(readModes.slice(0, 2))(
+  'backs up a blackholed %s hybrid read at 8s and probes after Matrix wins at 10s',
+  async (_mode, hasPeer, background) => {
+    vi.useFakeTimers();
+    const { request, target, transport, send } = fake(true, hasPeer);
+    target.mockReturnValueOnce(deferredResponse().promise);
+    send.mockImplementationOnce(() => after(2_000, () => Response.json('matrix')));
+    const pending = transport.request(PATH, { background });
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1_999);
+    const signal = target.mock.calls[0]?.[0]?.signal;
+    expect(signal?.aborted).toBe(false);
+    expect(request.mock.lastCall?.[0]).toBe(`${ORIGIN}${PATH}`);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toBe('matrix');
+    expect(signal?.aborted).toBe(true);
+    expect(request.mock.lastCall).toEqual([
+      `${ORIGIN}/api/plugins`,
+      expect.objectContaining({ method: 'GET' }),
+    ]);
   }
 );
 
@@ -282,14 +314,66 @@ it('never forwards a request stream to a backup, even before target dispatch', a
   expect(send).not.toHaveBeenCalled();
 });
 
-it('tries direct if Matrix discovery fails before dispatch during direct backoff', async () => {
-  const { target, send, transport } = fake();
+it('probes direct before dispatching a write if Matrix discovery fails during backoff', async () => {
+  const { request, target, send, transport } = fake();
   target.mockRejectedValueOnce(new TypeError('server restarting'));
   await transport.send(PATH);
   send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
   await expect(transport.request(PATH, { method: 'PATCH' })).resolves.toEqual({ plugins: [] });
-  expect(target.mock.lastCall?.[0]?.method).toBe('PATCH');
-  expect(target).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls.slice(-2).map(([url, init]) => [url, init?.method])).toEqual([
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [`${ORIGIN}${PATH}`, 'PATCH'],
+  ]);
+});
+
+it('recovers an undispatched write after a slow session renewal and failed Matrix discovery', async () => {
+  vi.useFakeTimers();
+  const { sessions, signIn, target, request, send, transport } = fake();
+  const session = (ttl: number) =>
+    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + ttl });
+  signIn.mockResolvedValueOnce(session(90));
+  await sessions.token();
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  await vi.advanceTimersByTimeAsync(30_000); // Backoff expired and the bearer needs renewal.
+  request.mockClear();
+  send.mockClear().mockRejectedValueOnce(new MatrixHttpDiscoveryError());
+  signIn.mockImplementationOnce(() => after(9_000, () => session(3_600)));
+
+  const write = () => transport.request(PATH, { method: 'POST', timeoutMs: 12_000 });
+  const pending = write();
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(send).toHaveBeenCalledOnce();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([`${ORIGIN}/api/client-sessions`]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await expect(pending).resolves.toEqual({ plugins: [] });
+  await expect(write()).resolves.toEqual({ plugins: [] });
+  expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    [`${ORIGIN}/api/client-sessions`, 'POST'],
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [`${ORIGIN}${PATH}`, 'POST'],
+    [`${ORIGIN}${PATH}`, 'POST'],
+  ]);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('bounds a forced probe by the remaining caller budget after Matrix discovery fails', async () => {
+  vi.useFakeTimers();
+  const { target, send, transport } = fake();
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  const discoveryError = new MatrixHttpDiscoveryError();
+  send.mockImplementationOnce(async () => {
+    throw await after(2_000, () => discoveryError);
+  });
+  target.mockReturnValueOnce(deferredResponse().promise);
+  const result = expect(transport.request(PATH, { method: 'POST', timeoutMs: 3_000 })).rejects.toBe(
+    discoveryError
+  );
+  await vi.advanceTimersByTimeAsync(3_000);
+  await result;
+  expect(target.mock.calls.slice(1).map(([init]) => init?.method)).toEqual(['GET']);
+  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(false);
 });
 
 it('does not clear backoff when the direct attempt after failed discovery also fails', async () => {
@@ -306,28 +390,48 @@ it('does not clear backoff when the direct attempt after failed discovery also f
 });
 
 it.each([
-  [{}, 8_000],
-  [{ timeoutMs: 9_000 }, 9_000],
-  [{ directTimeoutMs: 2_000, timeoutMs: 9_000 }, 2_000],
+  [{ timeoutMs: 3_000 }, 3_000],
+  [{ directTimeoutMs: 2_000, timeoutMs: 3_000 }, 2_000],
 ] as const)(
-  'preserves the cold read budget %j on a direct retry after failed discovery',
+  'honors the explicit direct read budget %j before and after failed Matrix discovery',
   async (init, ms) => {
     vi.useFakeTimers();
     const { target, send, transport } = fake(true, false);
-    target.mockRejectedValueOnce(new TypeError('offline'));
-    await transport.send(PATH);
-    send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
     target.mockReturnValueOnce(deferredResponse().promise);
-    const answer = expect(transport.request(PATH, init)).rejects.toThrow('timed out');
+    send.mockResolvedValueOnce(Response.json('matrix'));
+    const first = transport.request(PATH, init);
     await vi.advanceTimersByTimeAsync(ms - 1);
-    const signal = target.mock.lastCall?.[0]?.signal;
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(first).resolves.toBe('matrix');
+
+    const { target: retryTarget, send: retrySend, transport: retryTransport } = fake(true, false);
+    retryTarget.mockRejectedValueOnce(new TypeError('offline'));
+    await retryTransport.send(PATH);
+    retrySend.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
+    retryTarget.mockReturnValueOnce(deferredResponse().promise);
+    const answer = expect(retryTransport.request(PATH, init)).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    const signal = retryTarget.mock.lastCall?.[0]?.signal;
     expect(signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await answer;
     expect(signal?.aborted).toBe(true);
-    expect(send).toHaveBeenCalledTimes(2);
+    expect(retrySend).toHaveBeenCalledTimes(2);
   }
 );
+
+it('does not add a deadline when retrying direct after failed Matrix discovery', async () => {
+  vi.useFakeTimers();
+  const { target, send, transport } = fake(true, false);
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
+  target.mockImplementationOnce(() => after(9_000, () => Response.json('direct')));
+  const pending = transport.request(PATH);
+  await vi.advanceTimersByTimeAsync(9_000);
+  await expect(pending).resolves.toBe('direct');
+});
 
 it('counts concurrent and late direct failures as one failure wave', async () => {
   vi.useFakeTimers();
@@ -441,15 +545,19 @@ it.each(['HTTP response', 'timeout', 'client close'] as const)(
         expect(send.mock.calls.filter(([path]) => path === mutation)).toHaveLength(2);
         expect(calls(mutation)).toHaveLength(0);
 
-        send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
-        await expect(write(first)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+        const discoveryError = new MatrixHttpDiscoveryError();
+        send.mockRejectedValueOnce(discoveryError);
+        const rejected = expect(write(first)).rejects.toBe(discoveryError);
+        await vi.advanceTimersByTimeAsync(8_000);
+        await rejected;
+        expect(calls('/api/plugins')).toHaveLength(3);
         expect(calls(mutation)).toHaveLength(0);
 
         recovered = true;
-        await vi.advanceTimersByTimeAsync(58_000);
+        await vi.advanceTimersByTimeAsync(50_000);
         await expect(write(first)).resolves.toEqual({ carrier: 'direct' });
         await expect(write(second)).resolves.toEqual({ carrier: 'direct' });
-        expect(calls('/api/plugins')).toHaveLength(3);
+        expect(calls('/api/plugins')).toHaveLength(4);
         expect(calls(mutation)).toHaveLength(2);
       }
     } finally {
@@ -495,14 +603,20 @@ it.each(['online', 'native'] as const)(
         else window.dispatchEvent(new Event('online'));
       };
       expect(register).toHaveBeenCalledTimes(native ? 1 : 0);
+      const write = (room: MindroomTransport) => room.request(PATH, { method: 'POST' });
+      const paths = () => request.mock.calls.map(([url]) => url);
       request.mockClear();
+      if (native) {
+        register.mock.calls[0]![1]({ connected: false, connectionType: 'none' });
+        await write(first);
+        expect(paths()).toEqual([ORIGIN + PATH]); // The offline event never made direct stale.
+        request.mockClear();
+      }
       changed();
       expect(request).not.toHaveBeenCalled();
       const probe = deferredResponse();
       request.mockReturnValueOnce(probe.promise);
-      const write = (room: MindroomTransport) => room.request(PATH, { method: 'POST' });
       const writes = Promise.all([write(first), write(second)]);
-      const paths = () => request.mock.calls.map(([url]) => url);
       await vi.waitFor(() => expect(paths()).toEqual([`${ORIGIN}/api/plugins`]));
       probe.resolve(Response.json({}));
       await writes;
@@ -1211,12 +1325,17 @@ it('does not fail over a refusal with an unreadable body, invalid JSON, or a val
 
 it.each([
   [githubReadPath, { status: 200 }, true],
+  [githubReadPath, { status: 302 }, false],
   [githubReadPath, { status: 403 }, false],
   [githubReadPath, { status: '200' }, false],
   [githubReadPath, [], false],
   ['/graphql', { status: 200, body: { data: {}, errors: [] } }, true],
-  ['/graphql', { status: 200, body: { errors: [{ message: 'Forbidden' }] } }, false],
-  ['/graphql', { status: 200, body: '{"errors":[{"message":"Forbidden"}]}' }, false],
+  ['/graphql', { status: 302, body: { data: {} } }, false],
+  ['/graphql', { status: 200, body: {} }, false],
+  ['/graphql', { status: 200, body: { data: null } }, false],
+  ['/graphql', { status: 200, body: { data: {}, errors: 'bad' } }, false],
+  ['/graphql', { status: 200, body: { data: {}, errors: [{ message: 'Forbidden' }] } }, false],
+  ['/graphql', { status: 200, body: '{"data":{},"errors":[{"message":"Forbidden"}]}' }, false],
   ['/graphql', { status: 200, body: 'not JSON' }, false],
 ] as const)(
   'hedges a GitHub proxy read at 4s without accepting a speculative refusal: %j',
@@ -1226,15 +1345,9 @@ it.each([
     const direct = deferredResponse();
     target.mockReturnValueOnce(direct.promise);
     send.mockResolvedValueOnce(Response.json(proxy));
-    const body =
-      githubProxyReadPath === '/graphql'
-        ? JSON.stringify({
-            method: 'POST',
-            path: '/graphql',
-            body: { query: '{ viewer { login } }' },
-          })
-        : githubRead.body;
-    const pending = httpForTransport(transport).request(GITHUB, { method: 'POST', body });
+    const init =
+      githubProxyReadPath === '/graphql' ? graphqlRead('{ viewer { login } }') : githubRead;
+    const pending = httpForTransport(transport).request(GITHUB, init);
     await vi.advanceTimersByTimeAsync(3_999);
     expect(send).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -1246,7 +1359,7 @@ it.each([
     if (wins) {
       await expect(pending).resolves.toEqual(proxy);
       expect(request.mock.lastCall?.[0]).toBe(`${ORIGIN}/api/plugins`);
-    } else if ('status' in proxy && proxy.status === 403) {
+    } else if ('status' in proxy && (proxy.status === 403 || proxy.status === 302)) {
       direct.reject(new TypeError('direct connection lost'));
       await expect(pending).resolves.toEqual(proxy);
     } else {
@@ -1256,8 +1369,29 @@ it.each([
   }
 );
 
+it('keeps unrelated GraphQL queries on direct after a hedge wins and reachability is confirmed', async () => {
+  vi.useFakeTimers();
+  const { request, target, send, transport } = fake();
+  const http = httpForTransport(transport);
+  const proxy = { status: 200, body: { data: { viewer: { login: 'viewer' } } } };
+  target.mockReturnValueOnce(deferredResponse().promise);
+  send.mockResolvedValueOnce(Response.json(proxy));
+  const pending = http.request(GITHUB, graphqlRead('{ viewer { login } }'));
+  await vi.advanceTimersByTimeAsync(4_000);
+  await expect(pending).resolves.toEqual(proxy);
+  expect(request.mock.lastCall).toEqual([
+    `${ORIGIN}/api/plugins`,
+    expect.objectContaining({ method: 'GET' }),
+  ]);
+
+  const direct = { status: 200, body: { data: { viewer: { id: 'ID' } } } };
+  target.mockResolvedValueOnce(Response.json(direct));
+  await expect(http.request(GITHUB, graphqlRead('{ viewer { id } }'))).resolves.toEqual(direct);
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it.each([true, false])(
-  'probes shared HTTPS after a GitHub proxy deadline (origin reachable: %s)',
+  'probes shared HTTPS after a cold GitHub proxy hedge wins (origin reachable: %s)',
   async (reachable) => {
     vi.useFakeTimers();
     const mx = createClient({
