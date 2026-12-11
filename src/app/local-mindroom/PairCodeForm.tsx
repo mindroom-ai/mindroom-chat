@@ -56,7 +56,7 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
         </Button>
       </Box>
       {invalid && (
-        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+        <Text size="T200" role="alert" style={{ color: color.Critical.OnContainer }}>
           {t('mindroomUi.local-mindroom.connect.invalidCode')}
         </Text>
       )}

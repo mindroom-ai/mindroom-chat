@@ -54,9 +54,9 @@ export const MatrixFallback = style({
 
 export const Link = style({
   color: color.Primary.Main,
-  textDecoration: 'none',
+  textDecoration: 'underline',
+  textUnderlineOffset: '2px',
   selectors: {
-    '&:hover': { textDecoration: 'underline' },
     '&:focus-visible': { outline: `${config.borderWidth.B600} solid ${color.Primary.Main}` },
   },
 });
