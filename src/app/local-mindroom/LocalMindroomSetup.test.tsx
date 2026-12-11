@@ -43,14 +43,13 @@ const mockAccount = (userId = USER_ID, { fromCache = false, hasToken = true } = 
 };
 
 const showWelcome = async ({
-  hasAgents = false,
   rooms = [],
   invites = [],
-}: { hasAgents?: boolean; rooms?: string[]; invites?: string[] } = {}) => {
+}: { rooms?: string[]; invites?: string[] } = {}) => {
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms });
   store.set(allInvitesAtom, { type: 'INITIALIZE', rooms: invites });
-  const view = render(<LocalMindroomSetup hasAgents={hasAgents} />, {
+  const view = render(<LocalMindroomSetup />, {
     wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
   });
   await act(async () => undefined);
@@ -91,7 +90,6 @@ it.each<{
   sidebar?: ClientConfig['sidebar'];
   fromCache?: boolean;
   hasToken?: boolean;
-  hasAgents?: boolean;
   rooms?: string[];
   invites?: string[];
 }>([
@@ -102,7 +100,6 @@ it.each<{
   },
   { reason: 'no access token', hasToken: false },
   { reason: 'only a cached sync', fromCache: true },
-  { reason: 'an agent', hasAgents: true },
   { reason: 'a joined room', rooms: ['!joined:example.test'] },
   { reason: 'a pending invite', invites: ['!invited:example.test'] },
 ])(
@@ -126,6 +123,23 @@ it('checks once the first live sync confirms the account is empty', async () => 
   });
   expect(notice()).toBeTruthy();
   expect(getOpenIdToken).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { kind: 'joined room', atom: allRoomsAtom },
+  { kind: 'pending invite', atom: allInvitesAtom },
+])('does not probe when the first live sync delivers a $kind', async ({ atom }) => {
+  const mx = mockAccount(USER_ID, { fromCache: true });
+  const { store } = await showWelcome();
+  await act(async () => {
+    // Membership from the sync response arrives before the SDK reports live Prepared.
+    store.set(atom, { type: 'PUT', roomId: '!room:example.test' });
+    mx.getSyncStateData.mockReturnValue({ fromCache: false });
+    mx.emit(ClientEvent.Sync, SyncState.Prepared, SyncState.Prepared, mx.getSyncStateData());
+  });
+  expect(notice()).toBeNull();
+  expect(getOpenIdToken).not.toHaveBeenCalled();
+  expect(connections).not.toHaveBeenCalled();
 });
 
 it('hides when any connection is active', async () => {
@@ -176,7 +190,7 @@ it.each(['unmount', 'account change', 'refresh'])(
     if (reason === 'unmount') unmount();
     else if (reason === 'account change') {
       mockAccount(OTHER_USER_ID);
-      rerender(<LocalMindroomSetup hasAgents={false} />);
+      rerender(<LocalMindroomSetup />);
     } else {
       await act(async () => notifyLocalMindroomConnectionsChanged(USER_ID));
     }

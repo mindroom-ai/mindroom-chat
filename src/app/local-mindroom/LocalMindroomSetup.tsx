@@ -68,14 +68,14 @@ function AccountSetup({ userId, provisioningBaseUrl }: AccountSetupProps) {
   );
 }
 
-export function LocalMindroomSetup({ hasAgents }: { hasAgents: boolean }) {
+export function LocalMindroomSetup() {
   const mx = useMatrixClient();
   const { sidebar } = useClientConfig();
   const offered = useShowLocalMindroom();
   const synced = useServerSyncApplied(mx);
   const hasRooms = useAtomValue(allRoomsAtom).length !== 0;
   const hasInvites = useAtomValue(allInvitesAtom).length !== 0;
-  if (!offered || !synced || hasAgents || hasRooms || hasInvites) return null;
+  if (!offered || !synced || hasRooms || hasInvites) return null;
 
   const userId = mx.getSafeUserId();
   const { provisioningBaseUrl } = resolveProvisioningRequest({

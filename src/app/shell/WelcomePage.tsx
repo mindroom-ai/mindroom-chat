@@ -136,7 +136,7 @@ export function WelcomePage() {
           <HomeRecentThreads />
           <UnverifiedDeviceCard />
           <KeyBackupNudge />
-          <LocalMindroomSetup hasAgents={agents.length > 0} />
+          <LocalMindroomSetup />
         </div>
         <footer className={css.Footer}>
           {content.docsUrl && <FooterLink href={content.docsUrl}>{content.docsLabel}</FooterLink>}
