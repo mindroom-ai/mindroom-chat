@@ -18,6 +18,8 @@ export const usePendingThreadPane = (
   const locationKey = useContext(UNSAFE_LocationContext)?.location.key;
   const selection = useMemo(
     () => atom<{ id: string; visible: () => boolean }>(),
+    // Reset the pane selection when the client, surface, route, or enabled state changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [mx, scope, locationKey, enabled]
   );
   const activeSelection = useRef<typeof selection | undefined>(undefined);

@@ -968,9 +968,9 @@ describe('pending submissions', () => {
     thread.unmount();
   });
 
-  it.each(['outstanding', 'rejected'])(
-    'preserves caption ownership on account switch after a %s text-only send',
-    async (state) => {
+  it.each(['accepted after switch', 'rejected after switch', 'rejected before switch'])(
+    'preserves caption ownership when a text-only send is %s',
+    async (outcome) => {
       const { api, mx, unmount, localEvents, restoreComposerFallbackForRoom } = renderHarness();
       const { file, started } = start(api);
       await started;
@@ -984,9 +984,12 @@ describe('pending submissions', () => {
       mx.sendMessage.mockReturnValueOnce(response.promise);
       await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
       expect(sentBodies(mx)).toEqual(['caption']);
-      if (state === 'rejected') {
+      const rejectSend = () => {
         echo.status = EventStatus.NOT_SENT;
-        await act(async () => response.reject(new Error('send refused')));
+        response.reject(new Error('send refused'));
+      };
+      if (outcome === 'rejected before switch') {
+        await act(async () => rejectSend());
         expect(mx.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
         expect(readPendingSubmission(mx as never, id)).toMatchObject({
           phase: 'failed',
@@ -997,15 +1000,18 @@ describe('pending submissions', () => {
       }
       await act(async () => {
         forgetPendingSubmissions(getDefaultStore());
-        if (state === 'outstanding') response.resolve({ event_id: '$sent-after-switch' });
+        if (outcome === 'accepted after switch')
+          response.resolve({ event_id: '$sent-after-switch' });
+        if (outcome === 'rejected after switch') rejectSend();
       });
-      if (state === 'rejected') {
+      if (outcome === 'rejected before switch') {
         expect(restoreComposerFallbackForRoom).toHaveBeenCalledExactlyOnceWith(
           '!room:example.org',
           [{ type: 'paragraph', children: [{ text: 'caption draft' }] }],
           undefined
         );
       } else {
+        expect(mx.cancelPendingEvent).not.toHaveBeenCalled();
         expect(restoreComposerFallbackForRoom).not.toHaveBeenCalled();
       }
       expect(mocks.restoreEditorContent).not.toHaveBeenCalled();

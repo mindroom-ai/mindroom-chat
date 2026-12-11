@@ -435,6 +435,8 @@ export function RoomInput({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // Read the active deferred send's close callback when the microtask runs, not on mount.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       queueMicrotask(() => onDeferredComposerClosed.current?.());
     };
   }, []);
