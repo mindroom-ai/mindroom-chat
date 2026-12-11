@@ -129,10 +129,15 @@ it('quotes the shared thread root once in Classic view and opens the thread from
   const { Reply } = await import('../../messages/reply/Reply');
   await mount([row('$head', { threadRootId: rootId }), row('$tail', { threadRootId: rootId })]);
   expect(groups()).toEqual(['$head $tail']);
-  const anchor = view.root.findAllByType(Message).find(({ props }) => props.grouped);
-  const quote = anchor!.findByType(Reply);
+  const quotes = view.root.findAllByType(Message).flatMap(({ props }) => {
+    const quote: unknown = props.reply;
+    return React.isValidElement<React.ComponentProps<typeof Reply>>(quote) ? [quote] : [];
+  });
+  expect(quotes).toHaveLength(1);
+  const quote = quotes[0]!;
+  expect(quote.type).toBe(Reply);
   expect(quote.props.replyEventId).toBe(rootId);
-  act(() => (quote.props.onClick as () => void)());
+  act(() => quote.props.onClick?.({} as React.MouseEvent));
   expect(navigateRoomThreadMock).toHaveBeenCalledWith('!room:example.org', rootId);
 });
 
