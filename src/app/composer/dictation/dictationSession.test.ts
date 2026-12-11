@@ -116,12 +116,13 @@ const directDictationSessions = (request: typeof fetch) =>
       matrix_server_name: 'example.org',
       expires_in: 60,
     }),
-    request: (url, init) =>
-      String(url).endsWith('/api/client-sessions')
-        ? Promise.resolve(
-            Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
-          )
-        : request(url, init),
+    request: async (url, init) => {
+      if (String(url).endsWith('/api/client-sessions/health'))
+        return Response.json({ status: 'ok', service: 'mindroom' });
+      if (String(url).endsWith('/api/client-sessions'))
+        return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+      return request(url, init);
+    },
   });
 
 describe('createDictationSession', () => {
@@ -1210,6 +1211,9 @@ describe('createDictationSession', () => {
     };
 
     const transcript = (text: string) => Response.json({ text, seconds: 1 });
+    const probe = vi
+      .spyOn(ClientSessions.prototype, 'probe')
+      .mockImplementation(async () => Response.json({ status: 'ok', service: 'mindroom' }));
     const send = vi.spyOn(ClientSessions.prototype, 'send');
     // Live refinement fails open; both primaries succeed, then Finish refinement hits 429.
     send
@@ -1236,6 +1240,7 @@ describe('createDictationSession', () => {
       const { rig: rig2, session: session2 } = await startInRoom('!second:example.org');
       pushSpeechAndPause(rig2.pushFrame);
       await expect(session2.finish()).resolves.toEqual({ status: 'completed', text: 'Next turn.' });
+      expect(probe).toHaveBeenCalledOnce();
       expect(send).toHaveBeenCalledTimes(5);
       expect(send).toHaveBeenLastCalledWith(
         '/api/dictation/v1/transcribe?room_id=!second%3Aexample.org',

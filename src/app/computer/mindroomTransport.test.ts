@@ -178,6 +178,10 @@ it('validates cold Direct with a simple unauthenticated GET before obtaining a s
 it.each([
   ['HTML portal', () => new Response('<h1>login</h1>')],
   ['HTML 404', () => new Response('<h1>404</h1>', { status: 404 })],
+  [
+    'misleading 404 content type',
+    () => new Response('{}', { status: 404, headers: { 'Content-Type': 'application/jsonp' } }),
+  ],
   ['redirect', () => Response.redirect('https://portal.example')],
   ['bad gateway', () => Response.json({ status: 'ok', service: 'mindroom' }, { status: 502 })],
   ['unavailable', () => Response.json({ status: 'ok', service: 'mindroom' }, { status: 503 })],
@@ -208,7 +212,7 @@ it('remembers a JSON 404 on this origin and validates the authenticated legacy e
   probe.mockResolvedValueOnce(
     new Response(new ReadableStream({ cancel }), {
       status: 404,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'Application/JSON; charset=utf-8' },
     })
   );
   const route = room();

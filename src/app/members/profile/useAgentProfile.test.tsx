@@ -156,6 +156,8 @@ describe('useAgentProfile', () => {
     vi.useFakeTimers();
     const apiUrl = 'https://mindroom.example';
     const fetchProfile = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/api/client-sessions/health'))
+        return Response.json({ status: 'ok', service: 'mindroom' });
       if (String(url).endsWith('/api/client-sessions'))
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
       return new Promise<Response>((_, reject) => {

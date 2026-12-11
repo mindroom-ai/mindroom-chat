@@ -34,10 +34,8 @@ const checkProbe = async (
     response = legacy
       ? await direct.send('/api/plugins', init)
       : await direct.probe('/api/client-sessions/health', init);
-    if (
-      !response.headers.get('content-type')?.includes('application/json') ||
-      deadline.signal.aborted
-    )
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0];
+    if (contentType?.trim().toLowerCase() !== 'application/json' || deadline.signal.aborted)
       return false;
     if (!legacy && response.status === 404) return 'unsupported';
     if (response.status !== 200) return false;

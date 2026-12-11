@@ -81,15 +81,20 @@ vi.mock('../app/matrix/openidAudience', () => ({
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-/** The servers' answers: client sessions, numbered, and what `route` answers for the rest. */
+/** The servers' answers: health, numbered client sessions, and `route` for the rest. */
 const fakeFetch = () => {
   const sent: { url: string; init: RequestInit }[] = [];
   let sessions = 0;
   const isSignIn = (url: string) => url.endsWith('/api/client-sessions');
-  const route = vi.fn((_url: string): Response => json({}));
+  const isHealth = (url: string) => url.endsWith('/api/client-sessions/health');
+  const health = vi.fn<() => Response | Promise<Response>>(() =>
+    json({ status: 'ok', service: 'mindroom' })
+  );
+  const route = vi.fn((_url: string): Response | Promise<Response> => json({}));
   const request = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     sent.push({ url, init });
+    if (isHealth(url)) return health();
     if (isSignIn(url)) {
       sessions += 1;
       return json({ session_token: `session-${sessions}`, expires_at: Date.now() / 1000 + 3600 });
@@ -97,8 +102,9 @@ const fakeFetch = () => {
     return route(url);
   });
   vi.stubGlobal('fetch', request);
-  const toRoutes = () => sent.filter(({ url }) => !isSignIn(url));
+  const toRoutes = () => sent.filter(({ url }) => !isSignIn(url) && !isHealth(url));
   return {
+    health,
     route,
     request,
     signIns: () => sessions,
@@ -106,7 +112,7 @@ const fakeFetch = () => {
     signInOrigins: () =>
       sent.filter(({ url }) => isSignIn(url)).map(({ url }) => new URL(url).origin),
     routes: () => toRoutes().map(({ url }) => url),
-    /** The bearer each request after the sign-ins carried. */
+    /** The bearer each application request carried. */
     bearers: () => toRoutes().map(({ init }) => new Headers(init.headers).get('Authorization')),
     last: () => sent.at(-1),
   };
@@ -398,7 +404,7 @@ describe('useMindroomServerStatus', () => {
     }
   );
 
-  it('backs off only the GitHub resource served by the Matrix hedge', async () => {
+  it('keeps SDK GitHub reads on Matrix across resources until the direct origin recovers', async () => {
     vi.useFakeTimers();
     const answers = fakeFetch();
     const direct = clientSessions(mx, DEPLOYMENT);
@@ -412,20 +418,35 @@ describe('useMindroomServerStatus', () => {
     const send = vi.fn(async (_path: string, init?: RequestInit) =>
       json(init?.body === read(1).body ? publicPr : { status: 404 })
     );
-    const transport = new MindroomTransport(DEPLOYMENT, DEPLOYMENT, direct, { hasPeer: true, send });
+    const transport = new MindroomTransport(DEPLOYMENT, DEPLOYMENT, direct, {
+      hasPeer: true,
+      send,
+    });
     try {
-      await direct.token();
-      answers.request.mockReturnValueOnce(new Promise<Response>(() => undefined));
       const http = httpForTransport(transport);
+      const statusPath = '/api/github/status';
+      await http.request(statusPath);
+      await vi.advanceTimersByTimeAsync(2_001);
+      const stalled = new Promise<Response>(() => undefined);
+      answers.route.mockReturnValueOnce(stalled);
+      answers.health.mockReturnValueOnce(stalled);
       const pending = http.request(path, read(1));
-      await vi.advanceTimersByTimeAsync(4_000);
+      await vi.advanceTimersByTimeAsync(3_499);
+      expect(send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
       await expect(pending).resolves.toEqual(publicPr);
-      expect(answers.routes()).toEqual([`${DEPLOYMENT}/api/plugins`]);
-
       expect(await (await http.send(path, read(1))).json()).toEqual(publicPr);
+      await expect(http.request(path, read(2))).resolves.toEqual({ status: 404 });
+      expect(answers.routes()).toEqual([`${DEPLOYMENT}${statusPath}`, `${DEPLOYMENT}${path}`]);
+      expect(answers.health).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      await expect(http.request(path, read(2))).resolves.toEqual({ status: 404 });
+      expect(answers.health).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(0);
       answers.route.mockReturnValueOnce(json(privatePr));
       await expect(http.request(path, read(2))).resolves.toEqual(privatePr);
-      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(4);
     } finally {
       transport.dispose();
     }

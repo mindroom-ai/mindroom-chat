@@ -115,6 +115,7 @@ afterEach(() => {
   clients.forEach(disposeMindroomTransports);
   clients.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   localStorage.clear();
 });
 
@@ -177,11 +178,22 @@ it('falls back to Matrix after the direct HTTP deadline', async () => {
     .mockResolvedValue(Response.json(agents()));
   const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
 
+  // The direct-only roster waits for OpenID binding and room routing, not a health probe.
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => {});
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    DEPLOYMENT,
+    PATH,
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  );
   await act(async () => vi.advanceTimersByTimeAsync(7999));
   expect(matrixSend).not.toHaveBeenCalled();
-  await act(async () => vi.advanceTimersByTimeAsync(10));
-  await act(async () => vi.advanceTimersByTimeAsync(10));
-  expect(matrixSend).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.dynamicImportSettled();
+    await vi.runOnlyPendingTimersAsync();
+  });
+  expect(matrixSend).toHaveBeenCalledOnce();
   expect(result.current).toEqual(new Set([HELPER]));
 });
 
@@ -493,7 +505,7 @@ it('shares in-flight work until the last subscriber closes and reuses success fo
   send.mockReturnValueOnce(answer.promise);
   const first = mount(mx, room, config);
   const second = mount(mx, room, config);
-  expect(send).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
   first.unmount();
   expect(send.mock.calls[0]?.[2].signal?.aborted).toBe(false);
   await act(async () => answer.resolve(Response.json(agents())));
@@ -516,6 +528,7 @@ it('aborts and discards a late answer when the viewer changes', async () => {
   const answer = deferredResponse();
   send.mockReturnValueOnce(answer.promise);
   const { result, rerender } = mount(mx, room, { apiUrl: DEPLOYMENT });
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
   const signal = send.mock.calls[0]?.[2].signal;
   vi.spyOn(mx, 'getUserId').mockReturnValue('@bob:example.org');
   rerender(room);
