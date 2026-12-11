@@ -59,6 +59,7 @@ test.describe.configure({ mode: 'serial' });
 
 type Seed = {
   person: DisposableUser;
+  other: DisposableUser;
   agent: Awaited<ReturnType<typeof registerAgentAccount>>;
   roomId: string;
   rootId: string;
@@ -140,7 +141,7 @@ test.beforeAll(async () => {
     'com.example.greeting': { text: 'Not from an agent' },
     ...inThread,
   });
-  seeded = { person, agent, roomId, rootId, agentReplyId, personMessageId };
+  seeded = { person, other, agent, roomId, rootId, agentReplyId, personMessageId };
 
   // The rows' threads: an agent's greeting reply, a person's, and a thread a greeting starts.
   const send = (user: { accessToken: string }, content: Record<string, unknown>) =>
@@ -650,7 +651,7 @@ test('notifies and reads a finishing batch match away from the live end', ({ bro
 
 test('a visible finish does not mark an unseen batch tail read', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
-    const { roomId, person, agent } = data;
+    const { roomId, person, other, agent } = data;
     const send = (sender: typeof agent, body: string, extra = {}) =>
       sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
         msgtype: 'm.text',
@@ -706,7 +707,7 @@ test('a visible finish does not mark an unseen batch tail read', ({ browser }) =
     });
     await expect(row(page, replyId)).toContainText('Review complete');
     // Keep the group away from the live end so only the visible-finish guard can read it.
-    await filler('Later entry', agent);
+    await filler('Later entry', other);
     await expect
       .poll(async () => Number(await timeline.getAttribute('data-thread-count')))
       .toBeGreaterThanOrEqual(36);
@@ -719,6 +720,7 @@ test('a visible finish does not mark an unseen batch tail read', ({ browser }) =
     await scroll.evaluate((el) => {
       el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
     });
+    await anchor.scrollIntoViewIfNeeded();
     await expect(anchor).toBeInViewport();
     await expect(anchor.locator('[data-example-batch-group] li')).toHaveText([
       'Read batch entry',
