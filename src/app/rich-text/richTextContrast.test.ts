@@ -2,18 +2,41 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import chroma from 'chroma-js';
 import { config } from 'folds';
+import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { ALL_THEME_NAMES } from '../preferences/themeNames';
 
 const require = createRequire(import.meta.url);
 const foldsStyles = readFileSync(require.resolve('folds/dist/style.css'), 'utf8');
 const colors = readFileSync(new URL('../theme/colors.css.ts', import.meta.url), 'utf8');
-const tableStyles = readFileSync(new URL('./ScrollableTable.css.ts', import.meta.url), 'utf8');
-const htmlStyles = readFileSync(new URL('./CustomHtml.css.ts', import.meta.url), 'utf8');
+const readStyles = (path: string) =>
+  ts.createSourceFile(
+    path,
+    readFileSync(new URL(path, import.meta.url), 'utf8'),
+    ts.ScriptTarget.Latest
+  );
+const tableStyles = readStyles('./ScrollableTable.css.ts');
+const htmlStyles = readStyles('./CustomHtml.css.ts');
 
-const opacityOf = (source: string, style: string) => {
-  const rule = source.match(new RegExp(`export const ${style} = style\\(\\{([^}]*)\\}\\);`))?.[1];
-  const value = rule?.match(/\bopacity:\s*([\w.]+)\s*(?:,|$)/)?.[1];
+const opacityOf = (source: ts.SourceFile, style: string) => {
+  const declaration = source.statements
+    .filter(ts.isVariableStatement)
+    .flatMap(({ declarationList }) => declarationList.declarations)
+    .find(({ name }) => ts.isIdentifier(name) && name.text === style)?.initializer;
+  const rule = declaration && ts.isCallExpression(declaration) && declaration.arguments[0];
+  if (!rule) throw new Error(`Missing style declaration for ${style}`);
+
+  // Only read direct properties, not overrides in selectors or media queries.
+  const layers = ts.isArrayLiteralExpression(rule) ? rule.elements : [rule];
+  const opacity = layers
+    .flatMap((layer) => (ts.isObjectLiteralExpression(layer) ? layer.properties : []))
+    .filter(ts.isPropertyAssignment)
+    .findLast(
+      ({ name }) => (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === 'opacity'
+    );
+  if (!opacity) throw new Error(`Missing idle opacity for ${style}`);
+
+  const value = opacity.initializer.getText(source);
   const token = Object.entries(config.opacity).find(([name]) => value === `config.opacity.${name}`);
   if (!token) return Number(value);
 
@@ -26,9 +49,10 @@ it.each([
   ['Hint', tableStyles, 'Surface'],
   ['Label', tableStyles, 'Surface'],
   ['CodeBlockLabelText', htmlStyles, 'SurfaceVariant'],
+  ['CodeBlockAction', htmlStyles, 'SurfaceVariant'],
   ['DiffMeta', htmlStyles, 'SurfaceVariant'],
   ['ThreadMessageLinkRoom', htmlStyles, 'SurfaceVariant'],
-])('%s meets WCAG AA text contrast on every theme', (style, source, tone) => {
+] as const)('%s meets WCAG AA text contrast on every theme', (style, source, tone) => {
   const opacity = opacityOf(source, style);
   expect(opacity).toBeGreaterThanOrEqual(0);
   expect(opacity).toBeLessThanOrEqual(1);
@@ -45,7 +69,7 @@ it.each([
     const text = chroma.mix(background, foreground, opacity, 'rgb');
     expect(
       chroma.contrast(text, background),
-      `${style} on ${theme} ${tone}`
+      `${style} at opacity ${opacity} on ${theme} ${tone}`
     ).toBeGreaterThanOrEqual(4.5);
   }
 });

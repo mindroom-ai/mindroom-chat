@@ -159,7 +159,7 @@ export const CodeBlockAction = style([
     borderRadius: CHIP_RADIUS,
     backgroundColor: 'transparent',
     color: 'inherit',
-    opacity: 0.7,
+    opacity: config.opacity.P400,
     cursor: 'pointer',
     selectors: {
       '&:hover, &[aria-pressed="true"]': {
