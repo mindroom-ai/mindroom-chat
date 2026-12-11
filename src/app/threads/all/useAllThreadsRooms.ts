@@ -19,7 +19,10 @@ import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
-import { hasActiveRoomMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import {
+  hasActiveRoomMindroomAgent,
+  subscribeAgentTrust,
+} from '../../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
@@ -223,6 +226,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       dirtyRoomIds.add(id);
       schedule();
     };
+    const stopTrust = subscribeAgentTrust((roomId) => {
+      if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
+      else dirtyRoom(roomId);
+    });
     const onTimelineEvent = (
       event: MatrixEvent,
       room?: Room,
@@ -312,6 +319,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     });
     return () => {
       unsubscribePendingTags();
+      stopTrust();
       catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);

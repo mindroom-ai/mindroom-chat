@@ -360,6 +360,42 @@ it('tries distinct peer sets sharing a bound router when the older room fails', 
   ]);
 });
 
+it('publishes a reachable sibling roster to Invite after the shell carrier fails', async () => {
+  const mx = client();
+  const older = addRoom(mx, 'older', agent);
+  const reachable = addRoom(mx, 'reachable', agent);
+  bindRouter(older, agent);
+  bindRouter(reachable, agent);
+  const dispose = registerTrustClient(mx);
+  const failure = deferredResponse();
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockReturnValueOnce(failure.promise)
+    .mockResolvedValueOnce(Response.json(agents()));
+  try {
+    const shell = mount(mx, undefined);
+    await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(1));
+    const invite = renderHook(useKnownMindroomAgents, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        </QueryClientProvider>
+      ),
+    });
+    await act(async () => failure.resolve(new Response(null, { status: 503 })));
+    await waitFor(() => expect(invite.result.current).toEqual(new Set([HELPER])));
+    expect(shell.result.current).toEqual(new Set([HELPER]));
+    expect(matrixSend.mock.contexts).toMatchObject([
+      { target: { roomId: older.roomId } },
+      { target: { roomId: reachable.roomId } },
+    ]);
+    invite.unmount();
+    expect(isTrustedMindroomAgent(HELPER, VIEWER, reachable)).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
 it('deduplicates unbound installations by the entire unordered peer set', async () => {
   const mx = client();
   const third = '@mindroom_third:example.org';
@@ -517,7 +553,7 @@ it('discovers a second Matrix installation even when the first has an empty rost
   ]);
 });
 
-it('only probes one room per Matrix installation, even if the representative fails', async () => {
+it('stops probing equivalent rooms after the first reachable sibling', async () => {
   const mx = client();
   const first = addRoom(mx, 'first', agent);
   for (let i = 0; i < 50; i += 1) addRoom(mx, `duplicate-${i}`, agent);
@@ -530,9 +566,12 @@ it('only probes one room per Matrix installation, even if the representative fai
   const { result } = mount(mx, addRoom(mx, 'human'));
 
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
-  expect(matrixSend).toHaveBeenCalledTimes(2);
-  expect(request.mock.contexts[0]).toMatchObject({ key: matrixPeerKey(first.roomId) });
-  expect(request.mock.contexts[1]).toMatchObject({ key: matrixPeerKey('!other:example.org') });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(3));
+  expect(request.mock.contexts).toEqual([
+    expect.objectContaining({ key: matrixPeerKey(first.roomId) }),
+    expect.objectContaining({ key: matrixPeerKey('!other:example.org') }),
+    expect.objectContaining({ key: matrixPeerKey('!duplicate-0:example.org') }),
+  ]);
 });
 
 it.each([null, PERSONAL, ''])(

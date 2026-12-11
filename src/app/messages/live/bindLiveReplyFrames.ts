@@ -15,7 +15,7 @@ import {
   getSyncedReplyPhase,
   hasSyncedStreamEnded,
 } from '../../matrix/client/syncedEdits';
-import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { LIVE_FRAME_EVENT_TYPE, parseLiveFrame } from '../../matrix/protocol/liveFrame';
 import { isEventOrderedAfter } from '../../matrix/room';
 import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
@@ -176,7 +176,14 @@ export const bindLiveReplyFrames = (
       store.ingest(roomId, sender, frame, Date.now());
     }
   );
+  const stopTrust = subscribeAgentTrust((roomId) => {
+    const viewer = mx.getUserId();
+    store.pruneUntrusted(roomId, (sender, id) =>
+      isTrustedMindroomAgent(sender, viewer, mx.getRoom(id))
+    );
+  });
   return () => {
+    stopTrust();
     unbind();
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onDurableEvent);

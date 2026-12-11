@@ -112,13 +112,28 @@ const rosterResults = (results: UseQueryResult<Roster>[]) =>
 const useRosters = (
   mx: MatrixClient,
   viewerId: string | null,
-  routes: readonly MindroomTransport[],
+  groups: readonly (readonly MindroomTransport[])[],
   background = false
-) =>
-  useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
-    queries: viewerId ? routes.map((route) => rosterOptions(mx, viewerId, route, background)) : [],
+) => {
+  const client = useQueryClient();
+  return useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
+    queries: viewerId
+      ? groups.flatMap((routes) => {
+          let tryNext = true;
+          return routes.map((route) => {
+            const options = rosterOptions(mx, viewerId, route, background);
+            const state = client.getQueryState<Roster>(options.queryKey);
+            // Equal peer sets avoid duplicate healthy probes, but a failed room does not
+            // rule out its siblings. Keep refreshing any roster we already rely on.
+            const enabled = tryNext || Array.isArray(state?.data);
+            tryNext &&= state?.status === 'error' || typeof state?.data === 'string';
+            return { ...options, enabled };
+          });
+        })
+      : [],
     combine: rosterResults,
   });
+};
 
 const matrixInstallation = (
   mx: MatrixClient,
@@ -162,7 +177,11 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
     }
     return routes;
   }, [mx, deploymentUrl, preference, urls, pending, roomTransport]);
-  const primaryResults = useRosters(mx, viewerId, primary);
+  const primaryResults = useRosters(
+    mx,
+    viewerId,
+    primary.map((route) => [route])
+  );
   const fallback = useMemo(() => {
     if (pending || !viewerId) return [];
     // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.
@@ -171,11 +190,11 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
         !hasMatrix && directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
       )
     );
-    const installations = new Set<string>();
-    if (roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
-      installations.add(matrixInstallation(mx, viewerId, roomId, roomTransport).key);
-    }
-    const routes: MindroomTransport[] = [];
+    const foregroundKey =
+      roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed
+        ? matrixInstallation(mx, viewerId, roomId, roomTransport).key
+        : undefined;
+    const groups = new Map<string, MindroomTransport[]>();
     for (const [id, route] of roomMap) {
       if (!route.hasMatrix) continue;
       if (
@@ -187,11 +206,12 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
       const { key, anchored } = matrixInstallation(mx, viewerId, id, route);
       // A legacy route can still use the direct answer. Once direct fails, dedup only Matrix peers.
       if (!anchored && route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
-      if (installations.has(key)) continue;
-      installations.add(key);
-      routes.push(route);
+      if (key === foregroundKey) continue;
+      const siblings = groups.get(key);
+      if (siblings) siblings.push(route);
+      else groups.set(key, [route]);
     }
-    return routes;
+    return [...groups.values()];
   }, [mx, viewerId, pending, roomId, roomTransport, roomMap, primary, primaryResults]);
   const fallbackResults = useRosters(mx, viewerId, fallback, true);
   const ids = useMemo(() => {
