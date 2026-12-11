@@ -22,11 +22,18 @@ import * as css from './MarkdownViewer.css';
 const MODES = ['rendered', 'raw'] as const;
 type Mode = (typeof MODES)[number];
 
+const isAllowedViewerHref = (href: string): boolean => {
+  if (isFootnoteHref(href)) return true;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1];
+  if (!scheme) return false;
+  return !/^(?:https?|ftp)$/i.test(scheme) || /^[^:]+:\/\/[^/?#\s]/.test(href);
+};
+
 const MARKDOWN_VIEWER_SANITIZE_POLICY: SanitizeCustomHtmlOptions['policy'] = {
   transformTags: {
     a: (tagName, attribs) => {
       const href = attribs.href?.trim();
-      if (href && (isFootnoteHref(href) || /^[a-z][a-z0-9+.-]*:/i.test(href))) {
+      if (href && isAllowedViewerHref(href)) {
         return { tagName, attribs };
       }
       return { tagName: 'a', attribs: {} };
@@ -72,6 +79,7 @@ export function MarkdownViewer({ name, text, source, requestClose }: MarkdownVie
       linkifyOpts: LINKIFY_OPTS,
       httpsImages: false,
       mxcImages: false,
+      matrixMentions: false,
       showLinkFavicons: false,
     });
     const content = parseHtml(sanitized, parserOptions);

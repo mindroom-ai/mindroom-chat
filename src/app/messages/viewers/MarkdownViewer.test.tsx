@@ -137,9 +137,20 @@ it('keeps a bold URL label inside a blocked link inert in a list paragraph', () 
   expect(container.querySelector('a')).toBeNull();
 });
 
+it.each(['https:guide', 'https:/guide', 'HTTP:/guide', 'ftp:guide'])(
+  'renders %s as a span because the URL has no explicit authority',
+  (href) => {
+    const { container } = render(view(`[Guide](${href})`));
+
+    expect(screen.getByText('Guide').tagName).toBe('SPAN');
+    expect(container.querySelector('a')).toBeNull();
+  }
+);
+
 it.each([
-  ['Read the guide', 'https://example.org/guide'],
-  ['Email', 'mailto:docs@example.org'],
+  ['Read the guide', 'https://example.com/guide'],
+  ['Email', 'mailto:help@example.com'],
+  ['FTP guide', 'ftp://example.com/guide'],
 ])('keeps %s actionable as an external link', (label, href) => {
   render(view(`[${label}](${href})`));
 
@@ -147,6 +158,24 @@ it.each([
   expect(link.getAttribute('href')).toBe(href);
   expect(link.getAttribute('target')).toBe('_blank');
   expect(link.getAttribute('rel')).toContain('noopener');
+});
+
+it('preserves authored room and user permalink labels as checked links', () => {
+  const roomHref = 'https://matrix.to/#/%23help:example.org';
+  const userHref = 'https://matrix.to/#/@support:example.org';
+  render(view(`[**Ask for help**](${roomHref})\n\n[Contact support](${userHref})`));
+
+  const roomLink = screen.getByRole('link', { name: 'Ask for help' });
+  expect(roomLink.querySelector('strong')?.textContent).toBe('Ask for help');
+  const userLink = screen.getByRole('link', { name: 'Contact support' });
+  for (const [link, href] of [
+    [roomLink, roomHref],
+    [userLink, userHref],
+  ] as const) {
+    expect(link.getAttribute('href')).toBe(href);
+    expect(link.getAttribute('title')).toBe(href);
+    expect(link.hasAttribute('data-mention-id')).toBe(false);
+  }
 });
 
 it('isolates attachment links from room link cards while retaining link checks', () => {
