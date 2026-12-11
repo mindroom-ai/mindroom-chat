@@ -274,11 +274,10 @@ export function AllThreadsComposer({
   );
 
   const pane = usePendingThreadPane(mx, `${draftKey}:${targetRoomId ?? ''}`, !passive, openThread);
-  // Keep dictation recovery reachable whenever RoomInput is absent or hidden by a pending pane.
-  const parkedDictation = useDetachedDictationCapsule(
-    targetRoom && !pane.id ? undefined : detachedEntry,
-    { canSend: !!detachedRoom && canSendMessageInRoom(detachedRoom, myUserId) }
-  );
+  // RoomInput owns dictation recovery even while the pending pane hides it. Back reveals it.
+  const parkedDictation = useDetachedDictationCapsule(targetRoom ? undefined : detachedEntry, {
+    canSend: !!detachedRoom && canSendMessageInRoom(detachedRoom, myUserId),
+  });
   const onRoomMessageSent = useCallback(
     (id: string) => !!targetRoomId && openThread(targetRoomId, id),
     [openThread, targetRoomId]

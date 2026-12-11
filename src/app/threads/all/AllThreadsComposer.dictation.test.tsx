@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider, useAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import { createEditor, Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,11 +12,6 @@ import type {
   DictationSnapshot,
 } from '../../composer/dictation/dictationSession';
 import { startDetachedDictationSend } from '../../composer/dictation/dictationSendHandoff';
-import type { RoomInput } from '../../composer/RoomInput';
-import {
-  clearPendingSubmission,
-  publishPendingSubmission,
-} from '../../composer/pendingSubmissions';
 import {
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
@@ -33,7 +28,6 @@ import {
 import type { TUploadItem } from '../../matrix/state/upload';
 import {
   cleanupDock,
-  client,
   draftKey,
   hasDraftAtom,
   makeDock,
@@ -46,26 +40,25 @@ vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
 
-type MockInputProps = Pick<
-  ComponentProps<typeof RoomInput>,
-  'roomId' | 'onRoomMessageSent' | 'pendingThread'
->;
-let mountedInput: MockInputProps | undefined;
+let mountedInput: { roomId: string; onRoomMessageSent: (eventId: string) => void } | undefined;
 
 vi.mock('../../composer/RoomInput', () => ({
   RoomInput: ({
     roomId,
     stagedDraftKey,
     onRoomMessageSent,
-    pendingThread,
-  }: MockInputProps & { stagedDraftKey: string }) => {
+  }: {
+    roomId: string;
+    stagedDraftKey: string;
+    onRoomMessageSent: (eventId: string) => void;
+  }) => {
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
     useEffect(() => {
-      mountedInput = { roomId, onRoomMessageSent, pendingThread };
+      mountedInput = { roomId, onRoomMessageSent };
       return () => {
         mountedInput = undefined;
       };
-    }, [roomId, onRoomMessageSent, pendingThread]);
+    }, [roomId, onRoomMessageSent]);
     return (
       <>
         <textarea
@@ -235,7 +228,7 @@ it('opens the confirmed thread in the selected room after detached transcription
     const eventId = await confirmation;
     // Like the send controller, notify only if the mounted composer still shows the send's room.
     if (mountedInput && mountedInput.roomId === options?.composerContext?.roomId) {
-      mountedInput.onRoomMessageSent?.(eventId);
+      mountedInput.onRoomMessageSent(eventId);
     }
     options?.onTextConsumed?.();
   });
@@ -398,39 +391,4 @@ it('keeps retry and confirmed discard reachable in a scope that excludes the sen
   ]);
   fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
-});
-
-it('keeps detached dictation retry reachable while a newer upload pane hides the composer', () => {
-  const store = createStore();
-  const { dock, onThreadCreated } = makeDock(store);
-  render(dock(audienceRooms));
-  const entry = makeDetachedSend();
-  const id = 'pending-after-dictation';
-  act(() => {
-    store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'failed' }]]));
-    publishPendingSubmission(
-      store,
-      client,
-      {
-        submissionId: id,
-        origin: 'all-threads',
-        roomId: entry.roomId,
-        composerContext: { roomId: entry.roomId },
-        mode: 'auto-thread-upload-root',
-        captionPreview: 'A newer caption',
-        orderedFiles: [new File(['notes'], 'pending.txt')],
-        phase: 'uploading',
-        firstSendStarted: false,
-        canSendTextOnly: false,
-      },
-      { onAccountExit: vi.fn() }
-    );
-    expect(mountedInput?.pendingThread?.open(id)).toBe(true);
-  });
-  expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
-  expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry and send' }));
-  expect(entry.retryAndSend).toHaveBeenCalledOnce();
-  expect(onThreadCreated).not.toHaveBeenCalled();
-  act(() => clearPendingSubmission(client, id));
 });

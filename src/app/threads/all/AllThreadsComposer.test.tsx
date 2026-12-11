@@ -1,22 +1,27 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, useAtom } from 'jotai';
+import { createStore, useAtom, useAtomValue } from 'jotai';
 import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useDetachedDictationCapsule } from '../../composer/dictation/DictationCapsule';
+import { createDictationSession } from '../../composer/dictation/dictationSession';
 import {
   ALL_THREADS_SCOPE_KEY,
+  detachedDictationSendsAtom,
   keepStagedFileNames,
   readKeptFileNames,
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
+  type DetachedDictationSend,
 } from '../../composer/roomInputDrafts';
 import type { RoomInput } from '../../composer/RoomInput';
 import * as pendingCss from '../../composer/PendingSubmissionPane.css';
 import {
   clearPendingSubmission,
   publishPendingSubmission,
+  readPendingSubmission,
 } from '../../composer/pendingSubmissions';
 import {
   clearAllThreadsLastDestinationStore,
@@ -58,6 +63,10 @@ vi.mock('../../composer/RoomInput', () => ({
     composer.pendingThread = pendingThread;
     composer.onMessageDelivered = onMessageDelivered;
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
+    const detachedEntry = useAtomValue(detachedDictationSendsAtom).get(stagedDraftKey);
+    const dictationCapsule = useDetachedDictationCapsule(detachedEntry, {
+      targetMismatch: detachedEntry !== undefined && detachedEntry.roomId !== roomId,
+    });
     return (
       <>
         <textarea
@@ -78,6 +87,7 @@ vi.mock('../../composer/RoomInput', () => ({
         >
           Send to {roomId}
         </button>
+        {dictationCapsule}
       </>
     );
   },
@@ -127,6 +137,74 @@ it('keeps the All Threads pane local, with no promotion after its destination di
   expect(onThreadCreated).not.toHaveBeenCalled();
   expect(pending.cancel).not.toHaveBeenCalled();
   act(() => clearPendingSubmission(client, pending.submissionId));
+});
+
+it('keeps one dictation capsule in RoomInput until that composer unmounts', () => {
+  const store = createStore();
+  const { dock, onThreadCreated } = makeDock(store);
+  const rooms = ['!alpha', '!beta'];
+  const roomId = '!alpha';
+  const view = render(dock(rooms));
+  const entry = {
+    ownerKey: draftKey,
+    roomId,
+    roomName: 'Alpha',
+    status: 'failed',
+    session: createDictationSession({}),
+    retryAndSend: vi.fn(),
+    sendAsVoice: vi.fn(),
+    insertPartial: vi.fn(),
+    discard: vi.fn(async () => undefined),
+    abort: vi.fn(),
+  } satisfies DetachedDictationSend;
+  act(() => store.set(detachedDictationSendsAtom, new Map([[draftKey, entry]])));
+  const retryLabel = 'Retry and send';
+  const composerRetry = screen.getByRole('button', { name: retryLabel });
+  const submissionId = 'upload-after-dictation';
+
+  try {
+    act(() => {
+      publishPendingSubmission(
+        store,
+        client,
+        {
+          submissionId,
+          origin: 'all-threads',
+          roomId,
+          composerContext: { roomId },
+          mode: 'auto-thread-upload-root',
+          captionPreview: 'A newer caption',
+          orderedFiles: [new File(['notes'], 'pending.txt')],
+          phase: 'failed',
+          firstSendStarted: false,
+          canSendTextOnly: true,
+          retry: vi.fn(),
+        },
+        { onAccountExit: vi.fn() }
+      );
+      expect(composer.pendingThread?.open(submissionId)).toBe(true);
+    });
+
+    expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry', exact: true })).toBeTruthy();
+    expect(screen.getAllByText(retryLabel)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: retryLabel })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true }));
+    expect(screen.queryByRole('heading', { name: 'Starting thread' })).toBeNull();
+    expect(screen.getByRole('button', { name: retryLabel })).toBe(composerRetry);
+    expect(readPendingSubmission(client, submissionId)?.phase).toBe('failed');
+    expect(onThreadCreated).not.toHaveBeenCalled();
+
+    view.rerender(dock(rooms, ['!beta']));
+    expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
+    const parkedRetry = screen.getByRole('button', { name: retryLabel });
+    expect(parkedRetry).not.toBe(composerRetry);
+    fireEvent.click(parkedRetry);
+    expect(entry.retryAndSend).toHaveBeenCalledOnce();
+  } finally {
+    act(() => clearPendingSubmission(client, submissionId));
+  }
 });
 
 it('offers and sends only to surviving destinations after the chosen room is excluded', () => {
