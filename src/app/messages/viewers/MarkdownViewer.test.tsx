@@ -114,10 +114,27 @@ it.each([
   ['[Install](#installation)', 'Install'],
   ['[Empty]()', 'Empty'],
   ['<a>Missing</a>', 'Missing'],
+  ['[https://docs.example.org/guide](./offline-guide.md)', 'https://docs.example.org/guide'],
+  [
+    '<a href="  //example.org  ">https://docs.example.org/protocol</a>',
+    'https://docs.example.org/protocol',
+  ],
+  ['<a href="javascript:alert(1)">https://docs.example.org/js</a>', 'https://docs.example.org/js'],
 ])('renders %s as readable text without an anchor', (source, label) => {
-  render(view(source));
+  const { container } = render(view(source));
 
-  expect(screen.getByText(label).closest('a')).toBeNull();
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(container.querySelector('a')).toBeNull();
+});
+
+it('keeps a bold URL label inside a blocked link inert in a list paragraph', () => {
+  const { container } = render(
+    view('- Guide:\n\n  [**https://docs.example.org/bold**](./offline-guide.md)')
+  );
+
+  const label = screen.getByText('https://docs.example.org/bold');
+  expect(label.closest('li p strong')).not.toBeNull();
+  expect(container.querySelector('a')).toBeNull();
 });
 
 it.each([
@@ -194,6 +211,13 @@ it('does not produce a navigable link from an unsafe Markdown destination', () =
   const { container } = render(view('[Click](javascript:alert(1))'));
 
   expect(container.querySelector('a[href]')).toBeNull();
+});
+
+it('still auto-links a URL in ordinary prose', () => {
+  const url = 'https://docs.example.org/live';
+  render(view(`Visit ${url}`));
+
+  expect(screen.getByRole('link', { name: url }).getAttribute('href')).toBe(url);
 });
 
 it('sanitizes untrusted HTML and does not mount attachment images or site icons', () => {

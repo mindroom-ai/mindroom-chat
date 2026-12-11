@@ -1,5 +1,6 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import * as scrollableTableCss from '../../rich-text/ScrollableTable.css';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 
 const surfaceOf = (tone: typeof color.Surface) => ({
@@ -77,4 +78,8 @@ export const MarkdownPage = style({
   paddingBlock: config.space.S400,
   lineHeight: 1.6,
   overflowWrap: 'anywhere',
+});
+
+globalStyle(`${MarkdownPage} :is(${scrollableTableCss.Hint}, ${scrollableTableCss.Label})`, {
+  opacity: 1,
 });

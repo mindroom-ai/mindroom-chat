@@ -13,6 +13,7 @@ import { seedRoomOverviewState, sendRoomMessage, type MatrixSession } from '../h
 
 const FILENAME = 'release-notes.md';
 const LARGE_FILENAME = 'design-guide.markdown';
+const BLOCKED_URL = 'https://docs.example.org/guide';
 const SOURCE = [
   '# Release notes',
   '',
@@ -25,6 +26,8 @@ const SOURCE = [
   '```',
   '',
   '[Read the guide](https://example.org/guide)',
+  '',
+  `[${BLOCKED_URL}](./offline-guide.md)`,
   '',
   '[![Download guide](https://example.org/preview-cover.png)](https://example.org/badge)',
   '![Relative cover](./preview-cover.png)',
@@ -83,6 +86,7 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
   await expect(open(FILENAME)).toBeVisible({ timeout: 30_000 });
   await open(FILENAME).click();
   const viewer = page.getByRole('dialog', { name: FILENAME, exact: true });
+  await expect.poll(() => viewer.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   const rendered = viewer.getByRole('tab', { name: 'Rendered' });
   const raw = viewer.getByRole('tab', { name: 'Raw' });
   const heading = viewer.getByRole('heading', { name: 'Release notes' });
@@ -93,6 +97,8 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
   const link = viewer.getByRole('link', { name: 'Read the guide' });
   await expect(link).toHaveAttribute('href', 'https://example.org/guide');
   await expect(link).toHaveAttribute('rel', /noopener/);
+  await expect(viewer.getByText(BLOCKED_URL, { exact: true })).toBeVisible();
+  await expect(viewer.getByRole('link', { name: BLOCKED_URL, exact: true })).toHaveCount(0);
   await expect(viewer.getByRole('link', { name: 'Download guide' })).toBeVisible();
   await expect(viewer.locator('img')).toHaveCount(0);
 
@@ -129,6 +135,7 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
   expect(blockedMedia).toEqual([]);
   await rendered.press('Escape');
   await expect(viewer).toBeHidden();
+  await expect(open(FILENAME)).toBeFocused();
 
   await open(LARGE_FILENAME).click();
   const large = page.getByRole('dialog', { name: LARGE_FILENAME, exact: true });
