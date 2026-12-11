@@ -38,6 +38,7 @@ jobs:
           CREATED_AT: ${{ github.event.workflow_run.created_at }}
         run: |
           python3 - <<'PY'
+          import http.client
           import json
           import os
           import re
@@ -87,7 +88,10 @@ jobs:
                       if not remaining and response.read(1):
                           print(f"Job {job_id} log exceeds the read cap", file=sys.stderr)
                           return ""
-              except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as error:
+                      # Bounded HTTPResponse reads can return EOF with Content-Length still outstanding.
+                      if response.length:
+                          raise http.client.IncompleteRead(b"", response.length)
+              except (http.client.HTTPException, OSError) as error:
                   # Exception details may include the signed log URL.
                   detail = f"HTTP {error.code}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
                   print(f"Could not read job {job_id} log: {detail}", file=sys.stderr)

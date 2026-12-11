@@ -57,9 +57,10 @@ test('privileged Spot retries stay on GitHub-hosted runners without checking out
 });
 
 // Run the workflow's Python against fake HTTP responses, including next-page links.
-const harness = `
-import io, json, os, sys, urllib.error, urllib.request
+const harness = String.raw`
+import http.client, io, json, os, sys, urllib.error, urllib.request
 from contextlib import redirect_stderr
+from types import SimpleNamespace
 
 jobs, expected, event, candidate, logs, warning = json.load(sys.stdin)
 branch = "main" if event == "push" else "feat/spot+ci"
@@ -75,7 +76,18 @@ check = "/check-runs/{}/annotations?per_page=100"
 cancelled = [{"message": "The operation was canceled."}]
 posts = []
 
-class Log(io.BytesIO):
+class Log(http.client.HTTPResponse):
+    def __init__(self, body, truncated):
+        if truncated == "chunked":
+            headers = b"Transfer-Encoding: chunked"
+            body = f"{len(body) + 1:x}\r\n".encode() + body
+        else:
+            length = len(body) + (truncated == "content-length")
+            headers = f"Content-Length: {length}".encode()
+        wire = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n\r\n" + body)
+        super().__init__(SimpleNamespace(makefile=lambda mode: wire))
+        self.begin()
+
     def read(self, size=-1):
         assert 0 < size <= 64 * 1024, "logs must be read in bounded chunks"
         return super().read(size)
@@ -96,7 +108,8 @@ def api(req, *, timeout):
         if "status" in log:
             url = "https://productionresultssa18.blob.core.windows.net/job.log?sig=fake-sas"
             raise urllib.error.HTTPError(url, log["status"], "Unavailable", {}, None)
-        return Log(b"x" * log.get("padding", 0) + log["text"].encode() + b"x" * log.get("extra", 0))
+        body = b"x" * log.get("padding", 0) + log["text"].encode() + b"x" * log.get("extra", 0)
+        return Log(body, log.get("truncated"))
     else:
         assert jobs is not None, "superseded runs should not fetch jobs or annotations"
         reply, next_page = {
@@ -177,6 +190,13 @@ for (const [name, conclusion, log, expected, warning] of [
   ],
   ['missing log', 'failure', { status: 404 }, null, 'HTTP 404'],
   ['expired log', 'failure', { status: 410 }, null, 'HTTP 410'],
+  ...['content-length', 'chunked'].map((truncated) => [
+    `truncated ${truncated} log`,
+    'failure',
+    { text: shutdownLine, truncated },
+    null,
+    'IncompleteRead',
+  ]),
   ['marker outside the tail', 'failure', { text: `${shutdownLine}\n`, extra: 64 * 1024 }, null],
   ['tail of a log at the read cap', 'failure', atCap, retryFailed],
   ['log above the read cap', 'failure', { ...atCap, extra: 1 }, null, 'read cap'],
@@ -216,6 +236,7 @@ class Transport(urllib.request.HTTPSHandler):
             body, status, reason = b"job log", 200, "OK"
         response = addinfourl(io.BytesIO(body), headers, req.full_url, status)
         response.msg = reason
+        response.length = None  # No Content-Length header.
         return response
 
 urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({}), Transport()))
