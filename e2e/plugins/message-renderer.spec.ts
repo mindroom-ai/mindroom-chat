@@ -664,12 +664,12 @@ test('a visible finish does not mark an unseen batch tail read', ({ browser }) =
       ...inThread,
       'io.mindroom.stream_status': 'streaming',
     });
-    const filler = async (label: string) => {
+    const filler = async (label: string, sender: typeof agent) => {
       for (let i = 1; i <= 16; i += 1) {
-        await send(person, `${label} ${i}.\nThe file is ready.\nReview is pending.`, inThread);
+        await send(sender, `${label} ${i}.\nThe file is ready.\nReview is pending.`, inThread);
       }
     };
-    await filler('Earlier entry');
+    await filler('Earlier entry', person);
     const head = await send(agent, 'Read batch entry', batch);
     await matrixFetch(
       HOMESERVER,
@@ -706,7 +706,7 @@ test('a visible finish does not mark an unseen batch tail read', ({ browser }) =
     });
     await expect(row(page, replyId)).toContainText('Review complete');
     // Keep the group away from the live end so only the visible-finish guard can read it.
-    await filler('Later entry');
+    await filler('Later entry', agent);
     await expect
       .poll(async () => Number(await timeline.getAttribute('data-thread-count')))
       .toBeGreaterThanOrEqual(36);
