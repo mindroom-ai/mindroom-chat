@@ -1,14 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
-import {
-  ClientEvent,
-  KnownMembership,
-  RoomEvent,
-  type MatrixClient,
-  type MatrixEvent,
-  type Room,
-} from 'matrix-js-sdk';
+import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -37,7 +30,6 @@ import { cancelCanvasOpen, requestCanvasOpen } from '../useCanvasOpenRequest';
 import { useRecentThreadViewModel } from '../../event-store/threads/recentThreadViewModel';
 import * as css from './Canvases.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 
 type CanvasList = { entries?: CanvasListEntry[]; savedIds: Set<string> };
 
@@ -116,78 +108,64 @@ export function Canvases() {
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
   const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
-  const [pinFetchVersion, refetchPins] = useForceUpdate();
   // Coming back here abandons a canvas this page asked a room to open.
   useEffect(() => cancelCanvasOpen(), []);
 
-  // A pin's event may not be on any timeline. Keep its fetch until the index accepts it so
-  // discovery can make it eligible without another Matrix request.
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
+
+  // Backfill pinned events missing from the index. Retry untrusted senders only after rediscovery.
   const fetched = useRef<{
     client: MatrixClient;
-    events: Map<string, Promise<MatrixEvent | undefined> | 'recheck' | null>;
+    done: Set<string>;
+    skippedAtTrust: Map<string, { version: number }>;
   }>(undefined);
   useEffect(() => {
-    if (!pins.length) return undefined;
-    const onRedaction = (event: MatrixEvent) => {
-      if (!event.isRedaction() || event.status) return;
-      const target = event.event.redacts ?? event.getWireContent().redacts;
-      const pending = fetched.current;
-      if (
-        typeof target === 'string' &&
-        pending?.client === mx &&
-        pending.events.has(target) &&
-        pins.some(({ roomId, canvasId }) => roomId === event.getRoomId() && canvasId === target)
-      ) {
-        // A detached target may not have been checked by the SDK. Ask for its current copy
-        // rather than treating the redaction's target ID as proof that the pin was deleted.
-        pending.events.set(target, 'recheck');
-        refetchPins();
-      }
-    };
-    mx.on(ClientEvent.Event, onRedaction);
-    mx.on(RoomEvent.Timeline, onRedaction);
-    mx.on(RoomEvent.Redaction, onRedaction);
-    return () => {
-      mx.off(ClientEvent.Event, onRedaction);
-      mx.off(RoomEvent.Timeline, onRedaction);
-      mx.off(RoomEvent.Redaction, onRedaction);
-    };
-  }, [mx, pins, refetchPins]);
-  useEffect(() => {
-    if (!entries) return undefined;
-    if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
-    const { events } = fetched.current;
-    const pinnedIds = new Set(pins.map(({ canvasId }) => canvasId));
-    for (const [canvasId, pending] of events) {
-      if (pending !== null && !pinnedIds.has(canvasId)) events.delete(canvasId);
+    if (!entries) return;
+    if (fetched.current?.client !== mx) {
+      fetched.current = { client: mx, done: new Set(), skippedAtTrust: new Map() };
     }
-    let active = true;
+    const current = fetched.current;
+    const { done, skippedAtTrust } = current;
+    const pinnedIds = new Set(pins.map(({ canvasId }) => canvasId));
+    for (const id of done) if (!pinnedIds.has(id)) done.delete(id);
+    for (const id of skippedAtTrust.keys()) if (!pinnedIds.has(id)) skippedAtTrust.delete(id);
     for (const { roomId, canvasId } of pins) {
-      let pending = events.get(canvasId);
       if (entries.some((entry) => entry.canvasId === canvasId)) {
-        // Keep a redaction's invalidation until the index reports the removal.
-        if (pending !== 'recheck') events.set(canvasId, null);
+        // If the row disappears again, recheck the event rather than assuming it was redacted.
+        done.delete(canvasId);
+        skippedAtTrust.delete(canvasId);
         continue;
       }
       const room = mx.getRoom(roomId);
-      if (!room) continue;
-      if (pending === undefined || pending === 'recheck') {
-        pending = loadCanvasEvent(mx, room, canvasId);
-        events.set(canvasId, pending);
-      }
-      pending
-        ?.then((event) => {
-          if (!active || events.get(canvasId) !== pending) return undefined;
-          const write = event && recordCanvasEvent(mx, event);
-          if (!event || write || event.isRedacted()) events.set(canvasId, null);
-          return write;
+      if (!room || done.has(canvasId) || skippedAtTrust.get(canvasId)?.version === trustVersion)
+        continue;
+      // Identity distinguishes a re-pin from an older attempt at the same trust version.
+      const attempt = { version: trustVersion };
+      skippedAtTrust.set(canvasId, attempt);
+      loadCanvasEvent(mx, room, canvasId)
+        .then((event) => {
+          if (
+            unmounted.current ||
+            fetched.current !== current ||
+            skippedAtTrust.get(canvasId) !== attempt
+          )
+            return undefined;
+          if (!event || event.isRedacted()) {
+            done.add(canvasId);
+            skippedAtTrust.delete(canvasId);
+            return undefined;
+          }
+          return recordCanvasEvent(mx, event);
         })
         .catch(() => undefined);
     }
-    return () => {
-      active = false;
-    };
-  }, [mx, entries, pins, trustVersion, pinFetchVersion]);
+  }, [mx, entries, pins, trustVersion]);
 
   const rows = useMemo(() => {
     void trustVersion;

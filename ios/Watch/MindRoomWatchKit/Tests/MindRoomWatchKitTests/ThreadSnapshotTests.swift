@@ -78,14 +78,24 @@ final class ThreadSnapshotTests: XCTestCase {
         }
     }
 
-    private func voiceFoldTrust(bound: String, member: String, joined: Bool) -> TrustedAccounts {
+    func testFederatedViewerFoldsJoinedRosterEchoWithoutAgentTrust() {
+        let viewer = "@viewer:other.org", steward = "@mindroom_steward:home.org", member = "@agent:home.org"
+        let trust = voiceFoldTrust(bound: steward, member: member, joined: true, viewer: viewer)
+        XCTAssertFalse(trust.isAgent(member, viewer: viewer))
+        let transcript = echo("$echo", 2, of: "$root", "🎤 Hello", sender: member)
+        let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [transcript], ownUserId: viewer, now: now, trust: trust)
+        XCTAssertEqual(snapshot.title, "🎤 Hello")
+        XCTAssertEqual(ids(snapshot), ["$root"])
+    }
+
+    private func voiceFoldTrust(bound: String, member: String, joined: Bool, viewer: String = me) -> TrustedAccounts {
         var state: [JSON] = [
             ["type": "m.room.power_levels", "state_key": "", "content": ["users": [bound: 100]]],
             ["type": "io.mindroom.router", "state_key": "", "sender": bound, "content": ["user_id": bound]],
             ["type": "io.mindroom.accounts", "state_key": bound, "sender": bound, "content": ["accounts": [member]]],
         ]
         if joined { state.append(["type": "m.room.member", "state_key": member, "content": ["membership": "join"]]) }
-        return TrustedAccounts.inRoom(state: state, viewer: me)
+        return TrustedAccounts.inRoom(state: state, viewer: viewer)
     }
 
     func testVoiceRootTakesTheTranscriptAsTitleAndAgentReplyAsLine() {

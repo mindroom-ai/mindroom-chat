@@ -4,7 +4,7 @@ import Foundation
 public struct TrustedAccounts: Equatable, Sendable {
     public static let routerEventType = "io.mindroom.router"
     public static let accountsEventType = "io.mindroom.accounts"
-    /// The bound steward and its joined roster members on the viewer's homeserver. No prefix is required.
+    /// The bound steward and its joined roster members, regardless of homeserver or prefix.
     public let foldAccounts: Set<String>
     public let agents: Set<String>
     public let ownerUserId: String?
@@ -45,12 +45,12 @@ public struct TrustedAccounts: Equatable, Sendable {
         }
         let roster = rosters[bound].flatMap { $0["sender"] as? String == bound ? $0 : nil }
         let ids = Set((roster?.content["accounts"] as? [Any] ?? []).compactMap { $0 as? String })
-        let localIds = ids.filter { MindRoomAgent.sameServer($0, viewer) }
-        let foldAccounts = localIds.filter { memberships[$0] == "join" }.union([bound])
+        let foldAccounts = ids.filter { memberships[$0] == "join" }.union([bound])
         guard MindRoomAgent.isAgent(bound, viewer: viewer) else {
             return TrustedAccounts(foldAccounts: foldAccounts)
         }
         let owner = (roster?.content["owner_user_id"] as? String).flatMap { ids.contains($0) ? $0 : nil }
+        let localIds = ids.filter { MindRoomAgent.sameServer($0, viewer) }
         let agents = localIds.filter { memberships[$0] == nil || memberships[$0] == "join" }.union([bound])
         return TrustedAccounts(foldAccounts: foldAccounts, agents: agents, ownerUserId: owner)
     }

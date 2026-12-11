@@ -630,6 +630,39 @@ describe('useCanvasIndexRecorder', () => {
     act(() => root.unmount());
   });
 
+  it('does not replay a detached redaction on a trust refresh after the canvas was restored', async () => {
+    const { mx, timeline } = fixture();
+    const detached = request();
+    await recordCanvasEvent(mx, detached);
+    timeline.push(
+      new MatrixEvent({
+        event_id: '$redaction',
+        room_id: ROOM_ID,
+        sender: '@visitor:other.org',
+        type: 'm.room.redaction',
+        redacts: '$canvas',
+      })
+    );
+    const root = mount(mx, true);
+    try {
+      // Initial replay still applies redactions. The pin backfill then gets the intact server copy.
+      await waitFor(async () => expect(await listCanvases(SESSION)).toEqual([]));
+      await recordCanvasEvent(mx, detached);
+      const sender = '@planner:example.org';
+      timeline.push(request({ id: '$new', sender }));
+      act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
+      await waitFor(async () =>
+        expect((await listCanvases(SESSION)).map((listed) => listed.canvasId)).toEqual([
+          '$canvas',
+          '$new',
+        ])
+      );
+    } finally {
+      act(() => root.unmount());
+      setKnownMindroomAgents(VIEWER, new Set());
+    }
+  });
+
   it('records nothing while canvases are off', async () => {
     const { mx, timeline } = fixture();
     timeline.push(request());

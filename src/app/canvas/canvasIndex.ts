@@ -306,12 +306,16 @@ export function useCanvasIndexRecorder(mx: MatrixClient, enabled: boolean): void
     const onEvent = (event: MatrixEvent) => {
       recordCanvasEvent(mx, event)?.catch(() => undefined);
     };
-    const replayRoom = (room: Room) => {
-      room.getLiveTimeline().getEvents().forEach(onEvent);
-      room.getThreads().forEach((thread) => thread.events.forEach(onEvent));
+    const replayRoom = (room: Room, record: (event: MatrixEvent) => void) => {
+      room.getLiveTimeline().getEvents().forEach(record);
+      room.getThreads().forEach((thread) => thread.events.forEach(record));
     };
-    // Cached or already loaded canvases can become eligible without another Matrix event.
-    mx.getRooms().forEach(replayRoom);
+    mx.getRooms().forEach((room) => replayRoom(room, onEvent));
+    // Trust changes can make a cached canvas eligible, but cannot validate a detached redaction.
+    const replayForTrust = (room: Room) =>
+      replayRoom(room, (event) => {
+        if (!event.isRedaction()) onEvent(event);
+      });
     const changedRooms = new Set<string>();
     let replayAll = false;
     let replayTimer: ReturnType<typeof setTimeout> | undefined;
@@ -320,11 +324,11 @@ export function useCanvasIndexRecorder(mx: MatrixClient, enabled: boolean): void
       else replayAll = true;
       replayTimer ??= setTimeout(() => {
         replayTimer = undefined;
-        if (replayAll) mx.getRooms().forEach(replayRoom);
+        if (replayAll) mx.getRooms().forEach(replayForTrust);
         else
           for (const id of changedRooms) {
             const room = mx.getRoom(id);
-            if (room) replayRoom(room);
+            if (room) replayForTrust(room);
           }
         changedRooms.clear();
         replayAll = false;
