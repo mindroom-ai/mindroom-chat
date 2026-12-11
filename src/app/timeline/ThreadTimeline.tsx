@@ -89,7 +89,7 @@ import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScro
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
-import { usePluginGroupPlan } from './pluginMessageGroups';
+import { createGroupedReplyAboveVirtualizer, usePluginGroupPlan } from './pluginMessageGroups';
 import {
   isTurnAnswer,
   useThreadTurnFolds,
@@ -971,25 +971,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
     [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
-  // Let the receipt guard find each tail in its actual tile, not in a synthetic closed fold.
-  // It checks a fallback row's own bounds if present and otherwise checks the group tile.
-  // This is a read view for the guard only; the virtualizer still measures just the anchor.
-  const replyAboveVirtualizer = useMemo(() => {
-    if (pluginGroups.byAnchor.size === 0) return virtualizer;
-    return new Proxy(virtualizer, {
-      get(target, property): unknown {
-        if (property !== 'elementsCache') return Reflect.get(target, property);
-        const tiles = new Map(target.elementsCache);
-        for (const [id, tile] of target.elementsCache) {
-          const group = typeof id === 'string' ? pluginGroups.byAnchor.get(id) : undefined;
-          if (!group) continue;
-          for (const { pluginEvent } of group.members.slice(1))
-            tiles.set(pluginEvent.eventId, tile);
-        }
-        return tiles;
-      },
-    });
-  }, [pluginGroups.byAnchor, virtualizer]);
+  const replyAboveVirtualizer = useMemo(
+    () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups),
+    [virtualizer, pluginGroups]
+  );
   const replyAbove = useThreadReplyAbove({
     viewKey,
     enabled: !hideOpeningThreadRows && !forkAt,

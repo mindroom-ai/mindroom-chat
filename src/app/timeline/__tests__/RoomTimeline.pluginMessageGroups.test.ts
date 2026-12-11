@@ -13,6 +13,7 @@ import {
   flushAsyncWork,
   getRenderedEventIds,
   groupRendererMock,
+  inSameDayMock,
   makeEvent,
   makeRoom,
   makeTimeline,
@@ -20,6 +21,7 @@ import {
   roomTimelineVirtualizerState,
   threadLastActivityTsMapMock,
   threadRenderStateMock,
+  timeDayMonthYearMock,
 } from '../test-utils/RoomTimeline.test.shared';
 
 const getMessage = async () => (await import('../../messages/Message')).Message;
@@ -122,6 +124,39 @@ it('keeps the anchor chrome and reveals a previously absorbed tail on a permalin
   await jump('$tail');
   expect(groups()).toEqual([]);
   expect(drawn()).toContain('$tail');
+});
+
+it('renders the day divider above the grouped message inside its anchor tile', async () => {
+  const Message = await getMessage();
+  const yesterday = new Date(2026, 0, 1, 12).getTime();
+  const today = new Date(2026, 0, 2, 12).getTime();
+  inSameDayMock.mockImplementation(
+    (a, b) => new Date(a).toDateString() === new Date(b).toDateString()
+  );
+  timeDayMonthYearMock.mockImplementation((ts) => `divider-${ts}`);
+  try {
+    await mount(
+      [
+        makeEvent('$previous', { ts: yesterday, threadRootId: rootId }),
+        row('$head', { ts: today, threadRootId: rootId }),
+        row('$tail', { ts: today + 1000, threadRootId: rootId }),
+      ],
+      { thread: true }
+    );
+    expect(groups()).toEqual(['$head $tail']);
+    const tile = view.root
+      .findAll((node) => node.type === 'div' && node.props['data-virtual-index'] !== undefined)
+      .find((node) => node.findAllByProps({ 'data-message-id': '$head' }).length > 0);
+    const label = `divider-${today}`;
+    expect(
+      tile
+        ?.findAll((node) => node.children.includes(label) || node.type === Message)
+        .map((node) => (node.type === Message ? node.props['data-message-id'] : label))
+    ).toEqual([label, '$head']);
+  } finally {
+    inSameDayMock.mockImplementation(() => true);
+    timeDayMonthYearMock.mockImplementation(() => 'time');
+  }
 });
 
 it('quotes the shared thread root once in Classic view and opens the thread from it', async () => {

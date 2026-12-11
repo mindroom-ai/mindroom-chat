@@ -836,14 +836,38 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     });
     const fallback = row(page, tail);
     await expect(fallback.locator('[data-example-batch-item]')).toHaveText(tailBody);
-    await fallback.evaluate((el) => {
-      const scroller = el.closest('[data-timeline-rows]')!.parentElement!.parentElement!;
-      scroller.scrollTop +=
-        el.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom - 16;
-    });
+    const bounds = (position = false) =>
+      fallback.evaluate(
+        (el, { head, position }) => {
+          const scroller = el.closest('[data-timeline-rows]')!.parentElement!.parentElement!;
+          const headRow = scroller.querySelector(`[data-message-id="${CSS.escape(head)}"]`)!;
+          const headTile = headRow.closest('[data-index]');
+          const readableBottom =
+            scroller.getBoundingClientRect().bottom -
+            Number.parseFloat(getComputedStyle(scroller).scrollPaddingBottom || '0');
+          if (position) {
+            const midpoint =
+              (headRow.getBoundingClientRect().top + el.getBoundingClientRect().top) / 2;
+            scroller.scrollTop += midpoint - readableBottom;
+          }
+          return {
+            sameTile: headTile !== null && headTile === el.closest('[data-index]'),
+            headTop: headRow.getBoundingClientRect().top,
+            fallbackTop: el.getBoundingClientRect().top,
+            readableBottom,
+          };
+        },
+        { head, position }
+      );
+    const expectSplit = async () => {
+      const { sameTile, headTop, fallbackTop, readableBottom } = await bounds();
+      expect(sameTile).toBe(true);
+      expect(headTop).toBeLessThan(readableBottom);
+      expect(fallbackTop).toBeGreaterThanOrEqual(readableBottom);
+    };
+    await bounds(true);
+    await expectSplit();
     await expect(row(page, replyId)).toBeInViewport();
-    await expect(row(page, head)).toBeInViewport();
-    await expect(fallback).not.toBeInViewport();
     await expect(latest).toBeVisible();
 
     const requests: Request[] = [];
@@ -860,14 +884,15 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     // Later rows keep the fallback away from the live end without blocking the finish receipt.
     for (let i = 17; i <= 32; i += 1) await filler(i);
     await expect(timeline).toHaveAttribute('data-thread-count', '37');
-    await expect(fallback).not.toBeInViewport();
+    await expectSplit();
     expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
 
     const receipt = page.waitForResponse((response) =>
       isThreadReceipt(response.request(), rootId, finishId)
     );
     await fallback.scrollIntoViewIfNeeded();
-    await expect(fallback).toBeInViewport();
+    const { fallbackTop, readableBottom } = await bounds();
+    expect(fallbackTop).toBeLessThan(readableBottom);
     await expect(latest).toBeVisible();
     expect((await receipt).ok()).toBe(true);
   }));

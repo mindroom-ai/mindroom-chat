@@ -1,9 +1,13 @@
+import type { VirtualItem } from '@tanstack/react-virtual';
 import { useMemo } from 'react';
 import { EventStatus, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
+import {
+  getEventElementById,
+  shouldRenderUnreadDividerAt,
+} from '../event-store/timeline/timelineScrollUtils';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
@@ -230,4 +234,34 @@ export const planPluginMessageGroups = (
 export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean): PluginMessageGroupPlan => {
   const config = usePluginClientConfig();
   return useMemo(() => planPluginMessageGroups(rows, config, enabled), [config, enabled, rows]);
+};
+
+/** Give the finish receipt guard readable bounds without changing what the virtualizer measures. */
+export const createGroupedReplyAboveVirtualizer = <
+  T extends { elementsCache: ReadonlyMap<VirtualItem['key'], Element> },
+>(
+  virtualizer: T,
+  plan: PluginMessageGroupPlan
+): T => {
+  if (plan.byAnchor.size === 0) return virtualizer;
+  // useThreadReplyAbove reads elementsCache, measurementsCache and _holdOffset.
+  return new Proxy(virtualizer, {
+    get(target, property): unknown {
+      if (property !== 'elementsCache') return Reflect.get(target, property);
+      const tiles = new Map(target.elementsCache);
+      for (const [id, tile] of target.elementsCache) {
+        if (typeof id !== 'string') continue;
+        const group = plan.byAnchor.get(id);
+        if (!group) continue;
+        const anchorMessage = getEventElementById(tile, id);
+        for (const {
+          pluginEvent: { eventId },
+        } of group.members.slice(1)) {
+          // A crashed group still exposes each row. A healthy group excludes tile dividers.
+          tiles.set(eventId, getEventElementById(tile, eventId) ? tile : (anchorMessage ?? tile));
+        }
+      }
+      return tiles;
+    },
+  });
 };

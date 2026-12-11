@@ -1,8 +1,20 @@
-import { EventStatus, MatrixEvent, type EventTimelineSet, type IEvent } from 'matrix-js-sdk';
+// @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
+import {
+  EventStatus,
+  MatrixEvent,
+  type EventTimelineSet,
+  type IEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
+import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import type { MessageRenderer, PluginEvent } from '../plugins/messageRenderers';
-import { planPluginMessageGroups } from './pluginMessageGroups';
+import { createGroupedReplyAboveVirtualizer, planPluginMessageGroups } from './pluginMessageGroups';
+import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
+import type { TimelineListLedger } from './TimelineViewport';
+import { useThreadReplyAbove } from './useThreadReplyAbove';
 
 const registry = vi.hoisted(() => [
   { id: 'sample', tag: 'sample@1', messageRenderers: [] as MessageRenderer[] },
@@ -302,4 +314,129 @@ it.each<Split>([
   apply?.(input);
   expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
   expect(key).toHaveBeenCalledTimes(2);
+});
+
+const appendTile = (inner: HTMLElement, id: string) => {
+  const tile = inner.appendChild(document.createElement('div'));
+  const append = (eventId: string) => {
+    const row = tile.appendChild(document.createElement('div'));
+    row.dataset.messageId = eventId;
+    return row;
+  };
+  return { tile, head: append(id), append };
+};
+
+it.each(['healthy', 'fallback'])('maps the tail of a %s group to its readable bounds', (mode) => {
+  const inner = document.body.appendChild(document.createElement('div'));
+  try {
+    const { tile, head, append } = appendTile(inner, '$head');
+    const divider = document.createElement('div');
+    divider.role = 'separator';
+    tile.prepend(divider);
+    const fallback = mode === 'fallback' ? append('$tail') : null;
+    const plan = planPluginMessageGroups(rows([event('$head'), event('$tail')]), undefined);
+    const virtualizer = { elementsCache: new Map([['$head', tile]]) };
+    const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan);
+    const target = grouped.elementsCache.get('$tail');
+
+    expect(target).toBe(fallback ? tile : head);
+    expect(target?.isConnected).toBe(true);
+    expect(inner.contains(target ?? null)).toBe(true);
+    expect(getEventElementById(target, '$tail')).toBe(fallback);
+    expect(virtualizer.elementsCache.has('$tail')).toBe(false);
+  } finally {
+    inner.remove();
+  }
+});
+
+it('withholds a finish receipt when only the day divider above the unread group is readable', async () => {
+  const threadContent = withRelation('m.thread');
+  const reply = event('$reply', {
+    origin_server_ts: new Date(2025, 11, 31, 12).getTime(),
+    content: threadContent,
+  });
+  const head = event('$head', { content: threadContent });
+  const tail = event('$tail', { content: threadContent, origin_server_ts: START + 1 });
+  const finish = event('$finish', {
+    origin_server_ts: START + 2,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { ...content, 'io.mindroom.stream_status': 'completed' },
+    },
+  });
+  reply.makeReplaced(finish);
+  const events = [reply, head, tail];
+  const input = rows(events);
+  const plan = planPluginMessageGroups({ ...input, threadId: '$root' }, undefined);
+  const thread = {
+    id: '$root',
+    events,
+    timelineSet: emptySet,
+    getEventReadUpTo: () => '$head',
+    getReadReceiptForUserId: () => undefined,
+  } as unknown as Thread;
+
+  const scroller = document.body.appendChild(document.createElement('div'));
+  const inner = scroller.appendChild(document.createElement('div'));
+  Object.defineProperty(scroller, 'clientHeight', { value: 300 });
+  scroller.style.scrollPaddingBottom = '30px';
+  scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
+  const replyTile = appendTile(inner, '$reply');
+  replyTile.head.getBoundingClientRect = () => new DOMRect(0, 100, 200, 50);
+  const groupTile = appendTile(inner, '$head');
+  const divider = document.createElement('div');
+  divider.role = 'separator';
+  groupTile.tile.prepend(divider);
+  // The divider spans y=250..280 and the readable area ends at y=270.
+  groupTile.tile.getBoundingClientRect = () => new DOMRect(0, 250, 200, 100);
+  groupTile.head.getBoundingClientRect = () => new DOMRect(0, 280, 200, 70);
+  const virtualizer = createGroupedReplyAboveVirtualizer(
+    {
+      elementsCache: new Map([
+        ['$reply', replyTile.tile],
+        ['$head', groupTile.tile],
+      ]),
+      measurementsCache: [],
+    },
+    plan
+  );
+  const list = {
+    virtualizer,
+    ledger: { virtualInnerRef: { current: inner } },
+  } as unknown as TimelineListLedger;
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const onVisibleFinish = vi.fn();
+  try {
+    const { unmount } = renderHook(() =>
+      useThreadReplyAbove({
+        viewKey: '$root',
+        enabled: true,
+        viewerId: input.viewerId,
+        scrollElement: scroller,
+        list,
+        events,
+        threadId: '$root',
+        thread,
+        timelineSet: emptySet,
+        indexOffset: 0,
+        isHidden: input.isHidden,
+        folds: EMPTY_TURN_FOLD_VIEW,
+        onVisibleFinish,
+      })
+    );
+    try {
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      groupTile.tile.getBoundingClientRect = () => new DOMRect(0, 230, 200, 100);
+      groupTile.head.getBoundingClientRect = () => new DOMRect(0, 260, 200, 70);
+      await act(async () => {
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(finish);
+    } finally {
+      unmount();
+    }
+  } finally {
+    focus.mockRestore();
+    scroller.remove();
+  }
 });
