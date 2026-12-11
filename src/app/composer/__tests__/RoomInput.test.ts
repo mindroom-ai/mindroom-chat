@@ -5563,7 +5563,7 @@ describe("RoomInput as Home's ask field", () => {
   });
 
   it.each([true, false])(
-    'Home reports only the confirmed first attachment, not the caption or echo (threading enabled: %s)',
+    'Home reports the first attachment after confirmation in thread mode or full delivery in room mode (threading: %s)',
     async (threadingEnabled) => {
       const store = createStore();
       const onLocalEcho = vi.fn();
@@ -5587,7 +5587,8 @@ describe("RoomInput as Home's ask field", () => {
       stageComposerText('Follow-up caption');
       resetEditorOnNextSend();
       const first = createDeferred<{ event_id: string }>();
-      mxState.sendMessage.mockReturnValueOnce(first.promise);
+      const caption = createDeferred<{ event_id: string }>();
+      mxState.sendMessage.mockReturnValueOnce(first.promise).mockReturnValueOnce(caption.promise);
       let sending!: Promise<void>;
       await act(async () => {
         sending = getPrimarySendButton(renderer).props.onClick();
@@ -5596,9 +5597,13 @@ describe("RoomInput as Home's ask field", () => {
       expect(onRoomMessageSent).not.toHaveBeenCalled();
       await act(async () => {
         first.resolve({ event_id: '$upload-root' });
-        await sending;
       });
       expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+      expect(onRoomMessageSent).toHaveBeenCalledTimes(threadingEnabled ? 1 : 0);
+      await act(async () => {
+        caption.resolve({ event_id: '$caption' });
+        await sending;
+      });
       expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$upload-root');
       expect(onLocalEcho).not.toHaveBeenCalled();
       renderer.unmount();
@@ -5791,33 +5796,64 @@ describe("RoomInput as Home's ask field", () => {
     act(() => renderer.unmount());
   });
 
-  it('moves the unsent tail of a deferred send to the confirmed thread draft', async () => {
-    const store = createStore();
-    const { renderer } = await renderRoomInput(store, { view: HOME_ASK_VIEW, ask: askProps() });
-    const staged = composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW);
-    const [first, second] = ['first.txt', 'second.txt'].map((name) =>
-      createUploadItem(new File([name], name))
-    );
-    await act(async () => store.set(staged, { type: 'PUT', item: [first!, second!] }));
-    stageComposerText('Do not start a second thread');
-    resetEditorOnNextSend();
-    mxState.sendMessage
-      .mockResolvedValueOnce({ event_id: '$root' })
-      .mockRejectedValueOnce(new Error('Delivery failed'));
-    await act(async () => getPrimarySendButton(renderer).props.onClick());
-    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
-    expect(store.get(staged)).toEqual([]);
-    expect(store.get(homeDraft())).toEqual([]);
-    const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$root');
-    expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual([
-      { type: 'paragraph', children: [{ text: 'Do not start a second thread' }] },
-    ]);
-    expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual([
-      { ...second, deliveryError: 'Delivery failed' },
-    ]);
-    expect(store.get(pendingUploadSendsAtom).size).toBe(0);
-    act(() => renderer.unmount());
-  });
+  it.each([true, false])(
+    'recovers a partial Home batch without restaging an accepted paste (threading: %s)',
+    async (threadingEnabled) => {
+      const store = createStore();
+      const onRoomMessageSent = vi.fn();
+      const onSendingChange = vi.fn();
+      const { renderer } = await renderRoomInput(store, {
+        view: HOME_ASK_VIEW,
+        threadingEnabled,
+        onRoomMessageSent,
+        ask: askProps({ onSendingChange }),
+      });
+      const staged = composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW);
+      for (const line of ['First log\n', 'Second log\n']) {
+        // eslint-disable-next-line no-await-in-loop
+        await act(async () =>
+          customEditorState.props!.onPaste?.(createTextPasteEvent(line.repeat(4000)))
+        );
+      }
+      expect(store.get(staged)).toHaveLength(2);
+      const [, second] = store.get(staged);
+      const [firstChip, secondChip] = editorMocks.insertNode.mock.calls.map(
+        ([node]) => node as { marker: string }
+      );
+      const caption = ' Please review both logs.';
+      stageComposerText(`${firstChip!.marker} ${secondChip!.marker}${caption}`);
+      customEditorState.editor!.children = [
+        { type: 'paragraph', children: [firstChip, secondChip, { text: caption }] },
+      ];
+      resetEditorOnNextSend();
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: '$root' })
+        .mockRejectedValueOnce(new Error('Delivery failed'));
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+      expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+      expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
+      const restored = [
+        { type: 'paragraph', children: [{ text: '' }, secondChip, { text: caption }] },
+      ];
+      const tail = [{ ...second, deliveryError: 'Delivery failed' }];
+      if (threadingEnabled) {
+        const key = getRoomInputDraftKey(USER_ID, ROOM_ID, '$root');
+        expect(store.get(staged)).toEqual([]);
+        expect(store.get(homeDraft())).toEqual([]);
+        expect(store.get(roomIdToMsgDraftAtomFamily(key))).toEqual(restored);
+        expect(store.get(roomIdToUploadItemsAtomFamily(key))).toEqual(tail);
+      } else {
+        expect(onRoomMessageSent).not.toHaveBeenCalled();
+        expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+          customEditorState.editor,
+          restored
+        );
+        expect(store.get(staged)).toEqual(tail);
+      }
+      act(() => renderer.unmount());
+    }
+  );
 
   it('does not send text with a dangling paste marker when a Home paste attachment upload fails, and restores the draft for retry', async () => {
     const store = createStore();

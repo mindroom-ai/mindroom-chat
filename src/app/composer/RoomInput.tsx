@@ -860,9 +860,8 @@ export function RoomInput({
         const restorePendingFallback = (disposed: boolean) => {
           if (!pendingFallback) return;
           if (!disposed && sameAccount()) sessions.restoreText(composerContext, pendingFallback);
-          else if (owner && listSessions().some((s) => s.sessionId === owner)) {
+          else if (owner && listSessions().some((s) => s.sessionId === owner))
             restoreTextToDraft(store, textKey, pendingFallback);
-          }
           pendingFallback = undefined;
         };
         const pending = claimPendingUpload(
@@ -891,16 +890,13 @@ export function RoomInput({
         if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
         try {
           if (deferredDraft) {
+            const prep = { isAborted: () => !pending.active(), onReplace: pending.replace };
             const { aborted } = await prepareAndUploadDeferredAttachments({
               room,
               items,
               batchItems: items,
               textContent,
-              prepareForSend: (target, batch) =>
-                attachments.prepareForSend(target, batch, {
-                  isAborted: () => !pending.active(),
-                  onReplace: pending.replace,
-                }),
+              prepareForSend: (target, batch) => attachments.prepareForSend(target, batch, prep),
               onPrepared: (prepared) => {
                 if (prepared.length !== items.length) pending.finish('restore');
               },
@@ -912,7 +908,7 @@ export function RoomInput({
                     return undefined;
                   }
                 ),
-              isAborted: () => !pending.active(),
+              isAborted: prep.isAborted,
             });
             if (aborted) return;
           }

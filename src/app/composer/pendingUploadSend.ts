@@ -43,8 +43,7 @@ export const claimPendingUpload = (
     cancellable: true,
     active: () => store.get(pendingUploadSendsAtom).get(key) === pending,
     admit: () => {
-      if (!pending.active()) return false;
-      if (pending.cancellable) {
+      if (pending.cancellable && pending.active()) {
         pending.cancellable = false;
         publish(pending);
       }
