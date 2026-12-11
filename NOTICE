@@ -252,12 +252,12 @@ Modified dependencies
   folds 2.7.3 (Apache-2.0), patches/folds+2.7.3.patch modifies:
     dist/index.js, dist/style.css.
 
-  @capacitor/android 9.0.0 (MIT), patches/@capacitor+android+9.0.0.patch
+  @capacitor/android 9.2.0 (MIT), patches/@capacitor+android+9.2.0.patch
   modifies, under capacitor/src/main/java/com/getcapacitor/:
     MessageHandler.java, WebViewLocalServer.java,
     plugin/CapacitorCookies.java, plugin/CapacitorHttp.java.
 
-  @capacitor/ios 9.0.0 (MIT), patches/@capacitor+ios+9.0.0.patch modifies,
+  @capacitor/ios 9.2.0 (MIT), patches/@capacitor+ios+9.2.0.patch modifies,
   under Sources/Capacitor/:
     CAPNotifications.swift, CapacitorBridge.swift,
     WebViewAssetHandler.swift, WebViewDelegationHandler.swift.
