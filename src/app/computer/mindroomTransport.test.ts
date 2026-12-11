@@ -615,6 +615,25 @@ it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503',
   expect(target).not.toHaveBeenCalled();
 });
 
+it('backs off direct when a read deadline expires during sign-in', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn, target } = fake(true, false);
+  const session = deferredResponse();
+  signIn.mockReturnValueOnce(session.promise);
+  const pending = expect(
+    transport.withResponse(PATH, { directTimeoutMs: 8_000 }, (response) => response.text())
+  ).resolves.toBe('matrix');
+  await vi.advanceTimersByTimeAsync(8_000);
+  await pending;
+
+  session.resolve(
+    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await (await transport.send('/api/dictation/v1/status')).text()).toBe('matrix');
+  expect(target).not.toHaveBeenCalled();
+});
+
 it('preserves a 401 sign-in refusal with a stalled body without sending the POST', async () => {
   vi.useFakeTimers();
   const { transport, signIn, target, send } = fake();
@@ -757,7 +776,7 @@ it('cancels the stalled direct read when the Matrix backup succeeds, without can
 });
 
 it.each([false, true])(
-  'only replays direct dispatch timeouts when idempotent (%s)',
+  'keeps POST deadlines local and only replays when idempotent (%s)',
   async (idempotent) => {
     vi.useFakeTimers();
     const { target, transport, send } = fake(true, !idempotent);
@@ -765,11 +784,8 @@ it.each([false, true])(
       ({ signal } = {}) =>
         new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
     );
-    const pending = expect(
-      transport.withResponse(RPC, { method: 'POST', idempotent, timeoutMs: 8_000 }, (res) =>
-        res.text()
-      )
-    );
+    const init = { method: 'POST', idempotent, timeoutMs: 8_000 };
+    const pending = expect(transport.withResponse(RPC, init, (res) => res.text()));
     const settled = idempotent
       ? pending.resolves.toBe('matrix')
       : pending.rejects.toMatchObject({
@@ -781,6 +797,12 @@ it.each([false, true])(
     await settled;
     expect(target).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(idempotent ? 1 : 0);
+
+    await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+    const retry = await transport.send(RPC, init);
+    if (idempotent) expect(await retry.text()).toBe('matrix');
+    else expect(await retry.json()).toEqual({ plugins: [] });
+    expect(target).toHaveBeenCalledTimes(idempotent ? 2 : 3);
   }
 );
 
@@ -1028,16 +1050,63 @@ it.each([{ status: 200 }, { status: 403 }, { status: '200' }, []])(
   }
 );
 
-it('bounds a buffered GitHub proxy read at 30s even with no known Matrix peer', async () => {
-  vi.useFakeTimers();
-  const { target, send, transport } = fake(true, false);
-  target.mockReturnValueOnce(new Promise(() => undefined));
-  send.mockResolvedValueOnce(Response.json({ status: 200 }));
-  const pending = transport.request(GITHUB, githubRead);
-  await vi.advanceTimersByTimeAsync(29_999);
-  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(false);
-  expect(send).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  await expect(pending).resolves.toEqual({ status: 200 });
-  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(true);
-});
+it.each([true, false])(
+  'probes shared HTTPS after a GitHub proxy deadline (origin reachable: %s)',
+  async (reachable) => {
+    vi.useFakeTimers();
+    const mx = createClient({
+      baseUrl: 'https://matrix.example',
+      userId: '@viewer:matrix.example',
+    });
+    const { sessions, request } = fake(false);
+    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const proxy = { status: 200, body: [] };
+    const send = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockImplementation(async (path) =>
+        path === GITHUB ? Response.json(proxy) : new Response(null, { status: 404 })
+      );
+    const room = (roomId: string) =>
+      mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId } });
+    const first = room('!first:matrix.example');
+    const second = room('!second:matrix.example');
+    const status = '/api/dictation/v1/status';
+    const blackhole = new Promise<Response>(() => undefined);
+    await sessions.token();
+    request.mockClear();
+    request.mockReturnValueOnce(blackhole).mockImplementation(async (url) => {
+      if (url === `${ORIGIN}/api/plugins`)
+        return reachable ? Response.json({ plugins: [] }) : blackhole;
+      return Response.json({ enabled: true });
+    });
+
+    try {
+      const pending = first.request(GITHUB, githubRead);
+      await vi.advanceTimersByTimeAsync(29_999);
+      const directSignal = request.mock.lastCall?.[1]?.signal;
+      expect(directSignal?.aborted).toBe(false);
+      expect(send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toEqual(proxy);
+      expect(directSignal?.aborted).toBe(true);
+
+      if (!reachable) {
+        const probeSignal = request.mock.lastCall?.[1]?.signal;
+        await vi.advanceTimersByTimeAsync(7_999);
+        expect(probeSignal?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(probeSignal?.aborted).toBe(true);
+      }
+      if (reachable) await expect(second.request(status)).resolves.toEqual({ enabled: true });
+      else await expect(second.request(status)).rejects.toMatchObject({ status: 404 });
+      await expect(first.request(GITHUB, githubRead)).resolves.toEqual(proxy);
+      expect(request.mock.calls.map(([url]) => url)).toEqual([
+        `${ORIGIN}${GITHUB}`,
+        `${ORIGIN}/api/plugins`,
+        ...(reachable ? [`${ORIGIN}${status}`] : []),
+      ]);
+    } finally {
+      closeClient(mx);
+    }
+  }
+);

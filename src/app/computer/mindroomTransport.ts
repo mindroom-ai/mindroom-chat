@@ -77,6 +77,7 @@ const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: str
 type MatrixRead<T> = { ok: boolean; value: T };
 type DirectAttempt = {
   operation: string;
+  read: boolean;
   replayable: boolean;
   headersReceived: boolean;
   succeeded: boolean;
@@ -182,7 +183,7 @@ export class MindroomTransport {
     for (const [key, retryAt] of this.hedgeBackoffs) {
       if (retryAt <= now) this.hedgeBackoffs.delete(key);
     }
-    // A hedge win or body failure tells us about this operation, not origin reachability.
+    // A slow or failed operation does not establish that the origin is unreachable.
     this.hedgeBackoffs.set(operation, now + INITIAL_DIRECT_BACKOFF_MS);
   }
 
@@ -273,6 +274,7 @@ export class MindroomTransport {
       const directInit = directRequestInit(init);
       const attempt: DirectAttempt = {
         operation,
+        read,
         replayable,
         headersReceived: false,
         succeeded: false,
@@ -401,8 +403,14 @@ export class MindroomTransport {
       )
         throw failure;
       if (fallback && !this.disposed) {
-        if (!attempt.headersReceived) this.directHealth.advanceBackoff(started);
-        else if (attempt.replayable) this.backOffOperation(attempt.operation);
+        if (!attempt.headersReceived && (!expired || signInFailed)) {
+          this.directHealth.advanceBackoff(started);
+        } else {
+          if (attempt.replayable) this.backOffOperation(attempt.operation);
+          if (!attempt.headersReceived && expired && attempt.read) {
+            this.directHealth.probeReachability(direct);
+          }
+        }
       }
       if (!signInFailed && !attempt.replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
