@@ -102,7 +102,7 @@ export function ToolbarPopover({
           }
         }}
       >
-        {trigger}
+        <span className={css.ButtonFace}>{trigger}</span>
       </button>
       {trailingAction?.(close)}
       {open && (

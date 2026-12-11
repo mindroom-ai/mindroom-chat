@@ -55,6 +55,7 @@ export function ThreadInfoPopover({
             data-icon-motion="messages"
           />
           <Text
+            as="span"
             size="T200"
             className={css.CompactCountValue}
             data-reserve={digits(totalThreadCount)}

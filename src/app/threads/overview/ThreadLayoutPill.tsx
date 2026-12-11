@@ -9,6 +9,7 @@ import { ColumnsThreadsIcon } from './ColumnsThreadsIcon';
 import { GroupThreadsIcon } from './GroupThreadsIcon';
 import { useFilterIconGesture } from './useFilterIconGesture';
 import { useSlidingPill } from './useSlidingPill';
+import { ButtonFace } from './RoomThreadOverview.css';
 import * as css from './ThreadLayoutPill.css';
 
 function LayoutOption({
@@ -48,12 +49,14 @@ function LayoutOption({
           data-layout-option={id}
           onKeyDown={navigate}
         >
-          <span className={css.Glyph} aria-hidden="true">
-            {icon}
+          <span className={ButtonFace}>
+            <span className={css.Glyph} aria-hidden="true">
+              {icon}
+            </span>
+            <Text as="span" size="T200" className={css.Label}>
+              {label}
+            </Text>
           </span>
-          <Text as="span" size="T200" className={css.Label}>
-            {label}
-          </Text>
         </button>
       )}
     </TooltipProvider>

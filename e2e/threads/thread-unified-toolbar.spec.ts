@@ -345,6 +345,61 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('pressing the edge of Last Reply still activates it after the press transition', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { toolbar } = await openRoom(page);
+  const sort = toolbar.locator('button[data-sort-by="lastReply"]');
+  await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+  const box = (await sort.boundingBox())!;
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await page.mouse.down();
+  await sort.evaluate(async (button) => {
+    await Promise.all(
+      button
+        .getAnimations({ subtree: true })
+        .filter((a) => a instanceof CSSTransition && a.transitionProperty === 'transform')
+        .map((a) => a.finished)
+    );
+  });
+  await page.mouse.up();
+  await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
+});
+
+test('changing Last Reply sort direction lets the hovering arrow finish its original motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { toolbar } = await openRoom(page);
+  const sort = toolbar.locator('button[data-sort-by="lastReply"]');
+  await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+  const head = sort.locator('svg > path:nth-child(4)');
+  const shaft = sort.locator('svg > path:nth-child(5)');
+  const descendingHead = (await head.getAttribute('d'))!;
+  await shaft.evaluate((path) => {
+    path.addEventListener(
+      'animationstart',
+      () => {
+        const [animation] = path.getAnimations();
+        if (!animation?.effect) return;
+        // Freeze at the 40% keyframe so the click always lands mid-gesture.
+        animation.pause();
+        animation.currentTime = Number(animation.effect.getTiming().duration) * 0.4;
+      },
+      { once: true }
+    );
+  });
+  const arrowY = () =>
+    shaft.evaluate((path) => new DOMMatrix(getComputedStyle(path).transform).m42);
+  await sort.hover();
+  await expect.poll(arrowY).toBeCloseTo(2.2);
+  await sort.click();
+  await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
+  await expect(head).not.toHaveAttribute('d', descendingHead);
+  expect(await arrowY()).toBeCloseTo(2.2);
+});
+
 test('unified Compact toolbar controls the list, workflow layouts and filter chips', async ({
   page,
 }) => {

@@ -23,16 +23,24 @@ const hasRunningKeyframes = (element: HTMLElement | null) =>
     ?.getAnimations?.({ subtree: true })
     .some((animation) => 'animationName' in animation && animation.playState !== 'finished');
 
+type GestureVariant = '' | 'sort-asc' | 'sort-desc';
+
 export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>({
   click = true,
   enabled = true,
   selection,
-}: { click?: boolean; enabled?: boolean; selection?: { key: string; pressed: boolean } } = {}) {
+  variant = '',
+}: {
+  click?: boolean;
+  enabled?: boolean;
+  selection?: { key: string; pressed: boolean };
+  variant?: GestureVariant;
+} = {}) {
   const key = selection?.key;
   const [seen, setSeen] = useState({
     key,
     enabled,
-    gesture: undefined as '' | 'select' | undefined,
+    gesture: undefined as GestureVariant | 'select' | undefined,
   });
   if (seen.key !== key || seen.enabled !== enabled) {
     // Optional controls can disappear without dispatching animationcancel.
@@ -107,7 +115,7 @@ export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>(
       element.current &&
       hasVisibleGlyph(element.current)
     )
-      setSeen({ ...seen, gesture: '' });
+      setSeen({ ...seen, gesture: variant });
   };
 
   return (onClick?: MouseEventHandler<T>, anchor?: Ref<T>) => ({

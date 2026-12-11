@@ -77,10 +77,12 @@ function SpaceHeading({
           className={overviewCss.SortButton}
           onClick={() => void navigate(overviewPath)}
         >
-          <Icon size="100" src={Icons.Category} aria-hidden="true" />
-          <Text as="span" size="T200">
-            {overviewLabel}
-          </Text>
+          <span className={overviewCss.ButtonFace}>
+            <Icon size="100" src={Icons.Category} aria-hidden="true" />
+            <Text as="span" size="T200">
+              {overviewLabel}
+            </Text>
+          </span>
         </button>
       )}
     </>

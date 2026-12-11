@@ -137,13 +137,15 @@ export function ThreadSearchBar({
             aria-expanded={expanded}
             data-search-toggle="true"
           >
-            <Icon
-              src={Icons.Search}
-              size="Inherit"
-              style={iconSizeStyle(14)}
-              aria-hidden="true"
-              data-icon-motion="search"
-            />
+            <span className={css.ButtonFace}>
+              <Icon
+                src={Icons.Search}
+                size="Inherit"
+                style={iconSizeStyle(14)}
+                aria-hidden="true"
+                data-icon-motion="search"
+              />
+            </span>
           </button>
         )}
       </TooltipProvider>

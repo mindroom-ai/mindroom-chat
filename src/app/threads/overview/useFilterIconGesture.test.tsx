@@ -9,12 +9,14 @@ function Target({
   click,
   hidden,
   onClick,
+  variant,
 }: {
   click?: boolean;
   hidden?: boolean;
   onClick?: () => void;
+  variant?: 'sort-asc' | 'sort-desc';
 }) {
-  const gesture = useFilterIconGesture({ click: click ?? true });
+  const gesture = useFilterIconGesture({ click: click ?? true, variant: variant ?? '' });
   return (
     <button type="button" {...gesture(onClick)}>
       Filter
@@ -58,6 +60,20 @@ it.each(['mouse', 'pen'])(
     expect(onClick).toHaveBeenCalledTimes(2);
   }
 );
+
+it('captures the initial variant until the gesture finishes', () => {
+  const onClick = vi.fn();
+  const { rerender } = render(<Target variant="sort-desc" onClick={onClick} />);
+  const trigger = button();
+  fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+  rerender(<Target variant="sort-asc" onClick={onClick} />);
+  fireEvent.click(trigger);
+  expect(onClick).toHaveBeenCalledOnce();
+  expect(trigger.getAttribute(ATTRIBUTE)).toBe('sort-desc');
+  fireEvent.animationEnd(trigger.querySelector('path')!);
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute(ATTRIBUTE)).toBe('sort-asc');
+});
 
 it('ignores touch enter and focus but animates a tap until cancellation', () => {
   render(<Target />);

@@ -364,9 +364,11 @@ export function AllThreadsComposer({
           <div className={css.ComposerTargetBar}>
             {picker}
             <button type="button" className={overviewCss.SortButton} onClick={clearDraft}>
-              <Text as="span" size="T200">
-                {t('allThreads.scope.clearDraft')}
-              </Text>
+              <span className={overviewCss.ButtonFace}>
+                <Text as="span" size="T200">
+                  {t('allThreads.scope.clearDraft')}
+                </Text>
+              </span>
             </button>
           </div>
         )}
@@ -404,10 +406,12 @@ export function AllThreadsComposer({
                   onClick={() => setChosenTargetRoomId(item.room.roomId)}
                   data-space-composer-target={item.room.roomId}
                 >
-                  <RoomDot color={item.accentColor} />
-                  <Text as="span" size="T200" className={css.RoomChipName} {...ownDirectionLine}>
-                    {item.badgeLabel}
-                  </Text>
+                  <span className={overviewCss.ButtonFace}>
+                    <RoomDot color={item.accentColor} />
+                    <Text as="span" size="T200" className={css.RoomChipName} {...ownDirectionLine}>
+                      {item.badgeLabel}
+                    </Text>
+                  </span>
                 </button>
               );
             })}

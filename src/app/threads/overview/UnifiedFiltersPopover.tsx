@@ -31,6 +31,7 @@ import {
   type UpdateThreadFilters,
 } from './threadFilterFacets';
 import type { SavedViewsFacet } from './useSavedViewsFacet';
+import { ButtonFace } from './RoomThreadOverview.css';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './UnifiedFiltersPopover.css';
 
@@ -280,7 +281,9 @@ export function UnifiedFiltersPopover({
                   else clearFacets();
                 })}
               >
-                <IconX style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="clear" />
+                <span className={ButtonFace}>
+                  <IconX style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="clear" />
+                </span>
               </button>
             )
           : undefined

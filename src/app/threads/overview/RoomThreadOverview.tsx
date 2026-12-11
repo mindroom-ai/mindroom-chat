@@ -124,10 +124,12 @@ function ThreadBarToggle({
           aria-pressed={on}
           aria-label={label}
         >
-          {icon}
-          <Text size="T200" className={css.BarToggleLabel}>
-            {label}
-          </Text>
+          <span className={css.ButtonFace}>
+            {icon}
+            <Text as="span" size="T200" className={css.BarToggleLabel}>
+              {label}
+            </Text>
+          </span>
         </button>
       )}
     </TooltipProvider>
@@ -401,24 +403,26 @@ export function RoomThreadOverview({
                 aria-pressed={isThreadSortFrozen}
                 data-thread-sort-freeze="true"
               >
-                {/* Keep the shackle mounted so toggling the lock does not restart a gesture. */}
-                <svg
-                  data-icon-motion="lock"
-                  viewBox="0 0 24 24"
-                  style={iconSizeStyle(14)}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.8}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6" />
-                  <path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
-                  <path
-                    d={isThreadSortFrozen ? 'M8 11v-5a4 4 0 0 1 8 0' : 'M8 11v-4a4 4 0 1 1 8 0v4'}
-                  />
-                </svg>
+                <span className={css.ButtonFace}>
+                  {/* Keep the shackle mounted so toggling the lock does not restart a gesture. */}
+                  <svg
+                    data-icon-motion="lock"
+                    viewBox="0 0 24 24"
+                    style={iconSizeStyle(14)}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6" />
+                    <path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
+                    <path
+                      d={isThreadSortFrozen ? 'M8 11v-5a4 4 0 0 1 8 0' : 'M8 11v-4a4 4 0 1 1 8 0v4'}
+                    />
+                  </svg>
+                </span>
               </button>
             )}
           </TooltipProvider>
@@ -477,19 +481,21 @@ export function RoomThreadOverview({
                 aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(cleanup.count)}`}
                 data-stale-cleanup-trigger="toolbar"
               >
-                <IconCheck
-                  style={iconSizeStyle(14)}
-                  stroke={1.8}
-                  className={css.CleanUpIcon}
-                  data-icon-motion="cleanup"
-                  aria-hidden="true"
-                />
-                <Text size="T200" className={css.CleanUpLabel}>
-                  {t('staleThreads.cleanUp')} ·
-                </Text>
-                <Text size="T200">
-                  {new Intl.NumberFormat(i18n.language).format(cleanup.count)}
-                </Text>
+                <span className={css.ButtonFace}>
+                  <IconCheck
+                    style={iconSizeStyle(14)}
+                    stroke={1.8}
+                    className={css.CleanUpIcon}
+                    data-icon-motion="cleanup"
+                    aria-hidden="true"
+                  />
+                  <Text as="span" size="T200" className={css.CleanUpLabel}>
+                    {t('staleThreads.cleanUp')} ·
+                  </Text>
+                  <Text as="span" size="T200">
+                    {new Intl.NumberFormat(i18n.language).format(cleanup.count)}
+                  </Text>
+                </span>
               </button>
             )}
           </TooltipProvider>

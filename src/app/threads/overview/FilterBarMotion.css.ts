@@ -103,7 +103,7 @@ const sortArrow = keyframes({
   '70%': { transform: `translateY(calc(${arrowY} * -0.2))` },
 });
 globalStyle(glyph('sort'), { vars: { [arrowY]: '2.2px' } });
-globalStyle(`[data-sort-direction="asc"] ${glyph('sort')}`, { vars: { [arrowY]: '-2.2px' } });
+globalStyle(`[data-icon-gesture="sort-asc"] ${glyph('sort')}`, { vars: { [arrowY]: '-2.2px' } });
 animate('sort', sortArrow, { part: ' > path:nth-child(n + 4)' });
 const bars = keyframes({
   '35%': { transform: 'scaleX(0.82)' },

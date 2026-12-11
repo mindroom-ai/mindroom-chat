@@ -106,10 +106,18 @@ const TOOLBAR_INLINE_REACH = `calc(${TOOLBAR_HALF_GAP} + ${config.borderWidth.B3
 // The touch layer clamps to 44px, using 6px beyond a 32px control or 8px beyond a 28px one.
 const TOOLBAR_BLOCK_REACH = `calc(${toRem(8)} + ${config.borderWidth.B300})`;
 
-const PRESS = '(prefers-reduced-motion: no-preference)';
-const pressFeedback = (properties: string[]) => ({
-  transition: `${transition(properties, motion.duration.Normal)}, ${transition(['transform'])}`,
-  selectors: { '&:active': { transform: 'scale(0.95)' } },
+// Scale the contents, not the native button or its extended touch target.
+export const ButtonFace = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  columnGap: config.space.S100,
+  minInlineSize: 0,
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      transition: transition(['transform']),
+      selectors: { 'button:active:not(:disabled) > &': { transform: 'scale(0.95)' } },
+    },
+  },
 });
 
 // Extend the controls’ hit areas into the gaps between them.
@@ -136,7 +144,6 @@ export const ToggleButton = style([
     // Only a pointer that can hover tints the button: a touch screen keeps :hover on the
     // button tapped last, so a toggle tapped off still looked on.
     '@media': {
-      [PRESS]: pressFeedback(['background-color', 'border-color', 'opacity']),
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },
@@ -154,7 +161,6 @@ export const SortButton = style([
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     display: 'inline-flex',
-    columnGap: config.space.S100,
     placeItems: 'center',
     flexShrink: 0,
     height: TOOLBAR_CONTROL_SIZE,
@@ -173,7 +179,6 @@ export const SortButton = style([
       [TIGHT_BAR]: { paddingInline: config.space.S100, justifyContent: 'center' },
     },
     '@media': {
-      [PRESS]: pressFeedback(['background-color', 'border-color']),
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },
@@ -234,7 +239,6 @@ export const FilterContainer = style({
 
 export const FilterButtonBase = style({
   display: 'inline-flex',
-  columnGap: config.space.S100,
   placeItems: 'center',
   height: TOOLBAR_CONTROL_SIZE,
   paddingInline: config.space.S200,
@@ -258,7 +262,6 @@ export const FilterButtonBase = style({
     },
   },
   '@media': {
-    [PRESS]: pressFeedback(['background-color', 'border-color']),
     '(hover: hover)': {
       selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
     },
@@ -367,7 +370,6 @@ export const InfoButton = style([
       },
     },
     '@media': {
-      [PRESS]: pressFeedback(['background-color']),
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },
