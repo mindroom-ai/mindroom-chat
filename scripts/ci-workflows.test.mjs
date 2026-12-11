@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from 'yaml';
@@ -136,11 +136,17 @@ assert (warning in diagnostic if warning else not diagnostic), diagnostic
 `;
 
 function runPython(script, input) {
-  execFileSync('python3', ['-I', '-c', script, python], {
+  const { error, status, signal, stderr } = spawnSync('python3', ['-I', '-c', script, python], {
+    encoding: 'utf8',
     env: { PATH: process.env.PATH },
     input: JSON.stringify(input),
     timeout: 5000,
   });
+  if (error || status !== 0) {
+    // Dumping the command arguments can put the workflow's Spot markers in the CI log.
+    const reason = error?.code ?? signal ?? `exit status ${status}`;
+    throw new Error(`Python test failed (${reason})\n${stderr ?? ''}`.trimEnd());
+  }
 }
 
 const spot = (id, conclusion) => ({ id, conclusion, runner_name: 'aws-4vcpu-spot_1' });
@@ -153,6 +159,25 @@ const newerRun = (repo) => ({
   head_repository: repo ? { full_name: repo } : null,
 });
 const pr = 'pull_request';
+
+test('Python assertion failures are diagnosable without logging Spot markers', () => {
+  assert.throws(
+    () => runPython(harness, [[failure], null, pr, null, {}, null]),
+    ({ message }) => {
+      assert.ok(
+        !message.toLowerCase().includes('lost communication with the server'),
+        'failure output must not include a Spot marker'
+      );
+      assert.ok(message.includes('exit status 1'), 'missing Python exit status');
+      assert.ok(
+        message.includes("AssertionError: (['/actions/runs/12/rerun-failed-jobs'], None)"),
+        'missing Python action mismatch'
+      );
+      return true;
+    }
+  );
+});
+
 for (const [name, jobs, expected, event = pr, candidate] of [
   ['Spot failure', [failure], retryFailed],
   ['Spot cancellation alongside a Spot failure', [failure, spot(3, 'cancelled')], 'rerun'],
