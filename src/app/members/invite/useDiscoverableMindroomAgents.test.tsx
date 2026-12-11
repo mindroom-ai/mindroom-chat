@@ -19,7 +19,10 @@ import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTranspor
 import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
 import { registerTrustClient, isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { useDiscoverableMindroomAgents } from './useDiscoverableMindroomAgents';
+import {
+  useDiscoverableMindroomAgents,
+  useKnownMindroomAgents,
+} from './useDiscoverableMindroomAgents';
 
 const VIEWER = '@alice:example.org';
 const HELPER = '@helper:example.org';
@@ -131,6 +134,34 @@ it('refreshes and revokes discovery trust without remounting or changing focus',
     await act(async () => vi.advanceTimersByTimeAsync(30_010));
     expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
     expect(isTrustedMindroomAgent(TEAM, VIEWER)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+  }
+});
+
+it('retries a failed shell discovery when Invite opens', async () => {
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  try {
+    send.mockImplementationOnce(async () => new Response(null, { status: 503 }));
+    mount(mx, undefined, { apiUrl: DEPLOYMENT });
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: ['discoverable-mindroom-agents'], exact: false })?.state.status
+      ).toBe('error')
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const { result } = renderHook(useKnownMindroomAgents, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        </QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.has(HELPER)).toBe(true));
     expect(send).toHaveBeenCalledTimes(2);
   } finally {
     dispose();

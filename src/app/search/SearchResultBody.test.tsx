@@ -36,7 +36,12 @@ describe('SearchResultBody', () => {
     roomId: ROOM_ID,
     getMyMembership: () => 'join',
     currentState: { maySendEvent: () => true },
-    getMember: () => ({ name: 'DevAgent', rawDisplayName: 'DevAgent', membership: 'join' }),
+    getMember: () => ({
+      name: 'DevAgent',
+      rawDisplayName: 'DevAgent',
+      membership: 'join',
+      getMxcAvatarUrl: () => undefined,
+    }),
     getMembers: () => [],
     loadMembersIfNeeded: async () => {},
     getThread: () => undefined,
