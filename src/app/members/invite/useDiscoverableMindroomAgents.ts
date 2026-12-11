@@ -17,6 +17,7 @@ import {
 import { useClientConfig } from '../../config/useClientConfig';
 import { isRecord } from '../../lib/isRecord';
 import { readMindroomJson, readMindroomResponse } from '../../lib/mindroomHttp';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdServer, isUserId } from '../../matrix/matrix';
 import { roomBoundRoster } from '../../matrix/protocol/roomAgentTrust';
@@ -41,7 +42,8 @@ const clientScope = (mx: MatrixClient) => {
   return scope;
 };
 
-type Roster = readonly string[] | 'unsupported';
+type Roster = readonly string[] | 'unsupported' | 'denied';
+const isDenied = (status: number) => status === 401 || status === 403;
 const rosterKey = (mx: MatrixClient, viewerId: string) =>
   ['discoverable-mindroom-agents', clientScope(mx), viewerId] as const;
 
@@ -66,7 +68,9 @@ const rosterOptions = (
     queryKey: [...rosterKey(mx, viewerId), route.key, background],
     staleTime: (query) => (query.state.data === 'unsupported' ? UNSUPPORTED_CACHE_MS : CACHE_MS),
     refetchInterval: (query) =>
-      query.state.status === 'error' || (!background && query.state.data !== 'unsupported')
+      query.state.status === 'error' ||
+      query.state.data === 'denied' ||
+      (!background && query.state.data !== 'unsupported')
         ? CACHE_MS
         : UNSUPPORTED_CACHE_MS,
     gcTime: UNSUPPORTED_CACHE_MS,
@@ -83,12 +87,16 @@ const rosterOptions = (
           ...(background ? { carrier: 'matrix', background: true } : {}),
         },
         async (response) => {
+          if (isDenied(response.status)) return 'denied';
           if (response.status === 404 || response.status === 405) return 'unsupported';
           return response.status === 200
             ? parseAgentIds(await readMindroomJson(response), viewerId)
             : undefined;
         }
-      );
+      ).catch((error: unknown): 'denied' => {
+        if (error instanceof MindroomServerError && isDenied(error.status)) return 'denied';
+        throw error;
+      });
       if (roster === undefined) throw new Error('MindRoom did not return a valid agent roster.');
       return roster;
     },
@@ -96,8 +104,9 @@ const rosterOptions = (
 
 const rosterResults = (results: UseQueryResult<Roster>[]) =>
   results.map(({ data, isError }) => ({
-    ids: data === 'unsupported' ? undefined : data,
-    failed: isError || data === 'unsupported',
+    // A refusal replaces stale IDs for this route; a transient error preserves its last answer.
+    ids: typeof data === 'string' ? undefined : data,
+    failed: isError || typeof data === 'string',
   }));
 
 const useRosters = (

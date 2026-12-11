@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
 import {
+  ClientEvent,
   KnownMembership,
   RoomEvent,
   type MatrixClient,
@@ -36,6 +37,7 @@ import { cancelCanvasOpen, requestCanvasOpen } from '../useCanvasOpenRequest';
 import { useRecentThreadViewModel } from '../../event-store/threads/recentThreadViewModel';
 import * as css from './Canvases.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 
 type CanvasList = { entries?: CanvasListEntry[]; savedIds: Set<string> };
 
@@ -114,6 +116,7 @@ export function Canvases() {
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
   const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
+  const [pinFetchVersion, refetchPins] = useForceUpdate();
   // Coming back here abandons a canvas this page asked a room to open.
   useEffect(() => cancelCanvasOpen(), []);
 
@@ -125,22 +128,31 @@ export function Canvases() {
   }>(undefined);
   useEffect(() => {
     if (!pins.length) return undefined;
-    const onRedaction = (event: MatrixEvent, room: Room | undefined) => {
-      if (!event.isRedaction()) return;
+    const onRedaction = (event: MatrixEvent) => {
+      if (!event.isRedaction() || event.status) return;
       const target = event.event.redacts ?? event.getWireContent().redacts;
-      if (pins.some(({ roomId, canvasId }) => roomId === room?.roomId && canvasId === target)) {
-        if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
-        if (typeof target === 'string') fetched.current.events.set(target, null);
+      const pending = fetched.current;
+      if (
+        typeof target === 'string' &&
+        pending?.client === mx &&
+        pending.events.get(target) &&
+        pins.some(({ roomId, canvasId }) => roomId === event.getRoomId() && canvasId === target)
+      ) {
+        // A detached target may not have been checked by the SDK. Ask for its current copy
+        // rather than treating the redaction's target ID as proof that the pin was deleted.
+        pending.events.delete(target);
+        refetchPins();
       }
     };
-    // Timeline covers detached targets; Redaction also covers pending local events.
+    mx.on(ClientEvent.Event, onRedaction);
     mx.on(RoomEvent.Timeline, onRedaction);
     mx.on(RoomEvent.Redaction, onRedaction);
     return () => {
+      mx.off(ClientEvent.Event, onRedaction);
       mx.off(RoomEvent.Timeline, onRedaction);
       mx.off(RoomEvent.Redaction, onRedaction);
     };
-  }, [mx, pins]);
+  }, [mx, pins, refetchPins]);
   useEffect(() => {
     if (!entries) return undefined;
     if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
@@ -168,7 +180,7 @@ export function Canvases() {
     return () => {
       active = false;
     };
-  }, [mx, entries, pins, trustVersion]);
+  }, [mx, entries, pins, trustVersion, pinFetchVersion]);
 
   const rows = useMemo(() => {
     void trustVersion;

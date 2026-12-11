@@ -95,17 +95,6 @@ const FILTER_LABEL_KEY = {
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
-const matchesFilter = (
-  userId: string,
-  filter: InviteFilter,
-  viewerId: string,
-  knownAgentIds: ReadonlySet<string>
-): boolean => {
-  if (filter === 'all') return true;
-  const isAgent = isTrustedMindroomAgent(userId, viewerId, undefined, knownAgentIds);
-  return filter === 'agents' ? isAgent : !isAgent;
-};
-
 const compareBrowseUsers = (a: ServerUserDirectoryUser, b: ServerUserDirectoryUser): number =>
   collator.compare(getDisplayName(a), getDisplayName(b)) || a.userId.localeCompare(b.userId);
 
@@ -276,7 +265,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const tags = usePowerLevelTags(room);
   const me = client.getSafeUserId();
   const knownAgentIds = useKnownMindroomAgents();
-  useAgentTrustVersion(room?.roomId);
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const cache = useUserDirectoryCache();
   const directUsers = useDirectUsers();
 
@@ -301,12 +290,19 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const memberLoads = useLoadedRoomMembers(client, [room.roomId]);
 
   const trimmedQuery = query.trim();
-  const searchPredicate = useMemo(() => {
+  const { isAgent, matchesFilter } = useMemo(() => {
     void rosterVersion;
     void memberLoads;
-    return (user: ServerUserDirectoryUser) => matchesFilter(user.userId, filter, me, knownAgentIds);
-  }, [filter, me, knownAgentIds, rosterVersion, memberLoads]);
-  const { suggestions, isFetching } = useInviteUserSearch(room, trimmedQuery, searchPredicate);
+    void trustVersion;
+    const classifyAgent = (userId: string) =>
+      isTrustedMindroomAgent(userId, me, room, knownAgentIds);
+    return {
+      isAgent: classifyAgent,
+      matchesFilter: (user: ServerUserDirectoryUser) =>
+        filter === 'all' || classifyAgent(user.userId) === (filter === 'agents'),
+    };
+  }, [filter, me, room, knownAgentIds, rosterVersion, memberLoads, trustVersion]);
+  const { suggestions, isFetching } = useInviteUserSearch(room, trimmedQuery, matchesFilter);
 
   useEffect(() => {
     const onMembership = (event: MatrixEvent | undefined, member?: RoomMember) => {
@@ -408,15 +404,11 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
     [...rosterOnlyUsers, ...allLocalUsers, ...suggestions].map((u) => [u.userId, u])
   );
   const sortedBrowse = useMemo(() => {
-    void rosterVersion;
-    void memberLoads;
     const eligible = filterInviteUserCandidates([...allLocalUsers, ...rosterOnlyUsers], room, me);
     if (filter !== 'all') {
       return {
         direct: [] as ServerUserDirectoryUser[],
-        directory: eligible
-          .filter((u) => matchesFilter(u.userId, filter, me, knownAgentIds))
-          .sort(compareBrowseUsers),
+        directory: eligible.filter(matchesFilter).sort(compareBrowseUsers),
       };
     }
     const directSet = new Set(directUsers);
@@ -424,25 +416,15 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
       direct: eligible.filter((u) => directSet.has(u.userId)).sort(compareBrowseUsers),
       directory: eligible.filter((u) => !directSet.has(u.userId)).sort(compareBrowseUsers),
     };
-  }, [
-    allLocalUsers,
-    rosterOnlyUsers,
-    directUsers,
-    filter,
-    me,
-    knownAgentIds,
-    room,
-    rosterVersion,
-    memberLoads,
-  ]);
+  }, [allLocalUsers, rosterOnlyUsers, directUsers, filter, me, room, matchesFilter]);
 
   const searchUsers = useMemo(() => {
     if (!trimmedQuery || rosterOnlyUsers.length === 0) return suggestions;
-    const eligible = filterInviteUserCandidates(rosterOnlyUsers, room, me).filter(searchPredicate);
+    const eligible = filterInviteUserCandidates(rosterOnlyUsers, room, me).filter(matchesFilter);
     if (eligible.length === 0) return suggestions;
     // Prefer Matrix directory metadata when a server search also returns the agent.
     return rankUsers(mergeUserDirectoryUsers(eligible, suggestions), trimmedQuery);
-  }, [trimmedQuery, rosterOnlyUsers, room, me, searchPredicate, suggestions]);
+  }, [trimmedQuery, rosterOnlyUsers, room, me, matchesFilter, suggestions]);
 
   const isSearching = trimmedQuery.length > 0;
   const showSections = !isSearching && filter === 'all';
@@ -850,7 +832,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                         <InviteDirectoryRow
                           key={row.user.userId}
                           row={row}
-                          isAgent={isTrustedMindroomAgent(row.user.userId, me, room, knownAgentIds)}
+                          isAgent={isAgent(row.user.userId)}
                           authenticatedMedia={authenticatedMedia}
                           onInvite={() => void inviteUser(row, index)}
                         />

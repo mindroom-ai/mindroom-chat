@@ -6,13 +6,23 @@ import { Avatar, Text } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RoomEvent, RoomMemberEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  RoomEvent,
+  RoomMemberEvent,
+  RoomStateEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 
 import { ClientSessions } from '../../computer/clientSessions';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../../matrix/protocol/routerBinding';
 import {
   userDirectoryCacheAtom,
   type ServerUserDirectoryUser,
@@ -220,8 +230,10 @@ const makeMx = (getRoom: (roomId: string) => Room | null) => {
 };
 
 const makeRoom = (mx: MockMatrixClient, options: RoomOptions = {}) => {
+  const roomId = '!room:example.org';
   const state = {
     members: [...(options.members ?? [])] as MockMember[],
+    trustEvents: [] as MatrixEvent[],
     membersLoaded: options.membersLoaded ?? true,
     powerLevels: options.powerLevels ?? defaultPowerLevels(),
     joinedCount: options.joinedCount ?? 2,
@@ -233,7 +245,13 @@ const makeRoom = (mx: MockMatrixClient, options: RoomOptions = {}) => {
     : undefined;
   const roomListeners = new Map<string, Set<EventListener>>();
   return {
-    roomId: '!room:example.org',
+    roomId,
+    myUserId: mx.getSafeUserId(),
+    currentState: {
+      roomId,
+      getStateEvents: (type: string) =>
+        state.trustEvents.filter((event) => event.getType() === type),
+    },
     name: options.name ?? 'Design Review',
     client: mx,
     state,
@@ -751,6 +769,64 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
       ''
     );
     act(() => renderer.unmount());
+  });
+
+  it('updates browse and search filters when an anchored roster grants or revokes trust', () => {
+    const helper = '@helper:example.org';
+    const router = '@mindroom_router:example.org';
+    const { renderer, mx, room } = renderPrompt({
+      config: {},
+      cache: readyCache([{ userId: helper, displayName: 'Team Helper' }]),
+    });
+    const state = { room_id: room.roomId, state_key: '', sender: router };
+    const setRoster = (accounts: string[]) => {
+      const roster = new MatrixEvent({
+        ...state,
+        state_key: router,
+        type: MINDROOM_ACCOUNTS_STATE_EVENT,
+        content: { accounts },
+      });
+      room.state.trustEvents = [
+        new MatrixEvent({
+          ...state,
+          type: 'm.room.power_levels',
+          content: { users: { [router]: 100 } },
+        }),
+        new MatrixEvent({
+          ...state,
+          type: MINDROOM_ROUTER_STATE_EVENT,
+          content: { user_id: router },
+        }),
+        roster,
+      ];
+      act(() => mx.emit(RoomStateEvent.Events, roster, room.currentState));
+    };
+    const agentBadge = () =>
+      getRowByText(renderer, helper).findAllByProps({ className: 'InviteAgentTag' });
+
+    try {
+      expect(room.getMember(helper)).toBeNull();
+      setRoster([helper]);
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      click(getButtonByText(renderer, 'Agents'));
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      click(getButtonByText(renderer, 'People'));
+      expect(getRows(renderer)).toHaveLength(0);
+      typeSearch(renderer, 'Team Helper');
+      click(getButtonByText(renderer, 'Agents'));
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      setRoster([]);
+      expect(getRows(renderer)).toHaveLength(0);
+      typeSearch(renderer, '');
+      expect(getRows(renderer)).toHaveLength(0);
+      setRoster([helper]);
+      expect(agentBadge().map(extractText)).toEqual(['Agent']);
+      setRoster([]);
+      click(getButtonByText(renderer, 'People'));
+      expect(agentBadge()).toEqual([]);
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('offers discoverable agents missing from the Matrix directory in browse and search', async () => {

@@ -154,6 +154,34 @@ it('refreshes and revokes discovery trust without remounting or changing focus',
   }
 });
 
+it.each([401, 403])('withdraws only the roster that returns a final %s', async (status) => {
+  vi.useFakeTimers();
+  const mx = client();
+  const dispose = registerTrustClient(mx);
+  const shared = '@shared:example.org';
+  const roster = (ids: string[]) =>
+    Response.json({ agents: ids.map((user_id) => ({ user_id, kind: 'agent' })) });
+  try {
+    send.mockImplementation(async (origin) =>
+      roster(origin === DEPLOYMENT ? [HELPER, shared] : [TEAM, shared])
+    );
+    const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT }, PERSONAL);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(result.current).toEqual(new Set([HELPER, TEAM, shared]));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+
+    send.mockImplementation(async (origin) =>
+      origin === DEPLOYMENT ? new Response(null, { status }) : roster([TEAM, shared])
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(result.current).toEqual(new Set([TEAM, shared]));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(isTrustedMindroomAgent(shared, VIEWER)).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
 it('retries a failed shell discovery when Invite opens', async () => {
   const mx = client();
   const dispose = registerTrustClient(mx);

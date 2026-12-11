@@ -360,19 +360,53 @@ describe('Canvases', () => {
     mocks.pins = { canvases: [{ room_id: pinRoom, event_id: '$elsewhere' }] };
     await render();
     expect(mocks.load).toHaveBeenCalledTimes(1);
-    const redaction = new MatrixEvent({
+    const redaction = {
       type: 'm.room.redaction',
+      event_id: '$redaction',
       room_id: pinRoom,
       redacts: '$elsewhere',
       sender: VIEWER,
+      origin_server_ts: 2,
+      content: {},
+      unsigned: {},
+    };
+    mocks.load.mockResolvedValueOnce(
+      new MatrixEvent({
+        ...pinnedEvent(sender).event,
+        content: {},
+        unsigned: { redacted_because: redaction },
+      })
+    );
+    await act(async () => {
+      mocks.listeners.get(RoomEvent.Timeline)?.(new MatrixEvent(redaction), { roomId: pinRoom });
+      setKnownMindroomAgents(VIEWER, new Set([sender]));
     });
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(await listCanvases(SESSION)).toEqual([]);
+    expect(titles()).toEqual([]);
+  });
+
+  it('still lists the detached pin after an unauthorized redaction names it', async () => {
+    const sender = '@planner:example.org';
+    mocks.load.mockResolvedValue(pinnedEvent(sender));
+    mocks.pins = { canvases: [{ room_id: pinRoom, event_id: '$elsewhere' }] };
+    await render();
+    expect(await listCanvases(SESSION)).toEqual([]);
+
+    const redaction = new MatrixEvent({
+      type: 'm.room.redaction',
+      room_id: pinRoom,
+      sender: '@visitor:other.example.org',
+      content: { redacts: '$elsewhere' },
+    });
+    // The server still serves the unredacted target.
+    mocks.load.mockResolvedValueOnce(pinnedEvent(sender));
     await act(async () => {
       mocks.listeners.get(RoomEvent.Timeline)?.(redaction, { roomId: pinRoom });
       setKnownMindroomAgents(VIEWER, new Set([sender]));
     });
-    expect(await listCanvases(SESSION)).toEqual([]);
-    expect(titles()).toEqual([]);
-    expect(mocks.load).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(titles()).toEqual(['Shared plan']));
+    expect(mocks.load).toHaveBeenCalledTimes(2);
   });
 
   it('says so when there are no canvases yet', async () => {
