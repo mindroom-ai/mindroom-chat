@@ -253,7 +253,7 @@ export class MindroomTransport {
     const replayable = isMindroomReplayable(init);
     const generation = health.linkGeneration;
     const watchdog = new AbortController();
-    const { signal, startBody, expired, release } = directLifetime(
+    const { signal, expired, release } = directLifetime(
       init,
       this.stop.signal,
       watchdog.signal,
@@ -275,7 +275,6 @@ export class MindroomTransport {
       if (signal.aborted) throw cancelled();
       if (!isGatewayError(response.status)) health.recordDirectOk(generation);
       if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
-      startBody();
       const result = await untilAborted(Promise.resolve(consume(response)), signal);
       if (signal.aborted) throw cancelled();
       handedOff = !options.buffered && !!response.body;

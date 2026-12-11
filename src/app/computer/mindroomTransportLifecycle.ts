@@ -86,34 +86,25 @@ export const directLifetime = (
 ) => {
   const { signal: caller, directTimeoutMs, timeoutMs, githubProxyReadPath } = init;
   const read = isMindroomReadRequest(init);
-  const requestedTimeout =
-    directTimeoutMs ?? timeoutMs ?? (githubProxyReadPath ? DEFAULT_TIMEOUT_MS : undefined);
+  // Origin health does not guarantee that an individual endpoint will send headers or a body.
+  const defaultTimeout =
+    (canFallback && read) || githubProxyReadPath ? DEFAULT_TIMEOUT_MS : Infinity;
   const timeout = Math.min(
-    requestedTimeout ?? Infinity,
+    directTimeoutMs ?? timeoutMs ?? defaultTimeout,
     !read && Number.isFinite(timeoutMs) ? timeoutMs! : Infinity
   );
-  const timedAttempt = buffered && Number.isFinite(timeout);
-  const timedBody = buffered && canFallback && read && requestedTimeout === undefined;
-  const deadline = timedAttempt || timedBody ? new AbortController() : undefined;
   // For a raw response, keep caller aborts after detaching our own lifetimes.
   const rawCaller = !buffered && typeof AbortSignal.any === 'function' ? caller : undefined;
-  const lifetime = combineAbortSignals(
-    rawCaller ? undefined : caller,
-    stop,
-    watchdog,
-    deadline?.signal
-  );
-  const expireAfter = (ms: number) => setTimeout(() => deadline?.abort(), ms);
-  let timer = timedAttempt ? expireAfter(timeout) : undefined;
+  const lifetime = combineAbortSignals(rawCaller ? undefined : caller, stop, watchdog);
+  const deadline =
+    buffered && Number.isFinite(timeout) ? abortDeadline(timeout, lifetime.signal) : undefined;
   return {
-    signal: rawCaller ? AbortSignal.any([rawCaller, lifetime.signal]) : lifetime.signal,
-    startBody() {
-      // A default body budget must not preempt the header watchdog on a slow, healthy origin.
-      if (timedBody) timer = expireAfter(DEFAULT_TIMEOUT_MS);
-    },
-    expired: () => deadline?.signal.aborted ?? false,
+    signal: rawCaller
+      ? AbortSignal.any([rawCaller, lifetime.signal])
+      : (deadline?.signal ?? lifetime.signal),
+    expired: () => deadline?.expired() ?? false,
     release(handedOff: boolean) {
-      clearTimeout(timer);
+      deadline?.stop();
       if (handedOff) {
         lifetime.detach(stop);
         lifetime.detach(watchdog);

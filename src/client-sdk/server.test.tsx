@@ -297,36 +297,43 @@ describe('useMindroomServerStatus', () => {
     ]);
   });
 
-  it('falls back to Matrix when an ordinary SDK GET stalls after Direct headers', async () => {
-    vi.useFakeTimers();
-    const matrix = joinedAgentRoom();
-    const answers = fakeFetch();
-    const found = server(DEPLOYMENT);
-    if (!found) throw new Error('expected a hybrid server');
-    const path = '/api/plugins/example/hello';
-    const stalled = new Response(new ReadableStream());
-    answers.route.mockImplementationOnce(
-      () => new Promise((resolve) => setTimeout(() => resolve(stalled), 500))
-    );
+  it.each(['headers', 'body'] as const)(
+    'falls back to Matrix when an ordinary SDK GET stalls on Direct %s',
+    async (phase) => {
+      vi.useFakeTimers();
+      const matrix = joinedAgentRoom();
+      const answers = fakeFetch();
+      const found = server(DEPLOYMENT);
+      if (!found) throw new Error('expected a hybrid server');
+      const path = '/api/plugins/example/hello';
+      const stalled = new Response(new ReadableStream());
+      const headerDelay = 500;
+      answers.route.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            if (phase === 'body') setTimeout(() => resolve(stalled), headerDelay);
+          })
+      );
 
-    const pending = found.request(path);
-    await vi.advanceTimersByTimeAsync(500);
-    const directSignal = answers.last()?.init.signal;
-    expect(stalled.bodyUsed).toBe(true);
-    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - 1);
-    expect(directSignal?.aborted).toBe(false);
-    expect(matrix.requests).toHaveLength(0);
+      const pending = found.request(path);
+      await vi.advanceTimersByTimeAsync(headerDelay);
+      const directSignal = answers.last()?.init.signal;
+      expect(stalled.bodyUsed).toBe(phase === 'body');
+      await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS - headerDelay - 1);
+      expect(directSignal?.aborted).toBe(false);
+      expect(matrix.requests).toHaveLength(0);
 
-    await vi.advanceTimersByTimeAsync(1);
-    expect(directSignal?.aborted).toBe(true);
-    await expect(pending).resolves.toEqual({ name: 'code' });
-    expect(matrix.requests).toMatchObject([{ method: 'GET', path }]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(directSignal?.aborted).toBe(true);
+      await expect(pending).resolves.toEqual({ name: 'code' });
+      expect(matrix.requests).toMatchObject([{ method: 'GET', path }]);
 
-    answers.route.mockReturnValueOnce(json({ direct: true }));
-    await expect(found.request(path)).resolves.toEqual({ direct: true });
-    expect(answers.health).toHaveBeenCalledOnce();
-    expect(matrix.requests).toHaveLength(1);
-  });
+      answers.route.mockReturnValueOnce(json({ direct: true }));
+      await expect(found.request(path)).resolves.toEqual({ direct: true });
+      expect(answers.health).toHaveBeenCalledTimes(phase === 'headers' ? 2 : 1);
+      expect(matrix.requests).toHaveLength(1);
+    }
+  );
 
   it.each([
     ['request', '', undefined],
