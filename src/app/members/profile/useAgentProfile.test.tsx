@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
 import { ClientSessions } from '../../computer/clientSessions';
 import { MindroomTransport } from '../../computer/mindroomTransport';
+import { HTTP_HELLO_RESPONSE_TYPE } from '../../matrix/matrixHttpProtocol';
 import { lazyMatrixHttpCarrier } from '../../matrix/lazyMatrixHttpCarrier';
 import {
   setup as setupMatrixHttp,
@@ -11,7 +12,7 @@ import {
   agent as matrixAgent,
   deviceId,
 } from '../../matrix/matrixHttpTransport.testHarness';
-import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
+import { P2_RESPONSE, P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agentProfilePath, useAgentProfile } from './useAgentProfile';
 
 const server = vi.hoisted((): { apiUrl: string | undefined; pending: boolean } => ({
@@ -151,7 +152,7 @@ describe('useAgentProfile', () => {
     }
   });
 
-  it('uses authenticated cold Matrix discovery after a direct timeout', async () => {
+  it('allows a slow Matrix hello and exchange after the 8s direct timeout', async () => {
     vi.useFakeTimers();
     const apiUrl = 'https://mindroom.example';
     const fetchProfile = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -172,12 +173,26 @@ describe('useAgentProfile', () => {
       }),
     });
     const peer = setupMatrixHttp();
-    peer.onHttp.mockImplementation((request) =>
-      peer.reply(request, {
-        ...P4_RESPONSE,
-        body_b64: btoa(JSON.stringify(PROFILE)),
-      })
-    );
+    peer.onHello.mockImplementation((request) => {
+      setTimeout(
+        () =>
+          peer.emit(HTTP_HELLO_RESPONSE_TYPE, {
+            ...P2_RESPONSE,
+            request_id: request.request_id,
+          }),
+        10_000
+      );
+    });
+    peer.onHttp.mockImplementation((request) => {
+      setTimeout(
+        () =>
+          peer.reply(request, {
+            ...P4_RESPONSE,
+            body_b64: btoa(JSON.stringify(PROFILE)),
+          }),
+        12_000
+      );
+    });
     const transport = new MindroomTransport(
       apiUrl,
       apiUrl,
@@ -203,10 +218,14 @@ describe('useAgentProfile', () => {
         await vi.dynamicImportSettled();
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(result.current.status).toBe('ready');
-      expect(peer.onHello).toHaveBeenCalledTimes(1);
-      expect(peer.onHttp).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe('loading');
       expect(fetchProfile.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+      expect(peer.onHello).toHaveBeenCalledOnce();
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(peer.onHttp).toHaveBeenCalledOnce();
+      expect(peer.requests[0]?.timeout_ms).toBe(30_000);
+      await act(async () => vi.advanceTimersByTimeAsync(12_000));
+      expect(result.current.status).toBe('ready');
     } finally {
       transport.dispose();
       useAgentMindroomServer.mockReset();

@@ -287,9 +287,21 @@ describe('useMindroomServerStatus', () => {
     ]);
   });
 
-  it.each(['request', 'send'] as const)(
-    'does not replay a dispatched SDK %s mutation with an extra idempotent field',
-    async (method) => {
+  it.each([
+    ['request', '', undefined],
+    ['send', '', undefined],
+    ['request', '', '{'],
+    ['send', '', new Uint8Array([1])],
+    ['request', '', JSON.stringify({ path: '/repos/owner/repo' })],
+    ['request', '', JSON.stringify({ method: 'get', path: '/repos/owner/repo' })],
+    ['send', '', JSON.stringify({ method: 'PATCH', path: '/repos/owner/repo' })],
+    ['request', '', JSON.stringify({ method: 'GET', path: '/graphql' })],
+    ['request', '', JSON.stringify({ method: 'GET', path: 'repos/owner/repo' })],
+    ['request', '', JSON.stringify({ method: 'GET', path: '/repos/owner/repo', body: {} })],
+    ['request', '?room=x', JSON.stringify({ method: 'GET', path: '/repos/owner/repo' })],
+  ] as const)(
+    'does not replay an unclassified SDK %s mutation (%j, %j), even with extra flags',
+    async (method, suffix, body) => {
       const matrix = joinedAgentRoom();
       const answers = fakeFetch();
       const found = server(DEPLOYMENT);
@@ -299,8 +311,8 @@ describe('useMindroomServerStatus', () => {
       answers.route.mockImplementationOnce(() => {
         throw new TypeError('direct connection lost');
       });
-      const path = '/api/github/request';
-      const init = { method: 'POST', idempotent: true };
+      const path = `/api/github/request${suffix}`;
+      const init = { method: 'POST', body, idempotent: true, readOnlyGithubProxy: true };
       await expect(found[method](path, init)).rejects.toMatchObject({
         status: 0,
         outcomeUnknown: true,
@@ -310,6 +322,42 @@ describe('useMindroomServerStatus', () => {
       expect(answers.last()?.init.method).toBe('POST');
       expect(matrix.hellos).toHaveLength(0);
       expect(matrix.requests).toHaveLength(0);
+    }
+  );
+
+  it.each(['request', 'send'] as const)(
+    'replays a read-only GitHub proxy SDK %s on direct failure and Matrix epoch mismatch',
+    async (method) => {
+      const matrix = joinedAgentRoom();
+      const answers = fakeFetch();
+      const found = server(DEPLOYMENT);
+      if (!found) throw new Error('expected a hybrid server');
+      answers.route.mockImplementationOnce(() => {
+        throw new TypeError('direct connection lost');
+      });
+      matrix.onHttp.mockImplementationOnce((request) =>
+        matrix.reply(request, {
+          v: 1,
+          error: { code: 'epoch_mismatch', message: 'Server restarted.', retryable: true },
+        })
+      );
+      const path = '/api/github/request';
+      const init = {
+        method: 'post',
+        body: JSON.stringify({ method: 'GET', path: '/repos/owner/repo/pulls', body: null }),
+      };
+      const response = await found[method](path, init);
+      expect(response instanceof Response ? await response.json() : response).toEqual({
+        name: 'code',
+      });
+      expect(answers.routes()).toEqual([`${DEPLOYMENT}${path}`]);
+      expect(answers.last()?.init).toMatchObject(init);
+      expect(answers.last()?.init).not.toHaveProperty('readOnlyGithubProxy');
+      expect(matrix.hellos).toHaveLength(2);
+      expect(matrix.requests).toMatchObject([
+        { method: 'POST', path },
+        { method: 'POST', path },
+      ]);
     }
   );
 

@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useAgentMindroomServer } from '../../computer/useAgentMindroomServer';
-import { readMindroomJson, readMindroomResponse } from '../../lib/mindroomHttp';
+import {
+  readMindroomJson,
+  readMindroomResponse,
+  STATUS_READ_TIMEOUTS,
+} from '../../lib/mindroomHttp';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { parseAgentProfile, type AgentProfile } from './agentProfile';
 
@@ -51,7 +55,7 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
     void readMindroomResponse(
       transport,
       path,
-      { signal: controller.signal, timeoutMs: TIMEOUT_MS, redirect: 'error' },
+      { signal: controller.signal, ...STATUS_READ_TIMEOUTS, redirect: 'error' },
       async (response) =>
         response.ok ? parseAgentProfile(await readMindroomJson(response)) : undefined
     )

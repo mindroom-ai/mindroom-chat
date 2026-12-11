@@ -2,6 +2,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import {
+  DEFAULT_TIMEOUT_MS,
   isMindroomRead,
   matrixPeerKey,
   pinnedMatrixTarget,
@@ -31,7 +32,6 @@ import {
 } from './matrixHttpPeer';
 import {
   correlation,
-  DEFAULT_TIMEOUT_MS,
   ERROR_CODES,
   isHttpMethod,
   MIN_TIMEOUT_MS,
@@ -148,7 +148,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
     if (isMindroomRead(method) && init.body != null) throw invalidRequest();
-    const mutation = !isMindroomRead(method) && !init.idempotent;
+    const mutation = !isMindroomRead(method) && !init.idempotent && !init.readOnlyGithubProxy;
     const { signal, cleanup } = combineAbortSignals(this.stop.signal, init.signal);
     try {
       for (let attempt = 0; ; attempt += 1) {
