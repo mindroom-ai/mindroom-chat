@@ -449,6 +449,26 @@ describe('ClientSessions.send', () => {
       body: { detail: 'Client sessions need a homeserver that binds OpenID tokens.' },
     });
   });
+
+  it('preserves the renewal refusal if the waiter stops before its body arrives', async () => {
+    const server = fakeServer();
+    const store = sessions(server);
+    await store.token();
+    server.request
+      .mockResolvedValueOnce(json({}, 401))
+      .mockResolvedValueOnce(new Response(new ReadableStream(), { status: 401 }));
+
+    const caller = new AbortController();
+    const pending = store.send('/api/plugins', { method: 'POST', signal: caller.signal });
+    await vi.advanceTimersByTimeAsync(0);
+    caller.abort();
+    await expect(pending).rejects.toMatchObject({
+      name: 'MindroomServerError',
+      status: 401,
+      outcomeUnknown: undefined,
+    });
+    expect(server.request).toHaveBeenCalledTimes(3); // Sign-in, one POST, renewal.
+  });
 });
 
 describe('ClientSessions.token', () => {

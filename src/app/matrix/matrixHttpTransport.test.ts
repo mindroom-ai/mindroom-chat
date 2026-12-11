@@ -712,23 +712,47 @@ it.each(['@custom_bot:example.org', '@mindroom_code:other.org'])(
   }
 );
 
-it.each(['membership', 'curve key'])(
-  'rechecks %s before dispatching to a cached peer',
+it.each(['left the room', 'rotated its key without answering hello'])(
+  'does not dispatch to a cached peer that %s',
   async (change) => {
+    vi.useFakeTimers();
     const t = setup();
     await t.carrier.send(getPath);
-    if (change === 'membership') t.members.delete(agent);
-    else t.rotate();
-    const rejected = t.carrier.send(P5_REQUEST.path, { method: 'POST' });
-    await expect(rejected).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
-    await expect(rejected).rejects.toMatchObject({
-      message: 'No trusted MindRoom Matrix HTTP peer answered.',
-      status: 0,
-      outcomeUnknown: undefined,
-    });
+    const left = change === 'left the room';
+    if (left) t.members.delete(agent);
+    else {
+      t.rotate();
+      t.onHello.mockImplementation(() => undefined);
+    }
+    const pending = t.carrier.send(P5_REQUEST.path, { method: 'POST' });
+    const answer = expect(pending).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+    await vi.advanceTimersByTimeAsync(left ? 0 : HELLO_TIMEOUT_MS);
+    await answer;
+    await expect(pending).rejects.toMatchObject({ status: 0, outcomeUnknown: undefined });
+    // Olm can resend one unanswered hello; its request ID stays the same.
+    expect(new Set(t.hellos.map(({ request_id }) => request_id)).size).toBe(left ? 1 : 2);
     expect(t.requests).toHaveLength(1);
+    expect(t.put).toHaveBeenCalledOnce();
   }
 );
+
+it.each([
+  ['POST', P5_REQUEST.path],
+  ['GET', '/api/dictation/v1/status'],
+])('rediscovers a rotated online peer before %s %s', async (method, path) => {
+  const t = setup();
+  await t.carrier.send(getPath);
+  t.rotate();
+
+  await expect(t.carrier.send(path, { method })).resolves.toMatchObject({ status: 200 });
+  expect(t.hellos).toHaveLength(2);
+  expect(t.requests).toHaveLength(2);
+  expect(t.requests[1]).toMatchObject({ method, path });
+  expect(t.put).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(t.put.mock.lastCall?.[1]?.body))).toMatchObject({
+    messages: { [agent]: { [deviceId]: { ciphertext: { 'curve-b': expect.anything() } } } },
+  });
+});
 
 it('shares four FIFO slots across rooms and removes an aborted waiter without transmitting', async () => {
   const t = setup();

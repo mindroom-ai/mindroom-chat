@@ -197,6 +197,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         try {
           return await this.exchange(peer, method, path, query, init, signal, mutation, exchangeMs);
         } catch (error) {
+          // A stale peer was forgotten before the request could reach it.
+          if (!attempt && error instanceof MatrixHttpDiscoveryError) continue;
           if (
             attempt ||
             mutation ||

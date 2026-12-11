@@ -39,6 +39,8 @@ export const tokenError = (error: unknown): MindroomServerError => {
 };
 
 type ClientSession = { token: string; expiresAt: number };
+const signInRefusal = (status: number, body?: unknown) =>
+  new MindroomServerError(`MindRoom refused the sign-in (${status}).`, status, body);
 
 /** `init`'s headers with the session as bearer, asking for JSON unless they ask for other. */
 const bearer = (init: RequestInit, session: ClientSession): Headers => {
@@ -70,7 +72,7 @@ export class ClientSessions {
 
   private session?: ClientSession;
 
-  private signingIn?: Promise<ClientSession>;
+  private signingIn?: { promise: Promise<ClientSession>; refusal?: number };
 
   /** The session a websocket offered and that closed before it opened, which may have ended. */
   private unverified?: ClientSession;
@@ -112,11 +114,11 @@ export class ClientSessions {
     }
   }
 
-  private async signIn(): Promise<ClientSession> {
+  private async signIn(onRefusal: (status: number) => void): Promise<ClientSession> {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), SIGN_IN_TIMEOUT_MS);
     try {
-      return await this.exchange(timeout.signal);
+      return await this.exchange(timeout.signal, onRefusal);
     } catch (error) {
       if (isMindroomAbort(error)) throw noAnswer('MindRoom sign-in timed out.');
       throw error;
@@ -125,7 +127,10 @@ export class ClientSessions {
     }
   }
 
-  private async exchange(signal: AbortSignal): Promise<ClientSession> {
+  private async exchange(
+    signal: AbortSignal,
+    onRefusal: (status: number) => void
+  ): Promise<ClientSession> {
     const openIdToken = await untilAborted(this.getOpenIdToken(), signal).catch(
       (error: unknown) => {
         throw tokenError(error);
@@ -137,17 +142,12 @@ export class ClientSessions {
       body: JSON.stringify({ openid_token: openIdToken }),
       signal,
     });
+    if (!response.ok) onRefusal(response.status);
     const body = (await untilAborted(response.json(), signal).catch((error: unknown) => {
       if (response.ok && isMindroomAbort(error)) throw error;
       return undefined;
     })) as { session_token?: unknown; expires_at?: unknown } | undefined;
-    if (!response.ok) {
-      throw new MindroomServerError(
-        `MindRoom refused the sign-in (${response.status}).`,
-        response.status,
-        body
-      );
-    }
+    if (!response.ok) throw signInRefusal(response.status, body);
     if (typeof body?.session_token !== 'string' || typeof body.expires_at !== 'number') {
       throw noAnswer('MindRoom answered the sign-in without a session.');
     }
@@ -166,23 +166,36 @@ export class ClientSessions {
     // Before a sign-in starts that no one would wait for.
     if (signal?.aborted) return Promise.reject(cancelled());
     this.session = undefined;
-    this.signingIn ??= this.signIn()
-      .then((session) => {
-        if (this.revoked) {
-          void this.sendNow(SESSIONS_PATH, { method: 'DELETE' }, session);
-          throw noAnswer('Signed out of MindRoom.');
-        }
-        this.issued.forEach((old) => {
-          if (old.expiresAt <= Date.now()) this.issued.delete(old);
-        });
-        this.issued.add(session);
-        this.session = session;
-        return session;
-      })
-      .finally(() => {
-        this.signingIn = undefined;
-      });
-    return untilAborted(this.signingIn, signal);
+    if (!this.signingIn) {
+      const pending: NonNullable<ClientSessions['signingIn']> = {
+        promise: this.signIn((status) => {
+          pending.refusal = status;
+        })
+          .then((session) => {
+            if (this.revoked) {
+              void this.sendNow(SESSIONS_PATH, { method: 'DELETE' }, session);
+              throw noAnswer('Signed out of MindRoom.');
+            }
+            this.issued.forEach((old) => {
+              if (old.expiresAt <= Date.now()) this.issued.delete(old);
+            });
+            this.issued.add(session);
+            this.session = session;
+            return session;
+          })
+          .finally(() => {
+            this.signingIn = undefined;
+          }),
+      };
+      this.signingIn = pending;
+    }
+    const signingIn = this.signingIn;
+    return untilAborted(signingIn.promise, signal).catch((error: unknown) => {
+      // A waiter can time out reading the diagnostic body after receiving a refusal.
+      if (signal?.aborted && signingIn.refusal !== undefined)
+        throw signInRefusal(signingIn.refusal);
+      throw error;
+    });
   }
 
   /**
@@ -277,7 +290,10 @@ export class ClientSessions {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       // A sign-in on its way gives the session to end.
-      Promise.allSettled([this.signingIn, ...[...this.lastRequests].map(async (send) => send())]),
+      Promise.allSettled([
+        this.signingIn?.promise,
+        ...[...this.lastRequests].map(async (send) => send()),
+      ]),
       new Promise((resolve) => {
         timer = setTimeout(resolve, LAST_REQUESTS_WAIT_MS);
       }),

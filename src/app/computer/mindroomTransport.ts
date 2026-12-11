@@ -532,9 +532,9 @@ export class MindroomTransport {
       const outcomeUnknown = error instanceof MindroomServerError && error.outcomeUnknown;
       const closed = this.disposed && !init.signal?.aborted;
       // ClientSessions marks an aborted, already-dispatched write as outcomeUnknown.
-      if (closed && !response && (signInFailed || (isMindroomAbort(error) && !outcomeUnknown)))
-        throw noDirect();
+      if (closed && !response && !outcomeUnknown) throw noDirect();
       if (init.signal?.aborted || (closed && (response || isMindroomAbort(error)))) {
+        if (!response && !outcomeUnknown) throw cancelled();
         if (response && !attempt.replayable) throw cancelled(true);
         // ClientSessions cannot know whether a dispatched POST was replayable.
         if (attempt.replayable && outcomeUnknown) throw cancelled();
@@ -551,14 +551,16 @@ export class MindroomTransport {
         (isMindroomAbort(error) || (response && !(error instanceof MindroomBodyReadError)))
       )
         throw error;
-      const failure = expired ? noAnswer('MindRoom direct HTTP request timed out.') : error;
+      const signInRefused = !response && error instanceof MindroomServerError && error.status !== 0;
+      const failure =
+        expired && !signInRefused ? noAnswer('MindRoom direct HTTP request timed out.') : error;
       if (
         !(failure instanceof MindroomServerError) ||
         !(failure.status === 0 || (signInFailed && isSignInFailoverStatus(failure.status)))
       )
         throw failure;
       if (fallback && !this.disposed && this.directHealth.linkGeneration === attempt.generation) {
-        if (!response && !expired) {
+        if (!response && (!expired || signInRefused)) {
           this.directHealth.advanceBackoff(started);
         } else {
           if (attempt.replayable) this.backOffOperation(attempt.operation);
@@ -618,7 +620,8 @@ export class MindroomTransport {
       if (this.disposed) throw noDirect();
       return token;
     } catch (error) {
-      if (this.disposed && !options?.signal?.aborted) throw noDirect();
+      if (options?.signal?.aborted) throw cancelled();
+      if (this.disposed) throw noDirect();
       throw error;
     } finally {
       cleanup();
