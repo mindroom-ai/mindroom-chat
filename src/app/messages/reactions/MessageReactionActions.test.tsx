@@ -25,6 +25,7 @@ vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => true,
 }));
 vi.mock('../styles.css', () => ({
+  MessageToolbarQuickReactionStrip: 'quick-strip',
   MessageQuickReaction: 'quick-reaction',
   MessageQuickReactionGlyph: 'quick-glyph',
   MessageQuickReactionImage: 'quick-image',
@@ -181,6 +182,9 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
     }
   );
   const rowRef = { current: { getBoundingClientRect: () => ({ width }) } as HTMLElement };
+  const toolbar = { getBoundingClientRect: () => ({ width: 280 }) };
+  const strip = { hidden: false, closest: () => ({ parentElement: toolbar }) };
+  vi.stubGlobal('getComputedStyle', () => ({ insetInlineEnd: '16px' }));
   const mine = new Set<MatrixEvent>();
   const listeners = vi.fn();
   const relations = {
@@ -197,12 +201,18 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
       relations={relations}
     />
   );
-  await act(async () => {
-    renderer = create(view);
-  });
+  const mount = () => {
+    renderer = create(view, {
+      createNodeMock: (element) =>
+        (element.props as { className?: string }).className === 'quick-strip' ? strip : null,
+    });
+  };
+  await act(async () => mount());
+  const hidden = () => renderer!.root.findByType('div').props.hidden;
   const buttons = () => renderer!.root.findAllByType('button');
   const keys = () => buttons().map((button) => button.findByType('span').children.join(''));
   expect(keys()).toEqual(['👍️', '❤️', '😂']);
+  expect(hidden()).toBe(false);
   expect(buttons()[0]!.props).toMatchObject({ 'aria-pressed': false });
   expect(buttons()[0]!.props.role).toBeUndefined();
   await act(() => buttons()[0]!.props.onClick());
@@ -224,14 +234,13 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
   expect(buttons()[0]!.props['aria-pressed']).toBe(true);
   width = 419;
   act(resize);
-  expect(buttons()).toHaveLength(0);
+  expect(hidden()).toBe(true);
   width = 420;
   act(resize);
+  expect(hidden()).toBe(false);
   expect(keys()).toEqual(['👍️', '❤️', '😂']);
 
   act(() => renderer!.unmount());
-  act(() => {
-    renderer = create(view);
-  });
+  act(mount);
   expect(keys()).toEqual(['🎉', '👍', '❤️']);
 });

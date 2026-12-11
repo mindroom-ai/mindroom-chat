@@ -51,6 +51,7 @@ vi.mock('../styles.css', () => ({
   MessageQuickReaction: 'MessageQuickReaction',
   MessageQuickReactionGlyph: 'MessageQuickReactionGlyph',
   MessageToolbarQuickReaction: 'MessageToolbarQuickReaction',
+  MessageToolbarQuickReactionStrip: 'MessageToolbarQuickReactionStrip',
   MessageOptionsBar: 'MessageOptionsBar',
   MessageOptionsBase: 'MessageOptionsBase',
   MessageOptionsBaseAbove: 'MessageOptionsBaseAbove',

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Relations, Room } from 'matrix-js-sdk';
@@ -126,22 +126,40 @@ export function MessageToolbarQuickReactions({
   const ranked = useRecentEmoji(client, TOOLBAR_QUICK_REACTION_COUNT, packs);
   const tone = useAtomValue(emojiSkinToneAtom);
   const [items] = useState(() => withQuickReactionDefaults(ranked, tone));
-  const [wide, setWide] = useState(false);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(false);
   useRelationsUpdates(relations);
   useLayoutEffect(() => {
     const row = rowRef.current;
-    if (!row) return undefined;
-    const measure = () => setWide(row.getBoundingClientRect().width >= MIN_QUICK_REACTION_WIDTH);
+    const strip = stripRef.current;
+    const toolbar = strip?.closest('[data-message-toolbar]')?.parentElement;
+    if (!row || !strip || !toolbar) return undefined;
+    const measure = () => {
+      const rowWidth = row.getBoundingClientRect().width;
+      if (rowWidth < MIN_QUICK_REACTION_WIDTH) {
+        setFits(false);
+        return;
+      }
+      // Lay out the full pill for measurement, then restore visibility before paint.
+      const hidden = strip.hidden;
+      strip.hidden = false;
+      const width = toolbar.getBoundingClientRect().width;
+      const inset = parseFloat(getComputedStyle(toolbar).insetInlineEnd) || 0;
+      strip.hidden = hidden;
+      setFits(width + inset <= rowWidth);
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(row);
+    // Optional controls and Page Zoom can resize the pill while the row keeps its width.
+    observer.observe(toolbar);
     return () => observer.disconnect();
   }, [rowRef]);
   return (
-    wide && (
+    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
       <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
-    )
+    </div>
   );
 }
 

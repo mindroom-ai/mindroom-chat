@@ -482,6 +482,52 @@ it('records only successful emoji additions from the message and chip handlers',
   }
 });
 
+it.each([
+  { name: 'a live reply', status: 'streaming', recorded: false },
+  { name: 'a finished reply', status: 'completed', recorded: true },
+  { name: 'an ordinary message', status: undefined, recorded: true },
+])(
+  'records a picked 🛑 as an emoji only if it is not a Stop on $name',
+  async ({ status, recorded }) => {
+    const { Message } = await import('../../messages/Message');
+    const emoji = await import('../../emoji/recent-emoji-list');
+    const { loadEmojiData } = await import('../../emoji/emojiData');
+    await loadEmojiData();
+    const transport = await import('../../messages/reactions/reactionToggle');
+    const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+    const content = {
+      msgtype: 'm.text',
+      body: 'A reply',
+      ...(status && { 'io.mindroom.stream_status': status }),
+    };
+    const event = makeEvent('$reply', {
+      ...(status && { sender: '@mindroom_helper:example.org' }),
+      content,
+    }) as unknown as MatrixEvent;
+    const send = vi.spyOn(transport, 'toggleReaction').mockImplementation(() => {
+      // The Stop can finish the reply before the reaction send is acknowledged.
+      if (status === 'streaming') content['io.mindroom.stream_status'] = 'completed';
+      return Promise.resolve('added');
+    });
+    const { renderer } = await mountFeature([rowFor(event)]);
+    try {
+      const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
+        typeof Message
+      >['onReactionToggle'];
+      await act(async () => toggle?.('🛑'));
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        matrixClientMock,
+        expect.objectContaining({ targetEventId: '$reply', key: '🛑', resend: false })
+      );
+      expect(record.mock.calls).toEqual(recorded ? [[matrixClientMock, '🛑']] : []);
+    } finally {
+      send.mockRestore();
+      record.mockRestore();
+      act(() => renderer.unmount());
+    }
+  }
+);
+
 describe('steered reply seam', () => {
   const AGENT = '@mindroom_helper:example.org';
   const STEERED = { version: 1, status: 'completed', ended_for: 'steer' };

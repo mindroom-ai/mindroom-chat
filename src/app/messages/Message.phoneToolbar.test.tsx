@@ -7,7 +7,7 @@ import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
-import { makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
+import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
@@ -65,14 +65,18 @@ const mountMessage = async (
   onKeyDown?: MessageProps['onKeyDown'],
   reactions?: ReactNode,
   appearance?: Partial<
-    Pick<MessageProps, 'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction'>
-  >
+    Pick<
+      MessageProps,
+      'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction' | 'canReplyInThread'
+    >
+  >,
+  eventFields?: Record<string, unknown>
 ) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
   const onReactionToggle = vi.fn();
   const content = { msgtype: 'm.text', body: 'plain reply' };
-  const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content });
+  const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
   const message = (canvas: boolean, edit = false) => (
     <Message
       edit={edit}
@@ -211,6 +215,51 @@ describe('Message toolbar on a phone', () => {
       expect(onReactionToggle).toHaveBeenCalledExactlyOnceWith('free text', undefined, false);
       act(() => row().blur());
       expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+    }
+  );
+
+  it.each([
+    { width: 420, zoom: 1, visible: true },
+    { width: 420, zoom: 1.5, visible: false },
+    { width: 460, zoom: 1.5, visible: true },
+  ])(
+    'fits the full embedded pill at $width px and $zoom× Page Zoom',
+    async ({ width, zoom, visible }) => {
+      vi.stubGlobal('matchMedia', undefined);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const pill = this.querySelector(':scope > [data-message-toolbar]');
+        if (!pill) return new DOMRect(0, 0, width, 80);
+        // jsdom has no layout. At 150%, the full pill takes 420 px before its end inset.
+        const buttons = [...pill.querySelectorAll('button')].filter(
+          (button) => !button.closest('[hidden]')
+        );
+        this.style.insetInlineEnd = `${16 * zoom}px`;
+        return new DOMRect(0, 0, (56 + buttons.length * 28) * zoom, 32 * zoom);
+      });
+      await mountMessage(
+        false,
+        undefined,
+        undefined,
+        { embedded: true, canSendReaction: true, canReplyInThread: false },
+        {
+          sender: agentId,
+          content: {
+            msgtype: 'm.text',
+            body: 'plain reply',
+            'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+          },
+        }
+      );
+      act(() => row().focus());
+      const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
+      const toolbar = within(pill);
+      expect(pill.querySelector('time')).not.toBeNull();
+      expect(toolbar.getByRole('button', { name: 'Reply details' })).toBeTruthy();
+      expect(toolbar.getByRole('button', { name: 'Copy Text' })).toBeTruthy();
+      expect(toolbar.getByRole('button', { name: 'Add Reaction' })).toBeTruthy();
+      expect(toolbar.getAllByRole('button')).toHaveLength(visible ? 8 : 5);
     }
   );
 

@@ -114,6 +114,7 @@ export const MessageOptionsBase = style([
   {
     zIndex: 1,
     position: 'absolute',
+    inlineSize: 'max-content',
     insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
     '@media': {
@@ -167,7 +168,7 @@ export const MessageOptionsBar = style([
 ]);
 
 /** The row of buttons and optional separator inside the pill. */
-export const MessageOptionsRow = style({ gap: toRem(2), alignItems: 'center' });
+export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
 /**
  * A compact 26 px square button inside the message hover toolbar: transparent at rest so the pill
@@ -290,6 +291,11 @@ export const MessageQuickReactionImage = style({
   blockSize: toRem(18),
   objectFit: 'contain',
 });
+export const MessageToolbarQuickReactionStrip = style({
+  gap: compactToolbarPadding,
+  selectors: { '&:not([hidden])': { display: 'flex' } },
+});
+
 export const MessageToolbarQuickReaction = style({
   selectors: {
     '&&[aria-pressed="true"]': { backgroundColor: color.SurfaceVariant.ContainerHover },

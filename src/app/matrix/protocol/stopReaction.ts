@@ -50,6 +50,10 @@ export const getRenderableAnnotationsByKey = (
 ): AnnotationEntry[] =>
   getActiveAnnotationsByKey(relations).filter(([key]) => !isStaleStopReactionKey(key, targetEvent));
 
+/** A 🛑 on a live reply sends Stop, even when it was not picked from the Stop chip. */
+export const isStopReactionCommand = (key: string, targetEvent: MatrixEvent): boolean =>
+  key === '🛑' && isStopReplyStreaming(targetEvent);
+
 /**
  * The stop button itself: the agent's 🛑 reaction on its reply while
  * that reply streams. Clicking it adds the viewer's stop reaction, which
@@ -60,7 +64,6 @@ export const isAgentStopButton = (
   events: readonly MatrixEvent[],
   targetEvent: MatrixEvent | undefined
 ): boolean =>
-  key === '🛑' &&
   !!targetEvent &&
-  isStopReplyStreaming(targetEvent) &&
+  isStopReactionCommand(key, targetEvent) &&
   events.some((event) => event.getSender() === targetEvent.getSender());

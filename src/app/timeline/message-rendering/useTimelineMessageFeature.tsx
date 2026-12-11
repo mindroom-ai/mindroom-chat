@@ -88,6 +88,7 @@ import {
 } from '../../matrix/protocol/agentIdentity';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
+import { isStopReactionCommand } from '../../matrix/protocol/stopReaction';
 import { addRecentEmoji } from '../../emoji/recent-emoji-list';
 import { getEmojiData, loadEmojiData } from '../../emoji/emojiData';
 import { ApprovalHistory } from '../../approvals/ThreadApprovalControls';
@@ -210,7 +211,7 @@ const useMessageDisplaySettings = () => ({
 });
 
 type ReactionToggle = (
-  targetEventId: string,
+  targetEvent: MatrixEvent,
   key: string,
   shortcode: string | undefined,
   relations?: Relations,
@@ -239,7 +240,7 @@ function TimelineReactions({
   failed: boolean;
   /** Off for a row read-only here, whose chips (an agent question's answers too) do not react. */
   canSendReaction: boolean;
-  onReactionToggle: ReactionToggle;
+  onReactionToggle: ComponentProps<typeof Reactions>['onReactionToggle'];
 }) {
   const { t } = useTranslation();
   const eventId = event.getId();
@@ -278,7 +279,11 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEventId, key, shortcode, relations, resend, recordUsage = true) => {
+    (targetEvent, key, shortcode, relations, resend, recordUsage = true) => {
+      const targetEventId = targetEvent.getId();
+      if (!targetEventId) return Promise.resolve(false);
+      // A successful Stop can end the stream before the send resolves.
+      const record = recordUsage && !resend && !isStopReactionCommand(key, targetEvent);
       return sendReactionToggle(client, {
         room,
         threadId,
@@ -289,7 +294,7 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
         resend,
       }).then(
         (result) => {
-          if (result === 'added' && !resend && recordUsage) {
+          if (result === 'added' && record) {
             // Chips can carry free text, so check Unicode keys against the emoji data.
             const emojiData = getEmojiData();
             if (key.startsWith('mxc://') || emojiData?.getEmojiByUnicode(key)) {
@@ -965,7 +970,9 @@ export const useTimelineMessageFeature = ({
                     relations={relations}
                     failed={reactionFailedEventId === eventId}
                     canSendReaction={canSendReaction}
-                    onReactionToggle={toggleReaction}
+                    onReactionToggle={(_eventId, key, shortcode, annotations, resend) =>
+                      toggleReaction(event, key, shortcode, annotations, resend)
+                    }
                   />
                   {forks && <ThreadForksChip room={room} forks={forks} />}
                   {threadBadge}
@@ -1006,7 +1013,7 @@ export const useTimelineMessageFeature = ({
               readOnly
                 ? undefined
                 : (key, shortcode, recordUsage) =>
-                    void toggleReaction(eventId, key, shortcode, relations, false, recordUsage)
+                    void toggleReaction(event, key, shortcode, relations, false, recordUsage)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}
