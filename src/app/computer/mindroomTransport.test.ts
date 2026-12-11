@@ -406,6 +406,121 @@ it('safely recovers a write when cached Matrix discovery fails without a validat
   ]);
 });
 
+it.each(['pending', 'succeeded', 'failed', 'revalidation failed'] as const)(
+  'does not repeat a cold validation probe after Matrix discovery fails (probe: %s)',
+  async (state) => {
+    vi.useFakeTimers();
+    const { matrix, target, send, request, transport } = fake(true, false);
+    const discover = vi.fn(async () => undefined);
+    Object.assign(matrix, { discover });
+    target.mockRejectedValueOnce(new TypeError('offline'));
+    await transport.send(PATH); // Back off HTTPS while leaving Matrix cold.
+    if (state === 'revalidation failed') await vi.advanceTimersByTimeAsync(30_000);
+    const failed = state === 'failed' || state === 'revalidation failed';
+    const discoveryError = new MatrixHttpDiscoveryError();
+    const probe = deferredResponse();
+    if (failed) target.mockRejectedValueOnce(new TypeError('still offline'));
+    else target.mockReturnValueOnce(probe.promise);
+    send.mockImplementationOnce(async () => {
+      if (state === 'succeeded') await after(1, () => undefined);
+      throw discoveryError;
+    });
+    request.mockClear();
+    send.mockClear();
+    const calls = () => request.mock.calls.map(([url, init]) => [url, init?.method]);
+
+    const pending = transport.request(PATH, { method: 'POST' });
+    void pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(discover).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    expect(calls()).toEqual([[`${ORIGIN}/api/plugins`, 'GET']]);
+    if (failed) await expect(pending).rejects.toBe(discoveryError);
+    else {
+      probe.resolve(Response.json({}));
+      await vi.advanceTimersByTimeAsync(state === 'succeeded' ? 1 : 0);
+      await expect(pending).resolves.toEqual({ plugins: [] });
+      expect(calls()).toEqual([
+        [`${ORIGIN}/api/plugins`, 'GET'],
+        [ORIGIN + PATH, 'POST'],
+      ]);
+    }
+    expect(send).toHaveBeenCalledOnce();
+  }
+);
+
+it('uses the remaining write budget for Matrix after HTTPS validation fails', async () => {
+  vi.useFakeTimers();
+  const { matrix, direct, transport, callPath } = realHybrid();
+  try {
+    direct.target.mockRejectedValueOnce(new TypeError('offline'));
+    await transport.send(getPath); // Back off HTTPS and cache the Matrix peer.
+    await vi.advanceTimersByTimeAsync(30_000);
+    direct.target.mockImplementationOnce(async () => {
+      throw await after(1_000, () => new TypeError('still offline'));
+    });
+    matrix.onHttp.mockImplementation(() => undefined);
+    const rejected = vi.fn<(error: unknown) => void>();
+    void transport.request(callPath, { method: 'POST', timeoutMs: 2_500 }).catch(rejected);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(matrix.put).toHaveBeenCalledOnce(); // Just the initial GET.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(matrix.requests.at(-1)).toMatchObject({ method: 'POST', path: callPath });
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(rejected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: 0, outcomeUnknown: true })
+    );
+    expect(matrix.put).toHaveBeenCalledTimes(2);
+  } finally {
+    closeClient(matrix.mx);
+  }
+});
+
+it('caps the direct write budget after Matrix discovery fails and a forced probe succeeds', async () => {
+  vi.useFakeTimers();
+  const { target, send, request, transport } = fake();
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  await vi.advanceTimersByTimeAsync(30_000);
+  request.mockClear();
+  target
+    .mockImplementationOnce(async () => {
+      throw await after(1_000, () => new TypeError('still offline'));
+    })
+    .mockImplementationOnce(() => after(1_000, () => Response.json({})))
+    .mockReturnValueOnce(deferredResponse().promise);
+  send.mockImplementationOnce(async () => {
+    throw await after(1_000, () => new MatrixHttpDiscoveryError());
+  });
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport
+    .request(PATH, { method: 'POST', timeoutMs: 4_000, directTimeoutMs: 2_500 })
+    .catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [ORIGIN + PATH, 'POST'],
+  ]);
+  const signal = request.mock.lastCall?.[1]?.signal;
+  await vi.advanceTimersByTimeAsync(999);
+  expect(signal?.aborted).toBe(false);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signal?.aborted).toBe(true);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      message: 'MindRoom direct HTTP request timed out.',
+      outcomeUnknown: true,
+    })
+  );
+  expect(send).toHaveBeenCalledTimes(2); // Initial GET and pre-dispatch discovery failure.
+});
+
 it.each(['abort', 'dispose'] as const)(
   'preserves ambiguity when %s cancels a dispatched Matrix write on a hybrid route',
   async (action) => {
@@ -998,6 +1113,48 @@ it.each(['online', 'native'] as const)(
   }
 );
 
+it('does not let a direct body from before reconnect clear the new link probe', async () => {
+  vi.useFakeTimers();
+  const { matrix, direct, transport, callPath } = realHybrid();
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const response = new Response(readable);
+  const probe = deferredResponse();
+  try {
+    direct.target.mockResolvedValueOnce(response).mockReturnValueOnce(probe.promise);
+    const oldRead = transport.request(PATH);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(response.bodyUsed).toBe(true);
+
+    window.dispatchEvent(new Event('online'));
+    const write = transport.request(callPath, { method: 'POST' });
+    void write.catch(() => undefined);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(direct.request.mock.lastCall?.[0]).toBe(`${ORIGIN}/api/plugins`);
+    const signal = direct.request.mock.lastCall?.[1]?.signal;
+
+    const writer = writable.getWriter();
+    await writer.write(new TextEncoder().encode('"old link"'));
+    await writer.close();
+    await expect(oldRead).resolves.toBe('old link');
+    const health = mindroomTransports.get(matrix.mx)?.origins.get(ORIGIN);
+    expect(health?.needsRevalidation).toBe(true);
+    expect(signal?.aborted).toBe(false);
+    expect(direct.target).toHaveBeenCalledTimes(2); // Old read and fresh probe, no POST yet.
+    expect(matrix.put).not.toHaveBeenCalled();
+
+    probe.resolve(Response.json({}));
+    await expect(write).resolves.toEqual({ plugins: [] });
+    expect(direct.request.mock.lastCall).toEqual([
+      ORIGIN + callPath,
+      expect.objectContaining({ method: 'POST' }),
+    ]);
+    expect(matrix.put).not.toHaveBeenCalled();
+  } finally {
+    closeClient(matrix.mx);
+  }
+});
+
 it('keeps same-path raw reads on Matrix while a headerless hedge probes direct', async () => {
   vi.useFakeTimers();
   const { request, send, target, transport } = fake();
@@ -1394,7 +1551,7 @@ it('fails a timed-out call join without replaying it and routes the next heartbe
   await vi.advanceTimersByTimeAsync(2_999);
   expect(send).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1); // The origin probe's 8-second deadline expires.
-  expect(send).toHaveBeenCalledExactlyOnceWith(path, init);
+  expect(send).toHaveBeenCalledExactlyOnceWith(path, { ...init, timeoutMs: 12_000 });
   await expect(heartbeat).resolves.toEqual({ call: { id: 'call-1' } });
   expect(request.mock.calls.slice(1).map(([url, options]) => [url, options?.method])).toEqual([
     [`${ORIGIN}${path}`, 'POST'],

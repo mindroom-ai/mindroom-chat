@@ -19,6 +19,8 @@ export class DirectOriginHealth {
 
   usedHybrid = false;
 
+  linkGeneration = 0;
+
   private revalidationRequired = false;
 
   private probe?: { stop: AbortController; pending: Promise<MindroomServerError | undefined> };
@@ -40,6 +42,7 @@ export class DirectOriginHealth {
   }
 
   linkChanged() {
+    this.linkGeneration += 1;
     const revalidate =
       this.usedHybrid || this.revalidationRequired || this.backoff.step > 0 || !!this.probe;
     this.reset();

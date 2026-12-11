@@ -12,6 +12,8 @@ const COMPUTER_SESSIONS_PATH = '/api/computers/sessions';
 const COMPUTER_REQUEST_CREDENTIALS: RequestCredentials = 'same-origin';
 const MAX_ERROR_LENGTH = 300;
 
+export const COMPUTER_UNREACHABLE_MESSAGE = 'Unable to reach the computer service.';
+
 export class ComputerApiError extends Error {
   status: number;
 
@@ -95,7 +97,7 @@ const transportError = (error: unknown): ComputerApiError => {
   if (error instanceof DOMException && error.name === 'AbortError') {
     return new ComputerApiError('Computer request cancelled.', 0);
   }
-  return new ComputerApiError('Unable to reach the computer service.', 0);
+  return new ComputerApiError(COMPUTER_UNREACHABLE_MESSAGE, 0);
 };
 
 const requestJson = async <T>(

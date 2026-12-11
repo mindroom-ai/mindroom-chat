@@ -23,6 +23,7 @@ import {
   HTTP_HELLO_RESPONSE_TYPE,
   HTTP_REQUEST_TYPE,
   HTTP_RESPONSE_TYPE,
+  MIN_TIMEOUT_MS,
 } from './matrixHttpProtocol';
 import {
   setup,
@@ -357,6 +358,38 @@ it.each([false, true])(
     await vi.advanceTimersByTimeAsync(1100);
     await rejected;
     expect(t.put).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each(['before', 'after'] as const)(
+  'enforces a sub-minimum local timeout %s dispatch without changing the wire minimum',
+  async (phase) => {
+    vi.useFakeTimers();
+    const t = setup();
+    await t.carrier.discover();
+    if (phase === 'before') t.encryptToDeviceMessages.mockReturnValueOnce(new Promise(() => {}));
+    t.onHttp.mockImplementation(() => undefined);
+    const rejected = vi.fn<(error: unknown) => void>();
+    void t.carrier.send(P5_REQUEST.path, { method: 'POST', timeoutMs: 250 }).catch(rejected);
+
+    await vi.advanceTimersByTimeAsync(249);
+    expect(rejected).not.toHaveBeenCalled();
+    if (phase === 'after') {
+      expect(t.requests).toMatchObject([{ timeout_ms: MIN_TIMEOUT_MS }]);
+    } else {
+      expect(t.put).not.toHaveBeenCalled();
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        status: 0,
+        message:
+          phase === 'after'
+            ? 'MindRoom did not confirm the mutation outcome.'
+            : 'MindRoom Matrix HTTP request timed out.',
+        outcomeUnknown: phase === 'after' ? true : undefined,
+      })
+    );
   }
 );
 

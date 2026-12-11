@@ -11,7 +11,12 @@ import React, {
 import { Box, Button, Icon, IconButton, Icons, Spinner, Text } from 'folds';
 import { ConnectionError, type MatrixClient } from 'matrix-js-sdk';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
-import { ComputerApiError, ComputerSessionClient, createComputerSession } from './api';
+import {
+  COMPUTER_UNREACHABLE_MESSAGE,
+  ComputerApiError,
+  ComputerSessionClient,
+  createComputerSession,
+} from './api';
 import type { ComputerScreenHandle, ComputerScreenProps } from './ComputerScreen';
 import type { ComputerAgent, ComputerStatus, ComputerStreamConnection } from './types';
 import { sendComputerContinuation } from './continuation';
@@ -100,7 +105,7 @@ export type ComputerPanelProps = {
 const getErrorMessage = (error: unknown): string => {
   if (error instanceof ComputerApiError) {
     if (error.status === 401) return 'Your computer session expired. Start a new session.';
-    if (error.status === 0 && error.message === 'Unable to reach the computer service.')
+    if (error.status === 0 && error.message === COMPUTER_UNREACHABLE_MESSAGE)
       return `${error.message} Computer display requires a direct server connection.`;
     return error.message;
   }

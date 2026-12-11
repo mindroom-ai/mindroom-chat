@@ -204,7 +204,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : DEFAULT_TIMEOUT_MS
       )
     );
-    const deadline = abortDeadline(timeout, caller);
+    const localTimeout = Number.isFinite(init.timeoutMs)
+      ? Math.min(timeout, Math.max(1, Math.trunc(init.timeoutMs!)))
+      : timeout;
+    const deadline = abortDeadline(localTimeout, caller);
     const { signal } = deadline;
     let ambiguous = false;
     let replied = false;

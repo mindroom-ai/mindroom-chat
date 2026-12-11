@@ -55,6 +55,20 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean =>
   );
 
 const noDirect = () => noAnswer('No direct MindRoom server is available.');
+const remainingWriteTimeout = (init: MindroomRequestInit, startedAt: number) =>
+  Number.isFinite(init.timeoutMs) ? init.timeoutMs! - (Date.now() - startedAt) : undefined;
+const withRemainingWriteTimeout = (init: MindroomRequestInit, startedAt: number) => {
+  const remaining = remainingWriteTimeout(init, startedAt);
+  if (remaining === undefined) return init;
+  if (remaining <= 0) throw noAnswer('MindRoom request timed out before dispatch.');
+  return {
+    ...init,
+    timeoutMs: remaining,
+    ...(init.directTimeoutMs !== undefined
+      ? { directTimeoutMs: Math.min(init.directTimeoutMs, remaining) }
+      : {}),
+  };
+};
 const directRequestInit = ({
   carrier: _carrier,
   targetKey: _target,
@@ -237,9 +251,7 @@ export class MindroomTransport {
     timeoutError: unknown = noAnswer('MindRoom request timed out before dispatch.')
   ): Promise<T> {
     this.checkDispatch(init.signal);
-    const remaining = Number.isFinite(init.timeoutMs)
-      ? init.timeoutMs! - (Date.now() - startedAt)
-      : undefined;
+    const remaining = remainingWriteTimeout(init, startedAt);
     if (remaining !== undefined && remaining <= 0) throw timeoutError;
     const lifetime = combineAbortSignals(init.signal, this.stop.signal);
     const deadline =
@@ -363,6 +375,7 @@ export class MindroomTransport {
       selection = await this.resolveWriteCarrier(direct, init, startedAt, hedgeRetryAt);
       this.checkDispatch(init.signal);
     }
+    const dispatchInit = read ? init : withRemainingWriteTimeout(init, startedAt);
     const useMatrixFirst = selection
       ? selection.carrier === 'matrix'
       : canFallback && Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
@@ -372,13 +385,15 @@ export class MindroomTransport {
       if (!this.matrix || carrier === 'direct' || requiresIntegrity) throw noDirect();
       // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
       validateMindroomPath(path);
-      return this.matrix.send(path, signal === init.signal ? init : { ...init, signal });
+      const matrixInit = signal === init.signal ? dispatchInit : { ...dispatchInit, signal };
+      return this.matrix.send(path, matrixInit);
     };
     const consumeMatrix = (response: Response, signal?: AbortSignal | null) =>
       untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
     if (direct && carrier !== 'matrix' && !useMatrixFirst) {
-      const timeout =
-        init.directTimeoutMs ?? init.timeoutMs ?? (githubPath ? DEFAULT_TIMEOUT_MS : undefined);
+      const generation = this.directHealth.linkGeneration;
+      const { directTimeoutMs, timeoutMs } = dispatchInit;
+      const timeout = directTimeoutMs ?? timeoutMs ?? (githubPath ? DEFAULT_TIMEOUT_MS : undefined);
       const attemptMs = buffered && Number.isFinite(timeout) ? timeout : undefined;
       const directInit = directRequestInit(init);
       const attempt: DirectAttempt = {
@@ -431,8 +446,9 @@ export class MindroomTransport {
           consumeMatrix(await sendMatrix(signal), signal);
         result = await sendDirect(init.signal, canFallback ? matrixRead : undefined);
       }
-      // Only a direct success that survived the race can restore the direct route.
-      if (attempt.succeeded && !init.signal?.aborted && !this.disposed) {
+      // Only a direct success that survived the race on the current link can restore the route.
+      const sameLink = this.directHealth.linkGeneration === generation;
+      if (sameLink && attempt.succeeded && !init.signal?.aborted && !this.disposed) {
         this.directHealth.reset();
         if (operation) hedgeBackoffs.delete(operation);
       }
@@ -445,19 +461,22 @@ export class MindroomTransport {
       if (!canFallback || !useMatrixFirst || !(error instanceof MatrixHttpDiscoveryError))
         throw error;
       this.checkDispatch(init.signal);
-      // A stale cached peer (or legacy carrier) may never have raced direct validation.
       if (!read) {
-        if (!direct || selection?.raced) throw error;
-        const ready = await this.beforeWriteDeadline(
-          init,
-          startedAt,
-          (signal) => this.waitForProbe(direct, true, signal),
-          error
-        );
+        if (!direct) throw error;
+        // Only bypass backoff if Matrix was selected without racing direct validation.
+        const ready =
+          this.directReady() ||
+          (await this.beforeWriteDeadline(
+            init,
+            startedAt,
+            (signal) => this.waitForProbe(direct, !selection?.raced, signal),
+            error
+          ));
         this.checkDispatch(init.signal);
         if (!ready) throw error;
       }
-      return this.sendUsing(path, { ...init, carrier: 'direct' }, consume, buffered);
+      const retryInit = read ? init : withRemainingWriteTimeout(init, startedAt);
+      return this.sendUsing(path, { ...retryInit, carrier: 'direct' }, consume, buffered);
     }
     return consumeMatrix(response, init.signal);
   }
