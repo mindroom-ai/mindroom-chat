@@ -311,8 +311,8 @@ export class MindroomTransport {
           () => {
             attempt.succeeded = false;
             if (attempt.headersReceived || this.disposed) return;
+            this.backOffOperation(operation);
             if (read) this.directHealth.probeReachability(direct);
-            else this.backOffOperation(operation);
           }
         );
       } else {

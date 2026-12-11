@@ -308,11 +308,12 @@ it.each(['HTTP response', 'timeout', 'online', 'client close'] as const)(
     const second = room('!second:matrix.example', `${ORIGIN}:443/`);
     const probe = deferredResponse();
     const blackhole = new Promise<Response>(() => undefined);
+    const otherRead = '/api/plugins/demo/other';
     const mutation = '/api/plugins/demo/write';
     await sessions.token(); // Blackhole at the target, not during sign-in.
     request.mockImplementation((url) => {
       const path = new URL(String(url)).pathname;
-      if (path === PATH) return blackhole;
+      if (path === PATH || path === otherRead) return blackhole;
       if (path === '/api/plugins') return probe.promise;
       return Promise.resolve(Response.json({ carrier: 'direct' }));
     });
@@ -330,7 +331,7 @@ it.each(['HTTP response', 'timeout', 'online', 'client close'] as const)(
 
       const caller = new AbortController();
       const laterRead = expect(
-        second.request(PATH, { signal: caller.signal, background: true })
+        second.request(otherRead, { signal: caller.signal, background: true })
       ).rejects.toMatchObject({ name: 'AbortError' });
       const waiting = second.request(mutation, { method: 'POST' });
       // Even on close, the waiting mutation has not dispatched and has no ambiguous outcome.
@@ -341,7 +342,7 @@ it.each(['HTTP response', 'timeout', 'online', 'client close'] as const)(
               carrier: verdict === 'timeout' ? 'matrix' : 'direct',
             });
       await vi.advanceTimersByTimeAsync(7_999);
-      expect(calls(PATH)).toHaveLength(3); // Reads do not wait for the probe.
+      expect(calls(otherRead)).toHaveLength(1); // Other reads do not wait for the probe.
       expect(calls(mutation)).toHaveLength(0);
       expect(send.mock.calls.filter(([path]) => path === mutation)).toHaveLength(0);
       caller.abort();
@@ -358,14 +359,34 @@ it.each(['HTTP response', 'timeout', 'online', 'client close'] as const)(
         expect(remove.mock.calls.filter(([event]) => event === 'online')).toHaveLength(1);
       }
       if (verdict === 'timeout') {
-        await expect(first.request(PATH)).resolves.toMatchObject({ carrier: 'matrix' });
-        expect(calls(PATH)).toHaveLength(3);
+        await expect(first.request(otherRead)).resolves.toMatchObject({ carrier: 'matrix' });
+        expect(calls(otherRead)).toHaveLength(1);
       }
     } finally {
       if (mindroomTransports.has(mx)) closeClient(mx);
     }
   }
 );
+
+it('keeps same-path raw reads on Matrix while a headerless hedge probes direct', async () => {
+  vi.useFakeTimers();
+  const { request, send, target, transport } = fake();
+  const stalled = new Promise<Response>(() => undefined);
+  target.mockReturnValueOnce(stalled).mockReturnValueOnce(stalled);
+  send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
+
+  const read = transport.request(PATH);
+  await vi.advanceTimersByTimeAsync(4_000);
+  await expect(read).resolves.toEqual({ carrier: 'matrix' });
+  const [probeUrl, probeInit] = request.mock.lastCall ?? [];
+  expect(probeUrl).toBe(`${ORIGIN}/api/plugins`);
+
+  expect(await (await transport.send(PATH)).text()).toBe('matrix');
+  expect(target).toHaveBeenCalledTimes(2); // First read and probe only.
+  expect(probeInit?.signal?.aborted).toBe(false);
+  expect(await (await transport.send('/api/plugins/demo/other')).json()).toEqual({ plugins: [] });
+  expect(send.mock.calls.map(([path]) => path)).toEqual([PATH, PATH]);
+});
 
 it('uses Matrix for a waiting mutation when the probe encounters sign-in 503', async () => {
   vi.useFakeTimers();
@@ -380,7 +401,7 @@ it('uses Matrix for a waiting mutation when the probe encounters sign-in 503', a
   expect(send).toHaveBeenCalledOnce();
   session.resolve(new Response(null, { status: 503 }));
   await expect(pending).resolves.toEqual({ carrier: 'matrix' });
-  await expect(transport.request(PATH)).resolves.toEqual({ carrier: 'matrix' });
+  await expect(transport.request('/api/plugins/demo/other')).resolves.toEqual({ carrier: 'matrix' });
   expect(send).toHaveBeenCalledTimes(3);
   expect(signIn).toHaveBeenCalledOnce();
   expect(target).not.toHaveBeenCalled();
