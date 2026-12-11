@@ -162,14 +162,17 @@ const isUploadSuccess = (
 ): upload is Extract<Upload, { status: UploadStatus.Success }> =>
   upload?.status === UploadStatus.Success;
 
+export const hasUnsentRequiredPaste = ({
+  requiredPasteFiles,
+  sentFiles,
+}: RoomInputSendSessionState) => requiredPasteFiles?.some((file) => !sentFiles.has(file)) ?? false;
+
 export const resolveRoomInputSendStep = (
   session: RoomInputSendSessionState,
   uploads: Upload[],
   activeFiles: TUploadContent[]
 ): RoomInputSendStep => {
-  const canSendText =
-    session.textPending &&
-    !session.requiredPasteFiles?.some((file) => !session.sentFiles.has(file));
+  const canSendText = session.textPending && !hasUnsentRequiredPaste(session);
   if (session.blockedRoot) {
     // The caption does not wait with a root that has to be sent again: it goes out on its own.
     return canSendText && !session.holdTextOnFailure ? { kind: 'send-text' } : { kind: 'wait' };

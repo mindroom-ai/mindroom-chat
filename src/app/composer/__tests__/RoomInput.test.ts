@@ -1578,6 +1578,86 @@ describe('RoomInput', () => {
     renderer.unmount();
   });
 
+  const stagePasteWithCaption = async (store: ReturnType<typeof createStore>) => {
+    await act(async () => {
+      await customEditorState.props!.onPaste?.(createTextPasteEvent('large paste\n'.repeat(6000)));
+    });
+    const paste = editorMocks.insertNode.mock.lastCall?.[0] as { marker: string };
+    stageComposerText(`${paste.marker} please review`);
+    const draft = [{ type: 'paragraph', children: [paste, { text: ' please review' }] }];
+    customEditorState.editor!.children = structuredClone(draft);
+    resetEditorOnNextSend();
+    const file = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID)).at(-1)!.file;
+    const upload = createDeferred<{ content_uri: string }>();
+    await act(async () => store.set(roomUploadAtomFamily(file), { promise: upload.promise }));
+    return { draft, file, upload };
+  };
+
+  it.each(['upload', 'event'] as const)(
+    'restores the caption to its thread draft on unmount after a paste %s fails',
+    async (failure) => {
+      const threadId = '$existing';
+      const { renderer, store } = await renderRoomInput(createStore(), { threadId });
+      const { draft, file, upload } = await stagePasteWithCaption(store);
+      const draftAtom = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey('@me:example.org', ROOM_ID, threadId)
+      );
+      const error = new Error('offline');
+      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      expect(getEditorText()).toBe('');
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+
+      if (failure === 'upload') {
+        await act(async () => upload.reject(error));
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+      } else {
+        mxState.sendMessage.mockRejectedValueOnce(error);
+        await act(async () => upload.resolve({ content_uri: 'mxc://mindroom/paste' }));
+        expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+        expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ body: file.name });
+      }
+      expect(store.get(draftAtom)).toEqual([]);
+      expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+      await act(async () => renderer.unmount());
+      expect(store.get(draftAtom)).toEqual(draft);
+    }
+  );
+
+  it('restores a queued caption if its paste card was removed before dispatch', async () => {
+    const { renderer, store } = await renderRoomInput(createStore(), { threadId: '$existing' });
+    const first = createDeferred<{ event_id: string }>();
+    const file = new File(['details'], 'details.txt', { type: 'text/plain' });
+    await act(async () => stageUploadItems(store, [createUploadItem(file)], [file]));
+    mxState.sendMessage.mockReturnValueOnce(first.promise);
+    await submitComposer();
+    expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ body: file.name });
+
+    const { draft, file: paste } = await stagePasteWithCaption(store);
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    const { submissionId } = renderer.root
+      .findAllByType(PendingSubmissionPane)
+      .find(({ props }) =>
+        readPendingSubmission(mxState as never, props.submissionId)?.orderedFiles.includes(paste)
+      )!.props;
+    expect(readPendingSubmission(mxState as never, submissionId)?.orderedFiles).toEqual([paste]);
+    const card = renderer.root
+      .findAllByType(UploadCardRenderer)
+      .find(({ props }) => props.fileItem.file === paste)!;
+    await act(async () => card.props.onRemove(paste));
+    expect(
+      store.get(roomIdToUploadItemsAtomFamily(ROOM_ID)).map((item) => item.file)
+    ).not.toContain(paste);
+    await act(async () => first.resolve({ event_id: '$first' }));
+
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+      customEditorState.editor,
+      draft
+    );
+    await act(async () => renderer.unmount());
+  });
+
   it('does not duplicate a text message when Enter is pressed twice before send resolves', async () => {
     const { renderer } = await renderRoomInput();
     const send = createDeferred<{ event_id: string }>();

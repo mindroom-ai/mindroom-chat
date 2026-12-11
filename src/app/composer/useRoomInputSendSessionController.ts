@@ -38,6 +38,7 @@ import {
   getTextRelationForSendSession,
   getUploadRelationForSendSession,
   hasRoomInputSendFailures,
+  hasUnsentRequiredPaste,
   isRoomInputSendSessionStalled,
   isRoomInputSendSessionUploading,
   resolveRoomInputSendStep,
@@ -156,8 +157,13 @@ type SendSlot = {
   start?: (
     options: StartRoomInputSendSessionOptions,
     slot: SendSlot,
-    files?: readonly TUploadContent[]
+    queuedAttachments?: QueuedAttachments
   ) => Promise<void>;
+};
+
+type QueuedAttachments = {
+  files: readonly TUploadContent[] | undefined;
+  requiredPasteFiles: readonly TUploadContent[];
 };
 
 /**
@@ -840,10 +846,13 @@ export const useRoomInputSendSessionController = ({
         if (session.cancelled && !session.firstSendStarted && !accountExit && session.rootModel) {
           restoreRootModelDraft?.(session.room, session.rootModel);
         }
-        if (session.cancelled || (session.holdTextOnFailure && session.textPending)) {
+        const restorePendingText =
+          session.textPending &&
+          (session.holdTextOnFailure || session.cancelled || hasUnsentRequiredPaste(session));
+        if (session.cancelled || restorePendingText) {
           session.releasedFiles ??= session.orderedFiles;
         }
-        if (session.textPending && (session.holdTextOnFailure || session.cancelled)) {
+        if (restorePendingText) {
           if (accountExit && session.textSendStarted) consumeSessionText(session);
           else restoreComposerFallback(session, accountExit);
         }
@@ -1045,7 +1054,7 @@ export const useRoomInputSendSessionController = ({
         onTextConsumed,
       }: StartRoomInputSendSessionOptions = {},
       sendSlot: SendSlot = slotRef.current,
-      queuedFiles?: readonly TUploadContent[]
+      queuedAttachments?: QueuedAttachments
     ) => {
       // The session takes what it needs of this composer now: it may outlive it.
       const originDraft =
@@ -1095,12 +1104,34 @@ export const useRoomInputSendSessionController = ({
         busy.queued.forEach(({ files }) => files?.forEach((file) => heldFiles.add(file)));
       }
       // Prepared batches can outlive a card's removal while waiting in the queue.
+      const queuedFiles = queuedAttachments?.files;
       const candidateItems = (queuedFiles ? staged : (batch?.fileItems ?? staged)).filter(
         (item) =>
           isUploadItemReady(item) &&
           !heldFiles.has(item.file) &&
           (!queuedFiles || queuedFiles.includes(item.file))
       );
+      const requiredPasteFiles =
+        queuedAttachments?.requiredPasteFiles ??
+        candidateItems.flatMap((item) =>
+          hasPasteMarkerInText(textContent, [item]) ? [item.file] : []
+        );
+      const restoreResetFallback = () => {
+        if (composerAlreadyReset && composerFallback) {
+          composer.restoreText(targetComposerContext, composerFallback);
+        }
+        if (queuedFiles && rootModel) restoreRootModelDraft?.(context?.room ?? room, rootModel);
+        if (submissionId) clearPendingSubmission(mx, submissionId);
+        onTextConsumed?.();
+      };
+      // A queued caption still depends on the files it captured, even if they left the board.
+      if (
+        queuedAttachments &&
+        requiredPasteFiles.some((file) => !candidateItems.some((item) => item.file === file))
+      ) {
+        restoreResetFallback();
+        return;
+      }
 
       const previousSession = sendSlot.session;
       const stalled = previousSession !== undefined && isSessionStalled(previousSession);
@@ -1117,14 +1148,6 @@ export const useRoomInputSendSessionController = ({
         activeSlot = createSendSlot();
         activeSlot.repark = () => parkSlot(activeSlot, true);
       }
-      const restoreResetFallback = () => {
-        if (composerAlreadyReset && composerFallback) {
-          composer.restoreText(targetComposerContext, composerFallback);
-        }
-        if (queuedFiles && rootModel) restoreRootModelDraft?.(context?.room ?? room, rootModel);
-        if (submissionId) clearPendingSubmission(mx, submissionId);
-        onTextConsumed?.();
-      };
       const uploadByFile = new Map(
         (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
       );
@@ -1278,7 +1301,7 @@ export const useRoomInputSendSessionController = ({
                   onTextConsumed,
                 },
                 activeSlot,
-                files
+                { files, requiredPasteFiles }
               )
               .catch((error: unknown) => {
                 pending?.clear();
@@ -1388,9 +1411,7 @@ export const useRoomInputSendSessionController = ({
             ? projection
             : undefined,
         textContent,
-        requiredPasteFiles: sendItems.flatMap((item) =>
-          hasPasteMarkerInText(textContent, [item]) ? [item.file] : []
-        ),
+        requiredPasteFiles,
         midTurnMode: resolvedMidTurnMode,
         rootModel: acquireRootModel(sendContext, sendFiles.length > 0),
         composerContext: targetComposerContext,
