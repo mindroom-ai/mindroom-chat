@@ -57,6 +57,9 @@ for (const theme of ['light', 'dark']) {
         },
       });
     });
+    await page.route(`${API}/api/client-sessions/health`, (route) =>
+      route.fulfill({ status: 200, headers, json: { status: 'ok', service: 'mindroom' } })
+    );
     await page.route(`${API}/api/client-sessions`, (route) =>
       route.fulfill({
         headers,
