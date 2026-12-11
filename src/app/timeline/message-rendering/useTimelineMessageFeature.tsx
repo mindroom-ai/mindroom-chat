@@ -1099,6 +1099,7 @@ export const useTimelineMessageFeature = ({
         return renderPluginMessageGroupRow({
           row,
           group,
+          readOnly: !!prefix,
           chrome: {
             room: eventRoom,
             messageLayout,

@@ -14,12 +14,14 @@ const failedGroups = new Set<string>();
 export const renderPluginMessageGroupRow = ({
   row,
   group: { members, Component, tag, contentKey },
+  readOnly,
   chrome,
   renderedEvents,
   renderMember,
 }: {
   row: TimelineMessageRow;
   group: PluginMessageGroup;
+  readOnly?: boolean;
   chrome: Pick<
     MessageProps,
     | 'room'
@@ -75,7 +77,7 @@ export const renderPluginMessageGroupRow = ({
     >
       <Message
         {...chrome}
-        groupedEventIds={events.map(({ eventId }) => eventId)}
+        groupedEventIds={readOnly ? [] : events.map(({ eventId }) => eventId)}
         mEvent={row.event}
         collapse={row.collapse}
         highlight={row.highlighted}

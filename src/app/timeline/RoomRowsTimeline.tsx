@@ -30,6 +30,8 @@ import {
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
+import { hasGroupRenderers } from '../plugins/messageRenderers';
+import { usePluginClientConfig } from '../plugins/pluginConfig';
 import {
   collectRoomSilentWakeBreaks,
   isSilentScheduledWake,
@@ -171,7 +173,9 @@ export function RoomRowsTimeline({
 
   const rowTimelineSet = room.getUnfilteredTimelineSet();
   const { setTimeline } = state;
+  const groupRenderersEnabled = hasGroupRenderers(usePluginClientConfig());
   useEffect(() => {
+    if (!groupRenderersEnabled) return undefined;
     // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
@@ -193,7 +197,15 @@ export function RoomRowsTimeline({
     return () => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [linkedTimelinesRef, mx, room, rowTimelineSet, setTimeline, showThreadRepliesInRoom]);
+  }, [
+    groupRenderersEnabled,
+    linkedTimelinesRef,
+    mx,
+    room,
+    rowTimelineSet,
+    setTimeline,
+    showThreadRepliesInRoom,
+  ]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const getImageSlides = useTimelineImageSlides({
     mx,

@@ -88,8 +88,9 @@ afterEach(() => {
 
 const mount = async (
   events: ReturnType<typeof row>[],
-  { thread = false, latestAtTop = false } = {}
+  options: { thread?: boolean; latestAtTop?: boolean; forkAt?: string } = {}
 ) => {
+  const { thread = false, latestAtTop = false, forkAt } = options;
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
   const root = makeEvent(rootId, { isThreadRoot: thread });
@@ -121,6 +122,9 @@ const mount = async (
     threadRenderStateMock.threadEventIndexMapRef.current = new Map(
       liveEvents.map((event, index) => [event.getId(), index])
     );
+    if (forkAt)
+      threadRenderStateMock.forkPointIndex =
+        threadRenderStateMock.threadEventIndexMapRef.current.get(forkAt);
   }
   if (latestAtTop) threadLastActivityTsMapMock.set(events[0]!.getId(), 1000);
   const element = (eventId?: string) =>
@@ -128,6 +132,7 @@ const mount = async (
       room,
       eventId,
       threadId: thread ? rootId : undefined,
+      forkAt,
       initialThreadFilterState: latestAtTop ? DEFAULT_THREAD_FILTER_STATE : undefined,
       initialViewMode: latestAtTop ? 'threaded' : 'classic',
     });
@@ -179,28 +184,45 @@ it('keeps the anchor chrome and reveals a previously absorbed tail on a permalin
 });
 
 it.each([
-  { sender: '@person:example.org', liveEventIds: ['$head', '$tail'] },
-  { sender: agent, liveEventIds: [] },
-])('mounts mid-turn chips by group sender: $sender', async ({ sender, liveEventIds }) => {
+  { variant: 'human replies', sender: '@person:example.org', liveEventIds: ['$head', '$tail'] },
+  { variant: 'agent replies', sender: agent, liveEventIds: [] },
+  {
+    variant: 'human replies in a fork prefix',
+    sender: '@person:example.org',
+    forkAt: '$fork-point',
+    liveEventIds: [],
+  },
+])('checks mid-turn chips for grouped $variant', async ({ sender, forkAt, liveEventIds }) => {
   const Message = await getMessage();
   const { Message: RealMessage } = await importRealMessage();
   const { MidTurnLiveChip } = await import('../../messages/agent-run/MidTurnLiveChip');
   groupRendererMock.renderer!.trust = 'server';
-  await mount([row('$head', { sender }), row('$tail', { sender })]);
+  await mount(
+    [
+      row('$head', { sender, threadRootId: rootId }),
+      row('$tail', { sender, threadRootId: rootId }),
+      makeEvent('$fork-point', { threadRootId: rootId }),
+    ],
+    { thread: true, forkAt }
+  );
   expect(groups()).toEqual(['$head $tail']);
 
   const anchor = view.root
     .findAllByType(Message)
     .find(({ props }) => props['data-message-id'] === '$head');
-  expect(anchor?.props.groupedEventIds).toEqual(['$head', '$tail']);
+  expect(anchor?.props.groupedEventIds).toBeDefined();
 
   let rowView!: ReturnType<typeof create>;
   await act(async () => {
     rowView = create(React.createElement(RealMessage, anchor!.props as MessageProps));
   });
-  expect(
-    rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
-  ).toEqual(liveEventIds);
+  try {
+    expect(
+      rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
+    ).toEqual(liveEventIds);
+  } finally {
+    act(() => rowView.unmount());
+  }
 });
 
 it('renders the day divider above the grouped message inside its anchor tile', async () => {

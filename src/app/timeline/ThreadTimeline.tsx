@@ -92,7 +92,8 @@ import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
-import { useMessageRowHidden } from '../plugins/messageRenderers';
+import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
+import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import {
   collectThreadSilentWakeBreaks,
@@ -159,6 +160,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
+  const groupRenderersEnabledRef = useLatestRef(hasGroupRenderers(usePluginClientConfig()));
   const [silentWakeRevision, refreshSilentWakes] = useReducer((v: number) => v + 1, 0);
   const supplementalSilentWakesRef = useRef<{
     room: Room;
@@ -267,7 +269,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         const wakes = supplementalSilentWakesRef.current;
         if (wakes?.room === room && wakes.byId.size) {
           wakes.byId.clear();
-          refreshSilentWakes();
+          if (groupRenderersEnabledRef.current) refreshSilentWakes();
         }
         threadStateRef.current.resetThreadRenderState(id);
       },
@@ -289,13 +291,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               changed = true;
             }
           }
-          if (changed) refreshSilentWakes();
+          if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
         }
         threadStateRef.current.setSupplementalThreadEvents(id, events);
       },
       getEvents: (id) => threadStateRef.current.getThreadRenderEvents(id),
     }),
-    [room, threadStateRef]
+    [groupRenderersEnabledRef, room, threadStateRef]
   );
   const beginThreadCacheWrite = useCallback(
     () => engine.persist.forRoom(room).persistThreadEventCache,
@@ -383,9 +385,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const onDecrypted = (event: MatrixEvent) => {
       const indexes = threadEventIndexMapRef.current;
       const id = event.getId() ?? '';
-      const wake = eventBelongsToThread(event, threadId) && isSilentScheduledWake(event, room);
+      const indexed = indexes.has(id) || indexes.has(event.getAssociatedId() ?? '');
+      const grouping = groupRenderersEnabledRef.current;
+      const wake =
+        (grouping || indexed) &&
+        eventBelongsToThread(event, threadId) &&
+        isSilentScheduledWake(event, room);
       if (wake) {
-        rebuildRows = true;
+        if (grouping) rebuildRows = true;
         // A detached supplemental event can decrypt after it first enters the projection.
         const wakes = supplementalSilentWakesRef.current;
         if (
@@ -399,14 +406,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           wakes.byId.set(id, event);
         }
       }
-      if (queued || (!wake && !indexes.has(id) && !indexes.has(event.getAssociatedId() ?? '')))
-        return;
+      if (queued || (!indexed && !(grouping && wake))) return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
         if (!current) return;
         // A known wake can leave the row projection after decryption, not just change content.
-        if (rebuildRows) notifyEventsChanged();
+        if (rebuildRows && groupRenderersEnabledRef.current) notifyEventsChanged();
         else forceDataRender();
         rebuildRows = false;
       });
@@ -423,6 +429,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room.removeListener(ThreadEvent.Update, onThreadUpdate);
     };
   }, [
+    groupRenderersEnabledRef,
     mx,
     notifyEventsChanged,
     ownThreadEventIndexMapRef,
