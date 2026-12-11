@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { useCallSupport } from '../callSupport';
 import { isActiveCallShownIn, useActiveCall } from '../callStore';
 import {
@@ -22,20 +23,26 @@ export const useAgentCallCandidates = (
   const mx = useMatrixClient();
   const viewer = mx.getUserId() ?? undefined;
   const members = useRoomMembers(mx, room.roomId);
-  const agentIds = useMemo(
-    () =>
-      members
-        .filter((member) => isMindroomAgentUserIdForViewer(member.userId, viewer))
-        .map((member) => member.userId),
-    [members, viewer]
-  );
+  const trustVersion = useAgentTrustVersion(room.roomId);
+  const agentIds = useMemo(() => {
+    void trustVersion;
+    return members
+      .filter((member) => isTrustedMindroomResponder(member.userId, viewer, room))
+      .map((member) => member.userId);
+  }, [members, room, trustVersion, viewer]);
   const statuses = usePresenceStatuses(mx, agentIds);
   return useMemo(() => {
-    const candidates = getAgentCallCandidates(members, viewer, (userId) => statuses.get(userId));
+    void trustVersion;
+    const candidates = getAgentCallCandidates(
+      members,
+      viewer,
+      (userId) => statuses.get(userId),
+      room
+    );
     if (!threadId) return candidates;
     const inThread = keepThreadSenders(candidates, room, threadId);
     return inThread.length > 0 ? inThread : candidates;
-  }, [members, viewer, statuses, room, threadId]);
+  }, [members, viewer, statuses, room, threadId, trustVersion]);
 };
 
 /**

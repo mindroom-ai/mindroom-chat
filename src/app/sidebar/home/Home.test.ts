@@ -1550,6 +1550,7 @@ describe('Home', () => {
         getStateKey: () => entry.stateKey,
         getSender: () => entry.sender,
         getContent: () => entry.content,
+        getWireContent: () => entry.content,
       }));
       if (stateKey === undefined) return events;
       return events.find((e) => e.getStateKey() === stateKey) ?? null;

@@ -129,6 +129,18 @@ final class ThreadSnapshotTests: XCTestCase {
         XCTAssertEqual(stale.pushed(eventId: "$q"), .message)
     }
 
+    func testOnlyRosterDependentPushesNeedTheRoomStateRead() {
+        let ordinary = event("$plain", 2, sender: "@helper:x", ["msgtype": "m.text", "body": "hello"])
+        let prefixApproval = card("$prefix", 3)
+        var customApproval = card("$custom", 4)
+        customApproval["sender"] = "@helper:x"
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(ordinary, related: [customApproval], viewer: me))
+        XCTAssertFalse(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [], viewer: me))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(prefixApproval, related: [customApproval], viewer: me))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(customApproval, related: [], viewer: me))
+        XCTAssertTrue(ThreadSnapshot.pushedRequiresRoomTrust(question("$q", 5), related: [], viewer: me))
+    }
+
     func testAPushedEditIsAboutTheMessageItFinished() {
         // The homeserver pushes the edit that finished an agent's reply, not the reply.
         let edit = event("$edit", 5, ["body": "* done", "m.new_content": ["msgtype": "m.text", "body": "done"],

@@ -102,6 +102,7 @@ const rootEvent = new MatrixEvent({
 });
 const room = {
   roomId: '!room:test',
+  myUserId: '@me:test',
   getThread: () => undefined,
   findEventById: () => rootEvent,
 } as unknown as Room;

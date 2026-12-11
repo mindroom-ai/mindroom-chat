@@ -66,7 +66,9 @@ const rosterOptions = (
     queryKey: [...rosterKey(mx, viewerId), route.key, background],
     staleTime: (query) => (query.state.data === 'unsupported' ? UNSUPPORTED_CACHE_MS : CACHE_MS),
     refetchInterval: (query) =>
-      query.state.data === 'unsupported' ? UNSUPPORTED_CACHE_MS : CACHE_MS,
+      query.state.status === 'error' || (!background && query.state.data !== 'unsupported')
+        ? CACHE_MS
+        : UNSUPPORTED_CACHE_MS,
     gcTime: UNSUPPORTED_CACHE_MS,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -94,7 +96,7 @@ const rosterOptions = (
 
 const rosterResults = (results: UseQueryResult<Roster>[]) =>
   results.map(({ data, isError }) => ({
-    ids: isError || data === 'unsupported' ? undefined : data,
+    ids: data === 'unsupported' ? undefined : data,
     failed: isError || data === 'unsupported',
   }));
 
@@ -116,13 +118,13 @@ const matrixInstallation = (
   route: MindroomTransport
 ) => {
   const room = mx.getRoom(roomId);
-  // Distinct bound routers can share a deployment fallback origin.
+  // Distinct bound routers can share an origin, and one router can have different carriers.
   const router = room && roomBoundRoster(room)?.boundUserId;
-  if (router && isMindroomAgentUserIdForViewer(router, viewerId))
-    return { key: router, anchored: true };
   const peers = room ? joinedModelCandidates(mx, room) : [];
   // A legacy room can elect any of its eligible peers. The HTTP fallback says nothing about them.
-  const key = peers.length > 1 ? peers.sort().join('\0') : (peers[0] ?? route.key);
+  const key = peers.length ? peers.sort().join('\0') : route.key;
+  if (router && isMindroomAgentUserIdForViewer(router, viewerId))
+    return { key: `bound:${router}\0${key}`, anchored: true };
   return { key, anchored: false };
 };
 

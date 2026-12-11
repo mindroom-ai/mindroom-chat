@@ -7,7 +7,6 @@ import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
@@ -352,7 +351,7 @@ function ItemText({
         {item.kind === 'thread' && item.isResolved && (
           <span className={css.Tag}>{t('thread.resolved')}</span>
         )}
-        {isPerson(item) && isMindroomAgentUserId(item.userId) && (
+        {isPerson(item) && item.isAgent && (
           <span className={css.Tag}>{t('threadActions.agent')}</span>
         )}
       </span>

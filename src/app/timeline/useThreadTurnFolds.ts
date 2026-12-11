@@ -5,7 +5,8 @@ import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   parseWorkflowRunCard,
   WORKFLOW_RUN_CONTENT_KEY,
@@ -54,7 +55,12 @@ export const turnRowWaits = (
   { room, timelineSet, getContent, pendingApprovalIds, viewerId, now }: TurnRowContext
 ): boolean => {
   const eventId = event.getId() ?? '';
-  const author = threadRowAuthor(event);
+  const eventRoomId = event.getRoomId?.();
+  const author = threadRowAuthor(
+    event,
+    viewerId,
+    !eventRoomId || eventRoomId === room.roomId ? room : eventRoomId
+  );
   if (author === 'unknown') return true;
   if (pendingApprovalIds?.has(eventId)) return true;
   if (MINDROOM_SECRET_REQUEST_KEY in event.getOriginalContent()) {
@@ -78,9 +84,11 @@ export const turnRowWaits = (
 export const isTurnAnswer = (
   event: MatrixEvent,
   getContent: (event: MatrixEvent) => Record<string, unknown>,
-  isQuietMarker: (event: MatrixEvent) => boolean
+  isQuietMarker: (event: MatrixEvent) => boolean,
+  viewerId?: string,
+  room?: RoomTrustContext
 ): boolean =>
-  threadRowAuthor(event) === 'agent' &&
+  threadRowAuthor(event, viewerId, room) === 'agent' &&
   !event.isRedacted() &&
   !isQuietMarker(event) &&
   getContent(event).msgtype !== 'm.notice';
@@ -109,7 +117,11 @@ const WAKE_UP_KINDS =
  * wake-up, rowless or hidden too: a schedule, an external trigger, a hook's dispatch, a plugin's
  * relay for a person (a comment on a document). A job's follow-up posts nothing: it stays in turn.
  */
-export const startsTurn = (event: MatrixEvent): boolean => {
+export const startsTurn = (
+  event: MatrixEvent,
+  viewerId?: string,
+  room?: RoomTrustContext
+): boolean => {
   // As sent: an edit does not move a turn's start, nor start one.
   if (reactionOrEditEvent(event)) return false;
   const content = event.getOriginalContent();
@@ -118,7 +130,7 @@ export const startsTurn = (event: MatrixEvent): boolean => {
     const relay = kind === 'hook' && 'com.mindroom.original_sender' in content;
     if (relay || WAKE_UP_KINDS.test(kind)) return true;
   }
-  return !isRowlessTimelineEvent(event) && threadRowAuthor(event) === 'person';
+  return !isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person';
 };
 
 /**
@@ -129,7 +141,8 @@ export const isTurnCard = (
   event: MatrixEvent,
   content: Record<string, unknown>,
   config: ClientConfig | undefined,
-  viewerId: string | undefined
+  viewerId: string | undefined,
+  room?: RoomTrustContext
 ): boolean => {
   // As RenderMessageContent hands the row to its renderers.
   const row = {
@@ -145,9 +158,9 @@ export const isTurnCard = (
   return (
     action ||
     (WORKFLOW_RUN_CONTENT_KEY in content &&
-      isMindroomAgentUserIdForViewer(event.getSender(), viewerId) &&
+      isTrustedMindroomAgent(event.getSender(), viewerId, room) &&
       !!parseWorkflowRunCard(content)) ||
-    (readTriggerHealth(content) !== null && threadRowAuthor(event) === 'agent') ||
+    (readTriggerHealth(content) !== null && threadRowAuthor(event, viewerId, room) === 'agent') ||
     !!pickRenderer(config, row, viewerId)
   );
 };
@@ -197,14 +210,20 @@ export const useThreadTurnFolds = ({
   // A reply streaming in the newest turn holds it from its own row (`holdsTurn`).
   const lastTurnBusy =
     !!backgroundState?.hasBackgroundJob || !!backgroundState?.hasBackgroundApproval;
+  const trustVersion = useAgentTrustVersion();
   const folds = useMemo(() => {
+    void trustVersion;
+    const roomFor = (event: MatrixEvent) => {
+      const id = event.getRoomId?.();
+      return !id || id === room.roomId ? room : id;
+    };
     if (!threadId) return [];
     const now = Date.now();
     return planThreadTurnFolds(events, {
-      startsTurn,
-      keepsRow: (event) => isTurnCard(event, getContent(event), config, viewerId),
+      startsTurn: (event) => startsTurn(event, viewerId, roomFor(event)),
+      keepsRow: (event) => isTurnCard(event, getContent(event), config, viewerId, roomFor(event)),
       isSkipped,
-      isAnswer: (event) => isTurnAnswer(event, getContent, isQuietMarker),
+      isAnswer: (event) => isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event)),
       answerRank: (event) => turnAnswerRank(event, getContent),
       isQuietMarker,
       holdsTurn: (event) =>
@@ -224,6 +243,7 @@ export const useThreadTurnFolds = ({
     room,
     threadId,
     timelineSet,
+    trustVersion,
     viewerId,
   ]);
   // The turns the reader opened, by `ThreadTurnFold.key`.

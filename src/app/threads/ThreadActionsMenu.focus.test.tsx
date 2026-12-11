@@ -81,6 +81,7 @@ const rootEvent = new MatrixEvent({
 });
 const room = {
   roomId: '!room:test',
+  myUserId: '@me:test',
   getMyMembership: () => 'join',
   getThread: () => undefined,
   findEventById: () => rootEvent,

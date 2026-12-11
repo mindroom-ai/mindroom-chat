@@ -1,3 +1,4 @@
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { describe, expect, it } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import {
@@ -15,6 +16,8 @@ import {
  * plan, `r` a run's reply, `i` an attachment, `c` a card the reader opens.
  */
 type Row = string;
+
+trustAgentsOfViewer('@viewer:example.org');
 
 const toEvent = (row: Row, index: number): MatrixEvent => {
   const [kind] = row;

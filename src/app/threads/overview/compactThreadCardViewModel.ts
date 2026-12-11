@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMemo, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -413,6 +414,7 @@ export const useCompactThreadCardViewModels = ({
     viewModels: CompactThreadCardViewModel[];
   }>(undefined);
 
+  const trustVersion = useAgentTrustVersion(room?.roomId);
   return useMemo(() => {
     if (!room) return EMPTY_VIEW_MODELS;
     const previousCache = viewModelCacheRef.current;
@@ -421,6 +423,7 @@ export const useCompactThreadCardViewModels = ({
       memberVersion ??
       readMemberSnapshot(room, previousCache?.room === room ? previousCache.members : undefined);
     const contextSignature = JSON.stringify([
+      trustVersion,
       currentUserId,
       language,
       useAuthentication,
@@ -559,6 +562,7 @@ export const useCompactThreadCardViewModels = ({
     return viewModels;
   }, [
     currentUserId,
+    trustVersion,
     language,
     memberVersion,
     mx,

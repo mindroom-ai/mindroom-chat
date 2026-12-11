@@ -71,6 +71,20 @@ const addRoom = (mx: MatrixClient, name: string, carrier?: string, origin?: stri
   return room;
 };
 
+const addPeers = (room: Room, ...peers: string[]) =>
+  room.currentState.setStateEvents(
+    peers.map(
+      (sender) =>
+        new MatrixEvent({
+          room_id: room.roomId,
+          type: 'm.room.member',
+          sender,
+          state_key: sender,
+          content: { membership: 'join' },
+        })
+    )
+  );
+
 const bindRouter = (room: Room, router: string) => {
   const state = { room_id: room.roomId, state_key: '', sender: router };
   room.currentState.setStateEvents([
@@ -297,7 +311,7 @@ it('falls back to the current room Matrix carrier when its direct endpoint retur
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
 });
 
-it('only probes one Matrix room per bound router after a shared direct endpoint returns 404', async () => {
+it('tries distinct peer sets sharing a bound router when the older room fails', async () => {
   const mx = client();
   const room = addRoom(mx, 'current', agent);
   const other = addRoom(mx, 'other', OTHER_AGENT);
@@ -306,12 +320,67 @@ it('only probes one Matrix room per bound router after a shared direct endpoint 
   send.mockResolvedValueOnce(new Response(null, { status: 404 }));
   const matrixSend = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
-    .mockResolvedValue(Response.json(agents()));
-  const { result } = mount(mx, room, { apiUrl: DEPLOYMENT });
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(agents()));
+  const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
 
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
   expect(send).toHaveBeenCalledTimes(1);
-  expect(matrixSend).toHaveBeenCalledTimes(1);
+  expect(matrixSend.mock.contexts).toMatchObject([
+    { target: { roomId: room.roomId } },
+    { target: { roomId: other.roomId } },
+  ]);
+});
+
+it('deduplicates unbound installations by the entire unordered peer set', async () => {
+  const mx = client();
+  const third = '@mindroom_third:example.org';
+  const ab = addRoom(mx, 'ab', agent);
+  const ac = addRoom(mx, 'ac', agent);
+  const ba = addRoom(mx, 'ba', OTHER_AGENT);
+  addPeers(ab, OTHER_AGENT);
+  addPeers(ac, third);
+  addPeers(ba, agent);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json(agents()))
+    .mockResolvedValueOnce(Response.json(agents(TEAM)));
+  const { result } = mount(mx, undefined);
+
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
+  expect(matrixSend.mock.contexts).toMatchObject([
+    { target: { roomId: ab.roomId } },
+    { target: { roomId: ac.roomId } },
+  ]);
+});
+
+it('retains S3 trust after a transient Matrix refresh failure and retries sooner', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  addRoom(mx, 'carrier', agent);
+  const dispose = registerTrustClient(mx);
+  try {
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json(agents()))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(agents(TEAM)));
+    mount(mx, undefined);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(matrixSend).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(270_010));
+    expect(matrixSend).toHaveBeenCalledTimes(2);
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
+    expect(matrixSend).toHaveBeenCalledTimes(3);
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(isTrustedMindroomAgent(TEAM, VIEWER)).toBe(true);
+  } finally {
+    dispose();
+  }
 });
 
 it.each([true, false])(

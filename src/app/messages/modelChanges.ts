@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { EventStatus, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import type { Room } from 'matrix-js-sdk';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import {
   MODEL_RESULT,
   MODEL_SELECTION,
@@ -149,7 +150,7 @@ const pendingChange = (
 export const planModelChanges = ({
   events,
   getContent,
-  trustedAccountIds,
+  room,
   ignored,
   keeps,
   viewerId,
@@ -157,19 +158,21 @@ export const planModelChanges = ({
 }: {
   events: readonly MatrixEvent[];
   getContent: (event: MatrixEvent) => Record<string, unknown>;
-  trustedAccountIds: ReadonlySet<string>;
+  room?: Room;
   ignored: ReadonlySet<string>;
   keeps: (eventId: string) => boolean;
   viewerId?: string;
   now?: number;
 }): ModelChangePlan => {
-  if (trustedAccountIds.size === 0) return NO_MODEL_CHANGES;
+  const fromAgent = (sender: string, roomId?: string) =>
+    isTrustedMindroomAgent(sender, viewerId, !roomId || roomId === room?.roomId ? room : roomId);
   const pending = new Map<string, { change: ModelChange; expiresAt: number }>();
   if (
     viewerId &&
     !ignored.has(viewerId) &&
-    !trustedAccountIds.has(viewerId) &&
-    !isMindroomAgentUserId(viewerId)
+    (!room ||
+      room.getJoinedMembers().some(({ userId }) => !ignored.has(userId) && fromAgent(userId))) &&
+    !fromAgent(viewerId)
   ) {
     for (const command of events) {
       const id = command.getId();
@@ -201,7 +204,7 @@ export const planModelChanges = ({
       (MODEL_RESULT in event.getOriginalContent() || (pending.size > 0 && !!event.replyEventId)) &&
       !event.isRedacted() &&
       !!sender &&
-      trustedAccountIds.has(sender) &&
+      fromAgent(sender, event.getRoomId()) &&
       !ignored.has(sender)
     );
   });
@@ -249,8 +252,7 @@ export const planModelChanges = ({
       command.isRedacted() ||
       command.getRoomId() !== result.room_id ||
       ignored.has(senderId) ||
-      trustedAccountIds.has(senderId) ||
-      isMindroomAgentUserId(senderId) ||
+      fromAgent(senderId, command.getRoomId()) ||
       (command.isEncrypted() && !ack.isEncrypted()) ||
       threadRootOf(command) !== result.thread_id ||
       !isAppliedCommand(command, getContent(command), result)

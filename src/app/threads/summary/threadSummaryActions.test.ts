@@ -47,6 +47,7 @@ const setup = () => {
   });
   const room = {
     roomId: '!room:test',
+    myUserId: '@me:test',
     getThread: () => undefined,
     getEventForTxnId: () => undefined,
     findEventById: (id: string) => (id === '$root' ? root : undefined),

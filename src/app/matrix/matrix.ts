@@ -19,23 +19,7 @@ import { Membership } from './types/room';
 export { isEventId, isRoomAlias, isRoomId, isUserId };
 export { mxcUrlToHttp } from './mediaUrl';
 
-const splitIdentifier = (id: string): [string, string] | undefined => {
-  const colon = id.indexOf(':');
-  if (colon < 2) return undefined;
-  return [id.slice(1, colon), id.slice(colon + 1)];
-};
-
-/** `alice` for `@alice:example.org`, or undefined for something else. */
-export const getMxIdLocalPart = (userId: unknown): string | undefined =>
-  typeof userId === 'string' && (isUserId(userId) || isRoomAlias(userId))
-    ? splitIdentifier(userId)?.[0]
-    : undefined;
-
-/** `example.org` for `@alice:example.org`, including a port when there is one. */
-export const getMxIdServer = (userId: unknown): string | undefined =>
-  typeof userId === 'string' && (isUserId(userId) || isRoomAlias(userId) || isRoomId(userId))
-    ? splitIdentifier(userId)?.[1]
-    : undefined;
+export { getMxIdLocalPart, getMxIdServer } from '../lib/matrixIds';
 
 /** The room this client knows under `alias` as its canonical or alternative alias. */
 export const getCanonicalAliasRoomId = (mx: MatrixClient, alias: string): string | undefined => {

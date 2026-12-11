@@ -1,3 +1,4 @@
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
 import {
@@ -321,7 +322,7 @@ export const resolveThreadIndexSnapshot = ({
     !threadId && threadFilterState.forMe
       ? createThreadForMeMatcher(room, undefined, compactThreadRootEventMap)
       : undefined;
-  const agentContext = { viewerUserId: room.myUserId, isAgentDm };
+  const agentContext = { viewerUserId: room.myUserId, isAgentDm, room };
   const searchQuery = threadFilterState.freeText;
   const overviewOptions = {
     threadFilterState,
@@ -459,6 +460,7 @@ export const useThreadIndex = ({
   onStoreThreadSummary,
 }: UseThreadIndexOptions): UseThreadIndexResult => {
   const paused = usePanePaused() || uncommittedBackPeek;
+  const trustVersion = useAgentTrustVersion(room.roomId);
   const roomIgnored = useRoomIgnoredThreads(room.roomId);
   const threadSortControlSignature = useMemo(
     () =>
@@ -470,7 +472,7 @@ export const useThreadIndex = ({
   );
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
-  }\0${compactViewRequested}\0${isAgentDm}\0${threadSortControlSignature}\0${
+  }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
   }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
   const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
@@ -835,8 +837,9 @@ export const useThreadIndex = ({
   );
   const timeNow = useThreadTimeNow(time, timeActivity, paused);
 
-  const snapshot = useMemo<ThreadIndexSnapshot>(
-    () =>
+  const snapshot = useMemo<ThreadIndexSnapshot>(() => {
+    void trustVersion;
+    return (
       warmPeek ??
       resolveThreadIndexSnapshot({
         room,
@@ -856,28 +859,29 @@ export const useThreadIndex = ({
         focusedRoomOverviewRequested,
         focusedRoomOverviewRootId,
         now: Math.max(snoozeNow, timeNow),
-      }),
-    [
-      warmPeek,
-      room,
-      isAgentDm,
-      pinnedEventIds,
-      threadId,
-      compactViewRequested,
-      visibleThreadRootData.ids,
-      compactThreadRootData.ids,
-      compactThreadRootEventMap,
-      normalThreadRecordMap,
-      compactThreadRecordMap,
-      requestedThreadFilterState,
-      threadSortFreezeState,
-      threadSortControlSignature,
-      focusedRoomOverviewRequested,
-      focusedRoomOverviewRootId,
-      snoozeNow,
-      timeNow,
-    ]
-  );
+      })
+    );
+  }, [
+    warmPeek,
+    trustVersion,
+    room,
+    isAgentDm,
+    pinnedEventIds,
+    threadId,
+    compactViewRequested,
+    visibleThreadRootData.ids,
+    compactThreadRootData.ids,
+    compactThreadRootEventMap,
+    normalThreadRecordMap,
+    compactThreadRecordMap,
+    requestedThreadFilterState,
+    threadSortFreezeState,
+    threadSortControlSignature,
+    focusedRoomOverviewRequested,
+    focusedRoomOverviewRootId,
+    snoozeNow,
+    timeNow,
+  ]);
 
   const data: WarmThreadIndexEntry['result'] = warmPeek ?? {
     ...snapshot,

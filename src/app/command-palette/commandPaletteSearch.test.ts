@@ -32,6 +32,7 @@ const user = (
   displayName,
   userId,
   localpart: userId.slice(1, userId.indexOf(':')),
+  isAgent: userId.startsWith('@mindroom_'),
   ...rest,
 });
 

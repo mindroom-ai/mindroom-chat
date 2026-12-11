@@ -7,11 +7,8 @@ import type { ThreadParticipantViewModel } from '../../event-store/threads/types
 import { isRecord } from '../../lib/isRecord';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { getMxIdServer } from '../../matrix/matrix';
-import {
-  AGENT_USERNAME_PREFIX,
-  isMindroomAgentUserId,
-  isMindroomOwnerUserId,
-} from '../../matrix/protocol/agentIdentity';
+import { AGENT_USERNAME_PREFIX } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
 import { THREAD_MODEL_KEY } from '../../matrix/protocol/threadModel';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
@@ -198,7 +195,7 @@ export const resolveCompactThreadParticipantModels = (
     const reply = replies.get(userId);
     if (
       !reply &&
-      (!isMindroomAgentUserId(userId) || isMindroomOwnerUserId(userId)) &&
+      !isTrustedMindroomResponder(userId, currentUserId ?? room.myUserId, room) &&
       !catalogs.some((catalog) => catalog.inherited.some(({ user_id }) => user_id === userId))
     )
       return undefined;

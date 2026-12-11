@@ -9,11 +9,10 @@ import {
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
-import { isUserId } from '../../matrix/matrix';
 import {
-  isMindroomAgentUserIdForViewer,
-  isMindroomOwnerUserId,
-} from '../../matrix/protocol/agentIdentity';
+  isTrustedMindroomResponder,
+  type RoomTrustContext,
+} from '../../matrix/protocol/agentTrustStore';
 import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
 import {
   MODERATOR_LEVEL,
@@ -36,10 +35,8 @@ export const detachedGrantErrorAtom = atom<DetachedGrantError | undefined>(undef
 const hasIntegerPowerLevels = (version: string): boolean =>
   /^\d+$/.test(version) && Number(version) >= 10;
 
-const isEligibleAgent = (userId: string, viewerId: string) =>
-  isUserId(userId) &&
-  isMindroomAgentUserIdForViewer(userId, viewerId) &&
-  !isMindroomOwnerUserId(userId);
+const isEligibleAgent = (userId: string, viewerId: string, room?: RoomTrustContext) =>
+  isTrustedMindroomResponder(userId, viewerId, room);
 
 const powerOf = (userId: string, levels: IPowerLevels, creators: ReadonlySet<string>) =>
   creators.has(userId) ? Infinity : readPowerLevel.user(levels, userId);
@@ -81,7 +78,7 @@ type ModeratorGrantDecision =
 
 /** Evaluates whether `viewerId` can grant `targetId` moderator rights in a v10+ non-Space room. */
 export const evaluateModeratorGrant = (
-  room: Pick<Room, 'isSpaceRoom' | 'getVersion'>,
+  room: Room,
   targetId: string,
   viewerId: string,
   levels: IPowerLevels,
@@ -91,7 +88,7 @@ export const evaluateModeratorGrant = (
   if (
     room.isSpaceRoom() ||
     !hasIntegerPowerLevels(room.getVersion()) ||
-    !isEligibleAgent(targetId, viewerId)
+    !isEligibleAgent(targetId, viewerId, room)
   ) {
     return { kind: 'forbidden' };
   }
@@ -108,12 +105,13 @@ export const hasModeratorMindroomAgent = (
   viewerId: string,
   levels: IPowerLevels,
   creators: ReadonlySet<string>,
-  level: number
+  level: number,
+  room?: Room
 ): boolean =>
   members.some(
     ({ membership, userId }) =>
       (membership === KnownMembership.Join || membership === KnownMembership.Invite) &&
-      isEligibleAgent(userId, viewerId) &&
+      isEligibleAgent(userId, viewerId, room) &&
       powerOf(userId, levels, creators) >= level
   );
 

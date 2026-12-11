@@ -1,4 +1,4 @@
-import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
+import { createClient, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NO_VOICE_TRANSCRIPTS,
@@ -75,8 +75,8 @@ const plan = (
   {
     ignored = new Set<string>(),
     revealed = new Set<string>(),
-    trustedAccountIds = new Set([ROUTER]),
     expectsAnswer = (): boolean => false,
+    room = undefined as Room | undefined,
     hasThreadReplies = (_event: MatrixEvent): boolean => false,
   } = {}
 ) =>
@@ -85,10 +85,10 @@ const plan = (
     // As the timeline reads a row: the latest replacement by the event's own sender.
     getContent: (event) =>
       getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
-    trustedAccountIds,
     ignored,
     revealed,
     viewerId: PERSON,
+    room,
     expectsAnswer,
     hasThreadReplies,
   });
@@ -153,8 +153,8 @@ describe('planVoiceTranscripts', () => {
   });
 
   it.each([
-    ['another agent', '@mindroom_helper:example.org'],
-    ["another installation's router", '@mindroom_router_lab1:example.org'],
+    ['an unrecognized account', '@unrecognized:example.org'],
+    ["a foreign installation's router", '@mindroom_router_lab1:elsewhere.org'],
     ['a router of another homeserver', '@mindroom_router:elsewhere.org'],
   ])('keeps the row of an echo %s sent, the room naming another router', (_case, sender) => {
     expect(plan([voice(), echo('$echo', undefined, { sender })])).toBe(NO_VOICE_TRANSCRIPTS);
@@ -162,7 +162,7 @@ describe('planVoiceTranscripts', () => {
 
   it('pairs a trusted answering agent echo', () => {
     const echoEvent = echo('$echo', undefined, { sender: AGENT });
-    const result = plan([voice(), echoEvent], { trustedAccountIds: new Set([ROUTER, AGENT]) });
+    const result = plan([voice(), echoEvent]);
     expect(result.byVoiceId.get('$voice')).toBe(echoEvent);
     expect([...result.hiddenEventIds]).toEqual(['$echo']);
   });
@@ -170,16 +170,39 @@ describe('planVoiceTranscripts', () => {
   it('pairs an echo from whichever account the room binds', () => {
     const sender = '@mindroom_router_lab1:example.org';
     const echoEvent = echo('$echo', undefined, { sender });
-    expect(
-      plan([voice(), echoEvent], { trustedAccountIds: new Set([sender]) }).byVoiceId.get('$voice')
-    ).toBe(echoEvent);
+    expect(plan([voice(), echoEvent]).byVoiceId.get('$voice')).toBe(echoEvent);
+  });
+
+  it('only folds a custom sender’s echo when the room roster has a same-server anchor', () => {
+    const custom = '@helper:example.org';
+    const room = new Room(
+      '!room:example.org',
+      createClient({ baseUrl: 'https://example.org' }),
+      PERSON
+    );
+    const state = (
+      sender: string,
+      type: string,
+      state_key: string,
+      content: Record<string, unknown>
+    ) => new MatrixEvent({ type, sender, state_key, content, room_id: room.roomId });
+    const bind = (sender: string) =>
+      room.currentState.setStateEvents([
+        state(sender, 'm.room.power_levels', '', { users: { [sender]: 100 } }),
+        state(sender, 'io.mindroom.router', '', { user_id: sender }),
+        state(sender, 'io.mindroom.accounts', sender, { accounts: [custom] }),
+      ]);
+    const mirrored = echo('$echo', undefined, { sender: custom });
+    bind(custom);
+    expect(plan([voice(), mirrored], { room }).byVoiceId.size).toBe(0);
+    bind(ROUTER);
+    expect(plan([voice(), mirrored], { room }).byVoiceId.get('$voice')).toBe(mirrored);
   });
 
   it('keeps every row while the room names no trusted router', () => {
     const result = planVoiceTranscripts({
-      events: [voice(), echo('$echo')],
+      events: [voice(), echo('$echo', undefined, { sender: '@untrusted:example.org' })],
       getContent: (event) => event.getContent(),
-      trustedAccountIds: new Set(),
       ignored: new Set(),
       revealed: new Set(),
       viewerId: PERSON,
@@ -270,7 +293,7 @@ describe('pending voice transcription', () => {
   it("shows for the viewer's own fresh sent voice message without a transcript", () => {
     const sent = voice();
     sent.setStatus(EventStatus.SENT);
-    const result = plan([sent], { expectsAnswer: () => true, trustedAccountIds: new Set() });
+    const result = plan([sent], { expectsAnswer: () => true });
     expect([...result.pendingVoiceIds]).toEqual(['$voice']);
     expect(sameVoiceTranscriptPlan(result, NO_VOICE_TRANSCRIPTS)).toBe(false);
   });
@@ -319,8 +342,8 @@ describe('pending voice transcription', () => {
   });
 
   it('ends on an unfolded agent echo', () => {
-    const untrusted = echo('$echo', undefined, { sender: AGENT });
-    expect(pending([voice(), untrusted])).toBe(NO_VOICE_TRANSCRIPTS);
+    const unfolded = echo('$echo', { [SOURCE_KEY]: '$unloaded' }, { sender: AGENT });
+    expect(pending([voice(), unfolded])).toBe(NO_VOICE_TRANSCRIPTS);
   });
 
   it('ends on the raw-audio fallback without folding it', () => {

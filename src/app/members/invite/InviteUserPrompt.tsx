@@ -46,7 +46,8 @@ import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getMxIdLocalPart, isUserId } from '../../matrix/matrix';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { isMindroomKnownAgentForViewer } from '../../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/roomAgentTrust';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { usePowerLevelTags } from '../usePowerLevelTags';
 import { useInviteUserSearch } from '../useInviteUserSearch';
 import { useUserDirectoryCache } from '../useUserDirectoryCache';
@@ -101,7 +102,7 @@ const matchesFilter = (
   knownAgentIds: ReadonlySet<string>
 ): boolean => {
   if (filter === 'all') return true;
-  const isAgent = isMindroomKnownAgentForViewer(userId, viewerId, knownAgentIds);
+  const isAgent = isTrustedMindroomAgent(userId, viewerId, undefined, knownAgentIds);
   return filter === 'agents' ? isAgent : !isAgent;
 };
 
@@ -275,6 +276,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const tags = usePowerLevelTags(room);
   const me = client.getSafeUserId();
   const knownAgentIds = useKnownMindroomAgents();
+  useAgentTrustVersion(room?.roomId);
   const cache = useUserDirectoryCache();
   const directUsers = useDirectUsers();
 
@@ -347,7 +349,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
   const hasAgentModerator =
     roomGrantLevel !== undefined &&
     membersLoaded &&
-    hasModeratorMindroomAgent(room.getMembers(), me, levels, creators, roomGrantLevel);
+    hasModeratorMindroomAgent(room.getMembers(), me, levels, creators, roomGrantLevel, room);
   const grantModerator = grantOverride ?? (membersLoaded && !hasAgentModerator);
   const roleName = roomGrantLevel !== undefined ? grantRoleName(tags, roomGrantLevel, t) : '';
   const moderatorLabel =
@@ -848,11 +850,7 @@ export function InviteUserPrompt({ room, requestClose }: { room: Room; requestCl
                         <InviteDirectoryRow
                           key={row.user.userId}
                           row={row}
-                          isAgent={isMindroomKnownAgentForViewer(
-                            row.user.userId,
-                            me,
-                            knownAgentIds
-                          )}
+                          isAgent={isTrustedMindroomAgent(row.user.userId, me, room, knownAgentIds)}
                           authenticatedMedia={authenticatedMedia}
                           onInvite={() => void inviteUser(row, index)}
                         />

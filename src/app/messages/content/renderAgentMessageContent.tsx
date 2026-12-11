@@ -466,6 +466,7 @@ function AgentTextMessage({
           poke={todoPoke}
           ts={options.ts ?? mEvent?.getTs()}
           senderDisplayName={options.displayName}
+          senderId={mEvent?.getSender()}
         />
       );
     }
@@ -588,7 +589,8 @@ export const renderAgentMessageContent = (
           content,
           options.ts ?? mEvent?.getTs(),
           options.roomId ?? mEvent?.getRoomId(),
-          options.displayName
+          options.displayName,
+          mEvent?.getSender()
         )
       : null;
   if (notice) return notice;

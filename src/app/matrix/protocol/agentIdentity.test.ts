@@ -1,3 +1,4 @@
+import { isTrustedMindroomResponder } from './roomAgentTrust';
 import { KnownMembership } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
@@ -5,7 +6,6 @@ import {
   isMindroomAgentUserId,
   isMindroomAgentUserIdForViewer,
   isMindroomOwnerUserId,
-  isMindroomResponderForViewer,
 } from './agentIdentity';
 
 it('rejects malformed agent and viewer IDs', () => {
@@ -14,12 +14,12 @@ it('rejects malformed agent and viewer IDs', () => {
   expect(isMindroomAgentUserId([agent])).toBe(false);
   expect(isMindroomOwnerUserId(['@mindroom_router:example.org'])).toBe(false);
   expect(isMindroomAgentUserIdForViewer(agent, [viewer])).toBe(false);
-  expect(isMindroomResponderForViewer(agent, [viewer], new Set())).toBe(false);
+  expect(isTrustedMindroomResponder(agent, '@viewer:elsewhere.org')).toBe(false);
 });
 
-it('recognizes an explicitly trusted responder without a viewer ID', () => {
+it('requires a viewer even for an ID in the authenticated roster', () => {
   const agent = '@mindroom_helper:example.org';
-  expect(isMindroomResponderForViewer(agent, undefined, new Set([agent]))).toBe(true);
+  expect(isTrustedMindroomResponder(agent, undefined, undefined, new Set([agent]))).toBe(false);
 });
 
 describe('hasActiveMindroomAgent', () => {

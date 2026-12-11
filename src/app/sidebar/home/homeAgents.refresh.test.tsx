@@ -62,10 +62,12 @@ const room = (roomId: string, messages: MatrixEvent[]) =>
     myUserId: ME,
     isSpaceRoom: () => false,
     getMyMembership: () => 'join',
-    getMember: () => null,
+    getMember: (userId: string) =>
+      [HELPER, SCOUT].includes(userId) ? { userId, membership: 'join' } : null,
+    getMembers: () => [HELPER, SCOUT].map((userId) => ({ userId, membership: 'join' })),
     currentState: {
       getStateEvents: (type: string) =>
-        type === 'io.mindroom.server' ? [message(HELPER, 0), message(SCOUT, 0)] : [],
+        type === 'm.room.power_levels' ? [message(HELPER, 0), message(SCOUT, 0)] : [],
     },
     getLiveTimeline: () => ({
       getEvents: () => messages,
@@ -79,6 +81,7 @@ describe('useHomeAgents', () => {
     const lobby: MatrixEvent[] = [message(SCOUT, 100)];
     const rooms = [room('!lobby', lobby), room('!eng', [message(HELPER, 200)])];
     const mx = Object.assign(new EventEmitter(), {
+      getUserId: () => ME,
       getRoom: (roomId: string) => rooms.find((each) => each.roomId === roomId) ?? null,
       getAccountData: () => undefined,
     });
@@ -128,6 +131,7 @@ describe('useHomeAgents', () => {
     });
     const rooms = [room('!lobby', [answer]), room('!eng', [message(HELPER, 200)]), dm];
     const mx = Object.assign(new EventEmitter(), {
+      getUserId: () => ME,
       getRoom: (roomId: string) => rooms.find((each) => each.roomId === roomId) ?? null,
       getAccountData: () => ({ getContent: () => ({ [HELPER]: ['!dm'] }) }),
     });

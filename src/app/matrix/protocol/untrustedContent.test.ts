@@ -463,6 +463,7 @@ describe('room-aware metadata', () => {
     target.makeReplaced(replacement);
     try {
       bind(custom);
+      expect(isRoomOwnerUserId(room, custom)).toBe(false);
       expect(target.getContent()).toEqual({ body: 'edited' });
       bind(router);
       expect(target.getContent()).toEqual({ body: 'edited', [key]: { text: 'turn' } });

@@ -46,16 +46,10 @@ import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import {
-  isMindroomAgentUserIdForViewer,
-  isMindroomResponderForViewer,
-} from '../matrix/protocol/agentIdentity';
-import {
-  MINDROOM_ACCOUNTS_STATE_EVENT,
-  MINDROOM_ROUTER_STATE_EVENT,
-  boundRoomRoster,
-  trustedRoomAccountIds,
-  trustedRouterUserId,
-} from '../matrix/protocol/routerBinding';
+  isTrustedMindroomAgent,
+  isTrustedMindroomResponder,
+} from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -152,36 +146,13 @@ export const useTimelineEnvironment = () => {
 
 export type TimelineEnvironment = ReturnType<typeof useTimelineEnvironment>;
 
-/** Bound router account, joined roster accounts, viewer ID, and room compose permission. */
-export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<string>) => {
+/** Viewer, permissions and revisions for room-aware timeline projections. */
+export const useTrustedRoomAccounts = (room: Room) => {
   const mx = useMatrixClient();
-  const binding = useStateEvent(room, MINDROOM_ROUTER_STATE_EVENT);
-  const routerBinding = binding?.isRedacted() ? undefined : binding;
-  const powerLevels = usePowerLevelsContext();
-  const roomCreators = useRoomCreators(room);
-  const rawPowerLevels = useStateEvent(room, StateEvent.RoomPowerLevels)?.getContent();
-  const boundUserId = useMemo(
-    () => trustedRouterUserId(routerBinding, powerLevels, roomCreators, rawPowerLevels),
-    [routerBinding, powerLevels, roomCreators, rawPowerLevels]
-  );
-  const rosterEvent = useStateEvent(room, MINDROOM_ACCOUNTS_STATE_EVENT, boundUserId ?? null);
-  const roster = rosterEvent?.isRedacted() ? undefined : rosterEvent;
-  const rosterAccountIds = useMemo(
-    () => boundRoomRoster(boundUserId, roster),
-    [boundUserId, roster]
-  );
-  const [membershipRevision, refreshMembership] = useForceUpdate();
-  const joinedAccountIds = useMemo(() => {
-    void membershipRevision;
-    void rosterAccountIds;
-    return new Set(room.getJoinedMembers().map((m) => m.userId));
-  }, [room, membershipRevision, rosterAccountIds]);
-  const trustedAccountIds = useMemo(
-    () => trustedRoomAccountIds(boundUserId, rosterAccountIds, joinedAccountIds, ignoredUsersSet),
-    [boundUserId, rosterAccountIds, joinedAccountIds, ignoredUsersSet]
-  );
   const viewerId = mx.getUserId() ?? undefined;
-  const roomPermissions = useRoomPermissions(roomCreators, powerLevels);
+  const trustVersion = useAgentTrustVersion(); // Fork prefixes may use another room's roster.
+  const [membershipRevision, refreshMembership] = useForceUpdate();
+  const roomPermissions = useRoomPermissions(useRoomCreators(room), usePowerLevelsContext());
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const canCompose = !!viewerId && roomPermissions.event('m.room.message', viewerId) && !tombstone;
   useLayoutEffect(() => {
@@ -189,28 +160,26 @@ export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<
       if (
         member.roomId === room.roomId &&
         (member.membership === 'join') !== (previous === 'join') &&
-        (member.userId === boundUserId ||
-          rosterAccountIds.has(member.userId) ||
-          member.userId === viewerId ||
-          isMindroomAgentUserIdForViewer(member.userId, viewerId))
-      ) {
+        (member.userId === viewerId || isTrustedMindroomAgent(member.userId, viewerId, room))
+      )
         refreshMembership();
-      }
     };
     mx.on(RoomMemberEvent.Membership, onMembership);
     return () => void mx.removeListener(RoomMemberEvent.Membership, onMembership);
-  }, [mx, room.roomId, boundUserId, rosterAccountIds, refreshMembership, viewerId]);
-  return { trustedAccountIds, viewerId, canCompose, membershipRevision };
+  }, [mx, room, refreshMembership, viewerId]);
+  return { viewerId, canCompose, membershipRevision, trustVersion };
 };
 
 export const roomExpectsVoiceAnswer = (
   room: Room,
   viewerId: string | undefined,
-  trustedAccountIds: ReadonlySet<string>
+  ignored: ReadonlySet<string>
 ) =>
   room
     .getJoinedMembers()
-    .some(({ userId }) => isMindroomResponderForViewer(userId, viewerId, trustedAccountIds));
+    .some(
+      ({ userId }) => !ignored.has(userId) && isTrustedMindroomResponder(userId, viewerId, room)
+    );
 
 /** Stable getter for the open conversation's image slides. */
 export const useTimelineImageSlides = (opts: {

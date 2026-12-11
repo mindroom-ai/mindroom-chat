@@ -1,3 +1,4 @@
+import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import React from 'react';
 import { MatrixEvent, RoomMember, RoomMemberEvent, RoomState, type Room } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
@@ -37,6 +38,13 @@ const setRouterBinding = (router: string) => {
   powerLevelsContextMock.levels = { users: { [router]: 50 } };
   roomState.setStateEvents([
     new MatrixEvent({
+      type: 'm.room.power_levels',
+      room_id: roomState.roomId,
+      state_key: '',
+      sender: router,
+      content: { users: { [router]: 100 } },
+    }),
+    new MatrixEvent({
       type: 'io.mindroom.router',
       room_id: roomState.roomId,
       state_key: '',
@@ -64,13 +72,42 @@ vi.doMock('../../matrix/hooks/useRoomCreators', () => {
   const creators = new Set<string>();
   return { useRoomCreators: () => creators };
 });
+let disposeTrust: (() => void) | undefined;
+afterEach(() => {
+  disposeTrust?.();
+  disposeTrust = undefined;
+});
+
 const makeRoomWithState = (...args: Parameters<typeof makeRoom>) => {
   const room = makeRoom(...args);
-  Object.assign(room.getLiveTimeline(), { getState: () => roomState });
-  Object.assign(room.client, {
+  for (const userId of new Set([...(args[0]?.joinedMembers ?? []), CUSTOM_AGENT])) {
+    roomState.setStateEvents([
+      new MatrixEvent({
+        type: 'm.room.member',
+        room_id: roomState.roomId,
+        state_key: userId,
+        sender: userId,
+        content: { membership: args[0]?.joinedMembers?.includes(userId) ? 'join' : 'leave' },
+      }),
+    ]);
+  }
+  Object.assign(room, {
+    currentState: roomState,
+    myUserId: VIEWER,
+    getMember: roomState.getMember.bind(roomState),
     on: roomState.on.bind(roomState),
     removeListener: roomState.removeListener.bind(roomState),
   });
+  Object.assign(room.getLiveTimeline(), { getState: () => roomState });
+  Object.assign(room.client, {
+    getRoom: () => room,
+    getRooms: () => [room],
+    getUserId: () => VIEWER,
+    on: roomState.on.bind(roomState),
+    removeListener: roomState.removeListener.bind(roomState),
+  });
+  disposeTrust?.();
+  disposeTrust = registerTrustClient(room.client);
   return room;
 };
 
@@ -160,6 +197,7 @@ const changeMembership = (joined: string[], userId: string, membership: 'join' |
     content: { membership },
   });
   member.setMembershipEvent(event);
+  roomState.setStateEvents([event]);
   const listener = matrixClientMock.on.mock.calls.findLast(
     ([name]) => name === RoomMemberEvent.Membership
   )?.[1] as ((event: MatrixEvent, member: RoomMember, oldMembership: string) => void) | undefined;
@@ -197,18 +235,23 @@ describe('a voice echo in an open thread', () => {
     }
   });
 
-  it.each([true, false])('folds a joined agent echo only when listed (%s)', async (listed) => {
-    if (listed) setRoster([AGENT]);
-    const { renderer } = await openThread(ROUTER, AGENT);
-    try {
-      expect(getRenderedEventIds(renderer)).toEqual(
-        listed ? [threadId, '$voice'] : [threadId, '$voice', '$echo']
-      );
-      expect(transcripts(renderer)).toEqual(listed ? ['🎤 Invented words'] : []);
-    } finally {
-      act(() => renderer.unmount());
+  it.each([true, false])(
+    'folds a joined custom agent echo only when listed (%s)',
+    async (listed) => {
+      if (listed) setRoster([AGENT]);
+      const { renderer } = await openThread(ROUTER, CUSTOM_AGENT, {
+        joinedMembers: [VIEWER, CUSTOM_AGENT],
+      });
+      try {
+        expect(getRenderedEventIds(renderer)).toEqual(
+          listed ? [threadId, '$voice'] : [threadId, '$voice', '$echo']
+        );
+        expect(transcripts(renderer)).toEqual(listed ? ['🎤 Invented words'] : []);
+      } finally {
+        act(() => renderer.unmount());
+      }
     }
-  });
+  );
 
   it('folds a loaded echo when its roster sender joins and shows the row again on leave', async () => {
     const joinedMembers = [VIEWER];
@@ -298,7 +341,7 @@ describe('a voice echo in an open thread', () => {
     ['names no router', undefined],
     ['names another account', '@mindroom_router_lab1:example.org'],
   ])('keeps its own row when the room %s', async (_case, router) => {
-    const { renderer } = await openThread(router);
+    const { renderer } = await openThread(router, CUSTOM_AGENT);
     try {
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$voice', '$echo']);
       expect(transcripts(renderer)).toEqual([]);

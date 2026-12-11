@@ -305,8 +305,8 @@ describe('callTranscriptSpeakersTrusted', () => {
 
   it('distrusts an agent that attributes turns to another agent', () => {
     expect(trusted(AGENT, PERSON, OTHER_AGENT)).toBe(false);
-    // An agent account of another homeserver is an agent too, never a person.
-    expect(trusted(AGENT, PERSON, FOREIGN_AGENT)).toBe(false);
+    // A federated prefix alone does not classify a joined human speaker as an agent.
+    expect(trusted(AGENT, PERSON, FOREIGN_AGENT)).toBe(true);
   });
 
   it('allows a trusted custom agent to speak as itself, but not as a different agent', () => {

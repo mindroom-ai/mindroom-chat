@@ -50,8 +50,9 @@ enum PushedEvent {
         let rootId = ThreadSnapshot.threadRootId(of: event)
         let threadJsons = rootId == eventId ? jsons : (try? await room.loadOrFetchEventJsonWithRelations(eventId: rootId)) ?? []
         if let events = threadEvents(threadJsons) {
-            // An approval, question or voice echo may depend on the room's anchored roster.
-            await trustRead.value
+            if ThreadSnapshot.pushedRequiresRoomTrust(event, related: events.related, viewer: userId) {
+                await trustRead.value
+            }
             let pushed = threadSnapshot(events, trust: trust, userId: userId).pushed(eventId: eventId)
             switch pushed {
             case let .approval(card, actionable): return .approval(card, actionable: actionable, roomId: roomId)

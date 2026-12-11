@@ -5,6 +5,7 @@ import { forkPrefixThreadId } from '../../event-store/threads/threadFork';
 import { shouldRenderUnreadDividerAt } from '../../event-store/timeline/timelineScrollUtils';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import { inSameDay } from '../../lib/time';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -218,21 +219,28 @@ export const planWorkflowRunShelves = (rows: ShelfRows) =>
 
 export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
   const store = getWorkflowRunStore(useMatrixClient());
-  const { roomId } = rows;
+  const { roomId, viewerId } = rows;
+  const trustVersion = useAgentTrustVersion();
   const pluginConfig = usePluginClientConfig();
-  const segments = useMemo(
-    () =>
-      enabled
-        ? collectCandidates(rows, (event) => !!pickRenderer(pluginConfig, event, rows.viewerId))
-        : [],
-    [enabled, pluginConfig, rows]
-  );
+  const segments = useMemo(() => {
+    void trustVersion;
+    return enabled
+      ? collectCandidates(rows, (event) => !!pickRenderer(pluginConfig, event, viewerId))
+      : [];
+  }, [enabled, pluginConfig, rows, trustVersion, viewerId]);
   const hasRuns = segments.length > 0;
   const subscribe = useCallback(
     (listener: () => void) => (hasRuns ? store.subscribe(roomId, listener) : () => {}),
     [hasRuns, roomId, store]
   );
-  const getLive = useCallback((run: string) => store.get(roomId, run), [roomId, store]);
+  const getLive = useCallback(
+    (run: string) => {
+      void trustVersion;
+      const live = store.get(roomId, run);
+      return live && isTrustedMindroomAgent(live.sender, viewerId, roomId) ? live : undefined;
+    },
+    [roomId, store, trustVersion, viewerId]
+  );
   const getSnapshot = useCallback(
     () =>
       segments

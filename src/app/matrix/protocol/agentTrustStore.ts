@@ -13,8 +13,8 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import {
   isAgentTrustStateEvent,
   isAnchoredRoomAgent,
-  isRoomOwnerUserId,
   isTrustedMindroomAgent as trustsAgent,
+  isTrustedMindroomResponder as trustsResponder,
   roomBoundRoster,
 } from './roomAgentTrust';
 
@@ -174,31 +174,35 @@ const cachedAnchor: typeof isAnchoredRoomAgent = (room, sender, viewer) => {
   return !!bound && isAnchoredRoomAgent(room, sender, viewer, bound);
 };
 
-export const isTrustedMindroomAgent = (
-  sender: unknown,
-  viewerId: string | null | undefined,
-  context?: RoomTrustContext
-): boolean => {
-  if (!viewerId) return false;
-  const room = resolveRoom(context, viewerId);
-  const registered = room && roomForViewer(room.roomId, viewerId) === room;
-  return trustsAgent(
-    sender,
-    viewerId,
-    room,
-    knownAgents.get(viewerId),
-    registered ? cachedAnchor : undefined
-  );
-};
+const withTrustContext =
+  (check: typeof trustsAgent) =>
+  (sender: unknown, viewerId: string | null | undefined, context?: RoomTrustContext): boolean => {
+    if (!viewerId) return false;
+    const room = resolveRoom(context, viewerId);
+    const registered = room && roomForViewer(room.roomId, viewerId) === room;
+    return check(
+      sender,
+      viewerId,
+      room,
+      knownAgents.get(viewerId),
+      registered ? cachedAnchor : undefined
+    );
+  };
 
-export const isTrustedMindroomResponder = (
-  sender: unknown,
-  viewerId: string | null | undefined,
-  context?: RoomTrustContext
+export const isTrustedMindroomAgent = withTrustContext(trustsAgent);
+export const isTrustedMindroomResponder = withTrustContext(trustsResponder);
+
+/** Whether a joined or invited member is a trusted MindRoom agent for this room's viewer. */
+export const hasActiveRoomMindroomAgent = (
+  room: (Exclude<RoomTrustContext, string | null> & Pick<Room, 'getMembers'>) | null | undefined,
+  members: readonly Pick<RoomMember, 'membership' | 'userId'>[] = room?.getMembers?.() ?? []
 ): boolean =>
-  !!viewerId &&
-  isTrustedMindroomAgent(sender, viewerId, context) &&
-  !isRoomOwnerUserId(resolveRoom(context, viewerId), sender);
+  !!room &&
+  members.some(
+    ({ membership, userId }) =>
+      (membership === 'join' || membership === 'invite') &&
+      isTrustedMindroomAgent(userId, room.myUserId, room)
+  );
 
 /** Events without an explicit viewer must not borrow another account's room trust. */
 export const eventTrustContext = (roomId?: string): [string, Room?] | undefined => {

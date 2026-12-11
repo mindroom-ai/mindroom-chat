@@ -412,10 +412,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const { trustedAccountIds, viewerId, membershipRevision } = useTrustedRoomAccounts(
-    room,
-    ignoredUsersSet
-  );
+  const { viewerId, membershipRevision, trustVersion } = useTrustedRoomAccounts(room);
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
     const args = {
@@ -482,15 +479,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [drawnSecretRequestIds]
   );
   const voiceTranscripts = useVoiceTranscriptPlan(
-    useMemo(
-      () => ({
+    useMemo(() => {
+      void [trustVersion, membershipRevision];
+      return {
         events: threadEvents,
         getContent: getRowContent,
-        trustedAccountIds,
+        room,
         ignored: ignoredUsersSet,
         revealed,
         viewerId,
-        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, trustedAccountIds),
+        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, ignoredUsersSet),
         hasThreadReplies: (event: MatrixEvent) => {
           const id = event.getId();
           return (
@@ -498,32 +496,42 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             (!!id && (room.getThread(id)?.length ?? 0) > 0)
           );
         },
-      }),
-      [threadEvents, getRowContent, trustedAccountIds, ignoredUsersSet, revealed, viewerId, room]
-    )
+      };
+    }, [
+      threadEvents,
+      getRowContent,
+      ignoredUsersSet,
+      revealed,
+      viewerId,
+      room,
+      trustVersion,
+      membershipRevision,
+    ])
   );
   const { forksByPoint } = feature;
   const modelChanges = useModelChangePlan(
-    useMemo(
-      () => ({
+    useMemo(() => {
+      void [trustVersion, membershipRevision];
+      return {
         events: threadEvents,
         getContent: getRowContent,
-        trustedAccountIds,
+        room,
         ignored: ignoredUsersSet,
         viewerId,
         keeps: (id: string) => revealed.has(id) || isHiddenByPluginId(id) || forksByPoint.has(id),
-      }),
-      [
-        threadEvents,
-        getRowContent,
-        trustedAccountIds,
-        ignoredUsersSet,
-        viewerId,
-        revealed,
-        isHiddenByPluginId,
-        forksByPoint,
-      ]
-    )
+      };
+    }, [
+      threadEvents,
+      getRowContent,
+      room,
+      membershipRevision,
+      trustVersion,
+      ignoredUsersSet,
+      viewerId,
+      revealed,
+      isHiddenByPluginId,
+      forksByPoint,
+    ])
   );
   const replyCards = useReplyCardPlan(
     room,

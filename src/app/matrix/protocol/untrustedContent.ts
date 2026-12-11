@@ -35,21 +35,29 @@ const isOptionalString = (value: unknown): boolean =>
 
 // Test fixtures with synthetic events and no Matrix client can still supply a prefix-only viewer.
 const fixtureViewers = new Set<string>();
+const senderTrust = new Map<string, { version: number; trusted: boolean }>();
+let checkingTrust = false;
+
 export const trustAgentsOfViewer = (userId: string): void => {
   fixtureViewers.add(userId);
+  senderTrust.clear();
 };
-let checkingTrust = false;
 
 export const isTrustedAgentSender = (sender: unknown, roomId?: string): boolean => {
   if (typeof sender !== 'string' || checkingTrust) return false;
+  const version = getAgentTrustVersion(roomId);
+  const key = `${roomId ?? ''}\0${sender}`;
+  const cached = senderTrust.get(key);
+  if (cached?.version === version) return cached.trusted;
   checkingTrust = true;
   try {
     const context = eventTrustContext(roomId);
-    if (context) return isTrustedMindroomAgent(sender, ...context);
-    for (const viewer of fixtureViewers) {
-      if (isMindroomAgentUserIdForViewer(sender, viewer)) return true;
-    }
-    return false;
+    const trusted = context
+      ? isTrustedMindroomAgent(sender, ...context)
+      : [...fixtureViewers].some((viewer) => isMindroomAgentUserIdForViewer(sender, viewer));
+    if (senderTrust.size >= 2048) senderTrust.clear();
+    senderTrust.set(key, { version, trusted });
+    return trusted;
   } finally {
     checkingTrust = false;
   }
@@ -136,6 +144,12 @@ export const sanitizeContent = (
   const restored = withToolMarkersRestored(sanitizeLayers(content, (layer) => layer));
   return fromAgent ? restored : sanitizeLayers(restored, withoutAgentKeys);
 };
+
+export const sanitizeContentForSender = (
+  content: unknown,
+  sender: unknown,
+  trusted: boolean
+): IContent => sanitizeContent(content, trusted, isMindroomAgentUserId(sender));
 
 /** Whether the content needs no change, checked without copying: the common case. */
 const isClean = (content: unknown, event: MatrixEvent): boolean => {

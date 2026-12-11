@@ -1,3 +1,4 @@
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   EventType,
   RelationType,
@@ -64,7 +65,18 @@ const event = (
   }) as unknown as MatrixEvent;
 
 const room = (roomId: string, spec: RoomSpec = {}) => {
-  const { agents = [], messages = [], threads = {}, members = {}, state = {}, count = 3 } = spec;
+  const {
+    agents = [],
+    messages = [],
+    threads = {},
+    members: suppliedMembers = {},
+    state = {},
+    count = 3,
+  } = spec;
+  const members: NonNullable<RoomSpec['members']> = Object.assign(
+    Object.fromEntries(agents.map((id) => [id, 'join'])),
+    suppliedMembers
+  );
   const toEvents = (entries: MessageSpec[]) =>
     entries.map((e) =>
       Array.isArray(e) ? event(e[0], e[1]) : event(e.sender, e.ts, e.title ? TITLE : {}, e)
@@ -88,7 +100,7 @@ const room = (roomId: string, spec: RoomSpec = {}) => {
       const known = members[userId];
       if (!known) return null;
       return typeof known === 'string'
-        ? { membership: known }
+        ? { membership: known, getMxcAvatarUrl: () => null }
         : { ...known, getMxcAvatarUrl: () => null };
     },
     getMembers: () =>
@@ -117,6 +129,7 @@ const room = (roomId: string, spec: RoomSpec = {}) => {
 
 const client = (rooms: Room[], direct: unknown = {}) =>
   ({
+    getUserId: () => ME,
     getRoom: (roomId: string) => rooms.find((r) => r.roomId === roomId) ?? null,
     getAccountData: () => ({ getContent: () => direct }),
   }) as unknown as MatrixClient;
@@ -145,6 +158,16 @@ const thread = (
 const ids = (rooms: Room[]) => rooms.map((r) => r.roomId);
 
 describe('readHomeAgents', () => {
+  it('lists an authenticated custom agent without any published server or shared room', () => {
+    const custom = '@helper:example.org';
+    setKnownMindroomAgents(ME, new Set([custom, '@foreign:elsewhere.org']));
+    try {
+      expect(readHomeAgents(client([]), [], []).map((agent) => agent.userId)).toEqual([custom]);
+    } finally {
+      setKnownMindroomAgents(ME, new Set());
+    }
+  });
+
   it('ranks agents and rooms by own answers, excluding router and non-answer events', () => {
     const rooms = [
       room('!lobby', {

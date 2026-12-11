@@ -1,6 +1,5 @@
 import { isRecord } from '../../lib/isRecord';
 import { isUserId } from '../matrix';
-import { isMindroomAgentUserId } from './agentIdentity';
 import { isTrustedMindroomAgent, type RoomTrustContext } from './agentTrustStore';
 import { MAX_CALL_SECONDS, readCallNotes } from './callRow';
 
@@ -162,10 +161,7 @@ export const callTranscriptSpeakersTrusted = (
   isTrustedMindroomAgent(poster, viewer, room) &&
   transcript.turns.every(
     ({ sender }) =>
-      sender === poster ||
-      (!isMindroomAgentUserId(sender) &&
-        !isTrustedMindroomAgent(sender, viewer, room) &&
-        isMember(sender))
+      sender === poster || (!isTrustedMindroomAgent(sender, viewer, room) && isMember(sender))
   );
 
 /**

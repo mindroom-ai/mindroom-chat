@@ -1,6 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { isUserId } from '../../lib/matrixIds';
-import { getMxIdServer } from '../matrix';
+import { getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { StateEvent } from '../types/room';
 import { isMindroomAgentUserIdForViewer, isMindroomOwnerUserId } from './agentIdentity';
 import { parsePowerLevels } from './powerLevels';
@@ -49,7 +48,15 @@ export const isMemberJoinedOrUnloaded = (room: TrustRoom, userId: string): boole
 
 export const isRoomOwnerUserId = (room: TrustRoom | null | undefined, userId: unknown): boolean =>
   typeof userId === 'string' &&
-  (isMindroomOwnerUserId(userId) || (!!room && roomBoundRoster(room)?.ownerUserId === userId));
+  (isMindroomOwnerUserId(userId) || (!!room && isAnchoredRoomOwner(room, userId)));
+
+const isAnchoredRoomOwner = (room: TrustRoom, userId: string): boolean => {
+  const bound = roomBoundRoster(room);
+  return (
+    bound?.ownerUserId === userId &&
+    isMindroomAgentUserIdForViewer(bound.boundUserId, room.myUserId)
+  );
+};
 
 export const isAnchoredRoomAgent = (
   room: TrustRoom,
@@ -84,6 +91,8 @@ export const isTrustedMindroomResponder = (
   userId: unknown,
   viewerId: string | null | undefined,
   room?: TrustRoom | null,
-  knownAgentIds?: ReadonlySet<string>
+  knownAgentIds?: ReadonlySet<string>,
+  isAnchored = isAnchoredRoomAgent
 ): boolean =>
-  isTrustedMindroomAgent(userId, viewerId, room, knownAgentIds) && !isRoomOwnerUserId(room, userId);
+  isTrustedMindroomAgent(userId, viewerId, room, knownAgentIds, isAnchored) &&
+  !isRoomOwnerUserId(room?.myUserId === viewerId ? room : undefined, userId);

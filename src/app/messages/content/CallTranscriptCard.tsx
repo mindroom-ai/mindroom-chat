@@ -78,7 +78,6 @@ const useSpeakersFromServer = (
   useEffect(() => {
     if (!roomId || !unlistedKey) return undefined;
     let current = true;
-    void trustVersion;
     const counted = speakerMemberships({ callId });
     const asked = unlistedKey.split('\0').map((userId) =>
       client.getStateEvent(roomId, EventType.RoomMember, userId).then(

@@ -130,7 +130,7 @@ describe('useAgentRoomState', () => {
   });
 
   it('rejects a federated trusted-roster publisher on io.mindroom.server while active_runs accepts a trusted custom-username agent', async () => {
-    const federatedAdmin = '@admin:evil.example';
+    const steward = '@mindroom_router:example.org';
     const federatedPublisher = '@remote_bot:evil.example';
     const jarvis = '@jarvis:example.org';
     const roomId = '!fed:evil.example';
@@ -155,16 +155,16 @@ describe('useAgentRoomState', () => {
 
     await room.addLiveEvents(
       [
-        ev('m.room.power_levels', '', federatedAdmin, {
+        ev('m.room.power_levels', '', steward, {
           users_default: 0,
           state_default: 50,
-          users: { [federatedAdmin]: 100 },
+          users: { [steward]: 100 },
         }),
-        ev('m.room.member', federatedAdmin, federatedAdmin, { membership: 'join' }),
+        ev('m.room.member', steward, steward, { membership: 'join' }),
         ev('m.room.member', federatedPublisher, federatedPublisher, { membership: 'join' }),
         ev('m.room.member', jarvis, jarvis, { membership: 'join' }),
-        ev(MINDROOM_ROUTER_STATE_EVENT, '', federatedAdmin, { user_id: federatedAdmin }),
-        ev(MINDROOM_ACCOUNTS_STATE_EVENT, federatedAdmin, federatedAdmin, {
+        ev(MINDROOM_ROUTER_STATE_EVENT, '', steward, { user_id: steward }),
+        ev(MINDROOM_ACCOUNTS_STATE_EVENT, steward, steward, {
           accounts: [federatedPublisher, jarvis],
         }),
         ev(MINDROOM_SERVER_EVENT, federatedPublisher, federatedPublisher, {

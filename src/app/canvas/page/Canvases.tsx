@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
-import { KnownMembership, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  KnownMembership,
+  RoomEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -118,6 +124,24 @@ export function Canvases() {
     events: Map<string, Promise<MatrixEvent | undefined> | null>;
   }>(undefined);
   useEffect(() => {
+    if (!pins.length) return undefined;
+    const onRedaction = (event: MatrixEvent, room: Room | undefined) => {
+      if (!event.isRedaction()) return;
+      const target = event.event.redacts ?? event.getWireContent().redacts;
+      if (pins.some(({ roomId, canvasId }) => roomId === room?.roomId && canvasId === target)) {
+        if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
+        if (typeof target === 'string') fetched.current.events.set(target, null);
+      }
+    };
+    // Timeline covers detached targets; Redaction also covers pending local events.
+    mx.on(RoomEvent.Timeline, onRedaction);
+    mx.on(RoomEvent.Redaction, onRedaction);
+    return () => {
+      mx.off(RoomEvent.Timeline, onRedaction);
+      mx.off(RoomEvent.Redaction, onRedaction);
+    };
+  }, [mx, pins]);
+  useEffect(() => {
     if (!entries) return undefined;
     if (fetched.current?.client !== mx) fetched.current = { client: mx, events: new Map() };
     const { events } = fetched.current;
@@ -131,10 +155,10 @@ export function Canvases() {
       const room = mx.getRoom(roomId);
       if (!room) continue;
       if (!events.has(canvasId)) events.set(canvasId, loadCanvasEvent(mx, room, canvasId));
-      events
-        .get(canvasId)
+      const pending = events.get(canvasId);
+      pending
         ?.then((event) => {
-          if (!active) return undefined;
+          if (!active || events.get(canvasId) !== pending) return undefined;
           const write = event && recordCanvasEvent(mx, event);
           if (!event || write) events.set(canvasId, null);
           return write;

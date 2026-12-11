@@ -4,7 +4,7 @@ import { waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionId } from '../../matrix/session/sessions';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   cancelOpen: vi.fn(),
   rooms: new Map<string, { membership: string; name: string }>(),
   pinEvents: new WeakMap<object, MatrixEvent>(),
+  listeners: new Map<string, (event: MatrixEvent, room: { roomId: string }) => void>(),
 }));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => {
@@ -39,6 +40,8 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => {
     getSafeUserId: () => VIEWER,
     getHomeserverUrl: () => HOMESERVER,
     setAccountData: mocks.setAccountData,
+    on: mocks.listeners.set.bind(mocks.listeners),
+    off: mocks.listeners.delete.bind(mocks.listeners),
     getAccountData: () => (mocks.pins ? { getContent: () => mocks.pins } : undefined),
     getRoom: (roomId: string) => {
       const room = mocks.rooms.get(roomId);
@@ -348,6 +351,27 @@ describe('Canvases', () => {
 
     act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
     await waitFor(() => expect(titles()).toEqual(['Shared plan']));
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not revive a detached pin redacted before its sender becomes trusted', async () => {
+    const sender = '@planner:example.org';
+    mocks.load.mockResolvedValue(pinnedEvent(sender));
+    mocks.pins = { canvases: [{ room_id: pinRoom, event_id: '$elsewhere' }] };
+    await render();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    const redaction = new MatrixEvent({
+      type: 'm.room.redaction',
+      room_id: pinRoom,
+      redacts: '$elsewhere',
+      sender: VIEWER,
+    });
+    await act(async () => {
+      mocks.listeners.get(RoomEvent.Timeline)?.(redaction, { roomId: pinRoom });
+      setKnownMindroomAgents(VIEWER, new Set([sender]));
+    });
+    expect(await listCanvases(SESSION)).toEqual([]);
+    expect(titles()).toEqual([]);
     expect(mocks.load).toHaveBeenCalledTimes(1);
   });
 

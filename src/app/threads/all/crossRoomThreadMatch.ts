@@ -126,7 +126,17 @@ export const createCrossRoomThreadMatcher = ({
           entry.rootSenderId,
           getThreadRecordPeopleIds(entry.threadRecord)
         );
-        if (!matchesTriState(isAgentThread(people, viewerUserId, room?.kind === 'agent-dm'), agent))
+        if (
+          !matchesTriState(
+            isAgentThread(
+              people,
+              viewerUserId,
+              room?.kind === 'agent-dm',
+              room?.room ?? entry.roomId
+            ),
+            agent
+          )
+        )
           return false;
         if (fromTerms.length > 0) {
           const { lastSenderId, lastSenderDisplayName } = entry.threadRecord.presentation;

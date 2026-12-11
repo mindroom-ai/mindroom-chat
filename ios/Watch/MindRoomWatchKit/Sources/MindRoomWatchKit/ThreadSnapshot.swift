@@ -425,6 +425,25 @@ extension ThreadSnapshot {
         return .message
     }
 
+    /// Ordinary messages use the same notification fallback regardless of the room's roster.
+    /// Questions depend on the conversation; a prefixed approval only needs the roster if a
+    /// newer custom sender could supply the pending card instead.
+    public static func pushedRequiresRoomTrust(_ event: JSON, related: [JSON], viewer: String) -> Bool {
+        let sender = event["sender"] as? String
+        guard let sender, MindRoomAgent.sameServer(sender, viewer) else { return false }
+        if event["type"] as? String == ApprovalCard.eventType {
+            if !MindRoomAgent.isAgent(sender, viewer: viewer) { return true }
+            return related.contains { other in
+                guard let otherSender = other["sender"] as? String else { return false }
+                return other["type"] as? String == ApprovalCard.eventType && other.replacedEventId == nil
+                    && !other.isRedacted && other.timestamp >= event.timestamp
+                    && MindRoomAgent.sameServer(otherSender, viewer) && !MindRoomAgent.isAgent(otherSender, viewer: viewer)
+            }
+        }
+        guard event["type"] as? String == "m.room.message", let id = event.eventId else { return false }
+        return Question.parse(event, latestEdit: shownEdits(of: [event], among: related)[id]) != nil
+    }
+
     /// The event a push is about: the message an edit replaces, else the event itself. The homeserver names the
     /// edit that finished an agent's reply (it does not notify for the unfinished reply), not the reply.
     public static func pushedEventId(of event: JSON) -> String {
