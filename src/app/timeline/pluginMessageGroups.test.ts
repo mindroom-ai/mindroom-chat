@@ -113,6 +113,33 @@ it('uses the trimmed key of the winning renderer and latest edit, skipping hidde
   expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
 });
 
+it('keeps a finishing reply standalone in its thread, even after an ordinary correction', () => {
+  const threadContent = withRelation('m.thread');
+  const head = event('$head', { content: threadContent });
+  const tail = event('$barrier', {
+    content: { ...threadContent, 'io.mindroom.stream_status': 'streaming' },
+  });
+  const next = event('$next', { origin_server_ts: START + 100 });
+  const input = { ...rows([head, tail, next]), threadId: '$root' };
+  expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
+
+  const finish = edit();
+  finish.event.origin_server_ts = START + 200;
+  finish.event.content!['m.new_content'] = { ...content, 'io.mindroom.stream_status': 'completed' };
+  const correction = edit();
+  correction.event.event_id = '$correction';
+  correction.event.origin_server_ts = START + 300;
+  input.timelineSetFor = (e) =>
+    e === tail
+      ? set((_, relation) =>
+          relation === 'm.replace' ? { getRelations: () => [finish, correction] } : undefined
+        )
+      : emptySet;
+  const plan = planPluginMessageGroups(input, undefined);
+  expect(plan.byAnchor.size).toBe(0);
+  expect(plan.hiddenEventIds.has('$barrier')).toBe(false);
+});
+
 const sendState = (status: EventStatus) => (e: MatrixEvent) => {
   e.setStatus(status);
 };

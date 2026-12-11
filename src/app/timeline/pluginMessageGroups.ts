@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { EventStatus, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
+import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
@@ -182,6 +183,14 @@ export const planPluginMessageGroups = (
       content.msgtype === 'm.bad.encrypted' ||
       readReplyPhase(content) === 'live' ||
       rows.isQuietMarker?.(event)
+    )
+      return flush();
+
+    // The open thread's completion notice and finish receipt track the reply's own row.
+    if (
+      rows.threadId &&
+      event.threadRootId === rows.threadId &&
+      getFinishingEdit(event, { timelineSet })
     )
       return flush();
 

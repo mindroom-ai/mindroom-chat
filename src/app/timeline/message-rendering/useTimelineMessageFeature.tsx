@@ -538,6 +538,30 @@ export const useTimelineMessageFeature = ({
     },
     [navigateRoomThread, room.roomId]
   );
+  // Classic view shows thread replies in the room. The quote opens the thread, and a
+  // plugin group of replies from the same thread needs it only once.
+  const renderThreadRootQuote = useCallback(
+    ({ event, eventId, timelineSet }: TimelineMessageRow, data: TimelineMessageData) => {
+      const rootId = event.threadRootId;
+      if (
+        threadId ||
+        !showThreadRepliesInRoom ||
+        !rootId ||
+        rootId === eventId ||
+        captionShowsHiddenPaste(data.pasteAttachments, eventId, rootId)
+      )
+        return undefined;
+      return (
+        <Reply
+          room={room}
+          replyEventId={rootId}
+          timelineSet={timelineSet}
+          onClick={() => navigateRoomThread(room.roomId, rootId)}
+        />
+      );
+    },
+    [navigateRoomThread, room, showThreadRepliesInRoom, threadId]
+  );
 
   /**
    * The quiet marker line a row renders as (`readQuietMarker`), or null. Reads the content the row
@@ -739,19 +763,6 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      // The classic view shows thread replies in the room; each quotes its thread's root, and the
-      // quote opens the thread.
-      const rootInline =
-        event.threadRootId &&
-        captionShowsHiddenPaste(data.pasteAttachments, eventId, event.threadRootId);
-      const threadQuoteRootId =
-        !threadId &&
-        showThreadRepliesInRoom &&
-        !replyEventId &&
-        !rootInline &&
-        event.threadRootId !== eventId
-          ? event.threadRootId
-          : undefined;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -905,14 +916,9 @@ export const useTimelineMessageFeature = ({
                       : data.handleOpenReply
                   }
                 />
-              ) : threadQuoteRootId ? (
-                <Reply
-                  room={room}
-                  replyEventId={threadQuoteRootId}
-                  timelineSet={row.timelineSet}
-                  onClick={() => navigateRoomThread(room.roomId, threadQuoteRootId)}
-                />
-              ) : undefined
+              ) : (
+                renderThreadRootQuote(row, data)
+              )
             }
             reactions={
               kind !== 'sticker' ? (
@@ -1040,6 +1046,7 @@ export const useTimelineMessageFeature = ({
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
+      renderThreadRootQuote,
       room,
       roomMembersReady,
       roomState,
@@ -1100,6 +1107,7 @@ export const useTimelineMessageFeature = ({
             dateFormatString,
             onUserClick: openSenderProfile,
             onUsernameClick: openSenderProfile,
+            reply: renderThreadRootQuote(row, data),
           },
           renderedEvents: renderedEventsRef.current,
           renderMember: (memberRow, groupTail) => renderMessageRow(memberRow, data, { groupTail }),
@@ -1118,6 +1126,7 @@ export const useTimelineMessageFeature = ({
       messageLayout,
       messageSpacing,
       renderMessageRow,
+      renderThreadRootQuote,
       room,
       threadId,
     ]

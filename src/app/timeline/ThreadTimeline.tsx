@@ -89,7 +89,11 @@ import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import { usePluginGroupPlan } from './pluginMessageGroups';
-import { useThreadTurnFolds, useTurnBreakRowMeasurements } from './useThreadTurnFolds';
+import {
+  isTurnAnswer,
+  useThreadTurnFolds,
+  useTurnBreakRowMeasurements,
+} from './useThreadTurnFolds';
 import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
 import { columnWrapCharsForWidth } from './timelineRowEstimate';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
@@ -672,32 +676,34 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ),
     !findSearching
   );
-  // A matching renderer keeps its row out of closed turns. Use the same normalized content
-  // for grouped anchors, so a TurnBreak can only occur at a row the group did not absorb.
-  const getTurnRowContent = useMemo(
-    () =>
-      pluginGroups.byAnchor.size === 0
-        ? getRowContent
-        : (event: MatrixEvent) =>
-            pluginGroups.byAnchor.get(event.getId() ?? '')?.members[0].pluginEvent.content ??
-            getRowContent(event),
-    [getRowContent, pluginGroups.byAnchor]
-  );
+  // A matching renderer keeps its row out of closed turns. Use the same normalized content for
+  // every member, including when a tail determines where the turn's answer is.
+  const getTurnRowContent = useMemo(() => {
+    if (pluginGroups.byAnchor.size === 0) return getRowContent;
+    const groupedContent = new Map<MatrixEvent, Record<string, unknown>>();
+    for (const { members } of pluginGroups.byAnchor.values()) {
+      for (const { event, pluginEvent } of members) groupedContent.set(event, pluginEvent.content);
+    }
+    return (event: MatrixEvent) => groupedContent.get(event) ?? getRowContent(event);
+  }, [getRowContent, pluginGroups.byAnchor]);
   const groupedTailIds = pluginGroups.byAnchor.size ? pluginGroups.hiddenEventIds : undefined;
-  const isTurnRowSkipped = useCallback(
+  const isHiddenBeforeTurnFolds = useCallback(
     (event: MatrixEvent) =>
       !!silentRuns?.breaks.has(event.getId() ?? '') ||
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
       workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
-      !!groupedTailIds?.has(event.getId() ?? '') ||
       isHiddenBeforeFolding(event),
-    [
-      isHiddenBeforeFolding,
-      silentRuns,
-      threadSummaryTimeline,
-      workflowRunShelves.hiddenEventIds,
-      groupedTailIds,
-    ]
+    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+  );
+  const isTurnRowSkipped = useMemo(
+    () =>
+      groupedTailIds
+        ? (event: MatrixEvent) =>
+            isHiddenBeforeTurnFolds(event) ||
+            (groupedTailIds.has(event.getId() ?? '') &&
+              !isTurnAnswer(event, getTurnRowContent, isTurnQuietMarker))
+        : isHiddenBeforeTurnFolds,
+    [getTurnRowContent, groupedTailIds, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
   const { jobs: backgroundJobs } = useRoomBackgroundJobs(room);
   const backgroundState = useMemo(
@@ -960,8 +966,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
-      isTurnRowSkipped(event) || secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
-    [isTurnRowSkipped, secretRequestTimeline.hiddenEventIds]
+      isHiddenBeforeTurnFolds(event) ||
+      !!groupedTailIds?.has(event.getId() ?? '') ||
+      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
+    [groupedTailIds, isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
   const replyAbove = useThreadReplyAbove({
     viewKey,

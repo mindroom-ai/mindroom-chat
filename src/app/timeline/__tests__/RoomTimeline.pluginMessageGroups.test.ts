@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import React from 'react';
 import { MatrixEventEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
@@ -15,6 +16,7 @@ import {
   makeEvent,
   makeRoom,
   makeTimeline,
+  navigateRoomThreadMock,
   roomTimelineVirtualizerState,
   threadLastActivityTsMapMock,
   threadRenderStateMock,
@@ -122,6 +124,18 @@ it('keeps the anchor chrome and reveals a previously absorbed tail on a permalin
   expect(drawn()).toContain('$tail');
 });
 
+it('quotes the shared thread root once in Classic view and opens the thread from it', async () => {
+  const Message = await getMessage();
+  const { Reply } = await import('../../messages/reply/Reply');
+  await mount([row('$head', { threadRootId: rootId }), row('$tail', { threadRootId: rootId })]);
+  expect(groups()).toEqual(['$head $tail']);
+  const anchor = view.root.findAllByType(Message).find(({ props }) => props.grouped);
+  const quote = anchor!.findByType(Reply);
+  expect(quote.props.replyEventId).toBe(rootId);
+  act(() => (quote.props.onClick as () => void)());
+  expect(navigateRoomThreadMock).toHaveBeenCalledWith('!room:example.org', rootId);
+});
+
 it('falls back to every member independently after a group crashes', async () => {
   const Message = await getMessage();
   groupRendererMock.renderer!.group!.Component = () => {
@@ -208,4 +222,24 @@ it('keeps the groups and the closed turn break in their own rows', async () => {
   expect(drawn()).toEqual([rootId, '$a', '$c']);
   act(() => (fold.props.onToggle as () => void)());
   expect(drawn()).toEqual([rootId, '$a', '$work1', '$work2', '$c']);
+});
+
+it("keeps rows after a group's run reply visible in the turn", async () => {
+  const reply = (id: string, extra: Record<string, unknown> = {}) =>
+    row(id, { threadRootId: rootId, content: { msgtype: 'm.text', body: id, ...extra } });
+  await mount(
+    [
+      reply('$head', { batch: 'sample' }),
+      reply('$run', {
+        batch: 'sample',
+        [AI_RUN_METADATA_KEY]: { version: 1, status: 'completed' },
+      }),
+      reply('$after1'),
+      reply('$after2'),
+      reply('$after3'),
+    ],
+    { thread: true }
+  );
+  expect(groups()).toEqual(['$head $run']);
+  expect(drawn()).toEqual([rootId, '$head', '$after1', '$after2', '$after3']);
 });

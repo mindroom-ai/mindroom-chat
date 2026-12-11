@@ -381,8 +381,10 @@ Activity, the Threads page and Compact's thread cards still list the message, Ac
 `group: { key, Component }` can combine two or more adjacent matches into one row in a room or an open thread. The host applies account and deployment plugin preferences, sender trust and `match` in the usual order. Only the winning renderer's `key(event)` runs, with the latest edited content. It must be pure and synchronous. Keys are trimmed; undefined or blank leaves the message standalone. A throw or other return type is logged once per plugin tag and leaves the row standalone too.
 
 A group shares the same renderer instance, key, sender, room, thread and fork prefix. It never crosses a date, author-time, unread or fold boundary, or reaches beyond the loaded room window. State and non-message rows, redactions, unreadable messages or newer edits, pending or failed sends, streaming replies, thread roots or messages with thread replies, genuine reply quotes, reactions (or an unavailable relation index), quiet markers and rows with host overlays stay separate. So do messages being edited, fork points, and targets revealed by a permalink, jump, or Find. Grouping pauses during Find and in latest-first room order. Singletons still use the single-event renderer.
+A reply with a finishing edit stays separate in an open thread so its completion notice and read receipt still work.
 
 `Component` receives `{ events: readonly PluginEvent[] }`, including the head, in chronological order. The row uses the head's identity, avatar, sender and timestamp under the normal author-collapse and layout rules. It has no single-message toolbar, context menu, reply details or live chip, and the host does not clip the group or add an originals toggle. If the group component crashes, the host logs and reports the plugin failure and displays every member through its normal individual row, retrying the group when its component, members or content change.
+In Classic view, a group of thread replies quotes the thread root once, and the quote opens the thread.
 
 ## Message body formatters
 

@@ -543,16 +543,17 @@ test('groups adjacent matches, but keeps singletons and reveals a linked member'
       msgtype: 'm.text',
       body: 'Batch test',
     });
-    const send = (body: string, batch?: string) =>
-      sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    const send = (body: string, batch?: string, sender = agent) =>
+      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
         msgtype: 'm.text',
         body,
         'com.example.batch': batch,
         'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
       });
+    await send('Earlier message from the same sender');
     const head = await send('First entry', 'sample');
     const tail = await send('Second entry', 'sample');
-    const boundary = await send('Ordinary message');
+    const boundary = await send('Ordinary message', undefined, person);
     const single = await send('Single entry', 'sample');
     await signIn(page, data);
     await page.goto(threadPath({ ...data, rootId }));
@@ -565,8 +566,12 @@ test('groups adjacent matches, but keeps singletons and reveals a linked member'
     await expect(row(page, boundary)).toContainText('Ordinary message');
     await expect(row(page, single).locator('[data-example-batch-item]')).toHaveText('Single entry');
     await expect(page.locator('[data-example-batch-group]')).toHaveCount(1);
-    await expect(anchor.locator('[data-message-sender-line] time')).toBeVisible();
+    await expect(anchor.locator('[data-message-sender-line]')).toHaveCount(0);
+    await anchor.focus();
+    await expect(anchor.locator('time')).toBeVisible();
+    await anchor.blur();
     await anchor.hover();
+    await expect(anchor.locator('time')).toBeVisible();
     await expect(anchor.locator('[data-message-toolbar]')).toHaveCount(0);
     await anchor.click({ button: 'right' });
     await anchor.press('Shift+F10');
@@ -578,4 +583,66 @@ test('groups adjacent matches, but keeps singletons and reveals a linked member'
     );
     await expect(row(page, tail).locator('[data-example-batch-item]')).toHaveText('Second entry');
     await expect(page.locator('[data-example-batch-group]')).toHaveCount(0);
+  }));
+
+test('notifies and reads a finishing batch match away from the live end', ({ browser }) =>
+  onBuild(browser, {}, async (page, data) => {
+    const { roomId, person, agent } = data;
+    const send = (sender: typeof agent, body: string, extra = {}) =>
+      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
+        msgtype: 'm.text',
+        body,
+        ...extra,
+      });
+    const rootId = await send(person, 'Batch completion test');
+    const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const batch = { 'com.example.batch': 'sample' };
+    await send(agent, 'Earlier batch entry', { ...inThread, ...batch });
+    const replyId = await send(agent, 'Working on the batch', {
+      ...inThread,
+      ...batch,
+      'io.mindroom.stream_status': 'streaming',
+    });
+    for (let i = 1; i <= 24; i += 1) {
+      await send(person, `Entry ${i} uploaded.\nThe file is ready.\nReview is pending.`, inThread);
+    }
+    await signIn(page, data);
+    await page.goto(threadPath({ ...data, rootId }));
+    await expect(page.getByRole('button', { name: /is replying above/ })).toBeVisible({
+      timeout: 60_000,
+    });
+    const scroll = page.locator('[data-timeline-rows][data-thread-count]').locator('xpath=../..');
+    await scroll.hover();
+    await page.mouse.wheel(0, -200);
+    const latest = page.getByRole('button', { name: 'Jump to Latest' });
+    await expect(latest).toBeVisible();
+
+    const finishId = await send(agent, '* Batch complete', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Batch complete',
+        ...batch,
+        'io.mindroom.stream_status': 'completed',
+      },
+    });
+    const notice = page.getByRole('button', { name: /finished · View/ });
+    await expect(notice).toBeVisible();
+    const receipt = page.waitForResponse((response) => {
+      const req = response.request();
+      return (
+        req.method() === 'POST' &&
+        /\/receipt\/m\.read(?:\.private)?\//.test(req.url()) &&
+        req.url().endsWith(`/${encodeURIComponent(finishId)}`) &&
+        (req.postDataJSON() as { thread_id?: string } | null)?.thread_id === rootId
+      );
+    });
+    await page.mouse.wheel(0, -6000);
+    await expect(row(page, replyId)).toBeInViewport();
+    await expect(row(page, replyId).locator('[data-example-batch-item]')).toHaveText(
+      'Batch complete'
+    );
+    await expect(notice).toHaveCount(0);
+    await expect(latest).toBeVisible();
+    expect((await receipt).ok()).toBe(true);
   }));

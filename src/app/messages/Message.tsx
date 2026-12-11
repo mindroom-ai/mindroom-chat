@@ -938,6 +938,7 @@ export function Message({
     // The row's portaled dialogs do not press or focus the row itself.
     if (!evt.currentTarget.contains(evt.target as Node)) return;
     pressedPointer.current = evt.pointerType;
+    if (grouped) return;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
     tapWhileShown.current =
@@ -1423,11 +1424,11 @@ export function Message({
         onContextMenu={grouped ? undefined : openMenuAtPointer}
         onKeyDown={grouped ? onKeyDown : openMenuFromKey}
         {...(!grouped && longPress)}
-        onPointerDownCapture={grouped ? undefined : noteRowPointer}
-        onFocusCapture={grouped ? undefined : noteRowFocus}
+        onPointerDownCapture={noteRowPointer}
+        onFocusCapture={noteRowFocus}
         onClick={grouped ? undefined : hideToolbarOnTap}
-        {...(!grouped && hoverProps)}
-        {...(!grouped && focusWithinProps)}
+        {...hoverProps}
+        {...focusWithinProps}
         {...props}
       >
         {toolbarVisible && options}

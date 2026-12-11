@@ -29,6 +29,7 @@ export const renderPluginMessageGroupRow = ({
     | 'dateFormatString'
     | 'onUserClick'
     | 'onUsernameClick'
+    | 'reply'
   >;
   renderedEvents: MatrixEvent[];
   renderMember: (row: TimelineMessageRow, tail: boolean) => ReactNode;
