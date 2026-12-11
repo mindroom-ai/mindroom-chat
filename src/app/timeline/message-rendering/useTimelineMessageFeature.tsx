@@ -16,11 +16,13 @@ import { useTranslation } from 'react-i18next';
 import { Text, color, config, toRem } from 'folds';
 import {
   EventStatus,
+  RoomStateEvent,
   type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
   type Relations,
   type Room,
+  type RoomState,
 } from 'matrix-js-sdk';
 import type { Editor } from 'slate';
 import { ReactEditor } from 'slate-react';
@@ -119,6 +121,19 @@ import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from '.
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
+
+const roomStateVersions = new WeakMap<RoomState, number>();
+const getRoomStateVersion = (state: RoomState | undefined) => {
+  if (!state?.on) return undefined;
+  const version = roomStateVersions.get(state);
+  if (version !== undefined) return version;
+  // State changes can share a timestamp. Subscribe once without capturing a view or callback.
+  const bump = () => roomStateVersions.set(state, roomStateVersions.get(state)! + 1);
+  roomStateVersions.set(state, 0);
+  state.on(RoomStateEvent.Events, bump);
+  state.on(RoomStateEvent.Members, bump);
+  return 0;
+};
 
 /**
  * The settings below come from the user's preferences; `hideActivity` keeps read receipts
@@ -596,6 +611,7 @@ export const useTimelineMessageFeature = ({
 
   // Rows read mutable room state (sender profiles and encryption) on the next viewport render.
   const roomState = room.currentState;
+  const roomStateVersion = getRoomStateVersion(roomState);
   const roomStateModifiedAt = roomState?.getLastModifiedTime?.();
   // The SDK loads out-of-band members without advancing the state timestamp.
   const roomMembersReady = roomState?.outOfBandMembersReady?.();
@@ -611,6 +627,7 @@ export const useTimelineMessageFeature = ({
       void roomMembersReady;
       void roomState;
       void roomStateModifiedAt;
+      void roomStateVersion;
       const shelved = options?.shelf;
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event.getType());
@@ -1051,6 +1068,7 @@ export const useTimelineMessageFeature = ({
       roomMembersReady,
       roomState,
       roomStateModifiedAt,
+      roomStateVersion,
       client,
       showThreadRepliesInRoom,
       startFork,
