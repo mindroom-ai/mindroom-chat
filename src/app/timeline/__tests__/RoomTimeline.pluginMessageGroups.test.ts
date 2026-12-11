@@ -19,6 +19,7 @@ import {
   makeEvent,
   makeRoom,
   makeTimeline,
+  matrixClientMock,
   navigateRoomThreadMock,
   roomTimelineVirtualizerState,
   threadLastActivityTsMapMock,
@@ -140,7 +141,7 @@ const mount = async (
     view = create(element());
     await flushAsyncWork();
   });
-  return async (eventId: string) =>
+  return async (eventId?: string) =>
     act(async () => {
       view.update(element(eventId));
       await flushAsyncWork();
@@ -163,6 +164,34 @@ it('keeps room messages separate across a silent scheduled wake without renderin
   ]);
   expect(drawn()).toEqual([rootId, '$head', '$tail']);
   expect(groups()).toEqual([]);
+});
+
+it('keeps a wake that decrypted while grouping was disabled as a break when grouping resumes', async () => {
+  const renderer = groupRendererMock.renderer;
+  groupRendererMock.renderer = undefined;
+  const wake = Object.assign(
+    new EventEmitter(),
+    row('$wake', { type: 'm.room.encrypted', content: { ciphertext: 'sample' } })
+  );
+  const update = await mount([row('$before'), row('$head'), wake, row('$tail')]);
+  expect(drawn()).toEqual([rootId, '$before', '$head', '$wake', '$tail']);
+  expect(groups()).toEqual([]);
+
+  const decryptedListeners = matrixClientMock.on.mock.calls
+    .filter(([name]) => name === MatrixEventEvent.Decrypted)
+    .map(([, listener]) => listener as (event: typeof wake) => void);
+  // The wake decrypts in place without a timeline event to refresh the room rows.
+  act(() => {
+    wake.getType = () => SILENT_SCHEDULE_TRIGGER_EVENT_TYPE;
+    wake.getContent = wake.getOriginalContent = () => ({ 'io.mindroom.silent_scheduled': true });
+    wake.emit(MatrixEventEvent.Decrypted, wake);
+    decryptedListeners.forEach((listener) => listener(wake));
+  });
+
+  groupRendererMock.renderer = renderer;
+  await update();
+  expect(groups()).toEqual(['$before $head']);
+  expect(drawn()).toEqual([rootId, '$before', '$tail']);
 });
 
 it('keeps the anchor chrome and reveals a previously absorbed tail on a permalink jump', async () => {
@@ -192,7 +221,7 @@ it.each([
     forkAt: '$fork-point',
     liveEventIds: [],
   },
-])('checks mid-turn chips for grouped $variant', async ({ sender, forkAt, liveEventIds }) => {
+])('checks controls for grouped $variant', async ({ sender, forkAt, liveEventIds }) => {
   const Message = await getMessage();
   const { Message: RealMessage } = await importRealMessage();
   const { MidTurnLiveChip } = await import('../../messages/agent-run/MidTurnLiveChip');
@@ -210,7 +239,6 @@ it.each([
   const anchor = view.root
     .findAllByType(Message)
     .find(({ props }) => props['data-message-id'] === '$head');
-  expect(anchor?.props.groupedEventIds).toBeDefined();
 
   let rowView!: ReturnType<typeof create>;
   await act(async () => {
@@ -220,6 +248,18 @@ it.each([
     expect(
       rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
     ).toEqual(liveEventIds);
+    const anchorRow = rowView.root.find(
+      (node) => node.type === 'div' && node.props['data-message-id'] === '$head'
+    );
+    // Focus the row so the toolbar would show if it were treated as a single message.
+    const focus = anchorRow.props.onFocusCapture as React.FocusEventHandler<HTMLDivElement>;
+    const target = { contains: () => true };
+    act(() =>
+      focus({ target, currentTarget: target } as unknown as React.FocusEvent<HTMLDivElement>)
+    );
+    expect(rowView.root.findAllByProps({ 'data-message-toolbar': '' })).toHaveLength(0);
+    expect(anchorRow.props.onContextMenu).toBeUndefined();
+    expect(anchor?.props.groupedEventIds).toEqual(['$head', '$tail']);
   } finally {
     act(() => rowView.unmount());
   }

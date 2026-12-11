@@ -77,7 +77,8 @@ export const renderPluginMessageGroupRow = ({
     >
       <Message
         {...chrome}
-        groupedEventIds={readOnly ? [] : events.map(({ eventId }) => eventId)}
+        groupedEventIds={events.map(({ eventId }) => eventId)}
+        hideMidTurnChips={readOnly}
         mEvent={row.event}
         collapse={row.collapse}
         highlight={row.highlighted}

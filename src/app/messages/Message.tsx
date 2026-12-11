@@ -541,6 +541,7 @@ type MessageAppearance = {
   messageLayout?: MessageLayout;
   messageSpacing?: MessageSpacing;
   hideReadReceipts?: boolean;
+  hideMidTurnChips?: boolean;
   hour24Clock?: boolean;
   dateFormatString?: string;
 };
@@ -875,6 +876,7 @@ export function Message({
   messageLayout = MessageLayout.Modern,
   messageSpacing = '400',
   hideReadReceipts = false,
+  hideMidTurnChips,
   hour24Clock = false,
   dateFormatString,
   reply,
@@ -1027,7 +1029,7 @@ export function Message({
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
   const midTurnEventIds =
-    !toolRows && !edit && !onOpenInOriginalThread && !mEvent.isRedacted()
+    !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
       ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   // The sender edits their own confirmed text messages, long texts included.

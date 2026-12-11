@@ -174,8 +174,13 @@ export function RoomRowsTimeline({
   const rowTimelineSet = room.getUnfilteredTimelineSet();
   const { setTimeline } = state;
   const groupRenderersEnabled = hasGroupRenderers(usePluginClientConfig());
+  const wasGroupingRef = useRef(groupRenderersEnabled);
   useEffect(() => {
+    const wasGrouping = wasGroupingRef.current;
+    wasGroupingRef.current = groupRenderersEnabled;
     if (!groupRenderersEnabled) return undefined;
+    // A wake may have decrypted while this listener was off.
+    if (!wasGrouping) setTimeline((timeline) => ({ ...timeline }));
     // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
