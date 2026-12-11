@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -7,7 +8,11 @@ import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { parseHtml } from '../../rich-text/parseHtml';
-import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+import {
+  isFootnoteHref,
+  sanitizeCustomHtml,
+  type SanitizeCustomHtmlOptions,
+} from '../../rich-text/sanitize';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { DOWNLOAD_MIME_TYPE } from '../content/attachmentDownload';
 import { MAX_FILE_PREVIEW_BYTES } from '../content/fileTextPreview';
@@ -19,6 +24,18 @@ import * as css from './MarkdownViewer.css';
 
 const MODES = ['rendered', 'raw'] as const;
 type Mode = (typeof MODES)[number];
+
+const MARKDOWN_VIEWER_SANITIZE_POLICY: SanitizeCustomHtmlOptions['policy'] = {
+  transformTags: {
+    a: (tagName, attribs) => {
+      const href = attribs.href?.trim();
+      if (href && (isFootnoteHref(href) || /^[a-z][a-z0-9+.-]*:/i.test(href))) {
+        return { tagName, attribs };
+      }
+      return { tagName: 'span', attribs: {} };
+    },
+  },
+};
 
 type MarkdownViewerProps = {
   name: string;
@@ -46,7 +63,10 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
   const renderedPage = useMemo(() => {
     if (activeMode !== 'rendered') return undefined;
     const html = renderLiveMarkdown(text, { commonMarkHtml: true }) ?? '';
-    const sanitized = sanitizeCustomHtml(html, sanitizeOptions);
+    const sanitized = sanitizeCustomHtml(html, {
+      ...sanitizeOptions,
+      policy: MARKDOWN_VIEWER_SANITIZE_POLICY,
+    });
     const content = parseHtml(
       sanitized,
       getReactCustomHtmlParser(client, undefined, {
@@ -160,8 +180,13 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
       langName="markdown"
       requestClose={requestClose}
       subheader={toolbar}
-      contentProps={{ id: panelId, role: 'tabpanel', 'aria-labelledby': tabId(activeMode) }}
-      contentClassName={activeMode === 'rendered' ? css.RenderedCanvas : undefined}
+      contentProps={{
+        id: panelId,
+        role: 'tabpanel',
+        'aria-labelledby': tabId(activeMode),
+        tabIndex: 0,
+      }}
+      contentClassName={classNames(css.Panel, activeMode === 'rendered' && css.RenderedCanvas)}
       body={renderedPage}
     />
   );

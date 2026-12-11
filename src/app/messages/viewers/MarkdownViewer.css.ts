@@ -53,6 +53,15 @@ export const LargeFileBanner = style({
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.Warning.ContainerLine}`,
 });
 
+export const Panel = style({
+  selectors: {
+    '&:focus-visible': {
+      outline: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
+      outlineOffset: `calc(-1 * ${config.borderWidth.B600})`,
+    },
+  },
+});
+
 export const RenderedCanvas = style({
   // Override the shared source canvas regardless of stylesheet order.
   selectors: { '&&': surfaceOf(color.Surface) },

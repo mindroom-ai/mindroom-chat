@@ -26,7 +26,10 @@ type TextViewerProps = TextSource & {
   subheader?: ReactNode;
   body?: ReactNode;
   contentClassName?: string;
-  contentProps?: Pick<HTMLAttributes<HTMLDivElement>, 'id' | 'role' | 'aria-labelledby'>;
+  contentProps?: Pick<
+    HTMLAttributes<HTMLDivElement>,
+    'id' | 'role' | 'aria-labelledby' | 'tabIndex'
+  >;
 };
 
 /**

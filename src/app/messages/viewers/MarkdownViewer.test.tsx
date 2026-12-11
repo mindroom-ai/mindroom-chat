@@ -83,6 +83,43 @@ it('renders the Markdown document and jumps to its own scoped footnotes', () => 
   expect(reference.getAttribute('href')).toBe(`#${note?.id}`);
   fireEvent.click(reference);
   expect(document.activeElement).toBe(note);
+  const backref = screen.getByRole('link', { name: 'Back to reference' });
+  expect(backref.getAttribute('href')).toBe(`#${reference.id}`);
+  fireEvent.click(backref);
+  expect(document.activeElement).toBe(reference);
+});
+
+it.each([
+  ['[Changelog](CHANGELOG.md)', 'Changelog'],
+  ['[Docs](./docs/guide.md)', 'Docs'],
+  ['[Root](/root)', 'Root'],
+  ['[Readme](../README.md)', 'Readme'],
+  ['[Protocol relative](//example.org)', 'Protocol relative'],
+  ['[Install](#installation)', 'Install'],
+  ['[Empty]()', 'Empty'],
+  ['<a>Missing</a>', 'Missing'],
+])('renders %s as readable text without an anchor', (source, label) => {
+  render(view(source));
+
+  expect(screen.getByText(label).closest('a')).toBeNull();
+});
+
+it.each([
+  ['Read the guide', 'https://example.org/guide'],
+  ['Email', 'mailto:docs@example.org'],
+])('keeps %s actionable as an external link', (label, href) => {
+  render(view(`[${label}](${href})`));
+
+  const link = screen.getByRole('link', { name: label });
+  expect(link.getAttribute('href')).toBe(href);
+  expect(link.getAttribute('target')).toBe('_blank');
+  expect(link.getAttribute('rel')).toContain('noopener');
+});
+
+it('does not produce a navigable link from an unsafe Markdown destination', () => {
+  const { container } = render(view('[Click](javascript:alert(1))'));
+
+  expect(container.querySelector('a[href]')).toBeNull();
 });
 
 it('sanitizes untrusted HTML and does not mount attachment images or site icons', () => {
@@ -131,6 +168,9 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   expect(rendered.getAttribute('aria-controls')).toBe(panel.id);
   expect(raw.getAttribute('aria-controls')).toBe(panel.id);
   expect(panel.getAttribute('aria-labelledby')).toBe(rendered.id);
+  expect(panel.tabIndex).toBe(0);
+  panel.focus();
+  expect(document.activeElement).toBe(panel);
   expect(rendered.getAttribute('aria-selected')).toBe('true');
   expect(screen.getByTitle('release<U+202E>-notes.md')).toBeTruthy();
   fireEvent.click(button('Copy All'));
@@ -157,6 +197,9 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   expect(document.activeElement).toBe(raw);
   expect(fireEvent.keyDown(raw, { key: 'Escape' })).toBe(true);
   expect(onKeyDown).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'Escape' }));
+  expect(panel.tabIndex).toBe(0);
+  panel.focus();
+  expect(document.activeElement).toBe(panel);
 
   fireEvent.click(button('Close'));
   expect(requestClose).toHaveBeenCalledOnce();
@@ -224,6 +267,9 @@ it.each([
     fireEvent.keyDown(raw, { key: 'Home' });
     expect(document.activeElement).toBe(raw);
     expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
+    expect(panel.tabIndex).toBe(0);
+    panel.focus();
+    expect(document.activeElement).toBe(panel);
     expect(renderLiveMarkdown).not.toHaveBeenCalled();
 
     rerender(view('# Release notes'));
