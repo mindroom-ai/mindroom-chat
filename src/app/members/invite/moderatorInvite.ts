@@ -38,7 +38,6 @@ const hasIntegerPowerLevels = (version: string): boolean =>
 
 const isEligibleAgent = (userId: string, viewerId: string, room?: Room): boolean => {
   const membership = room?.getMember(userId)?.membership;
-  if (membership === KnownMembership.Leave || membership === KnownMembership.Ban) return false;
   return (
     isTrustedMindroomResponder(userId, viewerId, room) ||
     // The grant runs after invite(), when sync may already show the new membership.

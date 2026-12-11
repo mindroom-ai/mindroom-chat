@@ -181,7 +181,7 @@ export const bindLiveReplyFrames = (
     store.pruneUntrusted(roomId, (sender, id) =>
       isTrustedMindroomAgent(sender, viewer, mx.getRoom(id))
     );
-  });
+  }, mx);
   return () => {
     stopTrust();
     unbind();

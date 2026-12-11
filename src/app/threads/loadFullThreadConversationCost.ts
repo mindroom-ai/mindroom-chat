@@ -165,7 +165,7 @@ const costCache = (mx: MatrixClient, shutdown: AbortSignal) => {
   const stopTrust = subscribeAgentTrust((roomId) => {
     if (roomId) onDeleteRoom(roomId);
     else dispose();
-  });
+  }, mx);
   function dispose() {
     entries.clear();
     unsubscribe();
@@ -390,7 +390,7 @@ export const watchConversationCost = (
   const stopTrust = subscribeAgentTrust((id) => {
     if (!id || id === room.roomId || threads.has(id) || displayed?.threads.has(id))
       refresh({ clear: true });
-  });
+  }, mx);
   const stop = () => {
     read.abort();
     unsubscribe();

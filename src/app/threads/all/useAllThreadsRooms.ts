@@ -229,7 +229,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     const stopTrust = subscribeAgentTrust((roomId) => {
       if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
       else dirtyRoom(roomId);
-    });
+    }, mx);
     const onTimelineEvent = (
       event: MatrixEvent,
       room?: Room,

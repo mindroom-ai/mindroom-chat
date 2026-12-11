@@ -19,22 +19,30 @@ import {
 } from './roomAgentTrust';
 
 const clients = new Map<MatrixClient, string>();
+const disposedClients = new WeakSet<MatrixClient>();
 const knownAgents = new Map<string, ReadonlySet<string>>();
 const roomVersions = new Map<string, number>();
 const cachedRooms = new WeakMap<
   Exclude<RoomTrustContext, string | null>,
   ReturnType<typeof roomBoundRoster> | null
 >();
-const listeners = new Set<(roomId?: string) => void>();
+const listeners = new Set<{ listener: (roomId?: string) => void; client?: MatrixClient }>();
 let version = 0;
 let globalVersion = 0;
 
 export const getAgentTrustVersion = (roomId?: string): number =>
   roomId === undefined ? version : Math.max(globalVersion, roomVersions.get(roomId) ?? 0);
 
-export const subscribeAgentTrust = (listener: (roomId?: string) => void): (() => void) => {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+export const isTrustClientDisposed = (client: MatrixClient): boolean => disposedClients.has(client);
+
+export const subscribeAgentTrust = (
+  listener: (roomId?: string) => void,
+  client?: MatrixClient
+): (() => void) => {
+  if (client && isTrustClientDisposed(client)) return () => {};
+  const subscription = { listener, client };
+  listeners.add(subscription);
+  return () => listeners.delete(subscription);
 };
 
 const invalidate = (roomId?: string): void => {
@@ -44,7 +52,7 @@ const invalidate = (roomId?: string): void => {
     globalVersion = version;
     roomVersions.clear();
   }
-  listeners.forEach((listener) => listener(roomId));
+  listeners.forEach(({ listener }) => listener(roomId));
 };
 
 export const setKnownMindroomAgents = (viewerId: string, ids: ReadonlySet<string>): void => {
@@ -127,6 +135,7 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
     )
       refreshRoom(room);
   };
+  disposedClients.delete(client);
   clients.set(client, viewer);
   client.getRooms?.().forEach(attachRoom);
   client.on(ClientEvent.Room, attachRoom);
@@ -138,6 +147,10 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
   invalidate();
   return () => {
     if (!clients.delete(client)) return;
+    disposedClients.add(client);
+    for (const subscription of listeners) {
+      if (subscription.client === client) listeners.delete(subscription);
+    }
     client.removeListener(ClientEvent.Room, attachRoom);
     client.removeListener(ClientEvent.DeleteRoom, dropRoom);
     client.removeListener(RoomStateEvent.Events, onState);

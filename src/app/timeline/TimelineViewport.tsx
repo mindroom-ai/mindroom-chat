@@ -148,6 +148,16 @@ export const useTimelineEnvironment = () => {
 
 export type TimelineEnvironment = ReturnType<typeof useTimelineEnvironment>;
 
+const readTrustedRoomAccounts = (
+  room: Room,
+  bound: ReturnType<typeof roomBoundRoster>,
+  ignored: ReadonlySet<string>
+): ReadonlySet<string> => {
+  if (!bound) return EMPTY_IDS;
+  const joined = new Set(room.getJoinedMembers().map(({ userId }) => userId));
+  return trustedRoomAccountIds(bound.boundUserId, bound.roster, joined, ignored);
+};
+
 /** Bound-roster fold trust, plus the viewer and compose permission. */
 export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<string>) => {
   const mx = useMatrixClient();
@@ -160,10 +170,22 @@ export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<
   }, [room, trustVersion]);
   const trustedAccountIds = useMemo(() => {
     void membershipRevision;
-    if (!bound) return EMPTY_IDS;
-    const joined = new Set(room.getJoinedMembers().map(({ userId }) => userId));
-    return trustedRoomAccountIds(bound.boundUserId, bound.roster, joined, ignoredUsersSet);
+    return readTrustedRoomAccounts(room, bound, ignoredUsersSet);
   }, [room, bound, membershipRevision, ignoredUsersSet]);
+  const trustedAccountIdsForRoom = useMemo(() => {
+    void trustVersion;
+    const byRoomId = new Map([[room.roomId, trustedAccountIds]]);
+    return (roomId: string): ReadonlySet<string> => {
+      const cached = byRoomId.get(roomId);
+      if (cached) return cached;
+      const source = mx.getRoom(roomId);
+      const ids = source
+        ? readTrustedRoomAccounts(source, roomBoundRoster(source), ignoredUsersSet)
+        : EMPTY_IDS;
+      byRoomId.set(roomId, ids);
+      return ids;
+    };
+  }, [ignoredUsersSet, mx, room.roomId, trustedAccountIds, trustVersion]);
   const roomPermissions = useRoomPermissions(useRoomCreators(room), usePowerLevelsContext());
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const canCompose = !!viewerId && roomPermissions.event('m.room.message', viewerId) && !tombstone;
@@ -181,7 +203,14 @@ export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<
     mx.on(RoomMemberEvent.Membership, onMembership);
     return () => void mx.removeListener(RoomMemberEvent.Membership, onMembership);
   }, [mx, room, bound, refreshMembership, viewerId]);
-  return { trustedAccountIds, viewerId, canCompose, membershipRevision, trustVersion };
+  return {
+    trustedAccountIds,
+    trustedAccountIdsForRoom,
+    viewerId,
+    canCompose,
+    membershipRevision,
+    trustVersion,
+  };
 };
 
 export const roomExpectsVoiceAnswer = (

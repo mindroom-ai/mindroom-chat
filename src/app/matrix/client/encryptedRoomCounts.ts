@@ -17,7 +17,7 @@ import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protoco
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
-import { subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { isTrustClientDisposed, subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { getFinishingEdit } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -99,6 +99,9 @@ const isCountedEvent = (event: MatrixEvent, userId: string): boolean => {
   return !(typeof relationType === 'string' && UNCOUNTED_RELATIONS.has(relationType));
 };
 
+const isEncryptedWithoutFailure = (event: MatrixEvent): boolean =>
+  event.isEncrypted() && !event.isDecryptionFailure();
+
 const add = (counts: Counts, actions: ReturnType<MatrixClient['getPushActionsForEvent']>) => {
   if (actions?.notify) counts.total += 1;
   if (actions?.tweaks?.highlight) counts.highlight += 1;
@@ -171,12 +174,22 @@ const countContext = (
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (!event || event.getId() === threadId || isSilentScheduledEvent(event, room)) continue;
+    if (!event || event.getId() === threadId) continue;
+    const silent = isSilentScheduledEvent(event, room);
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
-      if (edit && !isSilentScheduledEvent(edit, room) && edit.getTs() > readTs)
-        add(counts, finishedReplyActions(mx, room, event, edit));
+      if (edit && edit.getTs() > readTs) {
+        if (silent || isSilentScheduledEvent(edit, room)) {
+          // The server counts the finishing edit, not the streaming original or other edits.
+          if (
+            isCountedEvent(event, userId) &&
+            isEncryptedWithoutFailure(edit) &&
+            !edit.isRedacted()
+          )
+            counts.serverOnly += 1;
+        } else add(counts, finishedReplyActions(mx, room, event, edit));
+      }
     }
     // A reply started before readTs can finish after a later event (such as a provisional thread
     // summary notice or follow-up) was read, so keep scanning for streamed replies while stopping
@@ -186,11 +199,9 @@ const countContext = (
       continue;
     }
     if (pastRead || streamed || !isCountedEvent(event, userId)) continue;
-    const actions = mx.getPushActionsForEvent(event);
+    const actions = silent ? null : mx.getPushActionsForEvent(event);
     add(counts, actions);
-    if (!actions?.notify && event.isEncrypted() && !event.isDecryptionFailure()) {
-      counts.serverOnly += 1;
-    }
+    if (!actions?.notify && isEncryptedWithoutFailure(event)) counts.serverOnly += 1;
   }
   return counts;
 };
@@ -287,10 +298,10 @@ const recount = (mx: MatrixClient, room: Room): void => {
 export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const queued = new Set<string>();
   const schedule = (roomId: string | undefined) => {
-    if (!roomId || queued.has(roomId)) return;
+    if (!roomId || queued.has(roomId) || isTrustClientDisposed(mx)) return;
     queued.add(roomId);
     queueMicrotask(() => {
-      if (!queued.delete(roomId)) return;
+      if (!queued.delete(roomId) || isTrustClientDisposed(mx)) return;
       const room = mx.getRoom(roomId);
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });
@@ -304,7 +315,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
         if (room.hasEncryptionStateEvent()) schedule(room.roomId);
       }
     }
-  });
+  }, mx);
 
   // An event can reach its thread after the sync announced it, so a timeline change counts too.
   mx.on(ClientEvent.Event, onEvent);

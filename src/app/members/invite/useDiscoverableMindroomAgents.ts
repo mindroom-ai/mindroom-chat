@@ -3,6 +3,7 @@ import {
   queryOptions,
   useQueries,
   useQueryClient,
+  type Query,
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -32,7 +33,11 @@ import { joinedModelCandidates } from '../../matrix/runtimeDeviceTrust';
 const EMPTY: ReadonlySet<string> = new Set();
 const CACHE_MS = 30_000;
 const UNSUPPORTED_CACHE_MS = 5 * 60_000;
-const foregroundRooms = new WeakMap<MatrixClient, { rooms: Room[]; listeners: Set<() => void> }>();
+const foregroundRooms = new WeakMap<
+  MatrixClient,
+  { rooms: { room: Room }[]; listeners: Set<() => void> }
+>();
+const backgroundProbes = new WeakMap<Query, AbortSignal>();
 const foregroundFor = (mx: MatrixClient) => {
   let stack = foregroundRooms.get(mx);
   if (!stack) {
@@ -94,7 +99,9 @@ const rosterOptions = (
         : CACHE_MS,
     gcTime: UNSUPPORTED_CACHE_MS,
     retry: false,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ client, queryKey, signal }) => {
+      const probe = background ? client.getQueryCache().find({ queryKey, exact: true }) : undefined;
+      if (probe) backgroundProbes.set(probe, signal);
       const roster = await readMindroomResponse<Roster | undefined>(
         route,
         '/api/client/agents',
@@ -112,10 +119,14 @@ const rosterOptions = (
             ? parseAgentIds(await readMindroomJson(response), viewerId)
             : undefined;
         }
-      ).catch((error: unknown): 'denied' => {
-        if (error instanceof MindroomServerError && isDenied(error.status)) return 'denied';
-        throw error;
-      });
+      )
+        .catch((error: unknown): 'denied' => {
+          if (error instanceof MindroomServerError && isDenied(error.status)) return 'denied';
+          throw error;
+        })
+        .finally(() => {
+          if (probe && backgroundProbes.get(probe) === signal) backgroundProbes.delete(probe);
+        });
       if (roster === undefined) throw new Error('MindRoom did not return a valid agent roster.');
       return roster;
     },
@@ -187,6 +198,7 @@ const matrixInstallation = (
 export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> => {
   const roomId = room?.roomId;
   const mx = useMatrixClient();
+  const client = useQueryClient();
   const viewerId = mx.getAccessToken() ? mx.getUserId() : null;
   const deploymentUrl = resolveComputerApiUrl(useClientConfig().mindroom?.computers?.apiUrl);
   const [preference] = useComputerServicePreference();
@@ -228,14 +240,27 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
       if (!route.hasMatrix || (id === roomId && foreground)) continue;
       const { key, anchored } = matrixInstallation(mx, viewerId, id, route);
       // A legacy route can still use the direct answer. Once direct fails, dedup only Matrix peers.
-      if (!anchored && route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
+      if (!anchored && route.directOrigin && coveredOrigins.has(route.directOrigin)) {
+        // Keep a roster discovered by Invite until this route replaces it or goes away.
+        const cached = client.getQueryData<Roster>(rosterRouteKey(mx, viewerId, route, true));
+        if (!Array.isArray(cached) || cached.length === 0) continue;
+      }
       const siblings = groups.get(key);
       if (siblings) siblings.push(route);
       else groups.set(key, [route]);
     }
     return [...groups.values()];
-  }, [mx, viewerId, roomId, foreground, roomMap, primary, primaryResults]);
+  }, [mx, client, viewerId, roomId, foreground, roomMap, primary, primaryResults]);
   const matrixResults = useRosters(mx, viewerId, matrixGroups, true, foreground);
+  useEffect(() => {
+    if (!viewerId || !foreground) return;
+    const filters = { queryKey: rosterRouteKey(mx, viewerId, foreground, true), exact: true };
+    const query = client.getQueryCache().find(filters);
+    if (!query || backgroundProbes.get(query)?.aborted !== false) return;
+    // TanStack deduplicates an initial fetch even with cancelRefetch. Cancel it explicitly first.
+    if (query.state.data === undefined) void client.cancelQueries(filters);
+    void client.refetchQueries(filters, { cancelRefetch: true });
+  }, [client, mx, viewerId, foreground]);
   const ids = useMemo(() => {
     const found = new Set<string>();
     for (const roster of [...primaryResults, ...matrixResults]) {
@@ -258,7 +283,7 @@ export function DiscoverableMindroomAgentsFeature() {
     },
     [stack]
   );
-  const snapshot = () => stack.rooms.at(-1);
+  const snapshot = () => stack.rooms.at(-1)?.room;
   const room = useSyncExternalStore(subscribe, snapshot, snapshot);
   useDiscoverableMindroomAgents(room);
   return null;
@@ -271,10 +296,11 @@ export const useKnownMindroomAgents = (room?: Room): ReadonlySet<string> => {
   useEffect(() => {
     if (!room) return undefined;
     const { rooms, listeners } = foregroundFor(mx);
-    rooms.push(room);
+    const entry = { room };
+    rooms.push(entry);
     listeners.forEach((listener) => listener());
     return () => {
-      rooms.splice(rooms.lastIndexOf(room), 1);
+      rooms.splice(rooms.indexOf(entry), 1);
       listeners.forEach((listener) => listener());
     };
   }, [mx, room]);

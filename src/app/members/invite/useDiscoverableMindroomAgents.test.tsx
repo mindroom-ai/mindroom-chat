@@ -242,6 +242,160 @@ it('always probes the foreground room Matrix carrier even when direct HTTP answe
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: room.roomId } });
 });
 
+it.each([false, true])(
+  'promotes an in-flight background probe (cached roster: %s)',
+  async (cached) => {
+    const mx = client();
+    const room = addRoom(mx, 'carrier', agent);
+    const foreground = deferredResponse();
+    const Wrapper = wrapperFor(mx);
+    const Invite = () => {
+      useKnownMindroomAgents(room);
+      return null;
+    };
+    const tree = (open: boolean) => (
+      <Wrapper>
+        <DiscoverableMindroomAgentsFeature />
+        {open && <Invite />}
+      </Wrapper>
+    );
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockImplementation((_path, init) => {
+        if (!init?.background) return foreground.promise;
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('Aborted', 'AbortError')),
+            {
+              once: true,
+            }
+          );
+        });
+      });
+    if (cached) matrixSend.mockResolvedValueOnce(Response.json(agents()));
+    const view = render(tree(false));
+    if (cached) {
+      await waitFor(() =>
+        expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual([
+          [expect.any(Array), [HELPER]],
+        ])
+      );
+      act(() => {
+        void queryClient.refetchQueries();
+      });
+    }
+    const backgroundCall = cached ? 1 : 0;
+    await waitFor(() =>
+      expect(matrixSend.mock.calls[backgroundCall]?.[1]).toMatchObject({ background: true })
+    );
+    const signal = matrixSend.mock.calls[backgroundCall]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    await act(async () => view.rerender(tree(true)));
+    expect(signal?.aborted).toBe(true);
+    expect(matrixSend.mock.calls[backgroundCall + 1]?.[1]).toMatchObject({ background: false });
+    expect(matrixSend).toHaveBeenCalledTimes(backgroundCall + 2);
+
+    const foregroundSignal = matrixSend.mock.calls[backgroundCall + 1]?.[1]?.signal;
+    view.rerender(tree(false));
+    await act(async () => view.rerender(tree(true)));
+    expect(foregroundSignal?.aborted).toBe(false);
+    expect(matrixSend).toHaveBeenCalledTimes(backgroundCall + 2);
+    await act(async () => foreground.resolve(Response.json(agents(TEAM))));
+  }
+);
+
+it.each(['empty', 'denied'])(
+  'keeps a Matrix roster after Invite closes, until it becomes %s',
+  async (revocation) => {
+    const mx = client();
+    const room = addRoom(mx, 'carrier', agent, DEPLOYMENT);
+    addRoom(mx, 'unprobed', OTHER_AGENT, DEPLOYMENT);
+    const stopTrust = registerTrustClient(mx);
+    const Wrapper = wrapperFor(mx, { apiUrl: DEPLOYMENT, trustedApiUrls: [DEPLOYMENT] });
+    const Invite = () => <div>{[...useKnownMindroomAgents(room)].join(',')}</div>;
+    const tree = (open: boolean) => (
+      <Wrapper>
+        <DiscoverableMindroomAgentsFeature />
+        {open && <Invite />}
+      </Wrapper>
+    );
+    send.mockImplementation(async () => Response.json({ agents: [] }));
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json(agents()))
+      .mockResolvedValueOnce(
+        revocation === 'empty' ? Response.json({ agents: [] }) : new Response(null, { status: 403 })
+      );
+    try {
+      const view = render(tree(false));
+      await waitFor(() =>
+        expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual([
+          [expect.any(Array), []],
+        ])
+      );
+      expect(matrixSend).not.toHaveBeenCalled();
+      view.rerender(tree(true));
+      await view.findByText(HELPER);
+      view.rerender(tree(false));
+      expect(isTrustedMindroomAgent(HELPER, VIEWER, room)).toBe(true);
+
+      await act(async () => queryClient.refetchQueries({ type: 'active' }));
+      await waitFor(() => expect(isTrustedMindroomAgent(HELPER, VIEWER, room)).toBe(false));
+      expect(matrixSend.mock.contexts).toMatchObject([
+        { target: { roomId: room.roomId } },
+        { target: { roomId: room.roomId } },
+      ]);
+    } finally {
+      stopTrust();
+    }
+  }
+);
+
+it('removes the exact Invite registration when overlapping A, B, A rooms close', async () => {
+  const mx = client();
+  const a = addRoom(mx, 'a', agent);
+  const b = addRoom(mx, 'b', OTHER_AGENT);
+  const Wrapper = wrapperFor(mx);
+  const Invite = ({ room }: { room: Room }) => {
+    useKnownMindroomAgents(room);
+    return null;
+  };
+  const tree = (oldA: boolean, showB: boolean, newA: boolean) => (
+    <Wrapper>
+      <DiscoverableMindroomAgentsFeature />
+      {oldA && <Invite room={a} />}
+      {showB && <Invite room={b} />}
+      {newA && <Invite room={a} />}
+    </Wrapper>
+  );
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async () => Response.json(agents()));
+  const view = render(tree(true, false, false));
+  await waitFor(() =>
+    expect(queryClient.getQueriesData({ queryKey: ['discoverable-mindroom-agents'] })).toEqual([
+      [expect.any(Array), [HELPER]],
+      [expect.any(Array), [HELPER]],
+    ])
+  );
+  view.rerender(tree(true, true, false));
+  view.rerender(tree(true, true, true));
+
+  const expectForeground = async (room: Room) => {
+    matrixSend.mockClear();
+    await act(async () => queryClient.refetchQueries({ type: 'active' }));
+    expect(matrixSend).toHaveBeenCalledTimes(2);
+    const foreground = matrixSend.mock.calls.findIndex(([, init]) => init?.background === false);
+    expect(matrixSend.mock.contexts[foreground]).toMatchObject({ target: { roomId: room.roomId } });
+  };
+  view.rerender(tree(false, true, true));
+  await expectForeground(a);
+  view.rerender(tree(false, true, false));
+  await expectForeground(b);
+});
+
 it.each([true, false])(
   'reads over Matrix HTTP with a carrier in the current room: %s',
   async (current) => {

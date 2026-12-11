@@ -120,7 +120,7 @@ const useAgentRoomStateEvents = (
     const stopTrust = useRoomAwareTrust
       ? subscribeAgentTrust((id) => {
           if (!id || id === room.roomId) refresh();
-        })
+        }, room.client)
       : undefined;
     // Catch state or membership updates that landed between render and passive effect attachment.
     if (!sameEvents(agentRoomState(room, eventType, { useRoomAwareTrust }), renderedEvents.current))

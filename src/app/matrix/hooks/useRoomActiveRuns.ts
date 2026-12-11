@@ -81,7 +81,7 @@ export const useRoomActiveRuns = (room: Room | null): RoomActiveRuns => {
     room.on(RoomEvent.Redaction, sync);
     const unsubscribeTrust = subscribeAgentTrust((roomId) => {
       if (!roomId || roomId === room.roomId) sync();
-    });
+    }, room.client);
     sync();
     return () => {
       unsubscribeTrust();

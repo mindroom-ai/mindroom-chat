@@ -30,7 +30,7 @@ export const bindSubagentFrames = (
     store.pruneUntrusted(roomId, (run) =>
       isTrustedMindroomAgent(run.sender, viewer, mx.getRoom(run.roomId))
     );
-  });
+  }, mx);
   return () => {
     stopTrust();
     unbind();

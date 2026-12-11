@@ -295,7 +295,7 @@ export const useBindRoomToUnreadAtom = (
     const stopTrust = subscribeAgentTrust((roomId) => {
       if (roomId === undefined) mx.getRooms().forEach(updateAfterCounts);
       else scheduleRoom(roomId);
-    });
+    }, mx);
     let prevIgnoredByRoom = store.get(effectiveIgnoredThreadsAtom);
     const stopIgnored = store.sub(effectiveIgnoredThreadsAtom, () => {
       const next = store.get(effectiveIgnoredThreadsAtom);

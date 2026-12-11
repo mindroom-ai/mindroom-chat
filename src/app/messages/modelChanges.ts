@@ -151,6 +151,7 @@ export const planModelChanges = ({
   getContent,
   room,
   trustedAccountIds,
+  trustedAccountIdsForRoom,
   ignored,
   keeps,
   viewerId,
@@ -160,16 +161,30 @@ export const planModelChanges = ({
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   room?: Room;
   trustedAccountIds: ReadonlySet<string>;
+  /** Bound-roster trust for rows inherited from a source room. */
+  trustedAccountIdsForRoom?: (roomId: string) => ReadonlySet<string>;
   ignored: ReadonlySet<string>;
   keeps: (eventId: string) => boolean;
   viewerId?: string;
   now?: number;
 }): ModelChangePlan => {
-  if (trustedAccountIds.size === 0) return NO_MODEL_CHANGES;
-  const fromAgent = (sender: string) =>
-    trustedAccountIds.has(sender) || isTrustedMindroomAgent(sender, viewerId, room);
+  if (trustedAccountIds.size === 0 && !trustedAccountIdsForRoom) return NO_MODEL_CHANGES;
+  const accountsFor = (roomId: string | undefined) =>
+    !room || roomId === room.roomId
+      ? trustedAccountIds
+      : roomId
+        ? trustedAccountIdsForRoom?.(roomId)
+        : undefined;
+  const fromAgent = (sender: string, roomId?: string) =>
+    accountsFor(roomId)?.has(sender) ||
+    isTrustedMindroomAgent(sender, viewerId, !roomId || roomId === room?.roomId ? room : roomId);
   const pending = new Map<string, { change: ModelChange; expiresAt: number }>();
-  if (viewerId && !ignored.has(viewerId) && !fromAgent(viewerId)) {
+  if (
+    trustedAccountIds.size > 0 &&
+    viewerId &&
+    !ignored.has(viewerId) &&
+    !fromAgent(viewerId, room?.roomId)
+  ) {
     for (const command of events) {
       const id = command.getId();
       if (
@@ -201,8 +216,7 @@ export const planModelChanges = ({
       (MODEL_RESULT in event.getOriginalContent() || (pending.size > 0 && !!event.replyEventId)) &&
       !event.isRedacted() &&
       !!sender &&
-      trustedAccountIds.has(sender) &&
-      (!room || event.getRoomId() === room.roomId) &&
+      accountsFor(event.getRoomId())?.has(sender) &&
       !ignored.has(sender)
     );
   });
@@ -250,7 +264,7 @@ export const planModelChanges = ({
       command.isRedacted() ||
       command.getRoomId() !== result.room_id ||
       ignored.has(senderId) ||
-      fromAgent(senderId) ||
+      fromAgent(senderId, result.room_id) ||
       (command.isEncrypted() && !ack.isEncrypted()) ||
       threadRootOf(command) !== result.thread_id ||
       !isAppliedCommand(command, getContent(command), result)

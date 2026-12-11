@@ -49,6 +49,7 @@ export const planVoiceTranscripts = ({
   getContent,
   room,
   trustedAccountIds,
+  trustedAccountIdsForRoom,
   ignored,
   revealed,
   viewerId,
@@ -59,6 +60,8 @@ export const planVoiceTranscripts = ({
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   room?: Room;
   trustedAccountIds: ReadonlySet<string>;
+  /** Bound-roster trust for rows inherited from a source room. */
+  trustedAccountIdsForRoom?: (roomId: string) => ReadonlySet<string>;
   ignored: ReadonlySet<string>;
   revealed: ReadonlySet<string>;
   viewerId: string | undefined;
@@ -72,18 +75,16 @@ export const planVoiceTranscripts = ({
     return !id || id === room?.roomId ? room : id;
   };
   const echoes =
-    trustedAccountIds.size === 0
+    trustedAccountIds.size === 0 && !trustedAccountIdsForRoom
       ? []
       : events.filter((event) => {
           if (!isVisibleRouterVoiceEcho(event.getOriginalContent())) return false;
           const sender = event.getSender();
-          return (
-            !!sender &&
-            trustedAccountIds.has(sender) &&
-            !ignored.has(sender) &&
-            !event.isRedacted() &&
-            (!room || room.roomId === event.getRoomId())
-          );
+          if (!sender || ignored.has(sender) || event.isRedacted()) return false;
+          const roomId = event.getRoomId();
+          return !room || room.roomId === roomId
+            ? trustedAccountIds.has(sender)
+            : !!roomId && trustedAccountIdsForRoom?.(roomId).has(sender) === true;
         });
   const byId = new Map(echoes.length > 0 ? events.map((event) => [event.getId(), event]) : []);
   const hiddenEventIds = new Set<string>();

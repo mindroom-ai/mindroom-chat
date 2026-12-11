@@ -2,6 +2,7 @@ import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import React from 'react';
 import {
   MatrixEvent,
+  RoomEvent,
   RoomMember,
   RoomMemberEvent,
   RoomState,
@@ -41,19 +42,19 @@ afterEach(() => {
   powerLevelsContextMock.levels = {};
 });
 
-const setRouterBinding = (router: string) => {
-  powerLevelsContextMock.levels = { users: { [router]: 50 } };
-  roomState.setStateEvents([
+const setRouterBinding = (router: string, state = roomState) => {
+  if (state === roomState) powerLevelsContextMock.levels = { users: { [router]: 50 } };
+  state.setStateEvents([
     new MatrixEvent({
       type: 'm.room.power_levels',
-      room_id: roomState.roomId,
+      room_id: state.roomId,
       state_key: '',
       sender: router,
       content: { users: { [router]: 100 } },
     }),
     new MatrixEvent({
       type: 'io.mindroom.router',
-      room_id: roomState.roomId,
+      room_id: state.roomId,
       state_key: '',
       sender: router,
       content: { user_id: router },
@@ -85,16 +86,19 @@ afterEach(() => {
   disposeTrust = undefined;
 });
 
-const makeRoomWithState = (...args: Parameters<typeof makeRoom>) => {
-  const room = makeRoom(...args);
-  for (const userId of new Set([...(args[0]?.joinedMembers ?? []), CUSTOM_AGENT])) {
+const makeRoomWithState = (
+  options: Parameters<typeof makeRoom>[0],
+  source?: ReturnType<typeof makeRoom>
+) => {
+  const room = makeRoom(options);
+  for (const userId of new Set([...(options?.joinedMembers ?? []), CUSTOM_AGENT])) {
     roomState.setStateEvents([
       new MatrixEvent({
         type: 'm.room.member',
         room_id: roomState.roomId,
         state_key: userId,
         sender: userId,
-        content: { membership: args[0]?.joinedMembers?.includes(userId) ? 'join' : 'leave' },
+        content: { membership: options?.joinedMembers?.includes(userId) ? 'join' : 'leave' },
       }),
     ]);
   }
@@ -107,8 +111,8 @@ const makeRoomWithState = (...args: Parameters<typeof makeRoom>) => {
   });
   Object.assign(room.getLiveTimeline(), { getState: () => roomState });
   Object.assign(room.client, {
-    getRoom: () => room,
-    getRooms: () => [room],
+    getRoom: (id: string) => (id === room.roomId ? room : source?.roomId === id ? source : null),
+    getRooms: () => (source ? [room, source] : [room]),
     getUserId: () => VIEWER,
     on: roomState.on.bind(roomState),
     removeListener: roomState.removeListener.bind(roomState),
@@ -123,6 +127,20 @@ vi.mock('../../messages/content/VoiceTranscript', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../messages/content/VoiceTranscript')>()),
   VoiceTranscript: ({ content }: { content: { body: string } }) =>
     React.createElement('p', { 'data-voice-transcript': content.body }),
+}));
+
+const forkPrefix = vi.hoisted(() => ({
+  value: undefined as
+    | { events: unknown[]; parent: { roomId: string; threadId: string; eventId: string } }
+    | undefined,
+}));
+vi.mock('../../threads/fork/useThreadForkPrefix', () => ({
+  useThreadForkPrefix: () => forkPrefix.value ?? { events: [] },
+}));
+vi.mock('../../threads/fork/ThreadForkDivider', () => ({ ThreadForkDivider: () => null }));
+vi.mock('../../messages/ModelChangeMarker', () => ({
+  ModelChangeMarker: ({ change }: { change: { model?: string } }) =>
+    React.createElement('p', { 'data-model-change': change.model }),
 }));
 
 importBeforeTests(() => import('../RoomTimeline'));
@@ -219,6 +237,126 @@ const transcripts = (renderer: ReturnType<typeof create>) =>
 
 const transcribingStatuses = (renderer: ReturnType<typeof create>) =>
   renderer.root.findAllByProps({ role: 'status', 'aria-label': 'Transcribing…' });
+
+it('folds fork prefix voice echoes and model acks only while the source room binds their sender', async () => {
+  const { RoomTimeline } = await import('../RoomTimeline');
+  const sourceId = '!source:example.org';
+  const parentId = '$parent';
+  const sourceState = new RoomState(sourceId);
+  const fromParent = { roomId: sourceId, threadRootId: parentId };
+  const model = 'fast';
+  const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: parentId } };
+  const prefix = [
+    makeEvent(parentId, { roomId: sourceId, isThreadRoot: true, ts: 1 }),
+    makeEvent('$voice', {
+      ...fromParent,
+      ts: 2,
+      content: {
+        msgtype: 'm.audio',
+        body: 'voice.ogg',
+        'org.matrix.msc3245.voice': {},
+      },
+    }),
+    makeEvent('$echo', {
+      ...fromParent,
+      ts: 3,
+      sender: ROUTER,
+      content: {
+        msgtype: 'm.text',
+        body: '🎤 Invented words',
+        'com.mindroom.visible_router_voice_echo': true,
+        'com.mindroom.voice_source_event_id': '$voice',
+      },
+    }),
+    makeEvent('$command', {
+      ...fromParent,
+      ts: 4,
+      content: { ...inThread, msgtype: 'm.text', body: `/model ${model}` },
+    }),
+    makeEvent('$ack', {
+      ...fromParent,
+      ts: 5,
+      sender: ROUTER,
+      content: {
+        ...inThread,
+        msgtype: 'm.notice',
+        body: 'Model changed',
+        'io.mindroom.model_selection_result': {
+          version: 1,
+          room_id: sourceId,
+          thread_id: parentId,
+          command_event_id: '$command',
+          runtime_user_id: ROUTER,
+          runtime_device_id: 'DEVICE',
+          operation: 'set',
+          model,
+          status: 'applied',
+          override: model,
+        },
+      },
+    }),
+    makeEvent('$point', { ...fromParent, ts: 6 }),
+  ];
+  const parent = { roomId: sourceId, threadId: parentId, eventId: '$point' };
+  const root = makeEvent('$fork', {
+    isThreadRoot: true,
+    ts: 7,
+    content: {
+      body: 'Fork',
+      'io.mindroom.fork': { room_id: sourceId, thread_id: parentId, event_id: '$point' },
+    },
+  });
+  forkPrefix.value = { events: prefix, parent };
+  const rows = [...prefix, root];
+  threadRenderStateMock.threadEvents = rows;
+  threadRenderStateMock.ownThreadEvents = [root];
+  threadRenderStateMock.threadEventIndexMapRef.current = new Map(
+    rows.map((e, i) => [e.getId(), i])
+  );
+  roomTimelineVirtualizerState.virtualIndexes = rows.map((_event, index) => index);
+  const source = Object.assign(makeRoom({ roomId: sourceId, liveEvents: prefix }), {
+    currentState: sourceState,
+    myUserId: VIEWER,
+  });
+  source.createThread(parentId, prefix[0], prefix.slice(1));
+  setRouterBinding(ROUTER); // The target's valid binding must not vouch for either prefix row.
+  const room = makeRoomWithState({ liveEvents: [root] }, source);
+  room.createThread('$fork', root);
+  vi.mocked(matrixClientMock.getRoom as MatrixClient['getRoom']).mockImplementation((id) =>
+    id === sourceId ? (source as unknown as Room) : null
+  );
+  const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+  let renderer: ReturnType<typeof create> | undefined;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(Harness, { room, threadId: '$fork' }));
+      await flushAsyncWork();
+    });
+    const expectFolded = (folded: boolean) => {
+      const ids = getRenderedEventIds(renderer!);
+      expect(ids.includes('$echo')).toBe(!folded);
+      expect(ids.includes('$command')).toBe(!folded);
+      expect(transcripts(renderer!)).toEqual(folded ? ['🎤 Invented words'] : []);
+      expect(renderer!.root.findAllByProps({ 'data-model-change': model })).toHaveLength(
+        folded ? 1 : 0
+      );
+    };
+    const bindSource = (router: string) =>
+      act(() => {
+        setRouterBinding(router, sourceState);
+        source.__listeners.get(RoomEvent.CurrentStateUpdated)?.(source);
+      });
+    expectFolded(false);
+    bindSource(ROUTER);
+    expectFolded(true);
+    bindSource('@mindroom_other:example.org');
+    expectFolded(false);
+  } finally {
+    act(() => renderer?.unmount());
+    matrixClientMock.getRoom.mockReset();
+    forkPrefix.value = undefined;
+  }
+});
 
 describe('a voice echo in an open thread', () => {
   it('folds under its voice message when the room names its sender as the router', async () => {

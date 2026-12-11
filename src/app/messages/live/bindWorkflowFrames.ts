@@ -30,7 +30,7 @@ export const bindWorkflowFrames = (
     store.pruneUntrustedLive(roomId, (entry) =>
       isTrustedMindroomAgent(entry.sender, viewer, mx.getRoom(entry.roomId))
     );
-  });
+  }, mx);
   return () => {
     stopTrust();
     unbind();

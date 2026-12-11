@@ -1,4 +1,4 @@
-import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -116,6 +116,36 @@ describe('planVoiceTranscripts', () => {
     const result = plan([source, echoEvent]);
     expect(result.byVoiceId.get('$voice')).toBe(echoEvent);
     expect([...result.hiddenEventIds]).toEqual(['$echo']);
+  });
+
+  it('folds a fork prefix only with the voice echo’s own room roster', () => {
+    const source = '!source:example.org';
+    const room = { roomId: '!fork:example.org' } as Room;
+    const message = voice();
+    const echoEvent = echo('$echo');
+    message.event.room_id = source;
+    echoEvent.event.room_id = source;
+    const read = (
+      trustedAccountIds: ReadonlySet<string>,
+      trustedAccountIdsForRoom?: (roomId: string) => ReadonlySet<string>
+    ) =>
+      planVoiceTranscripts({
+        events: [message, echoEvent],
+        room,
+        trustedAccountIds,
+        trustedAccountIdsForRoom,
+        getContent: (event) => event.getContent(),
+        ignored: new Set(),
+        revealed: new Set(),
+        viewerId: PERSON,
+        expectsAnswer: () => false,
+        hasThreadReplies: () => false,
+      });
+    expect(read(new Set([ROUTER]))).toBe(NO_VOICE_TRANSCRIPTS);
+    expect(read(new Set([ROUTER]), () => new Set())).toBe(NO_VOICE_TRANSCRIPTS);
+    const ownRoster = vi.fn((roomId: string) => new Set(roomId === source ? [ROUTER] : []));
+    expect(read(new Set(), ownRoster).byVoiceId.get('$voice')).toBe(echoEvent);
+    expect(ownRoster).toHaveBeenCalledExactlyOnceWith(source);
   });
 
   it('reads the name from the latest replacement', () => {

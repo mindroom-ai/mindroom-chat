@@ -835,7 +835,7 @@ export const useCrossRoomThreadIndex = () => {
           enqueueThread(entry.roomId, entry.threadRootId);
         }
       });
-    });
+    }, mx);
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(RoomStateEvent.Events, handleStateEvent);
     // Members fires after the SDK updates getMember(); Events fires before it.

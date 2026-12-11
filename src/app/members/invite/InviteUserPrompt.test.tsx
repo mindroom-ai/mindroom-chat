@@ -715,7 +715,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     expect(extractText(getRows(renderer)[0]!)).toContain('Alpha Agent');
   });
 
-  it('classifies an authenticated custom agent in browse and search and grants the selected role', async () => {
+  it('classifies a departed discovery agent in browse and search and grants the role on re-invite', async () => {
     const helper = '@helper:example.org';
     const coder = '@mindroom_coder:example.org';
     const maya = '@maya:example.org';
@@ -724,6 +724,7 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     );
     const { renderer, mx, room } = renderPrompt({
       config: { mindroom: { computers: { apiUrl: 'https://deployment.example.org' } } },
+      members: [{ userId: helper, membership: 'leave' }],
       cache: readyCache([
         { userId: helper, displayName: 'Team Helper' },
         { userId: coder, displayName: 'Team Coder' },
@@ -773,6 +774,27 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
     act(() => renderer.unmount());
   });
 
+  it('grants the moderator role when re-inviting a departed prefixed agent', async () => {
+    const coder = '@mindroom_coder:example.org';
+    const { renderer, mx, room } = renderPrompt({
+      cache: readyCache([{ userId: coder, displayName: 'Coder' }]),
+      members: [{ userId: coder, membership: 'leave' }],
+    });
+    try {
+      expect(getModeratorSwitch(renderer).props['aria-checked']).toBe(true);
+      await clickAsync(getRowAction(getRowByText(renderer, coder)));
+      expect(mx.invite).toHaveBeenCalledWith(room.roomId, coder, undefined);
+      expect(mx.sendStateEvent).toHaveBeenCalledWith(
+        room.roomId,
+        'm.room.power_levels',
+        expect.objectContaining({ users: expect.objectContaining({ [coder]: 50 }) }),
+        ''
+      );
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
   it('updates browse and search filters on anchored trust and grants moderator after the invite syncs', async () => {
     const helper = '@helper:example.org';
     const router = '@mindroom_router:example.org';
@@ -808,6 +830,18 @@ describe('InviteUserPrompt (Option A — Instant Directory Sheet)', () => {
 
     try {
       expect(room.getMember(helper)).toBeNull();
+      setRoster([helper]);
+      emitMembership(mx, room, helper, 'leave');
+      expect(
+        await grantRoomModeratorRights(
+          mx as unknown as MatrixClient,
+          room as unknown as Room,
+          helper,
+          50
+        )
+      ).toEqual({ kind: 'forbidden' });
+      expect(mx.sendStateEvent).not.toHaveBeenCalled();
+      room.state.members = [];
       setRoster([helper]);
       expect(agentBadge().map(extractText)).toEqual(['Agent']);
       click(getButtonByText(renderer, 'Agents'));

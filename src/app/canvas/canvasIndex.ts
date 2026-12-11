@@ -151,7 +151,7 @@ const forgetDeleted = async (mx: MatrixClient, deletedId: string): Promise<void>
 export const watchCanvasIndex = <T>(
   read: () => Promise<T>,
   onValue: (value: T) => void,
-  observeTrust = false
+  trustClient?: MatrixClient
 ): (() => void) => {
   let alive = true;
   let timer: number | undefined;
@@ -169,7 +169,7 @@ export const watchCanvasIndex = <T>(
     timer = window.setTimeout(load, 100);
   };
   const unsubscribe = subscribeCanvasList(schedule);
-  const stopTrust = observeTrust ? subscribeAgentTrust(schedule) : undefined;
+  const stopTrust = trustClient ? subscribeAgentTrust(schedule, trustClient) : undefined;
   return () => {
     alive = false;
     window.clearTimeout(timer);
@@ -289,7 +289,7 @@ export function useHasListedCanvases(mx: MatrixClient): boolean {
           setListed((held) =>
             held?.sessionId === sessionId && held.value === value ? held : { sessionId, value }
           ),
-        true
+        mx
       ),
     [mx, sessionId]
   );
@@ -329,7 +329,7 @@ export function useCanvasIndexRecorder(mx: MatrixClient, enabled: boolean): void
         changedRooms.clear();
         replayAll = false;
       }, 0);
-    });
+    }, mx);
     // Sync reports every event, also one about a canvas whose thread is not loaded, which no
     // timeline takes; timelines add the events loaded later (history, threads opened).
     mx.on(ClientEvent.Event, onEvent);

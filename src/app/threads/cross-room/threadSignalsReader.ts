@@ -181,7 +181,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     const stopTrust = subscribeAgentTrust((roomId) => {
       if (roomId) mark(roomId);
       else for (const id of listeners.keys()) mark(id);
-    });
+    }, mx);
     onClientClose(mx, () => {
       stopForgotten();
       stopTrust();

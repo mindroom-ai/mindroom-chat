@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
-import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -126,6 +126,22 @@ const localEcho = (event: MatrixEvent) => {
   event.setStatus(EventStatus.SENDING);
   return event;
 };
+
+it('folds a fork prefix model acknowledgement only with its own room roster', () => {
+  const room = { roomId: '!fork:example.org' } as Room;
+  const input = { ...inputFor([typed('/model fast'), ack()]), room };
+  expect(planModelChanges(input)).toBe(NO_MODEL_CHANGES);
+  expect(planModelChanges({ ...input, trustedAccountIdsForRoom: () => new Set() })).toBe(
+    NO_MODEL_CHANGES
+  );
+  const plan = planModelChanges({
+    ...input,
+    trustedAccountIds: new Set(),
+    trustedAccountIdsForRoom: (roomId) => new Set(roomId === ROOM ? [ROUTER] : []),
+  });
+  expect([...plan.hiddenEventIds]).toEqual(['$command']);
+  expect(plan.byMarkerId.get('$ack')).toMatchObject({ model: 'fast' });
+});
 
 describe('pending model changes', () => {
   const own = { viewerId: PERSON };
