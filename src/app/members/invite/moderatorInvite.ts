@@ -34,12 +34,15 @@ export const detachedGrantErrorAtom = atom<DetachedGrantError | undefined>(undef
 const hasIntegerPowerLevels = (version: string): boolean =>
   /^\d+$/.test(version) && Number(version) >= 10;
 
+// S2 (io.mindroom.accounts) trust excludes departed agents via isMemberJoinedOrUnloaded,
+// even if the roster still lists them. S3 discovery expires cached rosters when failures
+// outlast MAX_STALE_ROSTER_MS since the last successful fetch.
 const isEligibleAgent = (userId: string, viewerId: string, room: Room): boolean => {
   const membership = room.getMember(userId)?.membership;
   if (membership === KnownMembership.Ban) return false;
   return (
     isTrustedMindroomResponder(userId, viewerId, room) ||
-    // The grant runs after invite(), when sync may already show the new membership.
+    // Keep anchored S2 agents eligible after invite() and before they join.
     (room.myUserId === viewerId &&
       membership === KnownMembership.Invite &&
       isAnchoredRoomRosterMember(room, userId, viewerId) &&

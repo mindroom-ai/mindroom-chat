@@ -5,29 +5,25 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
-import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
-import {
-  directMindroomTransport,
-  MindroomTransport,
-  mindroomTransport,
-} from '../../computer/mindroomTransport';
-import { disposeMindroomTransports } from '../../computer/mindroomTransportLifecycle';
-import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
-import { matrixPeerKey, type MindroomRequestInit } from '../../lib/mindroomHttp';
-import { MatrixHttpDiscoveryError, MindroomServerError } from '../../lib/mindroomRequestError';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
-import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
-import { agent, setup as setupMatrixHttp } from '../../matrix/matrixHttpTransport.testHarness';
-import { readOpenIdBinding } from '../../matrix/openidAudience';
-import { MINDROOM_ROUTER_STATE_EVENT } from '../../matrix/protocol/routerBinding';
+import { MINDROOM_SERVER_EVENT } from './agentServer';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { directMindroomTransport, MindroomTransport, mindroomTransport } from './mindroomTransport';
+import { disposeMindroomTransports } from './mindroomTransportLifecycle';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import { matrixPeerKey, type MindroomRequestInit } from '../lib/mindroomHttp';
+import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { P4_RESPONSE } from '../matrix/matrixHttp.testFixtures';
+import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
+import { agent, setup as setupMatrixHttp } from '../matrix/matrixHttpTransport.testHarness';
+import { readOpenIdBinding } from '../matrix/openidAudience';
+import { MINDROOM_ROUTER_STATE_EVENT } from '../matrix/protocol/routerBinding';
 import {
   getAgentTrustVersion,
   isTrustedMindroomAgent,
   publishKnownMindroomAgents,
   registerTrustClient,
-} from '../../matrix/protocol/agentTrustStore';
+} from '../matrix/protocol/agentTrustStore';
 import {
   DiscoverableMindroomAgentsFeature,
   useDiscoverableMindroomAgents,
@@ -46,14 +42,14 @@ const send = vi.hoisted(() =>
   vi.fn<(origin: string, path: string, init: MindroomRequestInit) => Promise<Response>>()
 );
 const probe = vi.hoisted(() => vi.fn<() => Promise<Response>>());
-vi.mock('../../computer/clientSessions', () => ({
+vi.mock('./clientSessions', () => ({
   clientSessions: (_mx: MatrixClient, origin: string) => ({
     send: (path: string, init: MindroomRequestInit) => send(origin, path, init),
     probe,
     abortPendingSignIn: () => undefined,
   }),
 }));
-vi.mock('../../matrix/openidAudience', () => ({ readOpenIdBinding: vi.fn() }));
+vi.mock('../matrix/openidAudience', () => ({ readOpenIdBinding: vi.fn() }));
 
 const agents = (userId = HELPER) => ({ agents: [{ user_id: userId, kind: 'agent' }] });
 const deferredResponse = () => {
@@ -726,6 +722,43 @@ it('retains S3 trust after a transient Matrix refresh failure and retries sooner
     expect(isTrustedMindroomAgent(TEAM, VIEWER)).toBe(true);
   } finally {
     dispose();
+  }
+});
+
+it('expires stale S3 trust and the Invite roster after sustained backend errors', async () => {
+  vi.useFakeTimers();
+  const mx = client();
+  addRoom(mx, 'carrier', agent);
+  const dispose = registerTrustClient(mx);
+  const matrixSend = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json(agents()))
+    .mockImplementation(async () => new Response(null, { status: 503 }));
+  const Wrapper = wrapperFor(mx);
+  try {
+    const { result } = renderHook(() => useKnownMindroomAgents(), {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <DiscoverableMindroomAgentsFeature />
+          {children}
+        </Wrapper>
+      ),
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(result.current).toEqual(new Set([HELPER]));
+
+    await act(async () => vi.advanceTimersByTimeAsync(300_010));
+    expect(matrixSend).toHaveBeenCalledTimes(2);
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    expect(result.current).toEqual(new Set([HELPER]));
+
+    // A failure exactly ten minutes after the success is still within the retention window.
+    await act(async () => vi.advanceTimersByTimeAsync(330_010));
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
+    expect(result.current.size).toBe(0);
+  } finally {
+    act(dispose);
   }
 });
 

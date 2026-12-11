@@ -1,4 +1,4 @@
-import { DiscoverableMindroomAgentsFeature } from '../members/invite/useDiscoverableMindroomAgents';
+import { DiscoverableMindroomAgentsFeature } from '../computer/useDiscoverableMindroomAgents';
 import { Suspense, lazy, useEffect } from 'react';
 import { useSetAtom, useStore } from 'jotai';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';

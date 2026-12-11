@@ -9,7 +9,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { isMindroomAgentUserIdForViewer } from './agentIdentity';
-import { isTrustedMindroomAgent, subscribeAgentTrust } from './agentTrustStore';
+import { isTrustedMindroomAgent, subscribeRoomAgentTrust } from './agentTrustStore';
 import { isAgentTrustStateEvent, isMemberJoinedOrUnloaded } from './roomAgentTrust';
 
 export type AgentRoomStateOptions = {
@@ -106,9 +106,7 @@ const useAgentRoomStateEvents = (
     room.on(RoomStateEvent.Members, onMember);
     room.on(RoomEvent.CurrentStateUpdated, refresh);
     const stopTrust = useRoomAwareTrust
-      ? subscribeAgentTrust((id) => {
-          if (!id || id === room.roomId) refresh();
-        }, room.client)
+      ? subscribeRoomAgentTrust(room.roomId, refresh, room.client)
       : undefined;
     // Catch state or membership updates that landed between render and passive effect attachment.
     if (!sameEvents(agentRoomState(room, eventType, { useRoomAwareTrust }), renderedEvents.current))

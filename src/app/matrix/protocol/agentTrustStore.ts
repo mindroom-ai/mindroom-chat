@@ -11,6 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import { getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { isClientClosed, onClientClose } from '../client/closeClient';
 import { isMindroomAgentUserIdForViewer } from './agentIdentity';
 import {
   isAgentTrustStateEvent,
@@ -21,7 +22,6 @@ import {
 } from './roomAgentTrust';
 
 const clients = new Map<MatrixClient, string>();
-const disposedClients = new WeakSet<MatrixClient>();
 const knownAgents = new Map<string, ReadonlySet<string>>();
 const roomVersions = new Map<string, number>();
 const cachedRooms = new WeakMap<TrustRoom, ReturnType<typeof roomBoundRoster> | null>();
@@ -34,17 +34,24 @@ let knownAgentsVersion = 0;
 export const getAgentTrustVersion = (roomId?: string): number =>
   roomId === undefined ? version : Math.max(globalVersion, roomVersions.get(roomId) ?? 0);
 
-export const isTrustClientDisposed = (client: MatrixClient): boolean => disposedClients.has(client);
-
 export const subscribeAgentTrust = (
   listener: (roomId?: string) => void,
   client?: MatrixClient
 ): (() => void) => {
-  if (client && isTrustClientDisposed(client)) return () => {};
+  if (client && isClientClosed(client)) return () => {};
   const subscription = { listener, client };
   listeners.add(subscription);
   return () => listeners.delete(subscription);
 };
+
+export const subscribeRoomAgentTrust = (
+  roomId: string,
+  listener: () => void,
+  client?: MatrixClient
+): (() => void) =>
+  subscribeAgentTrust((changedRoomId) => {
+    if (!changedRoomId || changedRoomId === roomId) listener();
+  }, client);
 
 const invalidate = (roomId?: string): void => {
   version += 1;
@@ -107,6 +114,7 @@ const cachedBinding = (room: TrustRoom) => {
 };
 
 export const registerTrustClient = (client: MatrixClient): (() => void) => {
+  if (isClientClosed(client) || clients.has(client)) return () => {};
   const viewer = client.getUserId?.();
   if (!viewer) return () => {};
   const rooms = new Map<string, Room>();
@@ -117,7 +125,7 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
   };
   const attachRoom = (room: Room) => {
     const previous = rooms.get(room.roomId);
-    if (previous === room) return;
+    if (previous === room || isClientClosed(client)) return;
     previous?.removeListener(RoomEvent.CurrentStateUpdated, refreshRoom);
     rooms.set(room.roomId, room);
     room.on(RoomEvent.CurrentStateUpdated, refreshRoom);
@@ -158,19 +166,13 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
     )
       refreshRoom(room);
   };
-  disposedClients.delete(client);
-  clients.set(client, viewer);
-  client.getRooms?.().forEach(attachRoom);
-  client.on(ClientEvent.Room, attachRoom);
-  client.on(ClientEvent.DeleteRoom, dropRoom);
-  client.on(RoomStateEvent.Events, onState);
-  client.on(RoomStateEvent.Members, onMember);
-  client.on(RoomEvent.Redaction, onRedaction);
-  client.on(RoomEvent.RedactionCancelled, onRedaction);
-  invalidate();
-  return () => {
-    if (!clients.delete(client)) return;
-    disposedClients.add(client);
+  let unsubscribeClose: (() => void) | undefined = undefined;
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clients.delete(client);
+    unsubscribeClose?.();
     for (const subscription of listeners) {
       if (subscription.client === client) listeners.delete(subscription);
     }
@@ -188,6 +190,17 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
     if (![...clients.values()].includes(viewer) && knownAgents.delete(viewer)) notifyKnownAgents();
     invalidate();
   };
+  clients.set(client, viewer);
+  client.on(ClientEvent.Room, attachRoom);
+  client.on(ClientEvent.DeleteRoom, dropRoom);
+  client.on(RoomStateEvent.Events, onState);
+  client.on(RoomStateEvent.Members, onMember);
+  client.on(RoomEvent.Redaction, onRedaction);
+  client.on(RoomEvent.RedactionCancelled, onRedaction);
+  unsubscribeClose = onClientClose(client, dispose);
+  client.getRooms?.().forEach(attachRoom);
+  invalidate();
+  return dispose;
 };
 
 const roomForViewer = (roomId: string, viewerId: string): Room | undefined => {

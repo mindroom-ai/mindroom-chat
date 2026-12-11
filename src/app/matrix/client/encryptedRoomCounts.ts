@@ -17,7 +17,8 @@ import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protoco
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
-import { isTrustClientDisposed, subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { isClientClosed } from './closeClient';
 import { getFinishingEdit } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -297,10 +298,10 @@ const recount = (mx: MatrixClient, room: Room): void => {
 export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const queued = new Set<string>();
   const schedule = (roomId: string | undefined) => {
-    if (!roomId || queued.has(roomId) || isTrustClientDisposed(mx)) return;
+    if (!roomId || queued.has(roomId) || isClientClosed(mx)) return;
     queued.add(roomId);
     queueMicrotask(() => {
-      if (!queued.delete(roomId) || isTrustClientDisposed(mx)) return;
+      if (!queued.delete(roomId) || isClientClosed(mx)) return;
       const room = mx.getRoom(roomId);
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });

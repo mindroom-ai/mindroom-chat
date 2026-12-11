@@ -1,5 +1,6 @@
-import { createClient } from 'matrix-js-sdk';
+import { ClientEvent, createClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { markClientClosed } from '../client/closeClient';
 import {
   getAgentTrustVersion,
   getKnownMindroomAgents,
@@ -9,6 +10,7 @@ import {
   setKnownMindroomAgents,
   subscribeAgentTrust,
   subscribeKnownMindroomAgents,
+  subscribeRoomAgentTrust,
 } from './agentTrustStore';
 
 const VIEWER = '@alice:example.org';
@@ -96,5 +98,44 @@ it('clears the directory and notifies subscribers when the last client for the v
     disposeFirst();
     disposeLast();
     unsubscribe();
+  }
+});
+
+it('disposes trust on client close and ignores late registration, subscriptions and roster results', () => {
+  const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  const ids = new Set([CUSTOM_AGENT]);
+  registerTrustClient(client);
+  publishKnownMindroomAgents(client, ids);
+  const onTrust = vi.fn();
+  subscribeAgentTrust(onTrust, client);
+
+  markClientClosed(client);
+  expect(getKnownMindroomAgents(VIEWER)).toBeUndefined();
+  registerTrustClient(client);
+  subscribeAgentTrust(onTrust, client);
+  publishKnownMindroomAgents(client, ids);
+  expect(getKnownMindroomAgents(VIEWER)).toBeUndefined();
+  expect(client.listenerCount(ClientEvent.Room)).toBe(0);
+
+  setKnownMindroomAgents(VIEWER, ids);
+  expect(onTrust).not.toHaveBeenCalled();
+});
+
+it('notifies room-scoped listeners about their own room and global trust changes', () => {
+  const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  const dispose = registerTrustClient(client);
+  const roomId = '!room:example.org';
+  const listener = vi.fn();
+  const unsubscribe = subscribeRoomAgentTrust(roomId, listener, client);
+  try {
+    client.emit(ClientEvent.Room, new Room('!other:example.org', client, VIEWER));
+    expect(listener).not.toHaveBeenCalled();
+    client.emit(ClientEvent.Room, new Room(roomId, client, VIEWER));
+    expect(listener).toHaveBeenCalledOnce();
+    setKnownMindroomAgents(VIEWER, new Set([CUSTOM_AGENT]));
+    expect(listener).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+    dispose();
   }
 });

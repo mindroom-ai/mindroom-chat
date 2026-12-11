@@ -7,36 +7,30 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { resolveComputerApiUrl } from '../../computer/api';
-import { useComputerServicePreference } from '../../computer/computerServiceSettings';
-import { directMindroomTransport, type MindroomTransport } from '../../computer/mindroomTransport';
-import { useAgentServerDiscovery } from '../../computer/useAgentServers';
-import {
-  useRoomMindroomServer,
-  useRoomMindroomServerMap,
-} from '../../computer/useRoomMindroomServer';
-import { useClientConfig } from '../../config/useClientConfig';
-import { isRecord } from '../../lib/isRecord';
-import {
-  readMindroomJson,
-  readMindroomResponse,
-  STATUS_READ_TIMEOUTS,
-} from '../../lib/mindroomHttp';
-import { MindroomServerError } from '../../lib/mindroomRequestError';
-import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getMxIdServer, isUserId } from '../../matrix/matrix';
-import { roomBoundRoster } from '../../matrix/protocol/roomAgentTrust';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { resolveComputerApiUrl } from './api';
+import { useComputerServicePreference } from './computerServiceSettings';
+import { directMindroomTransport, type MindroomTransport } from './mindroomTransport';
+import { useAgentServerDiscovery } from './useAgentServers';
+import { useRoomMindroomServer, useRoomMindroomServerMap } from './useRoomMindroomServer';
+import { useClientConfig } from '../config/useClientConfig';
+import { isRecord } from '../lib/isRecord';
+import { readMindroomJson, readMindroomResponse, STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
+import { MindroomServerError } from '../lib/mindroomRequestError';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { getMxIdServer, isUserId } from '../matrix/matrix';
+import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import {
   publishKnownMindroomAgents,
   getKnownMindroomAgents,
   subscribeKnownMindroomAgents,
-} from '../../matrix/protocol/agentTrustStore';
-import { joinedModelCandidates } from '../../matrix/runtimeDeviceTrust';
+} from '../matrix/protocol/agentTrustStore';
+import { joinedModelCandidates } from '../matrix/runtimeDeviceTrust';
 
 const EMPTY: ReadonlySet<string> = new Set();
 const CACHE_MS = 30_000;
 const UNSUPPORTED_CACHE_MS = 5 * 60_000;
+const MAX_STALE_ROSTER_MS = UNSUPPORTED_CACHE_MS * 2;
 const foregroundRooms = new WeakMap<
   MatrixClient,
   { rooms: { room: Room }[]; listeners: Set<() => void> }
@@ -139,11 +133,15 @@ const rosterOptions = (
   });
 
 const rosterResults = (results: UseQueryResult<Roster>[]) =>
-  results.map(({ data, isError }) => ({
-    // A refusal replaces stale IDs for this route; a transient error preserves its last answer.
-    ids: typeof data === 'string' ? undefined : data,
-    failed: isError || typeof data === 'string',
-  }));
+  results.map(({ data, isError, dataUpdatedAt, errorUpdatedAt }) => {
+    // A refetch error keeps the data and its timestamp but updates errorUpdatedAt.
+    const fresh =
+      !isError || (dataUpdatedAt > 0 && errorUpdatedAt - dataUpdatedAt <= MAX_STALE_ROSTER_MS);
+    return {
+      ids: fresh && typeof data !== 'string' ? data : undefined,
+      failed: isError || typeof data === 'string',
+    };
+  });
 
 const useRosters = (
   mx: MatrixClient,
@@ -348,6 +346,7 @@ export const useKnownMindroomAgents = (room?: Room): ReadonlySet<string> => {
         { cancelRefetch: false }
       );
   }, [client, mx, viewerId]);
+  // Invite uses the same freshness-filtered roster that discovery publishes for trust.
   const snapshot = () => getKnownMindroomAgents(viewerId) ?? EMPTY;
   return useSyncExternalStore(subscribeKnownMindroomAgents, snapshot, snapshot);
 };
