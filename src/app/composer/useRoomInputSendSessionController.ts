@@ -1108,7 +1108,13 @@ export const useRoomInputSendSessionController = ({
           restoreResetFallback();
           throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
         }
-        if (hasRoomInputSendFailures(existingSession) && !composerAlreadyReset) {
+        // A new deferred caption can be sent beside a failed batch without retrying that batch.
+        const freshDeferredText = textContent && projection && projection.origin !== 'room';
+        if (
+          hasRoomInputSendFailures(existingSession) &&
+          !composerAlreadyReset &&
+          !freshDeferredText
+        ) {
           // Send again: the attachments whose send failed go out again; text being sent stays
           // in the composer meanwhile. An explicit menu pick overrides the session's saved mode.
           if (explicitMidTurnMode && resolvedMidTurnMode) {

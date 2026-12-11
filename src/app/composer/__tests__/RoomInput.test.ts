@@ -5992,6 +5992,76 @@ describe("RoomInput as Home's ask field", () => {
     renderer.unmount();
   });
 
+  it('sends new All Threads text after Back without retrying a failed attachment root', async ({
+    onTestFinished,
+  }) => {
+    const store = createStore();
+    const editor = createEditor();
+    const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+    const Dock = () => {
+      const [id, setId] = React.useState<string>();
+      const pane = {
+        open: (submissionId: string) => {
+          setId(submissionId);
+          return true;
+        },
+        dismiss: () => setId(undefined),
+        promote: () => false,
+      };
+      return React.createElement(
+        Provider,
+        { store },
+        id &&
+          React.createElement(PendingSubmissionPane, {
+            mx: mxState as never,
+            submissionId: id,
+            pane,
+          }),
+        createRoomInputTree(store, {
+          editor,
+          stagedDraftKey,
+          pendingThread: pane,
+          visiblePendingThreadId: id,
+        })
+      );
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Dock));
+    });
+    onTestFinished(async () => act(async () => renderer.unmount()));
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    await act(async () => fileInputState.onDrop?.([file]));
+    stageComposerText('Original caption');
+    resetEditorOnNextSend();
+    mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/notes' });
+    const error = new Error('Root event failed');
+    mxState.sendMessage.mockRejectedValueOnce(error);
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+
+    const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
+    const pending = () => readPendingSubmission(mxState as never, submissionId);
+    const bodies = () =>
+      mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body);
+    const action = (label: string) =>
+      renderer.root.findAllByType(Chip).find(({ props }) => props.children === label)!;
+    expect(pending()).toMatchObject({ phase: 'failed', orderedFiles: [file], error });
+    expect(bodies()).toEqual([file.name]);
+    await act(async () => action('Back').props.onClick());
+
+    stageComposerText('An independent message');
+    resetEditorOnNextSend();
+    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    expect(bodies()).toEqual([file.name, 'An independent message']);
+    expect(getEditorText()).toBe('');
+    expect(pending()).toMatchObject({ phase: 'failed', orderedFiles: [file], error });
+
+    await act(async () => action('Retry').props.onClick());
+    expect(bodies()).toEqual([file.name, 'An independent message', file.name, 'Original caption']);
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+    expect(pending()).toBeUndefined();
+  });
+
   it('keeps a paste caption with its failed file event and retries it from Home after Back', async () => {
     const store = createStore();
     const editor = createEditor();
