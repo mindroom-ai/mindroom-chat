@@ -69,9 +69,10 @@ export const bindPendingSend = (
   session.publish = (phase, error) => {
     if (session.cancelled) return;
     const { firstSendStarted, orderedFiles, rootEventId } = session;
+    const failedSends = session.failedFiles.size > 0;
     const recoverable =
       phase === 'failed' &&
-      (session.projection?.paneOpened || (!firstSendStarted && !hasPasteMarker));
+      (session.projection?.paneOpened || failedSends || (!firstSendStarted && !hasPasteMarker));
     const retryable =
       recoverable && session.composer.retryUpload
         ? uploads().filter(
@@ -89,7 +90,7 @@ export const bindPendingSend = (
       rootEventId,
       hideCancel: phase === 'failed' && !recoverable,
       retry:
-        recoverable && (session.blockedRoot || retryable.length > 0)
+        recoverable && (session.blockedRoot || failedSends || retryable.length > 0)
           ? () => {
               session.blockedRoot = false;
               session.failedFiles.clear();

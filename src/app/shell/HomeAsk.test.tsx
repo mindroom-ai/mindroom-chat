@@ -528,10 +528,12 @@ describe('HomeAsk', () => {
     expect(pending.cancel).not.toHaveBeenCalled();
     expect(commands.promote(pending.submissionId, eng.roomId, '$late')).toBe(false);
     expect(navigateRoomThreadDirect).not.toHaveBeenCalled();
+    expect(ask()?.canSend()).toBe(false);
+    act(() => clearPendingSubmission(mx, pending.submissionId));
+    expect(ask()?.canSend()).toBe(true);
 
     const next = { ...pending, submissionId: 'home-selected' };
     act(() => {
-      clearPendingSubmission(mx, pending.submissionId);
       publishPendingSubmission(store, mx, next, owner);
       commands.open(next.submissionId);
     });

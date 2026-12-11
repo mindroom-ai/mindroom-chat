@@ -10,6 +10,8 @@ export type RoomInputSendMode = 'room' | 'existing-thread' | 'auto-thread-upload
 export type RoomInputSendSessionState = {
   mode: RoomInputSendMode;
   orderedFiles: TUploadContent[];
+  /** Files referenced in the caption that must reach Matrix before it can send. */
+  requiredPasteFiles?: readonly TUploadContent[];
   textPending: boolean;
   rootEventId?: string;
   blockedRoot: boolean;
@@ -165,11 +167,12 @@ export const resolveRoomInputSendStep = (
   uploads: Upload[],
   activeFiles: TUploadContent[]
 ): RoomInputSendStep => {
+  const canSendText =
+    session.textPending &&
+    !session.requiredPasteFiles?.some((file) => !session.sentFiles.has(file));
   if (session.blockedRoot) {
     // The caption does not wait with a root that has to be sent again: it goes out on its own.
-    return session.textPending && !session.holdTextOnFailure
-      ? { kind: 'send-text' }
-      : { kind: 'wait' };
+    return canSendText && !session.holdTextOnFailure ? { kind: 'send-text' } : { kind: 'wait' };
   }
 
   const pendingFiles = getPendingFiles(session, activeFiles);
@@ -202,11 +205,7 @@ export const resolveRoomInputSendStep = (
     }
     // Nor with a root whose upload failed and waits for its Retry; the caption then has no thread
     // to join and goes to the room.
-    if (
-      upload?.status === UploadStatus.Error &&
-      session.textPending &&
-      !session.holdTextOnFailure
-    ) {
+    if (upload?.status === UploadStatus.Error && canSendText && !session.holdTextOnFailure) {
       return { kind: 'send-text' };
     }
 
@@ -233,13 +232,13 @@ export const resolveRoomInputSendStep = (
 
   // Attachments go out first, once none of them is still uploading, and the caption goes
   // last: each event says whether more of the submission follows (getSubmissionMarker), and
-  // MindRoom holds the files for the caption that closes it. Files awaiting a manual retry do not
-  // hold the caption back, and one retried after the caption closes the submission again.
-  if (session.textPending) {
+  // MindRoom holds the files for the caption that closes it. Only files the caption references
+  // hold it back while awaiting retry.
+  if (canSendText) {
     return { kind: 'send-text' };
   }
 
-  if (pendingFiles.length === 0) {
+  if (!session.textPending && pendingFiles.length === 0) {
     return { kind: 'complete' };
   }
 

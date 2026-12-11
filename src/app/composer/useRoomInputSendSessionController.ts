@@ -352,6 +352,7 @@ const createSendSession = (
   fields: Pick<
     SendSession,
     | 'textContent'
+    | 'requiredPasteFiles'
     | 'midTurnMode'
     | 'rootModel'
     | 'composerFallback'
@@ -885,6 +886,15 @@ export const useRoomInputSendSessionController = ({
           }
 
           const [uploads, activeFiles] = getSessionUploads(session);
+          if (
+            session.textPending &&
+            session.requiredPasteFiles?.some(
+              (file) => !session.sentFiles.has(file) && !activeFiles.includes(file)
+            )
+          ) {
+            // Removing an unsent paste must not release a caption that still references it.
+            restoreComposerFallback(session);
+          }
           const step = resolveRoomInputSendStep(session, uploads, activeFiles);
 
           if (step.kind === 'wait') {
@@ -946,10 +956,9 @@ export const useRoomInputSendSessionController = ({
               clearSendSession(sendSlot);
               return;
             }
+            session.error = error;
             if (step.isRoot || (session.holdTextOnFailure && !session.rootEventId)) {
-              // The caption goes on without it (resolveRoomInputSendStep).
               session.blockedRoot = true;
-              session.error = error;
               continue;
             }
             session.failedFiles.add(step.file);
@@ -1379,6 +1388,9 @@ export const useRoomInputSendSessionController = ({
             ? projection
             : undefined,
         textContent,
+        requiredPasteFiles: sendItems.flatMap((item) =>
+          hasPasteMarkerInText(textContent, [item]) ? [item.file] : []
+        ),
         midTurnMode: resolvedMidTurnMode,
         rootModel: acquireRootModel(sendContext, sendFiles.length > 0),
         composerContext: targetComposerContext,

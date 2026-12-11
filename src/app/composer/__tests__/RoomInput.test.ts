@@ -5920,6 +5920,98 @@ describe("RoomInput as Home's ask field", () => {
     renderer.unmount();
   });
 
+  it('keeps a paste caption with its failed file event and retries it from Home after Back', async () => {
+    const store = createStore();
+    const editor = createEditor();
+    const Dock = () => {
+      const [id, setId] = React.useState<string>();
+      const pendingThread = {
+        open: (submissionId: string) => {
+          setId(submissionId);
+          return true;
+        },
+        dismiss: () => setId(undefined),
+        promote: () => false,
+      };
+      return React.createElement(
+        Provider,
+        { store },
+        id &&
+          React.createElement(PendingSubmissionPane, {
+            mx: mxState as never,
+            submissionId: id,
+            pane: pendingThread,
+          }),
+        createRoomInputTree(store, {
+          editor,
+          view: HOME_ASK_VIEW,
+          ask: askProps(),
+          pendingThread,
+          visiblePendingThreadId: id,
+        })
+      );
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(React.createElement(Dock));
+    });
+    await act(async () => {
+      fileInputState.onDrop?.([new File(['details'], 'details.txt', { type: 'text/plain' })]);
+    });
+    await act(async () => {
+      await customEditorState.props!.onPaste?.(createTextPasteEvent('stack trace\n'.repeat(4000)));
+    });
+    const pasteNode = editorMocks.insertNode.mock.calls[0]?.[0] as { marker: string };
+    const caption = `${pasteNode.marker} explain this`;
+    stageComposerText(caption);
+    customEditorState.editor!.children = [
+      { type: 'paragraph', children: [pasteNode, { text: ' explain this' }] },
+    ];
+    resetEditorOnNextSend();
+    const upload = createDeferred<{ content_uri: string }>();
+    mxState.uploadContent
+      .mockReturnValueOnce(upload.promise)
+      .mockResolvedValueOnce({ content_uri: 'mxc://mindroom/paste' });
+    const sendError = new Error('paste event failed');
+    mxState.sendMessage
+      .mockResolvedValueOnce({ event_id: '$root' })
+      .mockRejectedValueOnce(sendError);
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = getPrimarySendButton(renderer).props.onClick();
+    });
+    const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
+    const action = (label: string) =>
+      renderer.root.findAllByType(Chip).find((node) => node.props.children === label);
+    await act(async () => action('Back')!.props.onClick());
+    await act(async () => {
+      upload.resolve({ content_uri: 'mxc://mindroom/details' });
+      await sending;
+    });
+
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+    expect(readPendingSubmission(mxState as never, submissionId)).toMatchObject({
+      phase: 'failed',
+      rootEventId: '$root',
+      error: sendError,
+      cancel: undefined,
+      sendTextOnly: undefined,
+    });
+    expect(action('Retry')).toBeTruthy();
+    expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+    await act(async () => action('Retry')!.props.onClick());
+
+    expect(mxState.uploadContent).toHaveBeenCalledTimes(2);
+    expect(mxState.sendMessage.mock.calls.map(([, content]) => content)).toMatchObject([
+      { body: 'details.txt' },
+      { url: 'mxc://mindroom/paste', 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+      { url: 'mxc://mindroom/paste', 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+      { body: caption, 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+    ]);
+    expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+    await act(async () => renderer.unmount());
+  });
+
   it('stagedDraftKey keeps inline deferred files across target switches, re-encrypts on retry, and keeps lost-file names under the staged key', async () => {
     const stored = new Map<string, string>();
     vi.stubGlobal('localStorage', {
