@@ -1,5 +1,6 @@
 import { IEvent, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
+import { getEventTrustRoomId } from './protocol/untrustedContent';
 
 /** Whether the event comes after the given timestamp and ID. */
 export const isEventOrderedAfterKey = (
@@ -62,7 +63,11 @@ export const getSerializedRelationEvent = (
   relationType: RelationType
 ): MatrixEvent | undefined => {
   const relationEvent = getRawSerializedRelationEvent(mEvent, relationType);
-  return relationEvent ? new MatrixEvent(cloneRawEvent(relationEvent)) : undefined;
+  if (!relationEvent) return undefined;
+  // Detached bundles never pass through makeReplaced, which supplies the SDK's room context.
+  const raw = cloneRawEvent(relationEvent);
+  raw.room_id ??= getEventTrustRoomId(mEvent);
+  return new MatrixEvent(raw);
 };
 
 export const getSerializedReplacementEventId = (mEvent: MatrixEvent): string | undefined =>
@@ -87,6 +92,7 @@ export const getShallowSerializedReplacementEvent = (
   const newContent = content['m.new_content'];
   return new MatrixEvent({
     ...relationEvent,
+    room_id: relationEvent.room_id ?? getEventTrustRoomId(mEvent),
     content:
       newContent && typeof newContent === 'object' && !Array.isArray(newContent)
         ? { ...content, 'm.new_content': { ...newContent } }

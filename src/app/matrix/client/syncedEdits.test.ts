@@ -1,4 +1,11 @@
-import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { EventEmitter } from 'events';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -10,12 +17,15 @@ import {
   onSyncedEditForgotten,
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
+import { getSerializedReplacementEvent } from '../editEvent';
+import { registerTrustClient } from '../protocol/agentTrustStore';
 import {
   getRenderableAnnotationsByKey,
   isAgentStopButton,
   isStaleStopReactionKey,
 } from '../protocol/stopReaction';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
+import { getEditedEvent } from '../room';
 
 // Regression (P2-e2ee-F002): a device without the room's keys showed a stopped reply as streaming
 // for good. The SDK never puts an edit it cannot decrypt on its reply, but MindRoom keeps each
@@ -137,6 +147,76 @@ describe('reply status from the event content guard', () => {
     await decrypt(message, { ...streaming, 'io.mindroom.stream_status': 'completed' });
     expect(isEventStreaming(message, undefined, timelineSet)).toBe(false);
     expect(isStaleStopReactionKey('🛑', message)).toBe(true);
+  });
+
+  it('reads roomless bundled edits from an anchored custom agent through the SDK and detached readers', () => {
+    const viewer = '@viewer:example.org';
+    const sender = '@custom:example.org';
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
+    const room = new Room(roomId, mx, viewer);
+    mx.store.storeRoom(room);
+    const state = (type: string, content: Record<string, unknown>, stateKey = '') =>
+      new MatrixEvent({ type, sender: AGENT, content, state_key: stateKey, room_id: roomId });
+    room.currentState.setStateEvents([
+      state('m.room.create', { room_version: '12' }),
+      state('m.room.power_levels', {}),
+      state('io.mindroom.router', { user_id: AGENT }),
+      state('io.mindroom.accounts', { accounts: [sender] }, AGENT),
+    ]);
+    const dispose = registerTrustClient(mx);
+    const stop = keepSyncedEdits(mx);
+    try {
+      const message = new MatrixEvent({ ...reply.event, sender });
+      const bundled = new MatrixEvent({
+        ...edit('$bundled', 2, 'streaming', sender).event,
+        room_id: undefined,
+      });
+      message.makeReplaced(bundled);
+      expect(bundled.getRoomId()).toBeUndefined();
+      expect(bundled.getClearContent()).toBeNull();
+      expect(getCurrentReplyPhase(message)).toBe('live');
+      const reaction = new MatrixEvent({ type: 'm.reaction', sender });
+      expect(isAgentStopButton('🛑', [reaction], message)).toBe(true);
+
+      const detached = (replacement: MatrixEvent['event']) =>
+        new MatrixEvent({
+          ...reply.event,
+          sender,
+          unsigned: { 'm.relations': { 'm.replace': replacement } },
+        });
+      const encryptedTarget = detached(bundled.event);
+      expect(encryptedTarget.replacingEvent()).toBeNull();
+      expect(
+        getCurrentReplyPhase(encryptedTarget, getSerializedReplacementEvent(encryptedTarget))
+      ).toBe('live');
+
+      const clearBundle = {
+        ...bundled.event,
+        type: 'm.room.message',
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Still working',
+            'io.mindroom.stream_status': 'streaming',
+          },
+        },
+      };
+      const clearTarget = detached(clearBundle);
+      const timeline = room.getUnfilteredTimelineSet();
+      expect(clearTarget.replacingEvent()).toBeNull();
+      const shown = getEditedEvent('$reply', clearTarget, timeline);
+      expect(shown?.getOriginalContent()['m.new_content']).toMatchObject({
+        body: 'Still working',
+        'io.mindroom.stream_status': 'streaming',
+      });
+      expect(isEventStreaming(clearTarget, undefined, timeline)).toBe(true);
+      expect(clearBundle.room_id).toBeUndefined();
+    } finally {
+      stop();
+      dispose();
+    }
   });
 });
 

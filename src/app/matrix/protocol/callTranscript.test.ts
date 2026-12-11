@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setKnownMindroomAgents } from './agentTrustStore';
 import {
   CALL_TRANSCRIPT_KEY,
   CALL_TRANSCRIPT_MAX_TOTAL_LENGTH,
@@ -304,8 +305,23 @@ describe('callTranscriptSpeakersTrusted', () => {
 
   it('distrusts an agent that attributes turns to another agent', () => {
     expect(trusted(AGENT, PERSON, OTHER_AGENT)).toBe(false);
-    // An agent account of another homeserver is an agent too, never a person.
-    expect(trusted(AGENT, PERSON, FOREIGN_AGENT)).toBe(false);
+    // A federated prefix alone does not classify a joined human speaker as an agent.
+    expect(trusted(AGENT, PERSON, FOREIGN_AGENT)).toBe(true);
+  });
+
+  it('allows a trusted custom agent to speak as itself, but not as a different agent', () => {
+    const helper = '@helper:example.org';
+    const researcher = '@researcher:example.org';
+    const isMember = (userId: string) => userId === researcher || isJoinedMember(userId);
+    const canName = (...senders: string[]) =>
+      callTranscriptSpeakersTrusted(spoken(...senders), helper, VIEWER, isMember);
+    setKnownMindroomAgents(VIEWER, new Set([helper, researcher]));
+    try {
+      expect(canName(PERSON, helper)).toBe(true);
+      expect(canName(PERSON, researcher)).toBe(false);
+    } finally {
+      setKnownMindroomAgents(VIEWER, new Set());
+    }
   });
 
   it('distrusts a person who is not a joined member of the room', () => {

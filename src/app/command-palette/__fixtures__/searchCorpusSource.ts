@@ -195,7 +195,7 @@ const PEOPLE: readonly (readonly [string, string, string, number?])[] = [
   ['christopher', 'Christopher Nolan', '@cnolan:example.org'],
   ['code', 'Code', '@mindroom_code:example.org', 5],
   ['research', 'Research', '@mindroom_research:example.org', 5],
-  ['router', 'Router', '@mindroom_router:example.org', 5],
+  ['router', 'Router', '@mindroom_router_tools:example.org', 5],
   ['dmitri', 'dmitri', '@dmitri:matrix.org'],
 ];
 
@@ -234,6 +234,7 @@ const users: CommandPaletteUserItem[] = PEOPLE.map(([slug, displayName, userId, 
   displayName,
   userId,
   localpart: userId.slice(1, userId.indexOf(':')),
+  isAgent: slug === 'code' || slug === 'research' || slug === 'router',
   boost: boost ?? 0,
 }));
 

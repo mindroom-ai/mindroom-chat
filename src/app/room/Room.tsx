@@ -61,7 +61,8 @@ import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
-import { hasActiveMindroomAgent } from '../matrix/protocol/agentIdentity';
+import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useIsAgentDirectRoom } from '../matrix/hooks/useIsAgentDirectRoom';
 import { useMembersDrawer } from '../members/useMembersDrawer';
 import { ResizableMembersPanel } from '../members/ResizableMembersPanel';
@@ -289,10 +290,8 @@ function RoomContent() {
   const [membersOpen, setMembersOpen] = useMembersDrawer();
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   const isAgentDm = useIsAgentDirectRoom(room);
-  const hasMindroomAgents = useMemo(
-    () => isAgentDm || hasActiveMindroomAgent(members),
-    [isAgentDm, members]
-  );
+  useAgentTrustVersion(roomId);
+  const hasMindroomAgents = isAgentDm || hasActiveRoomMindroomAgent(room, members);
   const {
     viewMode: chosenViewMode,
     setViewMode,
@@ -413,7 +412,7 @@ function RoomContent() {
   );
 
   const roomServers = useRoomAgentServers(room);
-  const computerTarget = useRoomComputer(members, roomServers, ownUserId);
+  const computerTarget = useRoomComputer(members, roomServers, ownUserId, room);
   const computer = useRoomComputerState({
     mx: client,
     roomId,
@@ -1146,8 +1145,8 @@ function RoomContent() {
       if (!onVisibleCover) return false;
     }
     const rootId = focused.dataset.threadRootId;
-    const cardRoomId =
-      focused.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset.roomId;
+    const cardRoomId = focused.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset
+      .roomId;
     if (!rootId || !cardRoomId || !secondThread.offers(cardRoomId, rootId)) return false;
     secondThread.open(cardRoomId, rootId);
     return true;

@@ -1,6 +1,8 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import {
   applyWorkflowRunDelta,
   isLiveWorkflowRunStatus,
@@ -79,6 +81,7 @@ export const selectWorkflowRun = (
     ...summary,
     ...(description !== undefined ? { description } : {}),
     run: record?.card.run ?? live!.run,
+    sender: record?.sender ?? live!.sender,
     agent: summary.agent ?? live?.meta.agent ?? agentFromSender(record!.sender),
     threadId: live ? live.meta.threadId : record!.threadId,
     error: liveWins ? null : record.card.error,
@@ -91,11 +94,20 @@ export const selectWorkflowRun = (
 };
 export type WorkflowRunView = NonNullable<ReturnType<typeof selectWorkflowRun>>;
 
+/** A view can combine two senders' data, so both sources must still be trusted. */
+export const canActOnWorkflowRun = (
+  view: Pick<WorkflowRunView, 'sender' | 'live'> | undefined,
+  viewerId: string | null,
+  room: Room
+): boolean =>
+  !!view &&
+  isTrustedMindroomAgent(view.sender, viewerId, room) &&
+  (!view.live || isTrustedMindroomAgent(view.live.sender, viewerId, room));
+
 type RunSlot = {
   live?: WorkflowRunEntry;
   card?: WorkflowCardRecord;
-  view?: WorkflowRunView;
-  dirty?: boolean;
+  selection?: { live?: WorkflowRunEntry; card?: WorkflowCardRecord; view?: WorkflowRunView };
 };
 
 /** Live frames and observed durable run cards on one Matrix client, keyed by room and run ID. */
@@ -139,7 +151,7 @@ export class WorkflowRunStore {
     const s = this.slot(roomId, frame.run);
     s.live = entry;
     this.scheduleTimer(entry);
-    this.changed(roomId, s);
+    this.changed(roomId);
   }
 
   public showCard(
@@ -164,7 +176,7 @@ export class WorkflowRunStore {
     this.cardOrder.add(key);
     if (!s.live) this.scheduleExpiry(roomId, card.run, WORKFLOW_RUN_KEPT_MS);
     this.evictCards();
-    this.changed(roomId, s);
+    this.changed(roomId);
   }
 
   /** Keeps a run's card graph retained while an inspector/panel is open on it. */
@@ -187,14 +199,19 @@ export class WorkflowRunStore {
     return this.rooms.get(roomId)?.get(run)?.live;
   }
 
-  public getView(roomId: string, run: string): WorkflowRunView | undefined {
+  public getView(
+    roomId: string,
+    run: string,
+    trusts: (sender: string) => boolean = () => true
+  ): WorkflowRunView | undefined {
     const s = this.rooms.get(roomId)?.get(run);
     if (!s) return undefined;
-    if (s.dirty || !s.view) {
-      s.view = selectWorkflowRun(s.live, s.card);
-      s.dirty = false;
+    const live = s.live && trusts(s.live.sender) ? s.live : undefined;
+    const card = s.card && trusts(s.card.sender) ? s.card : undefined;
+    if (!s.selection || live !== s.selection.live || card !== s.selection.card) {
+      s.selection = { live, card, view: selectWorkflowRun(live, card) };
     }
-    return s.view;
+    return s.selection.view;
   }
 
   public subscribe(roomId: string, listener: () => void): () => void {
@@ -218,6 +235,33 @@ export class WorkflowRunStore {
     this.cardOrder.clear();
     this.pins.clear();
     roomIds.forEach((id) => this.listeners.get(id)?.forEach((fn) => fn()));
+  }
+
+  /** Revoke live overlays for every reader without dropping an independently published card. */
+  public pruneUntrustedLive(
+    changedRoomId: string | undefined,
+    isTrusted: (entry: WorkflowRunEntry) => boolean
+  ): void {
+    for (const [roomId, runs] of this.rooms) {
+      if (changedRoomId && roomId !== changedRoomId) continue;
+      let changed = false;
+      for (const [run, slot] of runs) {
+        if (!slot.live || isTrusted(slot.live)) continue;
+        slot.live = undefined;
+        slot.selection = undefined;
+        if (slot.card) {
+          this.scheduleExpiry(roomId, run, WORKFLOW_RUN_KEPT_MS);
+        } else {
+          const key = runKey(roomId, run);
+          clearTimeout(this.timers.get(key));
+          this.timers.delete(key);
+          runs.delete(run);
+        }
+        changed = true;
+      }
+      if (!runs.size) this.rooms.delete(roomId);
+      if (changed) this.changed(roomId);
+    }
   }
 
   private scheduleExpiry(roomId: string, run: string, delay: number): void {
@@ -250,7 +294,7 @@ export class WorkflowRunStore {
       runs?.delete(run);
       if (runs && !runs.size) this.rooms.delete(roomId);
     }
-    this.changed(roomId, s);
+    this.changed(roomId);
   }
 
   private releaseRoomCards(roomId: string): void {
@@ -279,7 +323,7 @@ export class WorkflowRunStore {
     if (s.live && !s.live.stale && isLiveWorkflowRunStatus(s.live.meta.status)) {
       s.live = { ...s.live, stale: true };
       this.scheduleTimer(s.live);
-      this.changed(roomId, s);
+      this.changed(roomId);
       return;
     }
     s.live = undefined;
@@ -291,11 +335,10 @@ export class WorkflowRunStore {
       runs?.delete(run);
       if (runs && !runs.size) this.rooms.delete(roomId);
     }
-    this.changed(roomId, s);
+    this.changed(roomId);
   }
 
-  private changed(roomId: string, slot: RunSlot): void {
-    slot.dirty = true;
+  private changed(roomId: string): void {
     this.listeners.get(roomId)?.forEach((fn) => fn());
   }
 }
@@ -308,8 +351,14 @@ export const getWorkflowRunStore = (mx: MatrixClient) => {
 };
 
 export const useWorkflowRun = (roomId: string, run: string): WorkflowRunView | undefined => {
-  const store = getWorkflowRunStore(useMatrixClient());
+  const mx = useMatrixClient();
+  const store = getWorkflowRunStore(mx);
+  useAgentTrustVersion(roomId);
   const subscribe = useCallback((fn: () => void) => store.subscribe(roomId, fn), [roomId, store]);
-  const get = useCallback(() => store.getView(roomId, run), [roomId, run, store]);
+  const get = useCallback(() => {
+    const viewer = mx.getUserId();
+    const room = mx.getRoom(roomId);
+    return store.getView(roomId, run, (sender) => isTrustedMindroomAgent(sender, viewer, room));
+  }, [mx, roomId, run, store]);
   return useSyncExternalStore(subscribe, get);
 };

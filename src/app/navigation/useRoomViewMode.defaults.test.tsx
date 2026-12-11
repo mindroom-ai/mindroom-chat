@@ -36,8 +36,10 @@ const threadModeEvent = () =>
 const client = Object.assign(new EventEmitter(), {
   getHomeserverUrl: () => 'https://example.org',
   getSafeUserId: () => ME,
+  getUserId: () => ME,
   getAccountData: () => undefined,
   getRoom: () => ({
+    myUserId: ME,
     getMembers: () => members,
     getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
     currentState: {

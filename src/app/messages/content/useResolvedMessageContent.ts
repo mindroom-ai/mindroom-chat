@@ -157,6 +157,7 @@ export type UseResolvedMessageContentParams = {
   content: Record<string, unknown>;
   longTextSource?: LongTextSource;
   fromMindroomAgent: boolean;
+  namedAsAgent?: boolean;
   hydrate?: boolean;
 };
 
@@ -179,6 +180,7 @@ export const useResolvedMessageContent = ({
   content,
   longTextSource,
   fromMindroomAgent,
+  namedAsAgent = fromMindroomAgent,
   hydrate = true,
 }: UseResolvedMessageContentParams): ResolvedMessageContent => {
   const mx = useOptionalMatrixClient();
@@ -308,8 +310,11 @@ export const useResolvedMessageContent = ({
       : undefined);
 
   const sanitized = useMemo(
-    () => (hasActiveSidecar ? sanitizeContent(rawDisplayContent, fromMindroomAgent) : content),
-    [hasActiveSidecar, rawDisplayContent, fromMindroomAgent, content]
+    () =>
+      hasActiveSidecar
+        ? sanitizeContent(rawDisplayContent, fromMindroomAgent, namedAsAgent)
+        : content,
+    [hasActiveSidecar, rawDisplayContent, fromMindroomAgent, namedAsAgent, content]
   );
   const hasLongTextSource = longTextSource !== undefined;
   const displayContent = useMemo(

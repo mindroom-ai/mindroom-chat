@@ -1,8 +1,13 @@
 import { getMxIdServer } from '../matrix/matrix';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
-export const trustsMessageSender = (trust: unknown, sender: string, viewerId: string): boolean => {
-  if (trust !== 'server') return isMindroomAgentUserIdForViewer(sender, viewerId);
+export const trustsMessageSender = (
+  trust: unknown,
+  sender: string,
+  viewerId: string,
+  room?: RoomTrustContext
+): boolean => {
+  if (trust !== 'server') return isTrustedMindroomAgent(sender, viewerId, room);
   const server = getMxIdServer(sender);
   return !!server && server === getMxIdServer(viewerId);
 };

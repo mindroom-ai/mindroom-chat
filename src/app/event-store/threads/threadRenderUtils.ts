@@ -1,5 +1,5 @@
 import { MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
-import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
+import { isTrustedAgentSender } from '../../matrix/protocol/untrustedContent';
 import { getThreadSummaryInfo, hasThreadSummary } from '../../matrix/protocol/threadSummary';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
@@ -163,7 +163,8 @@ export const estimateThreadEventRowHeight = (
   // plain-text and inline-HTML agent replies render in full.
   const inFull =
     showsInFullOverride ??
-    (isMindroomAgentUserId(mEvent.getSender() ?? undefined) || hasThreadSummary(contentRecord));
+    (isTrustedAgentSender(mEvent.getSender(), mEvent.getRoomId?.()) ||
+      hasThreadSummary(contentRecord));
   const maxLines = inFull ? THREAD_ROW_MAX_ESTIMATED_LINES : THREAD_ROW_FOLD_CONTENT_LINES;
   const lines = estimateBodyLines(body, wrapChars, maxLines);
   return base + lines * THREAD_ROW_LINE_PX;

@@ -13,7 +13,7 @@ import {
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import { collectMessageEdits } from '../matrix/room';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isPassiveService, type BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import { formatConversationCostUsd } from '../messages/agent-run/aiRunDisplay';
 
@@ -148,7 +148,7 @@ export const summarizeLoadedThreadCost = (
       !!thread.rootEvent &&
       !isUnreadableYet(thread.rootEvent) &&
       !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
-    isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
+    isTrustedSender: (userId) => isTrustedMindroomAgent(userId, viewerId, thread.room),
     getEdits: (event) => {
       const id = event.getId();
       return id ? collectMessageEdits(id, event, thread.timelineSet, getSyncedEdit(id)) : [];

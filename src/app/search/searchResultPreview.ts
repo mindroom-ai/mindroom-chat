@@ -1,8 +1,10 @@
 import { IEventWithRoomId, MsgType, RelationType } from 'matrix-js-sdk';
 import type { TFunction } from 'i18next';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
-import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
-import { isTrustedAgentSender, sanitizeContent } from '../matrix/protocol/untrustedContent';
+import {
+  isTrustedAgentSender,
+  sanitizeContentForSender,
+} from '../matrix/protocol/untrustedContent';
 import { MessageEvent } from '../matrix/types/room';
 import { shouldUseLongTextSearchResultBody } from '../messages/content/searchResultPolicy';
 import { parseInlineMD } from '../rich-text/markdown/inline/parser';
@@ -128,10 +130,10 @@ const getLatestContent = (event: IEventWithRoomId): IEventWithRoomId['content'] 
 export const getSearchResultEffectiveContent = (
   event: IEventWithRoomId
 ): IEventWithRoomId['content'] =>
-  sanitizeContent(
+  sanitizeContentForSender(
     getLatestContent(event),
-    isTrustedAgentSender(event.sender),
-    isMindroomAgentUserId(event.sender)
+    event.sender,
+    isTrustedAgentSender(event.sender, event.room_id)
   );
 
 export const isSearchResultEdited = (event: IEventWithRoomId): boolean =>

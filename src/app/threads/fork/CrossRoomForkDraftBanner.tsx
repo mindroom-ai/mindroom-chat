@@ -1,9 +1,9 @@
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
 import { ForkIcon } from '../../messages/ForkIcon';
 import * as toolbarCss from '../../messages/styles.css';
@@ -19,9 +19,13 @@ function CrossRoomAgentWarning({ sourceRoom, targetRoom }: { sourceRoom: Room; t
   const client = useMatrixClient();
   const sourceMembers = useRoomMembers(client, sourceRoom.roomId);
   const targetMembers = useRoomMembers(client, targetRoom.roomId);
-  const showAgentWarning = useMemo(
-    () => targetHasUnsharedAgents(sourceMembers, targetMembers),
-    [sourceMembers, targetMembers]
+  useAgentTrustVersion();
+  const showAgentWarning = targetHasUnsharedAgents(
+    sourceMembers,
+    targetMembers,
+    client.getUserId() ?? sourceRoom.myUserId,
+    sourceRoom,
+    targetRoom
   );
   if (!showAgentWarning) return null;
   const sourceRoomName = revealDirectionControls(sourceRoom.name || sourceRoom.roomId);

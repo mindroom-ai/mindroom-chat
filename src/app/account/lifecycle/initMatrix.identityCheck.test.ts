@@ -209,6 +209,7 @@ describe('initClient checks the identity key of the store it opens', () => {
     });
     const authedRequest = vi.fn();
     vi.mocked(createMatrixClient).mockReturnValue({
+      stopClient: vi.fn(),
       getCrypto: ownCrypto,
       initRustCrypto: vi.fn().mockResolvedValue(undefined),
       http: { authedRequest },

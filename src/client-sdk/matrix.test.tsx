@@ -1,13 +1,23 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
-import { createClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createClient, MatrixEvent, Room, RoomMemberEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  getAgentTrustVersion,
+  publishKnownMindroomAgents,
+  registerTrustClient,
+} from '../app/matrix/protocol/agentTrustStore';
 import {
   AuthenticatedImage,
   getMemberDisplayName,
   getRoomPermissions,
+  hasActiveRoomMindroomAgent,
   isMindroomAgentUserId,
+  isRoomMindroomAgent,
   mxcUrlToHttp,
+  useAgentTrustVersion,
+  useHasActiveRoomMindroomAgent,
+  useRoomMindroomAgent,
   useRoomPermissions,
 } from './matrix';
 
@@ -177,5 +187,97 @@ describe('mxcUrlToHttp', () => {
     expect(mxcUrlToHttp(client, 'mxc://example.org/avatar', true, 32, 32, 'crop')).toBe(
       'https://example.org/_matrix/client/v1/media/thumbnail/example.org/avatar?width=32&height=32&method=crop&allow_redirect=true'
     );
+  });
+});
+
+describe('room-aware agent trust', () => {
+  const membershipEvent = (room: Room, userId: string, membership: 'join' | 'leave') =>
+    new MatrixEvent({
+      type: 'm.room.member',
+      sender: userId,
+      state_key: userId,
+      room_id: room.roomId,
+      content: { membership },
+    });
+
+  const storedRoom = () => {
+    const client = createClient({ baseUrl: 'https://example.org', userId: MEMBER });
+    const room = new Room('!trust:example.org', client, MEMBER);
+    client.store.storeRoom(room);
+    vi.spyOn(room, 'loadMembersIfNeeded').mockResolvedValue(true);
+    return room;
+  };
+
+  it('updates both hooks when custom discovery settles and when the trust client disposes', async () => {
+    const room = storedRoom();
+    const custom = '@helper:example.org';
+    const foreign = '@mindroom_helper:foreign.example';
+    room.currentState.setStateEvents(
+      [custom, foreign].map((id) => membershipEvent(room, id, 'join'))
+    );
+    const dispose = registerTrustClient(room.client);
+    try {
+      const { version, agent, active } = await act(async () => ({
+        version: renderHook(() => useAgentTrustVersion(room.roomId)).result,
+        agent: renderHook(() => ({
+          custom: useRoomMindroomAgent(room, custom),
+          foreign: useRoomMindroomAgent(room, foreign),
+        })).result,
+        active: renderHook(() => useHasActiveRoomMindroomAgent(room)).result,
+      }));
+      const initial = version.current;
+      expect(agent.current).toEqual({ custom: false, foreign: false });
+      expect(active.current).toBe(false);
+
+      act(() => publishKnownMindroomAgents(room.client, new Set([custom, foreign])));
+      expect(version.current).toBeGreaterThan(initial);
+      expect(agent.current).toEqual({ custom: true, foreign: false });
+      expect(active.current).toBe(true);
+      expect(isRoomMindroomAgent(room, custom)).toBe(true);
+      expect(isRoomMindroomAgent(room, foreign)).toBe(false);
+      expect(hasActiveRoomMindroomAgent(room)).toBe(true);
+
+      act(dispose);
+      expect(agent.current).toEqual({ custom: false, foreign: false });
+      expect(active.current).toBe(false);
+    } finally {
+      act(dispose);
+    }
+  });
+
+  it.each([null, undefined])('returns false from both hooks for a %s room', (room) => {
+    const { result } = renderHook(() => [
+      useRoomMindroomAgent(room, '@mindroom_helper:example.org'),
+      useHasActiveRoomMindroomAgent(room),
+    ]);
+    expect(result.current).toEqual([false, false]);
+  });
+
+  it('updates active agent presence on joins and leaves without a trust version change', async () => {
+    const room = storedRoom();
+    const { client } = room;
+    client.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomStateEvent.Members]);
+    room.on(RoomStateEvent.NewMember, (_event, _state, member) => {
+      client.reEmitter.reEmit(member, [RoomMemberEvent.Membership]);
+    });
+    const dispose = registerTrustClient(client);
+    try {
+      const { result } = await act(async () =>
+        renderHook(() => useHasActiveRoomMindroomAgent(room))
+      );
+      const version = getAgentTrustVersion();
+      const agent = '@mindroom_helper:example.org';
+      expect(result.current).toBe(false);
+
+      act(() => room.currentState.setStateEvents([membershipEvent(room, agent, 'join')]));
+      expect(result.current).toBe(true);
+      expect(getAgentTrustVersion()).toBe(version);
+
+      act(() => room.currentState.setStateEvents([membershipEvent(room, agent, 'leave')]));
+      expect(result.current).toBe(false);
+      expect(getAgentTrustVersion()).toBe(version);
+    } finally {
+      act(dispose);
+    }
   });
 });

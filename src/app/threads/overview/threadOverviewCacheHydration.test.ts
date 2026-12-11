@@ -75,7 +75,7 @@ const makeRoom = (events: MatrixEvent[] = []): Room =>
 const makeRosteredRoom = () => {
   const roomId = '!room:example.org';
   const viewer = '@reader:example.org';
-  const router = '@router:example.org';
+  const router = '@mindroom_router:example.org';
   const agent = '@alice:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
   const room = new Room(roomId, mx, viewer);

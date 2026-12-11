@@ -3,10 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { formatWorkDuration } from '../lib/time';
 import { getMxIdLocalPart } from '../matrix/matrix';
-import {
-  AGENT_USERNAME_PREFIX,
-  isMindroomAgentUserIdForViewer,
-} from '../matrix/protocol/agentIdentity';
+import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { SilentRun } from '../matrix/protocol/silentScheduleRun';
@@ -56,7 +54,7 @@ const summarizeAudit = (run: SilentRun, viewerId?: string) => {
     calls.push({ ...started, ...frame, type: frame.type, name });
   }
   const senderLabel =
-    isMindroomAgentUserIdForViewer(run.sender, viewerId) &&
+    isTrustedMindroomAgent(run.sender, viewerId) &&
     getMxIdLocalPart(run.sender) === `${AGENT_USERNAME_PREFIX}${run.agent}`
       ? `@${run.agent}`
       : run.sender;

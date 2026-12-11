@@ -1,12 +1,14 @@
 import { RoomEvent, RoomStateEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useCallback, useSyncExternalStore } from 'react';
+import { useAgentTrustVersion } from './useAgentTrustVersion';
 import { isAgentDirectRoom } from '../protocol/agentDirectRoom';
-import { isAgentTrustStateEvent } from '../protocol/agentRoomState';
+import { isAgentTrustStateEvent } from '../protocol/roomAgentTrust';
 import { useMDirectContent } from '../state/mDirectList';
 
 /** Follow live changes to the DM partner, active membership and the trusted agent roster. */
 export const useIsAgentDirectRoom = (room: Room): boolean => {
   const mDirect = useMDirectContent();
+  useAgentTrustVersion(room.roomId);
   const getSnapshot = useCallback(() => isAgentDirectRoom(room, mDirect), [room, mDirect]);
   const subscribe = useCallback(
     (onChange: () => void) => {
