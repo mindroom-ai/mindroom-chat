@@ -384,6 +384,7 @@ A group shares the same renderer instance, key, sender, room, thread and fork pr
 A reply with a finishing edit stays separate in an open thread so its completion notice and read receipt still work. Steered replies with a host continuation marker also stay separate.
 
 `Component` receives `{ events: readonly PluginEvent[] }`, including the head, in chronological order. The row uses the head's identity, avatar, sender and timestamp under the normal author-collapse and layout rules. It has no single-message toolbar, context menu, reply details or live chip, and the host does not clip the group or add an originals toggle. If the group component crashes, the host logs and reports the plugin failure and displays every member through its normal individual row, retrying the group when its component, members or content change.
+Individual message actions are available when a member is revealed by a permalink or jump.
 In Classic view, a group of thread replies quotes the thread root once, and the quote opens the thread.
 
 ## Message body formatters

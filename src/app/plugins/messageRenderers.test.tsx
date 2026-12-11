@@ -314,6 +314,12 @@ describe('renderer groups', () => {
     expect(key).not.toHaveBeenCalled();
   });
 
+  it('ignores group renderers from a disabled plugin', () => {
+    registry.push(plugin('batch', renderer({ group: { key: () => 'key', Component } })));
+    const config = { plugins: { batch: { enabled: false } } } as unknown as ClientConfig;
+    expect(hasGroupRenderers(config)).toBe(false);
+  });
+
   it('trims keys and quietly ignores blank or absent keys', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(read(() => '  alpha  ')).toBe('alpha');

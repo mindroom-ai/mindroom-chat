@@ -57,12 +57,18 @@ export type PluginMessageGroup = {
   members: readonly [Member, Member, ...Member[]];
   Component: MessageRendererGroup['Component'];
   tag: string;
+  contentKey: string;
 };
 export type PluginMessageGroupPlan = {
   byAnchor: ReadonlyMap<string, PluginMessageGroup>;
+  anchorByTail: ReadonlyMap<string, string>;
   hiddenEventIds: ReadonlySet<string>;
 };
-const NO_PLUGIN_GROUPS: PluginMessageGroupPlan = { byAnchor: new Map(), hiddenEventIds: new Set() };
+const NO_PLUGIN_GROUPS: PluginMessageGroupPlan = {
+  byAnchor: new Map(),
+  anchorByTail: new Map(),
+  hiddenEventIds: new Set(),
+};
 
 type GroupRows = {
   events: readonly MatrixEvent[];
@@ -104,9 +110,10 @@ export const planPluginMessageGroups = (
   config: ClientConfig | undefined,
   enabled = true
 ): PluginMessageGroupPlan => {
-  // The registry is immutable for this page load. With no group renderer, never read a row.
-  if (!enabled || !hasGroupRenderers()) return NO_PLUGIN_GROUPS;
+  // With no enabled group renderer, never read a row.
+  if (!enabled || !hasGroupRenderers(config)) return NO_PLUGIN_GROUPS;
   const byAnchor = new Map<string, PluginMessageGroup>();
+  const anchorByTail = new Map<string, string>();
   const hiddenEventIds = new Set<string>();
   let run: Member[] = [];
   let active: { matched: MatchedRenderer; key: string; prefix?: string } | undefined;
@@ -115,13 +122,20 @@ export const planPluginMessageGroups = (
     const [head, second, ...tail] = run;
     const matched = active?.matched;
     if (head && second && matched?.renderer.group) {
-      byAnchor.set(head.pluginEvent.eventId, {
+      const anchorId = head.pluginEvent.eventId;
+      byAnchor.set(anchorId, {
         members: [head, second, ...tail],
         Component: matched.renderer.group.Component,
         tag: matched.tag,
+        contentKey: JSON.stringify(
+          run.map(({ pluginEvent: { eventId, content } }) => [eventId, content])
+        ),
       });
       for (const member of run) {
-        if (member !== head) hiddenEventIds.add(member.pluginEvent.eventId);
+        if (member === head) continue;
+        const { eventId } = member.pluginEvent;
+        hiddenEventIds.add(eventId);
+        anchorByTail.set(eventId, anchorId);
       }
     }
     run = [];
@@ -229,12 +243,25 @@ export const planPluginMessageGroups = (
     run.push({ event, pluginEvent, timelineSet });
   });
   flush();
-  return byAnchor.size ? { byAnchor, hiddenEventIds } : NO_PLUGIN_GROUPS;
+  return byAnchor.size ? { byAnchor, anchorByTail, hiddenEventIds } : NO_PLUGIN_GROUPS;
 };
 
 export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean): PluginMessageGroupPlan => {
   const config = usePluginClientConfig();
   return useMemo(() => planPluginMessageGroups(rows, config, enabled), [config, enabled, rows]);
+};
+
+/** Turn detection uses normalized plugin content, including that of absorbed tails. */
+export const createGroupedTurnContentLookup = (
+  getRowContent: (event: MatrixEvent) => Record<string, unknown>,
+  plan: PluginMessageGroupPlan
+): typeof getRowContent => {
+  if (plan.byAnchor.size === 0) return getRowContent;
+  const groupedContent = new Map<MatrixEvent, Record<string, unknown>>();
+  for (const { members } of plan.byAnchor.values()) {
+    for (const { event, pluginEvent } of members) groupedContent.set(event, pluginEvent.content);
+  }
+  return (event) => groupedContent.get(event) ?? getRowContent(event);
 };
 
 /** Give the finish receipt guard readable bounds without changing what the virtualizer measures. */

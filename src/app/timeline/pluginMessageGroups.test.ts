@@ -87,11 +87,13 @@ beforeEach(() => {
   key.mockClear();
 });
 
-it('does not visit events when grouping is disabled or the registry has no groups', () => {
+it('does not visit events when grouping is disabled or there are no enabled group renderers', () => {
   const read = vi.spyOn(event('$head'), 'getId');
   const input = rows([]);
   Object.defineProperty(input, 'events', { get: read });
   const disabled = planPluginMessageGroups(input, undefined, false);
+  const config = { plugins: { sample: { enabled: false } } } as unknown as ClientConfig;
+  expect(planPluginMessageGroups(input, config)).toBe(disabled);
   registry[0]!.messageRenderers = [{ ...render, group: undefined }];
   expect(planPluginMessageGroups(input, undefined)).toBe(disabled);
   expect(read).not.toHaveBeenCalled();
@@ -116,6 +118,7 @@ it('uses the trimmed key of the winning renderer and latest edit, skipping hidde
   const plan = planPluginMessageGroups(input, undefined);
   expect([...plan.byAnchor.keys()]).toEqual(['$head']);
   expect([...plan.hiddenEventIds]).toEqual(['$barrier']);
+  expect([...plan.anchorByTail]).toEqual([['$barrier', '$head']]);
   expect(
     plan.byAnchor.get('$head')?.members.map(({ pluginEvent }) => pluginEvent.content.body)
   ).toEqual(['Row', 'Edited']);
@@ -124,6 +127,19 @@ it('uses the trimmed key of the winning renderer and latest edit, skipping hidde
   expect(planPluginMessageGroups(input, off).byAnchor.size).toBe(0);
   registry[0]!.messageRenderers = [{ ...render, group: undefined }, render];
   expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
+});
+
+it('changes the group boundary reset key only when member IDs or content change', () => {
+  const contentKey = (tail: MatrixEvent) =>
+    planPluginMessageGroups(rows([event('$head'), tail]), undefined).byAnchor.get('$head')
+      ?.contentKey;
+  const original = contentKey(event('$tail'));
+  expect(original).toBeDefined();
+  expect(contentKey(event('$tail'))).toBe(original);
+  expect(contentKey(event('$new-tail'))).not.toBe(original);
+  expect(contentKey(event('$tail', { content: { ...content, body: 'Edited' } }))).not.toBe(
+    original
+  );
 });
 
 it('normalizes warmup activity only for same-homeserver agents with a server-trusted renderer', () => {

@@ -89,7 +89,11 @@ import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScro
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
-import { createGroupedReplyAboveVirtualizer, usePluginGroupPlan } from './pluginMessageGroups';
+import {
+  createGroupedReplyAboveVirtualizer,
+  createGroupedTurnContentLookup,
+  usePluginGroupPlan,
+} from './pluginMessageGroups';
 import {
   isTurnAnswer,
   useThreadTurnFolds,
@@ -677,16 +681,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ),
     !findSearching
   );
-  // A matching renderer keeps its row out of closed turns. Use the same normalized content for
-  // every member, including when a tail determines where the turn's answer is.
-  const getTurnRowContent = useMemo(() => {
-    if (pluginGroups.byAnchor.size === 0) return getRowContent;
-    const groupedContent = new Map<MatrixEvent, Record<string, unknown>>();
-    for (const { members } of pluginGroups.byAnchor.values()) {
-      for (const { event, pluginEvent } of members) groupedContent.set(event, pluginEvent.content);
-    }
-    return (event: MatrixEvent) => groupedContent.get(event) ?? getRowContent(event);
-  }, [getRowContent, pluginGroups.byAnchor]);
+  const getTurnRowContent = useMemo(
+    () => createGroupedTurnContentLookup(getRowContent, pluginGroups),
+    [getRowContent, pluginGroups]
+  );
   const groupedTailIds = pluginGroups.byAnchor.size ? pluginGroups.hiddenEventIds : undefined;
   const isHiddenBeforeTurnFolds = useCallback(
     (event: MatrixEvent) =>
@@ -1172,14 +1170,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });
+  const { anchorByTail } = pluginGroups;
   const openMinimapEvent = useMemo<OpenRoomEventHandler>(() => {
-    if (pluginGroups.byAnchor.size === 0) return handleOpenEvent;
-    const anchorByTail = new Map<string, string>();
-    for (const [anchorId, { members }] of pluginGroups.byAnchor) {
-      for (const { pluginEvent } of members) {
-        if (pluginEvent.eventId !== anchorId) anchorByTail.set(pluginEvent.eventId, anchorId);
-      }
-    }
+    if (anchorByTail.size === 0) return handleOpenEvent;
     // Clicks still focus and reveal the original event. Scrubbing only scrolls to existing rows.
     return (id, highlight, onScroll, options) =>
       handleOpenEvent(
@@ -1188,7 +1181,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         onScroll,
         options
       );
-  }, [handleOpenEvent, pluginGroups.byAnchor]);
+  }, [handleOpenEvent, anchorByTail]);
   const minimap = useRoomTimelineMinimap({
     threadEvents,
     scrollRef,

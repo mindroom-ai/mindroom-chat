@@ -13,7 +13,7 @@ const failedGroups = new Set<string>();
 
 export const renderPluginMessageGroupRow = ({
   row,
-  group: { members, Component, tag },
+  group: { members, Component, tag, contentKey },
   chrome,
   renderedEvents,
   renderMember,
@@ -41,10 +41,7 @@ export const renderPluginMessageGroupRow = ({
   return (
     <ErrorBoundary
       key={row.eventId}
-      resetKeys={[
-        Component,
-        ...events.flatMap(({ eventId, content }) => [eventId, JSON.stringify(content)]),
-      ]}
+      resetKeys={[Component, contentKey]}
       onError={(error: unknown, info) => {
         if (!failedGroups.has(tag)) {
           failedGroups.add(tag);

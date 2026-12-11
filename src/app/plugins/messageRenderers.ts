@@ -113,9 +113,11 @@ export const useMessageRenderer = (
 export const isValidRendererGroup = (group: unknown): group is MessageRendererGroup =>
   isRecord(group) && typeof group.key === 'function' && Boolean(group.Component);
 
-export const hasGroupRenderers = (): boolean =>
-  registeredPlugins.some(({ messageRenderers }) =>
-    messageRenderers.some(({ group }) => isValidRendererGroup(group))
+export const hasGroupRenderers = (config?: ClientConfig): boolean =>
+  registeredPlugins.some(
+    ({ id, messageRenderers }) =>
+      isPluginEnabled(config, id) &&
+      messageRenderers.some(({ group }) => isValidRendererGroup(group))
   );
 
 const failedGroupKeys = new Set<string>();
