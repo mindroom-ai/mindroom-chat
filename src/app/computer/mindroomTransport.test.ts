@@ -2,8 +2,10 @@
 import { App as NativeApp, type StateChangeListener } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Network } from '@capacitor/network';
+import { getDefaultStore } from 'jotai';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
+import * as config from '../config/useClientConfig';
 import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import {
   matrixPeerKey,
@@ -14,6 +16,7 @@ import {
 import { closeClient } from '../matrix/client/closeClient';
 import * as sessionsModule from './clientSessions';
 import { ClientSessions } from './clientSessions';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
 import { agent, roomId, setup as setupMatrix } from '../matrix/matrixHttpTransport.testHarness';
 import {
@@ -30,6 +33,11 @@ vi.mock('@capacitor/network', () => ({ Network: { addListener: vi.fn() } }));
 const ORIGIN = 'https://mindroom.example';
 const HEALTH = '/api/client-sessions/health';
 const healthReply = () => Response.json({ status: 'ok', service: 'mindroom' });
+const legacyHealthReply = () => Response.json({}, { status: 404 });
+const configureDeployment = () =>
+  vi.spyOn(config, 'getClientConfig').mockReturnValue({
+    mindroom: { computers: { apiUrl: ORIGIN } },
+  });
 const blackhole = new Promise<Response>(() => undefined);
 const PATH = '/api/plugins/demo/items';
 const GITHUB = '/api/github/request';
@@ -203,6 +211,7 @@ it.each([
 );
 
 it('remembers a JSON 404 on this origin and validates the authenticated legacy endpoint', async () => {
+  configureDeployment();
   const {
     mx,
     direct: { probe, request, target },
@@ -232,12 +241,109 @@ it('remembers a JSON 404 on this origin and validates the authenticated legacy e
     .spyOn(MatrixHttpCarrier.prototype, 'send')
     .mockResolvedValue(new Response('matrix'));
   window.dispatchEvent(new Event('online'));
+  await Promise.resolve();
+  expect(request).toHaveBeenCalledTimes(4); // Even configured legacy origins wait for a request.
   expect(await (await route.send(PATH)).text()).toBe('matrix');
   expect(probe).toHaveBeenCalledOnce();
   expect(failed).toHaveBeenCalledOnce();
   expect(matrix).toHaveBeenCalledOnce();
   expect(mindroomTransports.get(mx)?.origins.get(ORIGIN)?.state.kind).toBe('matrix');
 });
+
+it.each([
+  ['online', false],
+  ['online', true],
+  ['visibility', true],
+] as const)(
+  'does not probe a removed personal server on %s (legacy: %s)',
+  async (source, legacy) => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const {
+      mx,
+      direct: { probe, request },
+      room,
+    } = sharedOrigin();
+    const store = getDefaultStore();
+    const preference = getComputerServicePreferenceAtom(mx.getSafeUserId());
+    expect(store.set(preference, ORIGIN)).toBe(true);
+    try {
+      if (legacy) probe.mockResolvedValueOnce(legacyHealthReply());
+      await room().send(PATH);
+      request.mockClear();
+      expect(store.set(preference, null)).toBe(true);
+
+      if (source === 'online') window.dispatchEvent(new Event('online'));
+      else {
+        hidden.mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(2_000);
+        hidden.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      store.set(preference, null);
+    }
+  }
+);
+
+it('lets a current aggregate recover a legacy origin during cooldown after reconnect', async () => {
+  const {
+    mx,
+    direct: { probe, request, target },
+    room,
+  } = sharedOrigin();
+  probe.mockResolvedValueOnce(legacyHealthReply());
+  await room().send(PATH);
+  const aggregate = directMindroomTransport(mx, ORIGIN)!;
+  const path = '/api/client/triggers';
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await expect(aggregate.send(path)).rejects.toMatchObject({ status: 0 });
+  request.mockClear();
+
+  window.dispatchEvent(new Event('online'));
+  await Promise.resolve();
+  expect(request).not.toHaveBeenCalled();
+  expect(responseTargetKeys.get(await aggregate.send(path, { skipDirectWhenDown: true }))).toBe(
+    ORIGIN
+  );
+  expect(urlsAndMethods(request)).toEqual([
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [`${ORIGIN}${path}`, undefined],
+  ]);
+});
+
+it.each([false, true])(
+  'requires a live request to switch passive recovery to the legacy endpoint (joins: %s)',
+  async (joins) => {
+    vi.useFakeTimers();
+    configureDeployment();
+    const {
+      direct: { probe, request },
+      room,
+    } = sharedOrigin();
+    const route = room();
+    await route.send(PATH);
+    request.mockClear();
+    const health = deferredResponse();
+    probe.mockReturnValueOnce(health.promise);
+    window.dispatchEvent(new Event('online'));
+    const pending = joins ? route.send(PATH) : undefined;
+    expect(urlsAndMethods(request)).toEqual([[`${ORIGIN}${HEALTH}`, 'GET']]);
+
+    health.resolve(legacyHealthReply());
+    await vi.advanceTimersByTimeAsync(0);
+    if (!joins) expect(request).toHaveBeenCalledOnce();
+    expect(responseTargetKeys.get(await (pending ?? route.send(PATH)))).toBe(ORIGIN);
+    expect(urlsAndMethods(request)).toEqual([
+      [`${ORIGIN}${HEALTH}`, 'GET'],
+      [`${ORIGIN}/api/plugins`, 'GET'],
+      [`${ORIGIN}${PATH}`, undefined],
+    ]);
+  }
+);
 
 it.each([() => Response.json({ plugins: {} }), () => new Response('[]')])(
   'rejects a legacy probe without a JSON plugins array',
@@ -273,22 +379,38 @@ it.each([
   }
 );
 
-it('bounds the legacy probe including session acquisition and aborts the stalled sign-in', async () => {
-  vi.useFakeTimers();
-  const { probe, signIn, transport, request, send } = fake();
-  probe.mockResolvedValueOnce(Response.json({}, { status: 404 }));
-  signIn.mockReturnValueOnce(blackhole);
-  const pending = transport.send(PATH);
-  await vi.advanceTimersByTimeAsync(3_999);
-  const signal = request.mock.lastCall?.[1]?.signal;
-  expect(signal?.aborted).toBe(false);
-  expect(send).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(await (await pending).text()).toBe('matrix');
-  expect(signal?.aborted).toBe(true);
-  await expect(transport.token()).resolves.toBe('session');
-  expect(signIn).toHaveBeenCalledTimes(2);
-});
+it.each(['token', 'direct request'] as const)(
+  'bounds the legacy probe without aborting sign-in for a shared %s caller',
+  async (caller) => {
+    vi.useFakeTimers();
+    const { probe, signIn, transport, request, send, target } = fake();
+    probe.mockResolvedValueOnce(legacyHealthReply());
+    signIn.mockImplementationOnce(() => after(5_000, sessionReply));
+    const pending = transport.send(PATH);
+    await vi.advanceTimersByTimeAsync(0);
+    const signal = request.mock.lastCall?.[1]?.signal;
+    expect(signIn).toHaveBeenCalledOnce();
+    const shared =
+      caller === 'token'
+        ? transport.token()
+        : transport.request(PATH, { carrier: 'direct', timeoutMs: 8_000 });
+    const completed = expect(shared).resolves.toEqual(
+      caller === 'token' ? 'session' : { plugins: [] }
+    );
+
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await (await pending).text()).toBe('matrix');
+    expect(signal?.aborted).toBe(false);
+    expect(target).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await completed;
+    expect(signIn).toHaveBeenCalledOnce();
+    expect(target).toHaveBeenCalledTimes(caller === 'token' ? 0 : 1);
+  }
+);
 
 it.each([
   [250, false, false],
@@ -452,6 +574,7 @@ it.each(['online', 'visibility', 'network', 'app'] as const)(
   'probes proactively on %s and never dispatches a write on an unverified link',
   async (source) => {
     vi.useFakeTimers();
+    configureDeployment();
     const native = source === 'network' || source === 'app';
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
     const removeNetwork = vi.fn(async () => undefined);
@@ -699,6 +822,39 @@ it('moves a headerless read to Matrix when recovery on the new link fails', asyn
   expect(probe).toHaveBeenCalledTimes(2);
 });
 
+it('fails over a headerless dictation request if the link fails after a healthy watchdog probe', async () => {
+  vi.useFakeTimers();
+  const {
+    room,
+    direct: { target, probe },
+  } = sharedOrigin();
+  const matrix = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json('matrix'));
+  const route = room();
+  await route.send(PATH);
+  await vi.advanceTimersByTimeAsync(2_001);
+  target.mockReturnValueOnce(blackhole);
+  const path = '/api/dictation/v1/transcribe';
+  const pending = route.request(path, { ...replayablePost, timeoutMs: 45_000 });
+  void pending.catch(() => undefined);
+
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(matrix).not.toHaveBeenCalled();
+  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(false);
+
+  probe.mockReturnValueOnce(blackhole);
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(matrix).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(probe).toHaveBeenCalledTimes(3);
+  expect(matrix).toHaveBeenCalledExactlyOnceWith(path, expect.objectContaining({ timeoutMs: 33_000 }));
+  await expect(pending).resolves.toBe('matrix');
+  expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(true);
+});
+
 it('shares one watchdog probe across six headerless requests and fails them over', async () => {
   vi.useFakeTimers();
   const { transport, target, probe, send } = fake();
@@ -724,6 +880,20 @@ it('shares one watchdog probe across six headerless requests and fails them over
   await transport.send(PATH);
   expect(target).toHaveBeenCalledTimes(7);
   expect(send).toHaveBeenCalledTimes(7);
+});
+
+it('preserves a definitive sign-in refusal when a demotion interrupts its response body', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn, probe, target, send } = fake();
+  probe.mockImplementationOnce(async () => healthReply()).mockRejectedValueOnce(new TypeError());
+  signIn.mockResolvedValueOnce(new Response(new ReadableStream(), { status: 401 }));
+  const rejected = expect(transport.request(PATH)).rejects.toMatchObject({ status: 401 });
+
+  await vi.advanceTimersByTimeAsync(2_000);
+  await rejected;
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(target).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('demotes after a failed watchdog without aborting or replaying an already-dispatched mutation', async () => {

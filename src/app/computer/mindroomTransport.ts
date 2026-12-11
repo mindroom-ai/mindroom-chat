@@ -136,7 +136,8 @@ export class MindroomTransport {
       );
     if (state.kind === 'matrix') {
       if (!canFallback && !init.skipDirectWhenDown) return 'direct';
-      if (Date.now() >= state.nextProbeAt && !init.background) void health.probe(direct);
+      if (state.unverified || (Date.now() >= state.nextProbeAt && !init.background))
+        void health.probe(direct);
       if (canFallback) {
         const discover = matrix?.discover;
         if (isMindroomReadRequest(init) || !health.probing || !discover || matrix?.hasPeer)

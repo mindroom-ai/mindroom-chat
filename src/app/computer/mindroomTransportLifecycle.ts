@@ -19,6 +19,7 @@ import {
 } from '../lib/mindroomRequestError';
 import { onClientClose } from '../matrix/client/closeClient';
 import type { ClientSessions } from './clientSessions';
+import { configuredComputerServiceOrigins } from './computerServiceSettings';
 import type { MindroomTransport } from './mindroomTransport';
 
 const PROBE_TIMEOUT_MS = 2_000;
@@ -122,7 +123,7 @@ export const directFailover = (
   const refusal = !response && error instanceof MindroomServerError && error.status !== 0;
   const signInFailover = refusal && signInFailed && isSignInFailoverStatus(error.status);
   const failure =
-    watchdogAborted || (expired && !refusal)
+    (watchdogAborted || expired) && !refusal
       ? noAnswer('MindRoom direct HTTP request timed out.')
       : error;
   if (!(failure instanceof MindroomServerError) || isMindroomAbort(failure)) throw failure;
@@ -138,7 +139,13 @@ export const directFailover = (
 type DirectCarrierState =
   | { kind: 'unknown' }
   | { kind: 'direct'; lastOkAt: number; unverified: boolean }
-  | { kind: 'matrix'; step: number; nextProbeAt: number; reason: 'unreachable' | 'signin' };
+  | {
+      kind: 'matrix';
+      step: number;
+      nextProbeAt: number;
+      reason: 'unreachable' | 'signin';
+      unverified: boolean;
+    };
 
 // A definitive sign-in refusal is not a carrier outage.
 type DirectProbeResult = boolean | MindroomServerError;
@@ -182,9 +189,12 @@ export class DirectOriginHealth {
 
   private healthUnsupported = false;
 
+  private readonly headerlessReplays = new Map<() => boolean, () => void>();
+
   private inFlightProbe?: {
     generation: number;
     stop: AbortController;
+    allowLegacy: boolean;
     promise: Promise<DirectProbeResult>;
   };
 
@@ -207,12 +217,14 @@ export class DirectOriginHealth {
     this.state = { kind: 'unknown' };
   }
 
-  linkChanged() {
+  linkChanged(configured: boolean) {
     this.invalidateLink();
     this.direct?.abortPendingSignIn();
     if (this.state.kind === 'unknown') return;
-    if (this.state.kind === 'direct') this.state = { ...this.state, unverified: true };
-    if (this.direct) void this.probe(this.direct);
+    this.state = { ...this.state, unverified: true };
+    // Cached routes don't prove current use. Only a live request can authorize a legacy probe.
+    const requested = [...this.headerlessReplays.keys()].some((pending) => pending());
+    if (this.direct && (configured || requested)) void this.probe(this.direct, requested);
   }
 
   recordDirectOk(generation: number) {
@@ -222,7 +234,7 @@ export class DirectOriginHealth {
 
   demoteToMatrix(generation: number, reason: 'unreachable' | 'signin') {
     if (generation !== this.linkGeneration) return;
-    this.direct?.abortPendingSignIn();
+    // Change carrier without cancelling sign-in for callers that still need Direct.
     const { state } = this;
     const now = Date.now();
     // Concurrent failures are one wave. A sign-in refusal can extend a network cooldown.
@@ -230,12 +242,23 @@ export class DirectOriginHealth {
       state.kind === 'matrix' &&
       now < state.nextProbeAt &&
       (reason === 'unreachable' || state.reason === reason)
-    )
-      return;
-    const max = BACKOFF_MS.length - 1;
-    const step =
-      reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
-    this.state = { kind: 'matrix', step, nextProbeAt: now + BACKOFF_MS[step]!, reason };
+    ) {
+      this.state = { ...state, unverified: false };
+    } else {
+      const max = BACKOFF_MS.length - 1;
+      const step =
+        reason === 'signin' ? max : state.kind === 'matrix' ? Math.min(state.step + 1, max) : 0;
+      this.state = {
+        kind: 'matrix',
+        step,
+        nextProbeAt: now + BACKOFF_MS[step]!,
+        reason,
+        unverified: false,
+      };
+    }
+    for (const [pending, abort] of this.headerlessReplays) {
+      if (pending()) abort();
+    }
   }
 
   async waitForProbe(direct: ClientSessions, signal: AbortSignal): Promise<boolean> {
@@ -256,6 +279,7 @@ export class DirectOriginHealth {
   ): () => void {
     let stopped = false;
     const pending = () => !stopped && headerless();
+    if (abortForFallback) this.headerlessReplays.set(pending, abortForFallback);
     const check = () => {
       if (!pending()) return;
       const { state, linkGeneration } = this;
@@ -272,21 +296,25 @@ export class DirectOriginHealth {
         return;
       }
       void this.probe(direct).then(() => {
-        if (!pending()) return;
-        if (this.state.kind === 'matrix') abortForFallback?.();
         // A stale probe says nothing about the new link. Check its recovery instead.
-        else if (linkGeneration !== this.linkGeneration) check();
+        if (linkGeneration !== this.linkGeneration) check();
       });
     };
     let timer = setTimeout(check, HEADER_WATCHDOG_MS);
     return () => {
       stopped = true;
       clearTimeout(timer);
+      this.headerlessReplays.delete(pending);
     };
   }
 
-  probe(direct: ClientSessions): Promise<DirectProbeResult> {
-    if (this.inFlightProbe) return this.inFlightProbe.promise;
+  probe(direct: ClientSessions, allowLegacy = true): Promise<DirectProbeResult> {
+    if (this.inFlightProbe) {
+      // A live request can join passive recovery while the health endpoint is being checked.
+      this.inFlightProbe.allowLegacy ||= allowLegacy;
+      return this.inFlightProbe.promise;
+    }
+    if (this.healthUnsupported && !allowLegacy) return Promise.resolve(false);
     const generation = this.linkGeneration;
     const stop = new AbortController();
     const promise = (async () => {
@@ -298,6 +326,7 @@ export class DirectOriginHealth {
         if (stop.signal.aborted) return false;
         if (result === 'unsupported') {
           this.healthUnsupported = true;
+          if (!this.inFlightProbe?.allowLegacy) return false;
           result = await checkProbe(direct, true, stop.signal);
         }
         if (stop.signal.aborted) return false;
@@ -318,7 +347,7 @@ export class DirectOriginHealth {
       this.demoteToMatrix(generation, reason);
       return false;
     })();
-    this.inFlightProbe = { generation, stop, promise };
+    this.inFlightProbe = { generation, stop, allowLegacy, promise };
     return promise;
   }
 }
@@ -337,7 +366,9 @@ export const clientMindroomTransports = (mx: MatrixClient) => {
   const origins = new Map<string, DirectOriginHealth>();
   let stopped = false;
   const changed = () => {
-    if (!stopped) origins.forEach((health) => health.linkChanged());
+    if (stopped) return;
+    const configured = configuredComputerServiceOrigins(mx.getUserId() ?? '');
+    origins.forEach((health, origin) => health.linkChanged(configured.includes(origin)));
   };
   const native = Capacitor.isNativePlatform();
   let hiddenAt: number | undefined;
