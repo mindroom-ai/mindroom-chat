@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
+import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +9,10 @@ import {
   downloadCachedAttachment,
 } from '../../event-store/cache/attachmentRepository';
 import { copyToClipboard } from '../../lib/dom';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
 import { InlineFilePreview } from './InlineFilePreview';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
@@ -18,6 +22,10 @@ vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) =
 vi.mock('../../lib/dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/dom')>()),
   copyToClipboard: vi.fn(async () => true),
+}));
+vi.mock('../../native/nativeFileSave', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeFileSave')>()),
+  saveFile: vi.fn(async () => true),
 }));
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
@@ -68,6 +76,7 @@ const deferredFile = () => {
 
 beforeEach(() => {
   download.mockReset();
+  vi.mocked(saveFile).mockClear();
 });
 afterEach(cleanup);
 
@@ -99,6 +108,7 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   click(open);
   const opened = await dialog();
   expect(opened.querySelector('code')?.textContent).toContain('+new<U+202E>');
+  expect(within(opened).queryByRole('tablist')).toBeNull();
   fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));
 
   click('Preview');
@@ -106,6 +116,107 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
   click(open);
   expect(await dialog()).toBeTruthy();
   expect(download).toHaveBeenCalledOnce();
+});
+
+const encryption: EncryptedAttachmentInfo = {
+  v: 'v2',
+  iv: 'fixture-iv',
+  hashes: { sha256: 'fixture-hash' },
+  key: { kty: 'oct', key_ops: ['encrypt', 'decrypt'], alg: 'A256CTR', k: 'fixture-key', ext: true },
+};
+const markdownUrl = 'mxc://example.org/notes';
+const owner = { roomId: '!room:example.org', eventId: '$notes', revisionTs: 123 };
+const markdownCard = (encInfo?: EncryptedAttachmentInfo) => (
+  <MatrixClientProvider value={client}>
+    <InlineFilePreview
+      client={client}
+      body="release-notes.md"
+      mimeType="text/markdown"
+      url={markdownUrl}
+      encInfo={encInfo}
+      owner={owner}
+      autoPreview={false}
+      renderRow={(actions) => <div>{actions}</div>}
+    >
+      <button type="button">Download release-notes.md</button>
+    </InlineFilePreview>
+  </MatrixClientProvider>
+);
+const openMarkdown = async () => {
+  click('Open release-notes.md');
+  return screen.findByRole('dialog', { name: 'release-notes.md' });
+};
+
+it.each([
+  ['unencrypted', undefined],
+  ['encrypted', encryption],
+] as const)(
+  'reopens %s Markdown from preview text and retries downloading its original bytes',
+  async (_, encInfo) => {
+    const source = '# Release notes';
+    const bytes = new TextEncoder().encode(`\uFEFF${source}`);
+    const blob = await new Response(bytes, { headers: { 'Content-Type': 'text/markdown' } }).blob();
+    download
+      .mockResolvedValueOnce(blob)
+      .mockRejectedValueOnce(new Error('Download failed'))
+      .mockResolvedValueOnce(blob.slice(0, blob.size, DOWNLOAD_MIME_TYPE));
+    const { container } = render(markdownCard(encInfo));
+
+    click('Preview');
+    await waitFor(() =>
+      expect(embedded(container)?.querySelector('code')?.textContent).toBe(source)
+    );
+    const opened = within(await openMarkdown());
+    expect(opened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    fireEvent.click(opened.getByRole('button', { name: 'Close' }));
+
+    const reopened = within(await openMarkdown());
+    expect(reopened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    const previewSource = {
+      owner,
+      mxcUri: markdownUrl,
+      mimeType: 'text/markdown',
+      encryptedFile: encInfo && { ...encInfo, url: markdownUrl },
+    };
+    expect(download).toHaveBeenCalledExactlyOnceWith(client, previewSource, {
+      signal: expect.any(AbortSignal),
+      maxBytes: manualLimit,
+    });
+
+    fireEvent.click(reopened.getByRole('button', { name: 'Download' }));
+    const retry = await reopened.findByRole('button', { name: 'Retry Download' });
+    expect(saveFile).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(reopened.queryByRole('button', { name: 'Retry Download' })).toBeNull();
+    const downloadSource = { ...previewSource, mimeType: DOWNLOAD_MIME_TYPE };
+    expect(download.mock.calls.slice(1)).toEqual([
+      [client, downloadSource],
+      [client, downloadSource],
+    ]);
+    const [saved] = vi.mocked(saveFile).mock.calls[0]!;
+    expect(saveFile).toHaveBeenCalledExactlyOnceWith(saved, 'release-notes.md');
+    if (typeof saved === 'string') throw new Error('Expected a downloaded blob');
+    expect(saved.type).toBe(DOWNLOAD_MIME_TYPE);
+    expect([...new Uint8Array(await saved.arrayBuffer())]).toEqual([...bytes]);
+  }
+);
+
+it('discards the oversized Markdown viewer payload on close instead of reusing it', async () => {
+  provideFile(oversizeSource);
+  provideFile('# Release notes');
+  render(markdownCard());
+
+  const opened = within(await openMarkdown());
+  expect(opened.getByRole<HTMLButtonElement>('tab', { name: 'Rendered' }).disabled).toBe(true);
+  expect(opened.getByRole('tab', { name: 'Raw', selected: true })).toBeTruthy();
+  fireEvent.click(opened.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  const reopened = within(await openMarkdown());
+  expect(reopened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  expect(download).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -175,12 +286,16 @@ it('opens an unknown-size file without a bounded probe and drops oversized text 
   expect(download).toHaveBeenCalledTimes(2);
 });
 
-it('reuses a small unknown-size file for Preview after opening it directly', async () => {
+it('opens a small non-Markdown file in TextViewer and reuses it for Preview', async () => {
   provideFile();
   const { container } = render(card(undefined));
   click(open);
   const opened = await dialog();
-  fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));
+  const viewer = within(opened);
+  expect(opened.querySelector('pre code')?.textContent).toBe(diff.replace('\u202e', '<U+202E>'));
+  expect(viewer.getByRole('button', { name: 'Copy All' })).toBeTruthy();
+  expect(viewer.queryByRole('tablist')).toBeNull();
+  fireEvent.click(viewer.getByRole('button', { name: 'Close' }));
 
   click('Preview');
   expect(embedded(container)).not.toBeNull();

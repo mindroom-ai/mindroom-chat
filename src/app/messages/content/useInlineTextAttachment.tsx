@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Spinner } from 'folds';
 import { TextViewer } from '../viewers/TextViewer';
 import { ViewerOverlay } from './FileContent';
@@ -118,10 +118,23 @@ export function useInlineTextAttachment({
     else setRequested(intent);
   };
   const closeViewer = () => setViewerText(undefined);
-  const renderViewer = (name: string, langName: string) =>
+  const renderViewer = (
+    name: string,
+    langName: string,
+    renderContent?: (args: { name: string; text: string; requestClose: () => void }) => ReactNode
+  ) =>
     viewerText !== undefined && (
       <ViewerOverlay label={name} onClose={closeViewer}>
-        <TextViewer name={name} text={viewerText} langName={langName} requestClose={closeViewer} />
+        {renderContent ? (
+          renderContent({ name, text: viewerText, requestClose: closeViewer })
+        ) : (
+          <TextViewer
+            name={name}
+            text={viewerText}
+            langName={langName}
+            requestClose={closeViewer}
+          />
+        )}
       </ViewerOverlay>
     );
   return {

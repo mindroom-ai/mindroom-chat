@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "닫기"
     },
+    "markdownViewer": {
+      "viewMode": "보기 모드",
+      "rendered": "서식 적용",
+      "raw": "원본",
+      "download": "다운로드",
+      "retryDownload": "다운로드 재시도",
+      "tooLargeToRender": "파일이 너무 커서 서식을 적용한 미리 보기를 표시할 수 없습니다. 원본을 표시합니다."
+    },
     "eventSourceViewer": {
       "metaEventId": "이벤트",
       "metaType": "유형",

@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "बंद करें"
     },
+    "markdownViewer": {
+      "viewMode": "देखने का मोड",
+      "rendered": "फ़ॉर्मैट किया हुआ",
+      "raw": "मूल पाठ",
+      "download": "डाउनलोड करें",
+      "retryDownload": "पुनः डाउनलोड करने का प्रयास करें",
+      "tooLargeToRender": "फ़ाइल इतनी बड़ी है कि फ़ॉर्मैट किया हुआ पूर्वावलोकन नहीं दिखाया जा सकता। मूल पाठ दिखाया जा रहा है।"
+    },
     "eventSourceViewer": {
       "metaEventId": "इवेंट",
       "metaType": "प्रकार",

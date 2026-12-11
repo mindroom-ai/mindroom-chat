@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Sluiten"
     },
+    "markdownViewer": {
+      "viewMode": "Weergavemodus",
+      "rendered": "Opgemaakt",
+      "raw": "Brontekst",
+      "download": "Downloaden",
+      "retryDownload": "Download opnieuw proberen",
+      "tooLargeToRender": "Dit bestand is te groot voor een opgemaakt voorbeeld. In plaats daarvan wordt de brontekst getoond."
+    },
     "eventSourceViewer": {
       "metaEventId": "Gebeurtenis",
       "metaType": "Type",

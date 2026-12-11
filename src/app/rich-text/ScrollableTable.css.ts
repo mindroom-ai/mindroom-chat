@@ -67,7 +67,7 @@ export const Hint = style({
   marginTop: config.space.S100,
   fontSize: config.fontSize.T200,
   lineHeight: config.lineHeight.T200,
-  opacity: 0.72,
+  opacity: config.opacity.P400,
 });
 
 export const Views = style({
@@ -90,7 +90,7 @@ export const Pair = style({ display: 'flex', gap: config.space.S300 });
 
 export const RowTitle = style([Pair, { fontWeight: config.fontWeight.W600 }]);
 
-export const Label = style({ flexShrink: 0, maxWidth: '50%', opacity: 0.72 });
+export const Label = style({ flexShrink: 0, maxWidth: '50%', opacity: config.opacity.P400 });
 
 export const Value = style({ flex: 1, minWidth: 0, margin: 0, textAlign: 'end' });
 

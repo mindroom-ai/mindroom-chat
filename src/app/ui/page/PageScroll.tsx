@@ -7,11 +7,18 @@ import { Viewport } from '../InsetScrollbar.css';
 import { SCROLL_HEADER_HEIGHT_PROPERTY } from './scrollHeaderInset';
 import * as css from './style.css';
 
+export type PageScrollViewportProps = Pick<
+  HTMLAttributes<HTMLDivElement>,
+  'id' | 'role' | 'aria-labelledby' | 'onKeyDown' | 'tabIndex'
+>;
+
 type PageScrollProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
   /** Stays at the top while the content scrolls beneath it. */
   header?: ReactNode;
   children?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>;
+  viewportClassName?: string;
+  viewportProps?: PageScrollViewportProps;
   /** Composite widgets inside (listboxes) keep the arrow keys, so their scrollbar is skipped. */
   scrollbarTabIndex?: 0 | -1;
   scrollbarLabel?: string;
@@ -62,7 +69,9 @@ export function PageScroll({
   header,
   children,
   scrollRef,
-  scrollbarTabIndex = 0,
+  viewportClassName,
+  viewportProps,
+  scrollbarTabIndex,
   scrollbarLabel,
   contentClassName,
   scrollbarClassName,
@@ -75,13 +84,15 @@ export function PageScroll({
   const viewportRef = scrollRef ?? ownScrollRef;
   const headerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const resolvedScrollbarTabIndex = scrollbarTabIndex ?? (viewportProps?.tabIndex === 0 ? -1 : 0);
   useStickyHeaderInset(frameRef, headerRef, !!header);
 
   return (
     <div ref={frameRef} className={classNames(css.PageScroll, className)} {...props}>
       <div
         ref={viewportRef}
-        className={classNames(Viewport, css.PageScrollViewport)}
+        {...viewportProps}
+        className={classNames(Viewport, css.PageScrollViewport, viewportClassName)}
         data-y-scrollbar-width={0}
       >
         {header && (
@@ -98,7 +109,7 @@ export function PageScroll({
           contentRef={contentRef}
           label={scrollbarLabel ?? t('sharedUi.pageScroll.scrollbar')}
           className={classNames(css.PageScrollbar, scrollbarClassName)}
-          tabIndex={scrollbarTabIndex}
+          tabIndex={resolvedScrollbarTabIndex}
         />
       </div>
     </div>

@@ -258,6 +258,14 @@
     "textViewer": {
       "close": "Закрыть"
     },
+    "markdownViewer": {
+      "viewMode": "Режим просмотра",
+      "rendered": "С форматированием",
+      "raw": "Исходник",
+      "download": "Скачать",
+      "retryDownload": "Повторить скачивание",
+      "tooLargeToRender": "Файл слишком большой для предпросмотра с форматированием. Показан исходный текст."
+    },
     "eventSourceViewer": {
       "metaEventId": "Событие",
       "metaType": "Тип",

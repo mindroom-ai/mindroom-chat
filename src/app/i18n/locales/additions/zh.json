@@ -243,6 +243,14 @@
     "textViewer": {
       "close": "关闭"
     },
+    "markdownViewer": {
+      "viewMode": "查看模式",
+      "rendered": "格式化",
+      "raw": "原文",
+      "download": "下载",
+      "retryDownload": "重试下载",
+      "tooLargeToRender": "文件过大，无法显示格式化预览。现显示原文。"
+    },
     "eventSourceViewer": {
       "metaEventId": "事件",
       "metaType": "类型",

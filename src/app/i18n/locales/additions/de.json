@@ -248,6 +248,14 @@
     "textViewer": {
       "close": "Schließen"
     },
+    "markdownViewer": {
+      "viewMode": "Ansichtsmodus",
+      "rendered": "Formatiert",
+      "raw": "Quelltext",
+      "download": "Herunterladen",
+      "retryDownload": "Download erneut versuchen",
+      "tooLargeToRender": "Die Datei ist zu groß für die formatierte Vorschau. Stattdessen wird der Quelltext angezeigt."
+    },
     "eventSourceViewer": {
       "metaEventId": "Ereignis",
       "metaType": "Typ",

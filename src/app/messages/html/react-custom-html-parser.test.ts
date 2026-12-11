@@ -485,9 +485,14 @@ const renderCustomHtmlTree = (html: string, mx = {} as MatrixClient): ReactTestR
   return renderer;
 };
 
-const renderCustomHtmlMarkup = (html: string, mx = {} as MatrixClient): string => {
+const renderCustomHtmlMarkup = (
+  html: string,
+  mx = {} as MatrixClient,
+  params?: Partial<Parameters<typeof getReactCustomHtmlParser>[2]>
+): string => {
   const opts = getReactCustomHtmlParser(mx, undefined, {
     linkifyOpts: LINKIFY_OPTS,
+    ...params,
   });
   const parsed = parse(html, opts);
   return renderToStaticMarkup(React.createElement(React.Fragment, null, parsed));
@@ -1835,6 +1840,49 @@ describe('useToolTraceMarkerParserOptions', () => {
 });
 
 describe('getReactCustomHtmlParser', () => {
+  it.each([
+    [
+      'missing',
+      '<a>https://docs.example.org/guide <strong>https://docs.example.org/bold</strong></a>',
+      'https://docs.example.org/guide <strong>https://docs.example.org/bold</strong>',
+    ],
+    ['blank', '<a href="   ">https://docs.example.org/blank</a>', 'https://docs.example.org/blank'],
+  ])('renders a %s href as a span without auto-linking its contents', (_label, html, content) => {
+    expect(renderCustomHtmlMarkup(html)).toBe(`<span>${content}</span>`);
+  });
+
+  it('does not auto-link text when sanitization removes the href', () => {
+    const html = sanitizeCustomHtml(
+      '<a href="javascript:alert(1)">https://docs.example.org/js</a>'
+    );
+    expect(renderCustomHtmlMarkup(html)).toBe('<span>https://docs.example.org/js</span>');
+  });
+
+  it.each([
+    ['%23help:example.org', '#help:example.org', '<strong>Ask for help</strong>'],
+    ['@support:example.org', '@support:example.org', 'Contact support'],
+  ])(
+    'keeps a checked link with its authored content when mentions are off: %s',
+    (id, mention, content) => {
+      const mx = {
+        getRooms: () => [],
+        getUserId: () => '@viewer:example.org',
+      } as unknown as MatrixClient;
+      const href = `https://matrix.to/#/${id}`;
+      const html = `<a href="${href}">${content}</a>`;
+
+      const checked = renderCustomHtmlMarkup(html, mx, { matrixMentions: false });
+      expect(checked).toContain(`href="${href}"`);
+      expect(checked).toContain(`title="${href}"`);
+      expect(checked).toContain(`>${content}</a>`);
+      expect(checked).not.toContain('data-mention-id');
+
+      const chat = renderCustomHtmlMarkup(html, mx);
+      expect(chat).toContain(`data-mention-id="${mention}"`);
+      expect(chat).toContain(`>${mention}</a>`);
+    }
+  );
+
   it('renders Matrix user links as mentions only outside inline and fenced code', () => {
     const userId = '@alice:example.org';
     const matrixTo = `https://matrix.to/#/${userId}`;
