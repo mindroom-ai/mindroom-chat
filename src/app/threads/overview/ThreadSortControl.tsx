@@ -1,5 +1,4 @@
 import { Text, Tooltip, toRem } from 'folds';
-import { mergeRefs } from 'react-aria/mergeRefs';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { TooltipProvider } from '../../ui/directional';
@@ -21,9 +20,9 @@ export function ThreadSortControl({
     : state.sortDirection === 'asc'
       ? 'sort-asc'
       : 'sort-desc';
-  const gesture = useFilterIconGesture({ variant })(onChange);
+  const { gesture, bind } = useFilterIconGesture({ variant });
   // Keep the artwork and its travel in sync until the gesture ends, not the sort itself.
-  const icon = gesture['data-icon-gesture'] ?? variant;
+  const icon = gesture ?? variant;
   const list = icon === 'sort-natural';
   const ascending = icon === 'sort-asc';
   const sortLabel = natural
@@ -42,8 +41,7 @@ export function ThreadSortControl({
     >
       {(triggerRef) => (
         <button
-          {...gesture}
-          ref={mergeRefs<HTMLButtonElement>(triggerRef, gesture.ref)}
+          {...bind(onChange, triggerRef)}
           type="button"
           className={css.SortButton}
           aria-label={sortLabel}

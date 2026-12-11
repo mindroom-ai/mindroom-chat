@@ -42,7 +42,7 @@ export function ToolbarPopover({
     onOpenChange?.(next);
   };
   const button = useRef<HTMLButtonElement>(null);
-  const gesture = useFilterIconGesture();
+  const { bind } = useFilterIconGesture();
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
   useKeepInsideToolbar(panel, open);
@@ -79,7 +79,7 @@ export function ToolbarPopover({
       }}
     >
       <button
-        {...gesture(open ? close : () => setOpen(true), button)}
+        {...bind(open ? close : () => setOpen(true), button)}
         type="button"
         className={
           trailingAction

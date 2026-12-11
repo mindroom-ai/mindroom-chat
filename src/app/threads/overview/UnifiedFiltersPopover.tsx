@@ -205,8 +205,8 @@ export function UnifiedFiltersPopover({
   const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const showClear = canClear || Boolean(matchedSavedView);
-  const clearMotion = useFilterIconGesture()();
-  const retiringClear = !showClear && clearMotion['data-icon-gesture'] !== undefined;
+  const clearMotion = useFilterIconGesture();
+  const retiringClear = !showClear && clearMotion.gesture !== undefined;
   const clearFacets = () => {
     onUpdate((prev) => {
       const next: ThreadFilterState = {
@@ -268,7 +268,12 @@ export function UnifiedFiltersPopover({
         showClear || retiringClear
           ? (close) => (
               <button
-                {...clearMotion}
+                {...clearMotion.bind(() => {
+                  if (!showClear) return;
+                  close();
+                  if (matchedSavedView) onClear();
+                  else clearFacets();
+                })}
                 type="button"
                 className={css.SplitClear}
                 data-filters-clear={showClear ? 'true' : undefined}
@@ -280,13 +285,6 @@ export function UnifiedFiltersPopover({
                     : t('threadFilter.clearFacets')
                 }
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => {
-                  if (!showClear) return;
-                  clearMotion.onClick?.(event);
-                  close();
-                  if (matchedSavedView) onClear();
-                  else clearFacets();
-                }}
               >
                 <span className={ButtonFace}>
                   <IconX style={iconSizeStyle(14)} aria-hidden="true" data-icon-motion="clear" />

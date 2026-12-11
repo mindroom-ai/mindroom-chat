@@ -97,6 +97,9 @@ vi.mock('react-i18next', async () => {
 const textOf = (node: ReactTestInstance): string =>
   node.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
 
+const isFreezeButton = (node: ReactTestInstance) =>
+  node.type === 'button' && node.props['data-thread-sort-freeze'] === 'true';
+
 const makeDefaultState = (overrides?: Partial<ThreadFilterState>): ThreadFilterState => ({
   resolved: 'any',
   snoozed: 'any',
@@ -214,9 +217,7 @@ describe('RoomThreadOverview', () => {
       renderer = create(React.createElement(RoomThreadOverview, defaultProps));
     });
 
-    expect(
-      renderer.root.findAll((node) => node.props['data-thread-sort-freeze'] === 'true')
-    ).toHaveLength(0);
+    expect(renderer.root.findAll(isFreezeButton)).toHaveLength(0);
 
     renderer.unmount();
   });
@@ -232,9 +233,7 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const freezeButton = renderer.root.find(
-      (node) => node.props['data-thread-sort-freeze'] === 'true'
-    );
+    const freezeButton = renderer.root.find(isFreezeButton);
     expect(freezeButton.props['aria-pressed']).toBe(false);
     expect(freezeButton.props['aria-label']).toBe('Lock sort order (currently Last Reply)');
 
@@ -253,9 +252,7 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const freezeButton = renderer.root.find(
-      (node) => node.props['data-thread-sort-freeze'] === 'true'
-    );
+    const freezeButton = renderer.root.find(isFreezeButton);
     expect(freezeButton.props.className).toContain('PauseButtonActive');
     expect(freezeButton.props['aria-pressed']).toBe(true);
     expect(freezeButton.props['aria-label']).toBe('Unlock sort order (currently Last Reply)');
@@ -276,9 +273,7 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const freezeButton = renderer.root.find(
-      (node) => node.props['data-thread-sort-freeze'] === 'true'
-    );
+    const freezeButton = renderer.root.find(isFreezeButton);
 
     act(() => {
       freezeButton.props.onClick();

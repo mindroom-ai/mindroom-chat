@@ -16,19 +16,18 @@ function LayoutOption({
   id,
   label,
   icon,
-  layout,
+  pressed,
   onSelect,
   navigate,
 }: {
   id: CompactThreadLayout;
   label: string;
   icon: ReactNode;
-  layout: CompactThreadLayout;
+  pressed: boolean;
   onSelect: (layout: CompactThreadLayout) => void;
   navigate: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
-  const pressed = id === layout;
-  const gesture = useFilterIconGesture({ click: pressed, selection: { key: layout, pressed } });
+  const { bind } = useFilterIconGesture({ clickVariant: pressed ? '' : 'select' });
   return (
     <TooltipProvider
       position="Bottom"
@@ -41,7 +40,7 @@ function LayoutOption({
     >
       {(ref) => (
         <button
-          {...gesture(() => onSelect(id), ref)}
+          {...bind(() => onSelect(id), ref)}
           type="button"
           className={css.Option}
           aria-label={label}
@@ -142,7 +141,7 @@ export function ThreadLayoutPill({
           id={id}
           label={label}
           icon={icon}
-          layout={layout}
+          pressed={layout === id}
           onSelect={onSelect}
           navigate={navigate}
         />

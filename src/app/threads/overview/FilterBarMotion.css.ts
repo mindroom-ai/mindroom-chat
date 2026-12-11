@@ -7,7 +7,8 @@ const delay = createVar();
 const travel = createVar();
 const arrowY = createVar();
 const glyph = (name?: string) => `svg[data-icon-motion${name ? `="${name}"` : ''}]`;
-globalStyle(glyph(), { overflow: 'visible' });
+export const glyphSelector = glyph();
+globalStyle(glyphSelector, { overflow: 'visible' });
 globalStyle('[data-icon-gesture="select"]', { vars: { [delay]: '90ms' } });
 
 const animate = (
@@ -29,7 +30,8 @@ const animate = (
 ) =>
   globalStyle(`[data-icon-gesture] ${glyph(name)}${part}`, {
     animation: `${frames} ${ms}ms ${motion.easing.Standard} calc(${fallbackVar(delay, '0ms')} + ${lag}ms)`,
-    transformBox: 'view-box',
+    // Descendants use viewBox coordinates; root SVGs use their CSS layout box.
+    ...(part && { transformBox: 'view-box' }),
     ...(origin && { transformOrigin: origin }),
     ...(vars && { vars }),
     '@media': { [REDUCED]: { animation: 'none' } },
@@ -121,7 +123,7 @@ animate(
     '35%': { transform: 'rotate(-14deg) scale(1.08)' },
     '65%': { transform: 'rotate(7deg)' },
   }),
-  { origin: '10px 10px' }
+  { origin: '42% 42%' }
 );
 animate(
   'lock',
@@ -136,8 +138,8 @@ const wiggle = keyframes({
   '63%': { transform: 'rotate(3deg)' },
 });
 animate('lock', wiggle, { part: ' > path:nth-child(-n + 2)', origin: '12px 16px' });
-animate('robot', wiggle, { origin: '12px 13px' });
-animate('star', wiggle, { origin: '12px 12px' });
+animate('robot', wiggle, { origin: '50% 54%' });
+animate('star', wiggle);
 animate(
   'filter',
   keyframes({
@@ -145,7 +147,7 @@ animate(
     '52%': { transform: 'rotate(9deg) translateY(0.8px)' },
     '74%': { transform: 'rotate(-4deg)' },
   }),
-  { origin: '12px 10px' }
+  { origin: '50% 42%' }
 );
 
 animate('messages', keyframes({ '38%': { transform: 'translate(1.2px, -1.2px)' } }), {
@@ -158,5 +160,5 @@ const bounce = keyframes({
   '36%': { transform: 'scale(0.87)' },
   '66%': { transform: 'scale(1.1)' },
 });
-animate('clear', bounce, { origin: '12px 12px' });
-animate('cleanup', bounce, { origin: '12px 12px' });
+animate('clear', bounce);
+animate('cleanup', bounce);

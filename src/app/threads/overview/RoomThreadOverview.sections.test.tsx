@@ -39,6 +39,9 @@ it('hides only sort and freeze while grouped, and keeps the rest of the toolbar'
   expect(container.querySelector('[data-thread-sort-freeze]')).not.toBeNull();
   expect(container.querySelector('[data-active-filter-chips]')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+  const freeze = screen.getByRole('button', { name: /lock sort order/i });
+  fireEvent.pointerOver(freeze, { pointerType: 'mouse' });
+  expect(freeze.hasAttribute('data-icon-gesture')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Group' }));
   expect(onSelectLayout).toHaveBeenCalledWith('group');
   rerender(
@@ -59,6 +62,10 @@ it('hides only sort and freeze while grouped, and keeps the rest of the toolbar'
   expect(screen.getByRole('button', { name: 'Search threads' })).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'For me', pressed: false }));
   expect(onToggleForMe).toHaveBeenCalledOnce();
+  rerender(<RoomThreadOverview {...props} onSelectLayout={onSelectLayout} />);
+  expect(
+    screen.getByRole('button', { name: /lock sort order/i }).hasAttribute('data-icon-gesture')
+  ).toBe(false);
 });
 
 it('opens statistics from the count and returns focus on Escape', () => {
@@ -94,6 +101,17 @@ it('offers cleanup before search only when there are eligible threads', () => {
   ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(button);
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(button);
+  expect(button.hasAttribute('data-icon-gesture')).toBe(true);
+  rerender(<RoomThreadOverview {...props} staleCleanup={{ count: 1_234, days: 30, onOpen }} />);
+  expect(screen.getByRole('button', { name: 'Clean up · 1,234' })).toBe(button);
+  expect(within(button).getByText('1,234')).toBeDefined();
+  expect(button.hasAttribute('data-icon-gesture')).toBe(true);
+  rerender(<RoomThreadOverview {...props} />);
+  expect(button.isConnected).toBe(false);
+  rerender(<RoomThreadOverview {...props} staleCleanup={{ count: 4, days: 30, onOpen }} />);
+  expect(
+    screen.getByRole('button', { name: 'Clean up · 4' }).hasAttribute('data-icon-gesture')
+  ).toBe(false);
 });
 
 it('opens room-wide cleanup from statistics using the count button as the return focus target', () => {

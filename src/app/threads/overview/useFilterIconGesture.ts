@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEventHandler, type Ref } from 'react';
 import { mergeRefs } from 'react-aria/mergeRefs';
-import { motionAllowed } from '../../ui/listMotion';
-import './FilterBarMotion.css';
-
-const glyphSelector = 'svg[data-icon-motion]';
+import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
+import { glyphSelector } from './FilterBarMotion.css';
 
 const hasVisibleGlyph = (element: HTMLElement) =>
   [...element.querySelectorAll(glyphSelector)].some((glyph) => {
@@ -25,59 +23,43 @@ const hasRunningKeyframes = (element: HTMLElement | null) =>
 
 type GestureVariant = '' | 'sort-natural' | 'sort-asc' | 'sort-desc';
 
-export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>({
-  click = true,
-  enabled = true,
-  selection,
+export function useFilterIconGesture({
   variant = '',
+  clickVariant = variant,
 }: {
-  click?: boolean;
-  enabled?: boolean;
-  selection?: { key: string; pressed: boolean };
   variant?: GestureVariant;
+  clickVariant?: GestureVariant | 'select';
 } = {}) {
-  const key = selection?.key;
-  const [seen, setSeen] = useState({
-    key,
-    enabled,
-    gesture: undefined as GestureVariant | 'select' | undefined,
-  });
-  if (seen.key !== key || seen.enabled !== enabled) {
-    // Optional controls can disappear without dispatching animationcancel.
-    setSeen({
-      key,
-      enabled,
-      gesture: enabled
-        ? (seen.gesture ?? (selection?.pressed && motionAllowed() ? 'select' : undefined))
-        : undefined,
-    });
-  }
-  const { gesture } = seen;
-
-  const element = useRef<T | null>(null);
-  const clear = useCallback(() => {
-    setSeen((current) =>
-      current.gesture === undefined ? current : { ...current, gesture: undefined }
-    );
-  }, []);
+  const [gesture, setGesture] = useState<GestureVariant | 'select' | undefined>();
+  const element = useRef<HTMLButtonElement | null>(null);
+  const clear = useCallback(() => setGesture(undefined), []);
   useEffect(() => {
     if (gesture === undefined) return undefined;
-    // Reduced motion can suppress a pending gesture before it has an animation to cancel.
+    // Motion can be suppressed before a pending gesture has an animation to cancel.
     const preference = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
-    const stopIfReduced = () => {
-      if (preference?.matches) clear();
+    const doc = globalThis.document;
+    const stopIfDisallowed = () => {
+      if (!motionAllowed()) clear();
     };
-    stopIfReduced();
-    preference?.addEventListener?.('change', stopIfReduced);
+    stopIfDisallowed();
+    preference?.addEventListener?.('change', stopIfDisallowed);
+    doc?.addEventListener('visibilitychange', stopIfDisallowed);
     // The action can hide its own icon before the browser creates any keyframes.
     const frame =
       element.current?.getAnimations &&
       requestAnimationFrame(() => {
         if (hasRunningKeyframes(element.current) === false) clear();
       });
+    const timeout = setTimeout(() => {
+      // An explicitly paused CSS animation can outlive the fallback and still finish normally.
+      const animations = element.current?.getAnimations?.({ subtree: true });
+      if (!animations?.some((a) => 'animationName' in a && a.playState === 'paused')) clear();
+    }, LONGEST_PLAY_MS);
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
-      preference?.removeEventListener?.('change', stopIfReduced);
+      clearTimeout(timeout);
+      preference?.removeEventListener?.('change', stopIfDisallowed);
+      doc?.removeEventListener('visibilitychange', stopIfDisallowed);
     };
   }, [gesture, clear]);
 
@@ -92,42 +74,45 @@ export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>(
     [clear]
   );
   const ref = useCallback(
-    (node: T | null) => {
+    (node: HTMLButtonElement | null) => {
       element.current = node;
       if (!node) return undefined;
       // React exposes animationend, but not animationcancel.
-      node.addEventListener('animationcancel', finish);
+      node.addEventListener?.('animationcancel', finish);
       return () => {
-        node.removeEventListener('animationcancel', finish);
+        node.removeEventListener?.('animationcancel', finish);
         element.current = null;
       };
     },
     [finish]
   );
 
-  const play = () => {
-    if (
-      enabled &&
-      gesture === undefined &&
-      motionAllowed() &&
-      element.current &&
-      hasVisibleGlyph(element.current)
-    )
-      setSeen({ ...seen, gesture: variant });
+  const play = (next: GestureVariant | 'select') => {
+    if (motionAllowed() && element.current && hasVisibleGlyph(element.current))
+      setGesture((current) => current ?? next);
   };
 
-  return (onClick?: MouseEventHandler<T>, anchor?: Ref<T>) => ({
-    ref: anchor ? mergeRefs(anchor, ref) : ref,
-    'data-icon-gesture': gesture,
-    onPointerEnter: (event: React.PointerEvent<T>) => {
-      if (event.pointerType !== 'touch') play();
-    },
-    onClick: click
-      ? (event: React.MouseEvent<T>) => {
-          play();
-          onClick?.(event);
-        }
-      : onClick,
-    onAnimationEnd: (event: React.AnimationEvent<T>) => finish(event.nativeEvent),
-  });
+  // Keep the trigger ref and animationcancel listener attached across gesture updates.
+  const merged = useRef<{ anchor?: Ref<HTMLButtonElement>; ref: Ref<HTMLButtonElement> }>({ ref });
+  const bind = (
+    onClick?: MouseEventHandler<HTMLButtonElement>,
+    anchor?: Ref<HTMLButtonElement>
+  ) => {
+    if (merged.current.anchor !== anchor) {
+      merged.current = { anchor, ref: anchor ? mergeRefs(anchor, ref) : ref };
+    }
+    return {
+      ref: merged.current.ref,
+      'data-icon-gesture': gesture,
+      onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType !== 'touch') play(variant);
+      },
+      onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+        play(clickVariant);
+        onClick?.(event);
+      },
+      onAnimationEnd: (event: React.AnimationEvent<HTMLButtonElement>) => finish(event.nativeEvent),
+    };
+  };
+  return { gesture, bind };
 }

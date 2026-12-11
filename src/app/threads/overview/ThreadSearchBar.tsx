@@ -49,7 +49,7 @@ export function ThreadSearchBar({
 }) {
   const { t } = useTranslation();
   const composing = useComposingCheck();
-  const gesture = useFilterIconGesture();
+  const { bind } = useFilterIconGesture();
   // Collapsed until asked for, even while a query filters; the button then shows that it does.
   const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -127,7 +127,7 @@ export function ThreadSearchBar({
       >
         {(triggerRef) => (
           <button
-            {...gesture(() => {
+            {...bind(() => {
               setExpanded(!expanded);
               if (expanded) onToggleCollapse?.();
             }, triggerRef)}

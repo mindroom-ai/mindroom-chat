@@ -24,6 +24,7 @@ it('shows only available layouts and reports the pressed one', () => {
   expect(
     within(group).getByRole('button', { name: 'Group', pressed: true }).dataset.layoutOption
   ).toBe('group');
+  expect(within(group).getByRole('button', { name: 'Group' }).dataset.iconGesture).toBeUndefined();
   fireEvent.click(within(group).getByRole('button', { name: 'Columns', pressed: false }));
   expect(onSelect).toHaveBeenCalledWith('columns');
 });
@@ -65,6 +66,7 @@ it('finishes the old hover, delays the new selection, and replays active clicks 
   fireEvent.pointerOut(list, { pointerType: 'mouse' });
   fireEvent.click(group);
   expect(onSelect).toHaveBeenCalledWith('group');
+  expect(group.getAttribute(attribute)).toBe('select');
   rerender(<ThreadLayoutPill layout="group" showColumns onSelect={onSelect} />);
   expect(list.getAttribute(attribute)).toBe('');
   expect(group.getAttribute(attribute)).toBe('select');

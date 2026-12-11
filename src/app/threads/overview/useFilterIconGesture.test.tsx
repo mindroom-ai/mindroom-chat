@@ -1,24 +1,28 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { Ref } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { LONGEST_PLAY_MS } from '../../ui/listMotion';
 import { useFilterIconGesture } from './useFilterIconGesture';
 
 const ATTRIBUTE = 'data-icon-gesture';
 
 function Target({
-  click,
+  anchor,
+  clickVariant,
   hidden,
   onClick,
   variant,
 }: {
-  click?: boolean;
+  anchor?: Ref<HTMLButtonElement>;
+  clickVariant?: 'select';
   hidden?: boolean;
   onClick?: () => void;
   variant?: 'sort-asc' | 'sort-desc';
 }) {
-  const gesture = useFilterIconGesture({ click: click ?? true, variant: variant ?? '' });
+  const { bind } = useFilterIconGesture({ clickVariant, variant });
   return (
-    <button type="button" {...gesture(onClick)}>
+    <button type="button" {...bind(onClick, anchor)}>
       Filter
       <svg data-icon-motion="test" style={{ opacity: hidden ? 0 : 1 }}>
         <path />
@@ -35,6 +39,8 @@ const cancel = (target: Element) =>
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it.each(['mouse', 'pen'])(
@@ -109,20 +115,23 @@ it.each([fireEvent.animationEnd, cancel])(
   }
 );
 
-it('runs hover only when click motion is turned off', () => {
+it('plays the click variant without changing the hover variant', () => {
   const onClick = vi.fn();
-  render(<Target click={false} onClick={onClick} />);
-  fireEvent.click(button());
-  expect(button().hasAttribute(ATTRIBUTE)).toBe(false);
+  render(<Target clickVariant="select" onClick={onClick} />);
+  const trigger = button();
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute(ATTRIBUTE)).toBe('select');
   expect(onClick).toHaveBeenCalledOnce();
-  fireEvent.pointerOver(button(), { pointerType: 'mouse' });
-  expect(button().hasAttribute(ATTRIBUTE)).toBe(true);
+  fireEvent.animationEnd(trigger.querySelector('path')!);
+  fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+  expect(trigger.getAttribute(ATTRIBUTE)).toBe('');
 });
 
 it('does not activate hidden glyphs or reduced motion and still delivers clicks', () => {
   const onClick = vi.fn();
-  const { rerender } = render(<Target hidden onClick={onClick} />);
+  const { rerender } = render(<Target hidden clickVariant="select" onClick={onClick} />);
   fireEvent.pointerOver(button(), { pointerType: 'mouse' });
+  fireEvent.click(button());
   expect(button().hasAttribute(ATTRIBUTE)).toBe(false);
   rerender(<Target onClick={onClick} />);
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -131,7 +140,7 @@ it('does not activate hidden glyphs or reduced motion and still delivers clicks'
   fireEvent.pointerOver(button(), { pointerType: 'mouse' });
   fireEvent.click(button());
   expect(button().hasAttribute(ATTRIBUTE)).toBe(false);
-  expect(onClick).toHaveBeenCalledOnce();
+  expect(onClick).toHaveBeenCalledTimes(2);
   vi.unstubAllGlobals();
   fireEvent.click(button());
   expect(button().hasAttribute(ATTRIBUTE)).toBe(true);
@@ -163,4 +172,58 @@ it('clears a gesture whose action hides its icon before any keyframe is created'
   expect(button().hasAttribute(ATTRIBUTE)).toBe(true);
   act(() => onFrame?.(0));
   expect(button().hasAttribute(ATTRIBUTE)).toBe(false);
+});
+
+it('keeps a merged ref attached until its anchor changes or the button unmounts', () => {
+  const detached = vi.fn();
+  const first = vi.fn(() => detached);
+  const second = vi.fn(() => detached);
+  const { rerender, unmount } = render(<Target anchor={first} />);
+  const trigger = button();
+  fireEvent.click(trigger);
+  rerender(<Target anchor={first} variant="sort-asc" />);
+  expect(first).toHaveBeenCalledExactlyOnceWith(trigger);
+  expect(detached).not.toHaveBeenCalled();
+
+  rerender(<Target anchor={second} />);
+  expect(second).toHaveBeenCalledExactlyOnceWith(trigger);
+  expect(detached).toHaveBeenCalledOnce();
+  cancel(trigger.querySelector('path')!);
+  expect(trigger.hasAttribute(ATTRIBUTE)).toBe(false);
+  unmount();
+  expect(detached).toHaveBeenCalledTimes(2);
+});
+
+it('clears an active gesture when the page is hidden', () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  render(<Target />);
+  const trigger = button();
+  fireEvent.click(trigger);
+  expect(trigger.hasAttribute(ATTRIBUTE)).toBe(true);
+  visibility.mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(trigger.hasAttribute(ATTRIBUTE)).toBe(false);
+});
+
+it.each(['running', 'paused'])('bounds a missing end event for %s keyframes', (playState) => {
+  vi.useFakeTimers();
+  render(<Target />);
+  const trigger = button();
+  const keyframe = { animationName: 'gesture', playState };
+  // A paused transition doesn't suspend the fallback.
+  Object.defineProperty(trigger, 'getAnimations', {
+    value: () => [keyframe, { transitionProperty: 'transform', playState: 'paused' }],
+  });
+  fireEvent.click(trigger);
+  act(() => {
+    vi.advanceTimersByTime(LONGEST_PLAY_MS - 1);
+  });
+  expect(trigger.hasAttribute(ATTRIBUTE)).toBe(true);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(trigger.hasAttribute(ATTRIBUTE)).toBe(playState === 'paused');
+  keyframe.playState = 'finished';
+  fireEvent.animationEnd(trigger.querySelector('path')!);
+  expect(trigger.hasAttribute(ATTRIBUTE)).toBe(false);
 });

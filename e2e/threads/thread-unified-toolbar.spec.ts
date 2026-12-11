@@ -760,6 +760,7 @@ test.describe('375 px', () => {
     await expect(trigger).toHaveAccessibleName('Filters');
     await expect(trigger).toBeFocused();
     await expect(clearGlyph).not.toHaveCSS('transform', 'none');
+    await expect(clearGlyph).toHaveCSS('transform-origin', '7px 7px');
     await expect(toolbar).toHaveCSS('height', '28px');
     await finishIconGesture(clearGlyph);
     await expect(clearGlyph).toHaveCount(0);
