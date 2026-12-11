@@ -79,7 +79,7 @@ type GroupRows = {
   // Uses rowEditTimelineSet and rowEventRoom for fork prefix rows in threads.
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
   isHidden: (event: MatrixEvent) => boolean;
-  isFoldBreak?: (event: MatrixEvent) => boolean;
+  isFoldBreak?: (eventId: string) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   pinnedIds?: ReadonlySet<string>;
   forksByPoint?: { has: (id: string) => boolean };
@@ -115,38 +115,34 @@ export const planPluginMessageGroups = (
   if (!enabled || !hasGroupRenderers(config)) return NO_PLUGIN_GROUPS;
   const byAnchor = new Map<string, PluginMessageGroup>();
   const anchorByTail = new Map<string, string>();
-  const hiddenEventIds = new Set<string>();
-  let run: Member[] = [];
-  let active: { matched: MatchedRenderer; key: string; prefix?: string } | undefined;
+  let active:
+    { members: Member[]; matched: MatchedRenderer; key: string; prefix?: string } | undefined;
   const flush = () => {
-    if (run.length === 0) return;
-    const [head, second, ...tail] = run;
-    const matched = active?.matched;
-    if (head && second && matched?.renderer.group) {
+    if (!active) return;
+    const { members, matched } = active;
+    const [head, second, ...tail] = members;
+    if (head && second && matched.renderer.group) {
       const anchorId = head.pluginEvent.eventId;
       byAnchor.set(anchorId, {
         members: [head, second, ...tail],
         Component: matched.renderer.group.Component,
         tag: matched.tag,
         contentKey: JSON.stringify(
-          run.map(({ pluginEvent: { eventId, content } }) => [eventId, content])
+          members.map(({ pluginEvent: { eventId, content } }) => [eventId, content])
         ),
       });
-      for (const member of run) {
-        if (member === head) continue;
-        const { eventId } = member.pluginEvent;
-        hiddenEventIds.add(eventId);
+      for (const {
+        pluginEvent: { eventId },
+      } of members.slice(1))
         anchorByTail.set(eventId, anchorId);
-      }
     }
-    run = [];
     active = undefined;
   };
   let prevRenderedEventAbsoluteIndex: number | undefined;
   rows.events.forEach((event, index) => {
     const eventId = event.getId();
     if (!eventId) return;
-    const foldBreak = rows.isFoldBreak?.(event);
+    const foldBreak = rows.isFoldBreak?.(eventId);
     if (
       !foldBreak &&
       (isRowlessTimelineEvent(event) ||
@@ -228,7 +224,7 @@ export const planPluginMessageGroups = (
     const key = matched && readRendererGroupKey(matched, pluginEvent);
     if (!matched || key === undefined) return flush();
     const prefix = forkPrefixThreadId(event, eventId, rows.forkPrefixEventIds);
-    const previous = run.at(-1);
+    const previous = active?.members.at(-1);
     if (
       active &&
       previous &&
@@ -240,24 +236,29 @@ export const planPluginMessageGroups = (
         !continuesGroup(previous.event, event))
     )
       flush();
-    active ??= { matched, key, prefix };
-    run.push({ event, pluginEvent, timelineSet });
+    active ??= { members: [], matched, key, prefix };
+    active.members.push({ event, pluginEvent, timelineSet });
   });
   flush();
-  return byAnchor.size ? { byAnchor, anchorByTail, hiddenEventIds } : NO_PLUGIN_GROUPS;
+  return byAnchor.size
+    ? { byAnchor, anchorByTail, hiddenEventIds: new Set(anchorByTail.keys()) }
+    : NO_PLUGIN_GROUPS;
 };
 
-export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean): PluginMessageGroupPlan => {
+export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean) => {
   const config = usePluginClientConfig();
-  return useMemo(() => planPluginMessageGroups(rows, config, enabled), [config, enabled, rows]);
+  return useMemo(() => {
+    const plan = planPluginMessageGroups(rows, config, enabled);
+    return plan.byAnchor.size ? plan : undefined;
+  }, [config, enabled, rows]);
 };
 
 /** Turn detection uses normalized plugin content, including that of absorbed tails. */
 export const createGroupedTurnContentLookup = (
   getRowContent: (event: MatrixEvent) => Record<string, unknown>,
-  plan: PluginMessageGroupPlan
+  plan: PluginMessageGroupPlan | undefined
 ): typeof getRowContent => {
-  if (plan.byAnchor.size === 0) return getRowContent;
+  if (!plan?.byAnchor.size) return getRowContent;
   const groupedContent = new Map<MatrixEvent, Record<string, unknown>>();
   for (const { members } of plan.byAnchor.values()) {
     for (const { event, pluginEvent } of members) groupedContent.set(event, pluginEvent.content);
@@ -270,10 +271,10 @@ export const createGroupedReplyAboveVirtualizer = <
   T extends { elementsCache: ReadonlyMap<VirtualItem['key'], Element> },
 >(
   virtualizer: T,
-  plan: PluginMessageGroupPlan,
+  plan: PluginMessageGroupPlan | undefined,
   scrollElement: HTMLElement | null
 ): T => {
-  if (plan.byAnchor.size === 0) return virtualizer;
+  if (!plan?.byAnchor.size) return virtualizer;
   // useThreadReplyAbove reads elementsCache, measurementsCache and _holdOffset.
   return new Proxy(virtualizer, {
     get(target, property): unknown {

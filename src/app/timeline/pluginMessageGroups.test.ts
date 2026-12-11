@@ -123,10 +123,13 @@ it('uses the trimmed key of the winning renderer and latest edit, skipping hidde
     plan.byAnchor.get('$head')?.members.map(({ pluginEvent }) => pluginEvent.content.body)
   ).toEqual(['Row', 'Edited']);
   expect(key.mock.calls.map(([row]) => row.eventId)).toEqual(['$head', '$barrier', '$single']);
-  const off = { plugins: { sample: { enabled: false } } } as unknown as ClientConfig;
-  expect(planPluginMessageGroups(input, off).byAnchor.size).toBe(0);
+});
+
+it('does not group when the winning renderer has no group but a later renderer does', () => {
   registry[0]!.messageRenderers = [{ ...render, group: undefined }, render];
+  const input = rows([event('$head'), event('$tail')]);
   expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
+  expect(key).not.toHaveBeenCalled();
 });
 
 it('changes the group boundary reset key only when member IDs or content change', () => {
@@ -209,7 +212,8 @@ const editState = (status?: EventStatus) => () => {
     set((_, relation) => (relation === 'm.replace' ? { getRelations: () => [patch] } : undefined))
   );
 };
-const isBarrier = (e: MatrixEvent) => e.getId() === '$barrier';
+const isBarrierId = (id: string | undefined) => id === '$barrier';
+const isBarrier = (event: MatrixEvent) => isBarrierId(event.getId());
 type Barrier = [
   string,
   Partial<IEvent>,
@@ -263,7 +267,7 @@ const barriers: Barrier[] = [
   ['Find result', {}, { findResultId: '$barrier' }],
   ['editor', {}, { editingEventId: '$barrier' }],
   ['quiet marker', {}, { isQuietMarker: isBarrier }],
-  ['closed fold', {}, { isFoldBreak: isBarrier, isHidden: isBarrier }],
+  ['closed fold', {}, { isFoldBreak: isBarrierId, isHidden: isBarrier }],
   ['untrusted sender', { sender: '@mindroom_sample:elsewhere.org' }],
   ['no key', { content: { ...content, batch: ' ' } }],
 ];

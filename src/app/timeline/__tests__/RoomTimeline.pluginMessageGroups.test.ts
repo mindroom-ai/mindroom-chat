@@ -220,16 +220,8 @@ it('falls back to every member independently after a group crashes', async () =>
 });
 
 it('replans when the hidden member or its pending edit emits a repaint event', async () => {
-  const emitter = <T extends ReturnType<typeof row>>(e: T) => {
-    const events = new EventEmitter();
-    return Object.assign(e, {
-      on: events.on.bind(events),
-      removeListener: events.removeListener.bind(events),
-      emit: events.emit.bind(events),
-    });
-  };
-  const tail = emitter(row('$tail', { encrypted: true }));
-  const edit = emitter(row('$edit', { encrypted: true }));
+  const tail = Object.assign(new EventEmitter(), row('$tail', { encrypted: true }));
+  const edit = Object.assign(new EventEmitter(), row('$edit', { encrypted: true }));
   const pending = Object.assign(tail, {
     __pendingEdits: [edit],
     __editedEvent: undefined as typeof edit | undefined,

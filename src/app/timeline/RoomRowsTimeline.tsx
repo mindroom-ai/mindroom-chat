@@ -342,8 +342,7 @@ export function RoomRowsTimeline({
         workflowRunShelves,
         forksByPoint: feature.forksByPoint,
         editingEventId: feature.editingEventId,
-        isFoldBreak: (event: MatrixEvent) =>
-          membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
+        isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
         hasThreadReplies: (id: string) =>
           (threadReplyCountMap.get(id) ?? 0) > 0 ||
           (room.getThread(id)?.length ?? 0) > 0 ||
@@ -365,6 +364,7 @@ export function RoomRowsTimeline({
     ),
     !findSearching && !latestAtTop
   );
+  const groupedTailIds = pluginGroups?.hiddenEventIds;
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
@@ -454,7 +454,7 @@ export function RoomRowsTimeline({
       activeRangeRef,
       threadRecordMapRef,
       membershipFoldsRef,
-      hiddenIds: pluginGroups.hiddenEventIds.size ? pluginGroups.hiddenEventIds : undefined,
+      hiddenIds: groupedTailIds,
       renderedRoomRowsRef,
       wrapChars,
       coarsePointer,
@@ -478,7 +478,7 @@ export function RoomRowsTimeline({
     membershipFoldsRef,
     mx,
     pasteAttachments.byCaption,
-    pluginGroups.hiddenEventIds,
+    groupedTailIds,
     rowDataRevision,
     roomRows,
     roomRowsRef,
@@ -515,7 +515,7 @@ export function RoomRowsTimeline({
   useThreadApprovalRowMeasurements(
     virtualizer,
     roomWindowRows,
-    pluginGroups.hiddenEventIds,
+    groupedTailIds ?? EMPTY_IDS,
     estimateSize,
     roomLeadingOffset
   );
@@ -720,7 +720,7 @@ export function RoomRowsTimeline({
       voiceTranscripts,
       pasteAttachments,
       workflowRunShelves,
-      pluginGroups: pluginGroups.byAnchor.size ? pluginGroups : undefined,
+      pluginGroups,
       handleOpenReply,
     }),
     [

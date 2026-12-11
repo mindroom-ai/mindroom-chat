@@ -657,8 +657,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         workflowRunShelves,
         editingEventId: feature.editingEventId,
         isQuietMarker: isTurnQuietMarker,
-        isFoldBreak: (event: MatrixEvent) => {
-          const id = event.getId() ?? '';
+        isFoldBreak: (id: string) => {
           // Even an inlined secret request can own a closed TurnBreak.
           return silentRuns?.breaks.has(id) || secretRequestTimeline.hiddenEventIds.has(id);
         },
@@ -686,7 +685,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => createGroupedTurnContentLookup(getRowContent, pluginGroups),
     [getRowContent, pluginGroups]
   );
-  const groupedTailIds = pluginGroups.byAnchor.size ? pluginGroups.hiddenEventIds : undefined;
+  const groupedTailIds = pluginGroups?.hiddenEventIds;
   const isHiddenBeforeTurnFolds = useCallback(
     (event: MatrixEvent) =>
       !!silentRuns?.breaks.has(event.getId() ?? '') ||
@@ -739,7 +738,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       modelChanges.hiddenEventIds,
       pluginHiddenThreadIds,
       workflowRunShelves.hiddenEventIds,
-      pluginGroups.hiddenEventIds,
+      groupedTailIds ?? EMPTY_IDS,
       turnFolds.view.hiddenIds,
     ];
     if (secretRequestTimeline.hiddenEventIds.size === 0 && extra.every((s) => s.size === 0)) {
@@ -760,7 +759,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     modelChanges.hiddenEventIds,
     pluginHiddenThreadIds,
     workflowRunShelves.hiddenEventIds,
-    pluginGroups.hiddenEventIds,
+    groupedTailIds,
     turnFolds.view,
   ]);
   useLayoutEffect(() => {
@@ -1171,9 +1170,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });
-  const { anchorByTail } = pluginGroups;
+  const anchorByTail = pluginGroups?.anchorByTail;
   const openMinimapEvent = useMemo<OpenRoomEventHandler>(() => {
-    if (anchorByTail.size === 0) return handleOpenEvent;
+    if (!anchorByTail?.size) return handleOpenEvent;
     // Clicks still focus and reveal the original event. Scrubbing only scrolls to existing rows.
     return (id, highlight, onScroll, options) => {
       const anchor = options?.updateFocus === false ? anchorByTail.get(id) : undefined;
@@ -1251,7 +1250,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       replyCards,
       modelChanges,
       workflowRunShelves,
-      pluginGroups: pluginGroups.byAnchor.size ? pluginGroups : undefined,
+      pluginGroups,
       handleOpenReply,
       forkPrefixEventIds,
     }),

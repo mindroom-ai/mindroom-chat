@@ -67,6 +67,22 @@ type Seed = {
   personMessageId: string;
 };
 
+type MatrixSender = { accessToken: string };
+
+const sendTextIn =
+  (roomId: string) =>
+  ({ accessToken }: MatrixSender, body: string, extra: Record<string, unknown> = {}) =>
+    sendRoomMessage(HOMESERVER, accessToken, roomId, { msgtype: 'm.text', body, ...extra });
+
+const threadRelation = (rootId: string) => ({
+  'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+});
+
+const finishingEdit = (replyId: string, body: string, extra: Record<string, unknown> = {}) => ({
+  'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
+  'm.new_content': { msgtype: 'm.text', body, ...extra, 'io.mindroom.stream_status': 'completed' },
+});
+
 let build: string | undefined;
 let ownPackages: string | undefined;
 let shippedConfig: Record<string, unknown> = {};
@@ -124,47 +140,35 @@ test.beforeAll(async () => {
   });
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   await joinRoom(HOMESERVER, other.accessToken, roomId);
-  const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: 'Greet me, please.',
-  });
-  const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
-  const agentReplyId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: AGENT_BODY,
+  const send = sendTextIn(roomId);
+  const rootId = await send(person, 'Greet me, please.');
+  const inThread = threadRelation(rootId);
+  const agentReplyId = await send(agent, AGENT_BODY, {
     'com.example.greeting': { text: GREETING },
     ...inThread,
   });
-  const personMessageId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: PERSON_BODY,
+  const personMessageId = await send(person, PERSON_BODY, {
     'com.example.greeting': { text: 'Not from an agent' },
     ...inThread,
   });
   seeded = { person, other, agent, roomId, rootId, agentReplyId, personMessageId };
 
   // The rows' threads: an agent's greeting reply, a person's, and a thread a greeting starts.
-  const send = (user: { accessToken: string }, content: Record<string, unknown>) =>
-    sendRoomMessage(HOMESERVER, user.accessToken, roomId, { msgtype: 'm.text', ...content });
-  const reply = (root: string) => ({ 'm.relates_to': { rel_type: 'm.thread', event_id: root } });
-  const agentRoot = await send(person, { body: AGENT_ROOT });
-  await send(agent, {
-    body: ROW_AGENT_BODY,
+  const agentRoot = await send(person, AGENT_ROOT);
+  await send(agent, ROW_AGENT_BODY, {
     'com.example.greeting': { text: ROW_GREETING },
-    ...reply(agentRoot),
+    ...threadRelation(agentRoot),
   });
-  const personRoot = await send(person, { body: PERSON_ROOT });
-  await send(other, {
-    body: ROW_PERSON_BODY,
+  const personRoot = await send(person, PERSON_ROOT);
+  await send(other, ROW_PERSON_BODY, {
     'com.example.greeting': { text: ROW_GREETING },
-    ...reply(personRoot),
+    ...threadRelation(personRoot),
   });
-  const cardRoot = await send(agent, {
-    body: CARD_BODY,
+  const cardRoot = await send(agent, CARD_BODY, {
     'com.example.greeting': { text: CARD_GREETING },
   });
-  await send(person, { body: 'Thanks for the greeting', ...reply(cardRoot) });
-  await send(other, { body: 'Glad to see it', ...reply(cardRoot) });
+  await send(person, 'Thanks for the greeting', threadRelation(cardRoot));
+  await send(other, 'Glad to see it', threadRelation(cardRoot));
 });
 
 test.afterAll(() => {
@@ -541,22 +545,16 @@ test("All Threads uses the plugin's German preview when the strings arrive", ({ 
 test('groups adjacent matches, but keeps singletons and reveals a linked member', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, agent } = data;
-    const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: 'Batch test',
-    });
-    const send = (body: string, batch?: string, sender = agent) =>
-      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
-        msgtype: 'm.text',
-        body,
-        'com.example.batch': batch,
-        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-      });
-    await send('Earlier message from the same sender');
-    const head = await send('First entry', 'sample');
-    const tail = await send('Second entry', 'sample');
-    const boundary = await send('Ordinary message', undefined, person);
-    const single = await send('Single entry', 'sample');
+    const send = sendTextIn(roomId);
+    const rootId = await send(person, 'Batch test');
+    const inThread = threadRelation(rootId);
+    const sendBatchReply = (body: string, batch?: string, sender: MatrixSender = agent) =>
+      send(sender, body, { 'com.example.batch': batch, ...inThread });
+    await sendBatchReply('Earlier message from the same sender');
+    const head = await sendBatchReply('First entry', 'sample');
+    const tail = await sendBatchReply('Second entry', 'sample');
+    const boundary = await sendBatchReply('Ordinary message', undefined, person);
+    const single = await sendBatchReply('Single entry', 'sample');
     await signIn(page, data);
     await page.goto(threadPath({ ...data, rootId }));
     const anchor = row(page, head);
@@ -592,17 +590,11 @@ test('scrubs to the anchor of a grouped human reply and reveals the reply on cli
 }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, other } = data;
-    const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: 'Minimap batch test',
-    });
+    const send = sendTextIn(roomId);
+    const rootId = await send(person, 'Minimap batch test');
+    const inThread = threadRelation(rootId);
     const reply = (body: string, batch?: string) =>
-      sendRoomMessage(HOMESERVER, other.accessToken, roomId, {
-        msgtype: 'm.text',
-        body,
-        'com.example.batch': batch,
-        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-      });
+      send(other, body, { 'com.example.batch': batch, ...inThread });
     for (let i = 1; i <= 7; i += 1) {
       await reply(`Before ${i}.\nThe file is ready.\nReview is pending.`);
     }
@@ -648,17 +640,11 @@ test('scrubs to the anchor of a grouped human reply and reveals the reply on cli
 test('scrubs to the mounted tail row of a crashed group', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, other } = data;
-    const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
-      msgtype: 'm.text',
-      body: 'Minimap fallback test',
-    });
+    const send = sendTextIn(roomId);
+    const rootId = await send(person, 'Minimap fallback test');
+    const inThread = threadRelation(rootId);
     const reply = (body: string, batch?: string) =>
-      sendRoomMessage(HOMESERVER, other.accessToken, roomId, {
-        msgtype: 'm.text',
-        body,
-        'com.example.batch': batch,
-        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-      });
+      send(other, body, { 'com.example.batch': batch, ...inThread });
     for (let i = 1; i <= 7; i += 1) {
       await reply(`Before ${i}.\nThe file is ready.\nReview is pending.`);
     }
@@ -706,23 +692,33 @@ test('scrubs to the mounted tail row of a crashed group', ({ browser }) =>
     await page.mouse.up();
   }));
 
+const postThreadReceipt = (
+  roomId: string,
+  { accessToken }: MatrixSender,
+  rootId: string,
+  eventId: string
+) =>
+  matrixFetch(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(eventId)}`,
+    { method: 'POST', accessToken, body: JSON.stringify({ thread_id: rootId }) }
+  );
+
 const isThreadReceipt = (request: Request, rootId: string, eventId: string) =>
   request.method() === 'POST' &&
   /\/receipt\/m\.read(?:\.private)?\//.test(request.url()) &&
   request.url().endsWith(`/${encodeURIComponent(eventId)}`) &&
   (request.postDataJSON() as { thread_id?: string } | null)?.thread_id === rootId;
 
+const waitForThreadReceipt = (page: Page, rootId: string, eventId: string) =>
+  page.waitForResponse((response) => isThreadReceipt(response.request(), rootId, eventId));
+
 test('notifies and reads a finishing batch match away from the live end', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, agent } = data;
-    const send = (sender: typeof agent, body: string, extra = {}) =>
-      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
-        msgtype: 'm.text',
-        body,
-        ...extra,
-      });
+    const send = sendTextIn(roomId);
     const rootId = await send(person, 'Batch completion test');
-    const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const inThread = threadRelation(rootId);
     const batch = { 'com.example.batch': 'sample' };
     await send(agent, 'Earlier batch entry', { ...inThread, ...batch });
     const replyId = await send(agent, 'Working on the batch', {
@@ -744,20 +740,14 @@ test('notifies and reads a finishing batch match away from the live end', ({ bro
     const latest = page.getByRole('button', { name: 'Jump to Latest' });
     await expect(latest).toBeVisible();
 
-    const finishId = await send(agent, '* Batch complete', {
-      'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Batch complete',
-        ...batch,
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
+    const finishId = await send(
+      agent,
+      '* Batch complete',
+      finishingEdit(replyId, 'Batch complete', batch)
+    );
     const notice = page.getByRole('button', { name: /finished · View/ });
     await expect(notice).toBeVisible();
-    const receipt = page.waitForResponse((response) =>
-      isThreadReceipt(response.request(), rootId, finishId)
-    );
+    const receipt = waitForThreadReceipt(page, rootId, finishId);
     await page.mouse.wheel(0, -6000);
     await expect(row(page, replyId)).toBeInViewport();
     await expect(row(page, replyId).locator('[data-example-batch-item]')).toHaveText(
@@ -771,35 +761,22 @@ test('notifies and reads a finishing batch match away from the live end', ({ bro
 test('a visible finish waits for the readable trailing edge of a healthy batch', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, other, agent } = data;
-    const send = (sender: typeof agent, body: string, extra = {}) =>
-      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
-        msgtype: 'm.text',
-        body,
-        ...extra,
-      });
+    const send = sendTextIn(roomId);
     const rootId = await send(person, 'Batch receipt test');
-    const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const inThread = threadRelation(rootId);
     const batch = { ...inThread, 'com.example.batch': 'sample' };
     const replyId = await send(agent, 'Review in progress', {
       ...inThread,
       'io.mindroom.stream_status': 'streaming',
     });
-    const filler = async (label: string, sender: typeof agent) => {
+    const filler = async (label: string, sender: MatrixSender) => {
       for (let i = 1; i <= 16; i += 1) {
         await send(sender, `${label} ${i}.\nThe file is ready.\nReview is pending.`, inThread);
       }
     };
     await filler('Earlier entry', person);
     const head = await send(agent, 'Read batch entry', batch);
-    await matrixFetch(
-      HOMESERVER,
-      `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(head)}`,
-      {
-        method: 'POST',
-        accessToken: person.accessToken,
-        body: JSON.stringify({ thread_id: rootId }),
-      }
-    );
+    await postThreadReceipt(roomId, person, rootId, head);
     await signIn(page, data);
     await page.goto(threadPath({ ...data, rootId }));
     const anchor = row(page, head);
@@ -816,14 +793,11 @@ test('a visible finish waits for the readable trailing edge of a healthy batch',
     const requests: Request[] = [];
     page.on('request', (request) => requests.push(request));
     const tail = await send(agent, 'Unread batch entry', batch);
-    const finishId = await send(agent, '* Review complete', {
-      'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Review complete',
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
+    const finishId = await send(
+      agent,
+      '* Review complete',
+      finishingEdit(replyId, 'Review complete')
+    );
     await expect(row(page, replyId)).toContainText('Review complete');
     // Keep the group away from the live end so only the visible-finish guard can read it.
     await filler('Later entry', other);
@@ -869,9 +843,7 @@ test('a visible finish waits for the readable trailing edge of a healthy batch',
     expect(partial.bottom).toBeGreaterThan(partial.readableBottom + 1);
     expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
 
-    const receipt = page.waitForResponse((response) =>
-      isThreadReceipt(response.request(), rootId, finishId)
-    );
+    const receipt = waitForThreadReceipt(page, rootId, finishId);
     const readable = await placeCard(true);
     expect(readable.bottom).toBeLessThanOrEqual(readable.readableBottom);
     await expect(anchor).toBeInViewport();
@@ -883,14 +855,9 @@ test('a visible finish waits for the readable trailing edge of a healthy batch',
 test('a visible finish waits for the unread fallback row of a crashed batch', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, other, agent } = data;
-    const send = (sender: typeof agent, body: string, extra = {}) =>
-      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
-        msgtype: 'm.text',
-        body,
-        ...extra,
-      });
+    const send = sendTextIn(roomId);
     const rootId = await send(person, 'Batch fallback receipt test');
-    const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const inThread = threadRelation(rootId);
     const batch = { ...inThread, 'com.example.batch': 'crash' };
     const filler = (i: number) =>
       send(other, `Entry ${i}.\nThe file is ready.\nReview is pending.`, inThread);
@@ -903,15 +870,7 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     await signIn(page, data);
     await page.goto(threadPath({ ...data, rootId }));
     await expect(row(page, head)).toBeInViewport({ timeout: 60_000 });
-    await matrixFetch(
-      HOMESERVER,
-      `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(head)}`,
-      {
-        method: 'POST',
-        accessToken: person.accessToken,
-        body: JSON.stringify({ thread_id: rootId }),
-      }
-    );
+    await postThreadReceipt(roomId, person, rootId, head);
     const timeline = page.locator('[data-timeline-rows][data-thread-count]');
     const scroll = timeline.locator('xpath=../..');
     const latest = page.getByRole('button', { name: 'Jump to Latest' });
@@ -963,14 +922,11 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
 
     const requests: Request[] = [];
     page.on('request', (request) => requests.push(request));
-    const finishId = await send(agent, '* Review complete', {
-      'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Review complete',
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
+    const finishId = await send(
+      agent,
+      '* Review complete',
+      finishingEdit(replyId, 'Review complete')
+    );
     await expect(row(page, replyId)).toContainText('Review complete');
     // Later rows keep the fallback away from the live end without blocking the finish receipt.
     for (let i = 17; i <= 32; i += 1) await filler(i);
@@ -978,9 +934,7 @@ test('a visible finish waits for the unread fallback row of a crashed batch', ({
     await expectSplit();
     expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
 
-    const receipt = page.waitForResponse((response) =>
-      isThreadReceipt(response.request(), rootId, finishId)
-    );
+    const receipt = waitForThreadReceipt(page, rootId, finishId);
     await fallback.scrollIntoViewIfNeeded();
     const { fallbackTop, readableBottom } = await bounds();
     expect(fallbackTop).toBeLessThan(readableBottom);

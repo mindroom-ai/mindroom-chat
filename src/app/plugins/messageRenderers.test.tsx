@@ -14,31 +14,18 @@ import {
   type PluginEvent,
 } from './messageRenderers';
 
-const registry = vi.hoisted((): RegisteredPlugin[] => []);
+type RendererPlugin = Pick<RegisteredPlugin, 'id' | 'tag' | 'messageRenderers'>;
+
+const registry = vi.hoisted((): RendererPlugin[] => []);
 vi.mock('./registry', () => ({ registeredPlugins: registry }));
 
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
 
-const plugin = (id: string, ...messageRenderers: MessageRenderer[]): RegisteredPlugin => ({
+const plugin = (id: string, ...messageRenderers: MessageRenderer[]): RendererPlugin => ({
   id,
   tag: `${id}@1.0.0`,
-  displayName: id,
-  defaultEnabled: true,
   messageRenderers,
-  messageBodyFormatters: [],
-  pages: [],
-  roomHeaderSlot: [],
-  threadHeaderSlot: [],
-  railTabs: [],
-  conversationCovers: [],
-  sidePanels: [],
-  headerActions: [],
-  slashCommands: [],
-  roomActions: [],
-  messageLinks: [],
-  threadCardBadges: [],
-  threadDetails: [],
 });
 
 const renderer = (overrides: Partial<MessageRenderer> = {}): MessageRenderer => ({
