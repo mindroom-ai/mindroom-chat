@@ -276,11 +276,27 @@ export const MessageOptionsButton = style([
  */
 export const MessageOptionsReplyIcon = style({ translate: '0 calc(-100% / 24)' });
 
-/** A quick-reaction emoji in the message menu; emoji read better a little larger than text. */
-export const MessageQuickReaction = style({
-  lineHeight: 1,
-  minInlineSize: toRem(32),
+/** A quick-reaction button in the message menu. */
+export const MessageQuickReaction = style({ minInlineSize: toRem(32) });
+export const MessageQuickReactionGlyph = style({
   fontSize: toRem(18),
+  lineHeight: 1,
+  maxInlineSize: '100%',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+});
+export const MessageQuickReactionImage = style({
+  inlineSize: toRem(18),
+  blockSize: toRem(18),
+  objectFit: 'contain',
+});
+export const MessageToolbarQuickReaction = style({
+  selectors: {
+    '&&[aria-pressed="true"]': { backgroundColor: color.SurfaceVariant.ContainerHover },
+  },
+  '@media': {
+    '(hover: none), (pointer: coarse)': { selectors: { '&&': { display: 'none' } } },
+  },
 });
 
 /**

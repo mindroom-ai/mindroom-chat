@@ -135,7 +135,7 @@ export function EmoticonAutocomplete(props: EmoticonAutocompleteProps) {
         Editor.insertText(editor, suggestion.key);
       }
       moveCursor(editor, true);
-      addRecentEmoji(client, suggestion.key).catch(() => undefined);
+      void addRecentEmoji(client, suggestion.key);
       requestClose();
     },
     [client, editor, query.range, requestClose]

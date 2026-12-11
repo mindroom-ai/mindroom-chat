@@ -59,7 +59,9 @@ describe('toggleReaction', () => {
   it('sends the reaction, which stays once the server took it', async () => {
     const { mx, room, keys } = await setup(200);
 
-    await toggleReaction(mx, { room, targetEventId: '$message', key: '👍' });
+    await expect(toggleReaction(mx, { room, targetEventId: '$message', key: '👍' })).resolves.toBe(
+      'added'
+    );
 
     expect(keys()).toEqual([['👍', 1]]);
   });
@@ -112,31 +114,38 @@ describe('toggleReaction', () => {
     ).toEqual([]);
   });
 
-  it('resends a reaction the user left earlier, as a Stop for a later run does', async () => {
-    const { mx, room, reactions, fetchFn } = await setup(200);
-    const earlier = new MatrixEvent({
-      event_id: '$earlier',
-      type: EventType.Reaction,
-      room_id: ROOM_ID,
-      sender: ME,
-      origin_server_ts: 2,
-      content: {
-        'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$message', key: '🛑' },
-      },
-    });
-    await room.addLiveEvents([earlier], { addToState: false });
+  it.each([false, true])(
+    'takes back the earlier reaction before optionally resending (%s)',
+    async (resend) => {
+      const { mx, room, reactions, fetchFn } = await setup(200);
+      const earlier = new MatrixEvent({
+        event_id: '$earlier',
+        type: EventType.Reaction,
+        room_id: ROOM_ID,
+        sender: ME,
+        origin_server_ts: 2,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$message', key: '🛑' },
+        },
+      });
+      await room.addLiveEvents([earlier], { addToState: false });
 
-    await toggleReaction(mx, {
-      room,
-      targetEventId: '$message',
-      key: '🛑',
-      relations: reactions(),
-      resend: true,
-    });
+      await expect(
+        toggleReaction(mx, {
+          room,
+          targetEventId: '$message',
+          key: '🛑',
+          relations: reactions(),
+          resend,
+        })
+      ).resolves.toBe(resend ? 'added' : 'removed');
 
-    // The server refuses a second equal reaction: the earlier one is taken back first.
-    const urls = fetchFn.mock.calls.map((call) => String((call as unknown[])[0]));
-    expect(urls.map((url) => url.match(/\/(redact|send)\//)?.[1])).toEqual(['redact', 'send']);
-    expect(urls[0]).toContain('/redact/%24earlier/');
-  });
+      // The server refuses a second equal reaction: the earlier one is taken back first.
+      const urls = fetchFn.mock.calls.map((call) => String((call as unknown[])[0]));
+      expect(urls.map((url) => url.match(/\/(redact|send)\//)?.[1])).toEqual(
+        resend ? ['redact', 'send'] : ['redact']
+      );
+      expect(urls[0]).toContain('/redact/%24earlier/');
+    }
+  );
 });

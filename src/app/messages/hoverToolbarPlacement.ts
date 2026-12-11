@@ -247,6 +247,8 @@ export const useToolbarClearance = (
     // arriving with a later edit widen its sender line, which on narrow screens can reach the bar.
     const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
     resize?.observe(row);
+    // Quick reactions can change the toolbar's width without resizing the row.
+    if (toolbarRef.current) resize?.observe(toolbarRef.current);
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
     return () => {

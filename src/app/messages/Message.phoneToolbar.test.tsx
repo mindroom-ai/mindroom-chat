@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ClientEvent } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
@@ -29,7 +30,23 @@ vi.mock('../bug-reports/MessageBugReportItem', () => ({
   useCanReportMessageBug: () => false,
 }));
 vi.mock('../avatars/UserAvatar', () => ({ UserAvatar: () => null }));
-vi.mock('../emoji/board/LazyEmojiBoard', () => ({ EmojiBoard: () => 'Emoji board' }));
+vi.mock('../emoji/board/LazyEmojiBoard', () => ({
+  EmojiBoard: ({
+    recordUsage,
+    onTextReaction,
+  }: {
+    recordUsage: boolean;
+    onTextReaction: (text: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-record-usage={recordUsage}
+      onClick={() => onTextReaction('free text')}
+    >
+      Emoji board
+    </button>
+  ),
+}));
 
 const loadMessage = async () => (await import('./Message')).Message;
 importBeforeTests(loadMessage);
@@ -47,10 +64,13 @@ const mountMessage = async (
   withCanvas = false,
   onKeyDown?: MessageProps['onKeyDown'],
   reactions?: ReactNode,
-  appearance?: Partial<Pick<MessageProps, 'collapse' | 'embedded' | 'messageLayout'>>
+  appearance?: Partial<
+    Pick<MessageProps, 'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction'>
+  >
 ) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
+  const onReactionToggle = vi.fn();
   const content = { msgtype: 'm.text', body: 'plain reply' };
   const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content });
   const message = (canvas: boolean, edit = false) => (
@@ -64,7 +84,7 @@ const mountMessage = async (
       messageLayout={MessageLayout.Modern}
       messageSpacing="400"
       canSendReaction={withCanvas}
-      onReactionToggle={vi.fn()}
+      onReactionToggle={onReactionToggle}
       reactions={reactions}
       onReplyClick={vi.fn()}
       data-message-id="$event"
@@ -78,6 +98,8 @@ const mountMessage = async (
     wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
   });
   return {
+    mx,
+    onReactionToggle,
     text: screen.getByText('plain reply'),
     removeCanvas: () => rerender(message(false)),
     startEdit: () => rerender(message(withCanvas, true)),
@@ -159,6 +181,36 @@ describe('Message toolbar on a phone', () => {
       expect(message.querySelector('[data-message-toolbar] time')?.getAttribute('datetime')).toBe(
         new Date(100_000).toISOString()
       );
+    }
+  );
+
+  it.each([true, false])(
+    'only mounts quick reactions in the open pill on a fine hovering pointer (fine=%s)',
+    async (fine) => {
+      if (fine) vi.stubGlobal('matchMedia', undefined);
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 500, 80)
+      );
+      const { mx, onReactionToggle } = await mountMessage(false, undefined, undefined, {
+        canSendReaction: true,
+      });
+      const resting = mx.listenerCount(ClientEvent.AccountData);
+      expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+      act(() => row().focus());
+      const toolbar = within(row().querySelector<HTMLElement>('[data-message-toolbar]')!);
+      const quick = toolbar
+        .getAllByRole('button')
+        .filter((button) => /^(👍|❤️|😂)$/.test(button.textContent ?? ''));
+      expect(quick).toHaveLength(fine ? 3 : 0);
+      if (fine) expect(mx.listenerCount(ClientEvent.AccountData)).toBeGreaterThan(resting);
+      else expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
+      fireEvent.click(toolbar.getByRole('button', { name: 'Add Reaction' }));
+      const picker = screen.getByRole('button', { name: 'Emoji board' });
+      expect(picker.getAttribute('data-record-usage')).toBe('false');
+      fireEvent.click(picker);
+      expect(onReactionToggle).toHaveBeenCalledExactlyOnceWith('free text', undefined, false);
+      act(() => row().blur());
+      expect(mx.listenerCount(ClientEvent.AccountData)).toBe(resting);
     }
   );
 

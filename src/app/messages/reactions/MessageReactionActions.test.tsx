@@ -1,13 +1,15 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, type Relations, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ImageUsage } from '../../emoji/custom/types';
 import { ImagePack } from '../../emoji/custom/ImagePack';
-import { MessageQuickReactions } from './MessageReactionActions';
+import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
+import { MessageQuickReactions, MessageToolbarQuickReactions } from './MessageReactionActions';
 
 const imagePacks = vi.hoisted(() => ({ useRelevantImagePacks: vi.fn() }));
 const mx = vi.hoisted(() => ({
   getAccountData: vi.fn(),
+  getUserId: () => '@alice:example.org',
   getHomeserverUrl: () => 'https://example.org',
   mxcUrlToHttp: vi.fn(
     () => 'https://example.org/_matrix/client/v1/media/download/example.org/parrot'
@@ -24,6 +26,10 @@ vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
 }));
 vi.mock('../styles.css', () => ({
   MessageQuickReaction: 'quick-reaction',
+  MessageQuickReactionGlyph: 'quick-glyph',
+  MessageQuickReactionImage: 'quick-image',
+  MessageToolbarButton: 'toolbar-button',
+  MessageToolbarQuickReaction: 'toolbar-quick-reaction',
 }));
 vi.mock('./ReactionViewer', () => ({ ReactionsDialog: () => null }));
 
@@ -33,6 +39,7 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it('offers a recent custom emoji as its image and reacts with its mxc URL', async () => {
@@ -151,4 +158,80 @@ it('falls back to a MenuEntry when recent emojis are empty and onAddReaction is 
 
   await act(() => buttons[0]!.props.onClick());
   expect(onAddReaction).toHaveBeenCalledTimes(1);
+});
+
+it('freezes quick reaction keys while open, tracks own reactions and hides the whole strip when narrow', async () => {
+  const history = (key: string) =>
+    new MatrixEvent({
+      type: 'io.element.recent_emoji',
+      content: { recent_emoji: [[key, 5]] },
+    });
+  mx.getAccountData.mockReturnValue(history('👍️'));
+  imagePacks.useRelevantImagePacks.mockReturnValue([]);
+  let width = 500;
+  let resize!: () => void;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const rowRef = { current: { getBoundingClientRect: () => ({ width }) } as HTMLElement };
+  const mine = new Set<MatrixEvent>();
+  const listeners = vi.fn();
+  const relations = {
+    on: listeners,
+    removeListener: vi.fn(),
+    getSortedAnnotationsByKey: () => [['👍️', mine]],
+  } as unknown as Relations;
+  const react = vi.fn();
+  const view = (
+    <MessageToolbarQuickReactions
+      rowRef={rowRef}
+      imagePackRooms={[]}
+      onReaction={react}
+      relations={relations}
+    />
+  );
+  await act(async () => {
+    renderer = create(view);
+  });
+  const buttons = () => renderer!.root.findAllByType('button');
+  const keys = () => buttons().map((button) => button.findByType('span').children.join(''));
+  expect(keys()).toEqual(['👍️', '❤️', '😂']);
+  expect(buttons()[0]!.props).toMatchObject({ 'aria-pressed': false });
+  expect(buttons()[0]!.props.role).toBeUndefined();
+  await act(() => buttons()[0]!.props.onClick());
+  expect(react).toHaveBeenCalledWith('👍️', undefined);
+
+  const rerank = mx.on.mock.calls.find(([event]) => event === ClientEvent.AccountData)?.[1] as (
+    event: MatrixEvent
+  ) => void;
+  const sync = history('🎉');
+  mx.getAccountData.mockReturnValue(sync);
+  act(() => rerank(sync));
+  expect(keys()).toEqual(['👍️', '❤️', '😂']);
+
+  mine.add(new MatrixEvent({ event_id: '$mine', sender: mx.getUserId() }));
+  const repaint = listeners.mock.calls.find(
+    ([event]) => event === RelationsEvent.Add
+  )?.[1] as () => void;
+  act(repaint);
+  expect(buttons()[0]!.props['aria-pressed']).toBe(true);
+  width = 419;
+  act(resize);
+  expect(buttons()).toHaveLength(0);
+  width = 420;
+  act(resize);
+  expect(keys()).toEqual(['👍️', '❤️', '😂']);
+
+  act(() => renderer!.unmount());
+  act(() => {
+    renderer = create(view);
+  });
+  expect(keys()).toEqual(['🎉', '👍', '❤️']);
 });

@@ -160,6 +160,7 @@
       "next": "링크 미리보기 더 보기"
     },
     "emojiBoard": {
+      "frequentlyUsed": "자주 사용하는 이모지",
       "addCustomEmojiName": "이름",
       "cancel": "취소",
       "skinTone": "피부색",

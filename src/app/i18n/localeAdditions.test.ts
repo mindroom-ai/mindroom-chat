@@ -161,6 +161,7 @@ describe('i18n backend with a language overlay', () => {
 
     expect(i18n.t('settings.general.language.appLanguage')).toBe('Sprache der App');
     expect(i18n.t('sharedUi.passwordInput.show')).toBe('Aus dem Katalog');
+    expect(i18n.t('sharedUi.emojiBoard.frequentlyUsed')).toBe('Häufig verwendet');
     expect(i18n.t('sharedUi.passwordInput.hide')).toBe(
       germanText.get('sharedUi.passwordInput.hide')
     );

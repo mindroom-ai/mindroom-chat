@@ -183,7 +183,7 @@ describe('useToolbarClearance', () => {
     expect(renderRow(140, 900, 1000, 46, 'data-file-actions')).toBe(-2);
   });
 
-  it('places the toolbar again when the sender line changes size', () => {
+  it('rechecks clearance on changes to row, toolbar or sender line size', () => {
     const observed: Element[] = [];
     vi.stubGlobal(
       'ResizeObserver',
@@ -199,6 +199,7 @@ describe('useToolbarClearance', () => {
     vi.unstubAllGlobals();
     expect(observed.map((element) => (element as HTMLElement).dataset.testid)).toEqual([
       'row',
+      'toolbar',
       'sender',
     ]);
   });

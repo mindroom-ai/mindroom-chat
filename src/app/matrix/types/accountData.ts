@@ -14,6 +14,7 @@ export enum AccountDataEvent {
   MindroomClientIgnoredThreads = 'io.mindroom.client.ignored_threads',
   MindroomClientSidebarFolds = 'io.mindroom.client.sidebar_folds',
   MindroomClientSavedThreadViews = 'io.mindroom.client.saved_thread_views',
+  RecentEmoji = 'm.recent_emoji',
   ElementRecentEmoji = 'io.element.recent_emoji',
   PoniesUserEmotes = 'im.ponies.user_emotes',
   PoniesEmoteRooms = 'im.ponies.emote_rooms',

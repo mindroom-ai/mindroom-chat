@@ -14,6 +14,7 @@ type HostNodeMock = {
   type: unknown;
 };
 
+let messageWidth = 30;
 let lastMessageBaseNode: HostNodeMock | undefined;
 
 const domMocks = vi.hoisted(() => ({
@@ -48,6 +49,8 @@ vi.mock('../styles.css', () => ({
   MessageBase: 'MessageBase',
   MessageMenuRows: 'MessageMenuRows',
   MessageQuickReaction: 'MessageQuickReaction',
+  MessageQuickReactionGlyph: 'MessageQuickReactionGlyph',
+  MessageToolbarQuickReaction: 'MessageToolbarQuickReaction',
   MessageOptionsBar: 'MessageOptionsBar',
   MessageOptionsBase: 'MessageOptionsBase',
   MessageOptionsBaseAbove: 'MessageOptionsBaseAbove',
@@ -251,7 +254,7 @@ vi.mock('../layout/layout', () => ({
       getBoundingClientRect: () => ({
         x: 10,
         y: 20,
-        width: 30,
+        width: messageWidth,
         height: 40,
       }),
       props: {},
@@ -433,6 +436,7 @@ let messageSender = '@alice:example.org';
 beforeEach(() => {
   lastMessageBaseNode = undefined;
   messageSender = '@alice:example.org';
+  messageWidth = 30;
   settingsMocks.developerTools = false;
   pinningMocks.canPin = true;
   pinningMocks.pinnedEventIds = [];
@@ -1402,7 +1406,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
       canDelete: true,
       canPinEvent: true,
       canSendReaction: true,
-      relations: {},
+      relations: { on: vi.fn(), removeListener: vi.fn(), getSortedAnnotationsByKey: () => [] },
       onReplyClick: vi.fn(),
       onForkClick: vi.fn(),
       onForkToRoomClick: vi.fn(),
@@ -1515,31 +1519,38 @@ describe('Grouped message menu & Reply in Thread gating', () => {
 });
 
 describe('Message hover toolbar copy and RunStatsIcon order', () => {
-  it('places RunStatsIcon (with separator) then Copy Text before reaction/reply/more actions', async () => {
+  it('places quick reactions between Copy and Add Reaction, with a divider after Copy', async () => {
+    messageWidth = 500;
+    recentEmojiMocks.recent = [
+      { unicode: '👍', label: 'thumbs up' },
+      { unicode: '😂', label: 'face with tears of joy' },
+      { unicode: '❤️', label: 'red heart' },
+    ];
     const { renderer } = await renderMessage(aiRunContent, {
       collapse: false,
       serverActions: true,
     });
-
     const toolbarRow = renderer.root.findByProps({ className: 'MessageOptionsRow' });
-    const toolbarLabels = toolbarRow
-      .findAllByType('button')
-      .map((node) => node.props['aria-label'])
-      .filter((label): label is string => typeof label === 'string');
-
-    expect(toolbarLabels).toEqual([
+    const labelsAndSeparators = toolbarRow
+      .findAll(
+        (node) =>
+          node.type === 'button' ||
+          (node.type === 'span' && node.props.className === 'MessageToolbarSeparator')
+      )
+      .map((node) => (node.type === 'span' ? 'divider' : node.props['aria-label']));
+    expect(labelsAndSeparators).toEqual([
       'Reply details',
+      'divider',
       'Copy Text',
+      'divider',
+      'thumbs up',
+      'face with tears of joy',
+      'red heart',
       'Add Reaction',
       'Reply',
       'Reply in Thread',
       'More Options',
     ]);
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'span' && node.props.className === 'MessageToolbarSeparator'
-      )
-    ).toHaveLength(1);
   });
 
   it('copies text synchronously from the hover toolbar and flashes Check feedback', async () => {

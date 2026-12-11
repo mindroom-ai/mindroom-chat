@@ -88,6 +88,8 @@ import {
 } from '../../matrix/protocol/agentIdentity';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
+import { addRecentEmoji } from '../../emoji/recent-emoji-list';
+import { getEmojiData, loadEmojiData } from '../../emoji/emojiData';
 import { ApprovalHistory } from '../../approvals/ThreadApprovalControls';
 import { ThreadSummaryMarker } from '../../messages/thread-summary/ThreadSummaryMarker';
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
@@ -212,7 +214,8 @@ type ReactionToggle = (
   key: string,
   shortcode: string | undefined,
   relations?: Relations,
-  resend?: boolean
+  resend?: boolean,
+  recordUsage?: boolean
 ) => Promise<boolean>;
 
 /** How long the note that a reaction could not be changed stays under its message. */
@@ -275,7 +278,7 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEventId, key, shortcode, relations, resend) => {
+    (targetEventId, key, shortcode, relations, resend, recordUsage = true) => {
       return sendReactionToggle(client, {
         room,
         threadId,
@@ -285,7 +288,23 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
         relations,
         resend,
       }).then(
-        () => true,
+        (result) => {
+          if (result === 'added' && !resend && recordUsage) {
+            // Chips can carry free text, so check Unicode keys against the emoji data.
+            const emojiData = getEmojiData();
+            if (key.startsWith('mxc://') || emojiData?.getEmojiByUnicode(key)) {
+              void addRecentEmoji(client, key);
+            } else if (!emojiData) {
+              void loadEmojiData().then(
+                (data) => {
+                  if (data.getEmojiByUnicode(key)) void addRecentEmoji(client, key);
+                },
+                () => undefined
+              );
+            }
+          }
+          return true;
+        },
         () => {
           setFailure({ eventId: targetEventId });
           return false;
@@ -986,7 +1005,8 @@ export const useTimelineMessageFeature = ({
             onReactionToggle={
               readOnly
                 ? undefined
-                : (key, shortcode) => void toggleReaction(eventId, key, shortcode, relations)
+                : (key, shortcode, recordUsage) =>
+                    void toggleReaction(eventId, key, shortcode, relations, false, recordUsage)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}

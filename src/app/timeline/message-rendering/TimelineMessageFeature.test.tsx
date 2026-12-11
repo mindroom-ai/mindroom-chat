@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef, type ReactNode } from 'react';
+import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
   EventStatus,
   MatrixEvent,
@@ -7,6 +7,7 @@ import {
   RoomState,
   type Room,
   type EventTimelineSet,
+  type Relations,
 } from 'matrix-js-sdk';
 import type {
   CryptoBackend,
@@ -429,6 +430,55 @@ it.each([
   if (mode === 'always-expanded') {
     const { ThreadSummaryCard } = await import('../../messages/thread-summary/ThreadSummaryCard');
     expect(fold.findAllByType(ThreadSummaryCard)).toHaveLength(1);
+  }
+});
+
+it('records only successful emoji additions from the message and chip handlers', async () => {
+  const { Message } = await import('../../messages/Message');
+  const { Reactions } = await import('../../messages/reactions/Reactions');
+  const emoji = await import('../../emoji/recent-emoji-list');
+  const { loadEmojiData } = await import('../../emoji/emojiData');
+  await loadEmojiData();
+  const transport = await import('../../messages/reactions/reactionToggle');
+  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+  const relations = {} as Relations;
+  const { renderer } = await mountFeature([
+    {
+      ...rowFor(makeEvent('$message') as unknown as MatrixEvent),
+      timelineSet: {
+        relations: { getChildEventsForEvent: () => relations },
+      } as unknown as EventTimelineSet,
+    },
+  ]);
+  try {
+    const message = renderer.root.findByType(Message);
+    const toggle = message.props.onReactionToggle as ComponentProps<
+      typeof Message
+    >['onReactionToggle'];
+    const chip = message.props.reactions.props.children[0].props.onReactionToggle as ComponentProps<
+      typeof Reactions
+    >['onReactionToggle'];
+    await act(async () => {
+      toggle?.('👍️');
+      await chip('$message', 'mxc://example.org/parrot', 'parrot', relations);
+      await chip('$message', 'free text', undefined, relations);
+      await chip('$message', '🛑', undefined, relations, true);
+      toggle?.('😂', undefined, false); // Even text that happens to be an emoji stays unrecorded.
+      send.mockResolvedValueOnce('removed');
+      toggle?.('❤️');
+      send.mockRejectedValueOnce(new Error('forbidden'));
+      toggle?.('🎉');
+    });
+    expect(send).toHaveBeenCalledTimes(7);
+    expect(record.mock.calls).toEqual([
+      [matrixClientMock, '👍️'],
+      [matrixClientMock, 'mxc://example.org/parrot'],
+    ]);
+  } finally {
+    send.mockRestore();
+    record.mockRestore();
+    act(() => renderer.unmount());
   }
 });
 

@@ -1,15 +1,24 @@
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ImagePack } from './custom/ImagePack';
 import { emojis, getEmojiByUnicode } from './emoji';
-import { resolveRecentEmoji } from './recent-emoji-list';
+import { AccountDataEvent } from '../matrix/types/accountData';
+import { addRecentEmoji, resolveRecentEmoji, withQuickReactionDefaults } from './recent-emoji-list';
 
-/** A client whose `io.element.recent_emoji` account data holds these entries. */
-const clientWithRecent = (recentEmoji: Array<[string, number]>) =>
-  ({
-    getAccountData: () =>
-      new MatrixEvent({ type: 'io.element.recent_emoji', content: { recent_emoji: recentEmoji } }),
-  }) as unknown as MatrixClient;
+const elementType = AccountDataEvent.ElementRecentEmoji;
+const standardType = AccountDataEvent.RecentEmoji;
+const clientWithRecent = (element: unknown, standard?: unknown) => {
+  const events = new Map<string, MatrixEvent>();
+  const update = async (type: string, content: { recent_emoji: unknown }) => {
+    events.set(type, new MatrixEvent({ type, content }));
+  };
+  void update(elementType, { recent_emoji: element });
+  void update(standardType, { recent_emoji: standard });
+  const setAccountData = vi.fn(update);
+  const client = { getAccountData: (type: string) => events.get(type), setAccountData };
+  return { mx: client as unknown as MatrixClient, setAccountData };
+};
+const recentClient = (entries: Array<[string, number]>) => clientWithRecent(entries).mx;
 
 const pack = new ImagePack(
   '@alice:example.org',
@@ -20,9 +29,9 @@ const parrot = pack.images.collection.get('party-parrot');
 const unicodeEmoji = (unicode: string) => emojis.find((emoji) => emoji.unicode === unicode);
 
 describe('resolveRecentEmoji', () => {
-  it('lists Unicode emoji, most used first', () => {
+  it('lets frequency outweigh a small difference in recency', () => {
     const recent = resolveRecentEmoji(
-      clientWithRecent([
+      recentClient([
         ['😀', 1],
         ['😂', 3],
       ]),
@@ -34,7 +43,7 @@ describe('resolveRecentEmoji', () => {
 
   it('finds a custom emoji by its mxc URL in the packs', () => {
     const recent = resolveRecentEmoji(
-      clientWithRecent([
+      recentClient([
         ['😀', 1],
         ['mxc://example.org/parrot', 2],
       ]),
@@ -48,15 +57,13 @@ describe('resolveRecentEmoji', () => {
 
   it('drops a custom emoji no pack has', () => {
     expect(
-      resolveRecentEmoji(clientWithRecent([['mxc://example.org/gone', 5]]), getEmojiByUnicode, [
-        pack,
-      ])
+      resolveRecentEmoji(recentClient([['mxc://example.org/gone', 5]]), getEmojiByUnicode, [pack])
     ).toEqual([]);
   });
 
   it('applies the limit after dropping what no pack has', () => {
     const recent = resolveRecentEmoji(
-      clientWithRecent([
+      recentClient([
         ['mxc://example.org/gone', 9],
         ['mxc://example.org/parrot', 5],
         ['😀', 1],
@@ -68,4 +75,90 @@ describe('resolveRecentEmoji', () => {
 
     expect(recent).toEqual([parrot, unicodeEmoji('😀')]);
   });
+});
+
+it('uses saturated counts and breaks ties by MRU index', () => {
+  const mx = recentClient([
+    ['👍', 12],
+    ['😂', 1_000],
+    ['❤️', 100_000],
+  ]);
+  expect(resolveRecentEmoji(mx, (key) => key)).toEqual(['👍', '😂', '❤️']);
+  // .4 at index 0 and .5/1.25 at index 1.
+  expect(
+    resolveRecentEmoji(
+      recentClient([
+        ['👍', 2],
+        ['😂', 3],
+      ]),
+      (key) => key
+    )
+  ).toEqual(['👍', '😂']);
+});
+
+it('merges formats by maximum count, keeping exact keys and distinct tones', async () => {
+  const { mx, setAccountData } = clientWithRecent(
+    [
+      ['👍️', 2],
+      ['mxc://example.org/parrot', 1],
+      ['👍🏽', 3],
+    ],
+    [
+      { emoji: '👍', total: 5 },
+      { emoji: '😂', total: 2 },
+      { emoji: '👍🏻', total: 1 },
+      { emoji: 'bad', total: -2 },
+    ]
+  );
+  const resolve = () => resolveRecentEmoji(mx, (key) => key, [pack]);
+  expect(resolve()).toEqual(['👍️', '👍🏽', '😂', parrot, '👍🏻']);
+  // A new MRU entry takes the spelling used, and stores MRU rather than score order.
+  await addRecentEmoji(mx, '👍');
+  expect(setAccountData).toHaveBeenCalledExactlyOnceWith(elementType, {
+    recent_emoji: [
+      ['👍', 6],
+      ['mxc://example.org/parrot', 1],
+      ['👍🏽', 3],
+      ['😂', 2],
+      ['👍🏻', 1],
+    ],
+  });
+});
+
+it('queues increments behind the previous sync echo and continues after a failed write', async () => {
+  const { mx, setAccountData } = clientWithRecent([['👍', 1]]);
+  let receiveEcho!: () => void;
+  const echo = new Promise<void>((resolve) => {
+    receiveEcho = resolve;
+  });
+  const update = setAccountData.getMockImplementation()!;
+  setAccountData
+    .mockImplementationOnce(async (type, content) => {
+      await echo;
+      await update(type, content);
+    })
+    .mockRejectedValueOnce(new Error('offline'));
+  const writes = [addRecentEmoji(mx, '👍'), addRecentEmoji(mx, '👍'), addRecentEmoji(mx, '👍')];
+  await Promise.resolve();
+  expect(setAccountData).toHaveBeenCalledOnce();
+  receiveEcho();
+  await Promise.all(writes);
+  expect(setAccountData.mock.calls.map(([, content]) => content.recent_emoji)).toEqual([
+    [['👍', 2]],
+    [['👍', 3]],
+    [['👍', 3]],
+  ]);
+});
+
+it('backfills with the device tone and skips defaults whose bases are already ranked', () => {
+  expect(withQuickReactionDefaults([], 4)).toEqual([
+    { unicode: '👍🏾' },
+    { unicode: '❤️' },
+    { unicode: '😂' },
+  ]);
+  expect(withQuickReactionDefaults([{ unicode: '👍🏻' }, { unicode: '❤' }], 4)).toEqual([
+    { unicode: '👍🏻' },
+    { unicode: '❤' },
+    { unicode: '😂' },
+  ]);
 });

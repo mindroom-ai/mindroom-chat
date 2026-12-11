@@ -10,10 +10,8 @@ import { type RecentEmoji, type UnnamedEmoji, resolveRecentEmoji } from './recen
 export type { RecentEmoji } from './recent-emoji-list';
 
 /**
- * The account's recently used emoji (`io.element.recent_emoji`), most used first, following
- * changes. Custom emoji are kept only when one of `imagePacks` still has them. Unicode emoji
- * come as their text at once, which asks for the emoji data, and as the emoji it knows (or not
- * at all, for text it does not know) once it has loaded.
+ * Follows both account-data histories, ranked by frecency. Custom emoji must be in `imagePacks`.
+ * Unicode emoji show as text until the emoji data loads, then get names without changing keys.
  */
 export const useRecentEmoji = (
   client: MatrixClient,
@@ -26,7 +24,12 @@ export const useRecentEmoji = (
   useEffect(() => {
     // The list is read from the account data, so a new version is all a reader needs.
     const bumpOnRecentEmoji = (event: MatrixEvent) => {
-      if (!matchesEnum(event.getType(), AccountDataEvent.ElementRecentEmoji)) return;
+      const type = event.getType();
+      if (
+        !matchesEnum(type, AccountDataEvent.RecentEmoji) &&
+        !matchesEnum(type, AccountDataEvent.ElementRecentEmoji)
+      )
+        return;
       setVersion((count) => count + 1);
     };
     client.on(ClientEvent.AccountData, bumpOnRecentEmoji);
@@ -37,8 +40,11 @@ export const useRecentEmoji = (
 
   return useMemo(() => {
     void version;
-    const lookUp = (unicode: string): IEmoji | UnnamedEmoji | undefined =>
-      emojiData ? emojiData.getEmojiByUnicode(unicode) : { unicode };
+    const lookUp = (unicode: string): IEmoji | UnnamedEmoji | undefined => {
+      if (!emojiData) return { unicode };
+      const named = emojiData.getEmojiByUnicode(unicode);
+      return named && (named.unicode === unicode ? named : { ...named, unicode });
+    };
     return resolveRecentEmoji(client, lookUp, imagePacks, limit);
   }, [client, limit, imagePacks, version, emojiData]);
 };

@@ -22,7 +22,11 @@ type ReactionToggle = {
 };
 
 /** The ID of the user's own reaction `key` among `relations`, unless it was taken back. */
-const ownReactionId = (relations: Relations | undefined, key: string, userId: string | null) => {
+export const ownReactionId = (
+  relations: Relations | undefined,
+  key: string,
+  userId: string | null
+) => {
   const reactions = relations
     ?.getSortedAnnotationsByKey()
     ?.find(([annotationKey]) => annotationKey === key)?.[1];
@@ -41,13 +45,13 @@ const ownReactionId = (relations: Relations | undefined, key: string, userId: st
 export const toggleReaction = async (
   mx: MatrixClient,
   { room, threadId, targetEventId, key, shortcode, relations, resend }: ReactionToggle
-): Promise<void> => {
+): Promise<'added' | 'removed'> => {
   const ownId = ownReactionId(relations, key, mx.getUserId());
   let txnId = mx.makeTxnId();
   try {
     if (ownId) {
       await mx.redactEvent(room.roomId, ownId, txnId);
-      if (!resend) return;
+      if (!resend) return 'removed';
       // The server refuses a second equal reaction, so the earlier one goes first.
       txnId = mx.makeTxnId();
     }
@@ -56,6 +60,7 @@ export const toggleReaction = async (
       ...(shortcode ? { shortcode } : {}),
     };
     await mx.sendEvent(room.roomId, threadId ?? null, EventType.Reaction, content as never, txnId);
+    return 'added';
   } catch (error) {
     discardFailedLocalEcho(mx, room.getEventForTxnId(txnId) ?? undefined);
     throw error;
