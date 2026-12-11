@@ -376,6 +376,23 @@ it('bounds a forced probe by the remaining caller budget after Matrix discovery 
   expect(target.mock.lastCall?.[0]?.signal?.aborted).toBe(false);
 });
 
+it('safely recovers a write when cached Matrix discovery fails without a validation race', async () => {
+  const { matrix, target, send, request, transport } = fake();
+  const discover = vi.fn(async () => undefined);
+  Object.assign(matrix, { discover });
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
+
+  await expect(transport.request(PATH, { method: 'POST' })).resolves.toEqual({ plugins: [] });
+  expect(discover).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls.slice(-2).map(([url, init]) => [url, init?.method])).toEqual([
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [ORIGIN + PATH, 'POST'],
+  ]);
+});
+
 it.each(['direct', 'matrix', 'deadline', 'both fail'] as const)(
   'validates before dispatch after reconnect: %s',
   async (verdict) => {
@@ -504,6 +521,29 @@ it.each(['healthy', 'backed off'] as const)(
     expect(send).not.toHaveBeenCalled();
     if (health === 'backed off') expect(discover.mock.calls[0]?.[0]?.aborted).toBe(true);
     else expect(discover).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['response headers', 'response body'] as const)(
+  'preserves an ambiguous dispatched write when disposed while waiting for %s',
+  async (phase) => {
+    const { target, send, transport } = fake();
+    const stalled = deferredResponse().promise;
+    const consume = vi.fn(() => stalled);
+    if (phase === 'response body') target.mockResolvedValueOnce(Response.json({}));
+    else target.mockReturnValueOnce(stalled);
+
+    const pending = transport.withResponse(PATH, { method: 'POST' }, consume);
+    const answer = expect(pending).rejects.toMatchObject({
+      name: 'AbortError',
+      outcomeUnknown: true,
+    });
+    await vi.waitFor(() =>
+      expect(phase === 'response body' ? consume : target).toHaveBeenCalledOnce()
+    );
+    transport.dispose();
+    await answer;
+    expect(send).not.toHaveBeenCalled();
   }
 );
 
@@ -847,6 +887,65 @@ it('waits for the shared origin probe before sending an idempotent POST', async 
   } finally {
     closeClient(mx);
   }
+});
+
+it.each(['slow', 'failed'] as const)(
+  'keeps Matrix available for a %s idempotent POST after a successful probe',
+  async (verdict) => {
+    vi.useFakeTimers();
+    const { target, send, request, transport } = fake();
+    target.mockRejectedValueOnce(new TypeError('offline'));
+    await transport.send(PATH);
+    await vi.advanceTimersByTimeAsync(30_000);
+    request.mockClear();
+    send.mockClear().mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
+    const probe = deferredResponse();
+    target.mockReturnValueOnce(probe.promise);
+    if (verdict === 'slow') target.mockReturnValueOnce(deferredResponse().promise);
+    else target.mockRejectedValueOnce(new TypeError('direct write lost its connection'));
+
+    const pending = transport.request(RPC, replayablePost);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([`${ORIGIN}/api/plugins`]);
+    expect(send).not.toHaveBeenCalled();
+    probe.resolve(Response.json({}));
+    if (verdict === 'slow') {
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect(send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    await expect(pending).resolves.toEqual({ carrier: 'matrix' });
+    expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`${ORIGIN}/api/plugins`, 'GET'],
+      [ORIGIN + RPC, 'POST'],
+    ]);
+    expect(send).toHaveBeenCalledExactlyOnceWith(RPC, expect.objectContaining(replayablePost));
+  }
+);
+
+it('falls back before write dispatch when sign-in fails after a successful probe', async () => {
+  vi.useFakeTimers();
+  const { signIn, target, send, transport } = fake();
+  const shortSession = () =>
+    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 61 });
+  signIn.mockResolvedValueOnce(shortSession());
+  target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(PATH);
+  await vi.advanceTimersByTimeAsync(30_000);
+  signIn
+    .mockImplementationOnce(async () => shortSession())
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  target.mockImplementationOnce(() => after(2_000, () => Response.json({}))); // Probe uses up the renewal margin.
+  send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
+
+  const pending = transport.request(PATH, { method: 'POST' });
+  await vi.advanceTimersByTimeAsync(2_000);
+  await expect(pending).resolves.toEqual({ carrier: 'matrix' });
+  expect(target.mock.calls.map(([init]) => init?.method ?? 'GET')).toEqual(['GET', 'GET']);
+  expect(send).toHaveBeenCalledTimes(2);
+  await transport.send(PATH);
+  expect(send).toHaveBeenCalledTimes(3); // Sign-in failure put direct back in origin backoff.
+  expect(target).toHaveBeenCalledTimes(2);
 });
 
 it('bounds mutation probe waits without dispatching or aborting the shared probe', async () => {
@@ -1349,9 +1448,11 @@ it.each([
   );
   const caller = new AbortController();
   const response = await transport.send(path, { ...init, signal: caller.signal });
-  expect(target.mock.calls[0]?.[0]?.signal).toBe(caller.signal);
+  const upstream = target.mock.calls[0]?.[0]?.signal;
+  expect(upstream?.aborted).toBe(false);
   const body = response.text();
   caller.abort();
+  expect(upstream?.reason).toBe(caller.signal.reason);
   await expect(body).rejects.toMatchObject({ name: 'AbortError' });
   await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
   expect(send).not.toHaveBeenCalled();

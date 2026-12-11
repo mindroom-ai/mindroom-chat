@@ -78,7 +78,9 @@ const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: str
 };
 
 type MatrixRead<T> = { ok: boolean; value: T };
+type WriteCarrierSelection = { carrier: MindroomCarrierKind; raced: boolean };
 type DirectAttempt = {
+  buffered: boolean;
   operation?: string;
   replayable: boolean;
   headersReceived: boolean;
@@ -260,8 +262,8 @@ export class MindroomTransport {
     init: MindroomRequestInit,
     startedAt: number,
     hedgeRetryAt: number
-  ): Promise<MindroomCarrierKind> {
-    return this.beforeWriteDeadline(init, startedAt, async (signal) => {
+  ): Promise<WriteCarrierSelection> {
+    return this.beforeWriteDeadline<WriteCarrierSelection>(init, startedAt, async (signal) => {
       const health = this.directHealth;
       if (
         health.pendingProbe ||
@@ -269,12 +271,12 @@ export class MindroomTransport {
       ) {
         const ready = await this.waitForProbe(direct, false, signal);
         this.checkDispatch(signal);
-        if (ready && Date.now() >= hedgeRetryAt) return 'direct';
+        if (ready && Date.now() >= hedgeRetryAt) return { carrier: 'direct', raced: false };
       }
       const matrix = this.matrix;
-      if (!matrix?.discover || matrix.hasPeer) return 'matrix';
+      if (!matrix?.discover || matrix.hasPeer) return { carrier: 'matrix', raced: false };
 
-      // Race only validation. Once chosen, neither carrier can replay this write to the other.
+      // Race only validation. The usual replay rules still apply after selecting a route.
       const raceStop = new AbortController();
       const race = combineAbortSignals(signal, raceStop.signal);
       try {
@@ -287,7 +289,7 @@ export class MindroomTransport {
         });
         const winner = await untilAborted(Promise.any([discover, probe]), signal);
         this.checkDispatch(signal);
-        return winner;
+        return { carrier: winner, raced: true };
       } catch (error) {
         // Promise.any reports errors in input order. Prefer the Matrix discovery error.
         if (error instanceof AggregateError) throw error.errors[0] as unknown;
@@ -307,7 +309,7 @@ export class MindroomTransport {
   ): Promise<T> {
     this.checkDispatch(init.signal);
     const startedAt = Date.now();
-    let carrier = pinnedCarrier(init, this.directOrigin);
+    const carrier = pinnedCarrier(init, this.directOrigin);
     const routePath = path.split(/[?#]/, 1)[0] ?? '';
     // Only direct fetch enforces request integrity.
     const requiresIntegrity = Boolean(init.integrity);
@@ -339,13 +341,16 @@ export class MindroomTransport {
     const { hedgeBackoffs } = this.directHealth;
     const direct = this.direct;
     const hedgeRetryAt = replayable && operation ? (hedgeBackoffs.get(operation) ?? 0) : 0;
+    let selection: WriteCarrierSelection | undefined;
     if (canFallback && !read && direct && (!this.directReady() || Date.now() < hedgeRetryAt)) {
-      carrier = await this.resolveWriteCarrier(direct, init, startedAt, hedgeRetryAt);
+      selection = await this.resolveWriteCarrier(direct, init, startedAt, hedgeRetryAt);
       this.checkDispatch(init.signal);
     }
-    const tryBackup = canFallback && carrier === undefined;
+    const skipDirect = selection?.carrier === 'matrix';
     const backedOff =
-      tryBackup && Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
+      canFallback &&
+      !selection &&
+      Date.now() < Math.max(this.directHealth.backoff.retryAt, hedgeRetryAt);
     const warm = !init.background && (this.matrix?.hasPeer || this.matrix?.advertised);
     const sendMatrix = (signal = init.signal) => {
       this.checkDispatch(signal);
@@ -356,12 +361,13 @@ export class MindroomTransport {
     };
     const consumeMatrix = (response: Response, signal?: AbortSignal | null) =>
       untilAborted(Promise.resolve(consume(response)), signal ?? undefined);
-    if (direct && carrier !== 'matrix' && !backedOff) {
+    if (direct && carrier !== 'matrix' && !backedOff && !skipDirect) {
       const timeout =
         init.directTimeoutMs ?? init.timeoutMs ?? (githubPath ? DEFAULT_TIMEOUT_MS : undefined);
       const attemptMs = buffered && Number.isFinite(timeout) ? timeout : undefined;
       const directInit = directRequestInit(init);
       const attempt: DirectAttempt = {
+        buffered,
         operation,
         replayable,
         headersReceived: false,
@@ -378,7 +384,7 @@ export class MindroomTransport {
           fallback
         );
       let result: T;
-      if (buffered && tryBackup && (read || (warm && replayable))) {
+      if (buffered && canFallback && (read || (warm && replayable))) {
         // Cold or background discovery gets a later start, not a shorter direct deadline.
         const delay = read
           ? warm
@@ -408,7 +414,7 @@ export class MindroomTransport {
       } else {
         const matrixRead = async (signal = init.signal) =>
           consumeMatrix(await sendMatrix(signal), signal);
-        result = await sendDirect(init.signal, tryBackup ? matrixRead : undefined);
+        result = await sendDirect(init.signal, canFallback ? matrixRead : undefined);
       }
       // Only a direct success that survived the race can restore the direct route.
       if (attempt.succeeded && !init.signal?.aborted && !this.disposed) {
@@ -423,14 +429,14 @@ export class MindroomTransport {
     } catch (error) {
       this.checkDispatch(init.signal);
       if (
-        (!backedOff && carrier !== 'matrix') ||
         !canFallback ||
+        (!backedOff && !skipDirect) ||
         !(error instanceof MatrixHttpDiscoveryError)
       )
         throw error;
-      // Legacy carriers without discovery can still safely recover an undispatched write.
+      // A stale cached peer (or legacy carrier) may never have raced direct validation.
       if (!read) {
-        if (!direct || this.matrix?.discover) throw error;
+        if (!direct || selection?.raced) throw error;
         const ready = await this.beforeWriteDeadline(
           init,
           startedAt,
@@ -457,31 +463,32 @@ export class MindroomTransport {
     const started = this.directHealth.backoff;
     let signInFailed = false;
     let response: Response | undefined;
-    const deadline = attemptMs === undefined ? undefined : abortDeadline(attemptMs, init.signal);
-    const attemptSignal = deadline?.signal ?? init.signal ?? undefined;
+    const lifetime = combineAbortSignals(init.signal, this.stop.signal);
+    const deadline =
+      attemptMs === undefined ? undefined : abortDeadline(attemptMs, lifetime.signal);
+    const attemptSignal = deadline?.signal ?? lifetime.signal;
     try {
-      response = await direct.send(
-        path,
-        deadline ? { ...init, signal: attemptSignal } : init,
-        () => {
-          signInFailed = true;
-        },
-        () => this.checkDispatch(init.signal)
-      );
+      response = await direct.send(path, { ...init, signal: attemptSignal }, () => {
+        signInFailed = true;
+      });
       attempt.headersReceived = true;
-      if (attemptSignal?.aborted) throw cancelled();
+      if (attemptSignal.aborted) throw cancelled();
       if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
       const result = await untilAborted(Promise.resolve(consume(response)), attemptSignal);
-      if (attemptSignal?.aborted) throw cancelled();
+      if (attemptSignal.aborted) throw cancelled();
       attempt.succeeded = true;
       return result;
     } catch (error) {
       const expired = deadline?.expired() ?? false;
-      if (init.signal?.aborted) {
+      const outcomeUnknown = error instanceof MindroomServerError && error.outcomeUnknown;
+      const closed = this.disposed && !init.signal?.aborted;
+      // ClientSessions marks an aborted, already-dispatched write as outcomeUnknown.
+      if (closed && !response && (signInFailed || (isMindroomAbort(error) && !outcomeUnknown)))
+        throw noDirect();
+      if (init.signal?.aborted || (closed && (response || isMindroomAbort(error)))) {
         if (response && !attempt.replayable) throw cancelled(true);
         // ClientSessions cannot know whether a dispatched POST was replayable.
-        if (attempt.replayable && error instanceof MindroomServerError && error.outcomeUnknown)
-          throw cancelled();
+        if (attempt.replayable && outcomeUnknown) throw cancelled();
         throw error;
       }
       if (expired && response && !response.ok) {
@@ -520,6 +527,9 @@ export class MindroomTransport {
       return fallback();
     } finally {
       deadline?.stop();
+      // A raw response's caller must still be able to cancel its body after handoff.
+      if (!attempt.buffered && attempt.succeeded) lifetime.detach(this.stop.signal);
+      else lifetime.cleanup();
     }
   }
 

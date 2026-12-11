@@ -1240,7 +1240,6 @@ describe('createDictationSession', () => {
       expect(send).toHaveBeenLastCalledWith(
         '/api/dictation/v1/transcribe?room_id=!second%3Aexample.org',
         expect.any(Object),
-        expect.any(Function),
         expect.any(Function)
       );
       expect(sleepDelays).toEqual([3000]);
