@@ -880,10 +880,7 @@ export function RoomInput({
             release();
           }
         );
-        if (!pending) {
-          release();
-          return;
-        }
+        if (!pending) return release();
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
         if (pendingFallback) {

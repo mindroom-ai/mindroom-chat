@@ -36,6 +36,8 @@ export function usePendingThread(context: string | undefined, open: (id: string)
     back,
     selected: selected && [...sends.values()].includes(selected) ? selected : undefined,
     select: (pending: PendingUploadSend) => {
+      // An unavailable pane must not fall through to ordinary navigation.
+      pending.promote = () => false;
       if (!context) return;
       const chosen = { context, pending };
       selection.current = chosen;

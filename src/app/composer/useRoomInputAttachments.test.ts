@@ -1012,7 +1012,8 @@ describe('attachment staging ownership', () => {
     act(() => {
       cardDuring.props.onRemove(extraFile);
     });
-    expect(harness.feature.access.snapshot().staged).toEqual([staged]);
+    expect(harness.feature.access.snapshot().staged).toEqual([]);
+    expect(harness.feature.access.snapshot(ROOM_ID).staged).toEqual([staged]);
     act(() => pending?.cancel());
     expect(harness.renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(true);
   });

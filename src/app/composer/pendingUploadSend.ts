@@ -19,6 +19,10 @@ export type PendingUploadSend = {
 };
 
 export const pendingUploadSendsAtom = atom<ReadonlyMap<string, PendingUploadSend>>(new Map());
+export const claimedUploadFilesAtom = atom((get) => {
+  const sends = get(pendingUploadSendsAtom).values();
+  return new Set([...sends].flatMap(({ items }) => items.map(({ file }) => file)));
+});
 
 export const claimPendingUpload = (
   store: ReturnType<typeof createStore>,

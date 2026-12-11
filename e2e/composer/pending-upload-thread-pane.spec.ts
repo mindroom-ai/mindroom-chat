@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { createThreadFixture } from '../helpers/matrix';
+import { createThreadFixture, sendRoomMessage } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -19,6 +19,12 @@ const sendRoute = '**/send/m.room.message/**';
 const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) });
 };
+
+const navigateInApp = (page: Page, url: string) =>
+  page.evaluate((to) => {
+    history.pushState({}, '', to);
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  }, url);
 
 test.use({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
 test.beforeEach(async ({ browserName }) => {
@@ -79,7 +85,7 @@ const start = async (page: Page, label: string, inThread = false) => {
   await expect(composer.getByText(file, { exact: true })).toBeVisible();
   await editor.fill(caption);
   await composer.getByRole('button', { name: 'Send message', exact: true }).click();
-  return { releaseUpload, sends, editor, composer };
+  return { releaseUpload, sends, editor, composer, fixture, user };
 };
 
 for (const back of [false, true]) {
@@ -201,10 +207,7 @@ test('delivery rejected after the thread unmounts restores its caption, file and
   await rejected;
   // Wait for recovery before remounting, so the new view has to adopt the canonical draft.
   await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
-  await page.evaluate((to) => {
-    history.pushState({}, '', to);
-    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
-  }, threadUrl);
+  await navigateInApp(page, threadUrl);
   await expect(editor).toHaveText(caption);
   await expect(composer.getByText(file, { exact: true })).toBeVisible();
   await expect(composer.getByText('M_UNKNOWN: Delivery rejected', { exact: true })).toBeVisible();
@@ -212,6 +215,42 @@ test('delivery rejected after the thread unmounts restores its caption, file and
   await composer.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(() => sends).toEqual([file, caption]);
   await expect(page.locator('[data-pending-submission]')).toHaveCount(0);
+});
+
+test('switching threads in the same view never exposes the claimed or failed file in the other thread', async ({
+  page,
+}) => {
+  const { fixture, user, releaseUpload, composer, editor, sends } = await start(
+    page,
+    'switch',
+    true
+  );
+  const first = page.url();
+  const second = new URL(first);
+  second.searchParams.set(
+    'threadId',
+    await sendRoomMessage(HOMESERVER, user.accessToken, fixture.roomId, {
+      msgtype: 'm.text',
+      body: 'The other handover',
+    })
+  );
+  const footer = await composer.elementHandle();
+  await navigateInApp(page, second.href);
+  await expect(
+    page.getByTestId('thread-column').getByText('The other handover').first()
+  ).toBeVisible();
+  expect(await footer?.evaluate((element) => element.isConnected)).toBe(true);
+  await expect(composer.getByText(file, { exact: true })).toHaveCount(0);
+  releaseUpload('error');
+  await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  await expect(editor).not.toContainText(caption);
+  await expect(composer.getByText(file, { exact: true })).toHaveCount(0);
+  expect(sends).toEqual([]);
+
+  await navigateInApp(page, first);
+  await expect(editor).toHaveText(caption);
+  await expect(composer.getByText(file, { exact: true })).toBeVisible();
+  await expect(composer.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
 });
 
 test('confirmation under the phone navigation drawer sends without changing the route', async ({

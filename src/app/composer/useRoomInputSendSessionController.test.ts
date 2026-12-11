@@ -11,6 +11,7 @@ import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
 import { IReplyDraft, roomUploadAtomFamily, threadViewVoiceComposersAtom } from './roomInputDrafts';
 import { claimPendingUpload } from './pendingUploadSend';
+import { closeClient } from '../matrix/client/closeClient';
 import { ConversationViewContext } from '../navigation/conversationView';
 import { TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent, toMatrixUploadError } from '../matrix/matrix';
@@ -2444,6 +2445,44 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(mocks.restoreEditorContent).toHaveBeenCalledTimes(1);
     expect(sentBodies(mx)).toEqual(['handover.txt', 'Caption']);
+  });
+
+  it('does not deliver a pending caption after client close during its sidecar upload', async () => {
+    const { api, mx } = renderHarness();
+    const client = Object.assign(mx, { stopClient: vi.fn(), store: {} }) as never;
+    const sidecar = createDeferred<{ content_uri: string }>();
+    const file = createFile('handover.txt');
+    const items = [createUploadItem(file)];
+    api.selectedFilesRef.current = items;
+    api.uploadsRef.current = [successUpload(file)];
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    const restore = vi.fn();
+    const pending = claimPendingUpload(
+      getDefaultStore(),
+      'close-during-caption',
+      client,
+      { room: { roomId: '!room:example.org' } as never, items },
+      restore
+    )!;
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = api.startSendSession({
+        pending,
+        batch: { fileItems: items },
+        textContent: { msgtype: 'm.text', body: 'Long caption '.repeat(4_000) },
+        beforeSend: () => true,
+      });
+    });
+    expect(mx.uploadContent).toHaveBeenCalledTimes(1);
+    expect(sentBodies(mx)).toEqual(['handover.txt']);
+    act(() => closeClient(client));
+    expect(restore).toHaveBeenCalledExactlyOnceWith('dispose');
+    expect(api.hasActiveSendSession()).toBe(false);
+    await act(async () => {
+      sidecar.resolve({ content_uri: 'mxc://mindroom/late-caption' });
+      await sending;
+    });
+    expect(sentBodies(mx)).toEqual(['handover.txt']);
   });
 
   it('holds a built file back while another file it waits for uploads again', async () => {

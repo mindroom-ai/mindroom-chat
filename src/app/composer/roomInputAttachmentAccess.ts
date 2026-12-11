@@ -52,7 +52,7 @@ export const hasSendableStagedFiles = ({
 };
 
 export type RoomInputAttachmentAccess = {
-  /** Without a room, returns the active composer; explicit rooms include all staged drafts. */
+  /** Without a room, staged items are editable ones; explicit rooms include claimed files. */
   snapshot: (roomId?: string) => AttachmentSnapshot;
   append: (roomId: string, items: TUploadItem[]) => void;
   remove: (roomId: string, files: TUploadContent[]) => void;

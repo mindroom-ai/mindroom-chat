@@ -77,6 +77,7 @@ type Loaded = {
   createStore: typeof CreateStore;
   state: typeof import('./accountState');
   drafts: typeof import('../composer/roomInputDrafts');
+  pendingUpload: typeof import('../composer/pendingUploadSend');
   liveCapture: typeof import('../composer/capture/liveCapture');
   startLiveDictation: typeof import('../composer/dictation/startLiveDictation');
   typing: typeof import('../matrix/state/typingMembers');
@@ -115,6 +116,7 @@ beforeAll(async () => {
     createStore: (await import('jotai')).createStore,
     state: await import('./accountState'),
     drafts: await import('../composer/roomInputDrafts'),
+    pendingUpload: await import('../composer/pendingUploadSend'),
     liveCapture: await import('../composer/capture/liveCapture'),
     startLiveDictation: await import('../composer/dictation/startLiveDictation'),
     typing: await import('../matrix/state/typingMembers'),
@@ -223,7 +225,8 @@ describe('forgetAccountState', () => {
   });
 
   it('puts every module-level atom an account leaves behind back to where it started', () => {
-    const { primitives, createStore, state, drafts, typing, calls, liveCapture } = loaded;
+    const { primitives, createStore, state, drafts, pendingUpload, typing, calls, liveCapture } =
+      loaded;
     const store = createStore();
     const forgotten = primitives.filter((entry) => !isKept(entry));
     // Each atom first holds something of the last account, so a forget that writes back what it
@@ -256,6 +259,14 @@ describe('forgetAccountState', () => {
         ],
       ])
     );
+    const disposePendingUpload = vi.fn();
+    pendingUpload.claimPendingUpload(
+      store,
+      '!room:example.org',
+      {} as never,
+      { room: { roomId: '!room:example.org' } as never, items: [] },
+      disposePendingUpload
+    );
     forgotten.forEach(({ atom, module }) => {
       if (isDeepStrictEqual(store.get(atom as never), atom.init)) {
         putValue(store, atom, leftBehind(atom.init, module));
@@ -275,6 +286,8 @@ describe('forgetAccountState', () => {
     // The recording the account was making is ended at once, which frees the microphone.
     expect(endRecording).toHaveBeenCalledTimes(1);
     expect(abortDetachedDictation).toHaveBeenCalledTimes(1);
+    expect(disposePendingUpload).toHaveBeenCalledExactlyOnceWith('dispose');
+    expect(store.get(pendingUpload.pendingUploadSendsAtom).size).toBe(0);
     expect(instructionMic.signal.aborted).toBe(true);
   });
 

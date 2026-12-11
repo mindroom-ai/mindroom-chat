@@ -5562,8 +5562,9 @@ describe("RoomInput as Home's ask field", () => {
     room.renderer.unmount();
   });
 
-  it('does not fire onLocalEcho for a trailing caption after an upload root sends (threaded or room mode)', async () => {
-    for (const threadingEnabled of [true, false]) {
+  it.each([true, false])(
+    'Home reports only the confirmed first attachment, not the caption or echo (threading enabled: %s)',
+    async (threadingEnabled) => {
       const store = createStore();
       const onLocalEcho = vi.fn();
       const onRoomMessageSent = vi.fn(() => threadingEnabled);
@@ -5585,13 +5586,24 @@ describe("RoomInput as Home's ask field", () => {
       });
       stageComposerText('Follow-up caption');
       resetEditorOnNextSend();
-      mxState.sendMessage.mockResolvedValueOnce({ event_id: '$upload-root' });
-      await act(async () => getPrimarySendButton(renderer).props.onClick());
+      const first = createDeferred<{ event_id: string }>();
+      mxState.sendMessage.mockReturnValueOnce(first.promise);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
       expect(onRoomMessageSent).not.toHaveBeenCalled();
+      await act(async () => {
+        first.resolve({ event_id: '$upload-root' });
+        await sending;
+      });
+      expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
+      expect(onRoomMessageSent).toHaveBeenCalledExactlyOnceWith('$upload-root');
       expect(onLocalEcho).not.toHaveBeenCalled();
       renderer.unmount();
     }
-  });
+  );
 
   it('restores failed pre-echo upload to Home draft (mounted and unmounted, preserving isDirect) without touching room drafts', async () => {
     const mounted = await sendLongQuestion();

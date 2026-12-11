@@ -56,7 +56,7 @@ import {
   type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from './roomInputAttachmentAccess';
-import type { PendingUploadSend } from './pendingUploadSend';
+import { claimedUploadFilesAtom, type PendingUploadSend } from './pendingUploadSend';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
 import { buildDiagnosticsExport } from '../diagnostics/diagnosticsExport';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
@@ -301,7 +301,11 @@ export const useRoomInputAttachments = ({
 
     const snapshot = (targetRoomId?: string): AttachmentSnapshot => {
       const all = store.get(composerUploadItemsAtom(listKey(targetRoomId), view));
-      const staged = targetRoomId === undefined ? all.filter(ownedByCurrent) : all;
+      const claimed = store.get(claimedUploadFilesAtom);
+      const staged =
+        targetRoomId === undefined
+          ? all.filter((item) => ownedByCurrent(item) && !claimed.has(item.file))
+          : all;
       const files = new Set(staged.map((item) => item.file));
       const tracked = [...staged, ...enrolled.current.filter((item) => !files.has(item.file))];
       return { staged, enrolled: [...enrolled.current], uploads: tracked.map(uploadOf) };
@@ -960,11 +964,8 @@ export const useRoomInputAttachments = ({
 
   // Rendering reads the owner map, so a staged list change re-renders through `roomItems`.
   const visibleItems = useStableList(roomItems.filter(ownedByCurrent));
-  const boardItems = useStableList(
-    visibleItems.filter(
-      (item) => !pendingUpload?.items.some((claimed) => claimed.file === item.file)
-    )
-  );
+  const claimed = useAtomValue(claimedUploadFilesAtom);
+  const boardItems = useStableList(visibleItems.filter((item) => !claimed.has(item.file)));
   const visibleFiles = useMemo(() => boardItems.map((item) => item.file), [boardItems]);
   const observerAtom = useMemo(
     () => createUploadFamilyObserverAtom(roomUploadAtomFamily, visibleFiles),
@@ -980,23 +981,24 @@ export const useRoomInputAttachments = ({
       () =>
         atom((get) =>
           deferUpload
-            ? visibleItems.some(
+            ? boardItems.some(
                 (item) =>
                   isUploadItemReady(item) &&
                   !getTooLargeError(item.originalFile.size, maxUploadSize)
               )
             : hasSendableStagedFiles({
-                staged: visibleItems,
-                uploads: visibleItems.map((item) => get(roomUploadAtomFamily(item.file))),
+                staged: boardItems,
+                uploads: boardItems.map((item) => get(roomUploadAtomFamily(item.file))),
               })
         ),
-      [deferUpload, maxUploadSize, visibleItems]
+      [boardItems, deferUpload, maxUploadSize]
     )
   );
 
   // When the board is collapsed, cards are unmounted; auto-upload newly ready items here.
   useEffect(() => {
-    if (deferUpload || (boardOpen && !pendingUpload) || !uploadItem) return;
+    if (deferUpload || (boardOpen && boardItems.length === visibleItems.length) || !uploadItem)
+      return;
     const encrypted = room.hasEncryptionStateEvent();
     for (const item of visibleItems) {
       if (!isUploadItemReady(item) || (encrypted && !item.encInfo)) continue;
@@ -1011,10 +1013,10 @@ export const useRoomInputAttachments = ({
     }
   }, [
     boardOpen,
+    boardItems.length,
     deferUpload,
     maxUploadSize,
     mx,
-    pendingUpload,
     room,
     store,
     uploadItem,

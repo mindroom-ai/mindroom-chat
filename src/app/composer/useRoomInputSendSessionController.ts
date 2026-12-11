@@ -112,8 +112,8 @@ type SessionComposer = {
    * that opened the message's thread.
    */
   reportSent: (context: ComposerContext, eventId: string) => boolean;
-  /** False once the composer unmounted: no one can retry the session's files then. */
-  mounted: () => boolean;
+  /** Whether the composer is mounted and, if given, still shows this draft. */
+  showsContext: (context?: ComposerContext) => boolean;
 };
 
 /**
@@ -563,13 +563,11 @@ export const useRoomInputSendSessionController = ({
   composerContextRef.current = { roomId, threadId: composerThreadId };
   const onRoomMessageSentRef = useLatestRef(onRoomMessageSent);
 
-  const isMounted = useCallback(() => mountedRef?.current ?? true, [mountedRef]);
   const showsContext = useCallback(
-    (context: ComposerContext) =>
-      isMounted() &&
-      composerContextRef.current.roomId === context.roomId &&
-      composerContextRef.current.threadId === context.threadId,
-    [isMounted]
+    (context?: ComposerContext) =>
+      (mountedRef?.current ?? true) &&
+      (!context || sameComposerContext(composerContextRef.current, context)),
+    [mountedRef]
   );
   const restoreText = useCallback(
     (context: ComposerContext, fragment: Descendant[]) => {
@@ -620,6 +618,7 @@ export const useRoomInputSendSessionController = ({
       }
       if (!relation) session.rootModel = undefined;
       const txnId = mx.makeTxnId();
+      if (session.pending?.active() === false) return settleFork?.();
       const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
       sendPromise.then(
         (response) => settleFork?.(response.event_id),
@@ -746,10 +745,7 @@ export const useRoomInputSendSessionController = ({
       if (pending?.promote) {
         const root = isRoot ? session.rootEventId : sentEventIdToNotify;
         if (root && pending.promote(root)) session.openedThreadId = root;
-      } else if (sentEventIdToNotify && (!pending || session.forkStart)) {
-        // A fork draft has no pending pane, but still opens its confirmed fork root.
-        reportSentFromSession(session, sentEventIdToNotify);
-      }
+      } else if (sentEventIdToNotify) reportSentFromSession(session, sentEventIdToNotify);
     },
     [mx]
   );
@@ -793,7 +789,7 @@ export const useRoomInputSendSessionController = ({
 
           if (step.kind === 'wait') {
             // Once its composer went, no one can retry or remove the files it waits for.
-            if (!session.composer.mounted() && isSessionStalled(session))
+            if (!session.composer.showsContext() && isSessionStalled(session))
               clearSendSession(sendSlot);
             return;
           }
@@ -825,9 +821,11 @@ export const useRoomInputSendSessionController = ({
             if (pending) {
               if (!(error instanceof BeforeSendRefusedError))
                 session.composer.attachments.deliveryError?.(session.roomId, step.file, error);
+              const retryContext = session.threadId ? session.composerContext : undefined;
               if (
                 session.sentFiles.size === 0 ||
-                (!session.composer.mounted() && (session.threadId || session.rootEventId))
+                ((session.threadId || session.rootEventId) &&
+                  !session.composer.showsContext(retryContext))
               ) {
                 pending.finish('restore');
                 return;
@@ -922,7 +920,7 @@ export const useRoomInputSendSessionController = ({
         clearReplyDraft,
         restoreText,
         reportSent,
-        mounted: isMounted,
+        showsContext,
       };
       const acquireRootModel = (target: RoomInputSendContext, hasFiles = false) => {
         if (rootModel !== undefined) return rootModel ?? undefined;
@@ -973,10 +971,7 @@ export const useRoomInputSendSessionController = ({
       const existingSession = activeSlot.session;
       if (existingSession) {
         if (completeWithinCall) {
-          if (pending) {
-            pending.finish('restore');
-            return;
-          }
+          if (pending) return pending.finish('restore');
           restoreResetFallback();
           throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
         }
@@ -1101,10 +1096,7 @@ export const useRoomInputSendSessionController = ({
       }
       const sendItems = candidateItems.filter((fileItem) => !isDroppedTooLarge(fileItem));
       const sendFiles = sendItems.map((item) => item.file);
-      if (pending && sendFiles.length !== pending.items.length) {
-        pending.finish('restore');
-        return;
-      }
+      if (pending && sendFiles.length !== pending.items.length) return pending.finish('restore');
       if (sendFiles.length === 0 && !textContent) {
         onTextConsumed?.();
         return;
@@ -1148,12 +1140,18 @@ export const useRoomInputSendSessionController = ({
         pending.abortSession = (stop) => {
           if (stop === 'restore') {
             const root =
-              session.failFast || !session.composer.mounted() ? session.rootEventId : undefined;
-            if (root || (threadView && !stagedDraftKey && !session.composer.mounted())) {
+              session.failFast || !session.composer.showsContext()
+                ? session.rootEventId
+                : undefined;
+            const leftView =
+              threadView &&
+              !stagedDraftKey &&
+              !session.composer.showsContext(session.composerContext);
+            if (root || leftView) {
               const key = getRoomInputDraftKey(
                 mx.getUserId() ?? '',
                 session.roomId,
-                root ?? composerThreadId
+                root ?? session.composerContext.threadId
               );
               session.composer.attachments.restage?.(
                 session.roomId,
@@ -1196,10 +1194,7 @@ export const useRoomInputSendSessionController = ({
         await processSendSession(activeSlot);
       } catch (error) {
         if (completeWithinCall) {
-          if (pending) {
-            pending.finish('restore');
-            return;
-          }
+          if (pending) return pending.finish('restore');
           const failedSession = activeSlot.session;
           if (failedSession?.textPending) {
             restoreComposerFallback(failedSession);
@@ -1209,10 +1204,7 @@ export const useRoomInputSendSessionController = ({
         throw error;
       }
       if (completeWithinCall && activeSlot.session) {
-        if (pending) {
-          pending.finish('restore');
-          return;
-        }
+        if (pending) return pending.finish('restore');
         clearSendSession(activeSlot);
         throw new Error(LIFECYCLE_COMPLETE_UNFINISHED_ERROR);
       }
@@ -1235,7 +1227,7 @@ export const useRoomInputSendSessionController = ({
       clearReplyDraft,
       restoreText,
       reportSent,
-      isMounted,
+      showsContext,
       mx,
       store,
       parkSlot,
@@ -1313,7 +1305,7 @@ export const useRoomInputSendSessionController = ({
       attachments,
       restoreText,
       reportSent,
-      mounted: isMounted,
+      showsContext,
     };
     // Files from another board (the room's, taken over by a thread's view) leave that one.
     const onBoard = new Set(attachments.snapshot(session.roomId).staged.map((item) => item.file));
@@ -1328,7 +1320,7 @@ export const useRoomInputSendSessionController = ({
     parked.adopted = true;
     slotRef.current = parked;
     setSlot(parked);
-  }, [attachments, composerKey, isMounted, mx, ownBusy, parkVersion, reportSent, restoreText]);
+  }, [attachments, composerKey, mx, ownBusy, parkVersion, reportSent, restoreText, showsContext]);
 
   // Unmounting with a send under way parks it for the next composer of the same key.
   // Always bind repark so a post-unmount send (such as background dictation) can park too.
