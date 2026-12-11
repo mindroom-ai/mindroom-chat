@@ -721,37 +721,73 @@ it('demotes after a failed watchdog without aborting or replaying an already-dis
   expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([undefined]);
 });
 
-it('shares a direct-only timeout across room routes and skips the next aggregate read without probing', async () => {
-  vi.useFakeTimers();
+it('shares a direct connection failure across room routes and skips the next aggregate read without probing', async () => {
   const {
     mx,
     room,
-    direct: { request, target, probe, signIn },
+    direct: { target, probe, signIn },
   } = sharedOrigin();
   vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockImplementation(
     async () => new Response('matrix')
   );
   const aggregate = directMindroomTransport(mx, ORIGIN)!;
   const hybrid = room();
-  signIn.mockReturnValueOnce(blackhole);
-  const timedOut = expect(
-    aggregate.request('/api/client/triggers', { directTimeoutMs: 800 })
-  ).rejects.toThrow('timed out');
-  await vi.advanceTimersByTimeAsync(800);
-  await timedOut;
-  expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-  const now = Date.now();
+  signIn.mockRejectedValueOnce(new TypeError('offline'));
+  await expect(aggregate.request('/api/client/triggers')).rejects.toMatchObject({ status: 0 });
   await expect(
     aggregate.send('/api/client/triggers', { skipDirectWhenDown: true })
   ).rejects.toThrow('No direct');
   expect(await (await hybrid.send(PATH)).text()).toBe('matrix');
-  expect(Date.now()).toBe(now);
   expect(probe).not.toHaveBeenCalled();
   expect(target).not.toHaveBeenCalled();
   expect(responseTargetKeys.get(await aggregate.send('/api/client/triggers'))).toBe(ORIGIN);
   expect(signIn).toHaveBeenCalledTimes(2);
   expect(responseTargetKeys.get(await hybrid.send(PATH))).toBe(ORIGIN);
 });
+
+it('keeps a short Direct deadline local while a healthy origin finishes a shared sign-in', async () => {
+  vi.useFakeTimers();
+  const { transport, sessions, signIn, probe, send } = fake();
+  signIn.mockImplementationOnce(() => after(9_000, sessionReply));
+  send.mockResolvedValueOnce(Response.json('matrix'));
+  const read = transport.request(PATH, { directTimeoutMs: 8_000 });
+  const signInWaiter = sessions.token();
+  void signInWaiter.catch(() => undefined);
+
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(probe).toHaveBeenCalledTimes(2);
+  await expect(read).resolves.toBe('matrix');
+  await vi.advanceTimersByTimeAsync(1_000);
+  await expect(signInWaiter).resolves.toBe('session');
+  expect(responseTargetKeys.get(await transport.send(PATH))).toBe(ORIGIN);
+  expect(signIn).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+  'dispatches once when Direct recovery races Matrix discovery (Direct wins: %s)',
+  async (directWins) => {
+    vi.useFakeTimers();
+    const { transport, probe, matrix, send, target } = fake(true, false);
+    probe.mockRejectedValueOnce(new TypeError('offline'));
+    await transport.send(PATH);
+    send.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    probe.mockImplementationOnce(() => after(250, healthReply));
+    matrix.discover.mockImplementationOnce(() =>
+      directWins ? new Promise(() => undefined) : after(100, () => undefined)
+    );
+    const pending = transport.send(PATH, { method: 'POST', timeoutMs: 15_000 });
+    void pending.catch(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(matrix.discover).toHaveBeenCalledOnce();
+    expect(target).toHaveBeenCalledTimes(directWins ? 1 : 0);
+    expect(send).toHaveBeenCalledTimes(directWins ? 0 : 1);
+    if (directWins) expect(responseTargetKeys.get(await pending)).toBe(ORIGIN);
+    else expect(send.mock.lastCall?.[1]?.timeoutMs).toBe(14_900);
+    await pending;
+  }
+);
 
 it('aborts a pending sign-in on link change and can exchange a new token', async () => {
   vi.useFakeTimers();

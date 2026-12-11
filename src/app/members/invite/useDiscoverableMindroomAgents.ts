@@ -51,7 +51,7 @@ const rosterOptions = (
   viewerId: string,
   route: MindroomTransport,
   background: boolean,
-  skipDirectWhenDown: boolean
+  hasFallback: () => boolean
 ) =>
   queryOptions<Roster>({
     // A hybrid route's foreground answer (including 404) must not stand in for its Matrix carrier.
@@ -68,7 +68,7 @@ const rosterOptions = (
           ...STATUS_READ_TIMEOUTS,
           redirect: 'error',
           signal,
-          skipDirectWhenDown,
+          skipDirectWhenDown: hasFallback(),
           ...(background ? { carrier: 'matrix', background: true } : {}),
         },
         async (response) => {
@@ -94,7 +94,7 @@ const useRosters = (
   viewerId: string | null,
   routes: readonly MindroomTransport[],
   background = false,
-  fallbackOrigins?: ReadonlySet<string>
+  alternatives?: readonly MindroomTransport[]
 ) =>
   useQueries<[Roster, Error][], ReturnType<typeof rosterResults>>({
     queries: viewerId
@@ -104,7 +104,13 @@ const useRosters = (
             viewerId,
             route,
             background,
-            !route.hasMatrix && !!route.directOrigin && !!fallbackOrigins?.has(route.directOrigin)
+            () =>
+              !route.hasMatrix &&
+              !!route.directOrigin &&
+              (alternatives?.some(
+                (other) => other.directOrigin === route.directOrigin && other.hasMatrixPeer
+              ) ??
+                false)
           )
         )
       : [],
@@ -150,16 +156,9 @@ export const useDiscoverableMindroomAgents = ({ roomId }: Room): ReadonlySet<str
     }
     return routes;
   }, [mx, deploymentUrl, preference, urls, pending, roomTransport]);
-  const fallbackOrigins = useMemo(() => {
-    const origins = new Set<string>();
-    if (!pending)
-      for (const route of roomMap.values()) {
-        if (route.hasMatrix && route.directOrigin) origins.add(route.directOrigin);
-      }
-    return origins;
-  }, [pending, roomMap]);
+  const alternatives = useMemo(() => [...roomMap.values()], [roomMap]);
   // Wait for routing so a boot-time direct query cannot get ahead of its Matrix fallback.
-  const primaryResults = useRosters(mx, pending ? null : viewerId, primary, false, fallbackOrigins);
+  const primaryResults = useRosters(mx, pending ? null : viewerId, primary, false, alternatives);
   const fallback = useMemo(() => {
     if (pending || !viewerId) return [];
     // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.

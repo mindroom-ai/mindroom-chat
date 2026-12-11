@@ -53,8 +53,12 @@ const matrixSend = vi.hoisted(() =>
     ) => Promise<Response>
   >()
 );
+const matrixHasPeer = vi.hoisted(() => vi.fn(() => false));
 vi.mock('../matrix/lazyMatrixHttpCarrier', () => ({
   lazyMatrixHttpCarrier: (_mx: unknown, { roomId }: { roomId: string }) => ({
+    get hasPeer() {
+      return matrixHasPeer();
+    },
     send: (path: string, init: import('../lib/mindroomHttp').MindroomRequestInit) =>
       matrixSend(roomId, path, init),
   }),
@@ -135,6 +139,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async () => Response.json({ status: 'ok', service: 'mindroom' }));
   matrixSend.mockReset();
+  matrixHasPeer.mockReset().mockReturnValue(false);
   binding.read.mockReset().mockResolvedValue(true);
 });
 
@@ -508,6 +513,7 @@ it('keeps cached rows while paused without fetching or sharing them with another
 });
 
 it('skips a backed-off aggregate only where there are Matrix fallback rooms', async () => {
+  matrixHasPeer.mockReturnValue(true);
   const mx = createMatrixClient();
   const fallback = makeRoom(mx, '!has-matrix:example.org', primary, 'join', true);
   const directOnly = makeRoom(mx, '!direct-only:example.org', secondary, null);
@@ -540,6 +546,7 @@ it('skips a backed-off aggregate only where there are Matrix fallback rooms', as
 });
 
 it('fetches the backed-off aggregate when a direct-only room shares an origin with a hybrid room', async () => {
+  matrixHasPeer.mockReturnValue(true);
   const mx = createMatrixClient();
   const hybrid = makeRoom(mx, '!has-matrix:example.org', primary, 'join', true);
   const directOnly = makeRoom(mx, '!direct-only:example.org', primary, null);
@@ -584,6 +591,7 @@ it('reloads triggers when the reconnect refetch listener was registered first', 
     throw new MindroomServerError('Offline', 0);
   });
   matrixSend.mockRejectedValue(new MatrixHttpDiscoveryError());
+  matrixHasPeer.mockReturnValue(true);
   const { result } = renderHook(() => useAllRoomTriggers(true), {
     wrapper: makeWrapper(queryClient, () => mx),
   });
@@ -605,4 +613,22 @@ it('reloads triggers when the reconnect refetch listener was registered first', 
 
   await act(async () => recover(Response.json({ status: 'ok', service: 'mindroom' })));
   await waitFor(() => expect(result.current.get(room.roomId)?.[0]?.triggerId).toBe('recovered'));
+});
+
+it('reloads the trigger aggregate during cooldown when no Matrix peer is known', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!room:example.org', primary, 'join', true);
+  const queryClient = new QueryClient();
+  send.mockImplementationOnce(() => {
+    throw new MindroomServerError('Offline', 0);
+  });
+  matrixSend.mockRejectedValue(new MatrixHttpDiscoveryError());
+  const { result } = renderHook(() => useAllRoomTriggers(true), {
+    wrapper: makeWrapper(queryClient, () => mx),
+  });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledOnce());
+  send.mockReturnValueOnce(response({ [room.roomId]: row(room, 'recovered') }));
+  await act(async () => queryClient.getQueryCache().onFocus());
+  await waitFor(() => expect(result.current.get(room.roomId)?.[0]?.triggerId).toBe('recovered'));
+  expect(probe).not.toHaveBeenCalled();
 });

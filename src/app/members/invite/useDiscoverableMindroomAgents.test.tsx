@@ -7,7 +7,11 @@ import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sd
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
-import { directMindroomTransport, MindroomTransport } from '../../computer/mindroomTransport';
+import {
+  directMindroomTransport,
+  MindroomTransport,
+  mindroomTransport,
+} from '../../computer/mindroomTransport';
 import { disposeMindroomTransports } from '../../computer/mindroomTransportLifecycle';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { matrixPeerKey, type MindroomRequestInit } from '../../lib/mindroomHttp';
@@ -543,6 +547,7 @@ it('aborts and discards a late answer when the viewer changes', async () => {
 });
 
 it('skips a backed-off direct roster when a joined room can use Matrix for that origin', async () => {
+  vi.spyOn(MatrixHttpCarrier.prototype, 'hasPeer', 'get').mockReturnValue(true);
   const mx = client();
   const carrier = addRoom(mx, 'carrier', agent, DEPLOYMENT);
   const room = addRoom(mx, 'human');
@@ -562,6 +567,11 @@ it('skips a backed-off direct roster when a joined room can use Matrix for that 
   const matrixSend = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
     .mockResolvedValue(Response.json(agents()));
+  await mindroomTransport(mx, {
+    directOrigin: DEPLOYMENT,
+    matrix: { scope: 'room', roomId: carrier.roomId },
+  }).send(PATH, { carrier: 'matrix' });
+  matrixSend.mockClear();
   const { result } = mount(mx, room, { apiUrl: DEPLOYMENT }, PERSONAL);
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER, TEAM])));
   expect(send).toHaveBeenCalledExactlyOnceWith(
@@ -572,7 +582,7 @@ it('skips a backed-off direct roster when a joined room can use Matrix for that 
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
 });
 
-it('reloads the direct roster on reconnect even without a usable Matrix peer', async () => {
+it('reloads the direct roster during cooldown when no Matrix peer is known', async () => {
   const mx = client();
   addRoom(mx, 'carrier', agent, DEPLOYMENT);
   send.mockRejectedValueOnce(new MindroomServerError('Offline', 0));
@@ -582,15 +592,7 @@ it('reloads the direct roster on reconnect even without a usable Matrix peer', a
   await waitFor(() => expect(matrixSend).toHaveBeenCalledOnce());
   expect(result.current.size).toBe(0);
 
-  const recovery = deferredResponse();
-  probe.mockReturnValueOnce(recovery.promise);
-  await act(async () => {
-    window.dispatchEvent(new Event('offline'));
-    window.dispatchEvent(new Event('online'));
-  });
-  expect(probe).toHaveBeenCalledOnce();
-  expect(send).toHaveBeenCalledOnce();
-
-  await act(async () => recovery.resolve(Response.json({ status: 'ok', service: 'mindroom' })));
+  await act(async () => queryClient.getQueryCache().onFocus());
   await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+  expect(probe).not.toHaveBeenCalled();
 });

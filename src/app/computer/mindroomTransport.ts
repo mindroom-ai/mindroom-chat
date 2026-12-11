@@ -114,6 +114,11 @@ export class MindroomTransport {
     return this.matrix !== undefined;
   }
 
+  /** A peer authenticated by Matrix HTTP discovery, not just a routable room. */
+  get hasMatrixPeer() {
+    return this.matrix?.hasPeer === true;
+  }
+
   /** Shared by direct and hybrid routes for the same Matrix client and origin. */
   get directSessionIdentity(): object | undefined {
     return this.direct;
@@ -172,6 +177,36 @@ export class MindroomTransport {
     }
   }
 
+  private async recoverDuringDiscovery(
+    direct: ClientSessions,
+    matrix: MindroomCarrier,
+    init: MindroomRequestInit,
+    budget: number
+  ) {
+    if (!matrix.discover || matrix.hasPeer || !this.directHealth.probing) return false;
+    if (budget <= 0) throw timedOutBeforeDispatch();
+    const done = new AbortController();
+    const lifetime = combineAbortSignals(done.signal, this.stop.signal, init.signal);
+    const deadline = Number.isFinite(budget) ? abortDeadline(budget, lifetime.signal) : undefined;
+    const signal = deadline?.signal ?? lifetime.signal;
+    try {
+      // Race validation only. Neither branch can dispatch the write.
+      const discovered = matrix.discover(signal, init.background).then(() => false);
+      const recovered = this.waitForProbe(direct, signal, Infinity).catch(() => false);
+      return await untilAborted(
+        Promise.race([discovered, recovered.then((ok) => ok || discovered)]),
+        signal
+      );
+    } catch (error) {
+      this.checkDispatch(init.signal);
+      throw deadline?.expired() ? timedOutBeforeDispatch() : error;
+    } finally {
+      done.abort();
+      deadline?.stop();
+      lifetime.cleanup();
+    }
+  }
+
   private async sendUsing<T>(
     path: string,
     init: MindroomRequestInit,
@@ -214,6 +249,13 @@ export class MindroomTransport {
       validateMindroomPath(path);
       let response: Response;
       try {
+        if (
+          escape &&
+          !read &&
+          direct &&
+          (await this.recoverDuringDiscovery(direct, matrix, init, remaining()))
+        )
+          return sendDirect();
         response = await matrix.send(path, dispatchInit());
       } catch (error) {
         if (!escape || !direct || !(error instanceof MatrixHttpDiscoveryError)) throw error;
@@ -339,8 +381,8 @@ export class MindroomTransport {
       const lostResponse =
         failure.status === 0 && (!response || expired || failure instanceof MindroomBodyReadError);
       if (!signInFailover && !lostResponse) throw failure;
-      // A failed body can warrant replaying this read, but headers already proved reachability.
-      if (!response && !watchdog.signal.aborted)
+      // An individual deadline is not liveness evidence and must not abort a shared sign-in.
+      if (!response && !watchdog.signal.aborted && (!expired || signInFailover))
         health.demoteToMatrix(generation, signInFailover ? 'signin' : 'unreachable');
       if (!signInFailed && !replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
