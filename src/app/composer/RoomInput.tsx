@@ -653,6 +653,7 @@ export function RoomInput({
     recipientId: askedAgent,
     hidden: conversationHidden,
     autocomplete: autocompleteMenuOpen,
+    trackSelectionRange: !phone,
     onOpen: closeAutocomplete,
     transcriber: dictation.instructionTranscriber,
     canStartInstruction: dictation.canStartInstruction,
@@ -1239,11 +1240,11 @@ export function RoomInput({
       </>
     ));
 
-  const floatingAiSelection = !phone && !aiEdit.panel && aiEdit.selection;
+  const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
       ref={setComposerRef}
-      className={floatingAiSelection ? AiEditAnchor : undefined}
+      className={AiEditAnchor}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
@@ -1310,12 +1311,13 @@ export function RoomInput({
       )}
       {recorder}
       {dictation.capsule}
-      {floatingAiSelection && (
+      {aiSelection && (
         <AiEditSelectionPill
           ai={aiEdit}
           editor={editor}
           root={rootRef}
-          range={floatingAiSelection}
+          range={aiSelection}
+          phone={phone}
         />
       )}
       <CustomEditor

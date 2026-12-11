@@ -1045,17 +1045,11 @@
       "connectionLost": "Connexion perdue !"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "Configurer MindRoom en local",
-      "openLocalMindroomSettings": "Ouvrir les paramètres de MindRoom en local",
-      "enterPairCode": "Vous avez un code ? Saisissez-le dans MindRoom local",
       "poweredBy": "Propulsé par <links />",
       "title": "Bienvenue dans {{appName}}",
       "subtitle": "Des agents IA qui vivent dans vos salons de discussion.",
       "docs": "Documentation",
-      "sourceCode": "Code source",
-      "setupStep1": "1. Exécutez {{command}}",
-      "setupStep2": "2. Ajoutez les identifiants du modèle dans {{envFile}} ou exécutez {{command}}",
-      "setupStep3": "3. Démarrez-le avec {{command}}, puis ouvrez le lien affiché pour approuver la connexion"
+      "sourceCode": "Code source"
     },
     "mindroomNavigation": {
       "expandNavigationPanel": "Développer le panneau de navigation",

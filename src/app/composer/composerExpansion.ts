@@ -3,6 +3,49 @@ import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'rea
 /** How long after a press inside the composer ends it still counts, so its click lands first. */
 export const PRESS_SETTLE_MS = 300;
 
+/** Hold controls in place until a press ends and its click has had time to land. */
+export const usePressHold = (onPressingChange: (pressing: boolean) => void) => {
+  const pressEnd = useRef<() => void>(undefined);
+  const settleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const reset = useCallback(() => {
+    pressEnd.current?.();
+    clearTimeout(settleTimer.current);
+    settleTimer.current = undefined;
+  }, []);
+  useEffect(() => reset, [reset]);
+
+  const active = useCallback(
+    () => pressEnd.current !== undefined || settleTimer.current !== undefined,
+    []
+  );
+  const onPointerDown = useCallback(
+    ({ pointerId }: PointerEvent<HTMLElement>) => {
+      // Only the first finger's release ends the press.
+      if (pressEnd.current) return;
+      reset();
+      const end = (event: globalThis.PointerEvent) => {
+        if (event.pointerId !== pointerId) return;
+        pressEnd.current?.();
+        settleTimer.current = setTimeout(() => {
+          settleTimer.current = undefined;
+          onPressingChange(false);
+        }, PRESS_SETTLE_MS);
+      };
+      window.addEventListener('pointerup', end, true);
+      window.addEventListener('pointercancel', end, true);
+      pressEnd.current = () => {
+        window.removeEventListener('pointerup', end, true);
+        window.removeEventListener('pointercancel', end, true);
+        pressEnd.current = undefined;
+      };
+      onPressingChange(true);
+    },
+    [onPressingChange, reset]
+  );
+
+  return { active, onPointerDown, reset };
+};
+
 export type ComposerExpansionInputs = {
   /** A phone's composer starts as one row; elsewhere it always shows two. */
   phone: boolean;
@@ -61,8 +104,7 @@ export const useComposerFocus = (
   const stopWatching = useRef<() => void>(undefined);
   const [focused, setFocused] = useState(false);
   const [pressing, setPressing] = useState(false);
-  const pressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pressEnd = useRef<() => void>(undefined);
+  const { onPointerDown } = usePressHold(setPressing);
 
   const setRoot = useCallback(
     (root: HTMLElement | null) => {
@@ -100,34 +142,6 @@ export const useComposerFocus = (
     },
     [watch]
   );
-
-  useEffect(
-    () => () => {
-      clearTimeout(pressTimer.current);
-      pressEnd.current?.();
-    },
-    []
-  );
-
-  // The press that started first holds it; another finger's release does not end it.
-  const onPointerDown = useCallback((event: PointerEvent<HTMLElement>) => {
-    if (pressEnd.current) return;
-    clearTimeout(pressTimer.current);
-    setPressing(true);
-    const { pointerId } = event;
-    const end = (ended: globalThis.PointerEvent) => {
-      if (ended.pointerId !== pointerId) return;
-      pressEnd.current?.();
-      pressTimer.current = setTimeout(() => setPressing(false), PRESS_SETTLE_MS);
-    };
-    window.addEventListener('pointerup', end, true);
-    window.addEventListener('pointercancel', end, true);
-    pressEnd.current = () => {
-      window.removeEventListener('pointerup', end, true);
-      window.removeEventListener('pointercancel', end, true);
-      pressEnd.current = undefined;
-    };
-  }, []);
 
   return { focused, pressing, setRoot, onPointerDown };
 };

@@ -3104,6 +3104,10 @@
       "allThreads": "All threads",
       "unread": "Unread"
     },
+    "localMindroom": {
+      "action": "Connect a local MindRoom",
+      "text": "Run AI agents on your computer and chat with them here."
+    },
     "recovery": {
       "action": "Set up a recovery password",
       "text": "Keep access to encrypted chats on a new device."

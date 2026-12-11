@@ -3222,6 +3222,10 @@
       "allThreads": "Tutte le discussioni",
       "unread": "Non letto"
     },
+    "localMindroom": {
+      "action": "Collega un MindRoom locale",
+      "text": "Esegui gli agenti IA sul tuo computer e chatta con loro qui."
+    },
     "recovery": {
       "action": "Imposta una password di recupero",
       "text": "Mantieni l’accesso alle chat cifrate su un nuovo dispositivo."

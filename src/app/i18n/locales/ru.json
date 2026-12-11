@@ -1050,17 +1050,11 @@
       "connectionLost": "Соединение потеряно!"
     },
     "welcomePage": {
-      "setUpLocalMindroom": "Настроить Local MindRoom",
-      "openLocalMindroomSettings": "Открыть настройки Local MindRoom",
-      "enterPairCode": "Есть код? Введите его в Local MindRoom",
       "poweredBy": "На базе <links />",
       "title": "Добро пожаловать в {{appName}}",
       "subtitle": "ИИ-агенты, которые живут в ваших чат-комнатах.",
       "docs": "Документация",
-      "sourceCode": "Исходный код",
-      "setupStep1": "1. Выполните {{command}}",
-      "setupStep2": "2. Добавьте данные доступа к модели в {{envFile}} или выполните {{command}}",
-      "setupStep3": "3. Запустите его с помощью {{command}}, затем откройте показанную ссылку, чтобы подтвердить подключение"
+      "sourceCode": "Исходный код"
     },
     "mindroomNavigation": {
       "expandNavigationPanel": "Развернуть панель навигации",

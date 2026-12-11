@@ -2986,6 +2986,10 @@
       "allThreads": "所有话题",
       "unread": "未读"
     },
+    "localMindroom": {
+      "action": "连接本地 MindRoom",
+      "text": "在你的电脑上运行 AI 智能体，并在这里与它们聊天。"
+    },
     "recovery": {
       "action": "设置恢复密码",
       "text": "在新设备上也能访问加密聊天。"

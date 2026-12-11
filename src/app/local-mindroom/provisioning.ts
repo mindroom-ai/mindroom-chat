@@ -15,7 +15,6 @@ export const notifyLocalMindroomConnectionsChanged = (userId?: string): void => 
 };
 
 export const DEFAULT_MINDROOM_DOCS_URL = 'https://docs.mindroom.chat/';
-const WELCOME_SETUP_PROMPT_DELAY_MS = 24 * 60 * 60 * 1000;
 
 export const getMindroomDocsUrl = (url?: string): string =>
   url?.trim() || DEFAULT_MINDROOM_DOCS_URL;
@@ -64,21 +63,6 @@ export const resolveProvisioningRequest = ({
     canAuthenticate: Boolean(accessToken),
   };
 };
-
-export type WelcomeSetupPromptState = {
-  activeConnectionCount: number;
-  firstSeenAtMs: number | undefined;
-  nowMs?: number;
-};
-
-export const shouldShowWelcomeSetupPrompt = ({
-  activeConnectionCount,
-  firstSeenAtMs,
-  nowMs = Date.now(),
-}: WelcomeSetupPromptState): boolean =>
-  activeConnectionCount === 0 &&
-  firstSeenAtMs !== undefined &&
-  nowMs - firstSeenAtMs >= WELCOME_SETUP_PROMPT_DELAY_MS;
 
 export const getConnectionId = (connection: LocalMindroomConnection): string | undefined => {
   if (typeof connection.id === 'string' && connection.id.length > 0) return connection.id;

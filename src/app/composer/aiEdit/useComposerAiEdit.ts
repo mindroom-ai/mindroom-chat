@@ -49,6 +49,7 @@ export const useComposerAiEdit = ({
   recipientId,
   hidden,
   autocomplete,
+  trackSelectionRange = true,
   onOpen,
   transcriber,
   canStartInstruction,
@@ -59,6 +60,7 @@ export const useComposerAiEdit = ({
   recipientId?: string;
   hidden: boolean;
   autocomplete: boolean;
+  trackSelectionRange?: boolean;
   onOpen?: () => void;
   transcriber?: () => DictationTranscriber;
   canStartInstruction?: () => boolean;
@@ -95,8 +97,10 @@ export const useComposerAiEdit = ({
     if (!available) return;
     setHasDraft(Boolean(toPlainText(editor.children).trim()));
     const next = aiSelection(editor);
-    setSelection((prev) => (prev && next && Range.equals(prev, next) ? prev : next));
-  }, [available, clear, editor]);
+    setSelection((prev) =>
+      prev && next && (!trackSelectionRange || Range.equals(prev, next)) ? prev : next
+    );
+  }, [available, clear, editor, trackSelectionRange]);
   useLayoutEffect(() => {
     clear();
     return dispose;

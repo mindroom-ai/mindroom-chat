@@ -1,122 +1,86 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, Text, toRem } from 'folds';
-import { useSetAtom } from 'jotai';
+import { Icons } from 'folds';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { WelcomeNotice } from '../account/onboarding/WelcomeNotice';
 import { useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
+import { allInvitesAtom } from '../matrix/state/inviteList';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { settingsModalAtom } from '../navigation/settingsModal';
 import { getLocalMindroomConnections } from './api';
-import { getWelcomeSetupFirstSeenStorageKey } from '../preferences/accountStorageKeys';
 import {
   isConnectionRevoked,
+  onLocalMindroomConnectionsChanged,
   resolveProvisioningRequest,
-  shouldShowWelcomeSetupPrompt,
 } from './provisioning';
 import { LOCAL_MINDROOM_SETTINGS_PAGE } from './settingsPage';
 import { useShowLocalMindroom } from './useShowLocalMindroom';
-import { settingsModalAtom } from '../navigation/settingsModal';
 
-const SETUP_COMMAND =
-  'uvx mindroom config init --provider <anthropic|codex|llama.cpp|ollama|openai|openrouter|vertexai_claude>';
-const ENV_FILE = '~/.mindroom/.env';
-const CREDENTIALS_COMMAND = 'codex login';
-const RUN_COMMAND = 'uvx mindroom run';
+type AccountSetupProps = { userId: string; provisioningBaseUrl?: string };
 
-const readFirstSeen = (key: string): number | undefined => {
-  try {
-    const value = Number(localStorage.getItem(key));
-    return Number.isFinite(value) && value > 0 ? value : undefined;
-  } catch {
-    return undefined;
-  }
-};
+function AccountSetup({ userId, provisioningBaseUrl }: AccountSetupProps) {
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const [show, setShow] = useState(false);
 
-const writeFirstSeen = (key: string, value: number | undefined): void => {
-  try {
-    if (value === undefined) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(value));
-  } catch {
-    // Without storage the prompt simply waits for the next start.
-  }
-};
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    const refresh = async () => {
+      pending?.abort();
+      pending = new AbortController();
+      const { signal } = pending;
+      try {
+        const { access_token: openIdToken } = await mx.getOpenIdToken();
+        if (signal.aborted) return;
+        const { connections } = await getLocalMindroomConnections(
+          openIdToken,
+          provisioningBaseUrl,
+          undefined,
+          signal
+        );
+        if (!signal.aborted) setShow(connections.every(isConnectionRevoked));
+      } catch {
+        // Plain Matrix servers need not offer provisioning.
+        if (!signal.aborted) setShow(false);
+      }
+    };
+    const unsubscribe = onLocalMindroomConnectionsChanged((changedUserId) => {
+      if (changedUserId === undefined || changedUserId === userId) void refresh();
+    });
+    void refresh();
+    return () => {
+      unsubscribe();
+      pending?.abort();
+    };
+  }, [mx, provisioningBaseUrl, userId]);
 
-/**
- * Whether to show the Local MindRoom setup steps: for an account that has Local
- * MindRoom (the deployment offers it and the account can sign in to provisioning,
- * as for the rail tab), a day after the welcome page was first seen, while no
- * Local MindRoom device is connected.
- */
-const useWelcomeSetupPrompt = (): boolean => {
+  if (!show) return null;
+  return (
+    <WelcomeNotice
+      icon={Icons.Server}
+      action={t('home.localMindroom.action')}
+      onAction={() => setSettingsModal({ initialPage: LOCAL_MINDROOM_SETTINGS_PAGE })}
+      text={t('home.localMindroom.text')}
+    />
+  );
+}
+
+export function LocalMindroomSetup() {
   const mx = useMatrixClient();
   const { sidebar } = useClientConfig();
   const offered = useShowLocalMindroom();
-  const [show, setShow] = useState(false);
+  const synced = useServerSyncApplied(mx);
+  const hasRooms = useAtomValue(allRoomsAtom).length !== 0;
+  const hasInvites = useAtomValue(allInvitesAtom).length !== 0;
+  if (!offered || !synced || hasRooms || hasInvites) return null;
+
   const userId = mx.getSafeUserId();
   const { provisioningBaseUrl } = resolveProvisioningRequest({
     sessionHomeserverUrl: mx.getHomeserverUrl(),
     provisioningOverrideUrl: sidebar?.mindRoomProvisioningUrl,
-    accessToken: mx.getAccessToken() ?? undefined,
   });
-
-  useEffect(() => {
-    if (!offered) return undefined;
-    const storageKey = getWelcomeSetupFirstSeenStorageKey(userId);
-    let firstSeen = readFirstSeen(storageKey);
-    if (firstSeen === undefined) {
-      firstSeen = Date.now();
-      writeFirstSeen(storageKey, firstSeen);
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { access_token: openIdToken } = await mx.getOpenIdToken();
-        const { connections } = await getLocalMindroomConnections(openIdToken, provisioningBaseUrl);
-        if (cancelled) return;
-        const active = (connections ?? []).filter((connection) => !isConnectionRevoked(connection));
-        if (active.length > 0) {
-          writeFirstSeen(storageKey, undefined);
-          setShow(false);
-          return;
-        }
-        setShow(
-          shouldShowWelcomeSetupPrompt({ activeConnectionCount: 0, firstSeenAtMs: firstSeen })
-        );
-      } catch {
-        if (!cancelled) setShow(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [mx, userId, offered, provisioningBaseUrl]);
-
-  return offered && show;
-};
-
-export function LocalMindroomSetup() {
-  const show = useWelcomeSetupPrompt();
-  const { t } = useTranslation();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
-  if (!show) return null;
-  return (
-    <Box direction="Column" gap="200" style={{ maxWidth: toRem(560), margin: '0 auto' }}>
-      <Text size="H4">{t('sharedUi.welcomePage.setUpLocalMindroom')}</Text>
-      <Text size="T300">{t('sharedUi.welcomePage.setupStep1', { command: SETUP_COMMAND })}</Text>
-      <Text size="T300">
-        {t('sharedUi.welcomePage.setupStep2', { envFile: ENV_FILE, command: CREDENTIALS_COMMAND })}
-      </Text>
-      <Text size="T300">{t('sharedUi.welcomePage.setupStep3', { command: RUN_COMMAND })}</Text>
-      <Box>
-        <Button
-          variant="Secondary"
-          fill="Soft"
-          size="300"
-          radii="300"
-          aria-label={t('sharedUi.welcomePage.openLocalMindroomSettings')}
-          onClick={() => setSettingsModal({ initialPage: LOCAL_MINDROOM_SETTINGS_PAGE })}
-        >
-          <Text size="B300">{t('sharedUi.welcomePage.enterPairCode')}</Text>
-        </Button>
-      </Box>
-    </Box>
-  );
+  return <AccountSetup key={userId} userId={userId} provisioningBaseUrl={provisioningBaseUrl} />;
 }

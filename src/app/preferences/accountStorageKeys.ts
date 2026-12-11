@@ -13,8 +13,8 @@ const legacySpaceOrderStorageKey = (userId: string): string =>
 export const getDesktopPageNavCollapsedStorageKey = (userId: string): string =>
   `mindroom.pageNav.desktopCollapsed:${userId}`;
 
-/** When the account first saw the Local MindRoom setup steps on the welcome page. */
-export const getWelcomeSetupFirstSeenStorageKey = (userId: string): string =>
+/** Retired timestamp for delaying the welcome setup prompt. */
+const legacyWelcomeSetupFirstSeenStorageKey = (userId: string): string =>
   `mindroom_welcome_setup_first_seen_at::${userId}`;
 
 /** Until when the start prompt for the recovery password stays closed, after Not now. */
@@ -110,7 +110,7 @@ export const ignoredThreadsPendingStorageKey = (userId: string, deviceId: string
 export const accountStorageKeys = (userId: string): string[] => [
   legacySpaceOrderStorageKey(userId),
   getDesktopPageNavCollapsedStorageKey(userId),
-  getWelcomeSetupFirstSeenStorageKey(userId),
+  legacyWelcomeSetupFirstSeenStorageKey(userId),
   recoveryPromptSnoozeStorageKey(userId),
   pageNavWidthStorageKey(userId),
   membersWidthStorageKey(userId),
