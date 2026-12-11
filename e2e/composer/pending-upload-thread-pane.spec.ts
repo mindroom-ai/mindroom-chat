@@ -195,12 +195,29 @@ test('cancelling a queued upload in an existing thread restores the caption with
   await expect(composer.locator('[data-slate-string]')).toHaveCount(0);
   const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
   await expect(cancel).toBeVisible();
-  await held;
+  const upload = await held;
   await shot(page, '03-existing-thread-queued-row.png');
   expect(sends).toHaveLength(0);
 
   await cancel.click();
   await expect(row).toHaveCount(0);
   await expect(composer).toHaveText(caption);
+
+  const request = upload.request();
+  if (!request.failure()) {
+    try {
+      await upload.continue();
+    } catch (error) {
+      // Cancel may abort the XHR while the upload is still intercepted.
+      if ((await request.response()) !== null || !request.failure()) throw error;
+    }
+  }
+  const response = await request.response();
+  await response?.finished();
+  // Give the upload observer and SDK send queue a chance to react to settlement.
+  await page.waitForTimeout(500);
   expect(sends).toHaveLength(0);
+  const messages = thread.locator('[data-message-id]');
+  await expect(messages.getByText(caption, { exact: true })).toHaveCount(0);
+  await expect(messages.getByText(file, { exact: true })).toHaveCount(0);
 });
