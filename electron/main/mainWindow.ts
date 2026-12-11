@@ -23,7 +23,8 @@ let updaterEnabled = false;
 let desktopAccessEnabled = false;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
-let profile: () => { id: string; name: string; count: number; image: Electron.NativeImage };
+type WindowProfile = { id: string; name: string; count: number; image: Electron.NativeImage };
+let profile: (() => WindowProfile) | undefined;
 let baseTitle = '';
 let quitting = false;
 let hideAfterFullScreen = false;
@@ -78,9 +79,11 @@ export const getMainWindow = (): BrowserWindow | undefined =>
   mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
 
 export const updateWindowTitle = (): void => {
-  const { id, name, count } = profile();
+  const active = profile?.();
   const title = baseTitle || 'MindRoom Chat';
-  getMainWindow()?.setTitle(id !== 'default' || count > 1 ? `${title} — ${name}` : title);
+  getMainWindow()?.setTitle(
+    active && (active.id !== 'default' || active.count > 1) ? `${title} — ${active.name}` : title
+  );
 };
 
 export const showMainWindow = (): BrowserWindow => {
@@ -101,7 +104,7 @@ export const showMainWindow = (): BrowserWindow => {
 
   const isDarwin = process.platform === 'darwin';
   const macosTitlebar = isDarwin ? macosTitlebarGeometry() : undefined;
-  const { id, image } = profile();
+  const active = profile?.();
   const win = new BrowserWindow({
     ...(restored
       ? { x: restored.x, y: restored.y, width: restored.width, height: restored.height }
@@ -115,15 +118,14 @@ export const showMainWindow = (): BrowserWindow => {
         }
       : {
           autoHideMenuBar: true,
-          icon: image,
+          icon: active?.image ?? path.join(__dirname, 'icon.png'),
         }),
     backgroundColor: '#1A1A1A',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       additionalArguments: [
-        '--mindroom-profiles=1',
-        `--mindroom-profile-id=${id}`,
+        ...(active ? ['--mindroom-profiles=1', `--mindroom-profile-id=${active.id}`] : []),
         screenShareEnabled ? '--mindroom-screen-share=1' : '--mindroom-screen-share=0',
         ...(macosTitlebar
           ? [

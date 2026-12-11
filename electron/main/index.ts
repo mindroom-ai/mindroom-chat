@@ -28,6 +28,7 @@ import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
 import { handle, registerDebugModeHandler, sendDesktopStatusEvent } from './ipc';
+import { createLinuxProfileBadge } from './linuxProfileBadge';
 import {
   configureMainWindow,
   flushMainWindowState,
@@ -139,7 +140,7 @@ const gotLock = (() => {
       app.setPath('sessionData', dir);
     }
     if (!app.requestSingleInstanceLock()) return false;
-    if (!coldQuit) clearRunning = markProfileRunning(dir);
+    if (!coldQuit) clearRunning = markProfileRunning(dir, !isPrimaryProfile);
     return true;
   };
   try {
@@ -196,9 +197,14 @@ const focusMainWindow = (): void => {
   app.focus({ steal: true });
 };
 
+const linuxBadge =
+  gotLock && process.platform === 'linux'
+    ? createLinuxProfileBadge(primaryUserDataDir, (count) => app.setBadgeCount(count))
+    : undefined;
 const setAppBadge = (count: number): void => {
   const n = Math.max(0, Math.floor(count));
-  app.setBadgeCount(n);
+  if (linuxBadge) linuxBadge.set(n);
+  else app.setBadgeCount(n);
   if (process.platform === 'darwin' && app.dock) {
     app.dock.setBadge(n > 0 ? (n > 99 ? '99+' : String(n)) : '');
   }
@@ -233,6 +239,7 @@ let resumeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let quickCapture: QuickCaptureHandle | undefined;
 let desktopAccess: DesktopAccessHandle | undefined;
 let desktopProfiles: ReturnType<typeof createDesktopProfiles> | undefined;
+let appInitialized = false;
 let desktopShutdown: 'idle' | 'waiting' | 'done' = 'idle';
 
 const cancelUpdateHud = (): void => {
@@ -250,7 +257,7 @@ const prepareForQuit = (): void => {
 if (gotLock) {
   app.on('second-instance', (_event, argv) => {
     if (argv.includes(QUIT_PROFILE)) app.quit();
-    else if (desktopProfiles && app.isReady() && !isQuitting()) focusMainWindow();
+    else if (appInitialized && app.isReady() && !isQuitting()) focusMainWindow();
   });
 
   app.on('before-quit', prepareForQuit);
@@ -350,41 +357,47 @@ const initializeApp = (): void => {
       resourcesPath: process.resourcesPath,
     });
 
-  const profiles = createDesktopProfiles(
-    registry,
-    activeProfileId,
-    (id, quit) => {
-      if (id === activeProfileId && !quit) {
-        focusMainWindow();
-      } else if (telemetry && process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES !== '1') {
-        telemetry.profileLaunches.push({ id, quit });
-      } else {
-        spawnProfile(
-          {
-            platform: process.platform,
-            packaged: app.isPackaged,
-            execPath: process.execPath,
-            appPath: app.getAppPath(),
-            appImage: process.env.APPIMAGE,
-            isDeb:
-              app.isPackaged &&
-              process.platform === 'linux' &&
-              fs.existsSync(path.join(process.resourcesPath, 'package-type')),
-          },
-          id,
-          quit
-        );
-      }
-    },
-    () => {
+  const launch = (id: string, quit: boolean): void => {
+    if (id === activeProfileId && !quit) {
+      focusMainWindow();
+    } else if (telemetry && process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES !== '1') {
+      telemetry.profileLaunches.push({ id, quit });
+    } else {
+      spawnProfile(
+        {
+          platform: process.platform,
+          packaged: app.isPackaged,
+          execPath: process.execPath,
+          appPath: app.getAppPath(),
+          appImage: process.env.APPIMAGE,
+          isDeb:
+            app.isPackaged &&
+            process.platform === 'linux' &&
+            fs.existsSync(path.join(process.resourcesPath, 'package-type')),
+        },
+        id,
+        quit
+      );
+    }
+  };
+  let profiles: ReturnType<typeof createDesktopProfiles> | undefined;
+  try {
+    profiles = createDesktopProfiles(registry, activeProfileId, launch, () => {
       applyProfileIcon();
       updateWindowTitle();
       rebuildMenu();
       getMainWindow()?.webContents.send('desktop:shell-event', { type: 'profiles-changed' });
+    });
+  } catch (error) {
+    console.error('[desktop profiles] Could not read registry:', error);
+    if (!isPrimaryProfile) {
+      app.exit(1);
+      return;
     }
-  );
+  }
   const applyProfileIcon = (): void => {
-    const { image } = profiles.active();
+    const image = profiles?.active().image;
+    if (!image) return;
     if (process.platform === 'darwin') app.dock?.setIcon(image);
     if (process.platform === 'linux') getMainWindow()?.setIcon(image);
   };
@@ -393,13 +406,13 @@ const initializeApp = (): void => {
     screenShare,
     updater: updaterSupported,
     desktopAccess: activeDesktopAccess?.isAvailable(),
-    profile: () => profiles.active(),
+    profile: profiles?.active,
     onQuitCancelled: () => {
       cancelUpdateHud();
       updater?.cancelInstallAttempt();
     },
     onWindowFocus: () => {
-      profiles.refresh();
+      profiles?.refresh();
       void updater?.check();
     },
   });
@@ -418,10 +431,12 @@ const initializeApp = (): void => {
     if (!updater?.readyVersion() || coordinatingUpdate) return false;
     coordinatingUpdate = true;
     try {
-      if (process.platform === 'darwin' && !(await profiles.closeSecondaries())) {
+      if (process.platform === 'darwin' && !(await profiles?.closeSecondaries())) {
         await showUpdateDialog({
           type: 'warning',
-          message: 'Close the other MindRoom profiles, then restart to install the update.',
+          message: profiles
+            ? 'Close the other MindRoom profiles, then restart to install the update.'
+            : 'Restore the MindRoom profile registry before installing the update.',
         });
         return false;
       }
@@ -474,7 +489,7 @@ const initializeApp = (): void => {
         updateReady: Boolean(updater?.readyVersion()),
         canCheck: Boolean(updater),
         quickCapture: isPrimaryProfile,
-        profiles: profiles.menu(),
+        profiles: profiles?.menu(),
         debugMode: debugModeEnabled,
       },
       {
@@ -484,7 +499,7 @@ const initializeApp = (): void => {
         onQuickCapture: () => quickCapture?.toggle(),
         onOpenProfile: (id) => {
           try {
-            profiles.open(id);
+            profiles?.open(id);
           } catch (error) {
             console.error('[desktop profiles]', error);
           }
@@ -739,13 +754,25 @@ const initializeApp = (): void => {
       }
     });
   });
-  profiles.register(mainOwners);
-  profiles.refresh();
+  profiles?.register(mainOwners);
+  profiles?.refresh();
   rebuildMenu();
   applyProfileIcon();
   desktopProfiles = profiles;
-  showMainWindow();
+  appInitialized = true;
+  const win = showMainWindow();
   void activeDesktopAccess?.start();
+  if (!profiles) {
+    void dialog
+      .showMessageBox(win, {
+        type: 'warning',
+        title: 'MindRoom Profiles',
+        message: 'MindRoom could not read the profile registry.',
+        detail: `You can still use your accounts in the default profile. To restore profile management, replace the registry with a readable, compatible copy from a backup, or contact support, then restart MindRoom.\n\n${registry.file}`,
+      })
+      .catch((error: unknown) => console.warn('[desktop profiles]', error));
+    return;
+  }
   void autoLaunchProfiles({
     registry,
     isPrimary: isPrimaryProfile,
@@ -755,7 +782,7 @@ const initializeApp = (): void => {
       (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY),
     optIn: process.env.MINDROOM_DESKTOP_AUTO_LAUNCH_PROFILES === '1',
     isQuitting,
-    open: (id) => profiles.open(id),
+    open: profiles.open,
   }).catch((error: unknown) => console.error('[desktop profiles]', error));
 };
 
@@ -788,6 +815,7 @@ if (gotLock) {
     clearTimeout(resumeCheckTimer);
     if (isPrimaryProfile) globalShortcut.unregisterAll();
     desktopProfiles?.close();
+    linuxBadge?.close();
     try {
       clearRunning?.();
     } catch (error) {
@@ -797,7 +825,7 @@ if (gotLock) {
     authCallback.close();
   });
   app.on('activate', () => {
-    if (!desktopProfiles || isQuitting()) return;
+    if (!appInitialized || isQuitting()) return;
     showMainWindow();
     void updater?.check();
   });

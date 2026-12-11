@@ -34,6 +34,8 @@ const KEPT_MODULES: Record<string, string> = {
     "this device's MindRoom settings, saved in localStorage",
   'src/app/preferences/voiceMessageSettings.ts':
     "this device's voice message speed and volume, saved in localStorage",
+  'src/app/desktop-profiles/desktopProfilesModal.ts':
+    'the desktop profile manager is shared across accounts and can be opened while signed out',
   'src/app/composer/voice/savedVoiceDraft.ts':
     'tracks restore state by user ID, so a different user never uses the previous restore',
   'src/app/room/threadLayout.ts':

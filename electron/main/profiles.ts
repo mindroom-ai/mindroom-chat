@@ -79,16 +79,23 @@ const validPid = (pid: unknown): pid is number =>
   typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 
 // Undefined means stopped; null means ambiguous. Never delete on ambiguous evidence.
+function markerPid(file: string): number | null | undefined {
+  try {
+    const record = readJson(file) as { pid?: unknown } | null;
+    if (!validPid(record?.pid)) return null;
+    return pidIsLive(record.pid) ? record.pid : undefined;
+  } catch (error) {
+    return missing(error) ? undefined : null;
+  }
+}
+
 export function runningProfilePid(dir: string): number | null | undefined {
   try {
     checkDirectory(dir);
-    const record = readJson(path.join(dir, 'running.json')) as { pid?: unknown } | null;
-    if (!validPid(record?.pid)) return null;
-    if (pidIsLive(record.pid)) return record.pid;
-  } catch (error) {
-    if (!missing(error)) return null;
-  }
-  try {
+    const running = markerPid(path.join(dir, 'running.json'));
+    if (running !== undefined) return running;
+    const stopping = markerPid(path.join(dir, 'stopping.json'));
+    if (stopping !== undefined) return stopping;
     const pid = Number(/-(\d+)$/.exec(fs.readlinkSync(path.join(dir, 'SingletonLock')))?.[1]);
     return validPid(pid) ? (pidIsLive(pid) ? pid : undefined) : null;
   } catch (error) {
@@ -96,11 +103,21 @@ export function runningProfilePid(dir: string): number | null | undefined {
   }
 }
 export const isProfileRunning = (dir: string): boolean => runningProfilePid(dir) !== undefined;
-export function markProfileRunning(dir: string): () => void {
+export function markProfileRunning(dir: string, protectShutdown: boolean): () => void {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'running.json');
+  const stopping = path.join(dir, 'stopping.json');
+  if (protectShutdown) {
+    if (markerPid(stopping) !== undefined) throw new Error('Profile is still shutting down');
+    fs.rmSync(stopping, { force: true });
+  }
   atomicWrite(file, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
-  return () => fs.rmSync(file, { force: true });
+  return () => {
+    // Electron releases SingletonLock before flushing Chromium's cookies and DOM storage.
+    // Move the PID atomically so other instances can still see it until this process exits.
+    if (protectShutdown) fs.renameSync(file, stopping);
+    else fs.rmSync(file, { force: true });
+  };
 }
 
 const waitCell = new Int32Array(new SharedArrayBuffer(4));

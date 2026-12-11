@@ -128,7 +128,7 @@ it('serializes concurrent writers in separate OS processes without losing revisi
 
 it('uses both ownership markers, treating malformed or unreadable evidence as running', () => {
   const dir = registry.profileDir('work');
-  const clear = markProfileRunning(dir);
+  const clear = markProfileRunning(dir, false);
   expect(isProfileRunning(dir)).toBe(true);
   clear();
   expect(isProfileRunning(dir)).toBe(false);
@@ -151,7 +151,7 @@ it('enforces strict containment and protects active, primary, running and symlin
   expect(() => containedPath(registry.dir, '..', 'profiles-elsewhere')).toThrow();
   expect(() => containedPath(registry.dir, '.')).toThrow();
   expect(() => containedPath(registry.dir, path.resolve(root, 'outside'))).toThrow();
-  const clear = markProfileRunning(registry.profileDir('work'));
+  const clear = markProfileRunning(registry.profileDir('work'), false);
   const prune = vi.fn();
   expect(registry.remove('default', 'work', prune)).toBe('PROTECTED_PROFILE');
   expect(registry.remove('work', 'work', prune)).toBe('PROTECTED_PROFILE');
@@ -163,6 +163,34 @@ it('enforces strict containment and protects active, primary, running and symlin
   expect(registry.remove('work', 'default', prune)).toBeUndefined();
   expect(fs.existsSync(registry.profileDir('work'))).toBe(false);
   expect(prune).toHaveBeenCalledExactlyOnceWith(registry.read().profiles);
+});
+
+it('protects profile data after Chromium releases its lock but while the PID is still live', () => {
+  add(record('work'));
+  const dir = registry.profileDir('work');
+  const finish = markProfileRunning(dir, true);
+  const singleton = path.join(dir, 'SingletonLock');
+  fs.symlinkSync(`test-host-${process.pid}`, singleton);
+  const session = path.join(dir, 'Cookies');
+  fs.writeFileSync(session, 'session');
+
+  finish();
+  fs.unlinkSync(singleton);
+  expect(fs.existsSync(path.join(dir, 'running.json'))).toBe(false);
+  expect(registry.remove('work', 'default', vi.fn())).toBe('PROFILE_RUNNING');
+  expect(fs.readFileSync(session, 'utf8')).toBe('session');
+  expect(() => markProfileRunning(dir, true)).toThrow('still shutting down');
+
+  const probe = vi.spyOn(process, 'kill').mockImplementationOnce(() => {
+    throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+  });
+  try {
+    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+    expect(probe).toHaveBeenCalledExactlyOnceWith(process.pid, 0);
+    expect(fs.existsSync(dir)).toBe(false);
+  } finally {
+    probe.mockRestore();
+  }
 });
 
 it('launches the correct executable and passes each command argument separately', () => {
@@ -192,7 +220,7 @@ it('launches the correct executable and passes each command argument separately'
 
 it('autolaunches only opted-in stopped secondaries, from the primary', async () => {
   add(record('work', true), record('running', true), record('manual'));
-  markProfileRunning(registry.profileDir('running'));
+  markProfileRunning(registry.profileDir('running'), true);
   const open = vi.fn();
   const options = {
     registry,

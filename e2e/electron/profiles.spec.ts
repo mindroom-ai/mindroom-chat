@@ -12,6 +12,8 @@ import {
 
 const title = (app: ElectronApplication) =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle());
+const badgeCount = (electron: ElectronApplication) =>
+  electron.evaluate(({ app }) => app.getBadgeCount());
 // Electron exposes setters but no getter, so record the native image passed on live refresh.
 const watchIcon = (app: ElectronApplication) =>
   app.evaluate(({ app, BrowserWindow }) => {
@@ -52,6 +54,7 @@ test('desktop profiles isolate instances and live-sync independent native identi
   let secondary: DesktopSession | undefined;
   try {
     primary = await launchDesktop({ userData: root, offline: true });
+    const { app: primaryApp, page: primaryPage } = primary;
     await expect(primary.page.locator('input[name="serverInput"]')).toBeVisible();
     expect(fs.existsSync(path.join(root, 'profiles'))).toBe(false);
     expect(await manage(primary.app)).toBe(true);
@@ -74,8 +77,11 @@ test('desktop profiles isolate instances and live-sync independent native identi
       localStorage.setItem('profile-isolation', 'primary');
       return record;
     });
+    if (process.platform === 'linux') {
+      await primary.page.evaluate(() => window.mindroomDesktop?.setBadge(7));
+      await expect.poll(() => badgeCount(primaryApp)).toBe(7);
+    }
     secondary = await launchDesktop({ userData: root, profile: work.id, offline: true });
-    const { app: primaryApp, page: primaryPage } = primary;
     const { app: secondaryApp, page: secondaryPage } = secondary;
     await expect(secondaryPage.locator('input[name="serverInput"]')).toBeVisible();
     expect(secondaryApp.process().pid).not.toBe(primaryApp.process().pid);
@@ -101,7 +107,13 @@ test('desktop profiles isolate instances and live-sync independent native identi
         };
       })
     ).toEqual({ currentId: work.id, singletonBridgesAbsent: true, storage: null });
-    expect(await secondaryApp.evaluate(({ app }) => app.getBadgeCount())).toBe(3);
+    if (process.platform === 'linux') {
+      // Both windows share one launcher ID. The primary publishes the combined unread count.
+      await expect.poll(() => badgeCount(primaryApp)).toBe(10);
+      expect(await badgeCount(secondaryApp)).toBe(0);
+    } else {
+      await expect.poll(() => badgeCount(secondaryApp)).toBe(3);
+    }
     const menu = await profileMenu(secondaryApp);
     expect(menu).toEqual(
       expect.arrayContaining([
@@ -182,6 +194,7 @@ test('desktop profiles isolate instances and live-sync independent native identi
     );
     await expect.poll(() => secondaryProcess.exitCode).toBe(0);
     secondary = undefined;
+    if (process.platform === 'linux') await expect.poll(() => badgeCount(primaryApp)).toBe(7);
     expect(fs.existsSync(path.join(root, 'profiles', work.id, 'running.json'))).toBe(false);
     expect(
       await primaryPage.evaluate((id) => window.mindroomDesktop?.profiles?.remove(id), work.id)
