@@ -1,7 +1,7 @@
 import { IEventRelation, RelationType } from 'matrix-js-sdk';
 import { IReplyDraft } from './roomInputDrafts';
 import { Upload, UploadStatus } from '../matrix/state/upload';
-import { TUploadContent } from '../matrix/matrix';
+import { isTooLargeError, type TUploadContent } from '../matrix/matrix';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
 import { randomUuid } from '../lib/randomUuid';
 
@@ -30,10 +30,19 @@ export type SubmissionMarker = {
   more: boolean;
 };
 
+export type RoomInputSendFailure = {
+  kind: 'failed';
+  retryUploads: TUploadContent[];
+  retrySend: boolean;
+  sendTextOnly: boolean;
+  error?: unknown;
+};
+
 export type RoomInputSendStep =
   | { kind: 'send-text' }
   | { kind: 'send-upload'; file: TUploadContent; mxc: string; isRoot: boolean }
   | { kind: 'wait' }
+  | RoomInputSendFailure
   | { kind: 'complete' };
 
 const hasMatchingReplyRelation = (expected?: IEventRelation, current?: IEventRelation): boolean => {
@@ -141,22 +150,6 @@ const getPendingFiles = (
   );
 };
 
-/**
- * Whether a file of the session still to go is uploading: MindRoom holds a submission for only a
- * few seconds after its last event, so a photo sent at once would be answered alone while a long
- * video uploads. An upload not started (its card is on a closed board) does not count.
- */
-export const isRoomInputSendSessionUploading = (
-  session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: TUploadContent[]
-): boolean => {
-  const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
-  return getPendingFiles(session, activeFiles).some(
-    (file) => uploadMap.get(file)?.status === UploadStatus.Loading
-  );
-};
-
 const isUploadSuccess = (
   upload: Upload | undefined
 ): upload is Extract<Upload, { status: UploadStatus.Success }> =>
@@ -173,26 +166,42 @@ export const resolveRoomInputSendStep = (
   activeFiles: TUploadContent[]
 ): RoomInputSendStep => {
   const canSendText = session.textPending && !hasUnsentRequiredPaste(session);
-  if (session.blockedRoot) {
-    // The caption does not wait with a root that has to be sent again: it goes out on its own.
-    return canSendText && !session.holdTextOnFailure ? { kind: 'send-text' } : { kind: 'wait' };
-  }
-
   const pendingFiles = getPendingFiles(session, activeFiles);
   const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
+  const uploadFailed = (file: TUploadContent) => uploadMap.get(file)?.status === UploadStatus.Error;
+  const failure = (): RoomInputSendFailure => {
+    const failedUploads = pendingFiles.flatMap((file) => {
+      const upload = uploadMap.get(file);
+      return upload?.status === UploadStatus.Error ? [upload] : [];
+    });
+    return {
+      kind: 'failed',
+      retryUploads: failedUploads
+        .filter(({ error }) => !isTooLargeError(error))
+        .map(({ file }) => file),
+      retrySend: hasRoomInputSendFailures(session),
+      sendTextOnly: session.textPending && !session.firstSendStarted,
+      error: failedUploads[0]?.error,
+    };
+  };
+  const waitingForRetry = (): RoomInputSendStep =>
+    pendingFiles.every((file) => session.failedFiles.has(file) || uploadFailed(file))
+      ? failure()
+      : { kind: 'wait' };
 
-  // No file goes out, the root included, while another one still uploads.
-  if (isRoomInputSendSessionUploading(session, uploads, activeFiles)) {
+  if (session.blockedRoot) {
+    return canSendText && !session.holdTextOnFailure ? { kind: 'send-text' } : failure();
+  }
+
+  // Wait for the whole batch, including the root: MindRoom groups its events for only a few
+  // seconds. A file whose upload hasn't started yet (its board is closed) doesn't count here.
+  if (pendingFiles.some((file) => uploadMap.get(file)?.status === UploadStatus.Loading)) {
     return { kind: 'wait' };
   }
 
-  // A pending pane holds the whole batch until the user deals with any failed upload.
-  if (
-    session.holdTextOnFailure &&
-    !session.firstSendStarted &&
-    pendingFiles.some((file) => uploadMap.get(file)?.status === UploadStatus.Error)
-  ) {
-    return { kind: 'wait' };
+  // A projected submission holds the whole batch until the user deals with a failed upload.
+  if (session.holdTextOnFailure && !session.firstSendStarted && pendingFiles.some(uploadFailed)) {
+    return failure();
   }
 
   if (
@@ -212,7 +221,7 @@ export const resolveRoomInputSendStep = (
       return { kind: 'send-text' };
     }
 
-    return { kind: 'wait' };
+    return waitingForRetry();
   }
 
   for (const file of pendingFiles) {
@@ -245,7 +254,7 @@ export const resolveRoomInputSendStep = (
     return { kind: 'complete' };
   }
 
-  return { kind: 'wait' };
+  return waitingForRetry();
 };
 
 /**
@@ -276,29 +285,6 @@ export const getSubmissionMarker = (
 
 export const hasRoomInputSendFailures = (session: RoomInputSendSessionState): boolean =>
   session.blockedRoot || session.failedFiles.size > 0;
-
-/**
- * True when the session can only go on once the person retries or removes an attachment: it
- * waits, and every file it waits for has a failed upload or a failed send. Texts sent meanwhile
- * do not wait for it.
- */
-export const isRoomInputSendSessionStalled = (
-  session: RoomInputSendSessionState,
-  uploads: Upload[],
-  activeFiles: TUploadContent[]
-): boolean => {
-  if (resolveRoomInputSendStep(session, uploads, activeFiles).kind !== 'wait') return false;
-  if (session.blockedRoot) return true;
-  const uploadMap = new Map(uploads.map((upload) => [upload.file, upload]));
-  const pending = getPendingFiles(session, activeFiles);
-  if (session.holdTextOnFailure && !session.firstSendStarted) {
-    if (isRoomInputSendSessionUploading(session, uploads, activeFiles)) return false;
-    return pending.some((file) => uploadMap.get(file)?.status === UploadStatus.Error);
-  }
-  return pending.every(
-    (file) => session.failedFiles.has(file) || uploadMap.get(file)?.status === UploadStatus.Error
-  );
-};
 
 type RelationSession = Pick<RoomInputSendSessionState, 'mode' | 'rootEventId'> & {
   replyDraft?: IReplyDraft;

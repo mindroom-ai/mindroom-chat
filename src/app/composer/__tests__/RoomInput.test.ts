@@ -5595,9 +5595,14 @@ describe("RoomInput as Home's ask field", () => {
       type: 'application/octet-stream',
     });
 
-    // Network failure unlocks Home and keeps file staged; switching back to unencrypted room and pressing Send retries cleanly.
+    // The failed send stays held until Cancel, after which it can target a different room.
+    await act(async () => encUpload.reject(new Error('offline')));
+    const failed = renderer.root.findByType(PendingSubmissionPane);
     await act(async () => {
-      encUpload.reject(new Error('offline'));
+      failed
+        .findAllByType(Chip)
+        .find(({ props }) => props.children === 'Cancel')!
+        .props.onClick();
       await sendEnc;
     });
     expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
@@ -5833,55 +5838,42 @@ describe("RoomInput as Home's ask field", () => {
       });
       expect(mxState.sendMessage).not.toHaveBeenCalled();
       expect(store.get(uploads)).toEqual([item]);
-      const id = open.mock.calls[0]?.[0];
+      const id = renderer.root.findByType(PendingSubmissionPane).props.submissionId;
       const pending = readPendingSubmission(mxState as never, id);
-      if (surface !== 'Home composer') {
-        expect(pending).toMatchObject({
-          phase: 'failed',
-          orderedFiles: [item?.file],
-          retry: expect.any(Function),
-          cancel: expect.any(Function),
-          canSendTextOnly: false,
-          sendTextOnly: undefined,
-        });
-        expect(promote).not.toHaveBeenCalled();
-        expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
-      }
-      if (surface === 'All Threads pane') {
-        await act(async () => pending?.cancel?.());
-        await sending;
-        expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
-        expect(mxState.sendMessage).not.toHaveBeenCalled();
-        expect(store.get(uploads)).toEqual([item]);
-      } else {
+      expect(pending).toMatchObject({
+        phase: 'failed',
+        orderedFiles: [item?.file],
+        retry: expect.any(Function),
+        cancel: expect.any(Function),
+        canSendTextOnly: false,
+        sendTextOnly: undefined,
+      });
+      expect(promote).not.toHaveBeenCalled();
+      expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+      if (surface === 'Home pane') {
         mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/paste-retry' });
-        if (surface === 'Home pane') {
-          await act(async () => {
-            pending?.retry?.();
-            await sending;
-          });
-        } else {
+        await act(async () => {
+          pending?.retry?.();
           await sending;
-          expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
-          customEditorState.editor!.children = structuredClone(draftWithChip);
-          resetEditorOnNextSend();
-          await act(async () => getPrimarySendButton(renderer).props.onClick());
-        }
+        });
         expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
         expect(mxState.sendMessage.mock.lastCall?.[1]).toMatchObject({
           body: `${pasteNode.marker} please review`,
+          'io.mindroom.submission': { id, more: false },
         });
         expect(store.get(uploads)).toHaveLength(0);
-      }
-      if (surface !== 'Home pane') {
+      } else {
+        await act(async () => {
+          pending?.cancel?.();
+          await sending;
+        });
+        expect(mxState.uploadContent).toHaveBeenCalledTimes(1);
+        expect(mxState.sendMessage).not.toHaveBeenCalled();
+        expect(store.get(uploads)).toEqual([item]);
         expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
           customEditorState.editor,
           draftWithChip
         );
-      } else {
-        expect(mxState.sendMessage.mock.calls[1]?.[1]).toMatchObject({
-          'io.mindroom.submission': { id, more: false },
-        });
       }
       expect(readPendingSubmission(mxState as never, id)).toBeUndefined();
       await act(async () => renderer.unmount());
@@ -6653,6 +6645,77 @@ describe("RoomInput as Home's ask field", () => {
     }
   );
 
+  it.each(['retry', 'send text only', '413'])(
+    'recovers a deferred All Threads room-mode upload failure via %s without sending an incomplete batch',
+    async (outcome) => {
+      const store = createStore();
+      const stagedDraftKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
+      const open = vi.fn(() => true);
+      const { renderer } = await renderRoomInput(store, {
+        stagedDraftKey,
+        threadingEnabled: false,
+        pendingThread: { open, promote: () => false },
+      });
+      const caption = 'Please review the log';
+      const file = new File(['log lines'], 'report.txt', { type: 'text/plain' });
+      await act(async () => fileInputState.onDrop?.([file]));
+      stageComposerText(caption);
+      resetEditorOnNextSend();
+      const upload = createDeferred<{ content_uri: string }>();
+      mxState.uploadContent.mockReturnValueOnce(upload.promise);
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = getPrimarySendButton(renderer).props.onClick();
+      });
+      const row = renderer.root.findByType(PendingSubmissionPane);
+      const { submissionId, pane } = row.props;
+      expect(open).not.toHaveBeenCalled();
+      expect(pane).toBeUndefined();
+      const tooLarge = outcome === '413';
+      await act(async () =>
+        upload.reject(
+          tooLarge
+            ? new MatrixError({ errcode: 'M_TOO_LARGE', error: 'too big' }, 413)
+            : new Error('offline')
+        )
+      );
+      expect(mxState.sendMessage).not.toHaveBeenCalled();
+      if (tooLarge) {
+        await sending;
+        expect(store.get(composerUploadItemsAtom(stagedDraftKey, undefined))).toMatchObject([
+          { file },
+        ]);
+        expect(renderer.root.findByType(UploadCardRenderer).props.canUseOriginal).toBe(true);
+        expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+          customEditorState.editor,
+          [{ type: 'paragraph', children: [{ text: caption }] }]
+        );
+      } else {
+        expect(readPendingSubmission(mxState as never, submissionId)).toMatchObject({
+          phase: 'failed',
+          orderedFiles: [file],
+          firstSendStarted: false,
+        });
+        const action = (label: string) =>
+          row.findAllByType(Chip).find(({ props }) => props.children === label);
+        for (const label of ['Retry', 'Send text only', 'Cancel'])
+          expect(action(label)).toBeTruthy();
+        const retry = outcome === 'retry';
+        if (retry)
+          mxState.uploadContent.mockResolvedValueOnce({ content_uri: 'mxc://mindroom/report' });
+        await act(async () => {
+          action(retry ? 'Retry' : 'Send text only')!.props.onClick();
+          await sending;
+        });
+        expect(
+          mxState.sendMessage.mock.calls.map(([, content]) => (content as { body: string }).body)
+        ).toEqual(retry ? [file.name, caption] : [caption]);
+      }
+      expect(readPendingSubmission(mxState as never, submissionId)).toBeUndefined();
+      await act(async () => renderer.unmount());
+    }
+  );
+
   it('ignores Enter and Send button clicks while a deferred attachment upload is pending', async () => {
     const spaceKey = getSpaceThreadsDraftKey(USER_ID, '!space:example.org');
     const store = createStore();
@@ -6739,7 +6802,7 @@ describe("RoomInput as Home's ask field", () => {
     });
     expect(modelPickerState.restoreRootModelDraft).not.toHaveBeenCalled();
 
-    // 2. Failed file-only upload ends with no send -> root model draft is restored.
+    // 2. Cancelling a failed file-only upload -> root model draft is restored.
     modelPickerState.takeRootModelDraft.mockReturnValueOnce(pick);
     const store2 = createStore();
     const { renderer: r2 } = await renderRoomInput(store2, { stagedDraftKey: spaceKey });
@@ -6749,7 +6812,14 @@ describe("RoomInput as Home's ask field", () => {
     });
     stageComposerText('');
     mxState.uploadContent.mockRejectedValueOnce(new Error('offline'));
-    await act(async () => getPrimarySendButton(r2).props.onClick());
+    await act(async () => {
+      sending = getPrimarySendButton(r2).props.onClick();
+    });
+    const { submissionId } = r2.root.findByType(PendingSubmissionPane).props;
+    await act(async () => {
+      readPendingSubmission(mxState as never, submissionId)?.cancel?.();
+      await sending;
+    });
     expect(mxState.sendMessage).toHaveBeenCalledTimes(2);
     expect(modelPickerState.restoreRootModelDraft).toHaveBeenCalledWith(
       expect.objectContaining({ roomId: ROOM_ID }),
@@ -7072,7 +7142,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     renderer.unmount();
   });
 
-  it('disables Use original during Home Ask deferred upload and re-enables it if upload fails', async () => {
+  it('disables Use original during Home Ask deferred upload and re-enables it on Cancel', async () => {
     const store = createStore();
     const dropRef = createRef<HTMLElement>();
     const onSendingChange = vi.fn();
@@ -7148,7 +7218,7 @@ describe('RoomInput media compression send and voice invariants', () => {
     ).toEqual(['home-shot.webp', 'Explain this chart']);
     expect(onSendingChange.mock.calls).toEqual([[true], [false]]);
 
-    // Now verify failure re-enables Use original for retry while keeping Remove separate.
+    // Cancelling a held failure re-enables Use original for retry while keeping Remove separate.
     const rawImg2 = makeSizedFile('home-shot-2.png', 'image/png', 160 * 1024);
     const compressedImg2 = makeSizedFile('home-shot-2.webp', 'image/webp', 28 * 1024);
     mediaCompressionMocks.compressImage.mockResolvedValueOnce({
@@ -7163,7 +7233,14 @@ describe('RoomInput media compression send and voice invariants', () => {
     await vi.waitFor(() => expect(store.get(homeUploadsAtom)[0]?.file).toBe(compressedImg2));
     stageComposerText('');
     mxState.uploadContent.mockRejectedValueOnce(new Error('network error'));
-    await act(async () => getPrimarySendButton(renderer).props.onClick());
+    await act(async () => {
+      sendPromise = getPrimarySendButton(renderer).props.onClick();
+    });
+    const { submissionId } = renderer.root.findByType(PendingSubmissionPane).props;
+    await act(async () => {
+      readPendingSubmission(mxState as never, submissionId)?.cancel?.();
+      await sendPromise;
+    });
     const cardAfterFailure = renderer.root.findByType(UploadCardRenderer);
     expect(cardAfterFailure.props.canUseOriginal).toBe(true);
 
@@ -7328,9 +7405,12 @@ describe('RoomInput media compression send and voice invariants', () => {
     }
   );
 
-  it('releases enrollment when an in-flight Send upload fails with 413 so Compress (.zip) works without stranding sibling files or caption', async () => {
+  it('restores a room-mode caption and releases its batch for Compress when an upload returns 413', async () => {
     const store = createStore();
-    const { renderer } = await renderRoomInput(store, { fileDropContainerRef: createRef() });
+    const { renderer } = await renderRoomInput(store, {
+      fileDropContainerRef: createRef(),
+      threadingEnabled: false,
+    });
     const bigLog = new File(['MindRoom log line\n'.repeat(2000)], 'huge.log', {
       type: 'text/plain',
     });
@@ -7350,38 +7430,31 @@ describe('RoomInput media compression send and voice invariants', () => {
 
     stageComposerText('Here are the logs');
     resetEditorOnNextSend();
-    mxState.sendMessage
-      .mockResolvedValueOnce({ event_id: '$small-root' })
-      .mockResolvedValueOnce({ event_id: '$caption' });
     await act(async () => getPrimarySendButton(renderer).props.onClick());
     expect(cardFor(renderer, bigLog)?.props.canUseOriginal).toBe(false);
     expect(cardFor(renderer, okTxt)?.props.canUseOriginal).toBe(false);
 
-    // 413 releases huge.log enrollment while okTxt remains enrolled and finishes sending with caption.
-    await act(async () => {
-      bigGate.reject(err413());
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(cardFor(renderer, bigLog)?.props.canUseOriginal).toBe(true));
-    expect(cardFor(renderer, okTxt)?.props.canUseOriginal).toBe(false);
-
-    await act(async () => {
-      okGate.resolve({ content_uri: 'mxc://mindroom/small' });
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(mxState.sendMessage).toHaveBeenCalledTimes(2));
-    expect(mxState.sendMessage.mock.calls.map((c) => (c[1] as { body: string }).body)).toEqual([
-      'small.txt',
-      'Here are the logs',
-    ]);
+    await act(async () => bigGate.reject(err413()));
+    expect(cardFor(renderer, bigLog)?.props.canUseOriginal).toBe(true);
+    expect(cardFor(renderer, okTxt)?.props.canUseOriginal).toBe(true);
+    expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+      customEditorState.editor,
+      [{ type: 'paragraph', children: [{ text: 'Here are the logs' }] }]
+    );
+    await act(async () => okGate.resolve({ content_uri: 'mxc://mindroom/small' }));
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
 
     const bigCard = cardFor(renderer, bigLog)!;
     await act(async () => bigCard.props.onCompressToZip(bigCard.props.fileItem));
     await vi.waitFor(() => {
       const staged = store.get(roomIdToUploadItemsAtomFamily(ROOM_ID));
-      expect(staged).toHaveLength(1);
-      expect(staged[0]?.originalFile.name).toBe('huge.log.zip');
-      expect(staged[0]?.compression).toEqual({ status: 'compressed', originalSize: bigLog.size });
+      expect(staged).toHaveLength(2);
+      expect(
+        staged.find(({ originalFile }) => originalFile.name === 'huge.log.zip')?.compression
+      ).toEqual({
+        status: 'compressed',
+        originalSize: bigLog.size,
+      });
     });
 
     // Single-file Send -> 413 with no caption also completes cleanly and releases enrollment.

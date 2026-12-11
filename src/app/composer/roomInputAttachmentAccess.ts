@@ -7,7 +7,8 @@ import {
   type Upload,
 } from '../matrix/state/upload';
 import { canZipOversizedFile } from '../lib/media/mediaCompressionEligibility';
-import { toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
+import { isTooLargeError, toMatrixUploadError, type TUploadContent } from '../matrix/matrix';
+import type { RoomInputSendSessionState } from './roomInputSendSession';
 
 export const MEDIA_UPLOAD_SIZE_KEY = 'm.upload.size' as const;
 
@@ -68,6 +69,76 @@ export type RoomInputAttachmentAccess = {
   clearEnrollment: (files: TUploadContent[]) => void;
   protectPasteItems: (items: TUploadItem[]) => () => void;
   subscribe: (listener: () => void) => () => void;
+};
+
+type AttachmentOwner = {
+  roomId: string;
+  uploads?: Upload[];
+  composer: { attachments: RoomInputAttachmentAccess };
+};
+
+export const getSessionUploads = ({
+  roomId,
+  uploads,
+  composer,
+}: AttachmentOwner): [Upload[], TUploadContent[]] => {
+  const { staged, enrolled, uploads: current } = composer.attachments.snapshot(roomId);
+  return [uploads ?? current, [...staged, ...enrolled].map(({ file }) => file)];
+};
+
+/** Move a claim to the adopting composer, leaving files already on its board in place. */
+export const transferUploadClaims = (
+  previous: RoomInputAttachmentAccess,
+  next: RoomInputAttachmentAccess,
+  roomId: string,
+  items: TUploadItem[]
+) => {
+  if (previous === next || items.length === 0) return;
+  const staged = new Map(next.snapshot(roomId).staged.map((item) => [item.file, item]));
+  const move: TUploadContent[] = [];
+  const keep: TUploadContent[] = [];
+  for (const { file } of items) (staged.has(file) ? keep : move).push(file);
+  previous.release(roomId, move);
+  if (keep.length) previous.clearEnrollment(keep);
+  const adopted = items.map((item) => staged.get(item.file) ?? item);
+  next.append(roomId, adopted);
+  next.enroll(adopted);
+};
+
+type SessionAttachments = AttachmentOwner &
+  Pick<
+    RoomInputSendSessionState,
+    'orderedFiles' | 'sentFiles' | 'failedFiles' | 'holdTextOnFailure' | 'firstSendStarted'
+  >;
+
+export const isReleasableTooLargeItem = (
+  item: TUploadItem | undefined,
+  upload: Upload | undefined
+): boolean =>
+  item !== undefined &&
+  item.metadata.mindroomPasteAttachment === undefined &&
+  upload?.status === UploadStatus.Error &&
+  isTooLargeError(upload.error);
+
+// Too-large (413 / M_TOO_LARGE) ordinary uploads cannot be retried as-is: release them from the
+// active send session while keeping them staged on the board so Compress (.zip) is available
+// immediately. Large paste attachments are not zip-eligible and keep their existing enrollment.
+export const releaseTooLargeUploads = (session: SessionAttachments, paneWatched: boolean) => {
+  if (paneWatched && session.holdTextOnFailure && !session.firstSendStarted) return false;
+  const { staged, enrolled, uploads } = session.composer.attachments.snapshot(session.roomId);
+  const itemsByFile = new Map([...enrolled, ...staged].map((item) => [item.file, item]));
+  const uploadMap = new Map((session.uploads ?? uploads).map((upload) => [upload.file, upload]));
+  const droppedFiles = session.orderedFiles.filter(
+    (file) =>
+      !session.sentFiles.has(file) &&
+      isReleasableTooLargeItem(itemsByFile.get(file), uploadMap.get(file))
+  );
+  if (droppedFiles.length === 0) return false;
+  const dropped = new Set(droppedFiles);
+  session.orderedFiles = session.orderedFiles.filter((file) => !dropped.has(file));
+  droppedFiles.forEach((file) => session.failedFiles.delete(file));
+  session.composer.attachments.clearEnrollment(droppedFiles);
+  return true;
 };
 
 /** Whether `textContent` references a large-paste marker belonging to any item in `items`. */

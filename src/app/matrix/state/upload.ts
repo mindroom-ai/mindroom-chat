@@ -4,7 +4,7 @@
  * does; `{ progress }`, `{ mxc }`, and `{ error }` report the outcome directly. `TUploadItem` is a
  * file staged for upload with what is sent for it.
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import { atom, useAtomValue, useStore, type Atom, type WritableAtom } from 'jotai';
 import type { MatrixClient, MatrixError, UploadProgress, UploadResponse } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -196,14 +196,6 @@ export const useBindUploadAtom = (
 ): BoundUpload => {
   const store = useStore();
   const upload = useAtomValue(uploadAtom);
-  const requestRef = useRef<Promise<UploadResponse>>(undefined);
-
-  useEffect(
-    () => () => {
-      requestRef.current = undefined;
-    },
-    [uploadAtom]
-  );
 
   const startUpload = useCallback(async (): Promise<void> => {
     const current = store.get(uploadAtom);
@@ -221,7 +213,6 @@ export const useBindUploadAtom = (
       hideFilename,
       onPromise: (promise) => {
         request = promise;
-        requestRef.current = request;
         store.set(uploadAtom, { promise: request });
       },
       onProgress: (progress) => {
@@ -236,11 +227,9 @@ export const useBindUploadAtom = (
 
   const cancelUpload = useCallback(async (): Promise<void> => {
     const current = store.get(uploadAtom);
-    const request = requestRef.current;
-    requestRef.current = undefined;
     if (current.status !== UploadStatus.Loading) return;
     store.set(uploadAtom, { status: UploadStatus.Idle });
-    client.cancelUpload(request === current.promise ? request : current.promise);
+    client.cancelUpload(current.promise);
   }, [client, store, uploadAtom]);
 
   return { upload, startUpload, cancelUpload };

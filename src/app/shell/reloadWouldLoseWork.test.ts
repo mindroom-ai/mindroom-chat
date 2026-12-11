@@ -2,6 +2,7 @@ import { createStore } from 'jotai';
 import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { activeCallAtom, type ActiveCall } from '../calls/callStore';
+import { createPendingSubmissionLifecycle } from '../composer/pendingSubmissions';
 import {
   detachedDictationSendsAtom,
   getRoomInputDraftKey,
@@ -107,5 +108,23 @@ describe('reloadWouldLoseWork', () => {
     expect(reloadWouldLoseWork(store, client({ room: [EventStatus.SENDING] }))).toBe(true);
     expect(reloadWouldLoseWork(store, client({ room: [EventStatus.NOT_SENT] }))).toBe(true);
     expect(reloadWouldLoseWork(store, client({ thread: [EventStatus.QUEUED] }))).toBe(true);
+  });
+
+  it('loses a held submission even without an active upload or unsent local echo', () => {
+    const store = createStore();
+    const mx = client();
+    const roomId = '!room:example.org';
+    const submission = createPendingSubmissionLifecycle(
+      store,
+      mx,
+      { submissionId: 'held', roomId, origin: 'room', composerContext: { roomId }, mode: 'room' },
+      { body: 'Caption', msgtype: 'm.text' },
+      { cancel: () => {}, onAccountExit: () => {} }
+    );
+    submission.publish({ phase: 'failed', orderedFiles: [] });
+    expect(reloadWouldLoseWork(store, mx)).toBe(true);
+    expect(reloadWouldLoseWork(store, client())).toBe(false);
+    submission.clear();
+    expect(reloadWouldLoseWork(store, mx)).toBe(false);
   });
 });

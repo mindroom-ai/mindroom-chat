@@ -7,7 +7,6 @@ import {
   getSubmissionMarker,
   getTextRelationForSendSession,
   getUploadRelationForSendSession,
-  isRoomInputSendSessionStalled,
   resolveRoomInputSendStep,
   RoomInputSendSessionState,
 } from './roomInputSendSession';
@@ -40,7 +39,7 @@ const plainReplyDraft = (eventId = '$reply'): IReplyDraft => ({
 });
 
 describe('roomInputSendSession', () => {
-  it('holds a new thread caption for the pane on upload or root send failure only when requested', () => {
+  it('holds a captured thread caption on upload or root send failure only when requested', () => {
     const root = createFile('root.png');
     const other = createFile('other.png');
     const files = [root, other];
@@ -55,14 +54,21 @@ describe('roomInputSendSession', () => {
     const held = make(true);
     const ordinary = make();
     expect(held.submissionId).toBe('captured-at-send');
-    expect(resolveRoomInputSendStep(held, uploads, files)).toEqual({ kind: 'wait' });
-    expect(isRoomInputSendSessionStalled(held, uploads, files)).toBe(true);
+    expect(resolveRoomInputSendStep(held, uploads, files)).toMatchObject({
+      kind: 'failed',
+      retryUploads: [root],
+      retrySend: false,
+      sendTextOnly: true,
+    });
     expect(
-      isRoomInputSendSessionStalled(held, [errorUpload(root), loadingUpload(other)], files)
-    ).toBe(false);
+      resolveRoomInputSendStep(held, [errorUpload(root), loadingUpload(other)], files)
+    ).toEqual({ kind: 'wait' });
     expect(resolveRoomInputSendStep(ordinary, uploads, files)).toEqual({ kind: 'send-text' });
     for (const session of [held, ordinary]) session.blockedRoot = true;
-    expect(resolveRoomInputSendStep(held, uploads, files)).toEqual({ kind: 'wait' });
+    expect(resolveRoomInputSendStep(held, uploads, files)).toMatchObject({
+      kind: 'failed',
+      retrySend: true,
+    });
     expect(resolveRoomInputSendStep(ordinary, uploads, files)).toEqual({ kind: 'send-text' });
   });
 
@@ -474,7 +480,7 @@ describe('roomInputSendSession', () => {
         [successUpload(first), errorUpload(second)],
         [first, second]
       )
-    ).toEqual({ kind: 'wait' });
+    ).toMatchObject({ kind: 'failed', retrySend: true, retryUploads: [second] });
   });
 
   it('sends the caption on its own while the root attachment waits for a retry of its upload', () => {
@@ -491,10 +497,12 @@ describe('roomInputSendSession', () => {
     expect(relation?.['m.in_reply_to']?.event_id).toBe('$reply');
 
     session.textPending = false;
-    expect(resolveRoomInputSendStep(session, [errorUpload(first)], [first])).toEqual({
-      kind: 'wait',
+    expect(resolveRoomInputSendStep(session, [errorUpload(first)], [first])).toMatchObject({
+      kind: 'failed',
+      retryUploads: [first],
+      retrySend: false,
+      sendTextOnly: false,
     });
-    expect(isRoomInputSendSessionStalled(session, [errorUpload(first)], [first])).toBe(true);
   });
 
   it('sends the caption on its own while a root whose send failed waits to be sent again', () => {
@@ -506,10 +514,12 @@ describe('roomInputSendSession', () => {
       kind: 'send-text',
     });
     session.textPending = false;
-    expect(resolveRoomInputSendStep(session, [successUpload(first)], [first])).toEqual({
-      kind: 'wait',
+    expect(resolveRoomInputSendStep(session, [successUpload(first)], [first])).toMatchObject({
+      kind: 'failed',
+      retryUploads: [],
+      retrySend: true,
+      sendTextOnly: false,
     });
-    expect(isRoomInputSendSessionStalled(session, [successUpload(first)], [first])).toBe(true);
   });
 
   // MindRoom holds a submission only briefly after its last event: a photo sent while a long
@@ -585,30 +595,30 @@ describe('roomInputSendSession', () => {
 
     // An upload still running: the session goes on by itself.
     expect(
-      isRoomInputSendSessionStalled(
+      resolveRoomInputSendStep(
         session,
         [loadingUpload(first), errorUpload(second)],
         [first, second]
       )
-    ).toBe(false);
+    ).not.toMatchObject({ kind: 'failed' });
     // Only a failed upload and a failed send are left: both wait for a retry.
     session.failedFiles.add(first);
     expect(
-      isRoomInputSendSessionStalled(
+      resolveRoomInputSendStep(
         session,
         [successUpload(first), errorUpload(second)],
         [first, second]
       )
-    ).toBe(true);
+    ).toMatchObject({ kind: 'failed', retrySend: true, retryUploads: [second] });
     // A file ready to send is progress.
     session.failedFiles.clear();
     expect(
-      isRoomInputSendSessionStalled(
+      resolveRoomInputSendStep(
         session,
         [successUpload(first), errorUpload(second)],
         [first, second]
       )
-    ).toBe(false);
+    ).not.toMatchObject({ kind: 'failed' });
   });
 });
 
@@ -627,7 +637,7 @@ const sendWhatCanGo = (
   const sent: SentEvent[] = [];
   for (;;) {
     const step = resolveRoomInputSendStep(session, uploads, activeFiles);
-    if (step.kind === 'wait' || step.kind === 'complete') return sent;
+    if (step.kind === 'wait' || step.kind === 'failed' || step.kind === 'complete') return sent;
     const sending = step.kind === 'send-upload' ? step.file : undefined;
     const marker = getSubmissionMarker(session, uploads, activeFiles, sending);
     if (step.kind === 'send-text') {

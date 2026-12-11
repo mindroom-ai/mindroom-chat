@@ -129,6 +129,15 @@ export const ComposerDock = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
+export const ComposerDockBody = style({
+  minBlockSize: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  rowGap: config.space.S100,
+  selectors: { '&[hidden]': { display: 'none' } },
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+});
+
 // A zero-height anchor over the list, immediately above the in-flow composer.
 export const ComposerNoticeAnchor = style({ position: 'relative', flexShrink: 0 });
 

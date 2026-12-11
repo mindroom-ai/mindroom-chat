@@ -150,15 +150,16 @@ export const prepareDeferredPendingSubmission = async ({
       if (!result || result.aborted || isAborted() || !canSend()) return;
       items = result.uploadedItems;
       const failed = selected().filter((item) => !items.some(({ file }) => file === item.file));
-      // A failed paste still on the board can be retried in the pane. A missing card cannot.
-      if (result.missingPasteMarker && (!paneOpened || !hasPasteMarkerInText(textContent, failed)))
-        return;
-      if (!paneOpened || failed.length === 0) break;
+      // A failed paste still on the board can be retried. A missing card cannot.
+      if (result.missingPasteMarker && !hasPasteMarkerInText(textContent, failed)) return;
+      if (failed.length === 0) break;
       if (!canRecover()) return;
       const errors = failed.flatMap((item) => {
         const upload = store.get(roomUploadAtomFamily(item.file));
         return upload.status === UploadStatus.Error ? [upload.error] : [];
       });
+      // Without the pane, return the caption and leave the file staged for Compress.
+      if (!paneOpened && errors.some(isTooLargeError)) return;
       waiting = true;
       const choice = new Promise<'retry' | 'text-only'>((resolve) =>
         lifecycle.publish({

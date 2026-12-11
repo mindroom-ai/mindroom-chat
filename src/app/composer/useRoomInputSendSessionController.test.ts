@@ -140,6 +140,7 @@ const TestHarness = ({
   clearReplyDraft,
   restoreComposerFallbackForRoom,
   threadId,
+  threadingEnabled,
   forkFrom,
   takeRootModelDraft,
   restoreRootModelDraft,
@@ -163,6 +164,7 @@ const TestHarness = ({
   clearReplyDraft: Mock;
   restoreComposerFallbackForRoom: Mock;
   threadId?: string;
+  threadingEnabled?: boolean;
   forkFrom?: ThreadForkRef;
   takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
   restoreRootModelDraft?: (room: any, content: ThreadModelContent) => void;
@@ -249,6 +251,7 @@ const TestHarness = ({
     } as never,
     roomId,
     threadId,
+    threadingEnabled,
     forkFrom,
     replyDraft,
     clearReplyDraft,
@@ -282,6 +285,7 @@ const TestHarness = ({
 const renderHarness = (
   options: {
     threadId?: string;
+    threadingEnabled?: boolean;
     retryUpload?: (item: TUploadItem) => void;
     forkFrom?: ThreadForkRef;
     onRoomMessageSent?: (eventId: string) => boolean | void;
@@ -328,6 +332,7 @@ const renderHarness = (
     restoreComposerFallbackForRoom,
     onRoomMessageSent: options.onRoomMessageSent,
     retryUpload: options.retryUpload,
+    threadingEnabled: options.threadingEnabled,
     forkFrom: options.forkFrom,
     takeRootModelDraft: options.takeRootModelDraft,
     restoreRootModelDraft: options.restoreRootModelDraft,
@@ -469,6 +474,83 @@ describe('pending submissions', () => {
     if (upload.status === UploadStatus.Success)
       getDefaultStore().set(uploadAtom, { mxc: upload.mxc });
   };
+
+  it.each([
+    { mode: 'existing-thread', outcome: 'retry', threadId: '$thread', threadingEnabled: true },
+    { mode: 'room', outcome: 'text-only', threadId: undefined, threadingEnabled: false },
+  ])(
+    'holds the $mode caption on upload failure until $outcome',
+    async ({ mode, outcome, threadId, threadingEnabled }) => {
+      const retryUpload = vi.fn();
+      const { api, mx, unmount } = renderHarness({ threadId, threadingEnabled, retryUpload });
+      const open = vi.fn(() => true);
+      const { file, started } = start(api, 'caption', open);
+      await started;
+      await act(async () => changeUpload(api, prepErrorUpload(file)));
+
+      const pending = readPendingSubmission(mx as never, id);
+      expect(open).not.toHaveBeenCalled();
+      expect(mx.sendMessage).not.toHaveBeenCalled();
+      expect(pending).toMatchObject({
+        mode,
+        phase: 'failed',
+        orderedFiles: [file],
+        firstSendStarted: false,
+        retry: expect.any(Function),
+        sendTextOnly: expect.any(Function),
+        cancel: expect.any(Function),
+      });
+      if (outcome === 'retry') {
+        await act(async () => pending?.retry?.());
+        expect(retryUpload).toHaveBeenCalledExactlyOnceWith(createUploadItem(file));
+        expect(mx.sendMessage).not.toHaveBeenCalled();
+        await act(async () => changeUpload(api, successUpload(file)));
+        expect(sentBodies(mx)).toEqual([file.name, 'caption']);
+      } else {
+        await act(async () => pending?.sendTextOnly?.());
+        expect(sentBodies(mx)).toEqual(['caption']);
+        expect(api.selectedFilesRef.current).toEqual([createUploadItem(file)]);
+      }
+      expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+      unmount();
+    }
+  );
+
+  it.each(['attachment', 'text only'])(
+    'keeps the picked model on pane Retry for a failed %s root',
+    async (root) => {
+      const model = threadModelContent('@router:example.org', 'DEV1', 'sonnet@high');
+      const takeRootModelDraft = vi.fn(() => model);
+      const { api, mx, unmount } = renderHarness({ takeRootModelDraft });
+      const { file, promote, started } = start(api);
+      await started;
+      mx.sendMessage.mockRejectedValueOnce(new Error('send refused'));
+      if (root === 'attachment') {
+        await act(async () => changeUpload(api, successUpload(file)));
+      } else {
+        await act(async () => changeUpload(api, prepErrorUpload(file)));
+        await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
+      }
+
+      const pending = readPendingSubmission(mx as never, id);
+      expect(pending).toMatchObject({ phase: 'failed', retry: expect.any(Function) });
+      expect(promote).not.toHaveBeenCalled();
+      await act(async () => pending?.retry?.());
+      const body = root === 'attachment' ? file.name : 'caption';
+      expect(mx.sendMessage.mock.calls.slice(0, 2).map(([, content]) => content)).toMatchObject([
+        { body, ...model },
+        { body, ...model },
+      ]);
+      expect(sentBodies(mx)).toEqual(
+        root === 'attachment' ? [body, body, 'caption'] : [body, body]
+      );
+      if (root === 'attachment')
+        expect(mx.sendMessage.mock.lastCall?.[1]).not.toHaveProperty(THREAD_MODEL_KEY);
+      expect(takeRootModelDraft).toHaveBeenCalledTimes(1);
+      expect(readPendingSubmission(mx as never, id)).toBeUndefined();
+      unmount();
+    }
+  );
 
   it.each(['offline', 'too large'])(
     'holds a ready root when its sibling fails: %s',

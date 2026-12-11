@@ -68,6 +68,9 @@ const clientState = (mx: MatrixClient) => {
 export const readPendingSubmission = (mx: MatrixClient, id?: string) =>
   id ? clients.get(mx)?.entries.get(id)?.snapshot : undefined;
 
+export const hasPendingSubmissions = (mx: MatrixClient): boolean =>
+  (clients.get(mx)?.entries.size ?? 0) > 0;
+
 export const clearPendingSubmission = (mx: MatrixClient, id: string, owner?: Owner) => {
   const state = clients.get(mx);
   const entry = state?.entries.get(id);
@@ -170,7 +173,7 @@ const submissionCaption = (content?: IContent) => {
   return caption.length > 400 ? `${caption.slice(0, 400)}…` : caption;
 };
 
-export const hasSubmissionPasteMarker = (content?: IContent) =>
+const hasSubmissionPasteMarker = (content?: IContent) =>
   [content?.body, content?.formatted_body].some(
     (text) => typeof text === 'string' && findPasteMarkersInText(text).length > 0
   );
@@ -191,7 +194,6 @@ export const createPendingSubmissionLifecycle = (
     clear: () => clearPendingSubmission(mx, id, owner),
     publish: ({
       firstSendStarted = false,
-      hideCancel = false,
       retry,
       sendTextOnly,
       ...state
@@ -200,7 +202,6 @@ export const createPendingSubmissionLifecycle = (
       'captionPreview' | 'canSendTextOnly' | 'cancel' | 'firstSendStarted'
     > & {
       firstSendStarted?: boolean;
-      hideCancel?: boolean;
     }) => {
       if (previous && readPendingSubmission(mx, id) !== previous) return;
       if (
@@ -223,7 +224,7 @@ export const createPendingSubmissionLifecycle = (
         captionPreview,
         firstSendStarted,
         canSendTextOnly: Boolean(textOnly),
-        cancel: !firstSendStarted && !hideCancel ? guard(owner.cancel) : undefined,
+        cancel: !firstSendStarted ? guard(owner.cancel) : undefined,
         retry: state.phase === 'failed' ? guard(retry) : undefined,
         sendTextOnly: textOnly ? guard(textOnly) : undefined,
       };

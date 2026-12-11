@@ -5,6 +5,7 @@
 import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { createStore } from 'jotai';
 import { activeCallAtom } from '../calls/callStore';
+import { hasPendingSubmissions } from '../composer/pendingSubmissions';
 import { composersHoldUnsavedWork } from '../composer/roomInputDrafts';
 
 type JotaiStore = ReturnType<typeof createStore>;
@@ -32,4 +33,6 @@ export const reloadWouldLoseWork = (store: JotaiStore, mx: MatrixClient | undefi
   store.get(activeCallAtom) !== undefined ||
   composersHoldUnsavedWork(store) ||
   (mx !== undefined &&
-    (mx.getCurrentUploads().length > 0 || mx.getRooms().some(holdsUnsentMessages)));
+    (hasPendingSubmissions(mx) ||
+      mx.getCurrentUploads().length > 0 ||
+      mx.getRooms().some(holdsUnsentMessages)));

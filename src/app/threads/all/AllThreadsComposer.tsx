@@ -342,7 +342,7 @@ export function AllThreadsComposer({
       {pane.id && (
         <PendingSubmissionPane mx={mx} submissionId={pane.id} pane={pane.actions} docked />
       )}
-      <div hidden={!!pane.id}>
+      <div className={css.ComposerDockBody} hidden={!!pane.id}>
         <div className={css.ComposerTargetBar}>
           {useDropdown ? (
             picker

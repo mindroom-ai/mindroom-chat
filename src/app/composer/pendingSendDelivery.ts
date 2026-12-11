@@ -1,62 +1,203 @@
 import type { createStore } from 'jotai';
-import type { IContent, MatrixClient } from 'matrix-js-sdk';
-import { isTooLargeError, type TUploadContent } from '../matrix/matrix';
-import { type TUploadItem, type Upload, UploadStatus } from '../matrix/state/upload';
+import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
+import type { Descendant } from 'slate';
+import type { TUploadContent } from '../matrix/matrix';
+import type { ThreadModelContent } from '../matrix/protocol/threadModel';
+import type { TUploadItem } from '../matrix/state/upload';
 import {
   createPendingSubmissionLifecycle,
-  hasSubmissionPasteMarker,
-  type PendingSubmissionSnapshot,
   type SubmissionIdentity,
   type SubmissionProjection,
 } from './pendingSubmissions';
-import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
-import type { RoomInputSendSessionState } from './roomInputSendSession';
+import { transferUploadClaims, type RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
+import {
+  getRoomInputSendMode,
+  type RoomInputSendFailure,
+  type RoomInputSendSessionState,
+} from './roomInputSendSession';
+import type {
+  RoomInputSendContext,
+  StartRoomInputSendSessionOptions,
+} from './useRoomInputSendSessionController';
 
-type PendingSend = Pick<
-  RoomInputSendSessionState,
-  | 'submissionId'
-  | 'mode'
-  | 'orderedFiles'
-  | 'textPending'
-  | 'firstSendStarted'
-  | 'rootEventId'
-  | 'blockedRoot'
-  | 'failedFiles'
-  | 'holdTextOnFailure'
-  | 'cancelled'
-> &
-  Pick<SubmissionIdentity, 'roomId' | 'composerContext' | 'stagedDraftKey'> & {
+type Store = ReturnType<typeof createStore>;
+export type ComposerContext = Pick<RoomInputSendContext, 'roomId' | 'threadId'>;
+
+export type CapturedDraftOwner = {
+  restoreText: (context: ComposerContext, fragment: Descendant[]) => void;
+  restoreStoredText?: (roomId: string, fragment: Descendant[], threadId?: string) => void;
+  restoreRootModelDraft?: (room: Room, content: ThreadModelContent) => void;
+};
+
+export const restoreCapturedDraft = (
+  {
+    composer,
+    composerContext,
+    room,
+    fragment,
+    rootModel,
+  }: {
+    composer: CapturedDraftOwner;
+    composerContext: ComposerContext;
+    room: Room;
+    fragment?: Descendant[];
+    rootModel?: ThreadModelContent | null;
+  },
+  accountExit = false
+) => {
+  if (!accountExit && rootModel) composer.restoreRootModelDraft?.(room, rootModel);
+  if (!fragment) return;
+  if (accountExit)
+    composer.restoreStoredText?.(composerContext.roomId, fragment, composerContext.threadId);
+  else composer.restoreText(composerContext, fragment);
+};
+
+export type QueuedSend = {
+  start: () => void;
+  adoptFiles: (attachments: RoomInputAttachmentAccess) => void;
+  files?: TUploadContent[];
+  skipFiles: TUploadContent[];
+};
+
+type QueuedOptions = StartRoomInputSendSessionOptions & {
+  context: RoomInputSendContext;
+  composerContext: ComposerContext;
+};
+
+/** Owns the file claims and pending row until the queued submission is dispatched. */
+export const enqueuePendingSend = (
+  store: Store,
+  mx: MatrixClient,
+  options: QueuedOptions,
+  {
+    queue,
+    composer,
+    items,
+    openPane,
+    start,
+    notify,
+  }: {
+    queue: QueuedSend[];
+    composer: CapturedDraftOwner & { attachments: RoomInputAttachmentAccess };
+    items?: TUploadItem[];
+    openPane: (id: string, items: TUploadItem[]) => boolean;
+    start: (options: QueuedOptions, files?: TUploadContent[]) => Promise<void> | undefined;
+    notify: () => void;
+  }
+) => {
+  const { submissionId, projection, context, composerContext, textContent } = options;
+  const { roomId, room } = context;
+  const files = items?.map(({ file }) => file);
+  let claimOwner = composer.attachments;
+  const release = () => {
+    if (files?.length) claimOwner.clearEnrollment(files);
+  };
+  let pending: ReturnType<typeof createPendingSubmissionLifecycle> | undefined;
+  let queuedProjection = projection;
+  const entry: QueuedSend = {
+    files,
+    skipFiles: [...(options.skipFiles ?? [])],
+    adoptFiles: (next) => {
+      if (claimOwner === next || !files?.length) return;
+      const staged = claimOwner.snapshot(roomId).staged.filter(({ file }) => files.includes(file));
+      transferUploadClaims(claimOwner, next, roomId, staged);
+      claimOwner = next;
+    },
+    start: () => {
+      // Delivery takes over enrollment synchronously, if the file is still on its board.
+      release();
+      start({ ...options, projection: queuedProjection, skipFiles: entry.skipFiles }, files)?.catch(
+        (error: unknown) => {
+          pending?.clear();
+          // eslint-disable-next-line no-console
+          console.warn('[room-input] could not send the queued message', error);
+        }
+      );
+    },
+  };
+  queue.push(entry);
+  if (items?.length) claimOwner.enroll(items);
+  if (submissionId && projection && items && files) {
+    const cancel = (accountExit = false) => {
+      const index = queue.indexOf(entry);
+      if (index === -1) return;
+      queue.splice(index, 1);
+      release();
+      // Older queued callers may still read the board at dispatch.
+      queue.forEach((other) => other.skipFiles.push(...files));
+      pending?.clear();
+      restoreCapturedDraft(
+        {
+          composer,
+          composerContext,
+          room,
+          fragment: options.composerFallback,
+          rootModel: options.rootModel,
+        },
+        accountExit
+      );
+      options.onTextConsumed?.();
+      notify();
+    };
+    pending = createPendingSubmissionLifecycle(
+      store,
+      mx,
+      {
+        submissionId,
+        origin: projection.origin,
+        roomId,
+        composerContext,
+        stagedDraftKey: options.originDraft?.stagedDraftKey,
+        mode: getRoomInputSendMode({
+          ...context,
+          attachmentCount: files.length,
+          hasText: Boolean(textContent),
+        }),
+      },
+      textContent,
+      { cancel: () => cancel(), onAccountExit: () => cancel(true) }
+    );
+    pending.publish({ phase: 'uploading', orderedFiles: files });
+    // Decide at capture, not at dispatch.
+    queuedProjection = {
+      ...projection,
+      paneOpened: projection.paneOpened ?? openPane(submissionId, items),
+    };
+  }
+  notify();
+};
+
+export type PendingDeliveryUpdate = 'uploading' | 'sending' | 'sent' | RoomInputSendFailure;
+
+type PendingSend = Omit<SubmissionIdentity, 'origin'> &
+  Pick<
+    RoomInputSendSessionState,
+    | 'orderedFiles'
+    | 'firstSendStarted'
+    | 'rootEventId'
+    | 'blockedRoot'
+    | 'cancelled'
+    | 'failedFiles'
+  > & {
     textContent?: IContent;
-    projection?: SubmissionProjection;
     composer: { attachments: RoomInputAttachmentAccess; retryUpload?: (item: TUploadItem) => void };
     releasedFiles?: TUploadContent[];
     error?: unknown;
-    publish?: (phase: PendingSubmissionSnapshot['phase'], error?: unknown) => void;
   };
 
 export const bindPendingSend = (
-  store: ReturnType<typeof createStore>,
+  store: Store,
   mx: MatrixClient,
   session: PendingSend,
   { origin }: SubmissionProjection,
-  {
-    wake,
-    abort,
-    uploads,
-  }: { wake: () => void; abort: (accountExit: boolean) => void; uploads: () => Upload[] }
+  { wake, abort }: { wake: () => void; abort: (accountExit: boolean) => void }
 ) => {
+  const { submissionId, roomId, composerContext, stagedDraftKey, mode, textContent } = session;
   const lifecycle = createPendingSubmissionLifecycle(
     store,
     mx,
-    {
-      submissionId: session.submissionId,
-      roomId: session.roomId,
-      composerContext: session.composerContext,
-      stagedDraftKey: session.stagedDraftKey,
-      mode: session.mode,
-      origin,
-    },
-    session.textContent,
+    { submissionId, roomId, composerContext, stagedDraftKey, mode, origin },
+    textContent,
     {
       cancel: () => {
         if (!session.firstSendStarted) abort(false);
@@ -65,56 +206,44 @@ export const bindPendingSend = (
       onPaneClosed: wake,
     }
   );
-  const hasPasteMarker = hasSubmissionPasteMarker(session.textContent);
-  session.publish = (phase, error) => {
+  return (update: PendingDeliveryUpdate) => {
     if (session.cancelled) return;
     const { firstSendStarted, orderedFiles, rootEventId } = session;
-    const failedSends = session.failedFiles.size > 0;
-    const recoverable =
-      phase === 'failed' &&
-      (session.projection?.paneOpened || failedSends || (!firstSendStarted && !hasPasteMarker));
-    const retryable =
-      recoverable && session.composer.retryUpload
-        ? uploads().filter(
-            (upload) =>
-              upload.status === UploadStatus.Error &&
-              orderedFiles.includes(upload.file) &&
-              !isTooLargeError(upload.error)
-          )
-        : [];
+    const state = { firstSendStarted, orderedFiles, rootEventId };
+    if (typeof update === 'string') {
+      lifecycle.publish({ ...state, phase: update });
+      return;
+    }
+    const retryUploads = session.composer.retryUpload && update.retryUploads.length > 0;
     lifecycle.publish({
-      phase,
-      error,
-      firstSendStarted,
-      orderedFiles,
-      rootEventId,
-      hideCancel: phase === 'failed' && !recoverable,
+      ...state,
+      phase: 'failed',
+      error: session.error ?? update.error,
       retry:
-        recoverable && (session.blockedRoot || failedSends || retryable.length > 0)
+        update.retrySend || retryUploads
           ? () => {
               session.blockedRoot = false;
               session.failedFiles.clear();
               session.error = undefined;
-              session.composer.attachments.snapshot(session.roomId).staged.forEach((item) => {
-                if (retryable.some(({ file }) => file === item.file))
-                  session.composer.retryUpload?.(item);
+              const { attachments, retryUpload } = session.composer;
+              attachments.snapshot(roomId).staged.forEach((item) => {
+                if (update.retryUploads.includes(item.file)) retryUpload?.(item);
               });
               wake();
             }
           : undefined,
-      sendTextOnly:
-        recoverable && session.textPending
-          ? () => {
-              if (session.firstSendStarted) return;
-              session.releasedFiles = orderedFiles;
-              session.orderedFiles = [];
-              session.blockedRoot = false;
-              session.failedFiles.clear();
-              session.holdTextOnFailure = false;
-              session.composer.attachments.clearEnrollment([...orderedFiles]);
-              wake();
-            }
-          : undefined,
+      sendTextOnly: update.sendTextOnly
+        ? () => {
+            if (session.firstSendStarted) return;
+            session.releasedFiles = orderedFiles;
+            session.orderedFiles = [];
+            session.blockedRoot = false;
+            session.failedFiles.clear();
+            session.error = undefined;
+            session.composer.attachments.clearEnrollment(orderedFiles);
+            wake();
+          }
+        : undefined,
     });
   };
 };
