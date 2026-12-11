@@ -68,9 +68,12 @@ const trackMessageSends = (page: Page) => {
 };
 
 const holdFirstUpload = async (page: Page) => {
-  const { promise: held, resolve } = Promise.withResolvers<Route>();
+  let capture!: (route: Route) => void;
+  const held = new Promise<Route>((resolve) => {
+    capture = resolve;
+  });
   // Leave the first upload intercepted so the test decides when it finishes.
-  await page.route(MEDIA_UPLOAD, resolve, { times: 1 });
+  await page.route(MEDIA_UPLOAD, capture, { times: 1 });
   return { held };
 };
 
