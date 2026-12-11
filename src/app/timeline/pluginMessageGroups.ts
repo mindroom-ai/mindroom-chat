@@ -33,6 +33,7 @@ import {
   type PluginEvent,
 } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { forkPrefixThreadId } from './forkPrefixTimelineSet';
 import type { TimelineMessageData } from './message-rendering/types';
 import { continuesGroup, genuineReplyEventId } from './timelineRowFold';
@@ -269,7 +270,8 @@ export const createGroupedReplyAboveVirtualizer = <
   T extends { elementsCache: ReadonlyMap<VirtualItem['key'], Element> },
 >(
   virtualizer: T,
-  plan: PluginMessageGroupPlan
+  plan: PluginMessageGroupPlan,
+  scrollElement: HTMLElement | null
 ): T => {
   if (plan.byAnchor.size === 0) return virtualizer;
   // useThreadReplyAbove reads elementsCache, measurementsCache and _holdOffset.
@@ -277,16 +279,30 @@ export const createGroupedReplyAboveVirtualizer = <
     get(target, property): unknown {
       if (property !== 'elementsCache') return Reflect.get(target, property);
       const tiles = new Map(target.elementsCache);
+      const bounds = scrollElement && readableScrollBounds(scrollElement);
       for (const [id, tile] of target.elementsCache) {
         if (typeof id !== 'string') continue;
         const group = plan.byAnchor.get(id);
         if (!group) continue;
-        const anchorMessage = getEventElementById(tile, id);
+        const anchorTarget = getEventElementById(tile, id) ?? tile;
+        let anchorReadable: boolean | undefined;
         for (const {
           pluginEvent: { eventId },
         } of group.members.slice(1)) {
-          // A crashed group still exposes each row. A healthy group excludes tile dividers.
-          tiles.set(eventId, getEventElementById(tile, eventId) ? tile : (anchorMessage ?? tile));
+          if (getEventElementById(tile, eventId)) {
+            tiles.set(eventId, tile);
+          } else {
+            // A unified card does not expose each member. Wait for its trailing edge.
+            if (anchorReadable === undefined && bounds) {
+              const rect = anchorTarget.getBoundingClientRect();
+              anchorReadable =
+                rect.bottom > rect.top &&
+                rect.bottom > bounds.top &&
+                rect.bottom <= bounds.bottom + 1;
+            }
+            if (anchorReadable) tiles.set(eventId, anchorTarget);
+            else tiles.delete(eventId);
+          }
         }
       }
       return tiles;

@@ -75,6 +75,7 @@ import {
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
+  getEventElementById,
   isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -970,8 +971,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
   const replyAboveVirtualizer = useMemo(
-    () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups),
-    [virtualizer, pluginGroups]
+    () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
+    [virtualizer, pluginGroups, scrollElement]
   );
   const replyAbove = useThreadReplyAbove({
     viewKey,
@@ -1174,14 +1175,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const openMinimapEvent = useMemo<OpenRoomEventHandler>(() => {
     if (anchorByTail.size === 0) return handleOpenEvent;
     // Clicks still focus and reveal the original event. Scrubbing only scrolls to existing rows.
-    return (id, highlight, onScroll, options) =>
-      handleOpenEvent(
-        options?.updateFocus === false ? (anchorByTail.get(id) ?? id) : id,
-        highlight,
-        onScroll,
-        options
-      );
-  }, [handleOpenEvent, anchorByTail]);
+    return (id, highlight, onScroll, options) => {
+      const anchor = options?.updateFocus === false ? anchorByTail.get(id) : undefined;
+      const target = anchor && !getEventElementById(scrollRef.current, id) ? anchor : id;
+      return handleOpenEvent(target, highlight, onScroll, options);
+    };
+  }, [handleOpenEvent, anchorByTail, scrollRef]);
   const minimap = useRoomTimelineMinimap({
     threadEvents,
     scrollRef,

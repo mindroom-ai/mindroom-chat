@@ -370,30 +370,55 @@ const appendTile = (inner: HTMLElement, id: string) => {
   return { tile, head: append(id), append };
 };
 
-it.each(['healthy', 'fallback'])('maps the tail of a %s group to its readable bounds', (mode) => {
-  const inner = document.body.appendChild(document.createElement('div'));
+it.each([
+  { label: 'only the day divider is readable', top: 280, bottom: 350, exposed: false },
+  { label: 'only the top sliver is readable', top: 260, bottom: 290, exposed: false },
+  { label: 'the short group ends inside', top: 200, bottom: 270.5, exposed: true },
+  { label: 'the tall group ends inside', top: -140, bottom: 260, exposed: true },
+  { label: 'the group ends at the header', top: -30, bottom: 40, exposed: false },
+  { label: 'the group has no height', top: 200, bottom: 200, exposed: false },
+])('exposes a healthy group tail only at its readable edge: $label', ({ top, bottom, exposed }) => {
+  const scroller = document.body.appendChild(document.createElement('div'));
   try {
-    const { tile, head, append } = appendTile(inner, '$head');
+    scroller.style.scrollPaddingTop = '40px';
+    scroller.style.scrollPaddingBottom = '30px';
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
+    const { tile, head } = appendTile(scroller, '$head');
     const divider = document.createElement('div');
     divider.role = 'separator';
     tile.prepend(divider);
-    const fallback = mode === 'fallback' ? append('$tail') : null;
+    tile.getBoundingClientRect = () => new DOMRect(0, top - 30, 200, bottom - top + 30);
+    head.getBoundingClientRect = () => new DOMRect(0, top, 200, bottom - top);
     const plan = planPluginMessageGroups(rows([event('$head'), event('$tail')]), undefined);
     const virtualizer = { elementsCache: new Map([['$head', tile]]) };
-    const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan);
-    const target = grouped.elementsCache.get('$tail');
 
-    expect(target).toBe(fallback ? tile : head);
-    expect(target?.isConnected).toBe(true);
-    expect(inner.contains(target ?? null)).toBe(true);
-    expect(getEventElementById(target, '$tail')).toBe(fallback);
+    const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan, scroller);
+    expect(grouped.elementsCache.get('$tail')).toBe(exposed ? head : undefined);
     expect(virtualizer.elementsCache.has('$tail')).toBe(false);
+    const withoutScroller = createGroupedReplyAboveVirtualizer(virtualizer, plan, null);
+    expect(withoutScroller.elementsCache.has('$tail')).toBe(false);
   } finally {
-    inner.remove();
+    scroller.remove();
   }
 });
 
-it('withholds a finish receipt when only the day divider above the unread group is readable', async () => {
+it('uses the exact member bounds for mounted fallback rows, even without scroll bounds', () => {
+  const inner = document.createElement('div');
+  const { tile, head, append } = appendTile(inner, '$head');
+  const tail = append('$tail');
+  head.getBoundingClientRect = () => new DOMRect(0, 280, 200, 70);
+  tail.getBoundingClientRect = () => new DOMRect(0, 350, 200, 20);
+  const plan = planPluginMessageGroups(rows([event('$head'), event('$tail')]), undefined);
+  const virtualizer = { elementsCache: new Map([['$head', tile]]) };
+  const grouped = createGroupedReplyAboveVirtualizer(virtualizer, plan, null);
+  const target = grouped.elementsCache.get('$tail');
+
+  expect(target).toBe(tile);
+  expect(getEventElementById(target, '$tail')).toBe(tail);
+  expect(virtualizer.elementsCache.has('$tail')).toBe(false);
+});
+
+it('withholds a finish receipt until the unread group trailing edge is readable', async () => {
   const threadContent = withRelation('m.thread');
   const reply = event('$reply', {
     origin_server_ts: new Date(2025, 11, 31, 12).getTime(),
@@ -442,7 +467,8 @@ it('withholds a finish receipt when only the day divider above the unread group 
       ]),
       measurementsCache: [],
     },
-    plan
+    plan,
+    scroller
   );
   const list = {
     virtualizer,
@@ -472,6 +498,12 @@ it('withholds a finish receipt when only the day divider above the unread group 
       expect(onVisibleFinish).not.toHaveBeenCalled();
       groupTile.tile.getBoundingClientRect = () => new DOMRect(0, 230, 200, 100);
       groupTile.head.getBoundingClientRect = () => new DOMRect(0, 260, 200, 70);
+      await act(async () => {
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      groupTile.tile.getBoundingClientRect = () => new DOMRect(0, 160, 200, 100);
+      groupTile.head.getBoundingClientRect = () => new DOMRect(0, 190, 200, 70);
       await act(async () => {
         scroller.dispatchEvent(new Event('scroll'));
       });

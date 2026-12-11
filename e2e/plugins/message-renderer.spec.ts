@@ -645,6 +645,67 @@ test('scrubs to the anchor of a grouped human reply and reveals the reply on cli
     );
   }));
 
+test('scrubs to the mounted tail row of a crashed group', ({ browser }) =>
+  onBuild(browser, {}, async (page, data) => {
+    const { roomId, person, other } = data;
+    const rootId = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Minimap fallback test',
+    });
+    const reply = (body: string, batch?: string) =>
+      sendRoomMessage(HOMESERVER, other.accessToken, roomId, {
+        msgtype: 'm.text',
+        body,
+        'com.example.batch': batch,
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      });
+    for (let i = 1; i <= 7; i += 1) {
+      await reply(`Before ${i}.\nThe file is ready.\nReview is pending.`);
+    }
+    const head = await reply(`First fallback entry. ${'Review is pending. '.repeat(24)}`, 'crash');
+    const tail = await reply('Second fallback entry', 'crash');
+    for (let i = 1; i <= 7; i += 1) {
+      await reply(`After ${i}.\nThe file is ready.\nReview is pending.`);
+    }
+    await signIn(page, data);
+    await page.goto(threadPath({ ...data, rootId }));
+
+    const rail = page.getByTestId('timeline-minimap').getByRole('slider');
+    await expect(rail).toHaveAttribute('aria-valuemax', '16', { timeout: 60_000 });
+    const box = (await rail.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const stripeY = (index: number) => box.y + (index / 16) * box.height;
+    const fallback = row(page, tail);
+    const centeredMember = () =>
+      fallback.evaluate((tailRow, headId) => {
+        const tile = tailRow.closest('[data-index]')!;
+        const headRow = tile.querySelector(`[data-message-id="${CSS.escape(headId)}"]`);
+        if (!headRow) return null;
+        const scroll = tile.closest('[data-timeline-rows]')!.parentElement!.parentElement!;
+        const box = scroll.getBoundingClientRect();
+        const style = getComputedStyle(scroll);
+        const top = box.top + Number.parseFloat(style.scrollPaddingTop || '0');
+        const bottom = box.bottom - Number.parseFloat(style.scrollPaddingBottom || '0');
+        const distance = (row: Element) => {
+          const { top: start, bottom: end } = row.getBoundingClientRect();
+          return Math.abs((start + end - top - bottom) / 2);
+        };
+        return distance(tailRow) < distance(headRow) ? 'tail' : 'head';
+      }, head);
+
+    await page.mouse.move(x, stripeY(12));
+    await page.mouse.down();
+    await page.mouse.move(x, stripeY(8));
+    await expect(fallback.locator('[data-example-batch-item]')).toHaveText('Second fallback entry');
+    // Both rows are mounted in the same virtual tile before targeting the tail.
+    await expect.poll(centeredMember).toBe('head');
+
+    await page.mouse.move(x, stripeY(9));
+    await expect(rail).toHaveAttribute('aria-valuetext', 'Second fallback entry');
+    await expect.poll(centeredMember).toBe('tail');
+    await page.mouse.up();
+  }));
+
 const isThreadReceipt = (request: Request, rootId: string, eventId: string) =>
   request.method() === 'POST' &&
   /\/receipt\/m\.read(?:\.private)?\//.test(request.url()) &&
@@ -707,7 +768,7 @@ test('notifies and reads a finishing batch match away from the live end', ({ bro
     expect((await receipt).ok()).toBe(true);
   }));
 
-test('a visible finish does not mark an unseen batch tail read', ({ browser }) =>
+test('a visible finish waits for the readable trailing edge of a healthy batch', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     const { roomId, person, other, agent } = data;
     const send = (sender: typeof agent, body: string, extra = {}) =>
@@ -772,18 +833,48 @@ test('a visible finish does not mark an unseen batch tail read', ({ browser }) =
     await expect(anchor).not.toBeInViewport();
     expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
 
-    const receipt = page.waitForResponse((response) =>
-      isThreadReceipt(response.request(), rootId, finishId)
-    );
-    await scroll.evaluate((el) => {
-      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
-    });
-    await anchor.scrollIntoViewIfNeeded();
-    await expect(anchor).toBeInViewport();
+    // Bring the card into the virtual window from above without scrolling it fully into view.
+    await expect
+      .poll(async () => {
+        if (await anchor.count()) return true;
+        await scroll.evaluate((el) => {
+          el.scrollTop += 160;
+        });
+        return false;
+      })
+      .toBe(true);
     await expect(anchor.locator('[data-example-batch-group] li')).toHaveText([
       'Read batch entry',
       'Unread batch entry',
     ]);
+    const placeCard = (showTrailingEdge: boolean) =>
+      anchor.evaluate(async (el, showTrailingEdge) => {
+        const scroller = el.closest('[data-timeline-rows]')!.parentElement!.parentElement!;
+        const readableBottom =
+          scroller.getBoundingClientRect().bottom -
+          Number.parseFloat(getComputedStyle(scroller).scrollPaddingBottom || '0');
+        const rect = el.getBoundingClientRect();
+        scroller.scrollTop += showTrailingEdge
+          ? rect.bottom - readableBottom + 12
+          : rect.top + rect.height / 4 - readableBottom;
+        // Let the scroll event reach the finish receipt guard before checking for a request.
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+        const { top, bottom } = el.getBoundingClientRect();
+        return { top, bottom, readableBottom };
+      }, showTrailingEdge);
+    const partial = await placeCard(false);
+    expect(partial.top).toBeLessThan(partial.readableBottom);
+    expect(partial.bottom).toBeGreaterThan(partial.readableBottom + 1);
+    expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
+
+    const receipt = page.waitForResponse((response) =>
+      isThreadReceipt(response.request(), rootId, finishId)
+    );
+    const readable = await placeCard(true);
+    expect(readable.bottom).toBeLessThanOrEqual(readable.readableBottom);
+    await expect(anchor).toBeInViewport();
     await expect(row(page, tail)).toHaveCount(0);
     await expect(latest).toBeVisible();
     expect((await receipt).ok()).toBe(true);

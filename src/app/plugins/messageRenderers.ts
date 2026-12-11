@@ -110,8 +110,11 @@ export const useMessageRenderer = (
   viewerId: string | undefined
 ): MatchedRenderer | undefined => pickRenderer(usePluginClientConfig(), event, viewerId);
 
-export const isValidRendererGroup = (group: unknown): group is MessageRendererGroup =>
-  isRecord(group) && typeof group.key === 'function' && Boolean(group.Component);
+const isValidRendererGroup = (group: unknown): group is MessageRendererGroup =>
+  isRecord(group) &&
+  typeof group.key === 'function' &&
+  (typeof group.Component === 'function' ||
+    (isRecord(group.Component) && typeof group.Component.$$typeof === 'symbol'));
 
 export const hasGroupRenderers = (config?: ClientConfig): boolean =>
   registeredPlugins.some(

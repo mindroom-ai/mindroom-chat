@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, renderHook } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import type { RegisteredPlugin } from './registry';
 import {
   hasGroupRenderers,
-  isValidRendererGroup,
   readRendererGroupKey,
   useMessagePreview,
   useMessageRenderer,
@@ -300,8 +299,15 @@ describe('renderer groups', () => {
 
   it('detects only contributions with a key function and a component', () => {
     const key = vi.fn(() => 'key');
-    for (const group of [null, [], { key }, { key: 'key', Component }]) {
-      expect(isValidRendererGroup(group)).toBe(false);
+    for (const group of [
+      null,
+      [],
+      { key },
+      { key: 'key', Component },
+      { key, Component: 'div' },
+      { key, Component: 42 },
+      { key, Component: {} },
+    ]) {
       const invalid = renderer({ group: group as unknown as MessageRenderer['group'] });
       registry.push(plugin('invalid', invalid));
       expect(
@@ -312,6 +318,15 @@ describe('renderer groups', () => {
     registry.push(plugin('batch', renderer({ group: { key, Component } })));
     expect(hasGroupRenderers()).toBe(true);
     expect(key).not.toHaveBeenCalled();
+  });
+
+  it('accepts a memoized group component', () => {
+    const memoized = renderer({ group: { key: () => 'key', Component: memo(Component) } });
+    registry.push(plugin('batch', memoized));
+    expect(hasGroupRenderers()).toBe(true);
+    expect(readRendererGroupKey({ id: 'batch', tag: 'batch@1', renderer: memoized }, event)).toBe(
+      'key'
+    );
   });
 
   it('ignores group renderers from a disabled plugin', () => {
