@@ -37,6 +37,7 @@ describe('SearchResultBody', () => {
     getMyMembership: () => 'join',
     currentState: { maySendEvent: () => true },
     getMember: () => ({ name: 'DevAgent', rawDisplayName: 'DevAgent', membership: 'join' }),
+    getMembers: () => [],
     getThread: () => undefined,
     getLiveTimeline: () => ({ getEvents: () => [] }),
   } as unknown as Room;

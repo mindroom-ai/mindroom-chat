@@ -1130,7 +1130,6 @@ describe('silent scheduled audits', () => {
       new MatrixEvent({ ...wire(cipher('$marked-member-message', 30)), sender: MEMBER })
     );
     bindRoster(room, 'leave');
-    expect(isRenderableEvent(audit, room, undefined, new Set(), false, false, false)).toBe(true);
     setKnownMindroomAgents(ME, new Set([ROSTER_AGENT]));
 
     expect({

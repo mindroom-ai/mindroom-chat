@@ -131,7 +131,7 @@ export function SearchResultBody({
   const trustVersion = useAgentTrustVersion(room.roomId);
   const content = useMemo(() => {
     void trustVersion;
-    return getSearchResultEffectiveContent(event) as Record<string, unknown>;
+    return getSearchResultEffectiveContent(event);
   }, [event, trustVersion]);
   const preview = useMemo(
     () => getSearchResultPreviewText(event, highlights, t, content),
