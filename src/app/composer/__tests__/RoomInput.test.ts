@@ -7,7 +7,14 @@ import {
 import { atom, type Atom, Provider, createStore } from 'jotai';
 import { act, create, ReactTestRenderer, type TestRendererOptions } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { MatrixError, RelationType, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixError,
+  PendingEventOrdering,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { Transforms, type Descendant } from 'slate';
 import * as idb from 'idb';
 import * as keptPastes from '../keptPastes';
@@ -140,6 +147,7 @@ const {
     restoreRootModelDraft: vi.fn(),
   },
   mxState: {
+    cancelPendingEvent: vi.fn(),
     cancelUpload: vi.fn(),
     getUserId: vi.fn(() => '@me:example.org'),
     // Default: every roomId resolves to a Joined room so the parked-draft
@@ -159,9 +167,9 @@ const {
         }) as unknown as Room
     ),
     makeTxnId: vi.fn(() => 'txn-room-input'),
-    sendMessage: vi.fn<(roomId: string, content: unknown) => Promise<{ event_id: string }>>(
-      async () => ({ event_id: '$sent' })
-    ),
+    sendMessage: vi.fn<
+      (roomId: string, content: unknown, txnId?: string) => Promise<{ event_id: string }>
+    >(async () => ({ event_id: '$sent' })),
     uploadContent: vi.fn<(file: unknown, opts?: unknown) => Promise<{ content_uri: string }>>(
       async () => ({ content_uri: 'mxc://mindroom/voice' })
     ),
@@ -1044,6 +1052,7 @@ const queuePrimaryVoiceSend = (
 const createRoomInputTree = (
   store: ReturnType<typeof createStore>,
   props?: {
+    room?: Room;
     roomId?: string;
     editor?: ReturnType<typeof createEditor>;
     threadId?: string;
@@ -1064,7 +1073,7 @@ const createRoomInputTree = (
     editor: props?.editor ?? createEditor(),
     fileDropContainerRef: props?.fileDropContainerRef ?? createRef<HTMLElement>(),
     roomId: props?.roomId ?? ROOM_ID,
-    room: createRoom(props?.roomId ?? ROOM_ID, props?.encryptedRoom),
+    room: props?.room ?? createRoom(props?.roomId ?? ROOM_ID, props?.encryptedRoom),
     threadId: props?.threadId,
     threadingEnabled: props?.threadingEnabled,
     onRoomMessageSent: props?.onRoomMessageSent,
@@ -1157,6 +1166,7 @@ afterEach(() => {
   editorOutputState.htmlEqualsPlainText = true;
   editorOutputState.emptyEditor = true;
   mediaConfigState.maxUploadSize = Infinity;
+  mxState.cancelPendingEvent.mockReset();
   mxState.cancelUpload.mockReset();
   mxState.getUserId.mockReset();
   mxState.getUserId.mockReturnValue('@me:example.org');
@@ -5713,6 +5723,104 @@ describe("RoomInput as Home's ask field", () => {
     expect(onSendingChange.mock.calls).toEqual([[true], [false], [true], [false]]);
     renderer.unmount();
   });
+
+  it.each([
+    { switchAccount: true, accepted: true },
+    { switchAccount: true, accepted: false },
+    { switchAccount: false, accepted: false },
+  ])(
+    'recovers a room-mode caption from exactly one place (switch: $switchAccount, accepted: $accepted)',
+    async ({ switchAccount, accepted }) => {
+      const store = createStore();
+      const response = createDeferred<Response>();
+      const sdk = createClient({
+        baseUrl: 'https://example.org',
+        userId: USER_ID,
+        fetchFn: () => response.promise,
+      });
+      const room = new Room(ROOM_ID, sdk, USER_ID, {
+        pendingEventOrdering: PendingEventOrdering.Detached,
+      });
+      sdk.store.storeRoom(room);
+      vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+      mxState.getRoom.mockReturnValue(room);
+      mxState.cancelPendingEvent.mockImplementation((event) => sdk.cancelPendingEvent(event));
+      mxState.sendMessage
+        .mockResolvedValueOnce({ event_id: '$file' })
+        .mockImplementationOnce((roomId, content, txnId) =>
+          sdk.sendMessage(roomId, content as never, txnId)
+        );
+
+      const originalAccount = { userId: USER_ID, sessionId: 'original-session' };
+      const nextAccount = { userId: '@other:example.org', sessionId: 'next-session' };
+      storedSessions.active = originalAccount;
+      storedSessions.list = [originalAccount, nextAccount];
+      const onRoomMessageSent = vi.fn();
+      const { renderer } = await renderRoomInput(store, {
+        room,
+        view: HOME_ASK_VIEW,
+        threadingEnabled: false,
+        ask: askProps(),
+        onRoomMessageSent,
+      });
+      try {
+        act(() =>
+          store.set(composerUploadItemsAtom(getHomeAskDraftKey(USER_ID), HOME_ASK_VIEW), {
+            type: 'PUT',
+            item: createUploadItem(new File(['report'], 'report.txt')),
+          })
+        );
+        const body = 'Caption waiting for an acknowledgment';
+        stageComposerText(body);
+        resetEditorOnNextSend();
+        let sending!: Promise<void>;
+        await act(async () => {
+          sending = getPrimarySendButton(renderer).props.onClick();
+        });
+        const [echo] = room.getPendingEvents();
+        expect(echo?.getContent().body).toBe(body);
+        expect(echo?.status).toBe(EventStatus.SENDING);
+        expect(onRoomMessageSent).not.toHaveBeenCalled();
+
+        if (switchAccount) {
+          storedSessions.active = nextAccount;
+          act(() => forgetComposerStateOfSession(store));
+          expect(store.get(homeDraft())).toEqual([]);
+        }
+
+        await act(async () => {
+          response.resolve(
+            accepted
+              ? Response.json({ event_id: '$caption' })
+              : Response.json(
+                  { errcode: 'M_FORBIDDEN', error: 'Caption rejected' },
+                  { status: 403 }
+                )
+          );
+          await sending;
+        });
+        expect(store.get(pendingUploadSendsAtom).size).toBe(0);
+        expect(store.get(homeDraft())).toEqual([]);
+        expect(onRoomMessageSent).not.toHaveBeenCalled();
+        if (switchAccount) {
+          expect(editorMocks.restoreEditorContent).not.toHaveBeenCalled();
+          expect(mxState.cancelPendingEvent).not.toHaveBeenCalled();
+          expect(echo?.status).toBe(accepted ? EventStatus.SENT : EventStatus.NOT_SENT);
+        } else {
+          expect(editorMocks.restoreEditorContent).toHaveBeenCalledExactlyOnceWith(
+            customEditorState.editor,
+            [{ type: 'paragraph', children: [{ text: body }] }]
+          );
+          expect(mxState.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
+          expect(room.getPendingEvents()).toEqual([]);
+        }
+      } finally {
+        storedSessions.active = undefined;
+        storedSessions.list = [];
+        act(() => renderer.unmount());
+      }
+    }
+  );
 
   it('cancels encrypted preparation without allowing a late replacement to overwrite a retry', async () => {
     const store = createStore();

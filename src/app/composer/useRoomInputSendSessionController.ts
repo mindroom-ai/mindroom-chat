@@ -666,8 +666,6 @@ export const useRoomInputSendSessionController = ({
         },
         (error: unknown) => {
           settleFork?.();
-          if (session.deferredRoomEventId)
-            discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
           throw error;
         }
       );
@@ -677,8 +675,14 @@ export const useRoomInputSendSessionController = ({
         // the next message after this one.
         sent.catch(() => undefined);
       } else {
-        // Deferred room batches navigate only after the caption also confirms.
-        await sent;
+        // Wait to navigate, but let the SDK own recovery once the caption has an echo.
+        if (localEvent) consumeSessionText(session);
+        await sent.catch((error: unknown) => {
+          const { pending } = session;
+          if (!session.deferredRoomEventId || !pending?.active()) throw error;
+          pending.finish('restore');
+          discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
+        });
       }
 
       if (session.pending && !session.pending.active()) return;
