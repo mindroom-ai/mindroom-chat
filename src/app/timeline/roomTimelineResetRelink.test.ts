@@ -146,7 +146,7 @@ describe('useRoomTimelineResetRelink', () => {
   });
 });
 
-const detached = () => {
+const detached = ({ targetFirst = true } = {}) => {
   const userId = '@alice:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
   const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
@@ -159,15 +159,15 @@ const detached = () => {
       origin_server_ts: ts,
       content: { msgtype: 'm.text', body: id },
     });
-  const target = makeEvent('$target', 1);
-  const first = makeEvent('$B', 3);
+  const target = makeEvent('$target', targetFirst ? 1 : 3);
+  const first = makeEvent('$B', targetFirst ? 3 : 1);
   const last = makeEvent('$C', 4);
   const set = room.getUnfilteredTimelineSet();
   set.addLiveEvent(makeEvent('$old', 0), { addToState: false });
   const live = set.getLiveTimeline();
   const ctx = set.addTimeline();
   const range = { start: 0, end: 2 };
-  set.addEventsToTimeline([first, target], true, false, ctx, null);
+  set.addEventsToTimeline(targetFirst ? [first, target] : [target, first], true, false, ctx, null);
   ctx.setPaginationToken('forward', Direction.Forward);
   const sync = (batch = [target, first]) => room.addLiveEvents(batch, { addToState: false });
   const rebuildTimeline = vi.fn(() => ({
@@ -196,6 +196,9 @@ const detached = () => {
     });
   };
   return {
+    mx,
+    room,
+    target,
     first,
     last,
     later: makeEvent('$later', 5),
@@ -227,6 +230,67 @@ describe('useRoomTimelineResetRelink with a detached context', () => {
     );
     expect(state.rebuildTimeline).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'waits for an async live batch before handling a missing anchor (target arrives: %s)',
+    async (targetArrives) => {
+      const state = detached({ targetFirst: false });
+      vi.spyOn(state.mx, 'supportsThreads').mockReturnValue(true);
+      const reaction = new MatrixEvent({
+        ...state.target.event,
+        event_id: '$reaction',
+        origin_server_ts: 2,
+        type: 'm.reaction',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$parent', key: '+1' } },
+      });
+      // The fetched parent is itself an unresolved edit, so the reaction emits no live event.
+      const parent = {
+        ...state.target.event,
+        event_id: '$parent',
+        content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$original' } },
+      };
+      let resolveParent!: () => void;
+      const fetchParent = vi.spyOn(state.mx, 'fetchRoomEvent').mockReturnValue(
+        new Promise<typeof parent>((resolve) => {
+          resolveParent = () => resolve(parent);
+        })
+      );
+      await state.mount();
+
+      let batch!: Promise<void>;
+      await act(async () => {
+        batch = state.sync([state.first, reaction, ...(targetArrives ? [state.target] : [])]);
+      });
+      expect(fetchParent).toHaveBeenCalledExactlyOnceWith(state.room.roomId, '$parent');
+      expect(state.ctx.getEvents()).toEqual([]);
+      expect(state.timelineSet.getTimelineForEvent('$target')).toBeNull();
+      expect(state.setRelinkedTimeline).not.toHaveBeenCalled();
+      expect(state.rebuildTimeline).not.toHaveBeenCalled();
+      expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveParent();
+        await batch;
+      });
+      if (targetArrives) {
+        expect(state.applyLoadedEventTimeline).toHaveBeenCalledExactlyOnceWith(
+          '$target',
+          [state.live],
+          2,
+          { highlight: false, scrollTo: true }
+        );
+        expect(state.rebuildTimeline).not.toHaveBeenCalled();
+        expect(state.setRelinkedTimeline).not.toHaveBeenCalled();
+      } else {
+        expect(state.live.getEvents().map((event) => event.getId())).toEqual(['$old', '$B']);
+        expect(state.rebuildTimeline).toHaveBeenCalledOnce();
+        expect(state.setRelinkedTimeline).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ linkedTimelines: [state.live] })
+        );
+        expect(state.applyLoadedEventTimeline).not.toHaveBeenCalled();
+      }
+    }
+  );
 
   const syncFromOverlap = async (state: ReturnType<typeof detached>) => {
     await act(async () => {

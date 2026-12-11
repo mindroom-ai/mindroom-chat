@@ -51,10 +51,11 @@ export const useRoomTimelineResetRelink = (opts: {
 
     let scheduled = false;
     let done = false;
+    let awaitingBatch: Promise<void> | undefined;
     const scheduleDetachedRelink = () => {
       if (scheduled || done) return;
       scheduled = true;
-      // The live timeline must contain the whole synchronous sync batch before rebinding.
+      // Coalesce live events emitted in the same turn.
       queueMicrotask(() => {
         scheduled = false;
         const view = optsRef.current;
@@ -74,6 +75,18 @@ export const useRoomTimelineResetRelink = (opts: {
             highlight: false,
             scrollTo: true,
           });
+          return;
+        }
+        // A live batch can pause to fetch an unknown relation parent.
+        const pendingLiveBatch = room.waitForLiveEventBatch?.();
+        if (pendingLiveBatch) {
+          if (awaitingBatch !== pendingLiveBatch) {
+            awaitingBatch = pendingLiveBatch;
+            void pendingLiveBatch.then(() => {
+              if (awaitingBatch === pendingLiveBatch) awaitingBatch = undefined;
+              scheduleDetachedRelink();
+            });
+          }
           return;
         }
         const timelines = timelineSet.getTimelines();

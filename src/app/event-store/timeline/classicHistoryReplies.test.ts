@@ -113,6 +113,43 @@ describe('paginateRoomHistory', () => {
     }
   );
 
+  it('does not cache a null backward cursor on a detached segment joined before the live barrier', async () => {
+    const barrier = raw('$barrier', 2);
+    const overlap = raw('$overlap', 4);
+    const {
+      mx,
+      room,
+      edge: live,
+    } = setup([raw('$bridge', 5), overlap, raw('$kept', 3), barrier, raw('$discarded', 1)]);
+    const timelineSet = room.getUnfilteredTimelineSet();
+    timelineSet.addLiveEvent(new MatrixEvent(barrier), { addToState: false });
+    const older = timelineSet.addTimeline();
+    timelineSet.addEventsToTimeline(
+      [new MatrixEvent(overlap)],
+      true,
+      false,
+      older,
+      'before_overlap'
+    );
+    const edge = timelineSet.addTimeline();
+    timelineSet.addEventsToTimeline(
+      [new MatrixEvent(raw('$target', 6))],
+      true,
+      false,
+      edge,
+      'older'
+    );
+
+    await expect(paginateRoomHistory(mx, room, edge, true, 50, true)).resolves.toBe(false);
+
+    expect(edge.getNeighbouringTimeline(Direction.Backward)).toBe(older);
+    expect(older.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+    expect(older.getEvents().map((event) => event.getId())).toEqual(['$kept', '$overlap']);
+    expect(older.getPaginationToken(Direction.Backward)).toBeNull();
+    expect(older.getBackwardPaginationTokenForCache()).toBeUndefined();
+    expect(live.getEvents().map((event) => event.getId())).toEqual(['$barrier']);
+  });
+
   it('refuses to paginate forward from the live timeline in Classic', async () => {
     const { mx, room, edge, request } = setup([raw('$msg1', 1), raw('$reply', 2, inThread)]);
     edge.setPaginationToken('newer', Direction.Forward);

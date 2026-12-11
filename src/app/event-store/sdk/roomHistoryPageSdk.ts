@@ -8,6 +8,7 @@ import {
 } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
 import { holdPageThreadEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
+import { getLinkedTimelines } from '../timeline/linkedTimelines';
 
 /**
  * The events of a page the room's timeline takes, in the order it adds them, and the others.
@@ -91,7 +92,11 @@ export const paginateRoomHistory = (
           edge,
           hitLiveBarrier ? undefined : response.end
         ) && !hitLiveBarrier;
-      if (hitLiveBarrier) edge.stopBackPaginationAtLiveBarrier();
+      if (hitLiveBarrier) {
+        for (const t of new Set([edge, getLinkedTimelines(edge)[0] ?? edge])) {
+          t.stopBackPaginationAtLiveBarrier();
+        }
+      }
       mx.processAggregatedTimelineEvents(room, roomEvents);
       mx.processThreadRoots(
         room,
