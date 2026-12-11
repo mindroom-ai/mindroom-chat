@@ -69,11 +69,11 @@ Xcode Cloud runs the scripts in `ios/App/ci_scripts/`, beside `ios/App/App.xcwor
 1. `ci_post_clone.sh` installs Node and CocoaPods with Homebrew when they are missing, then `npm ci`.
 2. `ci_pre_xcodebuild.sh` fetches the tags, asks `scripts/ios-ci-version.mjs` for the versions, writes them into the App target (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`), builds the web app with `MINDROOM_RELEASE_VERSION=v<marketing version>` (`npm run build:ios`), runs `npx cap sync ios` (which runs `pod install`) and the App Store preflight.
 
-| Xcode Cloud action                             | `MARKETING_VERSION`                                           | `CURRENT_PROJECT_VERSION` |
+| Build                                          | `MARKETING_VERSION`                                           | `CURRENT_PROJECT_VERSION` |
 | ---------------------------------------------- | ------------------------------------------------------------- | ------------------------- |
 | started by a release tag (`CI_TAG=v2026.11.3`) | `2026.11.3`                                                   | `CI_BUILD_NUMBER`         |
-| of a commit with a release tag on HEAD         | that tag's version                                            | `CI_BUILD_NUMBER`         |
-| started by a tag that is not `vYYYY.M.N`       | the action fails                                              |                           |
+| with a release tag on HEAD and no `CI_TAG`     | that tag's version                                            | `CI_BUILD_NUMBER`         |
+| started by a tag that is not `vYYYY.M.N`       | the build fails                                               |                           |
 | archive of an untagged commit                  | fails: `An Xcode Cloud archive needs a release tag vYYYY.M.N` |                           |
 | non-archive of an untagged commit              | the next release's version, `2026.11.4` after `v2026.11.3`    | `CI_BUILD_NUMBER`         |
 
