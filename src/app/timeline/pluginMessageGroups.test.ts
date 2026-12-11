@@ -1,21 +1,27 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'node:events';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { act, renderHook } from '@testing-library/react';
 import {
   EventStatus,
   MatrixEvent,
+  type EventTimeline,
   type EventTimelineSet,
   type IEvent,
+  type Room,
   type Thread,
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
+import { getRenderableEventEntries } from '../event-store/timeline/roomTimelineEvents';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { LIVE_ACTIVITY_KEY } from '../messages/live/useLiveReplyContent';
 import type { MessageRenderer, PluginEvent } from '../plugins/messageRenderers';
 import {
+  collectRoomSilentWakeBreaks,
+  collectThreadSilentWakeBreaks,
   createGroupedReplyAboveVirtualizer,
   planPluginMessageGroups,
   usePluginGroupAnchorMeasurements,
@@ -24,6 +30,7 @@ import {
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
+import { useThreadRenderState } from './useThreadRenderState';
 
 const registry = vi.hoisted(() => [
   { id: 'sample', tag: 'sample@1', messageRenderers: [] as MessageRenderer[] },
@@ -32,6 +39,7 @@ vi.mock('../plugins/registry', () => ({ registeredPlugins: registry }));
 
 const ROOM = '!room:example.org';
 const AGENT = '@mindroom_sample:example.org';
+const VIEWER = '@reader:example.org';
 const START = new Date(2026, 0, 1, 12).getTime();
 const content = { msgtype: 'm.text', body: 'Row', batch: 'a' };
 const event = (id: string, patch: Partial<IEvent> = {}) =>
@@ -67,7 +75,7 @@ type Rows = Parameters<typeof planPluginMessageGroups>[0];
 const rows = (events: MatrixEvent[]): Rows => ({
   events,
   roomId: ROOM,
-  viewerId: '@reader:example.org',
+  viewerId: VIEWER,
   timelineSetFor: () => emptySet,
   isHidden: () => false,
   voiceTranscripts: { hiddenEventIds: new Set(), byVoiceId: new Map(), pendingVoiceIds: new Set() },
@@ -174,6 +182,131 @@ it.each(['rowless', 'hidden'])('splits a group at a %s silent schedule wake-up',
     ['$b', '$a'],
     ['$d', '$c'],
   ]);
+});
+
+const silentWake = (patch: Partial<IEvent> = {}) =>
+  event('$wake', {
+    type: SILENT_SCHEDULE_TRIGGER_EVENT_TYPE,
+    origin_server_ts: START + 1,
+    content: { 'io.mindroom.silent_scheduled': true },
+    ...patch,
+  });
+
+it.each([
+  { threadReply: false, showThreadRepliesInRoom: false, splits: true },
+  { threadReply: true, showThreadRepliesInRoom: false, splits: false },
+  { threadReply: true, showThreadRepliesInRoom: true, splits: true },
+])(
+  'preserves room wake boundaries after row filtering: %o',
+  ({ threadReply, showThreadRepliesInRoom, splits }) => {
+    const room = { roomId: ROOM, myUserId: VIEWER } as Room;
+    const head = event('$head');
+    const tail = event('$tail', { origin_server_ts: START + 2 });
+    const wake = threadReply
+      ? silentWake({
+          content: { ...withRelation('m.thread'), 'io.mindroom.silent_scheduled': true },
+        })
+      : silentWake();
+    const linkedTimelines = [
+      { getEvents: () => [head, wake] } as EventTimeline,
+      { getEvents: () => [tail] } as EventTimeline,
+    ];
+    const visible = getRenderableEventEntries(
+      linkedTimelines,
+      room,
+      undefined,
+      new Set(),
+      true,
+      false,
+      false,
+      showThreadRepliesInRoom
+    ).map(({ event }) => event);
+    expect(visible).toEqual([head, tail]);
+    const breakBeforeEventIds = collectRoomSilentWakeBreaks(
+      linkedTimelines,
+      room,
+      visible,
+      showThreadRepliesInRoom
+    );
+    expect(breakBeforeEventIds).toEqual(splits ? new Set(['$tail']) : undefined);
+    expect(
+      planPluginMessageGroups({ ...rows(visible), breakBeforeEventIds }, undefined).anchorByTail
+    ).toEqual(splits ? new Map() : new Map([['$tail', '$head']]));
+  }
+);
+
+it.each(['thread', 'cross-room fork prefix'])(
+  'preserves wake boundaries in a %s projection',
+  (where) => {
+    const fork = where !== 'thread';
+    const parentRoomId = '!parent:example.org';
+    const parentRoom = { roomId: parentRoomId, myUserId: VIEWER } as Room;
+    const room = Object.assign(new EventEmitter(), {
+      roomId: ROOM,
+      myUserId: VIEWER,
+      client: { getRoom: (id: string) => (id === parentRoomId ? parentRoom : null) },
+    }) as unknown as Room;
+    const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
+    const relation = withRelation('m.thread');
+    if (fork) relation['m.relates_to'].event_id = '$parent';
+    const rowRoomId = fork ? parentRoomId : ROOM;
+    const head = event('$head', { room_id: rowRoomId, content: relation });
+    const tail = event('$tail', { room_id: rowRoomId, content: relation });
+    const wake = silentWake({
+      room_id: rowRoomId,
+      // At equal timestamps, the event ID puts this wake between $head and $tail.
+      event_id: '$middle',
+      origin_server_ts: START,
+      content: { ...relation, 'io.mindroom.silent_scheduled': true },
+    });
+    const raw = [head, wake, tail];
+    const prefixEvents = fork ? raw : [];
+    const thread = Object.assign(new EventEmitter(), {
+      id: '$root',
+      rootEvent: root,
+      events: fork ? [] : raw,
+      getUnfilteredTimelineSet: () => ({
+        getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+      }),
+    }) as unknown as Thread;
+    // buildThreadEvents is private; run the real render-state hook that calls it.
+    const { result } = renderHook(() =>
+      useThreadRenderState({
+        room,
+        roomTimelineSet: emptySet,
+        threadId: '$root',
+        thread,
+        threadInitialCacheHydrated: true,
+        prefixEvents,
+      })
+    );
+    const { threadEvents, ownThreadEvents } = result.current;
+    expect(threadEvents).toEqual(fork ? [head, tail, root] : [root, head, tail]);
+    const input = {
+      ...rows(threadEvents),
+      threadId: '$root',
+      forkPrefixEventIds: fork ? new Set(['$head', '$tail']) : undefined,
+    };
+    expect(planPluginMessageGroups(input, undefined).anchorByTail.get('$tail')).toBe('$head');
+    const breakBeforeEventIds = collectThreadSilentWakeBreaks(
+      ownThreadEvents,
+      prefixEvents,
+      thread.events,
+      room,
+      (event) => (event.getRoomId() === parentRoomId ? parentRoom : room)
+    );
+    expect(breakBeforeEventIds).toEqual(new Set(['$tail']));
+    expect(
+      planPluginMessageGroups({ ...input, breakBeforeEventIds }, undefined).byAnchor.size
+    ).toBe(0);
+  }
+);
+
+it('keeps a break even when the marked row is hidden', () => {
+  const input = rows([event('$head'), event('$hidden'), event('$tail')]);
+  input.breakBeforeEventIds = new Set(['$hidden']);
+  input.isHidden = (event) => event.getId() === '$hidden';
+  expect(planPluginMessageGroups(input, undefined).byAnchor.size).toBe(0);
 });
 
 it('groups ordinary same-person messages and a plain hook with a server-trusted renderer', () => {

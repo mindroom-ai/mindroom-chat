@@ -3,6 +3,7 @@ import React from 'react';
 import { MatrixEventEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
+import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import type { MessageProps } from '../../messages/Message';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -29,6 +30,20 @@ const getMessage = async () => (await import('../../messages/Message')).Message;
 const importRealMessage = () =>
   vi.importActual<typeof import('../../messages/Message')>('../../messages/Message');
 
+// The Node harness has no DOM focus or hover, and react-aria installs focus listeners on import.
+vi.mock('react-aria', () => ({
+  useFocusWithin: () => ({ focusWithinProps: {} }),
+  useHover: () => ({ hoverProps: {}, isHovered: false }),
+}));
+// The reaction viewer imports the sheet's separate react-aria overlay hooks.
+vi.mock('../../ui/BottomSheet', () => ({ BottomSheet: () => null }));
+// The portal module looks up its host at load time, but the Node document has no elements.
+vi.mock('../../lib/portalOverlay', () => ({
+  portalContainer: undefined,
+  holdModalSheet: () => () => undefined,
+  modalSheetOpen: () => false,
+  hasBlockingPortalOverlay: () => false,
+}));
 vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
 vi.mock('../../bug-reports/MessageBugReportItem', () => ({
   MessageBugReportItem: () => null,
@@ -78,10 +93,13 @@ const mount = async (
   const root = makeEvent(rootId, { isThreadRoot: thread });
   const liveEvents = [root, ...events];
   const timeline = makeTimeline(liveEvents, { backwardToken: null });
-  const room = makeRoom({
-    liveEvents: thread ? [root] : liveEvents,
-    threads: latestAtTop ? events.map((event) => ({ id: event.getId(), rootEvent: event })) : [],
-  });
+  const room = Object.assign(
+    makeRoom({
+      liveEvents: thread ? [root] : liveEvents,
+      threads: latestAtTop ? events.map((event) => ({ id: event.getId(), rootEvent: event })) : [],
+    }),
+    { myUserId: '@viewer:example.org' }
+  );
   const relations = { getChildEventsForEvent: () => undefined };
   Object.assign(room.getUnfilteredTimelineSet(), { relations });
   if (thread) {
@@ -126,6 +144,19 @@ const groups = () =>
   view.root
     .findAll((node) => node.type === 'div' && typeof node.props['data-group'] === 'string')
     .map((node) => node.props['data-group'] as string);
+
+it('keeps room messages separate across a silent scheduled wake without rendering it', async () => {
+  await mount([
+    row('$head'),
+    row('$wake', {
+      type: SILENT_SCHEDULE_TRIGGER_EVENT_TYPE,
+      content: { 'io.mindroom.silent_scheduled': true },
+    }),
+    row('$tail'),
+  ]);
+  expect(drawn()).toEqual([rootId, '$head', '$tail']);
+  expect(groups()).toEqual([]);
+});
 
 it('keeps the anchor chrome and reveals a previously absorbed tail on a permalink jump', async () => {
   const Message = await getMessage();

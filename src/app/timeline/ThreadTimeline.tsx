@@ -12,9 +12,11 @@ import {
 } from 'react';
 import {
   anySignal,
+  EventStatus,
   MatrixEventEvent,
   ThreadEvent,
   type MatrixEvent,
+  type Room,
   type Thread,
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -81,6 +83,8 @@ import {
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
@@ -91,8 +95,10 @@ import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import {
+  collectThreadSilentWakeBreaks,
   createGroupedReplyAboveVirtualizer,
   createGroupedTurnContentLookup,
+  isSilentScheduledWake,
   usePluginGroupAnchorMeasurements,
   usePluginGroupPlan,
 } from './pluginMessageGroups';
@@ -153,6 +159,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
+  const [silentWakeRevision, refreshSilentWakes] = useReducer((v: number) => v + 1, 0);
+  const supplementalSilentWakesRef = useRef<{
+    room: Room;
+    threadId: string;
+    byId: Map<string, MatrixEvent>;
+  }>(undefined);
+  if (
+    supplementalSilentWakesRef.current?.room !== room ||
+    supplementalSilentWakesRef.current.threadId !== threadId
+  ) {
+    supplementalSilentWakesRef.current = { room, threadId, byId: new Map() };
+  }
   const { threadDebugTraceId } = useTimelineDebugTraceIds({ eventId, room, threadId });
 
   const route = useMemo<ThreadRoute>(
@@ -160,6 +178,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [room.roomId, threadId, eventId]
   );
   const session = useThreadSession(route);
+  const { notifyEventsChanged } = session.commands;
   const { pagination: threadPagination, bindRuntime } = useThreadPagination(
     session.commands,
     route
@@ -244,11 +263,39 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { startOpen: startOpenAtLatest, pinnedAtLatest } = openAtLatest;
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
-      reset: (id) => threadStateRef.current.resetThreadRenderState(id),
-      append: (id, events) => threadStateRef.current.setSupplementalThreadEvents(id, events),
+      reset: (id) => {
+        const wakes = supplementalSilentWakesRef.current;
+        if (wakes?.room === room && wakes.byId.size) {
+          wakes.byId.clear();
+          refreshSilentWakes();
+        }
+        threadStateRef.current.resetThreadRenderState(id);
+      },
+      append: (id, events) => {
+        const wakes = supplementalSilentWakesRef.current;
+        if (wakes?.room === room && wakes.threadId === id) {
+          let changed = false;
+          for (const event of events) {
+            const eventId = event.getId();
+            if (!eventId) continue;
+            if (event.status === EventStatus.CANCELLED) {
+              if (wakes.byId.delete(eventId)) changed = true;
+            } else if (
+              (event.threadRootId === undefined || eventBelongsToThread(event, id)) &&
+              isSilentScheduledWake(event, room) &&
+              wakes.byId.get(eventId) !== event
+            ) {
+              wakes.byId.set(eventId, event);
+              changed = true;
+            }
+          }
+          if (changed) refreshSilentWakes();
+        }
+        threadStateRef.current.setSupplementalThreadEvents(id, events);
+      },
       getEvents: (id) => threadStateRef.current.getThreadRenderEvents(id),
     }),
-    [threadStateRef]
+    [room, threadStateRef]
   );
   const beginThreadCacheWrite = useCallback(
     () => engine.persist.forRoom(room).persistThreadEventCache,
@@ -331,18 +378,37 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // The row renderer watches mounted events and edits; plans also depend on offscreen ones.
   useEffect(() => {
     let queued = false;
+    let rebuildRows = false;
     let current = true;
     const onDecrypted = (event: MatrixEvent) => {
       const indexes = threadEventIndexMapRef.current;
-      if (
-        queued ||
-        (!indexes.has(event.getId() ?? '') && !indexes.has(event.getAssociatedId() ?? ''))
-      )
+      const id = event.getId() ?? '';
+      const wake = eventBelongsToThread(event, threadId) && isSilentScheduledWake(event, room);
+      if (wake) {
+        rebuildRows = true;
+        // A detached supplemental event can decrypt after it first enters the projection.
+        const wakes = supplementalSilentWakesRef.current;
+        if (
+          id &&
+          wakes?.room === room &&
+          wakes.threadId === threadId &&
+          ownThreadEventIndexMapRef.current.has(id) &&
+          !threadTimelineSet?.findEventById?.(id) &&
+          !room.getUnfilteredTimelineSet().findEventById(id)
+        ) {
+          wakes.byId.set(id, event);
+        }
+      }
+      if (queued || (!wake && !indexes.has(id) && !indexes.has(event.getAssociatedId() ?? '')))
         return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
-        if (current) forceDataRender();
+        if (!current) return;
+        // A known wake can leave the row projection after decryption, not just change content.
+        if (rebuildRows) notifyEventsChanged();
+        else forceDataRender();
+        rebuildRows = false;
       });
     };
     const onThreadUpdate = (thread: Thread) => {
@@ -356,7 +422,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       room.removeListener(ThreadEvent.Update, onThreadUpdate);
     };
-  }, [mx, room, threadEventIndexMapRef, threadId]);
+  }, [
+    mx,
+    notifyEventsChanged,
+    ownThreadEventIndexMapRef,
+    room,
+    threadEventIndexMapRef,
+    threadId,
+    threadTimelineSet,
+  ]);
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
   const timelineSetForRow = useCallback(
@@ -645,6 +719,38 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHiddenBeforeFolding,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const collectBreakBeforeEventIds = useCallback(() => {
+    void rowDataRevision;
+    void silentWakeRevision;
+    if (threadEvents.length < 2) return undefined;
+    const wakes = supplementalSilentWakesRef.current;
+    const supplemental = wakes?.threadId === threadId ? wakes.byId.values() : [];
+    const rawEvents = threadState.thread
+      ? getThreadTimelineEvents(threadState.thread)
+      : (room.getUnfilteredTimelineSet().getTimelines?.() ?? []).flatMap((timeline) =>
+          timeline.getEvents().filter((event) => eventBelongsToThread(event, threadId))
+        );
+    return collectThreadSilentWakeBreaks(
+      readThreadEvents,
+      forkPrefix.events,
+      [...supplemental, ...rawEvents],
+      room,
+      (event) => {
+        const roomId = event.getRoomId();
+        return roomId && roomId !== room.roomId ? (mx.getRoom(roomId) ?? undefined) : room;
+      }
+    );
+  }, [
+    forkPrefix.events,
+    mx,
+    readThreadEvents,
+    room,
+    rowDataRevision,
+    silentWakeRevision,
+    threadEvents,
+    threadId,
+    threadState.thread,
+  ]);
   const pluginGroups = usePluginGroupPlan(
     useMemo(
       () => ({
@@ -680,7 +786,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         room,
       ]
     ),
-    !findSearching
+    !findSearching,
+    collectBreakBeforeEventIds
   );
   const getTurnRowContent = useMemo(
     () => createGroupedTurnContentLookup(getRowContent, pluginGroups),
@@ -916,7 +1023,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollToBottomRef,
     scrollToElement,
     setFocusItem,
-    notifyThreadEventsChanged: session.commands.notifyEventsChanged,
+    notifyThreadEventsChanged: notifyEventsChanged,
     setTimeline: forceDataRender,
     threadEventIndexMapRef,
     threadId,
@@ -1034,8 +1141,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }
   );
 
-  const { refreshLatest, notifyEventsChanged, readEditResetEpoch, observeLiveTail } =
-    session.commands;
+  const { refreshLatest, readEditResetEpoch, observeLiveTail } = session.commands;
   const refreshLatestThreadSlice = useCallback(
     (id: string) => refreshLatest(id, runtime),
     [refreshLatest, runtime]

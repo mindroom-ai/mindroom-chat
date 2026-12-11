@@ -3,6 +3,7 @@ import { timelineFindEntries } from './find/timelineFindEntries';
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -10,7 +11,7 @@ import {
   useState,
   type MouseEvent,
 } from 'react';
-import { Direction, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
@@ -29,11 +30,17 @@ import {
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
-import { usePluginGroupAnchorMeasurements, usePluginGroupPlan } from './pluginMessageGroups';
+import {
+  collectRoomSilentWakeBreaks,
+  isSilentScheduledWake,
+  usePluginGroupAnchorMeasurements,
+  usePluginGroupPlan,
+} from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
@@ -162,6 +169,25 @@ export function RoomRowsTimeline({
   if (focusEventId) revealedIdsRef.current.add(focusEventId);
 
   const rowTimelineSet = room.getUnfilteredTimelineSet();
+  const { setTimeline } = state;
+  useEffect(() => {
+    // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
+    const onDecrypted = (event: MatrixEvent) => {
+      const id = event.getId();
+      if (
+        id &&
+        (showThreadRepliesInRoom || !isThreadReplyEvent(id, event.threadRootId)) &&
+        isSilentScheduledWake(event, room) &&
+        rowTimelineSet.findEventById(id) === event
+      ) {
+        setTimeline((timeline) => ({ ...timeline }));
+      }
+    };
+    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    return () => {
+      mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+    };
+  }, [mx, room, rowTimelineSet, setTimeline, showThreadRepliesInRoom]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const getImageSlides = useTimelineImageSlides({
     mx,
@@ -332,6 +358,17 @@ export function RoomRowsTimeline({
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
   });
+  const { linkedTimelines } = state.timeline;
+  const { loadedWindowRows } = state;
+  const collectBreakBeforeEventIds = useCallback(() => {
+    void rowDataRevision;
+    return collectRoomSilentWakeBreaks(
+      linkedTimelines,
+      room,
+      loadedWindowRows,
+      showThreadRepliesInRoom
+    );
+  }, [linkedTimelines, loadedWindowRows, room, rowDataRevision, showThreadRepliesInRoom]);
   const pluginGroups = usePluginGroupPlan(
     useMemo(
       () => ({
@@ -362,7 +399,8 @@ export function RoomRowsTimeline({
         threadIndex.threadRecordMap,
       ]
     ),
-    !findSearching && !latestAtTop
+    !findSearching && !latestAtTop,
+    collectBreakBeforeEventIds
   );
   const groupedTailIds = pluginGroups?.hiddenEventIds;
   const membershipFoldsRef = useLatestRef(membershipFolds.view);

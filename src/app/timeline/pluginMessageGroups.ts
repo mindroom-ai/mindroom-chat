@@ -1,9 +1,17 @@
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { EventStatus, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  type EventTimeline,
+  type EventTimelineSet,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
+import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
   getTimelineMessageKind,
@@ -12,6 +20,10 @@ import {
 import { isAwaitingDecryption } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { readReplyPhase } from '../matrix/protocol/aiRun';
+import {
+  isSilentScheduledEvent,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../matrix/protocol/silentScheduleRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
@@ -80,6 +92,7 @@ type GroupRows = {
   isHidden: (event: MatrixEvent) => boolean;
   isFoldBreak?: (eventId: string) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
+  breakBeforeEventIds?: ReadonlySet<string>;
   pinnedIds?: ReadonlySet<string>;
   forksByPoint?: { has: (id: string) => boolean };
   forkPrefixEventIds?: ReadonlySet<string>;
@@ -114,6 +127,90 @@ const isAutomationTurnStart = (event: MatrixEvent): boolean => {
     (/^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/.test(kind) ||
       (kind === 'hook' && 'com.mindroom.original_sender' in content))
   );
+};
+
+export const isSilentScheduledWake = (event: MatrixEvent, room: Room | undefined): boolean =>
+  !reactionOrEditEvent(event) &&
+  event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+  isSilentScheduledEvent(event, room);
+
+/** Carry a filtered wake's boundary forward to the next loaded room row. */
+export const collectRoomSilentWakeBreaks = (
+  linkedTimelines: readonly EventTimeline[],
+  room: Room,
+  visibleEvents: readonly MatrixEvent[],
+  showThreadRepliesInRoom: boolean
+): ReadonlySet<string> | undefined => {
+  if (!visibleEvents.length || !linkedTimelines.length) return undefined;
+  const visibleIds = new Set(visibleEvents.map((event) => event.getId()));
+  const breaks = new Set<string>();
+  let seenVisible = false;
+  let sawWake = false;
+  for (const timeline of linkedTimelines) {
+    for (const event of timeline.getEvents()) {
+      const id = event.getId();
+      if (id && visibleIds.has(id)) {
+        if (sawWake) breaks.add(id);
+        sawWake = false;
+        seenVisible = true;
+      } else if (
+        seenVisible &&
+        isSilentScheduledWake(event, room) &&
+        (showThreadRepliesInRoom || !isThreadReplyEvent(id ?? '', event.threadRootId))
+      ) {
+        sawWake = true;
+      }
+    }
+  }
+  return breaks.size ? breaks : undefined;
+};
+
+export const collectThreadSilentWakeBreaks = (
+  ownEvents: readonly MatrixEvent[],
+  prefixEvents: readonly MatrixEvent[],
+  silentWakes: Iterable<MatrixEvent>,
+  room: Room,
+  roomForPrefix: (event: MatrixEvent) => Room | undefined
+): ReadonlySet<string> | undefined => {
+  const breaks = new Set<string>();
+  // Prefix segments stay in their resolved order, even if their clocks disagree.
+  let seenPrefix = false;
+  let sawWake = false;
+  for (const event of prefixEvents) {
+    const owner = roomForPrefix(event);
+    const id = event.getId();
+    if (!isSilentScheduledEvent(event, owner)) {
+      if (!id) continue;
+      if (sawWake) breaks.add(id);
+      sawWake = false;
+      seenPrefix = true;
+    } else if (seenPrefix && isSilentScheduledWake(event, owner)) {
+      sawWake = true;
+    }
+  }
+
+  if (ownEvents.length > 1) {
+    const wakesById = new Map<string, MatrixEvent>();
+    for (const event of silentWakes) {
+      const id = event.getId();
+      if (id && event.status !== EventStatus.CANCELLED && isSilentScheduledWake(event, room))
+        wakesById.set(id, event);
+    }
+    const sortedWakes = [...wakesById.values()].sort(compareThreadRenderOrder);
+    let w = 0;
+    // Own rows already use this order. Consume each wake just once, including ties by event ID.
+    for (let i = 0; i < ownEvents.length && w < sortedWakes.length; i += 1) {
+      const event = ownEvents[i]!;
+      const before = w;
+      while (w < sortedWakes.length && compareThreadRenderOrder(sortedWakes[w]!, event) <= 0)
+        w += 1;
+      if (i > 0 && w > before) {
+        const id = event.getId();
+        if (id) breaks.add(id);
+      }
+    }
+  }
+  return breaks.size ? breaks : undefined;
 };
 
 /** A single chronological pass over the loaded rows, without changing their positions. */
@@ -153,6 +250,7 @@ export const planPluginMessageGroups = (
   rows.events.forEach((event, index) => {
     const eventId = event.getId();
     if (!eventId) return;
+    if (rows.breakBeforeEventIds?.has(eventId)) flush();
     const foldBreak = rows.isFoldBreak?.(eventId);
     const automationTurnStart = isAutomationTurnStart(event);
     if (
@@ -260,12 +358,23 @@ export const planPluginMessageGroups = (
     : NO_PLUGIN_GROUPS;
 };
 
-export const usePluginGroupPlan = (rows: GroupRows, enabled: boolean) => {
+export const usePluginGroupPlan = (
+  rows: GroupRows,
+  enabled: boolean,
+  collectBreakBeforeEventIds: () => ReadonlySet<string> | undefined
+) => {
   const config = usePluginClientConfig();
+  const grouping = enabled && hasGroupRenderers(config);
+  // Don't scan unprojected timelines when there is no grouping to split.
+  const breakBeforeEventIds = useMemo(
+    () => (grouping ? collectBreakBeforeEventIds() : undefined),
+    [collectBreakBeforeEventIds, grouping]
+  );
   return useMemo(() => {
-    const plan = planPluginMessageGroups(rows, config, enabled);
+    if (!grouping) return undefined;
+    const plan = planPluginMessageGroups({ ...rows, breakBeforeEventIds }, config);
     return plan.byAnchor.size ? plan : undefined;
-  }, [config, enabled, rows]);
+  }, [breakBeforeEventIds, config, grouping, rows]);
 };
 
 /** Reset stale offscreen anchor sizes when their group changes. Mounted rows measure themselves. */
