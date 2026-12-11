@@ -991,6 +991,12 @@ describe('pending submissions', () => {
       mx.sendMessage.mockReturnValueOnce(response.promise);
       await act(async () => readPendingSubmission(mx as never, id)?.sendTextOnly?.());
       expect(sentBodies(mx)).toEqual(['caption']);
+      expect(readPendingSubmission(mx as never, id)).toMatchObject({
+        phase: 'sending',
+        firstSendStarted: true,
+        cancel: undefined,
+        sendTextOnly: undefined,
+      });
       const rejectSend = () => {
         echo.status = EventStatus.NOT_SENT;
         response.reject(new Error('send refused'));
@@ -1000,8 +1006,9 @@ describe('pending submissions', () => {
         expect(mx.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
         expect(readPendingSubmission(mx as never, id)).toMatchObject({
           phase: 'failed',
-          firstSendStarted: true,
-          cancel: undefined,
+          firstSendStarted: false,
+          cancel: expect.any(Function),
+          sendTextOnly: expect.any(Function),
           retry: expect.any(Function),
         });
       }
@@ -1054,6 +1061,81 @@ describe('pending submissions', () => {
     expect(sentBodies(mx)).toEqual(['first', 'queued text']);
     unmount();
   });
+
+  it('allows Cancel and Send text only once the first attachment send has rejected', async ({
+    onTestFinished,
+  }) => {
+    const { api, mx, localEvents, unmount } = renderHarness();
+    onTestFinished(unmount);
+    const response = createDeferred<{ event_id: string }>();
+    const echo = {
+      getId: () => '~!room:example.org:txn-0',
+      status: EventStatus.SENDING as EventStatus,
+    };
+    mx.sendMessage.mockImplementationOnce(() => {
+      localEvents.set('txn-0', echo);
+      return response.promise;
+    });
+    const { file, started } = start(api);
+    await started;
+    await act(async () => changeUpload(api, successUpload(file)));
+    expect(sentBodies(mx)).toEqual([file.name]);
+    expect(readPendingSubmission(mx as never, id)).toMatchObject({
+      phase: 'sending',
+      firstSendStarted: true,
+      cancel: undefined,
+      sendTextOnly: undefined,
+    });
+
+    await act(async () => {
+      echo.status = EventStatus.NOT_SENT;
+      response.reject(new Error('attachment send refused'));
+    });
+    expect(mx.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
+    expect(readPendingSubmission(mx as never, id)).toMatchObject({
+      phase: 'failed',
+      firstSendStarted: false,
+      cancel: expect.any(Function),
+      sendTextOnly: expect.any(Function),
+      retry: expect.any(Function),
+    });
+    expect(sentBodies(mx)).toEqual([file.name]);
+  });
+
+  it.for([true, false])(
+    'keeps a partially sent attachment batch irrevocable (threadingEnabled: %s)',
+    async (threadingEnabled, { onTestFinished }) => {
+      const { api, mx, unmount } = renderHarness({ threadingEnabled });
+      onTestFinished(unmount);
+      const first = createFile('first.txt');
+      const second = createFile('second.txt');
+      api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
+      api.uploadsRef.current = [loadingUpload(first), loadingUpload(second)];
+      mx.sendMessage
+        .mockResolvedValueOnce({ event_id: '$first' })
+        .mockRejectedValueOnce(new Error('second attachment send refused'));
+      await act(async () =>
+        api.startSendSession({
+          submissionId: id,
+          projection: { origin: 'room', thread: { open: () => true, promote: () => true } },
+        })
+      );
+      await act(async () => {
+        changeUpload(api, successUpload(first));
+        changeUpload(api, successUpload(second));
+      });
+
+      expect(sentBodies(mx)).toEqual([first.name, second.name]);
+      expect(readPendingSubmission(mx as never, id)).toMatchObject({
+        phase: 'failed',
+        rootEventId: threadingEnabled ? '$first' : undefined,
+        firstSendStarted: true,
+        cancel: undefined,
+        sendTextOnly: undefined,
+        retry: expect.any(Function),
+      });
+    }
+  );
 
   it('ignores a stale Cancel after the first Matrix call and sends the same marked multipart submission', async () => {
     const { api, mx, unmount } = renderHarness();

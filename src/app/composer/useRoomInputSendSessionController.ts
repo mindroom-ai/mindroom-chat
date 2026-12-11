@@ -621,7 +621,12 @@ export const useRoomInputSendSessionController = ({
           if (!session.cancelled) {
             if (awaitRootConfirmation) discardFailedLocalEcho(mx, localEvent);
             // A rejected text without a retryable echo still belongs to the composer.
-            if (awaitRootConfirmation || !localEvent) session.textHandedToMatrix = false;
+            if (awaitRootConfirmation || !localEvent) {
+              session.textHandedToMatrix = false;
+              if (session.sentFiles.size === 0 && !session.rootEventId) {
+                session.firstSendStarted = false;
+              }
+            }
           }
           throw error;
         }
@@ -692,7 +697,12 @@ export const useRoomInputSendSessionController = ({
       const response = await sending.catch((error: unknown) => {
         settleFork?.();
         // Only drop the echo while the composer still owns the staged attachment.
-        if (!session.cancelled) discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
+        if (!session.cancelled) {
+          discardFailedLocalEcho(mx, session.room.getEventForTxnId(txnId));
+          if (session.sentFiles.size === 0 && !session.textHandedToMatrix && !session.rootEventId) {
+            session.firstSendStarted = false;
+          }
+        }
         throw error;
       });
       if (!relation) session.rootModel = undefined;

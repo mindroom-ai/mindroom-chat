@@ -5,15 +5,23 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Provider, createStore } from 'jotai';
 import {
   EventStatus,
+  MatrixError,
+  MatrixEvent,
   RoomEvent,
   RoomStateEvent,
+  SyncState,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
+import { Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearPendingSubmission, publishPendingSubmission } from '../composer/pendingSubmissions';
+import {
+  clearPendingSubmission,
+  publishPendingSubmission,
+  readPendingSubmission,
+} from '../composer/pendingSubmissions';
 import type { RoomInput } from '../composer/RoomInput';
 import {
   clearRoomInputDrafts,
@@ -23,10 +31,11 @@ import {
   homeAskPendingAtomFamily,
   roomIdToMsgDraftAtomFamily,
 } from '../composer/roomInputDrafts';
+import { ClientConfigProvider } from '../config/useClientConfig';
 import { HOME_ASK_VIEW } from '../navigation/conversationView';
 import { ROOM_THREAD_MODE_EVENT } from '../matrix/protocol/roomThreadMode';
 import { StateEvent } from '../matrix/types/room';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { HomeAsk } from './HomeAsk';
 import { startDirectChat, type HomeAgent } from '../sidebar/home/homeAgents';
 
@@ -35,19 +44,26 @@ const HELPER = '@mindroom_helper:example.org';
 const QUILL = '@mindroom_quill:example.org';
 const ECHO_ID = '~!eng:txn-1';
 
-const { lastRoomInputProps, navigateRoom, navigateRoomThreadDirect } = vi.hoisted(() => ({
-  lastRoomInputProps: {
-    current: undefined as Partial<ComponentProps<typeof RoomInput>> | undefined,
-  },
-  navigateRoom: vi.fn(),
-  navigateRoomThreadDirect: vi.fn(),
-}));
+const { integration, lastRoomInputProps, navigateRoom, navigateRoomThreadDirect } = vi.hoisted(
+  () => ({
+    integration: { RoomInput: undefined as typeof RoomInput | undefined },
+    lastRoomInputProps: {
+      current: undefined as ComponentProps<typeof RoomInput> | undefined,
+    },
+    navigateRoom: vi.fn(),
+    navigateRoomThreadDirect: vi.fn(),
+  })
+);
 
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: vi.fn() }));
 vi.mock('../sidebar/home/homeAgents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sidebar/home/homeAgents')>()),
   startDirectChat: vi.fn(),
 }));
+vi.mock('../matrix/openidAudience', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/openidAudience')>()),
+  readOpenIdBinding: async () => false,
+}));
+vi.mock('../emoji/useImagePackRooms', () => ({ useImagePackRooms: () => [] }));
 vi.mock('../matrix/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }));
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({ useMediaAuthentication: () => false }));
 vi.mock('../navigation/useRoomNavigate', () => ({
@@ -56,6 +72,8 @@ vi.mock('../navigation/useRoomNavigate', () => ({
 vi.mock('../composer/RoomInput', () => ({
   RoomInput: (props: ComponentProps<typeof RoomInput>) => {
     lastRoomInputProps.current = props;
+    // The rejection regression exercises the actual composer and send controller.
+    if (integration.RoomInput) return <integration.RoomInput {...props} />;
     return (
       <div data-testid="room-input" data-room-id={props.roomId}>
         {props.ask?.pickers}
@@ -120,6 +138,7 @@ const makeRoom = (roomId: string, name: string, joinedAgents: string[] = [], joi
     getJoinedMemberCount: () => room.joined,
     getInvitedMemberCount: () => 0,
     membersLoaded: () => true,
+    loadMembersIfNeeded: async () => false,
     currentState: {
       getStateEvents: (type: string, stateKey?: string) =>
         type === ROOM_THREAD_MODE_EVENT && stateKey === '' && room.threadMode
@@ -142,6 +161,8 @@ const makeClient = (rooms: Room[]) =>
     getAccountData: () => ({ getContent: () => ({}) }),
     getSafeUserId: () => ME,
     getUserId: () => ME,
+    getSyncState: () => SyncState.Stopped,
+    getRooms: () => rooms,
     getRoom: (roomId: string) => rooms.find((r) => r.roomId === roomId) ?? null,
     resendEvent: vi.fn(async () => ({ event_id: '$resent' })),
     cancelPendingEvent: vi.fn(),
@@ -169,10 +190,15 @@ const renderAsk = (
   store = createStore(),
   fileDropContainerRef?: ComponentProps<typeof HomeAsk>['fileDropContainerRef']
 ) => {
-  vi.mocked(useMatrixClient).mockReturnValue(mx as unknown as MatrixClient);
   const tree = (shown: HomeAgent[]) => (
     <Provider store={store}>
-      <HomeAsk agents={shown} fileDropContainerRef={fileDropContainerRef} />
+      <MatrixClientProvider value={mx as unknown as MatrixClient}>
+        <ClientConfigProvider value={{}}>
+          <MemoryRouter>
+            <HomeAsk agents={shown} fileDropContainerRef={fileDropContainerRef} />
+          </MemoryRouter>
+        </ClientConfigProvider>
+      </MatrixClientProvider>
     </Provider>
   );
   const view = render(tree(agents));
@@ -218,6 +244,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  integration.RoomInput = undefined;
   clearRoomInputDrafts(ME);
   localStorage.clear();
 });
@@ -544,6 +571,109 @@ describe('HomeAsk', () => {
     expect(navigateRoomThreadDirect).toHaveBeenCalledExactlyOnceWith(eng.roomId, '$real');
     act(() => clearPendingSubmission(mx, next.submissionId));
   });
+
+  it.each(['Back then Cancel', 'Cancel in the pane'])(
+    'unlocks Home Ask after a rejected first attachment message: %s',
+    async (recovery) => {
+      integration.RoomInput = (
+        await vi.importActual<typeof import('../composer/RoomInput')>('../composer/RoomInput')
+      ).RoomInput;
+      const eng = makeRoom('!eng', 'Engineering', [HELPER]);
+      eng.threadMode = 'thread';
+      const lobby = makeRoom('!lobby', 'Lobby', [HELPER]);
+      const echo = new MatrixEvent({ event_id: ECHO_ID });
+      const mx = Object.assign(makeClient([eng, lobby]), {
+        makeTxnId: () => 'txn-1',
+        uploadContent: vi.fn(async () => ({ content_uri: 'mxc://example.org/notes' })),
+        sendMessage: vi.fn(async () => {
+          echo.setStatus(EventStatus.NOT_SENT);
+          eng.echoes.set(ECHO_ID, echo);
+          throw new MatrixError({ errcode: 'M_FORBIDDEN', error: 'Message rejected' }, 403);
+        }),
+      });
+      for (const room of [eng, lobby]) {
+        const events = new EventEmitter();
+        Object.assign(room, {
+          client: mx,
+          on: events.on.bind(events),
+          removeListener: events.removeListener.bind(events),
+          getEventForTxnId: (txnId: string) => room.echoes.get(`~${room.roomId}:${txnId}`),
+          hasEncryptionStateEvent: () => false,
+        });
+      }
+      mx.cancelPendingEvent.mockImplementation((event: MatrixEvent) => {
+        eng.echoes.delete(event.getId()!);
+      });
+      const store = createStore();
+      const pendingAtom = homeAskPendingAtomFamily(ME);
+      const caption = 'Please review these notes';
+      await act(async () => {
+        renderAsk(mx, [helperAgent], store);
+      });
+      const input = lastRoomInputProps.current!;
+      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      await act(async () => {
+        Transforms.insertText(input.editor, caption);
+        fireEvent.drop(input.fileDropContainerRef.current!, {
+          dataTransfer: { types: ['Files'], files: [file] },
+        });
+      });
+      expect(mx.uploadContent).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      });
+
+      expect(mx.uploadContent).toHaveBeenCalledExactlyOnceWith(file, expect.any(Object));
+      expect(mx.sendMessage).toHaveBeenCalledExactlyOnceWith(
+        eng.roomId,
+        expect.objectContaining({ msgtype: 'm.file', url: 'mxc://example.org/notes' }),
+        'txn-1'
+      );
+      expect(mx.cancelPendingEvent).toHaveBeenCalledExactlyOnceWith(echo);
+      expect(eng.echoes.size).toBe(0);
+      const pending = store.get(pendingAtom);
+      const submissionId = pending?.state === 'sending' ? pending.submissionId : undefined;
+      expect(submissionId).toBeDefined();
+      expect(screen.getByRole('heading', { name: 'Starting thread' })).toBeTruthy();
+      expect(screen.getByText('Message failed to send')).toBeTruthy();
+      const pickLobby = async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'In Engineering' }));
+        await act(async () => {
+          fireEvent.click(screen.getByRole('menuitemradio', { name: /^Lobby/ }));
+        });
+      };
+      if (recovery === 'Back then Cancel') {
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        expect(screen.queryByRole('heading', { name: 'Starting thread' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty(
+          'disabled',
+          true
+        );
+        await pickLobby();
+        expect(lastRoomInputProps.current?.roomId).toBe(eng.roomId);
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      });
+
+      expect(store.get(pendingAtom)).toBeUndefined();
+      expect(readPendingSubmission(mx as unknown as MatrixClient, submissionId)).toBeUndefined();
+      expect(screen.queryByText('Message failed to send')).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'Starting thread' })).toBeNull();
+      expect(screen.getByText(caption)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty(
+        'disabled',
+        false
+      );
+      await pickLobby();
+      expect(lastRoomInputProps.current?.roomId).toBe(lobby.roomId);
+      expect(screen.getByText(caption)).toBeTruthy();
+      expect(mx.sendMessage).toHaveBeenCalledTimes(1);
+      expect(mx.resendEvent).not.toHaveBeenCalled();
+      expect(navigateRoom).not.toHaveBeenCalled();
+      expect(navigateRoomThreadDirect).not.toHaveBeenCalled();
+    }
+  );
 
   it('wires drop zone ref, room thread mode, onRoomMessageSent handoff, and freezes/restores destination on staged files', () => {
     const eng = makeRoom('!eng', 'Engineering', [HELPER]);
