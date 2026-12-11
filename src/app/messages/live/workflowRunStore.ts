@@ -237,6 +237,33 @@ export class WorkflowRunStore {
     roomIds.forEach((id) => this.listeners.get(id)?.forEach((fn) => fn()));
   }
 
+  /** Revoke live overlays for every reader without dropping an independently published card. */
+  public pruneUntrustedLive(
+    changedRoomId: string | undefined,
+    isTrusted: (entry: WorkflowRunEntry) => boolean
+  ): void {
+    for (const [roomId, runs] of this.rooms) {
+      if (changedRoomId && roomId !== changedRoomId) continue;
+      let changed = false;
+      for (const [run, slot] of runs) {
+        if (!slot.live || isTrusted(slot.live)) continue;
+        slot.live = undefined;
+        slot.selection = undefined;
+        if (slot.card) {
+          this.scheduleExpiry(roomId, run, WORKFLOW_RUN_KEPT_MS);
+        } else {
+          const key = runKey(roomId, run);
+          clearTimeout(this.timers.get(key));
+          this.timers.delete(key);
+          runs.delete(run);
+        }
+        changed = true;
+      }
+      if (!runs.size) this.rooms.delete(roomId);
+      if (changed) this.changed(roomId);
+    }
+  }
+
   private scheduleExpiry(roomId: string, run: string, delay: number): void {
     const key = runKey(roomId, run);
     clearTimeout(this.timers.get(key));

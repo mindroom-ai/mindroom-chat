@@ -3,6 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../../matrix/protocol/workflowRunContent';
 import frames from './__fixtures__/workflow-frames-v1.json';
 import { bindWorkflowFrames } from './bindWorkflowFrames';
 import { WorkflowRunStore } from './workflowRunStore';
@@ -76,6 +81,7 @@ describe('bindWorkflowFrames', () => {
 
   afterEach(() => {
     unbinds.splice(0).forEach((unbind) => unbind());
+    setKnownMindroomAgents(VIEWER, new Set());
   });
 
   const bind = (options: { encrypted: boolean }) => {
@@ -93,6 +99,51 @@ describe('bindWorkflowFrames', () => {
     const entry = store.get(ROOM, firstFrame.run);
     expect(entry).toMatchObject({ roomId: ROOM, sender: AGENT, seq: 2 });
     expect(entry?.graph.nodes[0]?.status).toBe('completed');
+  });
+
+  it('drops a revoked live overlay without losing a trusted durable card or its graph', async () => {
+    const { store, receive } = bind({ encrypted: false });
+    const sender = '@helper:example.org';
+    const run = firstFrame.run;
+    const card = parseWorkflowRunCard({
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...firstFrame.meta,
+        run,
+        requester: VIEWER,
+        status: 'completed',
+        ended_at: 1795389811,
+        graph: firstFrame.snapshot,
+      },
+    })!;
+    store.showCard(ROOM, AGENT, card, Date.now());
+    const unpin = store.pin(ROOM, run);
+    const listener = vi.fn();
+    const stop = store.subscribe(ROOM, listener);
+    try {
+      setKnownMindroomAgents(VIEWER, new Set([sender]));
+      receive(
+        { ...firstFrame, meta: { ...firstFrame.meta, attempt: card.attempt + 1 } },
+        { sender }
+      );
+      await settle();
+      expect(store.get(ROOM, run)).toMatchObject({ sender });
+      expect(store.getView(ROOM, run)?.attempt).toBe(card.attempt + 1);
+      listener.mockClear();
+
+      setKnownMindroomAgents(VIEWER, new Set());
+
+      expect(store.get(ROOM, run)).toBeUndefined();
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.getView(ROOM, run)).toMatchObject({
+        status: 'completed',
+        sender: AGENT,
+        attempt: card.attempt,
+        graph: card.graph,
+      });
+    } finally {
+      stop();
+      unpin();
+    }
   });
 
   it('decrypts workflow frames in an encrypted room under synthetic workflow ids', async () => {

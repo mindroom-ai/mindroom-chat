@@ -314,26 +314,33 @@ it('only probes one Matrix room per bound router after a shared direct endpoint 
   expect(matrixSend).toHaveBeenCalledTimes(1);
 });
 
-it('discovers distinct bound routers behind the same unsupported deployment URL', async () => {
-  const mx = client();
-  const first = addRoom(mx, 'first', agent);
-  const second = addRoom(mx, 'second', OTHER_AGENT);
-  bindRouter(first, agent);
-  bindRouter(second, OTHER_AGENT);
-  send.mockResolvedValueOnce(new Response(null, { status: 404 }));
-  const matrixSend = vi
-    .spyOn(MatrixHttpCarrier.prototype, 'send')
-    .mockResolvedValueOnce(Response.json({ agents: [] }))
-    .mockResolvedValueOnce(Response.json(agents()));
-  const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
+it.each([true, false])(
+  'discovers distinct Matrix installations behind one unsupported deployment URL (bound: %s)',
+  async (bound) => {
+    const mx = client();
+    const first = addRoom(mx, 'first', agent);
+    const second = addRoom(mx, 'second', OTHER_AGENT);
+    const duplicate = addRoom(mx, 'duplicate', agent);
+    if (bound) {
+      bindRouter(first, agent);
+      bindRouter(second, OTHER_AGENT);
+      bindRouter(duplicate, agent);
+    }
+    send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const matrixSend = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json({ agents: [] }))
+      .mockResolvedValueOnce(Response.json(agents()));
+    const { result } = mount(mx, undefined, { apiUrl: DEPLOYMENT });
 
-  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(matrixSend.mock.contexts).toEqual([
-    expect.objectContaining({ target: expect.objectContaining({ roomId: first.roomId }) }),
-    expect.objectContaining({ target: expect.objectContaining({ roomId: second.roomId }) }),
-  ]);
-});
+    await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(matrixSend.mock.contexts).toEqual([
+      expect.objectContaining({ target: expect.objectContaining({ roomId: first.roomId }) }),
+      expect.objectContaining({ target: expect.objectContaining({ roomId: second.roomId }) }),
+    ]);
+  }
+);
 
 it('discovers a distinct bound router when the hybrid primary succeeds over Matrix', async () => {
   const mx = client();

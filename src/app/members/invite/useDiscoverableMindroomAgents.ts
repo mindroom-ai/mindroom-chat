@@ -109,19 +109,21 @@ const useRosters = (
     combine: rosterResults,
   });
 
-const installationKey = (
+const matrixInstallation = (
   mx: MatrixClient,
   viewerId: string,
   roomId: string,
   route: MindroomTransport
 ) => {
   const room = mx.getRoom(roomId);
-  if (!room) return route.directOrigin ?? route.key;
   // Distinct bound routers can share a deployment fallback origin.
-  const router = roomBoundRoster(room)?.boundUserId;
-  if (router && isMindroomAgentUserIdForViewer(router, viewerId)) return router;
-  // Legacy rooms without a direct origin use the same-homeserver Matrix HTTP peer candidates.
-  return route.directOrigin ?? joinedModelCandidates(mx, room).sort()[0] ?? route.key;
+  const router = room && roomBoundRoster(room)?.boundUserId;
+  if (router && isMindroomAgentUserIdForViewer(router, viewerId))
+    return { key: router, anchored: true };
+  const peers = room ? joinedModelCandidates(mx, room) : [];
+  // A legacy room can elect any of its eligible peers. The HTTP fallback says nothing about them.
+  const key = peers.length > 1 ? peers.sort().join('\0') : (peers[0] ?? route.key);
+  return { key, anchored: false };
 };
 
 /** The authenticated account's roster. The shell mounts it even when no room is selected. */
@@ -153,13 +155,14 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
   const fallback = useMemo(() => {
     if (pending || !viewerId) return [];
     // A hybrid primary may have answered over Matrix, so only pure direct routes cover origins.
-    const installations = new Set(
+    const coveredOrigins = new Set(
       primary.flatMap(({ hasMatrix, directOrigin }, i) =>
         !hasMatrix && directOrigin && !primaryResults[i]?.failed ? [directOrigin] : []
       )
     );
+    const installations = new Set<string>();
     if (roomId && roomTransport?.hasMatrix && !primaryResults[0]?.failed) {
-      installations.add(installationKey(mx, viewerId, roomId, roomTransport));
+      installations.add(matrixInstallation(mx, viewerId, roomId, roomTransport).key);
     }
     const routes: MindroomTransport[] = [];
     for (const [id, route] of roomMap) {
@@ -170,8 +173,9 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
         (!roomTransport.directOrigin || !primaryResults[0]?.failed)
       )
         continue;
-      // A direct answer covers the origin, not a separately identified bound router.
-      const key = installationKey(mx, viewerId, id, route);
+      const { key, anchored } = matrixInstallation(mx, viewerId, id, route);
+      // A legacy route can still use the direct answer. Once direct fails, dedup only Matrix peers.
+      if (!anchored && route.directOrigin && coveredOrigins.has(route.directOrigin)) continue;
       if (installations.has(key)) continue;
       installations.add(key);
       routes.push(route);

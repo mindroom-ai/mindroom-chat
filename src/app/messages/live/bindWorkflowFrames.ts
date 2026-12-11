@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isTrustedMindroomAgent, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { parseWorkflowFrame, WORKFLOW_FRAME_EVENT_TYPE } from '../../matrix/protocol/workflowFrame';
 import { bindLiveFrames, SYNTHETIC_EVENT_ID_PREFIX } from './bindLiveReplyFrames';
 import { getWorkflowRunStore, type WorkflowRunStore } from './workflowRunStore';
@@ -24,7 +25,14 @@ export const bindWorkflowFrames = (
       if (frame) store.ingest(roomId, sender, frame, Date.now());
     }
   );
+  const stopTrust = subscribeAgentTrust((roomId) => {
+    const viewer = mx.getUserId();
+    store.pruneUntrustedLive(roomId, (entry) =>
+      isTrustedMindroomAgent(entry.sender, viewer, mx.getRoom(entry.roomId))
+    );
+  });
   return () => {
+    stopTrust();
     unbind();
     store.clear();
   };
