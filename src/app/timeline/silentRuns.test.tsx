@@ -46,6 +46,7 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../matrix/protocol/routerBinding';
 import {
+  isSilentScheduledEvent,
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
@@ -1130,6 +1131,7 @@ describe('silent scheduled audits', () => {
       new MatrixEvent({ ...wire(cipher('$marked-member-message', 30)), sender: MEMBER })
     );
     bindRoster(room, 'leave');
+    expect(isSilentScheduledEvent(audit, room)).toBe(false);
     setKnownMindroomAgents(ME, new Set([ROSTER_AGENT]));
 
     expect({

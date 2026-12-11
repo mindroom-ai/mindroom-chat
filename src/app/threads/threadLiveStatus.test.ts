@@ -4,6 +4,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import en from '../i18n/englishResources';
 import type { ThreadConversationCost } from '../event-store/threads/threadConversationCost';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import {
   summarizeLoadedThreadCost,
   threadLiveStatusRows,
@@ -195,6 +196,19 @@ describe('summarizeLoadedThreadCost', () => {
     await vi.waitFor(() => expect(thread.events.length).toBeGreaterThanOrEqual(replies.length));
     return thread;
   };
+
+  it('includes a discovered custom agent’s loaded cost only while trusted', async () => {
+    const custom = '@helper:example.org';
+    const thread = await setup([message('$custom', custom, '1')]);
+    try {
+      expect(summarizeLoadedThreadCost(thread, PERSON)).toBeUndefined();
+      setKnownMindroomAgents(PERSON, new Set([custom]));
+      expect(summarizeLoadedThreadCost(thread, PERSON)?.byEventId.get('$custom')?.usd).toBe(1);
+    } finally {
+      setKnownMindroomAgents(PERSON, new Set());
+    }
+    expect(summarizeLoadedThreadCost(thread, PERSON)).toBeUndefined();
+  });
 
   it("sums the agents' priced replies the thread holds, as a lower bound until it is fetched", async () => {
     const thread = await setup([

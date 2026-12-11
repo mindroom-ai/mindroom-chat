@@ -58,10 +58,11 @@ describe.each([
     expect(classify({ ...state, type: SILENT_SCHEDULE_RUN_EVENT_TYPE }, room)).toBe(false);
   });
 
-  it('does not confer silent status through a foreign or unanchored roster', () => {
+  it.each([
+    ['@mindroom_steward:first.example', '@custom_helper:second.example'],
+    ['@steward:first.example', '@custom_helper:first.example'],
+  ])('does not confer silent status through %s for %s', (router, rostered) => {
     const room = roomFor(FIRST);
-    const router = '@steward:first.example';
-    const rostered = '@custom_helper:second.example';
     const state = (type: string, state_key: string, content: object) =>
       new MatrixEvent({ type, room_id: ROOM, sender: router, state_key, content });
     room.currentState.setStateEvents([

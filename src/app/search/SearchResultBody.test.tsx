@@ -38,6 +38,7 @@ describe('SearchResultBody', () => {
     currentState: { maySendEvent: () => true },
     getMember: () => ({ name: 'DevAgent', rawDisplayName: 'DevAgent', membership: 'join' }),
     getMembers: () => [],
+    loadMembersIfNeeded: async () => {},
     getThread: () => undefined,
     getLiveTimeline: () => ({ getEvents: () => [] }),
   } as unknown as Room;
@@ -86,22 +87,25 @@ describe('SearchResultBody', () => {
     const sender = '@scribe:example.org';
     const dispose = registerTrustClient(mx);
     try {
-      renderHit({
-        type: EventType.RoomMessage,
-        room_id: ROOM_ID,
-        event_id: '$call-search-hit',
-        sender,
-        origin_server_ts: 2000,
-        unsigned: {},
-        content: {
-          msgtype: MsgType.Text,
-          body: 'Call ended',
-          'io.mindroom.call_transcript': {
-            duration_seconds: 60,
-            turns: [{ sender, text: 'A recorded turn' }],
+      renderHit(
+        {
+          type: EventType.RoomMessage,
+          room_id: ROOM_ID,
+          event_id: '$call-search-hit',
+          sender,
+          origin_server_ts: 2000,
+          unsigned: {},
+          content: {
+            msgtype: MsgType.Text,
+            body: 'Call ended. '.repeat(500),
+            'io.mindroom.call_transcript': {
+              duration_seconds: 60,
+              turns: [{ sender, text: 'A recorded turn' }],
+            },
           },
         },
-      });
+        ['recorded']
+      );
       expect(container.textContent).not.toContain('A recorded turn');
       act(() => setKnownMindroomAgents(VIEWER, new Set([sender])));
       expect(container.textContent).toContain('A recorded turn');
