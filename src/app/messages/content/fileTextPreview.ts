@@ -1,7 +1,5 @@
 import { FALLBACK_MIMETYPE, getFileNameExt, getMimeTypeBase } from '../../lib/mimeTypes';
 
-export const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
-
 // Match the grammars bundled in ReactPrism.tsx, plus common files best shown as plain text.
 const LANGUAGE_BY_EXTENSION = new Map(
   Object.entries({
@@ -129,15 +127,12 @@ const getFileNameLanguage = (fileName: unknown): string | undefined => {
   return undefined;
 };
 
-/** Highlighting language for escaped source, preferring a specific filename language. */
+/** Highlighting language for escaped source, preferring a known filename over the MIME type. */
 export const getFileLanguageName = (fileName: unknown, mimeType: unknown): string => {
   const base = getBaseMimeType(mimeType);
-  const nameLang = getFileNameLanguage(fileName);
-  const mimeLang = LANGUAGE_BY_TEXT_MIME_TYPE.get(base);
-  if (nameLang === 'plaintext' && mimeLang !== undefined) return mimeLang;
   return (
-    nameLang ??
-    mimeLang ??
+    getFileNameLanguage(fileName) ??
+    LANGUAGE_BY_TEXT_MIME_TYPE.get(base) ??
     MIME_LANGUAGE_SUFFIXES.find((suffix) => base.endsWith(suffix)) ??
     'plaintext'
   );

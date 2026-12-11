@@ -28,6 +28,9 @@ vi.mock('../../ui/glass/GlassPrimitives', () => {
     IconButton: button,
   };
 });
+vi.mock('../../ui/page/PageScroll', () => ({
+  PageScroll: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}));
 vi.mock('../../lib/dom', () => ({ copyToClipboard }));
 vi.mock('./TextViewer.css', () => ({
   TextViewer: 'TextViewer',
@@ -59,8 +62,6 @@ describe('TextViewer', () => {
 
     const name = renderer.root.findByProps({ title: 'report<U+202E>txt.exe' });
     expect(name.props.children).toBe('report<U+202E>txt.exe');
-    const viewport = renderer.root.findByProps({ 'data-y-scrollbar-width': 0 });
-    expect(viewport.props.tabIndex).toBe(0);
     const code = renderer.root.findByType('code');
     expect(code.props.children).toBe('first line\necho hi <U+202E>; rm -rf data #<U+202C> done\n');
     expect(JSON.stringify(renderer.toJSON())).not.toMatch(CONTROL);

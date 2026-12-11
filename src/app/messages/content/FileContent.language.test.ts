@@ -81,6 +81,8 @@ describe('getFileLanguageName', () => {
     ['text/x-python', 'python'],
     ['text/css', 'css'],
     ['TEXT/HTML', 'html'],
+    ['text/markdown', 'markdown'],
+    ['text/x-markdown', 'markdown'],
     ['application/vnd.example+json', 'json'],
     ['application/vnd.example+xml', 'xml'],
     ['application/vnd.example+yaml', 'yaml'],
@@ -89,6 +91,13 @@ describe('getFileLanguageName', () => {
   ])('falls back from an unknown extension to %s', (mimeType, language) => {
     expect(getFileLanguageName('sample.unlisted', mimeType)).toBe(language);
   });
+
+  it.each(['text/css', 'text/html', 'text/markdown', 'text/x-markdown', 'application/json'])(
+    'keeps .txt source plain with MIME %s',
+    (mimeType) => {
+      expect(getFileLanguageName('notes.txt', mimeType)).toBe('plaintext');
+    }
+  );
 
   it('prefers a known extension and tolerates missing or malformed metadata', () => {
     expect(getFileLanguageName('sample.py', 'application/javascript')).toBe('python');
@@ -150,23 +159,22 @@ describe('isTextPreviewableFile', () => {
 
 describe('isMarkdownFile', () => {
   it.each([
-    ['release-notes.md', OCTET_STREAM, true, 'markdown'],
-    ['guide.MARKDOWN', 'text/plain', true, 'markdown'],
-    ['guide.markdown', undefined, true, 'markdown'],
-    ['guide', 'text/markdown', true, 'markdown'],
-    ['guide.md', 'TEXT/X-MARKDOWN; charset=utf-8', true, 'markdown'],
-    ['README', 'text/markdown', true, 'markdown'],
-    ['notes.txt', 'text/x-markdown', true, 'markdown'],
-    ['notes.txt', 'application/json', false, 'json'],
-    ['script.py', 'text/markdown', false, 'python'],
-    ['config.json', 'text/markdown', false, 'json'],
-    ['guide.md', 'text/html', false, 'markdown'],
-    ['guide.md', 'application/pdf', false, 'markdown'],
-    ['notes.txt', 'text/plain', false, 'plaintext'],
-    [null, {}, false, 'plaintext'],
-  ] as const)('checks %s with MIME %s', (name, mime, markdown, sourceLanguage) => {
+    ['release-notes.md', OCTET_STREAM, true],
+    ['guide.MARKDOWN', 'text/plain', true],
+    ['guide.markdown', undefined, true],
+    ['README', 'text/markdown', true],
+    ['guide.md', 'TEXT/X-MARKDOWN; charset=utf-8', true],
+    ['notes.txt', 'text/markdown', true],
+    ['notes.txt', 'text/x-markdown', true],
+    ['notes.txt', 'application/json', false],
+    ['script.py', 'text/markdown', false],
+    ['config.json', 'text/markdown', false],
+    ['guide.md', 'text/html', false],
+    ['guide.md', 'application/pdf', false],
+    ['notes.txt', 'text/plain', false],
+    [null, {}, false],
+  ] as const)('checks %s with MIME %s', (name, mime, markdown) => {
     expect(isMarkdownFile(name, mime)).toBe(markdown);
-    expect(getFileLanguageName(name, mime)).toBe(sourceLanguage);
   });
 });
 

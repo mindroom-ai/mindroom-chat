@@ -1,9 +1,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import type { MatrixClient } from 'matrix-js-sdk';
-import { useAlive } from '../../lib/hooks/useAlive';
-import { saveFile } from '../../native/nativeFileSave';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../../rich-text/messageLinkCards';
@@ -14,8 +12,7 @@ import {
   type SanitizeCustomHtmlOptions,
 } from '../../rich-text/sanitize';
 import { Chip } from '../../ui/glass/GlassPrimitives';
-import { DOWNLOAD_MIME_TYPE } from '../content/attachmentDownload';
-import { MAX_FILE_PREVIEW_BYTES } from '../content/fileTextPreview';
+import { useAttachmentSave } from '../content/attachmentDownload';
 import { useBodySanitizeOptions } from '../content/useBodySanitizeOptions';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { renderLiveMarkdown } from '../live/liveMarkdown';
@@ -47,25 +44,24 @@ const MARKDOWN_VIEWER_SANITIZE_POLICY: SanitizeCustomHtmlOptions['policy'] = {
 type MarkdownViewerProps = {
   name: string;
   text: string;
-  blob?: Blob;
-  client: MatrixClient;
+  source: Parameters<typeof useAttachmentSave>[0];
   requestClose: () => void;
 };
 
-export function MarkdownViewer({ name, text, blob, client, requestClose }: MarkdownViewerProps) {
+export function MarkdownViewer({ name, text, source, requestClose }: MarkdownViewerProps) {
   const { t } = useTranslation();
+  const client = useMatrixClient();
+  const [downloadStatus, download] = useAttachmentSave(source, name);
+  const pending = downloadStatus === 'loading';
+  const failed = downloadStatus === 'error';
   const idBase = useId();
   const panelId = `${idBase}-panel`;
   const tabId = (tab: Mode) => `${idBase}-tab-${tab}`;
   const sanitizeOptions = useBodySanitizeOptions();
-  const alive = useAlive();
-  const tooLargeToRender =
-    text.length > MAX_TEXT_HIGHLIGHT_LENGTH ||
-    (blob !== undefined && blob.size > MAX_FILE_PREVIEW_BYTES);
+  const tooLargeToRender = text.length > MAX_TEXT_HIGHLIGHT_LENGTH;
   const [mode, setMode] = useState<Mode>(tooLargeToRender ? 'raw' : 'rendered');
   const activeMode = tooLargeToRender ? 'raw' : mode;
   const tabs = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({});
-  const [{ pending, failed }, setProgress] = useState({ pending: false, failed: false });
 
   const renderedPage = useMemo(() => {
     if (activeMode !== 'rendered') return undefined;
@@ -118,21 +114,6 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
     tabs.current[next]?.focus();
   };
 
-  const download = () => {
-    if (pending) return;
-    setProgress((previous) => ({ ...previous, pending: true }));
-    // Retype the original bytes rather than re-encoding the decoded preview.
-    const source = new Blob([blob ?? text], { type: DOWNLOAD_MIME_TYPE });
-    saveFile(source, name, DOWNLOAD_MIME_TYPE).then(
-      () => {
-        if (alive()) setProgress({ pending: false, failed: false });
-      },
-      () => {
-        if (alive()) setProgress({ pending: false, failed: true });
-      }
-    );
-  };
-
   const toolbar = (
     <div className={css.Toolbar}>
       <div className={css.StripBar}>
@@ -166,7 +147,9 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
           before={<Icon src={failed ? Icons.Warning : Icons.Download} size="50" />}
           aria-busy={pending}
           disabled={pending}
-          onClick={download}
+          onClick={() => {
+            download().catch(() => undefined);
+          }}
           radii="300"
           variant={failed ? 'Critical' : 'Primary'}
         >

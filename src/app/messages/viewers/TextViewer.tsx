@@ -4,6 +4,7 @@ import classNames from 'classnames';
 import { Box, Icon, Icons, Text, as } from 'folds';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Chip, Header } from '../../ui/glass/GlassPrimitives';
+import { PageScroll } from '../../ui/page/PageScroll';
 import { copyToClipboard } from '../../lib/dom';
 import { revealDirectionControls } from '../../ui/directional';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
@@ -78,6 +79,22 @@ export const TextViewer = as<'div', TextViewerProps>(
       copyToClipboard(text).then(setCopied, () => undefined);
     };
     const rootClassName = classNames(css.TextViewer, className);
+    const customScroll =
+      contentProps !== undefined ||
+      viewportClassName !== undefined ||
+      contentClassName !== undefined;
+    const content =
+      body !== undefined ? (
+        body
+      ) : (
+        <pre className={classNames(css.TextViewerPre, safeLangName && `language-${safeLangName}`)}>
+          {shouldHighlight ? (
+            <PrismCode code={revealedText} language={safeLangName} />
+          ) : (
+            <code>{revealedText}</code>
+          )}
+        </pre>
+      );
 
     return (
       <Box direction="Column" className={rootClassName} {...props} ref={ref}>
@@ -99,26 +116,17 @@ export const TextViewer = as<'div', TextViewerProps>(
           <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
         </Header>
         {subheader}
-        <SheetScrollArea
-          {...contentProps}
-          tabIndex={contentProps?.tabIndex ?? 0}
-          className={classNames(css.TextViewerContent, contentClassName)}
-          viewportClassName={viewportClassName}
-        >
-          {body !== undefined ? (
-            body
-          ) : (
-            <pre
-              className={classNames(css.TextViewerPre, safeLangName && `language-${safeLangName}`)}
-            >
-              {shouldHighlight ? (
-                <PrismCode code={revealedText} language={safeLangName} />
-              ) : (
-                <code>{revealedText}</code>
-              )}
-            </pre>
-          )}
-        </SheetScrollArea>
+        {customScroll ? (
+          <SheetScrollArea
+            {...contentProps}
+            className={classNames(css.TextViewerContent, contentClassName)}
+            viewportClassName={viewportClassName}
+          >
+            {content}
+          </SheetScrollArea>
+        ) : (
+          <PageScroll className={css.TextViewerContent}>{content}</PageScroll>
+        )}
       </Box>
     );
   }

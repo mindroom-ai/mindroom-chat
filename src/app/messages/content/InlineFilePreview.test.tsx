@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -18,10 +9,11 @@ import {
   downloadCachedAttachment,
 } from '../../event-store/cache/attachmentRepository';
 import { copyToClipboard } from '../../lib/dom';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { DOWNLOAD_MIME_TYPE } from './attachmentDownload';
 import { InlineFilePreview } from './InlineFilePreview';
-import { useInlineTextAttachment } from './useInlineTextAttachment';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -132,18 +124,23 @@ const encryption: EncryptedAttachmentInfo = {
   hashes: { sha256: 'fixture-hash' },
   key: { kty: 'oct', key_ops: ['encrypt', 'decrypt'], alg: 'A256CTR', k: 'fixture-key', ext: true },
 };
+const markdownUrl = 'mxc://example.org/notes';
+const owner = { roomId: '!room:example.org', eventId: '$notes', revisionTs: 123 };
 const markdownCard = (encInfo?: EncryptedAttachmentInfo) => (
-  <InlineFilePreview
-    client={client}
-    body="release-notes.md"
-    mimeType="text/markdown"
-    url="mxc://example.org/notes"
-    encInfo={encInfo}
-    autoPreview={false}
-    renderRow={(actions) => <div>{actions}</div>}
-  >
-    <button type="button">Download release-notes.md</button>
-  </InlineFilePreview>
+  <MatrixClientProvider value={client}>
+    <InlineFilePreview
+      client={client}
+      body="release-notes.md"
+      mimeType="text/markdown"
+      url={markdownUrl}
+      encInfo={encInfo}
+      owner={owner}
+      autoPreview={false}
+      renderRow={(actions) => <div>{actions}</div>}
+    >
+      <button type="button">Download release-notes.md</button>
+    </InlineFilePreview>
+  </MatrixClientProvider>
 );
 const openMarkdown = async () => {
   click('Open release-notes.md');
@@ -154,14 +151,15 @@ it.each([
   ['unencrypted', undefined],
   ['encrypted', encryption],
 ] as const)(
-  'opens %s Markdown as a document and keeps the original bytes on reopen',
+  'reopens %s Markdown from preview text and retries downloading its original bytes',
   async (_, encInfo) => {
     const source = '# Release notes';
     const bytes = new TextEncoder().encode(`\uFEFF${source}`);
-    const blob = Object.assign(new Blob([bytes], { type: 'text/markdown' }), {
-      arrayBuffer: async () => bytes.buffer,
-    });
-    download.mockResolvedValueOnce(blob);
+    const blob = await new Response(bytes, { headers: { 'Content-Type': 'text/markdown' } }).blob();
+    download
+      .mockResolvedValueOnce(blob)
+      .mockRejectedValueOnce(new Error('Download failed'))
+      .mockResolvedValueOnce(blob.slice(0, blob.size, DOWNLOAD_MIME_TYPE));
     const { container } = render(markdownCard(encInfo));
 
     click('Preview');
@@ -173,22 +171,35 @@ it.each([
     fireEvent.click(opened.getByRole('button', { name: 'Close' }));
 
     const reopened = within(await openMarkdown());
-    await act(async () => {
-      fireEvent.click(reopened.getByRole('button', { name: 'Download' }));
+    expect(reopened.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+    const previewSource = {
+      owner,
+      mxcUri: markdownUrl,
+      mimeType: 'text/markdown',
+      encryptedFile: encInfo && { ...encInfo, url: markdownUrl },
+    };
+    expect(download).toHaveBeenCalledExactlyOnceWith(client, previewSource, {
+      signal: expect.any(AbortSignal),
+      maxBytes: manualLimit,
     });
-    expect(saveFile).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ size: blob.size, type: 'application/octet-stream' }),
-      'release-notes.md',
-      'application/octet-stream'
-    );
-    expect(download).toHaveBeenCalledExactlyOnceWith(
-      client,
-      expect.objectContaining({
-        mxcUri: 'mxc://example.org/notes',
-        encryptedFile: encInfo && { ...encInfo, url: 'mxc://example.org/notes' },
-      }),
-      { signal: expect.any(AbortSignal), maxBytes: manualLimit }
-    );
+
+    fireEvent.click(reopened.getByRole('button', { name: 'Download' }));
+    const retry = await reopened.findByRole('button', { name: 'Retry Download' });
+    expect(saveFile).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(reopened.queryByRole('button', { name: 'Retry Download' })).toBeNull();
+    const downloadSource = { ...previewSource, mimeType: DOWNLOAD_MIME_TYPE };
+    expect(download.mock.calls.slice(1)).toEqual([
+      [client, downloadSource],
+      [client, downloadSource],
+    ]);
+    const [saved] = vi.mocked(saveFile).mock.calls[0]!;
+    expect(saveFile).toHaveBeenCalledExactlyOnceWith(saved, 'release-notes.md');
+    if (typeof saved === 'string') throw new Error('Expected a downloaded blob');
+    expect(saved.type).toBe(DOWNLOAD_MIME_TYPE);
+    expect([...new Uint8Array(await saved.arrayBuffer())]).toEqual([...bytes]);
   }
 );
 
@@ -288,24 +299,6 @@ it('opens a small non-Markdown file in TextViewer and reuses it for Preview', as
 
   click('Preview');
   expect(embedded(container)).not.toBeNull();
-  expect(download).toHaveBeenCalledOnce();
-});
-
-it('keeps only decoded text by default when reusing an inline preview in the viewer', async () => {
-  const text = 'Plain text preview\n';
-  provideFile(text);
-  const { result } = renderHook(() =>
-    useInlineTextAttachment({ client, url, mimeType: 'text/plain', autoPreview: false })
-  );
-
-  act(() => result.current.togglePreview());
-  await waitFor(() => expect(result.current.text).toBe(text));
-  act(() => result.current.open('full'));
-
-  const renderContent = vi.fn((_attachment: unknown) => null);
-  result.current.renderViewer('notes.txt', 'text', renderContent);
-  expect(renderContent).toHaveBeenCalledOnce();
-  expect(renderContent.mock.calls[0]?.[0]).not.toHaveProperty('blob');
   expect(download).toHaveBeenCalledOnce();
 });
 

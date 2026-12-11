@@ -34,10 +34,9 @@ type InlineFilePreviewProps = {
 
 /** A new attachment starts closed or auto-loading, never with the old attachment's text. */
 export function InlineFilePreview(props: InlineFilePreviewProps) {
-  const { client, body, url, mimeType, encInfo } = props;
-  const markdown = isMarkdownFile(body, mimeType);
-  const key = `${inlineTextAttachmentKey(client, url, mimeType, encInfo)}:${markdown}`;
-  return <TextFilePreview key={key} markdown={markdown} {...props} />;
+  const { client, url, mimeType, encInfo } = props;
+  const key = inlineTextAttachmentKey(client, url, mimeType, encInfo);
+  return <TextFilePreview key={key} {...props} />;
 }
 
 function TextFilePreview({
@@ -49,10 +48,9 @@ function TextFilePreview({
   owner,
   size,
   autoPreview,
-  markdown,
   renderRow,
   children,
-}: InlineFilePreviewProps & { markdown: boolean }) {
+}: InlineFilePreviewProps) {
   const { t } = useTranslation();
   const drawerId = useId();
   const media = useInlineTextAttachment({
@@ -63,7 +61,6 @@ function TextFilePreview({
     owner,
     size,
     autoPreview,
-    retainBlob: markdown,
   });
   const { drawerOpen, request, failed, text } = media;
   const previewLabel = t(
@@ -72,6 +69,7 @@ function TextFilePreview({
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
   const language = getFileLanguageName(body, mimeType);
+  const markdown = isMarkdownFile(body, mimeType);
   return (
     <>
       {renderRow(
@@ -132,12 +130,11 @@ function TextFilePreview({
         body,
         language,
         markdown
-          ? ({ name, text, blob, requestClose }) => (
+          ? ({ name, text, requestClose }) => (
               <MarkdownViewer
                 name={name}
                 text={text}
-                blob={blob}
-                client={client}
+                source={{ owner, url, mimeType, encInfo }}
                 requestClose={requestClose}
               />
             )

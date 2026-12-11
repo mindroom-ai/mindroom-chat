@@ -1,17 +1,24 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 import { copyToClipboard } from '../../lib/dom';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { FootnoteScopeContext } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../../rich-text/messageLinkCards';
-import { MAX_FILE_PREVIEW_BYTES } from '../content/fileTextPreview';
+import { DOWNLOAD_MIME_TYPE } from '../content/attachmentDownload';
 import { renderLiveMarkdown } from '../live/liveMarkdown';
 import { MarkdownViewer } from './MarkdownViewer';
 
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
+  downloadCachedAttachment: vi.fn(),
+}));
 vi.mock('../../lib/dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/dom')>()),
   copyToClipboard: vi.fn(async () => true),
@@ -24,23 +31,31 @@ vi.mock('../live/liveMarkdown', { spy: true });
 
 const FILENAME = 'release-notes.md';
 const client = createClient({ baseUrl: 'https://matrix.example.org' });
+const encryption: EncryptedAttachmentInfo = {
+  v: 'v2',
+  iv: 'fixture-iv',
+  hashes: { sha256: 'fixture-hash' },
+  key: { kty: 'oct', key_ops: ['encrypt', 'decrypt'], alg: 'A256CTR', k: 'fixture-key', ext: true },
+};
+const attachment = {
+  url: 'mxc://example.org/notes',
+  mimeType: 'text/markdown',
+  encInfo: encryption,
+};
 const button = (name: string) => screen.getByRole('button', { name });
 const tab = (name: string) => screen.getByRole('tab', { name });
+const mockedDownload = vi.mocked(downloadCachedAttachment);
 const mockedSave = vi.mocked(saveFile);
-const readBytes = (blob: Blob) =>
-  new Promise<Uint8Array>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
 
-const view = (text: string, blob?: Blob) => (
-  <MarkdownViewer name={FILENAME} text={text} blob={blob} client={client} requestClose={vi.fn()} />
+const view = (text: string, name = FILENAME, requestClose = vi.fn()) => (
+  <MatrixClientProvider value={client}>
+    <MarkdownViewer name={name} text={text} source={attachment} requestClose={requestClose} />
+  </MatrixClientProvider>
 );
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedDownload.mockReset();
   mockedSave.mockReset().mockResolvedValue(true);
 });
 afterEach(cleanup);
@@ -213,11 +228,7 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   const onKeyDown = vi.fn();
   const name = 'release\u202e-notes.md';
   const text = '# Release notes\n\nReady \u202efor review\n';
-  const { container } = render(
-    <div onKeyDown={onKeyDown}>
-      <MarkdownViewer name={name} text={text} client={client} requestClose={requestClose} />
-    </div>
-  );
+  const { container } = render(<div onKeyDown={onKeyDown}>{view(text, name, requestClose)}</div>);
   const rendered = tab('Rendered');
   const raw = tab('Raw');
   const panel = screen.getByRole('tabpanel');
@@ -271,20 +282,33 @@ it.each([
   ['UTF-16LE', [0xff, 0xfe, 0x23, 0, 0x20, 0, 0x41, 0]],
   ['UTF-16BE', [0xfe, 0xff, 0, 0x23, 0, 0x20, 0, 0x41]],
 ] as const)('saves the original %s bytes, including the BOM, as octet-stream', async (_, bytes) => {
-  render(view('# A', new Blob([new Uint8Array(bytes)], { type: 'text/markdown' })));
+  mockedDownload.mockResolvedValueOnce(
+    await new Response(new Uint8Array(bytes), {
+      headers: { 'Content-Type': DOWNLOAD_MIME_TYPE },
+    }).blob()
+  );
+  render(view('# A'));
   await act(async () => {
     fireEvent.click(button('Download'));
   });
 
-  const [saved, name, mime] = mockedSave.mock.calls[0]!;
-  expect([name, mime]).toEqual([FILENAME, 'application/octet-stream']);
-  expect(saved).toBeInstanceOf(Blob);
-  expect((saved as Blob).type).toBe(mime);
-  expect(await readBytes(saved as Blob)).toEqual(new Uint8Array(bytes));
+  expect(mockedDownload).toHaveBeenCalledExactlyOnceWith(client, {
+    owner: undefined,
+    mxcUri: attachment.url,
+    mimeType: DOWNLOAD_MIME_TYPE,
+    encryptedFile: { ...encryption, url: attachment.url },
+  });
+  const [saved] = mockedSave.mock.calls[0]!;
+  expect(mockedSave).toHaveBeenCalledExactlyOnceWith(saved, FILENAME);
+  if (typeof saved === 'string') throw new Error('Expected a downloaded blob');
+  expect(saved.type).toBe(DOWNLOAD_MIME_TYPE);
+  expect(new Uint8Array(await saved.arrayBuffer())).toEqual(new Uint8Array(bytes));
 });
 
-it('disables Download while pending, then lets the reader retry after failure', async () => {
+it('disables Download while pending and retries a failed save without downloading again', async () => {
   const text = '# Release notes';
+  const blob = new Blob([text], { type: DOWNLOAD_MIME_TYPE });
+  mockedDownload.mockResolvedValueOnce(blob);
   let reject!: (error: Error) => void;
   const promise = new Promise<boolean>((_resolve, fail) => {
     reject = fail;
@@ -292,7 +316,9 @@ it('disables Download while pending, then lets the reader retry after failure', 
   mockedSave.mockReturnValueOnce(promise);
   render(view(text));
 
-  fireEvent.click(button('Download'));
+  await act(async () => {
+    fireEvent.click(button('Download'));
+  });
   expect((button('Download') as HTMLButtonElement).disabled).toBe(true);
   expect(button('Download').getAttribute('aria-busy')).toBe('true');
   fireEvent.click(button('Download'));
@@ -306,41 +332,37 @@ it('disables Download while pending, then lets the reader retry after failure', 
   });
   expect(screen.queryByRole('button', { name: 'Retry Download' })).toBeNull();
   expect((button('Download') as HTMLButtonElement).disabled).toBe(false);
-  const [saved] = mockedSave.mock.calls[1]!;
-  expect([...(await readBytes(saved as Blob))]).toEqual([...new TextEncoder().encode(text)]);
+  expect(mockedDownload).toHaveBeenCalledOnce();
+  expect(mockedSave).toHaveBeenCalledTimes(2);
+  expect(mockedSave).toHaveBeenLastCalledWith(blob, FILENAME);
 });
 
-it.each([
-  ['text length', `# Release notes\n\n${'x'.repeat(MAX_TEXT_HIGHLIGHT_LENGTH)}`, undefined],
-  ['blob size', '# Release notes', new Blob([new Uint8Array(MAX_FILE_PREVIEW_BYTES + 1)])],
-] as const)(
-  'never formats a document above the %s limit, even on keyboard navigation',
-  (_, text, blob) => {
-    const { container, rerender } = render(view(text, blob));
-    const rendered = tab('Rendered') as HTMLButtonElement;
-    const raw = tab('Raw');
-    const panel = screen.getByRole('tabpanel');
-    expect(rendered.disabled).toBe(true);
-    expect(raw.getAttribute('aria-selected')).toBe('true');
-    expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
-    expect(screen.getByText(/too large for a formatted preview/)).toBeTruthy();
-    expect(container.querySelector('pre code')?.textContent).toBe(text);
-    fireEvent.keyDown(raw, { key: 'Home' });
-    expect(document.activeElement).toBe(raw);
-    expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
-    expect(panel.tabIndex).toBe(0);
-    panel.focus();
-    expect(document.activeElement).toBe(panel);
-    expect(renderLiveMarkdown).not.toHaveBeenCalled();
+it('never formats a document above the text length limit, even on keyboard navigation', () => {
+  const text = `# Release notes\n\n${'x'.repeat(MAX_TEXT_HIGHLIGHT_LENGTH)}`;
+  const { container, rerender } = render(view(text));
+  const rendered = tab('Rendered') as HTMLButtonElement;
+  const raw = tab('Raw');
+  const panel = screen.getByRole('tabpanel');
+  expect(rendered.disabled).toBe(true);
+  expect(raw.getAttribute('aria-selected')).toBe('true');
+  expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
+  expect(screen.getByText(/too large for a formatted preview/)).toBeTruthy();
+  expect(container.querySelector('pre code')?.textContent).toBe(text);
+  fireEvent.keyDown(raw, { key: 'Home' });
+  expect(document.activeElement).toBe(raw);
+  expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
+  expect(panel.tabIndex).toBe(0);
+  panel.focus();
+  expect(document.activeElement).toBe(panel);
+  expect(renderLiveMarkdown).not.toHaveBeenCalled();
 
-    rerender(view('# Release notes'));
-    fireEvent.click(rendered);
-    expect(screen.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
-    rerender(view(text, blob));
-    expect(rendered.disabled).toBe(true);
-    expect(raw.getAttribute('aria-selected')).toBe('true');
-    expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
-    expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
-    expect(renderLiveMarkdown).toHaveBeenCalledOnce();
-  }
-);
+  rerender(view('# Release notes'));
+  fireEvent.click(rendered);
+  expect(screen.getByRole('heading', { name: 'Release notes' })).toBeTruthy();
+  rerender(view(text));
+  expect(rendered.disabled).toBe(true);
+  expect(raw.getAttribute('aria-selected')).toBe('true');
+  expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
+  expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
+  expect(renderLiveMarkdown).toHaveBeenCalledOnce();
+});
