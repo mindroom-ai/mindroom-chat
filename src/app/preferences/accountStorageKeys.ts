@@ -17,10 +17,6 @@ export const getDesktopPageNavCollapsedStorageKey = (userId: string): string =>
 const legacyWelcomeSetupFirstSeenStorageKey = (userId: string): string =>
   `mindroom_welcome_setup_first_seen_at::${userId}`;
 
-/** The account dismissed the Local MindRoom setup card on the welcome page. */
-export const welcomeSetupDismissedStorageKey = (userId: string): string =>
-  `mindroom.welcome.localMindroomDismissed:${userId}`;
-
 /** Until when the start prompt for the recovery password stays closed, after Not now. */
 export const recoveryPromptSnoozeStorageKey = (userId: string): string =>
   `mindroom.recoveryPrompt.snoozedUntil:${userId}`;
@@ -115,7 +111,6 @@ export const accountStorageKeys = (userId: string): string[] => [
   legacySpaceOrderStorageKey(userId),
   getDesktopPageNavCollapsedStorageKey(userId),
   legacyWelcomeSetupFirstSeenStorageKey(userId),
-  welcomeSetupDismissedStorageKey(userId),
   recoveryPromptSnoozeStorageKey(userId),
   pageNavWidthStorageKey(userId),
   membersWidthStorageKey(userId),

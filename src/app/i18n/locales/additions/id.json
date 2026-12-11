@@ -118,19 +118,6 @@
     "cryptoStoreMissing": "Penyimpanan enkripsi akun ini hilang, tetapi login perangkatnya masih ada. Melanjutkan akan mengganti identitas perangkat ini dan membuat pesan serta panggilan terenkripsi tidak dapat dibaca di perangkat lain. Hapus akun ini, lalu login lagi."
   },
   "sharedUi": {
-    "welcomePage": {
-      "localMindroomSetup": {
-        "title": "Hubungkan MindRoom lokal",
-        "subtitle": "Jalankan MindRoom di komputer Anda, lalu masukkan kode pemasangan di bawah.",
-        "dismiss": "Sembunyikan penyiapan MindRoom lokal",
-        "runStep": "1. Jalankan di komputer Anda",
-        "copy": "Salin",
-        "copied": "Disalin",
-        "copyFailed": "Gagal menyalin",
-        "pairStep": "2. Masukkan kode pemasangan",
-        "matrixFallback": "Hanya menggunakan Matrix? <create>Buat ruang</create> atau <join>gabung ke ruang</join>"
-      }
-    },
     "pageScroll": {
       "scrollbar": "Gulir"
     },
@@ -2988,6 +2975,10 @@
       "title": "Utas terbaru",
       "allThreads": "Semua utas",
       "unread": "Belum dibaca"
+    },
+    "localMindroom": {
+      "action": "Hubungkan MindRoom lokal",
+      "text": "Jalankan agen AI di komputer Anda, lalu ajak mereka mengobrol di sini."
     },
     "recovery": {
       "action": "Atur kata sandi pemulihan",

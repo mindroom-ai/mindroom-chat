@@ -4,6 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { WelcomePage } from './WelcomePage';
 import { useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+
 vi.mock('folds', async () => {
   const reactModule = await import('react');
 
@@ -55,9 +56,6 @@ vi.mock('../account/verification/UnverifiedDeviceCard', () => ({
   UnverifiedDeviceCard: () => null,
 }));
 vi.mock('../account/onboarding/KeyBackupNudge', () => ({ KeyBackupNudge: () => null }));
-vi.mock('../account/encryption/recoveryState', () => ({
-  useRecoveryState: () => ({ kind: 'unknown' }),
-}));
 vi.mock('../config/useClientConfig', () => ({
   useClientConfig: vi.fn(),
 }));

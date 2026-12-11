@@ -122,19 +122,6 @@
     "cryptoStoreMissing": "Der Verschlüsselungsspeicher dieses Kontos fehlt, die Anmeldung des Geräts ist aber noch da. Weiterzumachen würde die Identität dieses Geräts ersetzen und verschlüsselte Nachrichten und Anrufe auf anderen Geräten unlesbar machen. Entferne dieses Konto und melde dich dann erneut an."
   },
   "sharedUi": {
-    "welcomePage": {
-      "localMindroomSetup": {
-        "title": "Lokales MindRoom verbinden",
-        "subtitle": "Starte MindRoom auf deinem Computer und gib dann unten den Kopplungscode ein.",
-        "dismiss": "Einrichtung von lokalem MindRoom ausblenden",
-        "runStep": "1. Auf deinem Computer ausführen",
-        "copy": "Kopieren",
-        "copied": "Kopiert",
-        "copyFailed": "Kopieren fehlgeschlagen",
-        "pairStep": "2. Kopplungscode eingeben",
-        "matrixFallback": "Du nutzt nur Matrix? <create>Erstelle einen Raum</create> oder <join>tritt einem Raum bei</join>"
-      }
-    },
     "pageScroll": {
       "scrollbar": "Scrollen"
     },
@@ -3106,6 +3093,10 @@
       "title": "Neueste Threads",
       "allThreads": "Alle Threads",
       "unread": "Ungelesen"
+    },
+    "localMindroom": {
+      "action": "Lokales MindRoom verbinden",
+      "text": "Führe KI-Agenten auf deinem Computer aus und chatte hier mit ihnen."
     },
     "recovery": {
       "action": "Wiederherstellungspasswort einrichten",

@@ -42,7 +42,7 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
             autoCapitalize="characters"
             spellCheck={false}
             placeholder="ABCD-EFGH"
-            aria-label={inputId ? undefined : t('mindroomUi.local-mindroom.localMindroom.pairCode')}
+            aria-label={t('mindroomUi.local-mindroom.localMindroom.pairCode')}
             aria-invalid={invalid || undefined}
             value={value}
             onChange={(event: { currentTarget: { value: string } }) => {
@@ -56,7 +56,7 @@ export function PairCodeForm({ defaultValue = '', inputId, onSubmit }: PairCodeF
         </Button>
       </Box>
       {invalid && (
-        <Text size="T200" role="alert" style={{ color: color.Critical.OnContainer }}>
+        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {t('mindroomUi.local-mindroom.connect.invalidCode')}
         </Text>
       )}

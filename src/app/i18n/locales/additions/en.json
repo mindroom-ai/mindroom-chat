@@ -122,19 +122,6 @@
     "cryptoStoreMissing": "This account's encryption storage is missing, but its device sign-in is still here. Continuing would replace this device's identity and make encrypted messages and calls unreadable on other devices. Remove this account, then sign in again."
   },
   "sharedUi": {
-    "welcomePage": {
-      "localMindroomSetup": {
-        "title": "Connect a local MindRoom",
-        "subtitle": "Run MindRoom on your computer, then enter the pairing code below.",
-        "dismiss": "Dismiss Local MindRoom setup",
-        "runStep": "1. Run on your computer",
-        "copy": "Copy",
-        "copied": "Copied",
-        "copyFailed": "Copy failed",
-        "pairStep": "2. Enter pairing code",
-        "matrixFallback": "Just using Matrix? <create>Create a room</create> or <join>Join a room</join>"
-      }
-    },
     "pageScroll": {
       "scrollbar": "Scroll"
     },
@@ -3106,6 +3093,10 @@
       "title": "Recent threads",
       "allThreads": "All threads",
       "unread": "Unread"
+    },
+    "localMindroom": {
+      "action": "Connect a local MindRoom",
+      "text": "Run AI agents on your computer and chat with them here."
     },
     "recovery": {
       "action": "Set up a recovery password",

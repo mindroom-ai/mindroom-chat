@@ -6,13 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ClientConfig, useClientConfig } from '../config/useClientConfig';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getLocalMindroomConnections } from '../local-mindroom/api';
-import { MemoryRouter } from 'react-router-dom';
 import { WelcomePage } from './WelcomePage';
 
 vi.mock('../config/useClientConfig', () => ({ useClientConfig: vi.fn() }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: vi.fn() }));
 vi.mock('../local-mindroom/api', () => ({ getLocalMindroomConnections: vi.fn() }));
-// The page frame's styles need the build's CSS plugin, and the cards beside the setup steps read
+// The page frame's styles need the build's CSS plugin, and the other notices read
 // crypto state this test has no part in.
 vi.mock('../ui/page/Page', () => {
   const Frame = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -28,7 +27,7 @@ vi.mock('../account/verification/UnverifiedDeviceCard', () => ({
 vi.mock('../account/onboarding/KeyBackupNudge', () => ({ KeyBackupNudge: () => null }));
 
 const USER_ID = '@ada:mindroom.chat';
-const SETUP_HEADING = 'Connect a local MindRoom';
+const NOTICE_ACTION = 'Connect a local MindRoom';
 
 /** An account on mindroom.chat, which its provisioning service accepts. */
 const account = {
@@ -42,11 +41,7 @@ const account = {
 
 const showWelcome = async (sidebar: ClientConfig['sidebar']): Promise<void> => {
   vi.mocked(useClientConfig).mockReturnValue({ sidebar, welcome: {} });
-  render(
-    <MemoryRouter>
-      <WelcomePage />
-    </MemoryRouter>
-  );
+  render(<WelcomePage />);
   await act(async () => undefined);
 };
 
@@ -64,14 +59,14 @@ afterEach(() => {
 });
 
 describe('WelcomePage when the deployment turns Local MindRoom off', () => {
-  it('shows the setup steps while Local MindRoom is on', async () => {
+  it('shows the notice while Local MindRoom is on', async () => {
     await showWelcome(undefined);
-    expect(await screen.findByText(SETUP_HEADING)).toBeTruthy();
+    expect(screen.getByRole('button', { name: NOTICE_ACTION })).toBeTruthy();
   });
 
-  it('shows no setup steps and asks provisioning nothing with showMindRoom false', async () => {
+  it('hides the notice without querying OpenID or provisioning when disabled', async () => {
     await showWelcome({ showMindRoom: false });
-    expect(screen.queryByText(SETUP_HEADING)).toBeNull();
+    expect(screen.queryByRole('button', { name: NOTICE_ACTION })).toBeNull();
     expect(account.getOpenIdToken).not.toHaveBeenCalled();
     expect(getLocalMindroomConnections).not.toHaveBeenCalled();
   });

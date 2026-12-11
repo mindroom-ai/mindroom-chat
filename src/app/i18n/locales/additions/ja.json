@@ -118,19 +118,6 @@
     "cryptoStoreMissing": "このアカウントの暗号化ストレージがありませんが、デバイスのログインは残っています。続行するとこのデバイスの ID が置き換わり、他のデバイスで暗号化されたメッセージや通話が読めなくなります。このアカウントを削除してから、もう一度ログインしてください。"
   },
   "sharedUi": {
-    "welcomePage": {
-      "localMindroomSetup": {
-        "title": "ローカルの MindRoom に接続",
-        "subtitle": "お使いのコンピューターで MindRoom を起動し、下にペアリングコードを入力してください。",
-        "dismiss": "ローカルの MindRoom のセットアップを非表示にする",
-        "runStep": "1. コンピューターで実行",
-        "copy": "コピー",
-        "copied": "コピーしました",
-        "copyFailed": "コピーできませんでした",
-        "pairStep": "2. ペアリングコードを入力",
-        "matrixFallback": "Matrix だけをお使いですか？ <create>ルームを作成</create>するか、<join>ルームに参加</join>できます。"
-      }
-    },
     "pageScroll": {
       "scrollbar": "スクロール"
     },
@@ -2988,6 +2975,10 @@
       "title": "最近のスレッド",
       "allThreads": "すべてのスレッド",
       "unread": "未読"
+    },
+    "localMindroom": {
+      "action": "ローカルの MindRoom に接続",
+      "text": "自分のパソコンで AI エージェントを動かし、ここでチャットできます。"
     },
     "recovery": {
       "action": "復元パスワードを設定",

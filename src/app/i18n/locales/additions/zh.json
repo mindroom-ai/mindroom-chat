@@ -118,19 +118,6 @@
     "cryptoStoreMissing": "此账户的加密存储已丢失，但其设备登录仍然存在。继续操作将替换此设备的身份，并使其他设备上的加密消息和通话无法读取。请移除此账户，然后重新登录。"
   },
   "sharedUi": {
-    "welcomePage": {
-      "localMindroomSetup": {
-        "title": "连接本地 MindRoom",
-        "subtitle": "在电脑上运行 MindRoom，然后在下方输入配对码。",
-        "dismiss": "关闭本地 MindRoom 设置卡片",
-        "runStep": "1. 在电脑上运行",
-        "copy": "复制",
-        "copied": "已复制",
-        "copyFailed": "复制失败",
-        "pairStep": "2. 输入配对码",
-        "matrixFallback": "只使用 Matrix？<create>创建房间</create>或<join>加入房间</join>"
-      }
-    },
     "pageScroll": {
       "scrollbar": "滚动"
     },
@@ -2988,6 +2975,10 @@
       "title": "最近的话题",
       "allThreads": "所有话题",
       "unread": "未读"
+    },
+    "localMindroom": {
+      "action": "连接本地 MindRoom",
+      "text": "在你的电脑上运行 AI 智能体，并在这里与它们聊天。"
     },
     "recovery": {
       "action": "设置恢复密码",

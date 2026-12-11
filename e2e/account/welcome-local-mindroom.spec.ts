@@ -9,8 +9,7 @@ import {
 
 const SHOTS = process.env.WELCOME_LOCAL_MINDROOM_SHOTS;
 const CONNECTIONS = '**/v1/local-mindroom/connections';
-const DISMISS = 'Dismiss Local MindRoom setup';
-const setup = (page: Page) => page.getByRole('region', { name: 'Connect a local MindRoom' });
+const notice = (page: Page) => page.getByRole('button', { name: 'Connect a local MindRoom' });
 const welcome = (page: Page) => page.getByRole('heading', { name: 'Welcome to MindRoom' });
 
 const routeDeployment = async (page: Page, status = 200) => {
@@ -38,16 +37,13 @@ const signInEmpty = async (page: Page) => {
   const drawer = page.getByRole('button', { name: 'Navigation', exact: true, expanded: true });
   if (await drawer.isVisible()) await drawer.click();
   await expect(welcome(page)).toBeVisible();
-  return user.userId;
 };
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-test('a fresh account can enter a pairing code or dismiss setup for future visits', async ({
-  page,
-}) => {
+test('a fresh account opens Local MindRoom settings from the welcome notice', async ({ page }) => {
   await routeDeployment(page);
   await page.route('**/v1/local-mindroom/pair/device/inspect', (route) =>
     route.fulfill({
@@ -59,31 +55,21 @@ test('a fresh account can enter a pairing code or dismiss setup for future visit
       },
     })
   );
-  const userId = await signInEmpty(page);
-  const card = setup(page);
-  await expect(card.getByText('uvx mindroom run')).toBeVisible();
-  await card.getByRole('textbox', { name: '2. Enter pairing code' }).fill('ABCD-EFGH');
-  await card.getByRole('button', { name: 'Continue' }).click();
+  await signInEmpty(page);
+  await expect(notice(page)).toBeVisible();
+  await expect(
+    page.getByText('Run AI agents on your computer and chat with them here.')
+  ).toBeVisible();
+  await notice(page).click();
+
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await expect(settings.getByText(/Run uvx mindroom run/)).toBeVisible();
+  await settings.getByRole('textbox', { name: 'Pair code' }).fill('ABCD-EFGH');
+  await settings.getByRole('button', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/connect\?code=ABCD-EFGH$/);
-
-  await page.goBack();
-  await expect(page).toHaveURL(/\/home\/$/);
-  await card.getByRole('button', { name: DISMISS }).click();
-  await expect(card).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Create a room' })).toHaveCount(0);
-  expect(
-    await page.evaluate(
-      (id) => localStorage.getItem(`mindroom.welcome.localMindroomDismissed:${id}`),
-      userId
-    )
-  ).toBe('1');
-
-  await page.reload();
-  await expect(welcome(page)).toBeVisible();
-  await expect(card).toHaveCount(0);
 });
 
-test('a plain Matrix deployment does not show the setup card', async ({ page }) => {
+test('a plain Matrix deployment does not show the welcome notice', async ({ page }) => {
   await routeDeployment(page, 404);
   const [response] = await Promise.all([
     page.waitForResponse(
@@ -94,7 +80,7 @@ test('a plain Matrix deployment does not show the setup card', async ({ page }) 
   ]);
   expect(response.status()).toBe(404);
   await response.finished();
-  await expect(setup(page)).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(0);
 });
 
 const screenshotLayouts = [
@@ -118,7 +104,7 @@ for (const { name, colorScheme, ...layout } of screenshotLayouts) {
       await routeDeployment(page);
       await signInEmpty(page);
       await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
-      await expect(setup(page)).toBeVisible();
+      await expect(notice(page)).toBeVisible();
       await page.screenshot({ path: `${SHOTS}/after-${name}.png`, animations: 'disabled' });
     });
   });

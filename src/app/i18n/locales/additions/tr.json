@@ -122,19 +122,6 @@
     "cryptoStoreMissing": "Bu hesabın şifreleme deposu eksik, ancak cihazdaki girişi hâlâ duruyor. Devam etmek bu cihazın kimliğini değiştirir ve şifreli mesajları ve aramaları diğer cihazlarda okunamaz hale getirir. Bu hesabı kaldırın, ardından tekrar giriş yapın."
   },
   "sharedUi": {
-    "welcomePage": {
-      "localMindroomSetup": {
-        "title": "Yerel MindRoom bağlantısı kurun",
-        "subtitle": "Bilgisayarınızda MindRoom çalıştırın, ardından eşleştirme kodunu aşağıya girin.",
-        "dismiss": "Yerel MindRoom kurulum kartını kapat",
-        "runStep": "1. Bilgisayarınızda çalıştırın",
-        "copy": "Kopyala",
-        "copied": "Kopyalandı",
-        "copyFailed": "Kopyalanamadı",
-        "pairStep": "2. Eşleştirme kodunu girin",
-        "matrixFallback": "Yalnızca Matrix mi kullanıyorsunuz? <create>Bir oda oluşturun</create> veya <join>bir odaya katılın</join>"
-      }
-    },
     "pageScroll": {
       "scrollbar": "Kaydırma"
     },
@@ -3106,6 +3093,10 @@
       "title": "Son iş parçacıkları",
       "allThreads": "Tüm iş parçacıkları",
       "unread": "Okunmadı"
+    },
+    "localMindroom": {
+      "action": "Yerel MindRoom bağlantısı kurun",
+      "text": "Yapay zekâ ajanlarını bilgisayarınızda çalıştırın ve onlarla burada sohbet edin."
     },
     "recovery": {
       "action": "Kurtarma parolası belirleyin",
