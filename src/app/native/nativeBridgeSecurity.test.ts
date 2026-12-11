@@ -1,10 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import capacitorConfig from '../../../capacitor.config';
+
 const nativeSource = (path: string) =>
   readFileSync(new URL(`../../../node_modules/@capacitor/${path}`, import.meta.url), 'utf8');
 
 describe('installed native bridge security contract', () => {
+  it('keeps the DisplayFeatures polyfill disabled in the shipping config', () => {
+    expect(capacitorConfig.displayFeatures?.polyfill).toBe(false);
+  });
+
   it('rejects plugin and Cordova messages outside the trusted main frame before reading JavaScript data', () => {
     const source = nativeSource('ios/Sources/Capacitor/WebViewDelegationHandler.swift');
     expect(source).toMatch(

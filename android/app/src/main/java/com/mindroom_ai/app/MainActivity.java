@@ -59,12 +59,21 @@ public class MainActivity extends BridgeActivity {
         MindRoomNotificationChannels.ensureCreated(this);
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // SystemBars queues its icon update on the decor view during the super call.
+            getWindow().getDecorView().post(this::applyNavigationBarContrast);
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private void applyNavigationBarContrast() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             getWindow().setNavigationBarContrastEnforced(true);
         } else {
-            // Match the AndroidX scrim to the startup icon style SystemBars preserves.
+            // Match the scrim to the current theme used by SystemBars for its default icons.
             int uiMode = getResources().getConfiguration().uiMode;
             boolean dark = (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
             getWindow().setNavigationBarColor(dark ? 0x801B1B1B : 0xE6FFFFFF);
