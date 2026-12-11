@@ -194,7 +194,8 @@ export class ClientSessions {
   async send(
     path: string,
     init: RequestInit = {},
-    onSignInFailure?: () => void
+    onSignInFailure?: () => void,
+    beforeDispatch?: () => void
   ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
@@ -202,6 +203,8 @@ export class ClientSessions {
       let session: ClientSession;
       try {
         session = await this.currentSession(init.signal ?? undefined);
+        // A route can be disposed while this shared sign-in is pending.
+        beforeDispatch?.();
       } catch (error) {
         // After any target dispatch the transport must not choose another carrier for a mutation.
         if (attempt === 0) onSignInFailure?.();

@@ -39,6 +39,8 @@ export type MindroomCarrier = {
   readonly hasPeer?: boolean;
   readonly advertised?: boolean;
   update?(target: MatrixHttpTargetSpec): void;
+  /** Authenticate a peer without dispatching an HTTP request. */
+  discover?(signal?: AbortSignal, background?: boolean): Promise<void>;
   send(path: string, init?: MindroomRequestInit): Promise<Response>;
   sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
   dispose?(): void;

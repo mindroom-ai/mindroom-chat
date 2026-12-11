@@ -34,6 +34,9 @@ import {
 
 it('P2/P4: discovers without state and binds the response to its actual Matrix room and agent', async () => {
   const t = setup();
+  await t.carrier.discover();
+  expect(t.hellos).toHaveLength(1);
+  expect(t.put).not.toHaveBeenCalled();
   const response = await t.carrier.send(getPath);
   expect(await response.json()).toEqual({ name: 'code' });
   expect(responseTargetKeys.get(response)).toBe(

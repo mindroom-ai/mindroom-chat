@@ -112,6 +112,15 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     return untilAborted(this.discovery, signal);
   }
 
+  async discover(caller?: AbortSignal, background?: boolean): Promise<void> {
+    const { signal, cleanup } = combineAbortSignals(this.stop.signal, caller);
+    try {
+      await this.hello(signal, background);
+    } finally {
+      cleanup();
+    }
+  }
+
   private pinnedAgent(key: string): MatrixHttpCarrier {
     const pin = pinnedMatrixTarget(key);
     if (!pin || pin.roomId !== this.target.roomId) throw cannotReachPeer();
