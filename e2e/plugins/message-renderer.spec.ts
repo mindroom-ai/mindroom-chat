@@ -788,3 +788,84 @@ test('a visible finish does not mark an unseen batch tail read', ({ browser }) =
     await expect(latest).toBeVisible();
     expect((await receipt).ok()).toBe(true);
   }));
+
+test('a visible finish waits for the unread fallback row of a crashed batch', ({ browser }) =>
+  onBuild(browser, {}, async (page, data) => {
+    const { roomId, person, other, agent } = data;
+    const send = (sender: typeof agent, body: string, extra = {}) =>
+      sendRoomMessage(HOMESERVER, sender.accessToken, roomId, {
+        msgtype: 'm.text',
+        body,
+        ...extra,
+      });
+    const rootId = await send(person, 'Batch fallback receipt test');
+    const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const batch = { ...inThread, 'com.example.batch': 'crash' };
+    const filler = (i: number) =>
+      send(other, `Entry ${i}.\nThe file is ready.\nReview is pending.`, inThread);
+    for (let i = 1; i <= 16; i += 1) await filler(i);
+    const replyId = await send(agent, 'Review in progress', {
+      ...inThread,
+      'io.mindroom.stream_status': 'streaming',
+    });
+    const head = await send(agent, 'Read batch entry', batch);
+    await signIn(page, data);
+    await page.goto(threadPath({ ...data, rootId }));
+    await expect(row(page, head)).toBeInViewport({ timeout: 60_000 });
+    await matrixFetch(
+      HOMESERVER,
+      `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(head)}`,
+      {
+        method: 'POST',
+        accessToken: person.accessToken,
+        body: JSON.stringify({ thread_id: rootId }),
+      }
+    );
+    const timeline = page.locator('[data-timeline-rows][data-thread-count]');
+    const scroll = timeline.locator('xpath=../..');
+    const latest = page.getByRole('button', { name: 'Jump to Latest' });
+    await scroll.hover();
+    await page.mouse.wheel(0, -6000);
+    await expect(latest).toBeVisible();
+
+    const tail = await send(agent, 'Unread fallback entry', batch);
+    for (let i = 17; i <= 32; i += 1) await filler(i);
+    await expect(timeline).toHaveAttribute('data-thread-count', '36');
+    await scroll.evaluate((el) => {
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    });
+    const fallback = row(page, tail);
+    await expect(fallback.locator('[data-example-batch-item]')).toHaveText('Unread fallback entry');
+    await fallback.evaluate((el) => {
+      const scroller = el.closest('[data-timeline-rows]')!.parentElement!.parentElement!;
+      scroller.scrollTop +=
+        el.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom - 8;
+    });
+    await expect(row(page, replyId)).toBeInViewport();
+    await expect(row(page, head)).toBeInViewport();
+    await expect(fallback).not.toBeInViewport();
+
+    const requests: Request[] = [];
+    page.on('request', (request) => requests.push(request));
+    const finishId = await send(agent, '* Review complete', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Review complete',
+        'io.mindroom.stream_status': 'completed',
+      },
+    });
+    await expect(row(page, replyId)).toContainText('Review complete');
+    await filler(33);
+    await expect(timeline).toHaveAttribute('data-thread-count', '37');
+    await expect(fallback).not.toBeInViewport();
+    expect(requests.some((request) => isThreadReceipt(request, rootId, finishId))).toBe(false);
+
+    const receipt = page.waitForResponse((response) =>
+      isThreadReceipt(response.request(), rootId, finishId)
+    );
+    await fallback.scrollIntoViewIfNeeded();
+    await expect(fallback).toBeInViewport();
+    await expect(latest).toBeVisible();
+    expect((await receipt).ok()).toBe(true);
+  }));

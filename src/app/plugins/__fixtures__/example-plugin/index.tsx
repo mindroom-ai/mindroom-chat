@@ -218,6 +218,8 @@ function BatchItem({ event }: { event: PluginEvent }) {
 }
 
 function BatchGroup({ events }: { events: readonly PluginEvent[] }) {
+  if (events[0] && batchKey(events[0]) === 'crash')
+    throw new Error('Example batch failed to render');
   return (
     <Box
       direction="Column"
