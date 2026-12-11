@@ -39,6 +39,7 @@ import {
   clientMindroomTransports,
   DirectOriginHealth,
   INITIAL_DIRECT_BACKOFF_MS,
+  isSignInFailoverStatus,
 } from './mindroomTransportLifecycle';
 
 type TransportTarget = { directOrigin?: string; matrix?: MatrixHttpTargetSpec };
@@ -55,12 +56,13 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean =>
   );
 
 const noDirect = () => noAnswer('No direct MindRoom server is available.');
+const timedOutBeforeDispatch = () => noAnswer('MindRoom request timed out before dispatch.');
 const remainingWriteTimeout = (init: MindroomRequestInit, startedAt: number) =>
   Number.isFinite(init.timeoutMs) ? init.timeoutMs! - (Date.now() - startedAt) : undefined;
 const withRemainingWriteTimeout = (init: MindroomRequestInit, startedAt: number) => {
   const remaining = remainingWriteTimeout(init, startedAt);
   if (remaining === undefined) return init;
-  if (remaining <= 0) throw noAnswer('MindRoom request timed out before dispatch.');
+  if (remaining <= 0) throw timedOutBeforeDispatch();
   return {
     ...init,
     timeoutMs: remaining,
@@ -98,7 +100,7 @@ type DirectAttempt = {
   generation: number;
   operation?: string;
   replayable: boolean;
-  headersReceived: boolean;
+  response?: Response;
   succeeded: boolean;
 };
 
@@ -249,7 +251,7 @@ export class MindroomTransport {
     init: MindroomRequestInit,
     startedAt: number,
     select: (signal: AbortSignal) => Promise<T>,
-    timeoutError: unknown = noAnswer('MindRoom request timed out before dispatch.')
+    timeoutError: unknown = timedOutBeforeDispatch()
   ): Promise<T> {
     this.checkDispatch(init.signal);
     const remaining = remainingWriteTimeout(init, startedAt);
@@ -312,14 +314,13 @@ export class MindroomTransport {
           },
           (error: unknown) => {
             // An explicit refusal decides the request; Promise.any must not discard it.
-            if (error instanceof MindroomServerError && error.status !== 0)
-              return { refusal: error };
+            if (error instanceof MindroomServerError && error.status !== 0) return error;
             throw error;
           }
         );
         const winner = await untilAborted(Promise.any([startDiscover(), probe]), signal);
         this.checkDispatch(signal);
-        if (typeof winner !== 'string') throw winner.refusal;
+        if (typeof winner !== 'string') throw winner;
         return { carrier: winner, raced: true };
       } catch (error) {
         if (error instanceof AggregateError) throw (error.errors as unknown[])[0];
@@ -351,7 +352,8 @@ export class MindroomTransport {
     const githubPath = init.githubProxyReadPath;
     const read = isMindroomReadRequest(init);
     const replayable = isMindroomReplayable(init);
-    if (canFallback && this.direct) this.directHealth.usedHybrid = true;
+    const direct = this.direct;
+    if (canFallback && direct) this.directHealth.usedHybrid = true;
     if (canFallback && replayable) {
       // Fix the bytes before either carrier can await sign-in or discovery.
       const { body } = init;
@@ -369,7 +371,6 @@ export class MindroomTransport {
         ? undefined
         : `${this.key}\n${(init.method ?? 'GET').toUpperCase()} ${resource}`;
     const { hedgeBackoffs } = this.directHealth;
-    const direct = this.direct;
     const hedgeRetryAt = replayable && operation ? (hedgeBackoffs.get(operation) ?? 0) : 0;
     let selection: WriteCarrierSelection | undefined;
     if (canFallback && !read && direct && (!this.directReady() || Date.now() < hedgeRetryAt)) {
@@ -402,7 +403,6 @@ export class MindroomTransport {
         generation,
         operation,
         replayable,
-        headersReceived: false,
         succeeded: false,
       };
       const sendDirect = (signal: AbortSignal | null | undefined, fallback?: () => Promise<T>) =>
@@ -439,7 +439,7 @@ export class MindroomTransport {
           () => {
             attempt.succeeded = false;
             if (
-              attempt.headersReceived ||
+              attempt.response ||
               this.disposed ||
               this.directHealth.linkGeneration !== generation
             )
@@ -465,8 +465,7 @@ export class MindroomTransport {
     try {
       response = await sendMatrix();
     } catch (error) {
-      if (!canFallback || !useMatrixFirst || !(error instanceof MatrixHttpDiscoveryError))
-        throw error;
+      if (!useMatrixFirst || !(error instanceof MatrixHttpDiscoveryError)) throw error;
       this.checkDispatch(init.signal);
       if (!read) {
         if (!direct) throw error;
@@ -499,7 +498,6 @@ export class MindroomTransport {
   ): Promise<T> {
     const started = this.directHealth.backoff;
     let signInFailed = false;
-    let response: Response | undefined;
     const stop = this.stop.signal;
     const lifetime = (() => {
       if (attempt.buffered || !init.signal || typeof AbortSignal.any !== 'function')
@@ -519,17 +517,17 @@ export class MindroomTransport {
       attemptMs === undefined ? undefined : abortDeadline(attemptMs, lifetime.signal);
     const attemptSignal = deadline?.signal ?? lifetime.signal;
     try {
-      response = await direct.send(path, { ...init, signal: attemptSignal }, () => {
+      attempt.response = await direct.send(path, { ...init, signal: attemptSignal }, () => {
         signInFailed = true;
       });
-      attempt.headersReceived = true;
       if (attemptSignal.aborted) throw cancelled();
-      if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
-      const result = await untilAborted(Promise.resolve(consume(response)), attemptSignal);
+      if (this.directOrigin) responseTargetKeys.set(attempt.response, this.directOrigin);
+      const result = await untilAborted(Promise.resolve(consume(attempt.response)), attemptSignal);
       if (attemptSignal.aborted) throw cancelled();
       attempt.succeeded = true;
       return result;
     } catch (error) {
+      const { response } = attempt;
       const expired = deadline?.expired() ?? false;
       const outcomeUnknown = error instanceof MindroomServerError && error.outcomeUnknown;
       const closed = this.disposed && !init.signal?.aborted;
@@ -553,23 +551,18 @@ export class MindroomTransport {
         (isMindroomAbort(error) || (response && !(error instanceof MindroomBodyReadError)))
       )
         throw error;
-      const failure = expired
-        ? new MindroomServerError('MindRoom direct HTTP request timed out.', 0)
-        : error;
+      const failure = expired ? noAnswer('MindRoom direct HTTP request timed out.') : error;
       if (
         !(failure instanceof MindroomServerError) ||
-        !(
-          failure.status === 0 ||
-          (signInFailed && (failure.status === 403 || failure.status === 503))
-        )
+        !(failure.status === 0 || (signInFailed && isSignInFailoverStatus(failure.status)))
       )
         throw failure;
       if (fallback && !this.disposed && this.directHealth.linkGeneration === attempt.generation) {
-        if (!attempt.headersReceived && !expired) {
+        if (!response && !expired) {
           this.directHealth.advanceBackoff(started);
         } else {
           if (attempt.replayable) this.backOffOperation(attempt.operation);
-          if (!attempt.headersReceived && expired) void this.directHealth.probeReachability(direct);
+          if (!response) void this.directHealth.probeReachability(direct);
         }
       }
       if (!signInFailed && !attempt.replayable)
@@ -579,7 +572,7 @@ export class MindroomTransport {
     } finally {
       deadline?.stop();
       // A raw response's caller must still be able to cancel its body after handoff.
-      if (!attempt.buffered && attempt.succeeded && response?.body) lifetime.detach(stop);
+      if (!attempt.buffered && attempt.succeeded && attempt.response?.body) lifetime.detach(stop);
       else lifetime.cleanup();
     }
   }
@@ -592,8 +585,7 @@ export class MindroomTransport {
         body = text ? JSON.parse(text) : undefined;
       } catch (error) {
         if (isMindroomAbort(error) || error instanceof MindroomBodyReadError) throw error;
-        if (response.ok)
-          throw new MindroomServerError(`MindRoom answered ${path} without JSON.`, 0);
+        if (response.ok) throw noAnswer(`MindRoom answered ${path} without JSON.`);
       }
       if (!response.ok)
         throw new MindroomServerError(

@@ -4,6 +4,7 @@ import {
   cancelled,
   MatrixHttpDiscoveryError,
   MindroomServerError,
+  noAnswer,
   untilAborted,
 } from '../lib/mindroomRequestError';
 import {
@@ -197,16 +198,13 @@ export class MatrixHttpCarrier implements MindroomCarrier {
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
+    const requested = Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : undefined;
     const timeout = Math.min(
       caps.max_timeout_ms,
-      Math.max(
-        MIN_TIMEOUT_MS,
-        Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : DEFAULT_TIMEOUT_MS
-      )
+      Math.max(MIN_TIMEOUT_MS, requested ?? DEFAULT_TIMEOUT_MS)
     );
-    const localTimeout = Number.isFinite(init.timeoutMs)
-      ? Math.min(timeout, Math.max(1, Math.trunc(init.timeoutMs!)))
-      : timeout;
+    const localTimeout =
+      requested === undefined ? timeout : Math.min(timeout, Math.max(1, requested));
     const deadline = abortDeadline(localTimeout, caller);
     const { signal } = deadline;
     let ambiguous = false;
@@ -299,8 +297,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           undefined,
           { outcomeUnknown: true }
         );
-      if (signal.aborted)
-        throw new MindroomServerError('MindRoom Matrix HTTP request timed out.', 0);
+      if (signal.aborted) throw noAnswer('MindRoom Matrix HTTP request timed out.');
       throw error;
     } finally {
       deadline.stop();

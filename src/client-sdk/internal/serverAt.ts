@@ -1,6 +1,6 @@
 // The room transport adapters that `/server`'s hooks give plugins, and the direct server adapter
 // that `/fixtures` gives fixture pages. Not a subpath: only the SDK's own modules import it.
-import { Kind, OperationTypeNode, parse, type OperationDefinitionNode } from 'graphql';
+import { Kind, OperationTypeNode, parse } from 'graphql';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { mindroomTransport, type MindroomTransport } from '../../app/computer/mindroomTransport';
 import { isRecord } from '../../app/lib/isRecord';
@@ -11,22 +11,16 @@ const knownHttp = new WeakMap<MindroomTransport, MindroomHttp>();
 
 const isGithubGraphqlRead = (body: unknown): boolean => {
   if (!isRecord(body) || typeof body.query !== 'string' || !body.query.trim()) return false;
-  let operation: OperationDefinitionNode | undefined;
-  for (const definition of parse(body.query, { noLocation: true }).definitions) {
-    if (definition.kind === Kind.FRAGMENT_DEFINITION) continue;
-    if (
-      definition.kind !== Kind.OPERATION_DEFINITION ||
-      definition.operation !== OperationTypeNode.QUERY ||
-      operation
-    )
-      return false;
-    operation = definition;
-  }
+  const definitions = parse(body.query, { noLocation: true }).definitions.filter(
+    (definition) => definition.kind !== Kind.FRAGMENT_DEFINITION
+  );
+  const [operation] = definitions;
   const { operationName } = body;
   return (
-    !!operation &&
-    (operationName == null ||
-      (typeof operationName === 'string' && operationName === operation.name?.value))
+    definitions.length === 1 &&
+    operation?.kind === Kind.OPERATION_DEFINITION &&
+    operation.operation === OperationTypeNode.QUERY &&
+    (operationName == null || operationName === operation.name?.value)
   );
 };
 

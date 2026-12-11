@@ -1428,27 +1428,30 @@ describe('ComputerPanel', () => {
   it.each([
     [
       'unreachable',
+      () => new TypeError('Failed to fetch'),
       'Unable to reach the computer service. Computer display requires a direct server connection.',
     ],
-    ['cancelled', 'Computer request cancelled.'],
-  ] as const)('gives up starting after about three minutes when %s', async (failure, message) => {
-    vi.useFakeTimers();
-    const request = vi.fn(async () => {
-      if (failure === 'cancelled') throw new DOMException('Aborted', 'AbortError');
-      throw new TypeError('Failed to fetch');
-    }) as unknown as typeof fetch;
-    renderPanel({ request });
+    ['cancelled', () => new DOMException('Aborted', 'AbortError'), 'Computer request cancelled.'],
+  ] as const)(
+    'gives up starting after about three minutes when %s',
+    async (_failure, makeError, message) => {
+      vi.useFakeTimers();
+      const request = vi.fn(async () => {
+        throw makeError();
+      }) as unknown as typeof fetch;
+      renderPanel({ request });
 
-    await advance(170_000);
-    expect(container.textContent).toContain('Connecting to computer…');
-    await advance(10_000);
-    expect(container.textContent).toContain('Computer unavailable');
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(message);
-    const attempts = createRequests(request).length;
-    await advance(60_000);
-    expect(createRequests(request)).toHaveLength(attempts);
-    expect(vi.getTimerCount()).toBe(0);
-  });
+      await advance(170_000);
+      expect(container.textContent).toContain('Connecting to computer…');
+      await advance(10_000);
+      expect(container.textContent).toContain('Computer unavailable');
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(message);
+      const attempts = createRequests(request).length;
+      await advance(60_000);
+      expect(createRequests(request)).toHaveLength(attempts);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
 
   it('stops starting when a throttled tab wakes after the start budget', async () => {
     vi.useFakeTimers();

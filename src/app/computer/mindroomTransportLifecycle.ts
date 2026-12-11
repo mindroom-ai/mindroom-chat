@@ -10,6 +10,7 @@ import type { MindroomTransport } from './mindroomTransport';
 
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 export const INITIAL_DIRECT_BACKOFF_MS = BACKOFF_MS[0]!;
+export const isSignInFailoverStatus = (status: number) => status === 403 || status === 503;
 
 export class DirectOriginHealth {
   backoff = { step: 0, retryAt: 0 };
@@ -81,8 +82,7 @@ export class DirectOriginHealth {
           if (
             error instanceof MindroomServerError &&
             error.status !== 0 &&
-            error.status !== 403 &&
-            error.status !== 503
+            !isSignInFailoverStatus(error.status)
           ) {
             this.reset();
             return error;

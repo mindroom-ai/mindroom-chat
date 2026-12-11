@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Network } from '@capacitor/network';
-import { createClient } from 'matrix-js-sdk';
-import { afterEach, expect, it, vi } from 'vitest';
+import { createClient, type MatrixClient } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi, type Mock } from 'vitest';
 import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import { readMindroomJson, type MindroomCarrier } from '../lib/mindroomHttp';
 import { closeClient } from '../matrix/client/closeClient';
@@ -31,6 +31,10 @@ const graphqlRead = (query: string) => ({
 });
 const RPC = '/api/composer/v1/rewrite';
 const replayablePost = { method: 'POST', idempotent: true, timeoutMs: 70_000 };
+const sessionReply = (ttl = 3600) =>
+  Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + ttl });
+const urlsAndMethods = (request: Mock<typeof fetch>) =>
+  request.mock.calls.map(([url, init]) => [url, init?.method]);
 const after = <T>(ms: number, value: () => T) =>
   new Promise<T>((resolve) => {
     setTimeout(() => resolve(value()), ms);
@@ -49,9 +53,7 @@ const fake = (hybrid = true, hasPeer = true, advertised = false) => {
   const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ plugins: [] })
   );
-  const signIn = vi.fn<() => Promise<Response>>(async () =>
-    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
-  );
+  const signIn = vi.fn<() => Promise<Response>>(async () => sessionReply());
   const request = vi.fn<typeof fetch>((url, init) =>
     String(url).endsWith('/api/client-sessions') ? signIn() : target(init)
   );
@@ -74,7 +76,10 @@ const fake = (hybrid = true, hasPeer = true, advertised = false) => {
 };
 
 const disposals = new Set<MindroomTransport>();
+const realHybridClients = new Set<MatrixClient>();
 afterEach(() => {
+  realHybridClients.forEach(closeClient);
+  realHybridClients.clear();
   disposals.forEach((transport) => transport.dispose());
   disposals.clear();
   vi.restoreAllMocks();
@@ -82,14 +87,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const realHybrid = () => {
-  const matrix = setupMatrix();
+const sharedOrigin = (
+  mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' })
+) => {
   const direct = fake(false);
   vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(direct.sessions);
-  const transport = mindroomTransport(matrix.mx, {
-    directOrigin: ORIGIN,
-    matrix: { scope: 'room', roomId },
-  });
+  const room = (
+    roomId = '!room:matrix.example',
+    { advertised, directOrigin = ORIGIN }: { advertised?: boolean; directOrigin?: string } = {}
+  ) => mindroomTransport(mx, { directOrigin, matrix: { scope: 'room', roomId, advertised } });
+  return { mx, direct, room };
+};
+
+const realHybrid = () => {
+  const matrix = setupMatrix();
+  realHybridClients.add(matrix.mx);
+  const { direct, room } = sharedOrigin(matrix.mx);
+  const transport = room(roomId);
   const callPath = `/api/call-transcripts/v1/rooms/${encodeURIComponent(roomId)}/call`;
   return { matrix, direct, transport, callPath };
 };
@@ -333,7 +347,7 @@ it('probes direct before dispatching a write if Matrix discovery fails during ba
   await transport.send(PATH);
   send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
   await expect(transport.request(PATH, { method: 'PATCH' })).resolves.toEqual({ plugins: [] });
-  expect(request.mock.calls.slice(-2).map(([url, init]) => [url, init?.method])).toEqual([
+  expect(urlsAndMethods(request).slice(-2)).toEqual([
     [`${ORIGIN}/api/plugins`, 'GET'],
     [`${ORIGIN}${PATH}`, 'PATCH'],
   ]);
@@ -342,16 +356,14 @@ it('probes direct before dispatching a write if Matrix discovery fails during ba
 it('recovers an undispatched write after a slow session renewal and failed Matrix discovery', async () => {
   vi.useFakeTimers();
   const { sessions, signIn, target, request, send, transport } = fake();
-  const session = (ttl: number) =>
-    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + ttl });
-  signIn.mockResolvedValueOnce(session(90));
+  signIn.mockResolvedValueOnce(sessionReply(90));
   await sessions.token();
   target.mockRejectedValueOnce(new TypeError('offline'));
   await transport.send(PATH);
   await vi.advanceTimersByTimeAsync(30_000); // Backoff expired and the bearer needs renewal.
   request.mockClear();
   send.mockClear().mockRejectedValueOnce(new MatrixHttpDiscoveryError());
-  signIn.mockImplementationOnce(() => after(9_000, () => session(3_600)));
+  signIn.mockImplementationOnce(() => after(9_000, sessionReply));
 
   const write = () => transport.request(PATH, { method: 'POST', timeoutMs: 12_000 });
   const pending = write();
@@ -361,7 +373,7 @@ it('recovers an undispatched write after a slow session renewal and failed Matri
   await vi.advanceTimersByTimeAsync(1_000);
   await expect(pending).resolves.toEqual({ plugins: [] });
   await expect(write()).resolves.toEqual({ plugins: [] });
-  expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+  expect(urlsAndMethods(request)).toEqual([
     [`${ORIGIN}/api/client-sessions`, 'POST'],
     [`${ORIGIN}/api/plugins`, 'GET'],
     [`${ORIGIN}${PATH}`, 'POST'],
@@ -400,7 +412,7 @@ it('safely recovers a write when cached Matrix discovery fails without a validat
   await expect(transport.request(PATH, { method: 'POST' })).resolves.toEqual({ plugins: [] });
   expect(discover).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledTimes(2);
-  expect(request.mock.calls.slice(-2).map(([url, init]) => [url, init?.method])).toEqual([
+  expect(urlsAndMethods(request).slice(-2)).toEqual([
     [`${ORIGIN}/api/plugins`, 'GET'],
     [ORIGIN + PATH, 'POST'],
   ]);
@@ -427,7 +439,7 @@ it.each(['pending', 'succeeded', 'failed', 'revalidation failed'] as const)(
     });
     request.mockClear();
     send.mockClear();
-    const calls = () => request.mock.calls.map(([url, init]) => [url, init?.method]);
+    const calls = () => urlsAndMethods(request);
 
     const pending = transport.request(PATH, { method: 'POST' });
     void pending.catch(() => undefined);
@@ -452,31 +464,27 @@ it.each(['pending', 'succeeded', 'failed', 'revalidation failed'] as const)(
 it('uses the remaining write budget for Matrix after HTTPS validation fails', async () => {
   vi.useFakeTimers();
   const { matrix, direct, transport, callPath } = realHybrid();
-  try {
-    direct.target.mockRejectedValueOnce(new TypeError('offline'));
-    await transport.send(getPath); // Back off HTTPS and cache the Matrix peer.
-    await vi.advanceTimersByTimeAsync(30_000);
-    direct.target.mockImplementationOnce(async () => {
-      throw await after(1_000, () => new TypeError('still offline'));
-    });
-    matrix.onHttp.mockImplementation(() => undefined);
-    const rejected = vi.fn<(error: unknown) => void>();
-    void transport.request(callPath, { method: 'POST', timeoutMs: 2_500 }).catch(rejected);
+  direct.target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(getPath); // Back off HTTPS and cache the Matrix peer.
+  await vi.advanceTimersByTimeAsync(30_000);
+  direct.target.mockImplementationOnce(async () => {
+    throw await after(1_000, () => new TypeError('still offline'));
+  });
+  matrix.onHttp.mockImplementation(() => undefined);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void transport.request(callPath, { method: 'POST', timeoutMs: 2_500 }).catch(rejected);
 
-    await vi.advanceTimersByTimeAsync(999);
-    expect(matrix.put).toHaveBeenCalledOnce(); // Just the initial GET.
-    await vi.advanceTimersByTimeAsync(1);
-    expect(matrix.requests.at(-1)).toMatchObject({ method: 'POST', path: callPath });
-    await vi.advanceTimersByTimeAsync(1_499);
-    expect(rejected).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(rejected).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ status: 0, outcomeUnknown: true })
-    );
-    expect(matrix.put).toHaveBeenCalledTimes(2);
-  } finally {
-    closeClient(matrix.mx);
-  }
+  await vi.advanceTimersByTimeAsync(999);
+  expect(matrix.put).toHaveBeenCalledOnce(); // Just the initial GET.
+  await vi.advanceTimersByTimeAsync(1);
+  expect(matrix.requests.at(-1)).toMatchObject({ method: 'POST', path: callPath });
+  await vi.advanceTimersByTimeAsync(1_499);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ status: 0, outcomeUnknown: true })
+  );
+  expect(matrix.put).toHaveBeenCalledTimes(2);
 });
 
 it('caps the direct write budget after Matrix discovery fails and a forced probe succeeds', async () => {
@@ -501,7 +509,7 @@ it('caps the direct write budget after Matrix discovery fails and a forced probe
     .catch(rejected);
 
   await vi.advanceTimersByTimeAsync(3_000);
-  expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+  expect(urlsAndMethods(request)).toEqual([
     [`${ORIGIN}/api/plugins`, 'GET'],
     [`${ORIGIN}/api/plugins`, 'GET'],
     [ORIGIN + PATH, 'POST'],
@@ -526,70 +534,58 @@ it.each(['abort', 'dispose'] as const)(
   async (action) => {
     const { matrix, direct, transport, callPath } = realHybrid();
     const stop = new AbortController();
-    try {
-      direct.target.mockRejectedValueOnce(new TypeError('offline'));
-      await transport.send(getPath); // Back off HTTPS and cache a real Matrix peer.
-      matrix.onHttp.mockImplementation(() => undefined);
-      const pending = transport.request(callPath, { method: 'POST', signal: stop.signal });
-      const answer = expect(pending).rejects.toMatchObject({
-        name: 'AbortError',
-        outcomeUnknown: true,
-      });
-      await vi.waitFor(() =>
-        expect(matrix.requests.at(-1)).toMatchObject({ method: 'POST', path: callPath })
-      );
-      if (action === 'abort') stop.abort();
-      else transport.dispose();
-      await answer;
-      expect(matrix.put).toHaveBeenCalledTimes(2); // Initial GET and one POST.
-      expect(direct.target).toHaveBeenCalledOnce();
-    } finally {
-      closeClient(matrix.mx);
-    }
+    direct.target.mockRejectedValueOnce(new TypeError('offline'));
+    await transport.send(getPath); // Back off HTTPS and cache a real Matrix peer.
+    matrix.onHttp.mockImplementation(() => undefined);
+    const pending = transport.request(callPath, { method: 'POST', signal: stop.signal });
+    const answer = expect(pending).rejects.toMatchObject({
+      name: 'AbortError',
+      outcomeUnknown: true,
+    });
+    await vi.waitFor(() =>
+      expect(matrix.requests.at(-1)).toMatchObject({ method: 'POST', path: callPath })
+    );
+    if (action === 'abort') stop.abort();
+    else transport.dispose();
+    await answer;
+    expect(matrix.put).toHaveBeenCalledTimes(2); // Initial GET and one POST.
+    expect(direct.target).toHaveBeenCalledOnce();
   }
 );
 
 it('recovers a write directly after reconnect when the cached Matrix peer rotated its key', async () => {
   vi.useFakeTimers();
   const { matrix, direct, transport, callPath } = realHybrid();
-  const session = (ttl: number) =>
-    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + ttl });
-  try {
-    direct.signIn.mockResolvedValueOnce(session(90));
-    direct.target.mockRejectedValueOnce(new TypeError('offline'));
-    await transport.send(getPath);
-    await vi.advanceTimersByTimeAsync(30_000);
-    matrix.rotate();
-    window.dispatchEvent(new Event('online'));
-    direct.request.mockClear();
-    direct.signIn.mockImplementationOnce(() => after(9_000, () => session(3_600)));
-    const call = { id: 'call-1' };
-    direct.target
-      .mockResolvedValueOnce(Response.json({}))
-      .mockResolvedValueOnce(Response.json({ call }));
+  direct.signIn.mockResolvedValueOnce(sessionReply(90));
+  direct.target.mockRejectedValueOnce(new TypeError('offline'));
+  await transport.send(getPath);
+  await vi.advanceTimersByTimeAsync(30_000);
+  matrix.rotate();
+  window.dispatchEvent(new Event('online'));
+  direct.request.mockClear();
+  direct.signIn.mockImplementationOnce(() => after(9_000, sessionReply));
+  const call = { id: 'call-1' };
+  direct.target
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ call }));
 
-    const pending = transport.request(callPath, { method: 'POST', timeoutMs: 15_000 });
-    void pending.catch(() => undefined);
-    await vi.advanceTimersByTimeAsync(8_999);
-    expect(matrix.put).toHaveBeenCalledOnce();
-    expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
-      `${ORIGIN}/api/client-sessions`,
-    ]);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(pending).resolves.toEqual({ call });
-    expect(matrix.hellos).toHaveLength(1);
-    expect(matrix.put).toHaveBeenCalledOnce();
-    expect(direct.request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
-      [`${ORIGIN}/api/client-sessions`, 'POST'],
-      [`${ORIGIN}/api/plugins`, 'GET'],
-      [ORIGIN + callPath, 'POST'],
-    ]);
+  const pending = transport.request(callPath, { method: 'POST', timeoutMs: 15_000 });
+  void pending.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(8_999);
+  expect(matrix.put).toHaveBeenCalledOnce();
+  expect(direct.request.mock.calls.map(([url]) => url)).toEqual([`${ORIGIN}/api/client-sessions`]);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(pending).resolves.toEqual({ call });
+  expect(matrix.hellos).toHaveLength(1);
+  expect(matrix.put).toHaveBeenCalledOnce();
+  expect(urlsAndMethods(direct.request)).toEqual([
+    [`${ORIGIN}/api/client-sessions`, 'POST'],
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [ORIGIN + callPath, 'POST'],
+  ]);
 
-    await transport.send(getPath, { carrier: 'matrix' });
-    expect(matrix.hellos).toHaveLength(2); // The rejected cached peer was forgotten.
-  } finally {
-    closeClient(matrix.mx);
-  }
+  await transport.send(getPath, { carrier: 'matrix' });
+  expect(matrix.hellos).toHaveLength(2); // The rejected cached peer was forgotten.
 });
 
 it.each([
@@ -603,16 +599,12 @@ it.each([
   'validates before dispatch after reconnect: %s',
   async (verdict, dispatchAt, helloAt, winner) => {
     vi.useFakeTimers();
-    const mx = createClient({
-      baseUrl: 'https://matrix.example',
-      userId: '@viewer:matrix.example',
-    });
-    const { sessions, signIn, target, request } = fake(false);
-    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
-    const transport = mindroomTransport(mx, {
-      directOrigin: ORIGIN,
-      matrix: { scope: 'room', roomId: '!room:matrix.example' },
-    });
+    const {
+      mx,
+      direct: { signIn, target, request },
+      room,
+    } = sharedOrigin();
+    const transport = room();
     const refusal = new MatrixHttpDiscoveryError();
     const discover = vi
       .spyOn(MatrixHttpCarrier.prototype, 'discover')
@@ -623,16 +615,13 @@ it.each([
     const send = vi
       .spyOn(MatrixHttpCarrier.prototype, 'send')
       .mockResolvedValue(Response.json('matrix'));
-    const session = (ttl: number) =>
-      Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + ttl });
     try {
-      signIn.mockResolvedValueOnce(session(90));
+      signIn.mockResolvedValueOnce(sessionReply(90));
       await transport.request(PATH);
       await vi.advanceTimersByTimeAsync(30_000);
       window.dispatchEvent(new Event('online'));
       request.mockClear();
-      if (winner === 'direct')
-        signIn.mockImplementationOnce(() => after(dispatchAt, () => session(3_600)));
+      if (winner === 'direct') signIn.mockImplementationOnce(() => after(dispatchAt, sessionReply));
       else target.mockReturnValue(deferredResponse().promise);
       if (verdict === 'both fail')
         target
@@ -694,127 +683,109 @@ it.each(['JSON', 'stalled'] as const)(
       .spyOn(MatrixHttpCarrier.prototype, 'discover')
       .mockRejectedValue(new MatrixHttpDiscoveryError());
     const body = reply === 'JSON' ? { error: 'Expired session' } : undefined;
-    try {
-      direct.signIn.mockResolvedValueOnce(
-        Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 90 })
-      );
-      await transport.request(PATH);
-      await vi.advanceTimersByTimeAsync(30_000);
-      window.dispatchEvent(new Event('online'));
-      direct.request.mockClear();
-      direct.signIn.mockResolvedValueOnce(
-        body
-          ? Response.json(body, { status: 401 })
-          : new Response(new ReadableStream(), { status: 401 })
-      );
+    direct.signIn.mockResolvedValueOnce(sessionReply(90));
+    await transport.request(PATH);
+    await vi.advanceTimersByTimeAsync(30_000);
+    window.dispatchEvent(new Event('online'));
+    direct.request.mockClear();
+    direct.signIn.mockResolvedValueOnce(
+      body
+        ? Response.json(body, { status: 401 })
+        : new Response(new ReadableStream(), { status: 401 })
+    );
 
-      const answer = expect(
-        transport.request(callPath, { method: 'POST', timeoutMs: 20_000 })
-      ).rejects.toMatchObject({
-        message: 'MindRoom refused the sign-in (401).',
-        status: 401,
-        body,
-        outcomeUnknown: undefined,
-      });
-      await vi.dynamicImportSettled();
-      await vi.advanceTimersByTimeAsync(body ? 0 : 15_000);
-      await answer;
-      expect(discover).toHaveBeenCalledOnce();
-      expect(matrix.put).not.toHaveBeenCalled();
-      expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
-        `${ORIGIN}/api/client-sessions`,
-      ]);
-      await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] }); // No origin backoff.
-      expect(matrix.put).not.toHaveBeenCalled();
-    } finally {
-      closeClient(matrix.mx);
-    }
+    const answer = expect(
+      transport.request(callPath, { method: 'POST', timeoutMs: 20_000 })
+    ).rejects.toMatchObject({
+      message: 'MindRoom refused the sign-in (401).',
+      status: 401,
+      body,
+      outcomeUnknown: undefined,
+    });
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(body ? 0 : 15_000);
+    await answer;
+    expect(discover).toHaveBeenCalledOnce();
+    expect(matrix.put).not.toHaveBeenCalled();
+    expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
+      `${ORIGIN}/api/client-sessions`,
+    ]);
+    await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] }); // No origin backoff.
+    expect(matrix.put).not.toHaveBeenCalled();
   }
 );
 
 it('preserves a renewal refusal after a cached bearer fails the reconnect probe', async () => {
   const { matrix, direct, transport, callPath } = realHybrid();
   const body = { error: 'Sign-in refused' };
-  try {
-    await transport.request(PATH); // Cache the HTTPS bearer and mark the origin hybrid.
-    await transport.send(getPath, { carrier: 'matrix' }); // An authenticated peer is available.
-    window.dispatchEvent(new Event('online'));
-    direct.request.mockClear();
-    direct.target.mockResolvedValueOnce(new Response(null, { status: 401 }));
-    direct.signIn.mockResolvedValueOnce(Response.json(body, { status: 401 }));
+  await transport.request(PATH); // Cache the HTTPS bearer and mark the origin hybrid.
+  await transport.send(getPath, { carrier: 'matrix' }); // An authenticated peer is available.
+  window.dispatchEvent(new Event('online'));
+  direct.request.mockClear();
+  direct.target.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  direct.signIn.mockResolvedValueOnce(Response.json(body, { status: 401 }));
 
-    await expect(transport.request(callPath, { method: 'POST' })).rejects.toMatchObject({
-      name: 'MindroomServerError',
-      status: 401,
-      body,
-      outcomeUnknown: undefined,
-    });
-    expect(direct.request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
-      [`${ORIGIN}/api/plugins`, 'GET'],
-      [`${ORIGIN}/api/client-sessions`, 'POST'],
-    ]);
-    expect(matrix.put).toHaveBeenCalledOnce(); // The initial GET, no mutation.
-  } finally {
-    closeClient(matrix.mx);
-  }
+  await expect(transport.request(callPath, { method: 'POST' })).rejects.toMatchObject({
+    name: 'MindroomServerError',
+    status: 401,
+    body,
+    outcomeUnknown: undefined,
+  });
+  expect(urlsAndMethods(direct.request)).toEqual([
+    [`${ORIGIN}/api/plugins`, 'GET'],
+    [`${ORIGIN}/api/client-sessions`, 'POST'],
+  ]);
+  expect(matrix.put).toHaveBeenCalledOnce(); // The initial GET, no mutation.
 });
 
 it('stops a forced probe race on explicit sign-in refusal even when cold Matrix can answer', async () => {
   vi.useFakeTimers();
   const { matrix, direct, transport, callPath } = realHybrid();
   const body = { error: 'Sign-in refused' };
-  try {
-    // Put HTTPS in backoff while leaving Matrix cold.
-    const seed = vi
-      .spyOn(MatrixHttpCarrier.prototype, 'send')
-      .mockResolvedValueOnce(Response.json({}));
-    direct.signIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    await transport.send(PATH);
-    seed.mockRestore();
+  // Put HTTPS in backoff while leaving Matrix cold.
+  const seed = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockResolvedValueOnce(Response.json({}));
+  direct.signIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await transport.send(PATH);
+  seed.mockRestore();
 
-    const answerHello = matrix.onHello.getMockImplementation()!;
-    matrix.onHello.mockImplementation((request, recipients) => {
-      setTimeout(() => answerHello(request, recipients), 2_000);
-    });
-    direct.signIn.mockImplementationOnce(() =>
-      after(1_000, () => Response.json(body, { status: 401 }))
-    );
-    const refused = vi.fn<(error: unknown) => void>();
-    void transport.request(callPath, { method: 'POST' }).catch(refused);
+  const answerHello = matrix.onHello.getMockImplementation()!;
+  matrix.onHello.mockImplementation((request, recipients) => {
+    setTimeout(() => answerHello(request, recipients), 2_000);
+  });
+  direct.signIn.mockImplementationOnce(() =>
+    after(1_000, () => Response.json(body, { status: 401 }))
+  );
+  const refused = vi.fn<(error: unknown) => void>();
+  void transport.request(callPath, { method: 'POST' }).catch(refused);
 
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(refused).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ status: 401, body, outcomeUnknown: undefined })
-    );
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(matrix.put).not.toHaveBeenCalled();
-    expect(direct.target).not.toHaveBeenCalled();
-    const hellos = matrix.hellos.length;
-    expect(hellos).toBeGreaterThan(0);
-    await transport.send(getPath, { carrier: 'matrix' });
-    expect(matrix.hellos).toHaveLength(hellos); // The cold hello succeeded and was cached.
-  } finally {
-    closeClient(matrix.mx);
-  }
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(refused).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ status: 401, body, outcomeUnknown: undefined })
+  );
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(matrix.put).not.toHaveBeenCalled();
+  expect(direct.target).not.toHaveBeenCalled();
+  const hellos = matrix.hellos.length;
+  expect(hellos).toBeGreaterThan(0);
+  await transport.send(getPath, { carrier: 'matrix' });
+  expect(matrix.hellos).toHaveLength(hellos); // The cold hello succeeded and was cached.
 });
 
 it.each(['healthy', 'backed off'] as const)(
   'never dispatches a queued HTTPS write after client close (%s)',
   async (health) => {
-    const mx = createClient({
-      baseUrl: 'https://matrix.example',
-      userId: '@viewer:matrix.example',
-    });
-    const { sessions, request, target } = fake(false);
-    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const {
+      mx,
+      direct: { sessions, request, target },
+      room,
+    } = sharedOrigin();
     const send = vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockResolvedValue(Response.json({}));
     const discover = vi
       .spyOn(MatrixHttpCarrier.prototype, 'discover')
       .mockReturnValue(new Promise(() => undefined));
-    const transport = mindroomTransport(mx, {
-      directOrigin: ORIGIN,
-      matrix: { scope: 'room', roomId: '!room:matrix.example' },
-    });
+    const transport = room();
     await sessions.token();
     if (health === 'backed off') {
       target.mockRejectedValueOnce(new TypeError('offline'));
@@ -934,12 +905,11 @@ it.each(['HTTP response', 'timeout', 'client close'] as const)(
   'coalesces headerless room hedge wins into one origin probe, ending with %s',
   async (verdict) => {
     vi.useFakeTimers();
-    const mx = createClient({
-      baseUrl: 'https://matrix.example',
-      userId: '@viewer:matrix.example',
-    });
-    const { request, sessions } = fake(false);
-    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const {
+      mx,
+      direct: { request, sessions },
+      room,
+    } = sharedOrigin();
     vi.spyOn(MatrixHttpCarrier.prototype, 'hasPeer', 'get').mockReturnValue(true);
     const send = vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockImplementation(
       (path) =>
@@ -949,10 +919,11 @@ it.each(['HTTP response', 'timeout', 'client close'] as const)(
     );
     const listen = vi.spyOn(window, 'addEventListener');
     const remove = vi.spyOn(window, 'removeEventListener');
-    const room = (roomId: string, directOrigin = ORIGIN) =>
-      mindroomTransport(mx, { directOrigin, matrix: { scope: 'room', roomId, advertised: true } });
-    const first = room('!first:matrix.example');
-    const second = room('!second:matrix.example', `${ORIGIN}:443/`);
+    const first = room('!first:matrix.example', { advertised: true });
+    const second = room('!second:matrix.example', {
+      advertised: true,
+      directOrigin: `${ORIGIN}:443/`,
+    });
     const probe = deferredResponse();
     const blackhole = new Promise<Response>(() => undefined);
     const otherRead = '/api/plugins/demo/other';
@@ -1052,21 +1023,15 @@ it.each(['online', 'native'] as const)(
     );
     const remove = vi.fn(async () => undefined);
     const removeOnline = vi.spyOn(window, 'removeEventListener');
-    const mx = createClient({
-      baseUrl: 'https://matrix.example',
-      userId: '@viewer:matrix.example',
-    });
-    const { sessions, request } = fake(false);
-    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const {
+      mx,
+      direct: { sessions, request },
+      room,
+    } = sharedOrigin();
     vi.spyOn(MatrixHttpCarrier.prototype, 'send').mockResolvedValue(Response.json({}));
-    const hybrid = (id: string) =>
-      mindroomTransport(mx, {
-        directOrigin: ORIGIN,
-        matrix: { scope: 'room', roomId: `!${id}:matrix.example` },
-      });
     try {
-      const first = hybrid('first');
-      const second = hybrid('second');
+      const first = room('!first:matrix.example');
+      const second = room('!second:matrix.example');
       await sessions.token();
       if (!native) request.mockRejectedValueOnce(new TypeError('old link unavailable'));
       await first.request(PATH);
@@ -1119,40 +1084,34 @@ it('does not let a direct body from before reconnect clear the new link probe', 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const response = new Response(readable);
   const probe = deferredResponse();
-  try {
-    direct.target.mockResolvedValueOnce(response).mockReturnValueOnce(probe.promise);
-    const oldRead = transport.request(PATH);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(response.bodyUsed).toBe(true);
+  direct.target.mockResolvedValueOnce(response).mockReturnValueOnce(probe.promise);
+  const oldRead = transport.request(PATH);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(response.bodyUsed).toBe(true);
 
-    window.dispatchEvent(new Event('online'));
-    const write = transport.request(callPath, { method: 'POST' });
-    void write.catch(() => undefined);
-    await vi.dynamicImportSettled();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(direct.request.mock.lastCall?.[0]).toBe(`${ORIGIN}/api/plugins`);
-    const signal = direct.request.mock.lastCall?.[1]?.signal;
+  window.dispatchEvent(new Event('online'));
+  const write = transport.request(callPath, { method: 'POST' });
+  void write.catch(() => undefined);
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(direct.request.mock.lastCall?.[0]).toBe(`${ORIGIN}/api/plugins`);
+  const signal = direct.request.mock.lastCall?.[1]?.signal;
 
-    const writer = writable.getWriter();
-    await writer.write(new TextEncoder().encode('"old link"'));
-    await writer.close();
-    await expect(oldRead).resolves.toBe('old link');
-    const health = mindroomTransports.get(matrix.mx)?.origins.get(ORIGIN);
-    expect(health?.needsRevalidation).toBe(true);
-    expect(signal?.aborted).toBe(false);
-    expect(direct.target).toHaveBeenCalledTimes(2); // Old read and fresh probe, no POST yet.
-    expect(matrix.put).not.toHaveBeenCalled();
+  const writer = writable.getWriter();
+  await writer.write(new TextEncoder().encode('"old link"'));
+  await writer.close();
+  await expect(oldRead).resolves.toBe('old link');
+  expect(signal?.aborted).toBe(false);
+  expect(direct.target).toHaveBeenCalledTimes(2); // Old read and fresh probe, no POST yet.
+  expect(matrix.put).not.toHaveBeenCalled();
 
-    probe.resolve(Response.json({}));
-    await expect(write).resolves.toEqual({ plugins: [] });
-    expect(direct.request.mock.lastCall).toEqual([
-      ORIGIN + callPath,
-      expect.objectContaining({ method: 'POST' }),
-    ]);
-    expect(matrix.put).not.toHaveBeenCalled();
-  } finally {
-    closeClient(matrix.mx);
-  }
+  probe.resolve(Response.json({}));
+  await expect(write).resolves.toEqual({ plugins: [] });
+  expect(direct.request.mock.lastCall).toEqual([
+    ORIGIN + callPath,
+    expect.objectContaining({ method: 'POST' }),
+  ]);
+  expect(matrix.put).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -1163,30 +1122,26 @@ it.each([
   async (_reason, fallbackAt, directTimeoutMs) => {
     vi.useFakeTimers();
     const { matrix, direct, transport } = realHybrid();
-    try {
-      await transport.send(getPath, { carrier: 'matrix' }); // Warm Matrix.
-      await direct.sessions.token();
-      direct.request.mockClear();
-      direct.target.mockReturnValueOnce(deferredResponse().promise);
-      const init = { ...replayablePost, directTimeoutMs };
-      const old = transport.request(RPC, init);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(direct.target).toHaveBeenCalledOnce();
+    await transport.send(getPath, { carrier: 'matrix' }); // Warm Matrix.
+    await direct.sessions.token();
+    direct.request.mockClear();
+    direct.target.mockReturnValueOnce(deferredResponse().promise);
+    const init = { ...replayablePost, directTimeoutMs };
+    const old = transport.request(RPC, init);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(direct.target).toHaveBeenCalledOnce();
 
-      window.dispatchEvent(new Event('online'));
-      await vi.advanceTimersByTimeAsync(fallbackAt - 1_000);
-      await expect(old).resolves.toEqual({ name: 'code' });
-      expect(matrix.requests.at(-1)).toMatchObject({ path: RPC, method: 'POST' });
-      await expect(transport.request(RPC, init)).resolves.toEqual({ plugins: [] });
-      expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
-        ORIGIN + RPC,
-        `${ORIGIN}/api/plugins`,
-        ORIGIN + RPC,
-      ]);
-      expect(matrix.put).toHaveBeenCalledTimes(2); // The warm-up and old POST only.
-    } finally {
-      closeClient(matrix.mx);
-    }
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(fallbackAt - 1_000);
+    await expect(old).resolves.toEqual({ name: 'code' });
+    expect(matrix.requests.at(-1)).toMatchObject({ path: RPC, method: 'POST' });
+    await expect(transport.request(RPC, init)).resolves.toEqual({ plugins: [] });
+    expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
+      ORIGIN + RPC,
+      `${ORIGIN}/api/plugins`,
+      ORIGIN + RPC,
+    ]);
+    expect(matrix.put).toHaveBeenCalledTimes(2); // The warm-up and old POST only.
   }
 );
 
@@ -1233,15 +1188,15 @@ it('uses Matrix for a waiting mutation when the probe encounters sign-in 503', a
 
 it('waits for the shared origin probe before sending an idempotent POST', async () => {
   vi.useFakeTimers();
-  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
-  const { request, sessions } = fake(false);
-  vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+  const {
+    mx,
+    direct: { request, sessions },
+    room,
+  } = sharedOrigin();
   vi.spyOn(MatrixHttpCarrier.prototype, 'discover').mockResolvedValue(undefined);
   const send = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
     .mockImplementation(async () => Response.json({ carrier: 'matrix' }));
-  const room = (roomId: string, advertised: boolean) =>
-    mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId, advertised } });
   const probe = deferredResponse();
   const probeUrl = `${ORIGIN}/api/plugins`;
   const blackhole = new Promise<Response>(() => undefined);
@@ -1249,14 +1204,14 @@ it('waits for the shared origin probe before sending an idempotent POST', async 
   request.mockImplementation((url) => (url === probeUrl ? probe.promise : blackhole));
 
   try {
-    const read = room('!first:matrix.example', true).request(PATH);
+    const read = room('!first:matrix.example', { advertised: true }).request(PATH);
     await vi.advanceTimersByTimeAsync(4_000);
     await vi.dynamicImportSettled();
     await expect(read).resolves.toEqual({ carrier: 'matrix' });
     expect(request).toHaveBeenCalledWith(probeUrl, expect.anything());
 
     const path = '/api/dictation/v1/transcribe';
-    const pending = room('!second:matrix.example', false).request(path, {
+    const pending = room('!second:matrix.example', { advertised: false }).request(path, {
       method: 'POST',
       idempotent: true,
       timeoutMs: 45_000,
@@ -1300,7 +1255,7 @@ it.each(['slow', 'failed'] as const)(
       await vi.advanceTimersByTimeAsync(1);
     }
     await expect(pending).resolves.toEqual({ carrier: 'matrix' });
-    expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    expect(urlsAndMethods(request)).toEqual([
       [`${ORIGIN}/api/plugins`, 'GET'],
       [ORIGIN + RPC, 'POST'],
     ]);
@@ -1317,14 +1272,12 @@ it.each(['slow', 'failed'] as const)(
 it('falls back before write dispatch when sign-in fails after a successful probe', async () => {
   vi.useFakeTimers();
   const { signIn, target, send, transport } = fake();
-  const shortSession = () =>
-    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 61 });
-  signIn.mockResolvedValueOnce(shortSession());
+  signIn.mockResolvedValueOnce(sessionReply(61));
   target.mockRejectedValueOnce(new TypeError('offline'));
   await transport.send(PATH);
   await vi.advanceTimersByTimeAsync(30_000);
   signIn
-    .mockImplementationOnce(async () => shortSession())
+    .mockImplementationOnce(async () => sessionReply(61))
     .mockResolvedValueOnce(new Response(null, { status: 503 }));
   target.mockImplementationOnce(() => after(2_000, () => Response.json({}))); // Probe uses up the renewal margin.
   send.mockResolvedValueOnce(Response.json({ carrier: 'matrix' }));
@@ -1533,15 +1486,15 @@ it.each(['GET', 'POST'])('fails over %s and backs off when sign-in returns 503',
 
 it('keeps HTTPS healthy across rooms when cold sign-in outlasts a status deadline', async () => {
   vi.useFakeTimers();
-  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
-  const { sessions, signIn, target, request } = fake(false);
-  vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+  const {
+    mx,
+    direct: { signIn, target, request },
+    room,
+  } = sharedOrigin();
   const send = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
     .mockResolvedValueOnce(Response.json({ enabled: false }))
     .mockImplementation(async () => new Response(null, { status: 404 }));
-  const room = (roomId: string) =>
-    mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId } });
   const status = '/api/dictation/v1/status';
   const session = deferredResponse();
   signIn.mockReturnValueOnce(session.promise);
@@ -1556,9 +1509,7 @@ it('keeps HTTPS healthy across rooms when cold sign-in outlasts a status deadlin
     expect(target).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1_000);
-    session.resolve(
-      Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
-    );
+    session.resolve(sessionReply());
     await vi.advanceTimersByTimeAsync(0);
     await expect(room('!second:matrix.example').request(status)).resolves.toEqual({
       enabled: true,
@@ -1934,20 +1885,17 @@ it.each(['drops', 'times out'] as const)(
   'keeps direct healthy across rooms when a GitHub proxy response body %s',
   async (failure) => {
     vi.useFakeTimers();
-    const mx = createClient({
-      baseUrl: 'https://matrix.example',
-      userId: '@viewer:matrix.example',
-    });
-    const { sessions, target } = fake(false);
-    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const {
+      mx,
+      direct: { target },
+      room,
+    } = sharedOrigin();
     const proxy = { status: 200, body: [] };
     const send = vi
       .spyOn(MatrixHttpCarrier.prototype, 'send')
       .mockImplementation(async (path) =>
         path === GITHUB ? Response.json(proxy) : new Response(null, { status: 404 })
       );
-    const room = (roomId: string) =>
-      mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId } });
     const first = room('!first:matrix.example');
     const second = room('!second:matrix.example');
     target
@@ -2064,20 +2012,17 @@ it.each([true, false])(
   'probes shared HTTPS after a cold GitHub proxy hedge wins (origin reachable: %s)',
   async (reachable) => {
     vi.useFakeTimers();
-    const mx = createClient({
-      baseUrl: 'https://matrix.example',
-      userId: '@viewer:matrix.example',
-    });
-    const { sessions, request } = fake(false);
-    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const {
+      mx,
+      direct: { sessions, request },
+      room,
+    } = sharedOrigin();
     const proxy = { status: 200, body: [] };
     const send = vi
       .spyOn(MatrixHttpCarrier.prototype, 'send')
       .mockImplementation(async (path) =>
         path === GITHUB ? Response.json(proxy) : new Response(null, { status: 404 })
       );
-    const room = (roomId: string) =>
-      mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId } });
     const first = room('!first:matrix.example');
     const second = room('!second:matrix.example');
     const status = '/api/dictation/v1/status';
