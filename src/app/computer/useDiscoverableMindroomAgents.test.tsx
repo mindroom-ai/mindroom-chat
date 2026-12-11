@@ -647,31 +647,49 @@ it('promotes the Invite room when an equivalent older room has an empty roster',
   }
 });
 
-it('backs off a failed route with a healthy sibling to five minutes', async () => {
+it('backs off a failed route until its sibling roster expires', async () => {
   vi.useFakeTimers();
   const mx = client();
-  const older = addRoom(mx, 'older', agent);
-  const reachable = addRoom(mx, 'reachable', agent);
-  bindRouter(older, agent);
-  bindRouter(reachable, agent);
+  const preferred = addRoom(mx, 'preferred', agent);
+  const sibling = addRoom(mx, 'sibling', agent);
+  bindRouter(preferred, agent);
+  bindRouter(sibling, agent);
   const matrixSend = vi
     .spyOn(MatrixHttpCarrier.prototype, 'send')
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockImplementation(async () => Response.json(agents()));
+    .mockResolvedValueOnce(Response.json(agents()))
+    .mockImplementation(async () => new Response(null, { status: 503 }));
   const { result } = mount(mx, undefined);
   await act(async () => vi.advanceTimersByTimeAsync(10));
   await act(async () => vi.advanceTimersByTimeAsync(10));
   expect(result.current).toEqual(new Set([HELPER]));
   expect(matrixSend).toHaveBeenCalledTimes(2);
 
-  const olderProbes = () =>
-    matrixSend.mock.contexts.filter(
-      (context) => (context as { target: { roomId: string } }).target.roomId === older.roomId
-    ).length;
+  const roomId = (context: unknown) => (context as { target: { roomId: string } }).target.roomId;
+  const probes = (room: Room) =>
+    matrixSend.mock.contexts.filter((context) => roomId(context) === room.roomId).length;
   await act(async () => vi.advanceTimersByTimeAsync(30_010));
-  expect(olderProbes()).toBe(1);
+  expect(probes(preferred)).toBe(1);
   await act(async () => vi.advanceTimersByTimeAsync(270_010));
-  expect(olderProbes()).toBe(2);
+  expect(probes(preferred)).toBe(2);
+
+  await act(async () => vi.advanceTimersByTimeAsync(330_010));
+  expect(result.current.size).toBe(0);
+  const preferredAtExpiry = probes(preferred);
+  const siblingAtExpiry = probes(sibling);
+  matrixSend.mockImplementation(async function (this: MatrixHttpCarrier) {
+    return roomId(this) === preferred.roomId
+      ? Response.json(agents(TEAM))
+      : new Response(null, { status: 503 });
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(30_010));
+  expect(probes(preferred)).toBe(preferredAtExpiry + 1);
+  expect(probes(sibling)).toBe(siblingAtExpiry + 1);
+  expect(result.current).toEqual(new Set([TEAM]));
+
+  // Once the preferred route recovers, the expired sibling stops polling.
+  await act(async () => vi.advanceTimersByTimeAsync(30_010));
+  expect(probes(sibling)).toBe(siblingAtExpiry + 1);
 });
 
 it('deduplicates unbound installations by the entire unordered peer set', async () => {
@@ -753,8 +771,21 @@ it('expires stale S3 trust and the Invite roster after sustained backend errors'
     expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
     expect(result.current).toEqual(new Set([HELPER]));
 
-    // A failure exactly ten minutes after the success is still within the retention window.
-    await act(async () => vi.advanceTimersByTimeAsync(330_010));
+    const query = queryClient.getQueryCache().find({
+      queryKey: ['discoverable-mindroom-agents'],
+      exact: false,
+    });
+    if (!query) throw new Error('Expected a roster query.');
+
+    // A retry error exactly ten minutes after success still retains the roster and trust.
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(query.state.dataUpdatedAt + 600_000 - Date.now())
+    );
+    expect(query.state.errorUpdatedAt - query.state.dataUpdatedAt).toBe(600_000);
+    expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(true);
+    expect(result.current).toEqual(new Set([HELPER]));
+
+    await act(async () => vi.advanceTimersByTimeAsync(30_010));
     expect(isTrustedMindroomAgent(HELPER, VIEWER)).toBe(false);
     expect(result.current.size).toBe(0);
   } finally {

@@ -132,16 +132,24 @@ const rosterOptions = (
     },
   });
 
+type RosterState = Pick<
+  Query<Roster>['state'],
+  'data' | 'status' | 'dataUpdatedAt' | 'errorUpdatedAt'
+>;
+
+const hasUsableRoster = (
+  state: RosterState | undefined
+): state is RosterState & { data: readonly string[] } =>
+  Array.isArray(state?.data) &&
+  // A refetch error keeps the data and its timestamp but updates errorUpdatedAt.
+  (state.status !== 'error' ||
+    (state.dataUpdatedAt > 0 && state.errorUpdatedAt - state.dataUpdatedAt <= MAX_STALE_ROSTER_MS));
+
 const rosterResults = (results: UseQueryResult<Roster>[]) =>
-  results.map(({ data, isError, dataUpdatedAt, errorUpdatedAt }) => {
-    // A refetch error keeps the data and its timestamp but updates errorUpdatedAt.
-    const fresh =
-      !isError || (dataUpdatedAt > 0 && errorUpdatedAt - dataUpdatedAt <= MAX_STALE_ROSTER_MS);
-    return {
-      ids: fresh && typeof data !== 'string' ? data : undefined,
-      failed: isError || typeof data === 'string',
-    };
-  });
+  results.map((result) => ({
+    ids: hasUsableRoster(result) ? result.data : undefined,
+    failed: result.isError || typeof result.data === 'string',
+  }));
 
 const useRosters = (
   mx: MatrixClient,
@@ -166,7 +174,7 @@ const useRosters = (
           const states = routes.map((route) =>
             client.getQueryState<Roster>(rosterRouteKey(mx, viewerId, route, matrix))
           );
-          const lastRoster = states.findLastIndex((state) => Array.isArray(state?.data));
+          const lastRoster = states.findLastIndex(hasUsableRoster);
           let tryNext = true;
           return routes.map((route, index) => {
             const state = states[index];
@@ -187,7 +195,7 @@ const useRosters = (
             );
             // Equal peer sets avoid duplicate healthy probes, but a failed room does not
             // rule out its siblings. Keep refreshing any roster we already rely on.
-            const enabled = tryNext || Array.isArray(state?.data);
+            const enabled = tryNext || hasUsableRoster(state);
             tryNext &&= state?.status === 'error' || typeof state?.data === 'string';
             return { ...options, enabled: !pending && enabled };
           });
