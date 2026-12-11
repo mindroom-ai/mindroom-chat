@@ -32,6 +32,8 @@ const ROOM_ID = '!room:example.org';
 const PUBLISHED = 'https://published.example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const AGENT = { userId: '@mindroom_router:example.org', membership: 'join' };
+const graphQlRequest = (body: unknown, path = '/graphql', method = 'POST') =>
+  JSON.stringify({ method, path, body });
 
 const state = vi.hoisted(() => ({
   // Undefined asks the homeserver, which gives `binding`'s answer, as the app does.
@@ -300,6 +302,24 @@ describe('useMindroomServerStatus', () => {
     ['request', '', JSON.stringify({ method: 'GET', path: 'repos/owner/repo' })],
     ['request', '', JSON.stringify({ method: 'GET', path: '/repos/owner/repo', body: {} })],
     ['request', '?room=x', JSON.stringify({ method: 'GET', path: '/repos/owner/repo' })],
+    ...[
+      graphQlRequest({ query: 'mutation Write { createIssue { clientMutationId } }' }),
+      graphQlRequest({ query: 'subscription Listen { viewer { login } }' }),
+      graphQlRequest({
+        query: 'query One { viewer { login } } query Two { viewer { id } }',
+        operationName: 'One',
+      }),
+      graphQlRequest({ query: 'query Read { viewer { login } }', operationName: 'Other' }),
+      graphQlRequest({ query: 'query Read { viewer { login } }', operationName: 123 }),
+      graphQlRequest({ query: 'query 123 { viewer { login } }' }),
+      graphQlRequest({ query: 'query Read { viewer {' }),
+      graphQlRequest({ query: ' ' }),
+      graphQlRequest({ query: 'fragment F on User { login }' }),
+      graphQlRequest({ query: 'type Query { id: Int } query Read { id }' }),
+      graphQlRequest({ query: '{ viewer { login } }' }, '/graphql?x=1'),
+      graphQlRequest({ query: '{ viewer { login } }' }, '/graphql', 'post'),
+      graphQlRequest(['{ viewer { login } }']),
+    ].map((body) => ['request', '', body] as const),
   ] as const)(
     'does not replay an unclassified SDK %s mutation (%j, %j), even with extra flags',
     async (method, suffix, body) => {
@@ -331,9 +351,22 @@ describe('useMindroomServerStatus', () => {
     }
   );
 
-  it.each(['request', 'send'] as const)(
-    'replays a read-only GitHub proxy SDK %s on direct failure and Matrix epoch mismatch',
-    async (method) => {
+  it.each([
+    ['request', JSON.stringify({ method: 'GET', path: '/repos/owner/repo/pulls', body: null })],
+    ['send', JSON.stringify({ method: 'GET', path: '/repos/owner/repo/pulls', body: null })],
+    [
+      'request',
+      graphQlRequest({
+        query:
+          'fragment F on User { login } query Read($withId: Boolean!) { viewer { ...F id @include(if: $withId) } }',
+        variables: { withId: true },
+        operationName: 'Read',
+      }),
+    ],
+    ['send', graphQlRequest({ query: '{ viewer { login } }' })],
+  ] as const)(
+    'replays a read-only GitHub proxy SDK %s on direct failure and Matrix epoch mismatch (%j)',
+    async (method, body) => {
       const matrix = joinedAgentRoom();
       const answers = fakeFetch();
       const found = server(DEPLOYMENT);
@@ -348,10 +381,7 @@ describe('useMindroomServerStatus', () => {
         })
       );
       const path = '/api/github/request';
-      const init = {
-        method: 'post',
-        body: JSON.stringify({ method: 'GET', path: '/repos/owner/repo/pulls', body: null }),
-      };
+      const init = { method: 'post', body };
       const response = await found[method](path, init);
       expect(response instanceof Response ? await response.json() : response).toEqual({
         name: 'code',
@@ -360,6 +390,7 @@ describe('useMindroomServerStatus', () => {
       expect(answers.last()?.init).toMatchObject(init);
       expect(answers.last()?.init).not.toHaveProperty('githubProxyReadPath');
       expect(matrix.hellos).toHaveLength(2);
+      expect(matrix.put).toHaveBeenCalledTimes(2);
       expect(matrix.requests).toMatchObject([
         { method: 'POST', path },
         { method: 'POST', path },

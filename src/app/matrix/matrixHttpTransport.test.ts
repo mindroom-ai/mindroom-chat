@@ -6,6 +6,7 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from './protocol/routerBinding';
 import { responseTargetKeys } from '../lib/mindroomHttp';
+import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import {
   P2_RESPONSE,
   P3_REQUEST,
@@ -22,6 +23,7 @@ import {
   HTTP_HELLO_RESPONSE_TYPE,
   HTTP_REQUEST_TYPE,
   HTTP_RESPONSE_TYPE,
+  MIN_TIMEOUT_MS,
 } from './matrixHttpProtocol';
 import {
   setup,
@@ -34,6 +36,9 @@ import {
 
 it('P2/P4: discovers without state and binds the response to its actual Matrix room and agent', async () => {
   const t = setup();
+  await t.carrier.discover();
+  expect(t.hellos).toHaveLength(1);
+  expect(t.put).not.toHaveBeenCalled();
   const response = await t.carrier.send(getPath);
   expect(await response.json()).toEqual({ name: 'code' });
   expect(responseTargetKeys.get(response)).toBe(
@@ -66,19 +71,24 @@ it('runs discovery and RPC without AbortSignal.any and releases the caller liste
   }
 });
 
-it('paces background discoveries across rooms without spending their hello deadline in line', async () => {
+it('paces background discoveries across rooms without spending their exchange timeout in line', async () => {
   vi.useFakeTimers();
   const t = setup();
   const rooms = Array.from({ length: 18 }, (_, i) => t.carrierFor(`!background${i}:example.org`));
-  const pending = rooms.map((carrier) => carrier.send(getPath, { background: true }));
+  const pending = Promise.allSettled(
+    rooms.map((carrier) => carrier.send(getPath, { background: true, timeoutMs: 30_000 }))
+  );
   await vi.advanceTimersByTimeAsync(10_000);
   expect(t.hellos).toHaveLength(3);
   const foreground = t.carrier.send(getPath);
   await vi.advanceTimersByTimeAsync(0);
   expect((await foreground).status).toBe(200);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(rooms.map(() => 200));
+  expect(await pending).toMatchObject(
+    rooms.map(() => ({ status: 'fulfilled', value: { status: 200 } }))
+  );
   expect(t.hellos).toHaveLength(19);
+  expect(t.requests.map(({ timeout_ms }) => timeout_ms)).toEqual(Array(19).fill(30_000));
   await rooms[0]?.send(getPath, { background: true });
   expect(t.hellos).toHaveLength(19);
 });
@@ -259,6 +269,105 @@ it('P8: keeps 24 KiB inline, switches after the UTF-8 envelope cap and after the
 
 const rewritePath = '/api/composer/v1/rewrite';
 
+const delayHello = (t: ReturnType<typeof setup>, ms: number, epoch = P2_RESPONSE.epoch) => {
+  t.onHello.mockImplementation((request) => {
+    setTimeout(() => {
+      t.emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id: request.request_id, epoch });
+    }, ms);
+  });
+};
+
+it('gives a cold foreground GET its full exchange timeout after a slow hello', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  delayHello(t, 10_000);
+  const result = t.carrier.send(getPath, { method: 'GET', timeoutMs: 30_000 });
+
+  await vi.advanceTimersByTimeAsync(10_000);
+  await expect(result).resolves.toMatchObject({ status: 200 });
+  expect(t.requests).toMatchObject([{ timeout_ms: 30_000 }]);
+});
+
+it('times out before dispatch when a cold hello outlasts the POST budget', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  delayHello(t, 6_000);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrier.send(rewritePath, { method: 'POST', timeoutMs: 5_000 }).catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      status: 0,
+      message: 'MindRoom Matrix HTTP request timed out.',
+      outcomeUnknown: undefined,
+    })
+  );
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(t.carrier.hasPeer).toBe(true); // The shared discovery still completed.
+  expect(t.onHttp).not.toHaveBeenCalled();
+});
+
+it('spends only the remaining POST budget waiting for a reply after cold hello', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  delayHello(t, 3_000);
+  t.onHttp.mockImplementation(() => undefined);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrier.send(rewritePath, { method: 'POST', timeoutMs: 5_000 }).catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(t.onHttp).toHaveBeenCalledTimes(1);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ status: 0, outcomeUnknown: true })
+  );
+});
+
+it('shares the original POST deadline across an idempotent epoch mismatch retry', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  await t.carrier.discover();
+  t.restart();
+  delayHello(t, 1_000, staleEpoch);
+  t.onHttp
+    .mockImplementationOnce((request) => {
+      setTimeout(() => {
+        t.reply(request, {
+          v: 1,
+          error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true },
+        });
+      }, 2_000);
+    })
+    .mockImplementation(() => undefined);
+  const rejected = vi.fn<(error: unknown) => void>();
+  void t.carrier
+    .send(rewritePath, { method: 'POST', idempotent: true, timeoutMs: 5_000 })
+    .catch(rejected);
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(t.requests).toMatchObject([{ epoch: P2_RESPONSE.epoch }, { epoch: staleEpoch }]);
+  expect(rejected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ status: 0, outcomeUnknown: undefined })
+  );
+});
+
+it.each([0, -1])('rejects a POST budget of %i ms before discovery', async (timeoutMs) => {
+  const t = setup();
+  await expect(t.carrier.send(rewritePath, { method: 'POST', timeoutMs })).rejects.toMatchObject({
+    status: 0,
+    message: 'MindRoom Matrix HTTP request timed out.',
+    outcomeUnknown: undefined,
+  });
+  expect(t.onHello).not.toHaveBeenCalled();
+  expect(t.onHttp).not.toHaveBeenCalled();
+});
+
 it.each([
   ['GET', false],
   ['HEAD', false],
@@ -301,20 +410,29 @@ it.each([
   }
 );
 
-it('retries at most once even for an idempotent POST on repeated epoch mismatch', async () => {
-  const t = setup();
-  t.onHttp.mockImplementation((request) =>
-    t.reply(request, {
-      v: 1,
-      error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
-    })
-  );
-  await expect(
-    t.carrier.send(rewritePath, { method: 'POST', idempotent: true })
-  ).rejects.toMatchObject({ status: 409, outcomeUnknown: false });
-  expect(t.hellos).toHaveLength(2);
-  expect(t.requests).toHaveLength(2);
-});
+it.each([
+  [rewritePath, { idempotent: true }, 2],
+  ['/api/github/request', { githubProxyReadPath: '/graphql' }, 2],
+  ['/api/github/request', {}, 1],
+] as const)(
+  'bounds POST envelopes on repeated epoch mismatch (%s, %j)',
+  async (path, init, count) => {
+    const t = setup();
+    t.onHttp.mockImplementation((request) =>
+      t.reply(request, {
+        v: 1,
+        error: { code: 'epoch_mismatch', message: 'Stale epoch', retryable: true },
+      })
+    );
+    await expect(t.carrier.send(path, { method: 'POST', ...init })).rejects.toMatchObject({
+      status: 409,
+      outcomeUnknown: false,
+    });
+    expect(t.hellos).toHaveLength(count);
+    expect(t.requests).toHaveLength(count);
+    expect(t.put).toHaveBeenCalledTimes(count);
+  }
+);
 
 it('still rejects GET with a body before discovering a peer', async () => {
   const t = setup();
@@ -344,6 +462,38 @@ it.each([false, true])(
     await vi.advanceTimersByTimeAsync(1100);
     await rejected;
     expect(t.put).toHaveBeenCalledTimes(1);
+  }
+);
+
+it.each(['before', 'after'] as const)(
+  'enforces a sub-minimum local timeout %s dispatch without changing the wire minimum',
+  async (phase) => {
+    vi.useFakeTimers();
+    const t = setup();
+    await t.carrier.discover();
+    if (phase === 'before') t.encryptToDeviceMessages.mockReturnValueOnce(new Promise(() => {}));
+    t.onHttp.mockImplementation(() => undefined);
+    const rejected = vi.fn<(error: unknown) => void>();
+    void t.carrier.send(P5_REQUEST.path, { method: 'POST', timeoutMs: 250 }).catch(rejected);
+
+    await vi.advanceTimersByTimeAsync(249);
+    expect(rejected).not.toHaveBeenCalled();
+    if (phase === 'after') {
+      expect(t.requests).toMatchObject([{ timeout_ms: MIN_TIMEOUT_MS }]);
+    } else {
+      expect(t.put).not.toHaveBeenCalled();
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        status: 0,
+        message:
+          phase === 'after'
+            ? 'MindRoom did not confirm the mutation outcome.'
+            : 'MindRoom Matrix HTTP request timed out.',
+        outcomeUnknown: phase === 'after' ? true : undefined,
+      })
+    );
   }
 );
 
@@ -562,19 +712,47 @@ it.each(['@custom_bot:example.org', '@mindroom_code:other.org'])(
   }
 );
 
-it.each(['membership', 'curve key'])(
-  'rechecks %s before dispatching to a cached peer',
+it.each(['left the room', 'rotated its key without answering hello'])(
+  'does not dispatch to a cached peer that %s',
   async (change) => {
+    vi.useFakeTimers();
     const t = setup();
     await t.carrier.send(getPath);
-    if (change === 'membership') t.members.delete(agent);
-    else t.rotate();
-    await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
-      status: 0,
-    });
+    const left = change === 'left the room';
+    if (left) t.members.delete(agent);
+    else {
+      t.rotate();
+      t.onHello.mockImplementation(() => undefined);
+    }
+    const pending = t.carrier.send(P5_REQUEST.path, { method: 'POST' });
+    const answer = expect(pending).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+    await vi.advanceTimersByTimeAsync(left ? 0 : HELLO_TIMEOUT_MS);
+    await answer;
+    await expect(pending).rejects.toMatchObject({ status: 0, outcomeUnknown: undefined });
+    // Olm can resend one unanswered hello; its request ID stays the same.
+    expect(new Set(t.hellos.map(({ request_id }) => request_id)).size).toBe(left ? 1 : 2);
     expect(t.requests).toHaveLength(1);
+    expect(t.put).toHaveBeenCalledOnce();
   }
 );
+
+it.each([
+  ['POST', P5_REQUEST.path],
+  ['GET', '/api/dictation/v1/status'],
+])('rediscovers a rotated online peer before %s %s', async (method, path) => {
+  const t = setup();
+  await t.carrier.send(getPath);
+  t.rotate();
+
+  await expect(t.carrier.send(path, { method })).resolves.toMatchObject({ status: 200 });
+  expect(t.hellos).toHaveLength(2);
+  expect(t.requests).toHaveLength(2);
+  expect(t.requests[1]).toMatchObject({ method, path });
+  expect(t.put).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(t.put.mock.lastCall?.[1]?.body))).toMatchObject({
+    messages: { [agent]: { [deviceId]: { ciphertext: { 'curve-b': expect.anything() } } } },
+  });
+});
 
 it('shares four FIFO slots across rooms and removes an aborted waiter without transmitting', async () => {
   const t = setup();
