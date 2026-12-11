@@ -389,7 +389,9 @@ export class MindroomTransport {
         )
       )
         throw failure;
-      if (fallback && !this.disposed) this.directHealth.advanceBackoff(started);
+      // A failed body can need replay without making the origin unreachable for other rooms.
+      if (fallback && !attempt.headersReceived && !this.disposed)
+        this.directHealth.advanceBackoff(started);
       if (!signInFailed && !attempt.replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
       if (!fallback) throw failure;

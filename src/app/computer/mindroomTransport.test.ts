@@ -869,6 +869,42 @@ it.each([
   }
 );
 
+it.each(['drops', 'times out'] as const)(
+  'keeps direct healthy across rooms when a GitHub proxy response body %s',
+  async (failure) => {
+    vi.useFakeTimers();
+    const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
+    const { sessions, target } = fake(false);
+    vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(sessions);
+    const proxy = { status: 200, body: [] };
+    const send = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockImplementation(async (path) =>
+        path === GITHUB ? Response.json(proxy) : new Response(null, { status: 404 })
+      );
+    const room = (roomId: string) =>
+      mindroomTransport(mx, { directOrigin: ORIGIN, matrix: { scope: 'room', roomId } });
+    const first = room('!first:matrix.example');
+    const second = room('!second:matrix.example');
+    target
+      .mockResolvedValueOnce(failure === 'drops' ? brokenBody() : new Response(new ReadableStream()))
+      .mockResolvedValueOnce(Response.json({ enabled: true }));
+
+    try {
+      const answer = expect(
+        first.request(GITHUB, { ...githubRead, directTimeoutMs: 8_000 })
+      ).resolves.toEqual(proxy);
+      if (failure === 'times out') await vi.advanceTimersByTimeAsync(8_000);
+      await answer;
+
+      await expect(second.request('/api/dictation/v1/status')).resolves.toEqual({ enabled: true });
+      expect(send.mock.calls.map(([path]) => path)).toEqual([GITHUB]);
+    } finally {
+      closeClient(mx);
+    }
+  }
+);
+
 it('reports an unknown mutation outcome when a successful direct response body drops', async () => {
   const { target, transport, send } = fake();
   target.mockResolvedValueOnce(brokenBody());
