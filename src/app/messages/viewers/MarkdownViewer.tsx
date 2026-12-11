@@ -1,6 +1,5 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -34,6 +33,13 @@ const MARKDOWN_VIEWER_SANITIZE_POLICY: SanitizeCustomHtmlOptions['policy'] = {
       }
       return { tagName: 'span', attribs: {} };
     },
+    img: (_tagName, attribs) => ({
+      tagName: 'span',
+      // The shared sanitizer's source-less image filter still sees the original tag name.
+      // Give it a placeholder that sanitize-html does not enumerate or output.
+      attribs: Object.defineProperty({}, 'src', { value: 'blocked' }),
+      text: attribs.alt ?? '',
+    }),
   },
 };
 
@@ -186,7 +192,8 @@ export function MarkdownViewer({ name, text, blob, client, requestClose }: Markd
         'aria-labelledby': tabId(activeMode),
         tabIndex: 0,
       }}
-      contentClassName={classNames(css.Panel, activeMode === 'rendered' && css.RenderedCanvas)}
+      contentClassName={activeMode === 'rendered' ? css.RenderedCanvas : undefined}
+      viewportClassName={css.Panel}
       body={renderedPage}
     />
   );

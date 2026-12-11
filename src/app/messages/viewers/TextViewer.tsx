@@ -2,9 +2,8 @@ import { useEffect, useMemo, useState, type HTMLAttributes, type ReactNode } fro
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text, as } from 'folds';
-import { DialogCloseButton } from '../../ui/DialogChrome';
+import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Chip, Header } from '../../ui/glass/GlassPrimitives';
-import { PageScroll } from '../../ui/page/PageScroll';
 import { copyToClipboard } from '../../lib/dom';
 import { revealDirectionControls } from '../../ui/directional';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
@@ -26,6 +25,7 @@ type TextViewerProps = TextSource & {
   subheader?: ReactNode;
   body?: ReactNode;
   contentClassName?: string;
+  viewportClassName?: string;
   contentProps?: Pick<
     HTMLAttributes<HTMLDivElement>,
     'id' | 'role' | 'aria-labelledby' | 'tabIndex'
@@ -48,6 +48,7 @@ export const TextViewer = as<'div', TextViewerProps>(
       subheader,
       body,
       contentClassName,
+      viewportClassName,
       contentProps,
       ...props
     },
@@ -98,9 +99,11 @@ export const TextViewer = as<'div', TextViewerProps>(
           <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={requestClose} />
         </Header>
         {subheader}
-        <PageScroll
+        <SheetScrollArea
           {...contentProps}
+          tabIndex={contentProps?.tabIndex ?? 0}
           className={classNames(css.TextViewerContent, contentClassName)}
+          viewportClassName={viewportClassName}
         >
           {body !== undefined ? (
             body
@@ -115,7 +118,7 @@ export const TextViewer = as<'div', TextViewerProps>(
               )}
             </pre>
           )}
-        </PageScroll>
+        </SheetScrollArea>
       </Box>
     );
   }

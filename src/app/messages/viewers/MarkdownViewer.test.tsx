@@ -116,6 +116,38 @@ it.each([
   expect(link.getAttribute('rel')).toContain('noopener');
 });
 
+it('keeps a blocked image badge link accessible by its alt text', () => {
+  const { container } = render(
+    view('[![Download guide](https://example.org/book.png)](https://example.org/guide)')
+  );
+
+  expect(screen.getByRole('link', { name: 'Download guide' }).getAttribute('href')).toBe(
+    'https://example.org/guide'
+  );
+  expect(container.querySelector('img')).toBeNull();
+});
+
+it('renders HTML-like image alt text as plain text', () => {
+  const { container } = render(
+    view('![&lt;b&gt;alert&lt;/b&gt; &amp; review](https://example.org/x.png)')
+  );
+
+  expect(screen.getByText('<b>alert</b> & review').outerHTML).toBe(
+    '<span>&lt;b&gt;alert&lt;/b&gt; &amp; review</span>'
+  );
+  expect(container.querySelector('b, img')).toBeNull();
+});
+
+it.each([
+  ['Matrix cover', 'mxc://example.org/cover.png'],
+  ['Relative cover', './cover.png'],
+])('preserves the alt text %s without rendering an image', (label, src) => {
+  const { container } = render(view(`![${label}](${src})`));
+
+  expect(screen.getByText(label)).toBeTruthy();
+  expect(container.querySelector('img')).toBeNull();
+});
+
 it('does not produce a navigable link from an unsafe Markdown destination', () => {
   const { container } = render(view('[Click](javascript:alert(1))'));
 
@@ -168,6 +200,7 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   expect(rendered.getAttribute('aria-controls')).toBe(panel.id);
   expect(raw.getAttribute('aria-controls')).toBe(panel.id);
   expect(panel.getAttribute('aria-labelledby')).toBe(rendered.id);
+  expect(panel.getAttribute('data-y-scrollbar-width')).toBe('0');
   expect(panel.tabIndex).toBe(0);
   panel.focus();
   expect(document.activeElement).toBe(panel);
@@ -197,6 +230,7 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   expect(document.activeElement).toBe(raw);
   expect(fireEvent.keyDown(raw, { key: 'Escape' })).toBe(true);
   expect(onKeyDown).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'Escape' }));
+  expect(panel.getAttribute('data-y-scrollbar-width')).toBe('0');
   expect(panel.tabIndex).toBe(0);
   panel.focus();
   expect(document.activeElement).toBe(panel);

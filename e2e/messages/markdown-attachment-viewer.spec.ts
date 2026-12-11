@@ -26,9 +26,11 @@ const SOURCE = [
   '',
   '[Read the guide](https://example.org/guide)',
   '',
-  '![Remote cover](https://example.org/preview-cover.png)',
+  '[![Download guide](https://example.org/preview-cover.png)](https://example.org/badge)',
+  '![Relative cover](./preview-cover.png)',
   '![Matrix cover](mxc://example.org/preview-cover.png)',
   '',
+  'Use clear labels and consistent spacing.\n'.repeat(100),
 ].join('\n');
 const LARGE_SOURCE = `# Design guide\n\n${'Use clear labels and consistent spacing.\n'.repeat(5_500)}`;
 
@@ -91,9 +93,26 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
   const link = viewer.getByRole('link', { name: 'Read the guide' });
   await expect(link).toHaveAttribute('href', 'https://example.org/guide');
   await expect(link).toHaveAttribute('rel', /noopener/);
+  await expect(viewer.getByRole('link', { name: 'Download guide' })).toBeVisible();
   await expect(viewer.locator('img')).toHaveCount(0);
 
-  await raw.click();
+  await test.step('scrolls the focused tabpanel by keyboard in both modes', async () => {
+    const panel = viewer.getByRole('tabpanel');
+    const scrollTop = () => panel.evaluate((el) => el.scrollTop);
+    for (const mode of [rendered, raw]) {
+      await mode.click();
+      await page.keyboard.press('Tab'); // Download button.
+      await page.keyboard.press('Tab');
+      await expect(panel).toBeFocused();
+      await expect(panel).toHaveCSS('outline-style', 'solid');
+      await expect(panel).toHaveCSS('outline-offset', /^-/);
+      await page.keyboard.press('Home');
+      await expect.poll(scrollTop).toBe(0);
+      await page.keyboard.press('PageDown');
+      await expect.poll(scrollTop).toBeGreaterThan(0);
+    }
+  });
+
   await expect(raw).toHaveAttribute('aria-selected', 'true');
   await expect(heading).toHaveCount(0);
   expect(await viewer.locator('pre code').textContent()).toBe(SOURCE);
