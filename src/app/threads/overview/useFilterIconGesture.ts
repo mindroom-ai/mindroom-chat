@@ -69,7 +69,7 @@ export function useFilterIconGesture<T extends HTMLElement = HTMLButtonElement>(
     };
     stopIfReduced();
     preference?.addEventListener?.('change', stopIfReduced);
-    // The action can hide its own icon in the same commit (for example, Natural at wide widths).
+    // The action can hide its own icon before the browser creates any keyframes.
     const frame =
       element.current?.getAnimations &&
       requestAnimationFrame(() => {

@@ -57,7 +57,6 @@ export function ThreadSortControl({
               </Text>
             </span>
             <svg
-              className={list ? css.TightTriggerIcon : undefined}
               data-icon-motion={list ? 'list' : 'sort'}
               viewBox="0 0 24 24"
               style={iconSizeStyle(14)}

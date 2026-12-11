@@ -385,6 +385,32 @@ const pauseIconGesture = (part: Locator) =>
 const finishIconGesture = (part: Locator) =>
   part.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
 
+test('Natural sort animates on desktop hover and keyboard activation', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { toolbar } = await openRoom(page);
+  const sort = toolbar.locator('button[data-sort-by]');
+  await sort.press('Enter');
+  await sort.press('Enter');
+  await expect(sort.getByText('Natural', { exact: true })).toBeVisible();
+  const bar = sort.locator('svg[data-icon-motion="list"] > path').first();
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await pauseIconGesture(bar);
+  await sort.hover();
+  await expect(bar).not.toHaveCSS('transform', 'none');
+  await page.mouse.move(0, 0);
+  await expect(bar).not.toHaveCSS('transform', 'none');
+  await finishIconGesture(bar);
+  await expect(sort).not.toHaveAttribute('data-icon-gesture');
+
+  await pauseIconGesture(bar);
+  await sort.press('Space');
+  await expect(sort).toHaveAttribute('data-sort-by', 'lastReply');
+  await expect(bar).not.toHaveCSS('transform', 'none');
+  await finishIconGesture(bar);
+  await expect(sort.locator('svg[data-icon-motion="sort"]')).toBeVisible();
+});
+
 test('changing Last Reply sort direction lets the hovering arrow finish its original motion', async ({
   page,
 }) => {
