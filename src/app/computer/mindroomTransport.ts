@@ -40,7 +40,6 @@ import {
 const COLD_MATRIX_WARM_DELAY_MS = 400;
 const HEADER_WATCHDOG_MS = 1_500;
 const DIRECT_FRESH_MS = 2_000;
-const MATRIX_UNAVAILABLE_MS = 60_000;
 const ESCAPE_PROBE_MS = 5_000;
 
 type TransportTarget = { directOrigin?: string; matrix?: MatrixHttpTargetSpec };
@@ -89,8 +88,6 @@ export class MindroomTransport {
   private readonly directHealth: DirectOriginHealth;
 
   private readonly stop = new AbortController();
-
-  private matrixUnavailableUntil = 0;
 
   private get disposed() {
     return this.stop.signal.aborted;
@@ -160,9 +157,11 @@ export class MindroomTransport {
     try {
       for (;;) {
         const generation = health.linkGeneration;
-        const ready = await untilAborted(health.probe(direct), signal);
+        const result = await untilAborted(health.probe(direct), signal);
         this.checkDispatch(signal);
-        if (health.linkGeneration === generation) return ready;
+        if (health.linkGeneration !== generation) continue;
+        if (result instanceof MindroomServerError) throw result;
+        return result;
       }
     } catch (error) {
       this.checkDispatch(caller);
@@ -219,7 +218,6 @@ export class MindroomTransport {
       } catch (error) {
         if (!escape || !direct || !(error instanceof MatrixHttpDiscoveryError)) throw error;
         this.checkDispatch(init.signal);
-        this.matrixUnavailableUntil = Date.now() + MATRIX_UNAVAILABLE_MS;
         if (
           !read &&
           !(await this.waitForProbe(direct, init.signal, Math.min(remaining(), ESCAPE_PROBE_MS)))
@@ -231,30 +229,17 @@ export class MindroomTransport {
     };
     if (!direct || carrier === 'matrix') return sendMatrix();
     const { state } = health;
-    const probeWhenDue = () => {
-      if (state.kind === 'matrix' && startedAt >= state.nextProbeAt && !init.background)
-        void health.probe(direct);
-    };
-    if (!canFallback) {
-      if (init.skipDirectWhenDown && state.kind === 'matrix') {
-        probeWhenDue();
-        throw noDirect();
-      }
-      return sendDirect();
-    }
-    const fallback = () => sendMatrix();
     if (state.kind === 'matrix') {
-      if (startedAt < this.matrixUnavailableUntil) {
-        if (
-          !read &&
-          !(await this.waitForProbe(direct, init.signal, Math.min(remaining(), ESCAPE_PROBE_MS)))
-        )
-          throw noDirect();
-        return sendDirect(fallback);
-      }
-      probeWhenDue();
-      return sendMatrix(true);
+      if (!canFallback && !init.skipDirectWhenDown) return sendDirect();
+      if (startedAt >= state.nextProbeAt && !init.background) void health.probe(direct);
+      if (canFallback) return sendMatrix(true);
+      // Reconnect may refetch a direct-only aggregate while its recovery probe is pending.
+      if (health.probing && (await this.waitForProbe(direct, init.signal, remaining())))
+        return sendDirect();
+      throw noDirect();
     }
+    if (!canFallback) return sendDirect();
+    const fallback = () => sendMatrix();
     if (state.kind === 'direct' && !state.unverified) return sendDirect(fallback);
     const warm =
       state.kind === 'unknown' && matrix?.advertised && !matrix.hasPeer && !init.background;
@@ -302,8 +287,8 @@ export class MindroomTransport {
       const { state } = health;
       if (!headerless() || health.inFlightDirect >= 5 || state.kind === 'matrix') return;
       if (state.kind === 'direct' && Date.now() - state.lastOkAt <= DIRECT_FRESH_MS) return;
-      void health.probe(direct).then((ok) => {
-        if (!ok && replayable && fallback && headerless()) watchdog.abort();
+      void health.probe(direct).then((result) => {
+        if (result === false && replayable && fallback && headerless()) watchdog.abort();
       });
     }, HEADER_WATCHDOG_MS);
     health.inFlightDirect += 1;
@@ -341,7 +326,8 @@ export class MindroomTransport {
       const lostResponse =
         failure.status === 0 && (!response || expired || failure instanceof MindroomBodyReadError);
       if (!signInRefused && !lostResponse) throw failure;
-      if (!watchdog.signal.aborted)
+      // A failed body can warrant replaying this read, but headers already proved reachability.
+      if (!response && !watchdog.signal.aborted)
         health.demoteToMatrix(generation, signInRefused ? 'signin' : 'unreachable');
       if (!signInFailed && !replayable)
         throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });

@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi, type Mock } from 'vitest';
-import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
+import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import {
   matrixPeerKey,
   readMindroomJson,
@@ -247,6 +247,29 @@ it.each([() => Response.json({ plugins: {} }), () => new Response('[]')])(
     target.mockResolvedValueOnce(legacy());
     expect(await (await transport.send(PATH)).text()).toBe('matrix');
     expect(target).toHaveBeenCalledOnce();
+  }
+);
+
+it.each([
+  [401, false],
+  [403, true],
+  [429, false],
+  [500, false],
+  [502, true],
+  [503, true],
+  [504, true],
+])(
+  'applies the normal sign-in failover policy to legacy probe status %i',
+  async (status, failover) => {
+    const { probe, signIn, target, transport, send } = fake();
+    const body = { detail: 'Sign-in refused' };
+    probe.mockResolvedValueOnce(Response.json({}, { status: 404 }));
+    signIn.mockResolvedValueOnce(Response.json(body, { status }));
+    const write = transport.send(PATH, { method: 'POST' });
+    if (failover) expect(await (await write).text()).toBe('matrix');
+    else await expect(write).rejects.toMatchObject({ status, body });
+    expect(target).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(failover ? 1 : 0);
   }
 );
 
@@ -694,33 +717,27 @@ it('keeps pure direct and pinned routes usable without ignoring exact-target pro
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-it('retries a Matrix-first discovery failure on Direct and remembers it for this route only', async () => {
-  vi.useFakeTimers();
-  const {
-    direct: { probe, target },
-    room,
-  } = sharedOrigin();
-  const a = room('!a:matrix.example');
-  const b = room('!b:matrix.example');
-  const send = vi
-    .spyOn(MatrixHttpCarrier.prototype, 'send')
-    .mockImplementation(async () => new Response('matrix'));
+it('escapes a Matrix discovery failure on a read, but never on a pinned route', async () => {
+  const { transport, probe, target, send } = fake();
   const discoveryError = new MatrixHttpDiscoveryError();
   probe.mockRejectedValue(new TypeError('offline'));
-  send.mockRejectedValueOnce(discoveryError);
-  await expect(a.send(PATH)).resolves.toMatchObject({ status: 200 });
+  send.mockRejectedValue(discoveryError);
+  expect(responseTargetKeys.get(await transport.send(PATH))).toBe(ORIGIN);
+  await expect(transport.send(PATH, { carrier: 'matrix' })).rejects.toBe(discoveryError);
   expect(target).toHaveBeenCalledOnce();
-  target.mockRejectedValueOnce(new TypeError('offline again'));
-  await expect(a.send(PATH, { carrier: 'direct' })).rejects.toMatchObject({ status: 0 });
-  expect(await (await b.send(PATH)).text()).toBe('matrix');
-  expect(responseTargetKeys.get(await a.send(PATH))).toBe(ORIGIN);
-  expect(send).toHaveBeenCalledTimes(2);
-  await vi.advanceTimersByTimeAsync(60_000);
-  target.mockRejectedValueOnce(new TypeError('offline again'));
-  await expect(a.send(PATH, { carrier: 'direct' })).rejects.toMatchObject({ status: 0 });
-  expect(await (await a.send(PATH)).text()).toBe('matrix');
+});
+
+it('dispatches the next write when the Matrix peer recovers while Direct is still down', async () => {
+  const { probe, target, transport, send } = fake();
+  const discoveryError = new MatrixHttpDiscoveryError();
+  const init = { method: 'POST', timeoutMs: 8_000 };
+  probe.mockRejectedValue(new TypeError('offline'));
   send.mockRejectedValueOnce(discoveryError);
-  await expect(a.send(PATH, { carrier: 'matrix' })).rejects.toBe(discoveryError);
+
+  await expect(transport.send(PATH, init)).rejects.toBe(discoveryError);
+  expect(await (await transport.send(PATH, init)).text()).toBe('matrix');
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(target).not.toHaveBeenCalled();
 });
 
 it.each([true, false])(
@@ -1058,6 +1075,30 @@ const brokenBody = (status = 200) =>
     }),
     { status }
   );
+
+it.each(['truncated', 'stalled'])(
+  'does not switch other rooms after a %s body',
+  async (failure) => {
+    vi.useFakeTimers();
+    const {
+      room,
+      direct: { target, probe },
+    } = sharedOrigin();
+    const matrix = vi
+      .spyOn(MatrixHttpCarrier.prototype, 'send')
+      .mockResolvedValueOnce(Response.json('matrix'))
+      .mockRejectedValue(new MindroomServerError('Matrix unavailable', 0));
+    target.mockResolvedValueOnce(
+      failure === 'truncated' ? brokenBody() : new Response(new ReadableStream())
+    );
+    const read = room().request(GITHUB, { ...githubRead, directTimeoutMs: 1_000 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(read).resolves.toBe('matrix');
+    expect(responseTargetKeys.get(await room('!other:matrix.example').send(PATH))).toBe(ORIGIN);
+    expect(matrix).toHaveBeenCalledOnce();
+    expect(probe).toHaveBeenCalledOnce();
+  }
+);
 
 it.each([
   [PATH, {}],

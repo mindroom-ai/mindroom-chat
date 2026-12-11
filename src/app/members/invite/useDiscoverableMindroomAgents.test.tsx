@@ -11,7 +11,7 @@ import { directMindroomTransport, MindroomTransport } from '../../computer/mindr
 import { disposeMindroomTransports } from '../../computer/mindroomTransportLifecycle';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { matrixPeerKey, type MindroomRequestInit } from '../../lib/mindroomHttp';
-import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { MatrixHttpDiscoveryError, MindroomServerError } from '../../lib/mindroomRequestError';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { MatrixHttpCarrier } from '../../matrix/matrixHttpTransport';
@@ -31,10 +31,11 @@ const PATH = '/api/client/agents';
 const send = vi.hoisted(() =>
   vi.fn<(origin: string, path: string, init: MindroomRequestInit) => Promise<Response>>()
 );
+const probe = vi.hoisted(() => vi.fn<() => Promise<Response>>());
 vi.mock('../../computer/clientSessions', () => ({
   clientSessions: (_mx: MatrixClient, origin: string) => ({
     send: (path: string, init: MindroomRequestInit) => send(origin, path, init),
-    probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+    probe,
     abortPendingSignIn: () => undefined,
   }),
 }));
@@ -107,6 +108,9 @@ beforeEach(() => {
   queryClient = new QueryClient();
   vi.mocked(readOpenIdBinding).mockResolvedValue(true);
   send.mockReset().mockImplementation(async () => Response.json(agents()));
+  probe
+    .mockReset()
+    .mockImplementation(async () => Response.json({ status: 'ok', service: 'mindroom' }));
 });
 
 afterEach(() => {
@@ -566,4 +570,27 @@ it('skips a backed-off direct roster when a joined room can use Matrix for that 
     expect.objectContaining({ method: 'GET' })
   );
   expect(matrixSend.mock.contexts[0]).toMatchObject({ target: { roomId: carrier.roomId } });
+});
+
+it('reloads the direct roster on reconnect even without a usable Matrix peer', async () => {
+  const mx = client();
+  addRoom(mx, 'carrier', agent, DEPLOYMENT);
+  send.mockRejectedValueOnce(new MindroomServerError('Offline', 0));
+  const matrixSend = vi.spyOn(MatrixHttpCarrier.prototype, 'send');
+  matrixSend.mockRejectedValue(new MatrixHttpDiscoveryError());
+  const { result } = mount(mx, addRoom(mx, 'human'), { apiUrl: DEPLOYMENT });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledOnce());
+  expect(result.current.size).toBe(0);
+
+  const recovery = deferredResponse();
+  probe.mockReturnValueOnce(recovery.promise);
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(probe).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+
+  await act(async () => recovery.resolve(Response.json({ status: 'ok', service: 'mindroom' })));
+  await waitFor(() => expect(result.current).toEqual(new Set([HELPER])));
 });

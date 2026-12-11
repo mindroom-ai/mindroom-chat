@@ -22,6 +22,9 @@ type DirectCarrierState =
   | { kind: 'direct'; lastOkAt: number; unverified: boolean }
   | { kind: 'matrix'; step: number; nextProbeAt: number; reason: 'unreachable' | 'signin' };
 
+// A definitive sign-in refusal is not a carrier outage.
+type DirectProbeResult = boolean | MindroomServerError;
+
 const checkProbe = async (
   direct: ClientSessions,
   legacy: boolean,
@@ -63,7 +66,15 @@ export class DirectOriginHealth {
 
   private healthUnsupported = false;
 
-  private inFlightProbe?: { generation: number; stop: AbortController; promise: Promise<boolean> };
+  private inFlightProbe?: {
+    generation: number;
+    stop: AbortController;
+    promise: Promise<DirectProbeResult>;
+  };
+
+  get probing() {
+    return this.inFlightProbe !== undefined;
+  }
 
   remember(direct: ClientSessions) {
     this.direct = direct;
@@ -111,7 +122,7 @@ export class DirectOriginHealth {
     this.state = { kind: 'matrix', step, nextProbeAt: now + BACKOFF_MS[step]!, reason };
   }
 
-  probe(direct: ClientSessions): Promise<boolean> {
+  probe(direct: ClientSessions): Promise<DirectProbeResult> {
     if (this.inFlightProbe) return this.inFlightProbe.promise;
     const generation = this.linkGeneration;
     const stop = new AbortController();
@@ -126,17 +137,18 @@ export class DirectOriginHealth {
           this.healthUnsupported = true;
           result = await checkProbe(direct, true, stop.signal);
         }
-        if (result === true && !stop.signal.aborted) {
+        if (stop.signal.aborted) return false;
+        if (result === true) {
           this.recordDirectOk(generation);
           return true;
         }
       } catch (error) {
-        if (
-          this.healthUnsupported &&
-          error instanceof MindroomServerError &&
-          isSignInFailoverStatus(error.status)
-        )
+        if (stop.signal.aborted) return false;
+        // ClientSessions.send throws nonzero statuses only for sign-in, not for /api/plugins.
+        if (this.healthUnsupported && error instanceof MindroomServerError && error.status !== 0) {
+          if (!isSignInFailoverStatus(error.status)) return error;
           reason = 'signin';
+        }
       } finally {
         if (this.inFlightProbe?.generation === generation) this.inFlightProbe = undefined;
       }

@@ -27,7 +27,7 @@ export type MindroomRequestInit = RequestInit & {
   targetKey?: string;
   /** Pace uncached Matrix discovery for non-interactive account-wide reads. */
   background?: boolean;
-  /** Fail fast on a direct-only route when the caller can fall back separately. */
+  /** Skip a backed-off direct-only route unless a pending recovery probe succeeds. */
   skipDirectWhenDown?: boolean;
 };
 

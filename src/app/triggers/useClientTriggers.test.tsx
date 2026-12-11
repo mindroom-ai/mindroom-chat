@@ -13,10 +13,11 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { directMindroomTransport } from '../computer/mindroomTransport';
+import { disposeMindroomTransports } from '../computer/mindroomTransportLifecycle';
 import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
 import { useAgentMindroomServer } from '../computer/useAgentMindroomServer';
 import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
-import { MindroomServerError } from '../lib/mindroomRequestError';
+import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
@@ -34,11 +35,12 @@ import { useRoomTriggers } from './useRoomTriggers';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 const send = vi.hoisted(() => vi.fn<(apiUrl: string, path: string) => Response>());
+const probe = vi.hoisted(() => vi.fn<() => Promise<Response>>());
 vi.mock('../computer/clientSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: (_mx: unknown, apiUrl: string) => ({
     send: async (path: string) => send(apiUrl, path),
-    probe: async () => Response.json({ status: 'ok', service: 'mindroom' }),
+    probe,
     abortPendingSignIn: () => undefined,
   }),
 }));
@@ -65,8 +67,12 @@ const secondary = 'https://secondary.example.org';
 const viewer = '@alice:example.org';
 const agent = '@mindroom_helper:example.org';
 const config = { mindroom: { computers: { apiUrl: primary, trustedApiUrls: [secondary] } } };
-const createMatrixClient = (userId = viewer) =>
-  createClient({ baseUrl: 'https://example.org', userId });
+const clients = new Set<ReturnType<typeof createClient>>();
+const createMatrixClient = (userId = viewer) => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  clients.add(mx);
+  return mx;
+};
 const makeRoom = (
   mx: ReturnType<typeof createMatrixClient>,
   id: string,
@@ -125,12 +131,17 @@ const makeWrapper = (
 
 beforeEach(() => {
   send.mockReset();
+  probe
+    .mockReset()
+    .mockImplementation(async () => Response.json({ status: 'ok', service: 'mindroom' }));
   matrixSend.mockReset();
   binding.read.mockReset().mockResolvedValue(true);
 });
 
 afterEach(() => {
   cleanup();
+  clients.forEach(disposeMindroomTransports);
+  clients.clear();
   vi.useRealTimers();
 });
 
@@ -526,4 +537,36 @@ it('skips a backed-off aggregate only where there are Matrix fallback rooms', as
     expect.any(String),
     expect.objectContaining({ carrier: 'matrix' })
   );
+});
+
+it('reloads the trigger aggregate on reconnect even without a usable Matrix peer', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!room:example.org', primary, 'join', true);
+  const queryClient = new QueryClient();
+  send.mockImplementationOnce(() => {
+    throw new MindroomServerError('Offline', 0);
+  });
+  matrixSend.mockRejectedValue(new MatrixHttpDiscoveryError());
+  const { result } = renderHook(() => useAllRoomTriggers(true), {
+    wrapper: makeWrapper(queryClient, () => mx),
+  });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledOnce());
+  expect(result.current.size).toBe(0);
+
+  let recover!: (response: Response) => void;
+  probe.mockReturnValueOnce(
+    new Promise((resolve) => {
+      recover = resolve;
+    })
+  );
+  send.mockReturnValueOnce(response({ [room.roomId]: row(room, 'recovered') }));
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(probe).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+
+  await act(async () => recover(Response.json({ status: 'ok', service: 'mindroom' })));
+  await waitFor(() => expect(result.current.get(room.roomId)?.[0]?.triggerId).toBe('recovered'));
 });
