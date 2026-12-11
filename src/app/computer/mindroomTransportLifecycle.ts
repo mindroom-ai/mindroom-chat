@@ -326,7 +326,7 @@ export class DirectOriginHealth {
         if (stop.signal.aborted) return false;
         if (result === 'unsupported') {
           this.healthUnsupported = true;
-          if (!this.inFlightProbe?.allowLegacy) return false;
+          if (!allowLegacy && !this.inFlightProbe?.allowLegacy) return false;
           result = await checkProbe(direct, true, stop.signal);
         }
         if (stop.signal.aborted) return false;
