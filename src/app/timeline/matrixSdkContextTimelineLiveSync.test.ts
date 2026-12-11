@@ -13,6 +13,7 @@ import {
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { SyncApi, type ISyncStateData } from 'matrix-js-sdk/lib/sync';
 import { expect, it, vi } from 'vitest';
+import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
@@ -100,6 +101,46 @@ it.each([true, false])(
   }
 );
 
+it.each([
+  { provider: 'SDK', keepContext: false },
+  { provider: 'SDK', keepContext: true },
+  { provider: 'app', keepContext: false },
+  { provider: 'app', keepContext: true },
+])(
+  '$provider discards a forward page from the cursor invalidated by promotion (remainder: $keepContext)',
+  async ({ provider, keepContext }) => {
+    const { mx, room, set, sync, open } = await setup();
+    const ctx = (await open(msg1(), keepContext ? [event('$m0', 3)] : []))!;
+    type Page = Awaited<ReturnType<typeof mx.createMessagesRequest>>;
+    let resolvePage!: (response: Page) => void;
+    const response = new Promise<Page>((resolve) => {
+      resolvePage = resolve;
+    });
+    const request = vi.spyOn(mx, 'createMessagesRequest').mockReturnValue(response);
+    const page =
+      provider === 'SDK'
+        ? mx.paginateEventTimeline(ctx, { backwards: false })
+        : paginateRoomHistory(mx, room, ctx, false, 50, false);
+    expect(request).toHaveBeenCalledOnce();
+    await sync([msg1()]);
+    expect(set.getTimelines().includes(ctx)).toBe(keepContext);
+    resolvePage({ start: 'forward', end: 'more', chunk: [msg2().event as IEvent] });
+    await expect(page).resolves.toBe(false);
+    expect(ids(ctx)).toEqual(keepContext ? ['$m0'] : []);
+    expect(ctx.getPaginationToken(Direction.Forward)).toBeNull();
+    expect(set.getTimelineForEvent('$msg2')).toBeNull();
+    const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
+    room.on(RoomEvent.Timeline, onTimeline);
+    await sync([msg2(), event('$msg3', 6)]);
+    const live = set.getLiveTimeline();
+    expect(ids(live)).toEqual(['$old1', '$old2', '$msg1', '$msg2', '$msg3']);
+    expect(onTimeline.mock.calls.map(([e, , , , data]) => [e.getId(), data])).toEqual([
+      ['$msg2', { liveEvent: true, timeline: live }],
+      ['$msg3', { liveEvent: true, timeline: live }],
+    ]);
+  }
+);
+
 it('stops backward pagination at the live barrier without leaving a retry cursor', async () => {
   const { set, open } = await setup();
   const ctx = (await open(msg1()))!;
@@ -107,6 +148,7 @@ it('stops backward pagination at the live barrier without leaving a retry cursor
   expect(ids(ctx)).toEqual(['$msg1']);
   expect(ctx.getNeighbouringTimeline(Direction.Backward)).toBeNull();
   expect(ctx.getPaginationToken(Direction.Backward)).toBeNull();
+  expect(ctx.getBackwardPaginationTokenForCache()).toBeUndefined();
   expect(set.getTimelineForEvent('$older0')).toBeNull();
 });
 

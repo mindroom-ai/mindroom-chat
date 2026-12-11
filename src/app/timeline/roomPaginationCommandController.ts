@@ -72,6 +72,8 @@ export const useRoomPaginationCommandController = ({
       const currentLinkedTimelines = timeline.linkedTimelines;
       const firstTimeline = currentLinkedTimelines[0];
       if (!firstTimeline) return;
+      const stillRegistered = () =>
+        room.getUnfilteredTimelineSet().getTimelines().includes(firstTimeline);
 
       const timelinesEventsCount = currentLinkedTimelines.map(timelineToEventsCount);
       const rFilterOpts = recalibrateFilterOptsRef.current;
@@ -105,6 +107,7 @@ export const useRoomPaginationCommandController = ({
       });
 
       if (!alive() || roomIdRef.current !== room.roomId || threadIdRef?.current) return;
+      if (!stillRegistered()) return; // Live sync may have drained the speculative page target.
 
       if (cachedPaginationSnapshot.status === 'start-known') {
         if (firstTimeline.getPaginationToken(Direction.Backward) !== null) {
@@ -143,6 +146,7 @@ export const useRoomPaginationCommandController = ({
           beforeToken: cachedPaginationSnapshot.beforeToken,
           showThreadRepliesInRoom: rFilterOpts?.showThreadRepliesInRoom ?? false,
         });
+        if (!stillRegistered()) return;
         // The Classic view also shows the page's thread replies, which the cache keeps apart.
         const oldestCached = getRoomCursorAnchor(cachedPaginationSnapshot.cachedPage?.events[0]);
         if (rFilterOpts?.showThreadRepliesInRoom && oldestCached) {
@@ -176,6 +180,7 @@ export const useRoomPaginationCommandController = ({
       const preFetchEarliestId = getEarliestLoadedRoomEvent(room, currentLinkedTimelines)?.getId();
       await handleTimelinePagination(true);
       if (!alive() || roomIdRef.current !== room.roomId || threadIdRef?.current) return;
+      if (!stillRegistered()) return;
 
       // ISSUE-207 P3.3 (explicit-persist-point, option b): backward
       // pagination delivers events with `toStartOfTimeline=true`,
@@ -204,8 +209,8 @@ export const useRoomPaginationCommandController = ({
         // timeline's backward token is its continuity proof — the deleted
         // P1.1 sweep used to write exactly this pairing; without it a
         // reload cannot trust cached back-pagination past this point.
-        // `null` is meaningful (room-start proof) and must flow through.
-        const backwardToken = backfilledTimeline.getPaginationToken(Direction.Backward);
+        // A server-confirmed start is null; a live barrier leaves no proof to save.
+        const backwardToken = backfilledTimeline.getBackwardPaginationTokenForCache();
         persistRoomEventCache(eventsToPersist, backwardToken);
       }
       // The Classic view also shows the thread replies the cache holds just above this page.

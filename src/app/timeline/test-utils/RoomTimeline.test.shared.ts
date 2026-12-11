@@ -1476,6 +1476,7 @@ const makeTimeline = (
 
   return {
     __paginationTokens: paginationTokens,
+    getBackwardPaginationTokenForCache: () => paginationTokens.backward,
     getEvents: () => events,
     getNeighbouringTimeline: () => null,
     getPaginationToken: (direction: Direction) =>

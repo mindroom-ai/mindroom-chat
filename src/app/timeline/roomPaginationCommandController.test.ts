@@ -1,7 +1,7 @@
 import React from 'react';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, Room, MatrixEvent } from 'matrix-js-sdk';
+import { createClient, Room, MatrixEvent, type IEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { Direction, RoomEvent } from 'matrix-js-sdk';
@@ -11,10 +11,12 @@ import { createEnginePersistFacade } from '../event-store/engine/enginePersistFa
 import {
   clearRoomCachedContent,
   loadCachedRoomEvent,
+  loadCachedRoomPaginationToken,
   loadLatestCachedThreadEvents,
   resetCacheStoreForTesting,
 } from '../event-store/cache/db';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
+import { useTimelinePagination } from './timelinePaginationController';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 
 const { loadRoomCachedPaginationSnapshotMock, hydrateCachedEventsMock, reconcileMock } = vi.hoisted(
@@ -155,6 +157,7 @@ describe('useRoomPaginationCommandController', () => {
 
     const room = {
       roomId: '!room:server',
+      getUnfilteredTimelineSet: () => ({ getTimelines: () => [timeline] }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn(),
       processThreadRoots: vi.fn(),
@@ -240,6 +243,7 @@ describe('useRoomPaginationCommandController', () => {
 
     const room = {
       roomId: '!room:server',
+      getUnfilteredTimelineSet: () => ({ getTimelines: () => [timeline] }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn(),
       processThreadRoots: vi.fn(),
@@ -322,7 +326,10 @@ describe('useRoomPaginationCommandController', () => {
       roomId: '!room:server',
       eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
       findEventById: (id: string) => (id === '$older' ? older : undefined),
-      getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
+      getUnfilteredTimelineSet: () => ({
+        getTimelines: () => [timeline],
+        findEventById: () => undefined,
+      }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn((events) => {
         timelineEvents.unshift(...events);
@@ -410,7 +417,10 @@ describe('useRoomPaginationCommandController', () => {
       roomId: '!room:server',
       eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
       findEventById: () => undefined,
-      getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
+      getUnfilteredTimelineSet: () => ({
+        getTimelines: () => [timeline],
+        findEventById: () => undefined,
+      }),
       partitionThreadedEvents: vi.fn(() => [[olderRoot], [], [olderReply]]),
       addEventsToTimeline: vi.fn((events) => {
         timelineEvents.unshift(...events);
@@ -504,7 +514,7 @@ describe('useRoomPaginationCommandController', () => {
       hasMoreCachedBack: false,
     });
     const handleTimelinePagination = vi.fn(async () => undefined);
-    const timeline = makeTimeline([makeRoomEvent('$loaded')]);
+    const timeline = room.getLiveTimeline();
     let callback!: (backwards: boolean) => Promise<void>;
     let renderer!: ReactTestRenderer;
     function Harness() {
@@ -569,7 +579,7 @@ describe('useRoomPaginationCommandController', () => {
       hasMoreCachedBack: false,
     });
     const handleTimelinePagination = vi.fn(async () => undefined);
-    const timeline = makeTimeline([makeRoomEvent('$z-creation')]);
+    const timeline = room.getLiveTimeline();
     let callback!: (backwards: boolean) => Promise<void>;
     let renderer!: ReactTestRenderer;
     function Harness() {
@@ -620,8 +630,7 @@ describe('network back-pagination persist point (ISSUE-207 P3.3)', () => {
     const timelineEvents: unknown[] = [root];
     const timelineObj = {
       getEvents: () => timelineEvents,
-      getPaginationToken: (direction: Direction) =>
-        direction === Direction.Backward ? 'deeper-before-token' : undefined,
+      getBackwardPaginationTokenForCache: () => 'deeper-before-token',
       setPaginationToken: vi.fn(),
       getNeighbouringTimeline: () => null,
     } as never;
@@ -641,6 +650,7 @@ describe('network back-pagination persist point (ISSUE-207 P3.3)', () => {
 
     const room = {
       roomId: '!room:server',
+      getUnfilteredTimelineSet: () => ({ getTimelines: () => [timelineObj] }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn(),
       processThreadRoots: vi.fn(),
@@ -693,6 +703,100 @@ describe('network back-pagination persist point (ISSUE-207 P3.3)', () => {
   });
 });
 
+it.each([
+  { app: false, barrier: true },
+  { app: false, barrier: false },
+  { app: true, barrier: true },
+  { app: true, barrier: false },
+])(
+  'persists a backward page without mistaking the live barrier for exhaustion (app: $app, barrier: $barrier)',
+  async ({ app, barrier }) => {
+    globalThis.indexedDB = new IDBFactory();
+    resetCacheStoreForTesting();
+    const sessionId = 'session';
+    const userId = '@alice:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+    const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    const message = (id: string, ts: number): IEvent => ({
+      event_id: id,
+      room_id: room.roomId,
+      sender: userId,
+      type: 'm.room.message',
+      origin_server_ts: ts,
+      content: { msgtype: 'm.text', body: id },
+    });
+    const overlap = message('$live', barrier ? 2 : 5);
+    await room.addLiveEvents([new MatrixEvent(overlap)], { addToState: false });
+    const set = room.getUnfilteredTimelineSet();
+    const edge = set.addTimeline();
+    set.addEventsToTimeline([new MatrixEvent(message('$anchor', 4))], true, false, edge, 'back');
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+      start: 'back',
+      end: barrier ? 'more' : undefined,
+      chunk: [message('$accepted', 3), ...(barrier ? [overlap, message('$skipped', 1)] : [])],
+    });
+    loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
+    const facade = createEnginePersistFacade({ sessionId });
+    const timeline = { linkedTimelines: [edge], range: { start: 0, end: 1 } };
+    const filterOptsRef = {
+      current: app
+        ? {
+            room,
+            threadId: undefined,
+            ignoredUsersSet: new Set<string>(),
+            showHiddenEvents: false,
+            hideMembershipEvents: false,
+            hideNickAvatarEvents: false,
+          }
+        : undefined,
+    };
+    let callback!: (backwards: boolean) => Promise<void>;
+    let renderer!: ReactTestRenderer;
+    function Harness() {
+      const setTimeline = vi.fn();
+      const handleTimelinePagination = useTimelinePagination(
+        mx,
+        timeline,
+        setTimeline,
+        50,
+        filterOptsRef
+      );
+      callback = useRoomPaginationCommandController({
+        alive: () => true,
+        handleTimelinePagination,
+        mx,
+        beginRoomCacheWrite: () => facade.forRoom(room).persistRoomEventCache,
+        recalibrateFilterOptsRef: filterOptsRef,
+        room,
+        roomIdRef: { current: room.roomId },
+        roomPaginatingBackRef: { current: false },
+        prefetchDepthRef: { current: 50 },
+        sessionId,
+        setRoomHasMoreCachedBack: vi.fn(),
+        setTimeline,
+        timeline,
+      });
+      return null;
+    }
+    await act(async () => {
+      renderer = create(React.createElement(Harness));
+    });
+    await act(() => callback(true));
+    act(() => renderer.unmount());
+
+    expect(edge.getPaginationToken(Direction.Backward)).toBeNull();
+    expect(edge.getEvents().map((event) => event.getId())).toEqual(['$accepted', '$anchor']);
+    await vi.waitFor(async () =>
+      expect(await loadCachedRoomEvent(sessionId, room.roomId, '$accepted')).toBeDefined()
+    );
+    expect(await loadCachedRoomEvent(sessionId, room.roomId, '$skipped')).toBeUndefined();
+    expect(await loadCachedRoomPaginationToken(sessionId, room.roomId, '$accepted')).toBe(
+      barrier ? undefined : null
+    );
+  }
+);
+
 it('fences an old page after clear and saves a new page in the same mounted view', async () => {
   globalThis.indexedDB = new IDBFactory();
   resetCacheStoreForTesting();
@@ -708,8 +812,10 @@ it('fences an old page after clear and saves a new page in the same mounted view
       origin_server_ts: 1,
       content: { msgtype: 'm.text', body: id },
     });
-  const events = [message('$root')];
-  const first = makeTimeline(events);
+  await room.addLiveEvents([message('$root')], { addToState: false });
+  const first = room.getLiveTimeline();
+  first.setPaginationToken('before-token', Direction.Backward);
+  const events = first.getEvents();
   const timeline = { linkedTimelines: [first], range: { start: 0, end: 1 } };
   const facade = createEnginePersistFacade({ sessionId });
   let release!: () => void;

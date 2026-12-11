@@ -48,11 +48,14 @@ export const paginateRoomHistory = (
   keepReplies: boolean
 ): Promise<boolean> => {
   const dir = backwards ? Direction.Backward : Direction.Forward;
+  const token = edge.getPaginationToken(dir);
+  if (!edge.canApplyPagination(dir, token)) return Promise.resolve(false);
   const pending = edge.paginationRequests[dir];
   if (pending) return pending;
   const request = mx
-    .createMessagesRequest(room.roomId, edge.getPaginationToken(dir), limit, dir, edge.getFilter())
+    .createMessagesRequest(room.roomId, token, limit, dir, edge.getFilter())
     .then(async (response) => {
+      if (!edge.canApplyPagination(dir, token)) return false;
       const mapper = mx.getEventMapper();
       if (response.state) {
         edge
@@ -72,18 +75,20 @@ export const paginateRoomHistory = (
       [...unknownRelations, ...relations].forEach((event) =>
         room.relations.aggregateChildEvent(event)
       );
+      const atEnd = response.end === undefined || response.end === response.start;
+      // The forward token stays, so a gappy sync can still be filled.
+      if (backwards && atEnd) edge.setPaginationToken(null, dir);
       if (keepReplies) {
         if (room.hasEncryptionStateEvent()) {
+          const appliedToken = edge.getPaginationToken(dir);
           await Promise.all(
             threadedEvents.map((event) => mx.decryptEventIfNeeded(event).catch(() => undefined))
           );
+          if (!edge.canApplyPagination(dir, appliedToken)) return false;
         }
         const kept = keepHistoryReplies(room, edge, threadedEvents);
         holdPageThreadEvents(room, edge, threadedEvents, kept);
       }
-      const atEnd = response.end === undefined || response.end === response.start;
-      // The forward token stays, so a gappy sync can still be filled.
-      if (backwards && atEnd) edge.setPaginationToken(null, dir);
       return !atEnd;
     })
     .finally(() => {
