@@ -16,6 +16,7 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { isComposingKey, matchesHotkey } from '../../shortcuts/shortcuts';
+import { usePressHold } from '../composerExpansion';
 import { ComposerIconButton } from '../RoomInput.css';
 import { presets, type useComposerAiEdit } from './useComposerAiEdit';
 import { wordDiff } from './wordDiff';
@@ -27,9 +28,8 @@ const selectionPress = { onPointerDown: keepSelection, onMouseDown: keepSelectio
 const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
-function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boolean }) {
+function SelectionActions({ ai }: { ai: AiEdit }) {
   const { t } = useTranslation();
-  const secondaryAction = floating ? css.GhostPill : css.PresetChip;
   return (
     <>
       <button
@@ -40,15 +40,15 @@ function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boo
       >
         <IconSparkles size={13} stroke={1.8} aria-hidden /> {t('composer.aiEdit.actions.fix')}
       </button>
-      {floating && <span className={css.Hairline} aria-hidden />}
+      <span className={css.Hairline} aria-hidden />
       {ai.showVoice && (
-        <button type="button" className={secondaryAction} {...selectionPress} onClick={ai.speak}>
+        <button type="button" className={css.GhostPill} {...selectionPress} onClick={ai.speak}>
           <Icon size="100" src={Icons.Mic} aria-hidden /> {t('composer.aiEdit.actions.voice')}
         </button>
       )}
       <button
         type="button"
-        className={secondaryAction}
+        className={css.GhostPill}
         {...selectionPress}
         onClick={() => ai.open(true)}
       >
@@ -58,17 +58,110 @@ function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boo
   );
 }
 
-export function AiEditSelectionPill({
-  ai,
-  editor,
-  root,
-  range,
-}: {
+type SelectionPillProps = {
   ai: AiEdit;
   editor: Editor;
   root: RefObject<HTMLDivElement | null>;
   range: Range;
-}) {
+};
+
+export function AiEditSelectionPill({
+  phone = false,
+  ...props
+}: SelectionPillProps & { phone?: boolean }) {
+  return phone ? (
+    <PhoneSelectionPill ai={props.ai} editor={props.editor} root={props.root} />
+  ) : (
+    <DesktopSelectionPill {...props} />
+  );
+}
+
+function hasVisibleSelection(editable: HTMLElement) {
+  const selection = window.getSelection();
+  return (
+    editable.contains(document.activeElement) &&
+    selection !== null &&
+    !selection.isCollapsed &&
+    selection.rangeCount > 0 &&
+    editable.contains(selection.anchorNode) &&
+    editable.contains(selection.focusNode)
+  );
+}
+
+function PhoneSelectionPill({ ai, editor, root }: Omit<SelectionPillProps, 'range'>) {
+  const { t } = useTranslation();
+  const pill = useRef<HTMLDivElement>(null);
+  const editable = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  const sync = useCallback(() => {
+    const element = editable.current;
+    if (pill.current?.contains(document.activeElement)) return;
+    setVisible(element !== null && hasVisibleSelection(element));
+  }, []);
+  const onPressingChange = useCallback(
+    (held: boolean) => {
+      // iOS may blur on press; keep the button mounted until its click has landed.
+      if (!held) sync();
+    },
+    [sync]
+  );
+  const { active: pressActive, reset: resetPress, onPointerDown } = usePressHold(onPressingChange);
+
+  useLayoutEffect(() => {
+    let element: HTMLElement | null | undefined;
+    try {
+      element = ReactEditor.toDOMNode(editor, editor);
+    } catch {
+      element = root.current?.querySelector<HTMLElement>('[contenteditable]');
+    }
+    editable.current = element ?? null;
+    // Slate can retain a range after the live selection has been dismissed.
+    sync();
+    if (!element) return undefined;
+
+    const blur = ({ relatedTarget }: FocusEvent) => {
+      const intoPill = relatedTarget instanceof Node && pill.current?.contains(relatedTarget);
+      if (pressActive() || intoPill) return;
+      setVisible(false);
+    };
+    const selectionChange = () => {
+      if (hasVisibleSelection(element)) setVisible(true);
+      else if (!pressActive() && !pill.current?.contains(document.activeElement)) setVisible(false);
+    };
+    element.addEventListener('blur', blur);
+    element.addEventListener('focus', sync);
+    document.addEventListener('selectionchange', selectionChange);
+    return () => {
+      element.removeEventListener('blur', blur);
+      element.removeEventListener('focus', sync);
+      document.removeEventListener('selectionchange', selectionChange);
+      resetPress();
+      editable.current = null;
+    };
+  }, [editor, root, sync, pressActive, resetPress]);
+
+  if (!visible) return null;
+  // Keep the bar out of the editor's flow so WKWebView's native selection stays aligned.
+  return (
+    <div
+      ref={pill}
+      className={classNames(css.PhoneSelection, css.Phone)}
+      role="group"
+      aria-label={t('composer.aiEdit.selection')}
+      onPointerDown={onPointerDown}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        const staysInside =
+          relatedTarget instanceof Node &&
+          (currentTarget.contains(relatedTarget) || editable.current?.contains(relatedTarget));
+        if (!pressActive() && !staysInside) setVisible(false);
+      }}
+    >
+      <SelectionActions ai={ai} />
+    </div>
+  );
+}
+
+function DesktopSelectionPill({ ai, editor, root, range }: SelectionPillProps) {
   const { t } = useTranslation();
   const pill = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -134,7 +227,7 @@ export function AiEditSelectionPill({
       role="group"
       aria-label={t('composer.aiEdit.selection')}
     >
-      <SelectionActions ai={ai} floating />
+      <SelectionActions ai={ai} />
     </div>
   );
 }
@@ -261,16 +354,7 @@ export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
     focusInput(node);
   }, []);
   const { panel } = ai;
-  if (!panel)
-    return phone && ai.selection ? (
-      <div
-        className={classNames(css.Docked, css.Phone, css.PhoneSelection)}
-        role="group"
-        aria-label={t('composer.aiEdit.selection')}
-      >
-        <SelectionActions ai={ai} />
-      </div>
-    ) : null;
+  if (!panel) return null;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
