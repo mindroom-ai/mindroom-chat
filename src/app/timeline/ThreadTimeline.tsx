@@ -733,6 +733,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return collectThreadSilentWakeBreaks(
       readThreadEvents,
       forkPrefix.events,
+      threadEvents,
       [...supplemental, ...rawEvents],
       room,
       (event) => {

@@ -12,6 +12,8 @@ import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
   getTimelineMessageKind,
@@ -134,6 +136,12 @@ export const isSilentScheduledWake = (event: MatrixEvent, room: Room | undefined
   event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE &&
   isSilentScheduledEvent(event, room);
 
+// Match the time and event ID order of replies in buildClassicRoomRowEntries.
+const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
+  const byTime = a.getTs() - b.getTs();
+  return byTime === 0 ? (a.getId() ?? '') < (b.getId() ?? '') : byTime < 0;
+};
+
 /** Carry a filtered wake's boundary forward to the next loaded room row. */
 export const collectRoomSilentWakeBreaks = (
   linkedTimelines: readonly EventTimeline[],
@@ -144,8 +152,10 @@ export const collectRoomSilentWakeBreaks = (
   if (!visibleEvents.length || !linkedTimelines.length) return undefined;
   const visibleIds = new Set(visibleEvents.map((event) => event.getId()));
   const breaks = new Set<string>();
+  const classicThreadWakesById = new Map<string, MatrixEvent>();
   let seenVisible = false;
   let sawWake = false;
+  // Keep the room timeline's order even when its events' clocks disagree.
   for (const timeline of linkedTimelines) {
     for (const event of timeline.getEvents()) {
       const id = event.getId();
@@ -153,12 +163,59 @@ export const collectRoomSilentWakeBreaks = (
         if (sawWake) breaks.add(id);
         sawWake = false;
         seenVisible = true;
-      } else if (
-        seenVisible &&
-        isSilentScheduledWake(event, room) &&
-        (showThreadRepliesInRoom || !isThreadReplyEvent(id ?? '', event.threadRootId))
+      } else if ((seenVisible || showThreadRepliesInRoom) && isSilentScheduledWake(event, room)) {
+        const threadReply = isThreadReplyEvent(id ?? '', event.threadRootId);
+        if (seenVisible && (showThreadRepliesInRoom || !threadReply)) sawWake = true;
+        if (showThreadRepliesInRoom && threadReply && id) classicThreadWakesById.set(id, event);
+      }
+    }
+  }
+
+  if (showThreadRepliesInRoom) {
+    const addWake = (id: string, event: MatrixEvent) => {
+      if (!classicThreadWakesById.has(id) && isSilentScheduledWake(event, room)) {
+        classicThreadWakesById.set(id, event);
+      }
+    };
+    for (const thread of room.getThreads?.() ?? []) {
+      const { liveTimeline } = thread;
+      if (!liveTimeline) continue;
+      for (const timeline of getLinkedTimelines(liveTimeline)) {
+        for (const event of timeline.getEvents()) {
+          const id = event.getId();
+          if (id && id !== thread.id) addWake(id, event);
+        }
+      }
+    }
+    for (const event of getHistoryReplies([...linkedTimelines])) {
+      const id = event.getId();
+      if (id) addWake(id, event);
+    }
+
+    const historyStart = linkedTimelines
+      .find((part) => part.getEvents().length > 0)
+      ?.getEvents()[0];
+    const classicThreadWakes = [...classicThreadWakesById.values()]
+      .filter((event) => !historyStart || !sentBefore(event, historyStart))
+      .sort((a, b) => (sentBefore(a, b) ? -1 : 1));
+    // Replies from outside the room timeline may fall on either side of a hidden wake.
+    let wakeIndex = 0;
+    for (
+      let index = 0;
+      index < visibleEvents.length && wakeIndex < classicThreadWakes.length;
+      index += 1
+    ) {
+      const event = visibleEvents[index]!;
+      const before = wakeIndex;
+      while (
+        wakeIndex < classicThreadWakes.length &&
+        sentBefore(classicThreadWakes[wakeIndex]!, event)
       ) {
-        sawWake = true;
+        wakeIndex += 1;
+      }
+      if (index > 0 && wakeIndex > before) {
+        const id = event.getId();
+        if (id) breaks.add(id);
       }
     }
   }
@@ -168,19 +225,23 @@ export const collectRoomSilentWakeBreaks = (
 export const collectThreadSilentWakeBreaks = (
   ownEvents: readonly MatrixEvent[],
   prefixEvents: readonly MatrixEvent[],
+  visibleEvents: readonly MatrixEvent[],
   silentWakes: Iterable<MatrixEvent>,
   room: Room,
   roomForPrefix: (event: MatrixEvent) => Room | undefined
 ): ReadonlySet<string> | undefined => {
   const breaks = new Set<string>();
   // Prefix segments stay in their resolved order, even if their clocks disagree.
+  const visibleIds = prefixEvents.length
+    ? new Set(visibleEvents.map((event) => event.getId()))
+    : undefined;
   let seenPrefix = false;
   let sawWake = false;
   for (const event of prefixEvents) {
     const owner = roomForPrefix(event);
     const id = event.getId();
     if (!isSilentScheduledEvent(event, owner)) {
-      if (!id) continue;
+      if (!id || !visibleIds?.has(id)) continue;
       if (sawWake) breaks.add(id);
       sawWake = false;
       seenPrefix = true;

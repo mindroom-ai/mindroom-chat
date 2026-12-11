@@ -13,6 +13,10 @@ import {
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
+import {
+  getShownHistoryReplies,
+  keepHistoryReplies,
+} from '../event-store/timeline/classicHistoryReplies';
 import { getRenderableEventEntries } from '../event-store/timeline/roomTimelineEvents';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
@@ -27,6 +31,7 @@ import {
   usePluginGroupAnchorMeasurements,
   type PluginMessageGroupPlan,
 } from './pluginMessageGroups';
+import { buildClassicRoomRowEntries } from './roomTimelineClassicRows';
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -235,6 +240,106 @@ it.each([
   }
 );
 
+const classicTimeline = (...events: MatrixEvent[]) =>
+  ({ getEvents: () => events, getNeighbouringTimeline: () => null }) as unknown as EventTimeline;
+
+const projectClassicRows = (room: Room, linkedTimelines: EventTimeline[]) => {
+  const filters = {
+    ignoredUsersSet: new Set<string>(),
+    showHiddenEvents: false,
+    hideMembershipEvents: false,
+    hideNickAvatarEvents: false,
+  };
+  const roomEntries = getRenderableEventEntries(
+    linkedTimelines,
+    room,
+    undefined,
+    filters.ignoredUsersSet,
+    filters.showHiddenEvents,
+    filters.hideMembershipEvents,
+    filters.hideNickAvatarEvents,
+    true
+  );
+  return buildClassicRoomRowEntries(
+    room,
+    roomEntries,
+    getShownHistoryReplies(room, linkedTimelines, filters),
+    filters,
+    linkedTimelines.find((part) => part.getEvents().length > 0)?.getEvents()[0]
+  ).map(({ event }) => event);
+};
+
+it.each(['SDK thread timeline', 'room timeline'])(
+  'splits Classic SDK thread replies at a wake held in the %s',
+  (source) => {
+    const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
+    const relation = withRelation('m.thread');
+    const head = event('$a', { content: relation });
+    const wake = silentWake({
+      event_id: '$silentWake',
+      content: { ...relation, 'io.mindroom.silent_scheduled': true },
+    });
+    const tail = event('$b', { content: relation, origin_server_ts: START + 2 });
+    const sdkWake = source === 'SDK thread timeline';
+    const linkedTimelines = [sdkWake ? classicTimeline(root) : classicTimeline(root, wake)];
+    const room = {
+      roomId: ROOM,
+      myUserId: VIEWER,
+      getThreads: () => [
+        {
+          id: '$root',
+          liveTimeline: sdkWake
+            ? classicTimeline(root, head, wake, tail)
+            : classicTimeline(root, head, tail),
+        },
+      ],
+    } as unknown as Room;
+
+    const visible = projectClassicRows(room, linkedTimelines);
+    expect(visible).toEqual([root, head, tail]);
+    const input = rows(visible);
+    expect(planPluginMessageGroups(input, undefined).anchorByTail.get('$b')).toBe('$a');
+    const breakBeforeEventIds = collectRoomSilentWakeBreaks(linkedTimelines, room, visible, true);
+    expect(breakBeforeEventIds).toEqual(new Set(['$b']));
+    expect(
+      planPluginMessageGroups({ ...input, breakBeforeEventIds }, undefined).byAnchor.size
+    ).toBe(0);
+  }
+);
+
+it('splits Classic replies at a wake held in retained room history', () => {
+  const room = {
+    roomId: ROOM,
+    myUserId: VIEWER,
+    getThreads: () => [],
+    relations: { aggregateParentEvent: vi.fn() },
+  } as unknown as Room;
+  const root = event('$root', { sender: VIEWER, origin_server_ts: START - 1 });
+  const later = event('$later', { sender: VIEWER, origin_server_ts: START + 2 });
+  const timeline = classicTimeline(root, later);
+  const relation = withRelation('m.thread');
+  const head = event('$h1', { content: relation });
+  const wake = silentWake({
+    event_id: '$silentWake',
+    // At equal timestamps the wake's ID puts it after $h1.
+    origin_server_ts: START,
+    content: { ...relation, 'io.mindroom.silent_scheduled': true },
+  });
+  const tail = event('$h2', { content: relation, origin_server_ts: START + 1 });
+  keepHistoryReplies(room, timeline, [head, wake, tail]);
+
+  const linkedTimelines = [timeline];
+  const visible = projectClassicRows(room, linkedTimelines);
+  expect(visible).toEqual([root, head, tail, later]);
+  const input = rows(visible);
+  expect(planPluginMessageGroups(input, undefined).anchorByTail.get('$h2')).toBe('$h1');
+  const breakBeforeEventIds = collectRoomSilentWakeBreaks(linkedTimelines, room, visible, true);
+  expect(breakBeforeEventIds).toEqual(new Set(['$h2']));
+  expect(planPluginMessageGroups({ ...input, breakBeforeEventIds }, undefined).byAnchor.size).toBe(
+    0
+  );
+});
+
 it.each(['thread', 'cross-room fork prefix'])(
   'preserves wake boundaries in a %s projection',
   (where) => {
@@ -291,6 +396,7 @@ it.each(['thread', 'cross-room fork prefix'])(
     const breakBeforeEventIds = collectThreadSilentWakeBreaks(
       ownThreadEvents,
       prefixEvents,
+      threadEvents,
       thread.events,
       room,
       (event) => (event.getRoomId() === parentRoomId ? parentRoom : room)
@@ -301,6 +407,23 @@ it.each(['thread', 'cross-room fork prefix'])(
     ).toBe(0);
   }
 );
+
+it('carries a fork prefix wake past an event without a projected row', () => {
+  const room = { roomId: ROOM, myUserId: VIEWER } as Room;
+  const head = event('$head');
+  const tail = event('$tail');
+  const reaction = event('$reaction', { type: 'm.reaction' });
+  expect(
+    collectThreadSilentWakeBreaks(
+      [],
+      [head, silentWake(), reaction, tail],
+      [head, tail],
+      [],
+      room,
+      () => room
+    )
+  ).toEqual(new Set(['$tail']));
+});
 
 it('keeps a break even when the marked row is hidden', () => {
   const input = rows([event('$head'), event('$hidden'), event('$tail')]);

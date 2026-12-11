@@ -38,6 +38,7 @@ import {
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
+import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
@@ -136,10 +137,10 @@ export function RoomRowsTimeline({
   );
   const [, forceRender] = useReducer((v: number) => v + 1, 0);
   const threadRecordMapRef = useLatestRef(threadIndex.threadRecordMap);
-  const firstRoomTimelineRef = useLatestRef(state.timeline.linkedTimelines[0]);
-  const lastRoomTimelineRef = useLatestRef(
-    state.timeline.linkedTimelines[state.timeline.linkedTimelines.length - 1]
-  );
+  const { linkedTimelines } = state.timeline;
+  const linkedTimelinesRef = useLatestRef(linkedTimelines);
+  const firstRoomTimelineRef = useLatestRef(linkedTimelines[0]);
+  const lastRoomTimelineRef = useLatestRef(linkedTimelines[linkedTimelines.length - 1]);
 
   // Scroll setup installs useFooterBottomPin BEFORE useTimelineScrollLedgerController.
   const scroll = useTimelineScrollSetup({
@@ -174,11 +175,16 @@ export function RoomRowsTimeline({
     // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
+      if (!id || event.getRoomId() !== room.roomId) return;
+      const { threadRootId } = event;
+      if (!showThreadRepliesInRoom && isThreadReplyEvent(id, threadRootId)) return;
+      if (!isSilentScheduledWake(event, room)) return;
       if (
-        id &&
-        (showThreadRepliesInRoom || !isThreadReplyEvent(id, event.threadRootId)) &&
-        isSilentScheduledWake(event, room) &&
-        rowTimelineSet.findEventById(id) === event
+        rowTimelineSet.findEventById(id) === event ||
+        (showThreadRepliesInRoom &&
+          ((!!threadRootId && room.getThread?.(threadRootId)?.findEventById(id) === event) ||
+            room.findEventById?.(id) === event ||
+            getHistoryReplies(linkedTimelinesRef.current).includes(event)))
       ) {
         setTimeline((timeline) => ({ ...timeline }));
       }
@@ -187,7 +193,7 @@ export function RoomRowsTimeline({
     return () => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [mx, room, rowTimelineSet, setTimeline, showThreadRepliesInRoom]);
+  }, [linkedTimelinesRef, mx, room, rowTimelineSet, setTimeline, showThreadRepliesInRoom]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const getImageSlides = useTimelineImageSlides({
     mx,
@@ -358,7 +364,6 @@ export function RoomRowsTimeline({
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
   });
-  const { linkedTimelines } = state.timeline;
   const { loadedWindowRows } = state;
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
