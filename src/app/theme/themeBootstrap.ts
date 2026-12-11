@@ -13,12 +13,14 @@ import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
+import type { ThemeName } from '../preferences/themeNames';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
 export type ResolvedTheme = {
   themeId: string;
   themeKind: ThemeKind;
+  themeName: ThemeName;
   bgColor: string;
   scheme: ThemeKind;
   classNames: string[];
@@ -34,6 +36,7 @@ declare global {
 const resolveTheme = (theme: Theme): ResolvedTheme => ({
   themeId: theme.id,
   themeKind: theme.kind,
+  themeName: theme.name,
   bgColor: theme.pageColor,
   scheme: theme.kind,
   classNames: [configClass, varsClass, ...theme.classNames],
