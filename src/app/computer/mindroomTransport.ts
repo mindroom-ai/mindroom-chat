@@ -427,13 +427,13 @@ export class MindroomTransport {
     try {
       response = await sendMatrix();
     } catch (error) {
-      this.checkDispatch(init.signal);
       if (
         !canFallback ||
         (!backedOff && !skipDirect) ||
         !(error instanceof MatrixHttpDiscoveryError)
       )
         throw error;
+      this.checkDispatch(init.signal);
       // A stale cached peer (or legacy carrier) may never have raced direct validation.
       if (!read) {
         if (!direct || selection?.raced) throw error;

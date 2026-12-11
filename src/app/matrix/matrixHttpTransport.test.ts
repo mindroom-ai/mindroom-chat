@@ -6,6 +6,7 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from './protocol/routerBinding';
 import { responseTargetKeys } from '../lib/mindroomHttp';
+import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import {
   P2_RESPONSE,
   P3_REQUEST,
@@ -581,8 +582,12 @@ it.each(['membership', 'curve key'])(
     await t.carrier.send(getPath);
     if (change === 'membership') t.members.delete(agent);
     else t.rotate();
-    await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+    const rejected = t.carrier.send(P5_REQUEST.path, { method: 'POST' });
+    await expect(rejected).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+    await expect(rejected).rejects.toMatchObject({
+      message: 'No trusted MindRoom Matrix HTTP peer answered.',
       status: 0,
+      outcomeUnknown: undefined,
     });
     expect(t.requests).toHaveLength(1);
   }

@@ -10,6 +10,7 @@ import { httpForTransport } from '../../client-sdk/internal/serverAt';
 import * as sessionsModule from './clientSessions';
 import { ClientSessions } from './clientSessions';
 import { MatrixHttpCarrier } from '../matrix/matrixHttpTransport';
+import { getPath, roomId, setup as setupMatrix } from '../matrix/matrixHttpTransport.testHarness';
 import { isDirectOriginEligible, MindroomTransport, mindroomTransport } from './mindroomTransport';
 import { disposeMindroomTransports, mindroomTransports } from './mindroomTransportLifecycle';
 
@@ -80,6 +81,18 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+const realHybrid = () => {
+  const matrix = setupMatrix();
+  const direct = fake(false);
+  vi.spyOn(sessionsModule, 'clientSessions').mockReturnValue(direct.sessions);
+  const transport = mindroomTransport(matrix.mx, {
+    directOrigin: ORIGIN,
+    matrix: { scope: 'room', roomId },
+  });
+  const callPath = `/api/call-transcripts/v1/rooms/${encodeURIComponent(roomId)}/call`;
+  return { matrix, direct, transport, callPath };
+};
 
 it('allows HTTP loopback origins on HTTPS web pages but not HTTP LAN origins', () => {
   vi.stubGlobal('location', { protocol: 'https:' });
@@ -391,6 +404,77 @@ it('safely recovers a write when cached Matrix discovery fails without a validat
     [`${ORIGIN}/api/plugins`, 'GET'],
     [ORIGIN + PATH, 'POST'],
   ]);
+});
+
+it.each(['abort', 'dispose'] as const)(
+  'preserves ambiguity when %s cancels a dispatched Matrix write on a hybrid route',
+  async (action) => {
+    const { matrix, direct, transport, callPath } = realHybrid();
+    const stop = new AbortController();
+    try {
+      direct.target.mockRejectedValueOnce(new TypeError('offline'));
+      await transport.send(getPath); // Back off HTTPS and cache a real Matrix peer.
+      matrix.onHttp.mockImplementation(() => undefined);
+      const pending = transport.request(callPath, { method: 'POST', signal: stop.signal });
+      const answer = expect(pending).rejects.toMatchObject({
+        name: 'AbortError',
+        outcomeUnknown: true,
+      });
+      await vi.waitFor(() =>
+        expect(matrix.requests.at(-1)).toMatchObject({ method: 'POST', path: callPath })
+      );
+      if (action === 'abort') stop.abort();
+      else transport.dispose();
+      await answer;
+      expect(matrix.put).toHaveBeenCalledTimes(2); // Initial GET and one POST.
+      expect(direct.target).toHaveBeenCalledOnce();
+    } finally {
+      closeClient(matrix.mx);
+    }
+  }
+);
+
+it('recovers a write directly after reconnect when the cached Matrix peer rotated its key', async () => {
+  vi.useFakeTimers();
+  const { matrix, direct, transport, callPath } = realHybrid();
+  const session = (ttl: number) =>
+    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + ttl });
+  try {
+    direct.signIn.mockResolvedValueOnce(session(90));
+    direct.target.mockRejectedValueOnce(new TypeError('offline'));
+    await transport.send(getPath);
+    await vi.advanceTimersByTimeAsync(30_000);
+    matrix.rotate();
+    window.dispatchEvent(new Event('online'));
+    direct.request.mockClear();
+    direct.signIn.mockImplementationOnce(() => after(9_000, () => session(3_600)));
+    const call = { id: 'call-1' };
+    direct.target
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ call }));
+
+    const pending = transport.request(callPath, { method: 'POST', timeoutMs: 15_000 });
+    void pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(8_999);
+    expect(matrix.put).toHaveBeenCalledOnce();
+    expect(direct.request.mock.calls.map(([url]) => url)).toEqual([
+      `${ORIGIN}/api/client-sessions`,
+    ]);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toEqual({ call });
+    expect(matrix.hellos).toHaveLength(1);
+    expect(matrix.put).toHaveBeenCalledOnce();
+    expect(direct.request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`${ORIGIN}/api/client-sessions`, 'POST'],
+      [`${ORIGIN}/api/plugins`, 'GET'],
+      [ORIGIN + callPath, 'POST'],
+    ]);
+
+    await transport.send(getPath, { carrier: 'matrix' });
+    expect(matrix.hellos).toHaveLength(2); // The rejected cached peer was forgotten.
+  } finally {
+    closeClient(matrix.mx);
+  }
 });
 
 it.each(['direct', 'matrix', 'deadline', 'both fail'] as const)(

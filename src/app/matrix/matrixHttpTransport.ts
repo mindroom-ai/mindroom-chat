@@ -1,6 +1,11 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
-import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
+import {
+  cancelled,
+  MatrixHttpDiscoveryError,
+  MindroomServerError,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import {
   DEFAULT_TIMEOUT_MS,
   isMindroomRead,
@@ -207,7 +212,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const checkPeer = async () => {
       if (await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal)) return;
       this.forget(peer);
-      throw cannotReachPeer();
+      throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
     try {
       return await withHttpPeerSlot(this.mx, runtime.id, signal, async () => {
