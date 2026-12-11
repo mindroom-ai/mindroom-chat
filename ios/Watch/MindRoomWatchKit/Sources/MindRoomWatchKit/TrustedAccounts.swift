@@ -1,15 +1,18 @@
 import Foundation
 
-/// The same-homeserver roster vouched for by a privileged, prefix-anchored room steward.
+/// A privileged room binding's separate trust for voice-echo folding and agent behavior.
 public struct TrustedAccounts: Equatable, Sendable {
     public static let routerEventType = "io.mindroom.router"
     public static let accountsEventType = "io.mindroom.accounts"
+    /// The bound steward and its joined roster members on the viewer's homeserver. No prefix is required.
+    public let foldAccounts: Set<String>
     public let agents: Set<String>
     public let ownerUserId: String?
 
-    public init() { self.init(agents: [], ownerUserId: nil) }
+    public init() { self.init(foldAccounts: []) }
 
-    init(agents: Set<String>, ownerUserId: String? = nil) {
+    init(foldAccounts: Set<String> = [], agents: Set<String> = [], ownerUserId: String? = nil) {
+        self.foldAccounts = foldAccounts
         self.agents = agents
         self.ownerUserId = ownerUserId
     }
@@ -37,18 +40,19 @@ public struct TrustedAccounts: Equatable, Sendable {
             default: break
             }
         }
-        guard let bound = trustedBoundUserId(binding: bindingEvent, powerLevels: powerLevelsEvent, create: createEvent),
-              MindRoomAgent.isAgent(bound, viewer: viewer) else { return TrustedAccounts() }
-        guard let roster = rosters[bound], roster["sender"] as? String == bound,
-              let accounts = roster.content["accounts"] as? [Any] else {
-            return TrustedAccounts(agents: [bound], ownerUserId: nil)
+        guard let bound = trustedBoundUserId(binding: bindingEvent, powerLevels: powerLevelsEvent, create: createEvent) else {
+            return TrustedAccounts()
         }
-        let ids = Set(accounts.compactMap { $0 as? String })
-        let owner = (roster.content["owner_user_id"] as? String).flatMap { ids.contains($0) ? $0 : nil }
-        let agents = ids.filter { id in
-            MindRoomAgent.sameServer(id, viewer) && (memberships[id] == nil || memberships[id] == "join")
+        let roster = rosters[bound].flatMap { $0["sender"] as? String == bound ? $0 : nil }
+        let ids = Set((roster?.content["accounts"] as? [Any] ?? []).compactMap { $0 as? String })
+        let localIds = ids.filter { MindRoomAgent.sameServer($0, viewer) }
+        let foldAccounts = localIds.filter { memberships[$0] == "join" }.union([bound])
+        guard MindRoomAgent.isAgent(bound, viewer: viewer) else {
+            return TrustedAccounts(foldAccounts: foldAccounts)
         }
-        return TrustedAccounts(agents: agents.union([bound]), ownerUserId: owner)
+        let owner = (roster?.content["owner_user_id"] as? String).flatMap { ids.contains($0) ? $0 : nil }
+        let agents = localIds.filter { memberships[$0] == nil || memberships[$0] == "join" }.union([bound])
+        return TrustedAccounts(foldAccounts: foldAccounts, agents: agents, ownerUserId: owner)
     }
 
     private static func trustedBoundUserId(binding: JSON?, powerLevels: JSON?, create: JSON?) -> String? {

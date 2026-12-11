@@ -124,7 +124,7 @@ export function Canvases() {
   // discovery can make it eligible without another Matrix request.
   const fetched = useRef<{
     client: MatrixClient;
-    events: Map<string, Promise<MatrixEvent | undefined> | null>;
+    events: Map<string, Promise<MatrixEvent | undefined> | 'recheck' | null>;
   }>(undefined);
   useEffect(() => {
     if (!pins.length) return undefined;
@@ -135,12 +135,12 @@ export function Canvases() {
       if (
         typeof target === 'string' &&
         pending?.client === mx &&
-        pending.events.get(target) &&
+        pending.events.has(target) &&
         pins.some(({ roomId, canvasId }) => roomId === event.getRoomId() && canvasId === target)
       ) {
         // A detached target may not have been checked by the SDK. Ask for its current copy
         // rather than treating the redaction's target ID as proof that the pin was deleted.
-        pending.events.delete(target);
+        pending.events.set(target, 'recheck');
         refetchPins();
       }
     };
@@ -163,20 +163,23 @@ export function Canvases() {
     }
     let active = true;
     for (const { roomId, canvasId } of pins) {
+      let pending = events.get(canvasId);
       if (entries.some((entry) => entry.canvasId === canvasId)) {
-        // Never backfill an old copy after a previously indexed canvas is deleted.
-        events.set(canvasId, null);
+        // Keep a redaction's invalidation until the index reports the removal.
+        if (pending !== 'recheck') events.set(canvasId, null);
         continue;
       }
       const room = mx.getRoom(roomId);
       if (!room) continue;
-      if (!events.has(canvasId)) events.set(canvasId, loadCanvasEvent(mx, room, canvasId));
-      const pending = events.get(canvasId);
+      if (pending === undefined || pending === 'recheck') {
+        pending = loadCanvasEvent(mx, room, canvasId);
+        events.set(canvasId, pending);
+      }
       pending
         ?.then((event) => {
           if (!active || events.get(canvasId) !== pending) return undefined;
           const write = event && recordCanvasEvent(mx, event);
-          if (!event || write) events.set(canvasId, null);
+          if (!event || write || event.isRedacted()) events.set(canvasId, null);
           return write;
         })
         .catch(() => undefined);

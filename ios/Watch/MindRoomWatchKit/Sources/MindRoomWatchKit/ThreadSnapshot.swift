@@ -147,8 +147,7 @@ public struct ThreadSnapshot: Equatable, Sendable {
         for message in messages {
             // A message only: an approval card with an echo's marks stays a card.
             guard let id = message.eventId, message["type"] as? String == "m.room.message",
-                  let sender = message["sender"] as? String, trust.agents.contains(sender),
-                  MindRoomAgent.sameServer(sender, ownUserId),
+                  let sender = message["sender"] as? String, trust.foldAccounts.contains(sender),
                   message.content["io.mindroom.thread_summary"] == nil,
                   let echo = VoiceEcho.transcript(message, latestEdit: edit(message)),
                   echo.voiceEventId != id,

@@ -4,10 +4,11 @@ import { waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MatrixEvent, RoomEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionId } from '../../matrix/session/sessions';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { recordCanvasEvent } from '../canvasIndex';
 import { listCanvases, recordCanvas, type CanvasListEntry } from '../canvasIndexStore';
 import { saveCanvasState } from '../../messages/canvas/canvasStateStore';
 import { PINNED_CANVASES_TYPE } from '../pinnedCanvases';
@@ -448,6 +449,59 @@ describe('Canvases', () => {
     await waitFor(() => expect(titles()).toEqual(['Shared plan']));
     expect(mocks.load).toHaveBeenCalledTimes(2);
   });
+
+  it.each(['unredacted', 'redacted', 'missing'] as const)(
+    'rechecks an indexed detached pin after a redaction when the server target is %s',
+    async (target) => {
+      await recordCanvas(
+        SESSION,
+        entry({ canvasId: '$elsewhere', revisionId: '$elsewhere', roomId: pinRoom })
+      );
+      mocks.pins = { canvases: [{ room_id: pinRoom, event_id: '$elsewhere' }] };
+      await render();
+      expect(titles()).toEqual(['Plans']);
+      expect(mocks.load).not.toHaveBeenCalled();
+
+      const redaction = {
+        type: 'm.room.redaction',
+        event_id: '$redaction',
+        room_id: pinRoom,
+        sender: target === 'unredacted' ? '@visitor:other.example.org' : AGENT,
+        origin_server_ts: 2,
+        content: { redacts: '$elsewhere' },
+        unsigned: {},
+      };
+      const serverEvent =
+        target === 'redacted'
+          ? new MatrixEvent({
+              ...pinnedEvent().event,
+              content: {},
+              unsigned: { redacted_because: redaction },
+            })
+          : pinnedEvent();
+      mocks.load.mockResolvedValue(target === 'missing' ? undefined : serverEvent);
+
+      // The index recorder has only the target ID, not the detached event.
+      const client = {
+        getHomeserverUrl: () => HOMESERVER,
+        getSafeUserId: () => VIEWER,
+        getRoom: () => ({ findEventById: () => undefined }),
+      } as unknown as MatrixClient;
+      await act(async () => {
+        const event = new MatrixEvent(redaction);
+        const deletion = recordCanvasEvent(client, event);
+        mocks.listeners.get(RoomEvent.Timeline)?.(event, { roomId: pinRoom });
+        await deletion;
+      });
+      await waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(1));
+      const expected = target === 'unredacted' ? ['Shared plan'] : [];
+      await waitFor(() => expect(titles()).toEqual(expected));
+      // Another index read must not fetch the already rechecked pin again.
+      await act(async () => recordCanvas(SESSION, entry({ title: 'Another canvas' })));
+      await waitFor(() => expect(titles()).toEqual([...expected, 'Another canvas']));
+      expect(mocks.load).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('says so when there are no canvases yet', async () => {
     await render();
