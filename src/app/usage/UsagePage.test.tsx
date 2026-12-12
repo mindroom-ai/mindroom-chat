@@ -27,6 +27,8 @@ vi.mock('./useProviderUsage', () => ({
   useProviderUsage: () => mocks.usage,
 }));
 
+vi.mock('../agent-audit/useAgentAudit', () => ({ useAgentAuditAvailable: () => false }));
+
 vi.mock('../i18n/useAppLanguageCode', () => ({
   useAppLanguageCode: () => 'en',
 }));
@@ -76,6 +78,7 @@ const makeUsageState = (patch: Partial<UseProviderUsageResult> = {}): UseProvide
   const snapshot = 'snapshot' in patch ? patch.snapshot : cloneFixture();
   return {
     status: snapshot ? 'ready' : 'unavailable',
+    initialCheckComplete: true,
     available: !!snapshot,
     hasLowQuota: true,
     loading: false,
@@ -653,6 +656,10 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     act(() => findTab('Accounts')!.click());
     expect(container.querySelector('[data-idle-account="ollama:local"]')).toBeNull();
 
+    const usageViewButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Usage'
+    )!;
+    act(() => usageViewButton.click());
     const unavailable = makeUsageState({ snapshot: undefined, available: false });
     renderPage(unavailable);
     expect(container.querySelector('[data-testid="usage-unavailable"]')).not.toBeNull();
@@ -853,7 +860,7 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
   });
 
   it('renders loading, empty-accounts, empty-daily, zero-day, and zero-mix states cleanly', () => {
-    renderPage(makeUsageState({ snapshot: undefined, available: false, loading: true }));
+    renderPage(makeUsageState({ status: 'loading', snapshot: undefined, loading: true }));
     expect(container.textContent).toContain('Checking provider usage');
 
     const empty = makeMinimalV1();
