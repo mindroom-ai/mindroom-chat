@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it';
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { htmlToEditorInput } from '../../editor/input';
 import { toPlainText } from '../../editor/output';
@@ -13,8 +14,6 @@ import {
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
-import { findBlocksMD } from '../../rich-text/markdown/block/parser';
-import { CodeBlockRule, TildeCodeBlockRule } from '../../rich-text/markdown/block/rules';
 import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
 import {
   customHtmlSanitizerPolicy,
@@ -121,24 +120,27 @@ const plainBlockTag = new RegExp(
   'gi'
 );
 
+const markdown = new MarkdownIt('commonmark', { html: false });
+
 const codeRanges = (body: string) => {
   if (!/[`~]/.test(body)) return [];
-  // Treat CR as a line break without changing source offsets, including in CRLF input.
-  const lines = body.replaceAll('\r', '\n');
-  const ranges: { start: number; end: number }[] = findBlocksMD(lines, [
-    CodeBlockRule,
-    TildeCodeBlockRule,
-  ]);
-  let from = 0;
-  for (const line of lines.split('\n')) {
-    if (line.includes('`')) {
-      for (const { start, end } of findInlineMDSpans(line, [])) {
-        ranges.push({ start: from + start, end: from + end });
-      }
-    }
-    from += line.length + 1;
-  }
-  return ranges.sort((a, b) => a.start - b.start);
+  const offsets = [0, ...Array.from(body.matchAll(/\r\n?|\n/g), (m) => m.index + m[0].length)];
+  // CommonMark reports fence lines even inside nested lists and quotes.
+  const fences = markdown
+    .parse(body, {})
+    .flatMap(({ type, map }) =>
+      type === 'fence' && map
+        ? [{ start: offsets[map[0]]!, end: offsets[map[1]] ?? body.length }]
+        : []
+    );
+  const inline = body.split(/\r\n?|\n/).flatMap((line, index) => {
+    const offset = offsets[index]!;
+    return findInlineMDSpans(line, []).map(({ start, end }) => ({
+      start: offset + start,
+      end: offset + end,
+    }));
+  });
+  return [...fences, ...inline].sort((a, b) => a.start - b.start);
 };
 
 const stripPlainBlocks = (body: string): { body: string; unclosed: boolean } => {
@@ -177,7 +179,7 @@ const stripPlainBlocks = (body: string): { body: string; unclosed: boolean } => 
   return { body: visible + body.slice(offset), unclosed: open.length > 0 };
 };
 
-const stripHtmlBlocks = (html: string): string | undefined => {
+const stripHtmlBlocks = (html: string): HTMLTemplateElement | undefined => {
   if (!blockStart.test(html)) return undefined;
   const template = document.createElement('template');
   // Start from the HTML the source renderer sees, keeping internal tags until subtree removal.
@@ -185,7 +187,15 @@ const stripHtmlBlocks = (html: string): string | undefined => {
   const blocks = template.content.querySelectorAll(blockTags.join(','));
   if (!blocks.length) return undefined;
   blocks.forEach((block) => block.remove());
-  return template.innerHTML;
+  return template;
+};
+
+const fallbackFromHtml = (template: HTMLTemplateElement): string => {
+  // Keep inline code delimiters in the plain fallback so tool rows retain their marker syntax.
+  template.content.querySelectorAll('code:not(pre code)').forEach((code) => {
+    code.replaceWith(`\`${code.textContent}\``);
+  });
+  return toPlainText(htmlToEditorInput(template.innerHTML));
 };
 
 const escapeNote = (note: string): string =>
@@ -289,10 +299,10 @@ export function buildForwardContent(
       const plain = stripPlainBlocks(body);
       const visibleHtml = stripHtmlBlocks(html);
       body = plain.body;
-      if (visibleHtml !== undefined) {
-        html = visibleHtml;
+      if (visibleHtml) {
+        html = visibleHtml.innerHTML;
         // Only real HTML elements justify replacing a fallback with unmatched plain tags.
-        if (plain.unclosed) body = toPlainText(htmlToEditorInput(visibleHtml));
+        if (plain.unclosed) body = fallbackFromHtml(visibleHtml);
       }
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
       const markers = scanForwardToolMarkerLines(body, html || undefined);

@@ -233,6 +233,45 @@ it.each([
   });
 });
 
+it('forwards the answer when a valid tool row precedes an unclosed reasoning tail', () => {
+  const source = get({
+    content: {
+      msgtype: 'm.text',
+      body: '🔧 `read_file` [1]\n\nFinal answer\n\n<plan>Private draft',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>read_file</code> [1]</p><p>Final answer</p><plan>Private draft',
+    },
+  })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
+    msgtype: 'm.text',
+    body: 'Final answer',
+    ...noMentions,
+  });
+});
+
+const fencedExample = '<pre><code>&lt;plan&gt;Example&lt;/plan&gt;</code></pre>';
+
+it.each([
+  [
+    'list item',
+    '- Example:\n\n  ```xml\n  <plan>Example</plan>\n  ```',
+    `<ul><li>Example:${fencedExample}</li></ul>`,
+  ],
+  [
+    'blockquote',
+    '> ```xml\n> <plan>Example</plan>\n> ```',
+    `<blockquote>${fencedExample}</blockquote>`,
+  ],
+])('preserves literal fenced examples inside a %s', (_, body, formatted_body) => {
+  const source = get({
+    content: { msgtype: 'm.text', body, format: 'org.matrix.custom.html', formatted_body },
+  })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
+    body,
+    formatted_body,
+  });
+});
+
 it.each([
   [`${mismatchedDraft}Final answer`, 'Final answer'],
   ['<plan>Private draft `</plan>` Private detail</plan>Final answer', 'Final answer'],
