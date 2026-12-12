@@ -278,6 +278,22 @@ describe('Message toolbar on a phone', () => {
     expect(toolbarShown()).toBe(false);
   });
 
+  it('keeps WebKit row focus without opening the toolbar after clicking a nested control with a mouse', async () => {
+    const { message, control } = await mountWithControl();
+    vi.useFakeTimers();
+    try {
+      await press(control, 'mouse', message);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+
+      expect(toolbarShown()).toBe(false);
+      expect(document.activeElement).toBe(message);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps an open toolbar when a nested control tap leaves the row focused', async () => {
     const { text, message, control } = await mountWithControl();
     await press(text, 'touch', message);

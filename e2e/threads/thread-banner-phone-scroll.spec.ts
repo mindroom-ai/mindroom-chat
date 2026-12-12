@@ -27,7 +27,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 // The thread banner of a long, tagged thread with a pending scheduled task, on a phone (390 by
-// 844, touch) and on a desktop (1280 by 800), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
+// 844, touch) and on a desktop (1440 by 900), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
 // names Playwright's WebKit, in WebKit:
 // - The title is readable beside the schedule: a title cut short has the whole line to itself,
 //   whether it is an AI summary or the start of the first message.
@@ -48,7 +48,7 @@ const PHONE: BrowserContextOptions = {
   hasTouch: true,
   isMobile: true,
 };
-const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } };
+const DESKTOP: BrowserContextOptions = { viewport: { width: 1440, height: 900 } };
 
 const SUMMARY = 'API rate limit change 415';
 const ROOT_BODY =
@@ -266,8 +266,6 @@ const titleLine = (title: Locator) =>
       whole: (element.getAttribute('title') ?? '').split('\n')[0] ?? '',
       width: Math.round(titleBox.width),
       textWidth: element.scrollWidth,
-      height: Math.round(titleBox.height),
-      textHeight: element.scrollHeight,
       rowWidth: row.clientWidth,
       scheduledShown: !!scheduledBox && scheduledBox.width > 0,
       scheduledBesideTitle: !!scheduledBox && scheduledBox.top < titleBox.bottom - 1,

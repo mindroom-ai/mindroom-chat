@@ -981,9 +981,15 @@ export function Message({
       pointer === undefined ||
       (pointer !== 'mouse' && tapped && !hasInlineCanvas);
     setFocusInside(show);
-    if (pointer !== undefined && fromControl && evt.target === row && !show) {
-      // WebKit can focus the row for a nested control. Wait a task so focus has bubbled
-      // to useFocusWithin before blurring, and the next tap can focus the row again.
+    if (
+      pointer !== undefined &&
+      pointer !== 'mouse' &&
+      fromControl &&
+      evt.target === row &&
+      !show
+    ) {
+      // WebKit touch/pen presses can focus the row for a nested control. Wait a task so focus
+      // has bubbled to useFocusWithin before blurring, and the next tap can focus the row again.
       window.setTimeout(() => {
         if (document.activeElement === row) row.blur();
       }, 0);
