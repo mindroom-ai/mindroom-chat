@@ -25,7 +25,7 @@ test.use({
   deviceScaleFactor: iPhone13.deviceScaleFactor,
   // Keep the phone layout and touch support. Playwright only dispatches real mouse wheels
   // to a desktop WebKit context, and the test needs one to release the opening pin.
-  isMobile: async ({ browserName }, use) => use(browserName !== 'webkit' && iPhone13.isMobile),
+  isMobile: async ({ browserName }, apply) => apply(browserName !== 'webkit' && iPhone13.isMobile),
   hasTouch: iPhone13.hasTouch,
   // WebKit's service worker can fetch continuations outside the page's route barrier.
   serviceWorkers: 'block',
@@ -48,6 +48,7 @@ type LoadOlderClick = {
 type ThreadViewport = {
   anchorIntersects: boolean;
   bottomGap: number;
+  scrollTop: number;
   threadCount: number;
 };
 
@@ -125,7 +126,9 @@ const runReleaseFirstCleanup = async (
 
 const readThreadViewport = async (page: import('@playwright/test').Page): Promise<ThreadViewport> =>
   page.evaluate(() => {
-    const firstMessage = document.querySelector<HTMLElement>('[data-message-id]');
+    const firstMessage = document.querySelector<HTMLElement>(
+      '[data-thread-count] [data-message-id]'
+    );
     let scrollContainer: HTMLElement | null = firstMessage?.parentElement ?? null;
     while (scrollContainer) {
       const { overflowY } = window.getComputedStyle(scrollContainer);
@@ -138,7 +141,7 @@ const readThreadViewport = async (page: import('@playwright/test').Page): Promis
       scrollContainer = scrollContainer.parentElement;
     }
     if (!scrollContainer) {
-      return { anchorIntersects: false, bottomGap: 0, threadCount: -1 };
+      return { anchorIntersects: false, bottomGap: 0, scrollTop: 0, threadCount: -1 };
     }
 
     const viewport = scrollContainer.getBoundingClientRect();
@@ -155,6 +158,7 @@ const readThreadViewport = async (page: import('@playwright/test').Page): Promis
       anchorIntersects,
       bottomGap:
         scrollContainer.scrollHeight - scrollContainer.clientHeight - scrollContainer.scrollTop,
+      scrollTop: scrollContainer.scrollTop,
       threadCount,
     };
   });
@@ -162,15 +166,28 @@ const readThreadViewport = async (page: import('@playwright/test').Page): Promis
 const wheelToSettledReadingPosition = async (
   page: import('@playwright/test').Page
 ): Promise<ThreadViewport> => {
-  await page.locator('[data-message-id]').last().hover();
+  await page.locator('[data-thread-count] [data-message-id]').last().hover();
+  const before = await readThreadViewport(page);
   await page.mouse.wheel(0, -800);
+  let previous: ThreadViewport | undefined;
+  // Do not sample the prepend anchor while WebKit still has setup wheel movement in flight.
   await expect
-    .poll(async () => {
-      const viewport = await readThreadViewport(page);
-      return viewport.bottomGap > 0 && viewport.anchorIntersects;
-    })
+    .poll(
+      async () => {
+        const viewport = await readThreadViewport(page);
+        const settled =
+          viewport.bottomGap > 0 &&
+          viewport.scrollTop < before.scrollTop &&
+          viewport.anchorIntersects &&
+          viewport.scrollTop === previous?.scrollTop &&
+          viewport.bottomGap === previous.bottomGap;
+        previous = viewport;
+        return settled;
+      },
+      { intervals: [200] }
+    )
     .toBe(true);
-  return readThreadViewport(page);
+  return previous!;
 };
 
 const holdNextRelationsContinuation = async (
