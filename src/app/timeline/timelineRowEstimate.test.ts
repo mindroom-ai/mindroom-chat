@@ -19,6 +19,7 @@ import {
   columnWrapCharsForWidth,
   estimateRoomRowHeight,
   estimateThreadRowHeight,
+  resolveTimelineLayoutMetrics,
 } from './timelineRowEstimate';
 
 trustAgentsOfViewer('@viewer:example.org');
@@ -606,6 +607,29 @@ describe('row estimate reuse and edit awareness', () => {
   });
 });
 
+describe('columnWrapCharsForWidth', () => {
+  it.each([
+    [390, 38, 44],
+    [960, 110, 116],
+    [200, 24, 24],
+    [undefined, 48, 48],
+  ] as const)(
+    'wraps a %s px column at %i chars by default and %i in reading layout',
+    (width, normal, reading) => {
+      expect(columnWrapCharsForWidth(width)).toBe(normal);
+      expect(columnWrapCharsForWidth(width, { readingLayout: false })).toBe(normal);
+      expect(columnWrapCharsForWidth(width, { readingLayout: true })).toBe(reading);
+    }
+  );
+});
+
+describe('resolveTimelineLayoutMetrics', () => {
+  it('uses the wider body to wrap phone reading rows', () => {
+    expect(resolveTimelineLayoutMetrics(390, true, { readingLayout: true }).wrapChars).toBe(44);
+    expect(resolveTimelineLayoutMetrics(390, true).wrapChars).toBe(38);
+  });
+});
+
 describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
   const first = ev({ id: '$first' });
 
@@ -650,8 +674,6 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     expect(roomH(ownRun, first)).toBe(68);
     expect(roomH(stream, agentEv('$a1', text('hi')))).toBe(68);
 
-    expect([undefined, 390, 960, 200].map(columnWrapCharsForWidth)).toEqual([48, 38, 110, 24]);
-
     const four = agentEv(
       '$step',
       text('Step 1/3 for Item A: inspecting Service X rollout diagnostics.\n'.repeat(4))
@@ -665,6 +687,58 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     ).toBe(28);
     expect(roomH(ev({ type: 'm.room.power_levels', stateKey: '', content: {} }))).toBe(0);
     expect(roomH(ev({ type: 'm.call.invite', content: {} }), first)).toBe(0);
+  });
+});
+
+describe('phone reading layout row estimates', () => {
+  const reading = { readingLayout: true };
+  const readingPhone = { ...COARSE, ...reading, wrapChars: columnWrapCharsForWidth(390, reading) };
+  const first = ev({ id: '$first' });
+  const shortRun = agentEv('$short-run', text('ok', { 'io.mindroom.ai_run': AI_RUN }));
+  const line = 'Review the final notes before we ship it.';
+
+  it.each([
+    ['fine', false, 64],
+    ['coarse', true, 68],
+  ] as const)(
+    'fits the inline model badge in the %s header track',
+    (_pointer, coarsePointer, header) => {
+      const opts = { ...readingPhone, coarsePointer };
+      const height = 8 + 22 + header;
+      expect(threadH(first, undefined, opts)).toBe(height);
+      expect(threadH(shortRun, first, opts)).toBe(height);
+      expect(roomH(first, undefined, opts)).toBe(height);
+      expect(roomH(shortRun, first, opts)).toBe(height);
+    }
+  );
+
+  it('wraps follow-ups at full width without adding a header or grid gap', () => {
+    const followUp = ev({ id: '$next', ts: BASE_TS + 1_000, content: text(line) });
+    expect(threadH(followUp, first, PHONE)).toBe(8 + 2 * 22);
+    expect(threadH(followUp, first, readingPhone)).toBe(8 + 22);
+    expect(roomH(followUp, first, readingPhone)).toBe(8 + 22);
+  });
+
+  it('estimates fewer wrapped lines in a list report at 390 px', () => {
+    const item = `<li>${line}</li>`;
+    const report = ev({ content: html(`<ul>${item.repeat(4)}</ul>`) });
+    expect(threadH(report, undefined, PHONE)).toBe(8 + 8 * 22 + 60);
+    expect(threadH(report, undefined, readingPhone)).toBe(8 + 4 * 22 + 68);
+  });
+
+  it('wraps code at 42 chars in the wider body, not the full prose width', () => {
+    const code = `${'x'.repeat(42)}\n${'x'.repeat(43)}\n`.repeat(3);
+    const block = agentEv('$code', html(`<pre><code>${code}</code></pre>`));
+    expect(threadH(block, undefined, PHONE)).toBe(8 + 71 + 12 * 19.5 + 60);
+    expect(threadH(block, undefined, readingPhone)).toBe(8 + Math.round(71 + 9 * 19.5) + 68);
+  });
+
+  it('keeps Compact, Bubble and desktop coarse estimates on their existing geometry', () => {
+    expect(threadH(first, undefined, { ...PHONE, compact: true })).toBe(6 + 22);
+    expect(threadH(shortRun, first, { ...PHONE, readingLayout: false })).toBe(114);
+    expect(roomH(shortRun, first, { ...COARSE, wrapChars: columnWrapCharsForWidth(960) })).toBe(
+      114
+    );
   });
 });
 

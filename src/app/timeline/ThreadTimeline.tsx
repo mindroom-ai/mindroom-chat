@@ -1,6 +1,7 @@
 import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
+import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
@@ -932,9 +933,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
 
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
+  const readingLayout = usePhoneReadingLayout(settings.messageLayout);
   const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
     scrollElement?.clientWidth,
-    phone
+    phone,
+    { readingLayout }
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
@@ -947,6 +950,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       silentRuns,
       hiddenIds: threadHiddenIds,
       wrapChars,
+      readingLayout,
       coarsePointer,
       getRowTimelineSet: timelineSetForRow,
       showToolCalls,
@@ -961,6 +965,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     feature.showUrlPreview,
     mx,
     pasteAttachments.byCaption,
+    readingLayout,
     threadLoadOlderAt,
     rowDataRevision,
     timelineSetForRow,
