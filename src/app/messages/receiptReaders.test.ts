@@ -13,6 +13,19 @@ const makeRoom = () => {
   return room;
 };
 
+const bundleFinish = (target: MatrixEvent) => {
+  const finish = new MatrixEvent({
+    ...message('$finish', target.getTs() + 1).event,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: target.getId() },
+      'm.new_content': { msgtype: 'm.text', body: 'Done' },
+    },
+  });
+  target.setUnsigned({ 'm.relations': { 'm.replace': finish.event } });
+  if (target.threadRootId) finish.setThreadId(target.threadRootId);
+  return finish;
+};
+
 it('keeps only other readers at or past the message as receipts advance', async () => {
   const room = makeRoom();
   const before = message('$before', 1);
@@ -83,6 +96,58 @@ it('counts unthreaded receipts across timelines at the same timestamp', async ()
   room.addReceipt(synthesizeReceipt(AVERY, reply, ReceiptType.Read, true));
   expect(room.hasUserReadEvent(AVERY, '$main')).toBe(true);
   expect(getEventReadersById(room, '$main', ME)).toEqual([AVERY]);
+});
+
+it('reads through a bundled finish only in the thread of the public receipt', async () => {
+  const room = makeRoom();
+  const root = message('$root', 1);
+  const otherRoot = message('$other', 2);
+  const elsewhere = message('$elsewhere', 3, '$other');
+  const before = message('$before', 4, '$root');
+  const reply = message('$reply', 5, '$root');
+  const finish = bundleFinish(reply);
+  const later = message('$later', 7, '$root');
+  const main = message('$main', 8);
+  await room.addLiveEvents([root, otherRoot, main], { addToState: false });
+  room.createThread('$other', otherRoot, [elsewhere], false);
+  room.createThread('$root', root, [before, reply, later], false);
+
+  room.addReceipt(synthesizeReceipt(AVERY, finish, ReceiptType.Read));
+  room.addReceipt(synthesizeReceipt(SAM, finish, ReceiptType.ReadPrivate));
+  room.addLocalEchoReceipt(OTHER, finish, ReceiptType.Read, true);
+  expect(room.compareEventOrdering('$finish', '$reply')).toBeNull();
+  expect(room.hasUserReadEvent(AVERY, '$reply')).toBe(false);
+  expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY]);
+  expect(getEventReadersById(room, '$before', ME)).toEqual([AVERY]);
+  expect(getEventReadersById(room, '$later', ME)).toEqual([]);
+  expect(getEventReadersById(room, '$elsewhere', ME)).toEqual([]);
+  expect(getEventReadersById(room, '$root', ME)).toEqual([]);
+
+  room.addReceipt(synthesizeReceipt(OTHER, finish, ReceiptType.Read, true));
+  expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY, OTHER]);
+  room.addReceipt(synthesizeReceipt(OTHER, main, ReceiptType.Read));
+  expect(getEventReadersById(room, '$before', ME)).toEqual([AVERY, OTHER]);
+  expect(getEventReadersById(room, '$later', ME)).toEqual([]);
+});
+
+it('counts main and unthreaded public receipts through a bundled main message edit', async () => {
+  const room = makeRoom();
+  const target = message('$target', 2);
+  const finish = bundleFinish(target);
+  await room.addLiveEvents([message('$before', 1), target, message('$later', 4)], {
+    addToState: false,
+  });
+  room.addReceipt(synthesizeReceipt(AVERY, finish, ReceiptType.Read));
+  room.addReceipt(synthesizeReceipt(SAM, finish, ReceiptType.Read, true));
+  room.addReceipt(synthesizeReceipt(OTHER, finish, ReceiptType.ReadPrivate, true));
+  expect(getEventReadersById(room, '$target', ME)).toEqual([AVERY, SAM]);
+  expect(getEventReadersById(room, '$before', ME)).toEqual([AVERY, SAM]);
+  expect(getEventReadersById(room, '$later', ME)).toEqual([]);
+
+  // The SDK moves the receipts out of its dangling index if it ever loads the edit itself.
+  await room.addLiveEvents([finish], { addToState: false });
+  room.getUnfilteredTimelineSet().removeEvent('$finish');
+  expect(getEventReadersById(room, '$target', ME)).toEqual([AVERY, SAM]);
 });
 
 it('keeps unthreaded and main-only read positions independent as they advance', async () => {

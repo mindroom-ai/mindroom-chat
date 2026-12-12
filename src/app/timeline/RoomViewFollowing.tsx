@@ -116,12 +116,14 @@ const useFollowers = (room: Room, threadId: string | undefined, myUserId: string
     room.on(ThreadEvent.Update, refreshForThread);
     // Members load lazily, so a follower may only be known once the member list arrives.
     room.on(RoomStateEvent.NewMember, refreshSoon);
+    room.on(RoomStateEvent.Members, refreshSoon);
     return () => {
       subscribed = false;
       room.removeListener(RoomEvent.Receipt, refreshForReceipt);
       room.removeListener(RoomEvent.Timeline, refreshForTimeline);
       room.removeListener(ThreadEvent.Update, refreshForThread);
       room.removeListener(RoomStateEvent.NewMember, refreshSoon);
+      room.removeListener(RoomStateEvent.Members, refreshSoon);
     };
   }, [room, threadId, myUserId]);
 
