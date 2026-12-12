@@ -6,6 +6,7 @@ import {
   reactionOrEditEvent,
 } from '../../matrix/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { POLL_START_EVENT_TYPES, isPollRelationEventType } from '../polls/pollProtocol';
 import { isThreadReplyEvent } from '../threads/threadUtils';
 import {
   isNestedThreadReplyEvent,
@@ -30,6 +31,7 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   MessageEvent.RoomMessageEncrypted,
   MessageEvent.RoomMessage,
   MessageEvent.Sticker,
+  ...POLL_START_EVENT_TYPES,
   MINDROOM_TOOL_APPROVAL_EVENT,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   StateEvent.RoomMember,
@@ -56,6 +58,7 @@ export const isRenderableEvent = (
     return false;
   }
   const type = mEvent.getType();
+  if (isPollRelationEventType(type)) return false;
   // Thread audits have their own reference history, not normal reply or Classic-room rows.
   if (type === SILENT_SCHEDULE_RUN_EVENT_TYPE)
     return !threadId && silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent);

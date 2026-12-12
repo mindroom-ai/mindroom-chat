@@ -1,3 +1,4 @@
+import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
 import {
   ClientEvent,
   Direction,
@@ -275,7 +276,9 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     return;
   }
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
-    room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+    room: {
+      timeline: { types: ['m.room.message', 'm.room.encrypted', ...POLL_START_EVENT_TYPES] },
+    },
   });
   const { pendingEdits } = catalog; // Carry unmatched edits forward with the filtered cursor.
   const visited = new Set<string>();

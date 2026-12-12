@@ -43,7 +43,16 @@ it('resumes the committed offline cursor, uses a wire filter, and does not persi
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'more', 'last']);
   expect(request.mock.calls[0]?.slice(2, 4)).toEqual([200, Direction.Backward]);
   expect(request.mock.calls[0]?.[4]?.getDefinition()).toEqual({
-    room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+    room: {
+      timeline: {
+        types: [
+          'm.room.message',
+          'm.room.encrypted',
+          'org.matrix.msc3381.poll.start',
+          'm.poll.start',
+        ],
+      },
+    },
   });
   expect(getRoomStandaloneRoots(room)).toHaveLength(615);
   expect(await loadLatestCachedRoomEvents(sessionId, roomId, 1_000)).toMatchObject({
@@ -201,7 +210,16 @@ it.each([
       expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
       expect(request).toHaveBeenCalledOnce();
       expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual({
-        room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+        room: {
+          timeline: {
+            types: [
+              'm.room.message',
+              'm.room.encrypted',
+              'org.matrix.msc3381.poll.start',
+              'm.poll.start',
+            ],
+          },
+        },
       });
       await act(async () => {
         window.dispatchEvent(new Event('online'));
@@ -313,7 +331,16 @@ it.each(['error', 'space'] as const)(
       ]);
       expect(request.mock.lastCall?.[1]).toBe('recovered-edge');
       expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual({
-        room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+        room: {
+          timeline: {
+            types: [
+              'm.room.message',
+              'm.room.encrypted',
+              'org.matrix.msc3381.poll.start',
+              'm.poll.start',
+            ],
+          },
+        },
       });
     } finally {
       control.stop();
