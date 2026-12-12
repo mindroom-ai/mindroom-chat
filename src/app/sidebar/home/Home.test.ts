@@ -780,6 +780,35 @@ describe('Home', () => {
   const findAllThreadsLinks = (renderer: ReactTestRenderer) =>
     renderer.root.findAll((node) => node.type === 'a' && textOf(node).trim() === 'All threads');
 
+  it('browses independent full people lists and reveals a previously filtered DM on navigation', () => {
+    homeState.directRooms = Array.from({ length: 9 }, (_, index) =>
+      makeDm(`!person-${index}:example.org`, `@person-${index}:example.org`)
+    ) as unknown as Room[];
+    const { renderer, store } = renderHome(['!room:example.org']);
+    const tab = (id: string) => renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
+    const field = () => renderer.root.findByType('input');
+    const type = (value: string) => act(() => field().props.onChange({ currentTarget: { value } }));
+    const show = (id: string) => act(() => tab(id).props.onClick());
+
+    expect(tab('rooms').props['aria-selected']).toBe(true);
+    expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
+    show('dms');
+    expect(shortcutCalls.at(-1)).toHaveLength(9);
+    type('person-8');
+    expect(shortcutCalls.at(-1)).toEqual(['!person-8:example.org']);
+    show('agents');
+    type('nothing');
+    show('dms');
+    expect(field().props.value).toBe('person-8');
+    homeState.selectedRoomId = '!person-0:example.org';
+    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    expect(field().props.value).toBe('');
+    expect(shortcutCalls.at(-1)).toContain('!person-0:example.org');
+    show('agents');
+    expect(field().props.value).toBe('nothing');
+    act(() => renderer.unmount());
+  });
+
   it('places search before the unselected All threads link on desktop', () => {
     const { renderer } = renderHome(['!room:example.org']);
     const [search] = findFields(renderer);
