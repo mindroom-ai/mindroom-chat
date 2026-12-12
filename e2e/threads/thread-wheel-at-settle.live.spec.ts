@@ -10,6 +10,8 @@ import { createPrivateRoom, loginToMatrix, sendRoomMessage } from '../helpers/ma
 const hasCredentials = !!process.env.E2E_USERNAME;
 const REPLY_COUNT = 250;
 const OPENING_REPLY_COUNT = 32;
+const OLDER_PAGE_SIZE = 100;
+const LANDING_COUNT = 2;
 const WHEEL_PX = 300;
 const THREAD_ROWS = '[data-timeline-rows][data-thread-count]';
 
@@ -135,13 +137,19 @@ test.describe('wheel movement after older thread history lands', () => {
       }
     );
 
-    // Older pages wait here and land one at a time.
+    // Gate cursor depth, not request order. The SDK and the reconciler may fetch the same
+    // page, but neither may see a later page until that landing's wheel check has finished.
     const targetRelations = `/rooms/${roomId}/relations/${rootId}`;
-    const held: Array<() => void> = [];
-    let draining = false;
+    const continuationDepths = new Map<string, number>();
+    const pageGates = Array.from({ length: LANDING_COUNT + 1 }, () => {
+      let release!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { ready, release };
+    });
     drainHistory = () => {
-      draining = true;
-      for (const release of held.splice(0)) release();
+      for (const gate of pageGates) gate.release();
     };
     await page.route(
       (url) => {
@@ -150,17 +158,18 @@ test.describe('wheel movement after older thread history lands', () => {
       },
       async (route) => {
         const url = new URL(route.request().url());
-        if (!url.searchParams.has('from')) {
-          url.searchParams.set('limit', String(OPENING_REPLY_COUNT));
-          await route.continue({ url: url.href });
-          return;
+        const from = url.searchParams.get('from');
+        const depth = from === null ? 0 : continuationDepths.get(from);
+        if (depth === undefined) throw new Error(`Unrecognized fixture relations cursor: ${from}`);
+        if (depth > 0) await pageGates[Math.min(depth - 1, LANDING_COUNT)]!.ready;
+
+        url.searchParams.set('limit', String(depth === 0 ? OPENING_REPLY_COUNT : OLDER_PAGE_SIZE));
+        const response = await route.fetch({ url: url.href });
+        if (response.ok()) {
+          const { next_batch: next } = (await response.json()) as { next_batch?: string };
+          if (next) continuationDepths.set(next, depth + 1);
         }
-        if (!draining) {
-          await new Promise<void>((resolve) => {
-            held.push(resolve);
-          });
-        }
-        await route.continue().catch(() => undefined);
+        await route.fulfill({ response });
       }
     );
     await loginWithPassword(page, { homeserver, username, password });
@@ -184,7 +193,8 @@ test.describe('wheel movement after older thread history lands', () => {
     const rested = await waitForViewportRest(page);
     expect(rested.threadCount).toBe(OPENING_REPLY_COUNT + 1);
 
-    for (const landing of [1, 2]) {
+    for (const [index, gate] of pageGates.slice(0, LANDING_COUNT).entries()) {
+      const landing = index + 1;
       // eslint-disable-next-line no-await-in-loop
       await test.step(`older history landing ${landing}`, async () => {
         const anchor = await readViewportTop(page);
@@ -192,18 +202,11 @@ test.describe('wheel movement after older thread history lands', () => {
         const anchorRow = timeline.locator(`[data-message-id="${anchor.eventId}"]`);
         await expect(anchorRow).toBeInViewport();
 
-        // Release continuation pages one at a time until the visible thread grows.
-        await expect
-          .poll(
-            async () => {
-              const view = await readViewportTop(page, anchor.eventId);
-              if (view.threadCount > anchor.threadCount) return view.threadCount;
-              held.shift()?.();
-              return view.threadCount;
-            },
-            { timeout: 60_000, intervals: [500] }
-          )
-          .toBeGreaterThan(anchor.threadCount);
+        const expectedCount = OPENING_REPLY_COUNT + 1 + landing * OLDER_PAGE_SIZE;
+        gate.release();
+        await expect(timeline).toHaveAttribute('data-thread-count', String(expectedCount), {
+          timeout: 60_000,
+        });
         const beforeWheel = await waitForViewportRest(page, anchor.eventId);
         expect(
           Math.abs(beforeWheel.rowTop - anchor.rowTop),
@@ -218,6 +221,7 @@ test.describe('wheel movement after older thread history lands', () => {
           .poll(async () => (await readViewportTop(page, anchor.eventId)).scrollTop)
           .toBeLessThan(beforeWheel.scrollTop);
         const after = await waitForViewportRest(page, anchor.eventId);
+        expect(after.threadCount, 'the next page is still held').toBe(expectedCount);
         expect(after.rowTop - beforeWheel.rowTop, 'native wheel moved the view').toBeGreaterThan(
           WHEEL_PX / 2
         );
