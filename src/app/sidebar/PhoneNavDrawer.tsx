@@ -208,12 +208,20 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
   }, [open, store]);
 
   // While out, Escape puts it away, before the page's own Escape handling (focusing the composer,
-  // marking the room read) sees it, unless a menu or dialog is open over it: that one closes.
+  // marking the room read) sees it. Menus and focused controls with their own Escape go first.
   // (Edge swipes rest meanwhile: `useEdgeSwipe` reads `phoneLayerOpenAtom`.)
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || hasOpenOverlay()) return;
+      if (event.key !== 'Escape' || event.isComposing || hasOpenOverlay()) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        panelRef.current?.contains(target) &&
+        target.getAttribute('aria-keyshortcuts') === 'Escape'
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);

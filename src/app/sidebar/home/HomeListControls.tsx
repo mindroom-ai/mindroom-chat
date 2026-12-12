@@ -113,12 +113,13 @@ export function HomePeopleFilter({
         type="text"
         className={css.PeopleInput}
         aria-label={label}
+        aria-keyshortcuts={value ? 'Escape' : undefined}
         placeholder={label}
         value={value}
         {...ownDirectionLine}
         onChange={(event) => onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key !== 'Escape' || !value) return;
+          if (event.key !== 'Escape' || !value || event.nativeEvent.isComposing) return;
           event.preventDefault();
           event.stopPropagation();
           onChange('');

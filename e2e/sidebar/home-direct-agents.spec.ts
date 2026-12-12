@@ -163,7 +163,7 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await expect(dmSection).toHaveCount(0);
   await expect(agentsSection).toHaveCount(0);
 
-  // 1. Populated Home renders Search -> Rooms (+ Add rooms) -> Spaces -> Direct messages -> Agents.
+  // Populated Home keeps Search, room actions and spaces in the Rooms tab.
   await expect(nav.locator('[data-home-room-action="create"]')).toHaveCount(0);
   await expect(nav.locator('[data-home-room-action="join"]')).toHaveCount(0);
   const addRoomsBtn = nav.locator('[data-home-room-action="add"]');
@@ -290,4 +290,16 @@ test('browses and filters Home lists without losing conversations or Direct Mess
   await expect(page.getByRole('menuitem', { name: 'Direct Messages', exact: true })).toBeVisible();
   await captureShot(page, 'settings-rail-off');
   await page.keyboard.press('Escape');
+
+  // On a phone, Escape clears the focused filter before it dismisses the drawer.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/home/');
+  await tab('DMs').click();
+  await dmFilter.fill('Liam');
+  await dmFilter.press('Escape');
+  await expect(dmFilter).toHaveValue('');
+  await expect(dmFilter).toBeFocused();
+  await expect(selfRow).toBeVisible();
+  await dmFilter.press('Escape');
+  await expect(nav).toBeHidden();
 });
