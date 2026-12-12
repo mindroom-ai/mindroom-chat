@@ -406,7 +406,10 @@ export function useAllThreadsCheckpoint({
         }
       }
       if (waitingIds.some(Boolean))
-        captured.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);
+        captured.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(
+          0,
+          2
+        );
       let fact = scrubAllThreadsFact(captured, (id) => isKnownRedactedEventId(room, id));
       if (!fact) continue;
       // A displaced event cannot come back as a waiting pointer or a detached preview.

@@ -322,9 +322,7 @@ export const scrubAllThreadsFact = (
 };
 
 const scrubFacts = (facts: AllThreadsFact[], ids: ReadonlySet<string>) =>
-  ids.size
-    ? facts.flatMap((fact) => scrubAllThreadsFact(fact, (id) => ids.has(id)) ?? [])
-    : facts;
+  ids.size ? facts.flatMap((fact) => scrubAllThreadsFact(fact, (id) => ids.has(id)) ?? []) : facts;
 
 // Removal revisions order reads and writes without revoking unrelated cache writers. A room
 // clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
