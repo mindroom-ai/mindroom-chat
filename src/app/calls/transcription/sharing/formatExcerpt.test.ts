@@ -198,6 +198,16 @@ describe('excerpt formatting', () => {
       standaloneIds.flatMap(() => ['[redacted]', '[redacted]']).join(', '),
     ],
     [
+      'qualified aliases with ampersands, but not spoken hashtags',
+      'See #research&design:example.org, %23research%26design%3Aexample.org, https://other.example.org/%23research&design:example.org or https://other.example.org/%23research%26design:example.org. Keep #research&design and #research&design:unknown.',
+      'See [redacted], [redacted], [redacted] or [redacted]. Keep #research&design and #research&design:unknown.',
+    ],
+    [
+      'ampersands in both a copied alias and its query',
+      'See https://other.example.org/%23research&design:example.org?viaServers=example.org,relay.example.org&threadId=$private,then return.',
+      'See [redacted],then return.',
+    ],
+    [
       'currency, spoken tags, and strings that are not bounded opaque IDs',
       `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol, ${roomHash}x and ${eventHash}x.`,
       `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol, ${roomHash}x and ${eventHash}x.`,
@@ -300,6 +310,16 @@ describe('excerpt formatting', () => {
       `Say "[redacted]", '[redacted]', or \u201c[redacted]\u201d.`,
     ],
     [
+      'French guillemets',
+      'Voir «https://matrix.to/#/!source:example.org» puis revenez.',
+      'Voir «[redacted]» puis revenez.',
+    ],
+    [
+      'French guillemets around a bare Matrix host and an encoded ID',
+      'Voir «matrix.to» ou «%21source%3Aexample.org».',
+      'Voir «[redacted]» ou «[redacted]».',
+    ],
+    [
       'a run of trailing prose punctuation',
       'See https://matrix.to/#/!source:example.org.,;:!?',
       'See [redacted].,;:!?',
@@ -328,7 +348,7 @@ describe('excerpt formatting', () => {
       'Call duration: 2 min',
       expected,
     ]);
-    const unescapedBody = result.body.replace(/\\([()[\]{}#$_*~])/gu, '$1');
+    const unescapedBody = result.body.replace(/\\([()[\]{}#$_*~&])/gu, '$1');
     expect(unescapedBody).toBe(`### Call excerpt\n\nCall duration: 2 min\n\n${expected}`);
   });
 
@@ -339,7 +359,7 @@ describe('excerpt formatting', () => {
       alt_aliases: ['#source:backup'],
     });
     const note =
-      'Follow #finance:server and %23finance%3Aserver, *%23finance%3Aserver*, #dev:primary:8448 and #design:backup. Keep #tag:word and #1/#2:abc.';
+      'Follow #finance:server and %23finance%3Aserver, *%23finance%3Aserver*, #dev:primary:8448 and #research&design:backup. Keep #tag:word and #1/#2:abc.';
     const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
     expect(result.body).toContain(
       String.raw`Follow \[redacted\] and \[redacted\], \*\[redacted\]\*, \[redacted\] and \[redacted\]. Keep \#tag:word and \#1/\#2:abc.`
@@ -409,6 +429,20 @@ describe('excerpt formatting', () => {
     }
     expect(result.body).toContain(String.raw`in \_\[redacted\]\_.`);
     expect(result.formatted_body).toContain('in _[redacted]_.');
+  });
+
+  it.each([
+    ['Project Juniper', 'project juniper', '[redacted]'],
+    ['Project Juniper', 'project   juniper', '[redacted]'],
+    ['Project  Juniper', 'project juniper', '[redacted]'],
+    ['Design', 'design', 'design'],
+  ])('matches room %j when it is spoken as %j', (name, spoken, expected) => {
+    const room = makeRoom(makeClient(), SOURCE, name);
+    const text = `We discussed the rollout in ${spoken} yesterday`;
+    const result = formatExcerpt(room, { ...transcript, turns: [{ sender: ME, text }] }, draft);
+    const markdown = expected.replace('[redacted]', String.raw`\[redacted\]`);
+    expect(result.body).toContain(`We discussed the rollout in ${markdown} yesterday`);
+    expect(result.formatted_body).toContain(`We discussed the rollout in ${expected} yesterday`);
   });
 
   it('redacts an exact source room title next to a hyphen, leaving the compound and email intact', () => {

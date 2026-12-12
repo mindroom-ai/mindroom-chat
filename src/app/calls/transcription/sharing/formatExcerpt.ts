@@ -25,7 +25,8 @@ export type ExcerptContent = {
 
 const LATIN_WORD = String.raw`\p{Script=Latin}\p{N}`;
 const ID_START = String.raw`(?<![${LATIN_WORD}.%+$@-])`;
-const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'(),;-]{1,255}`;
+const LOCALPART_CHARS = String.raw`\p{L}\p{N}._=+/'(),;-`;
+const ALIAS_LOCALPART = String.raw`[&${LOCALPART_CHARS}]{1,255}`;
 const HOST_LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`;
 const SINGLE_HOST = String.raw`[a-z](?:[a-z\d-]{0,61}[a-z\d])?`;
 const SINGLE_SERVER = new RegExp(String.raw`^[!#][^:]+:(${SINGLE_HOST})(?::\d{1,5})?$`, 'iu');
@@ -36,7 +37,7 @@ const HTTP_START = String.raw`https?(?:://|%3a%2f%2f)`;
 const MATRIX_TO = String.raw`(?:www\.)?matrix\.to`;
 const MATRIX_PATH = String.raw`[/?#]|%2f|%23|%3f`;
 const CJK_PUNCTUATION = String.raw`\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65`;
-const PROSE_BREAK = String.raw`[()[\]{}\s<>"\x60\u2013\u2014\u2018\u2019\u201c\u201d${CJK_PUNCTUATION}]`;
+const PROSE_BREAK = String.raw`[()[\]{}\s<>"\x60\u00ab\u00bb\u2013\u2014\u2018\u2019\u201c\u201d${CJK_PUNCTUATION}]`;
 const MATRIX_TO_START = String.raw`${MATRIX_TO}(?=${MATRIX_PATH}|${PROSE_BREAK}|[',;:!?]|\.(?![\p{L}\p{N}])|$)`;
 const MATRIX_URI_START = String.raw`matrix(?::|%3a)(?:u|user|r|room|roomid)(?:/|%2f)`;
 const LINK_START = new RegExp(
@@ -117,8 +118,8 @@ const addressRedactor = (room: Room) => {
     .sort((a, b) => b.length - a.length);
   // Single-label aliases need a known homeserver to distinguish them from spoken tags.
   const hosts = addresses.flatMap((id) => id.match(SINGLE_SERVER)?.slice(1) ?? []);
-  const knownAlias = hosts.length ? `|#${ID_LOCALPART}:(?:${hosts.join('|')})` : '';
-  const serverId = String.raw`(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:${SINGLE_HOST}${knownAlias})(?::\d{1,5})?(?![${LATIN_WORD}%@-]|\.[${LATIN_WORD}-]|:\d)`;
+  const knownAlias = hosts.length ? `|#${ALIAS_LOCALPART}:(?:${hosts.join('|')})` : '';
+  const serverId = String.raw`(?:#${ALIAS_LOCALPART}:${QUALIFIED_HOST}|[@!$][${LOCALPART_CHARS}]{1,255}:(?:${QUALIFIED_HOST}|${SINGLE_HOST})${knownAlias})(?::\d{1,5})?(?![${LATIN_WORD}%@-]|\.[${LATIN_WORD}-]|:\d)`;
   const sourceId = addresses.length
     ? String.raw`|(?:${addresses.map(escapeRegex).join('|')})(?![${LATIN_WORD}@-])`
     : '';
@@ -209,12 +210,13 @@ const addressRedactor = (room: Room) => {
 
 const roomNameRedactor = (room: Room) => {
   // A generated room title can be a participant's name, especially in DMs. Only redact the
-  // actual title from state, with its original casing so e.g. Design does not eat "design".
+  // actual title from state. Single-word titles keep their casing so Design does not eat "design".
   const name: unknown = getStateEvent(room, EventType.RoomName)?.getContent().name;
-  if (typeof name !== 'string' || !name.trim()) return (text: string) => text;
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  if (!trimmed) return (text: string) => text;
   const pattern = new RegExp(
-    String.raw`(${EMAIL.source})|(?<![${LATIN_WORD}])${escapeRegex(name.trim())}(?![${LATIN_WORD}])`,
-    'gu'
+    String.raw`(${EMAIL.source})|(?<![${LATIN_WORD}])${escapeRegex(trimmed).replace(/\s+/gu, '\\s+')}(?![${LATIN_WORD}])`,
+    /\s/u.test(trimmed) ? 'giu' : 'gu'
   );
   return (text: string) =>
     text.replace(pattern, (_, email: string | undefined) => email ?? s.redacted);
