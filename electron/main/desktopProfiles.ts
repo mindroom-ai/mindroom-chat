@@ -74,9 +74,9 @@ export function createDesktopProfiles(
         const poll = () => {
           polling ??= setInterval(refresh, 1_000).unref();
         };
-        // FSEvents can drop notifications (e.g. on an untracked volume). Keep the stat check
-        // cheap and independent of whether native focus actually changes.
-        if (process.platform === 'darwin') poll();
+        // FSEvents can drop notifications, and Linux watches keep following the old inode
+        // when a restore replaces the directory. Poll the registry path as a fallback.
+        if (process.platform === 'darwin' || process.platform === 'linux') poll();
         if (!temporary) {
           try {
             watcher = fs.watch(registry.dir, { persistent: false }, (_event, file) => {

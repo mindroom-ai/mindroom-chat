@@ -85,6 +85,30 @@ it('refreshes a different backup at the same revision and ignores an identical r
   }
 });
 
+it.runIf(process.platform === 'linux' || process.platform === 'darwin')(
+  'picks up sibling edits after a restore replaces the watched directory',
+  async () => {
+    vi.useFakeTimers();
+    const onChange = vi.fn();
+    const profiles = createDesktopProfiles(registry, 'work', vi.fn(), onChange);
+    try {
+      profiles.refresh();
+      fs.renameSync(registry.dir, path.join(root, 'old-profiles'));
+      registry.locked(() => writeProfiles('Restored'));
+      profiles.refresh();
+      expect(profiles.active().name).toBe('Restored');
+      onChange.mockClear();
+
+      registry.locked(() => writeProfiles('Sibling edit'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(profiles.active().name).toBe('Sibling edit');
+      expect(onChange).toHaveBeenCalledOnce();
+    } finally {
+      profiles.close();
+    }
+  }
+);
+
 it('defers updates when a restored registry omits a running secondary', async () => {
   const launch = vi.fn(async () => undefined);
   const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
