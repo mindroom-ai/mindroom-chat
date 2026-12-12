@@ -31,7 +31,7 @@ const SINGLE_HOST = String.raw`[a-z](?:[a-z\d-]{0,61}[a-z\d])?`;
 const SINGLE_SERVER = new RegExp(String.raw`^[!#][^:]+:(${SINGLE_HOST})(?::\d{1,5})?$`, 'iu');
 const QUALIFIED_HOST = String.raw`(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)`;
 const QUALIFIED_SERVER = new RegExp(String.raw`^${QUALIFIED_HOST}(?::\d{1,5})?$`, 'iu');
-const OPAQUE_ID = String.raw`(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![\p{L}\p{N}%+/-])`;
+const OPAQUE_ID = String.raw`(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![${LATIN_WORD}%+/-])`;
 const HTTP_START = String.raw`https?(?:://|%3a%2f%2f)`;
 const MATRIX_TO = String.raw`(?:www\.)?matrix\.to`;
 const MATRIX_PATH = String.raw`[/?#]|%2f|%23|%3f`;
@@ -118,9 +118,9 @@ const addressRedactor = (room: Room) => {
   // Single-label aliases need a known homeserver to distinguish them from spoken tags.
   const hosts = addresses.flatMap((id) => id.match(SINGLE_SERVER)?.slice(1) ?? []);
   const knownAlias = hosts.length ? `|#${ID_LOCALPART}:(?:${hosts.join('|')})` : '';
-  const serverId = String.raw`(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:${SINGLE_HOST}${knownAlias})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`;
+  const serverId = String.raw`(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:${SINGLE_HOST}${knownAlias})(?::\d{1,5})?(?![${LATIN_WORD}%@-]|\.[${LATIN_WORD}-]|:\d)`;
   const sourceId = addresses.length
-    ? String.raw`|(?:${addresses.map(escapeRegex).join('|')})(?![\p{L}\p{N}@-])`
+    ? String.raw`|(?:${addresses.map(escapeRegex).join('|')})(?![${LATIN_WORD}@-])`
     : '';
   const matrixId = new RegExp(`${ID_START}(?:${serverId}|${OPAQUE_ID}${sourceId})`, 'giu');
   const matchAddress = (id: string) => (addresses.includes(id) ? id : id.match(matrixId)?.[0]);
@@ -198,9 +198,11 @@ const addressRedactor = (room: Room) => {
       const id = decodeAddress(token);
       const address = matchAddress(id);
       if (!address || !id.startsWith(address)) return [token.length, false];
-      // Preserve literal trailing underscores without stripping ones that are part of the ID.
+      // Preserve trailing prose or underscores only if they were literal in the input.
       const length = token.length - (id.length - address.length);
-      return /^_*$/u.test(token.slice(length)) ? [length, true] : [token.length, false];
+      return token.slice(length) === id.slice(address.length)
+        ? [length, true]
+        : [token.length, false];
     }).replace(matrixId, replacement);
   };
 };
@@ -211,7 +213,7 @@ const roomNameRedactor = (room: Room) => {
   const name: unknown = getStateEvent(room, EventType.RoomName)?.getContent().name;
   if (typeof name !== 'string' || !name.trim()) return (text: string) => text;
   const pattern = new RegExp(
-    String.raw`(${EMAIL.source})|(?<![\p{L}\p{N}])${escapeRegex(name.trim())}(?![\p{L}\p{N}])`,
+    String.raw`(${EMAIL.source})|(?<![${LATIN_WORD}])${escapeRegex(name.trim())}(?![${LATIN_WORD}])`,
     'gu'
   );
   return (text: string) =>

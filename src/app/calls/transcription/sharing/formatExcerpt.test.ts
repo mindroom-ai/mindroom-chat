@@ -223,6 +223,17 @@ describe('excerpt formatting', () => {
       '联系人是[redacted]。Go to [redacted]。请确认。次は[redacted]、こちらは「[redacted]」。続いて[redacted]。',
     ],
     [
+      'raw user IDs with trailing CJK prose',
+      '担当は@alice:example.orgです。',
+      '担当は[redacted]です。',
+    ],
+    [
+      'encoded user IDs with trailing CJK prose',
+      '向%40alice%3Aexample.org确认。 %40alice%3Aexample.org谢谢',
+      '向[redacted]确认。 [redacted]谢谢',
+    ],
+    ['opaque room IDs with trailing CJK prose', `ID是${roomHash}吧`, 'ID是[redacted]吧'],
+    [
       'whole encoded permalinks, without decoding surrounding text',
       `See ${[
         'https://matrix.to/#/!source:example.org/$copied-event',
@@ -338,6 +349,14 @@ describe('excerpt formatting', () => {
     );
   });
 
+  it('redacts a source room ID and a same-server alias next to CJK prose', () => {
+    const room = makeRoom(makeClient(), '!source:server');
+    const note = '在!source:server里问一下。 #finance:serverで話す。';
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(String.raw`在\[redacted\]里问一下。 \[redacted\]で話す。`);
+    expect(result.formatted_body).toContain('<p>在[redacted]里问一下。 [redacted]で話す。</p>');
+  });
+
   it('finds another copied link immediately after a closing bracket or dash', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
     const copyLink = getMatrixToRoomEvent(SOURCE, '$copied-event', ['example.org']);
@@ -403,6 +422,22 @@ describe('excerpt formatting', () => {
     expect(result.formatted_body).toContain(
       '<p>Budget for [redacted]-related travel. Keep project.juniper@example.org. See _[redacted]_.</p>'
     );
+  });
+
+  it('redacts a Latin room title and an exact source ID next to CJK prose', () => {
+    const room = makeRoom(makeClient(), '!opaqueId', 'Project Juniper');
+    const note = '请在Project Juniper讨论。 在!opaqueId里问一下。';
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(String.raw`请在\[redacted\]讨论。 在\[redacted\]里问一下。`);
+    expect(result.formatted_body).toContain('<p>请在[redacted]讨论。 在[redacted]里问一下。</p>');
+  });
+
+  it('redacts a CJK room title next to CJK prose', () => {
+    const room = makeRoom(makeClient(), SOURCE, '项目计划');
+    const note = '请在项目计划讨论。';
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(String.raw`请在\[redacted\]讨论。`);
+    expect(result.formatted_body).toContain('<p>请在[redacted]讨论。</p>');
   });
 
   it('removes hidden name disguises and falls back to a localpart, never a full ID', () => {
