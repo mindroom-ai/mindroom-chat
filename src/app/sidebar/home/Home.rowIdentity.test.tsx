@@ -338,9 +338,8 @@ describe('Home direct sections', () => {
     act(() => {
       tab.props.onClick();
     });
-    return renderer!.root.findAll(
-      (node) => typeof node.type === 'string' && attr in node.props
-    )[0]?.props[attr];
+    return renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]
+      ?.props[attr];
   };
 
   afterEach(() => {

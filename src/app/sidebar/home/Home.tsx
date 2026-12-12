@@ -278,9 +278,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const selectedRoomId = useSelectedRoom();
   const createSelected = useHomeCreateSelected();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(
-    null
-  );
+  const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(null);
   const rooms = useHomeRoomSections(selectedRoomId);
   const {
     allVisibleHomeRooms,
@@ -356,8 +354,7 @@ function HomeNavigation({ userId }: { userId: string }) {
     if (
       selectedTab === 'dms' &&
       !humanDms.some(
-        (room) =>
-          room.roomId === selectedRoomId && dmMatches(room, normalizeFilter(filters.dms))
+        (room) => room.roomId === selectedRoomId && dmMatches(room, normalizeFilter(filters.dms))
       )
     ) {
       nextFilters = { ...filters, dms: '' };
@@ -420,10 +417,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   });
   const hasUnspacedRooms = unspaced.length > 0;
   const isEmptyHome =
-    !hasUnspacedRooms &&
-    spaceGroups.length === 0 &&
-    humanDms.length === 0 &&
-    agents.length === 0;
+    !hasUnspacedRooms && spaceGroups.length === 0 && humanDms.length === 0 && agents.length === 0;
   const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();
   const createSpaceModalOpen = useCreateSpaceModalState() !== undefined;
   const readyCreatedSpaceId =
