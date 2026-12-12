@@ -276,11 +276,18 @@ export const useTimelineScrollSetup = ({
   const [bottomFollow] = useState(() =>
     createBottomFollowOwner(() => requestsRef.current.current.count)
   );
-  const followLatestRows = useCallback(() => {
-    if (latestAtTopRef.current) return;
-    const count = scrollToBottomRef.current.count + 1;
-    scrollToBottomRef.current = { count, smooth: false, footerPinRequest: count };
-  }, [latestAtTopRef, scrollToBottomRef]);
+  const followLatestRows = useCallback(
+    (deferredForHold: boolean) => {
+      if (latestAtTopRef.current) return;
+      const count = scrollToBottomRef.current.count + 1;
+      scrollToBottomRef.current = {
+        count,
+        smooth: false,
+        footerPinRequest: { count, deferredForHold },
+      };
+    },
+    [latestAtTopRef, scrollToBottomRef]
+  );
   const widthReflowRef = useRef<WidthReflowControl>({});
   useFooterBottomPin(
     scroll.scrollElement,

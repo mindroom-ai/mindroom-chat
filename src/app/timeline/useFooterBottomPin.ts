@@ -9,14 +9,14 @@ import type { WidthReflowControl } from './useWidthReflowAnchor';
  * footer's height (`probe` is an element as tall as that inset); when the inset grows, or the
  * scroll area's height shrinks, the scroll position follows by the same amount, before the next
  * paint. A new width wraps every row anew, and the rows measure again over the next frames:
- * `followLatestRows` asks the timeline to keep its newest row at the bottom until the reader
- * scrolls. The width is read unrounded, as the timeline's ledger reads it: a row wraps anew at a
- * change of a fraction of a pixel. A reader up in the history keeps their place.
+ * `followLatestRows` asks the focus controller to correct the bottom position in a layout commit
+ * (or just after a hold is released). The width is read unrounded, as the ledger reads it: at a
+ * change of a fraction of a pixel, a row can wrap anew. A reader up in history keeps their place.
  */
 export function useFooterBottomPin(
   scroll: HTMLElement | null,
   probeRef: RefObject<HTMLElement | null>,
-  followLatestRows: () => void,
+  followLatestRows: (deferredForHold: boolean) => void,
   widthReflowRef?: RefObject<WidthReflowControl>,
   bottomFollow?: BottomFollowOwner,
   latestAtTop = false
@@ -74,8 +74,9 @@ export function useFooterBottomPin(
       }
       // Don't promote a reader in history when a widening list shrinks under them.
       const followsRows = pinBottom && (rewrapped || (covered > 0 && held));
-      // Arm the request during a hold too; the consumers defer its scroll write.
-      if (followsRows) followLatestRows();
+      // The focus controller must defer even if the first commit it sees releases the hold.
+      if (followsRows) followLatestRows(held);
+      // A deferred correction has not moved the viewport yet; preserve the pre-resize snapshot.
       if (!reflow?.isActive?.() && !held) capture();
     });
     scroll.addEventListener('scroll', onScroll, { passive: true });

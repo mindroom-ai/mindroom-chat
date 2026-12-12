@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act as actInDom, StrictMode, useState, type JSX } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Virtualizer } from '@tanstack/react-virtual';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -10,6 +11,9 @@ import {
   type RoomTimelineFocusItem,
 } from './roomFocusScrollController';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { createBottomFollowOwner } from './bottomFollowOwner';
+import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type Options = RoomFocusScrollControllerOptions;
 
@@ -770,33 +774,139 @@ describe('bottom-pin requests', () => {
     }
   );
 
-  it.each([false, true])(
-    'does not consume a footer request until the hold clears (canceled: %s)',
-    (cancel) => {
+  it.each([
+    'follow',
+    'reader cancels',
+    'first commit is release',
+    'hold re-engages',
+    'new count',
+    'held list end',
+  ] as const)(
+    'applies a held footer pin after the real core release write (%s)',
+    async (result) => {
       const area = makeScrollArea();
-      const scrollTo = vi.fn();
-      area.scrollTo = scrollTo;
-      let held = true;
-      let allowed = true;
-      const { options } = setup(area, {
-        ownsHeldOffset: () => held,
-        shouldApplyThreadBottomPin: () => allowed,
+      let height = 1000;
+      Object.defineProperties(area, {
+        scrollHeight: { get: () => height },
+        clientHeight: { value: 400 },
       });
-      const renderer = render(<Harness options={options} />);
-      options.scrollToBottomRef.current = { count: 1, smooth: false, footerPinRequest: 1 };
-      act(() => renderer.update(<Harness options={{ ...options }} />));
-      expect(scrollTo).not.toHaveBeenCalled();
-      if (cancel) {
-        allowed = false;
-        act(() => renderer.update(<Harness options={{ ...options }} />));
-        allowed = true;
+      const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+        const top = typeof options === 'number' ? y : options?.top;
+        area.scrollTop = top ?? area.scrollTop;
+      });
+      area.scrollTo = scrollTo;
+      const coreWrite = vi.fn((top: number) => {
+        area.scrollTop = top;
+      });
+      const viewport = new Virtualizer<HTMLDivElement, HTMLElement>({
+        count: 10,
+        estimateSize: () => 100,
+        getScrollElement: () => area,
+        initialOffset: 600,
+        observeElementRect: () => undefined,
+        observeElementOffset: () => undefined,
+        scrollToFn: coreWrite,
+      });
+      const stop = viewport._didMount();
+      viewport._willUpdate();
+      coreWrite.mockClear();
+      // Seed a banked adjustment; run the actual patched core's release, not a mocked notify.
+      const core = viewport as unknown as {
+        _holdOffset: number;
+        _flushHoldIfReady: (sync: boolean) => void;
+      };
+      core._holdOffset = 30;
+      const ownsHeldOffset = () => readVirtualizerHoldOffset(viewport) !== 0;
+      const widthReflowRef = { current: { ownsHeldOffset } };
+      const { options } = setup(area, { ownsHeldOffset });
+      const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
+      options.bottomFollow = bottomFollow;
+      options.shouldApplyThreadBottomPin = bottomFollow.shouldApply;
+      function FooterHarness() {
+        useRoomFocusScrollController(options);
+        useTimelineLiveEnd({
+          surface: 'thread',
+          itemCount: 10,
+          scrollElement: area,
+          bottomFollow,
+          widthReflowRef,
+          scrollToBottomRef: options.scrollToBottomRef,
+        });
+        return null;
       }
-      held = false;
-      act(() => renderer.update(<Harness options={{ ...options }} />));
-      act(() => renderer.update(<Harness options={{ ...options }} />));
-      expect(scrollTo).toHaveBeenCalledTimes(cancel ? 0 : 1);
+      const renderer = render(<FooterHarness />);
+      try {
+        height += 70;
+        options.scrollToBottomRef.current = {
+          count: 1,
+          smooth: false,
+          footerPinRequest: { count: 1, deferredForHold: result === 'first commit is release' },
+        };
+        if (result !== 'first commit is release') act(() => renderer.update(<FooterHarness />));
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(area.scrollTop).toBe(600);
+
+        const notify = vi.fn((_instance: typeof viewport, sync: boolean) => {
+          expect(sync).toBe(true);
+          expect(ownsHeldOffset()).toBe(false);
+          expect(coreWrite).not.toHaveBeenCalled();
+          act(() => renderer.update(<FooterHarness />));
+        });
+        viewport.setOptions({ ...viewport.options, onChange: notify });
+        core._flushHoldIfReady(true);
+        expect(notify).toHaveBeenCalledOnce();
+        expect(coreWrite).toHaveBeenCalledOnce();
+        expect(area.scrollTop).toBe(630);
+        expect(scrollTo).not.toHaveBeenCalled();
+
+        if (result === 'reader cancels') {
+          act(() => area.dispatchEvent(new WheelEvent('wheel')));
+          area.scrollTop = 570;
+        } else if (result === 'new count') {
+          // A producer can supersede the request without making a commit yet.
+          options.scrollToBottomRef.current.count++;
+        } else if (result === 'hold re-engages') {
+          core._holdOffset = 10;
+        } else if (result === 'held list end') {
+          options.listHeightHeld = true;
+          options.pendingListShrinkPx = () => 40;
+          act(() => renderer.update(<FooterHarness />));
+        }
+        await Promise.resolve();
+        if (result === 'hold re-engages') {
+          expect(area.scrollTop).toBe(630);
+          expect(scrollTo).not.toHaveBeenCalled();
+          coreWrite.mockClear();
+          core._flushHoldIfReady(true);
+          expect(area.scrollTop).toBe(640);
+          await Promise.resolve();
+        }
+        const followed = ['follow', 'hold re-engages', 'first commit is release'].includes(result);
+        expect(area.scrollTop).toBe(followed ? 670 : result === 'reader cancels' ? 570 : 630);
+        if (result !== 'new count') act(() => renderer.update(<FooterHarness />));
+        expect(scrollTo).toHaveBeenCalledTimes(followed ? 1 : 0);
+      } finally {
+        stop();
+      }
     }
   );
+
+  it('takes an unheld footer request synchronously and only once', () => {
+    const area = makeScrollArea();
+    area.scrollTo = vi.fn();
+    Object.defineProperties(area, { scrollHeight: { value: 1040 }, clientHeight: { value: 400 } });
+    const { options } = setup(area, { ownsHeldOffset: () => false });
+    const renderer = render(<Harness options={options} />);
+    options.scrollToBottomRef.current = {
+      count: 1,
+      smooth: false,
+      footerPinRequest: { count: 1, deferredForHold: false },
+    };
+    act(() => renderer.update(<Harness options={options} />));
+    expect(area.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 640, behavior: 'instant' });
+    act(() => renderer.update(<Harness options={options} />));
+    expect(area.scrollTo).toHaveBeenCalledOnce();
+  });
 
   it('applies a later request once, smoothly when it asks so', () => {
     const { options, pins, renderer, scrollTo } = openThread();

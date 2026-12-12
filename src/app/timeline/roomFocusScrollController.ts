@@ -57,8 +57,12 @@ export type RoomTimelineFocusItem = {
 export type ScrollToBottomState = {
   count: number;
   smooth: boolean;
-  /** The count issued by the footer observer, distinct from a jump or a subsequent request. */
-  footerPinRequest?: number;
+  /** A one-shot footer correction, distinct from a jump or a subsequent request. */
+  footerPinRequest?: {
+    count: number;
+    /** Set when issued or observed during a hold, even if no commit runs before release. */
+    deferredForHold: boolean;
+  };
 };
 
 export type RoomFocusScrollControllerOptions = {
@@ -525,15 +529,7 @@ const finishSmoothBottomPin = (scrollArea: HTMLElement, wanted: () => boolean) =
 const useBottomPinRequests = (o: Options) => {
   const seenCountRef = useRef(o.scrollToBottomRef.current.count);
   const guardRef = useLatestRef(o.shouldApplyThreadBottomPin);
-  useLayoutEffect(() => {
-    const { count, smooth, footerPinRequest } = o.scrollToBottomRef.current;
-    if (count === seenCountRef.current) return;
-    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) {
-      seenCountRef.current = count;
-      return;
-    }
-    // The footer asks to follow, but cannot take the scroll offset away from core mid-hold.
-    if (footerPinRequest === count && o.ownsHeldOffset?.()) return;
+  const applyPin = (count: number, smooth: boolean) => {
     seenCountRef.current = count;
     const scrollArea = o.scrollRef.current;
     if (!scrollArea) return;
@@ -558,6 +554,48 @@ const useBottomPinRequests = (o: Options) => {
         () => o.scrollToBottomRef.current.count === count && guardRef.current(count)
       );
     }
+  };
+
+  useLayoutEffect(() => {
+    const { count, smooth, footerPinRequest } = o.scrollToBottomRef.current;
+    if (count === seenCountRef.current) return undefined;
+    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) {
+      seenCountRef.current = count;
+      return undefined;
+    }
+    if (footerPinRequest?.count === count) {
+      if (o.ownsHeldOffset?.()) {
+        footerPinRequest.deferredForHold = true;
+        return undefined;
+      }
+      if (footerPinRequest.deferredForHold) {
+        const area = o.scrollRef.current;
+        let active = true;
+        // Core clears its hold, commits synchronously, and only then writes its banked offset.
+        // Finish the footer correction after that write rather than inside the release commit.
+        queueMicrotask(() => {
+          const current = o.scrollToBottomRef.current;
+          if (
+            !active ||
+            !o.alive() ||
+            o.scrollRef.current !== area ||
+            current.count !== count ||
+            current.footerPinRequest !== footerPinRequest
+          )
+            return;
+          if (!o.shouldApplyThreadBottomPin(count)) {
+            seenCountRef.current = count;
+            return;
+          }
+          if (!o.ownsHeldOffset?.()) applyPin(count, smooth);
+        });
+        return () => {
+          active = false;
+        };
+      }
+    }
+    applyPin(count, smooth);
+    return undefined;
   });
 };
 

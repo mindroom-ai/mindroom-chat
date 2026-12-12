@@ -412,12 +412,14 @@ export const useTimelineLiveEnd = ({
   // count it read without running its effects, so effect dependencies would miss that pin.
   useLayoutEffect(() => {
     if (!scrollToBottomRef) return;
-    const { count } = scrollToBottomRef.current;
+    const { count, footerPinRequest } = scrollToBottomRef.current;
     if (count === seenCountRef.current) return;
     seenCountRef.current = count;
-    pinCountRef.current = (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count)
-      ? count
-      : undefined;
+    // Footer requests are one-shot geometry corrections owned by the focus controller.
+    pinCountRef.current =
+      footerPinRequest?.count !== count && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count)
+        ? count
+        : undefined;
   });
 
   useLayoutEffect(() => {
@@ -457,10 +459,7 @@ export const useTimelineLiveEnd = ({
       return;
     // Do not consume an allowed request or clear a hold owned by reflow or core.
     if (widthReflowRef?.current.ownsHeldOffset?.()) return;
-    const footerOnly = requestAllowed && count === scrollToBottomRef?.current.footerPinRequest;
-    if (footerOnly || !bottomFollow.isArmed()) pinCountRef.current = undefined;
-    // The focus controller may have already taken this one-shot request in this commit.
-    if (footerOnly && scrollElement && isAtLatestEdge(scrollElement, latestAtTop)) return;
+    if (!bottomFollow.isArmed()) pinCountRef.current = undefined;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();
