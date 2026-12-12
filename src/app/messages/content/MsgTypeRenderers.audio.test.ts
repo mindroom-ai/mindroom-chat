@@ -99,6 +99,34 @@ describe('MAudio voice branch', () => {
     renderer.unmount();
   });
 
+  it('renders non-voice m.audio with the canonical voice-style audio UI', () => {
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        React.createElement(MAudio, {
+          content: {
+            msgtype: MsgType.Audio,
+            body: 'clip.ogg',
+            filename: 'clip.ogg',
+            url: 'mxc://mindroom/audio',
+            info: {
+              mimetype: 'audio/ogg',
+              duration: 5000,
+            },
+          },
+          renderAsFile: () => React.createElement('div', { 'data-renderer': 'file' }),
+        })
+      );
+    });
+
+    const rendered = JSON.stringify(renderer.toJSON());
+    expect(rendered).toContain('voice-audio');
+    expect(rendered).toContain('clip.ogg');
+    expect(rendered).not.toContain('Download file');
+
+    renderer.unmount();
+  });
+
   it.each([
     ['audio/ogg;codecs=opus', 'audio/ogg'],
     ['audio/webm;codecs=opus', 'audio/webm'],

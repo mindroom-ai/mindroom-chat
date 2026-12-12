@@ -1,6 +1,7 @@
 import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
+import backendBodies from '../__fixtures__/backendToolMarkerBodies.json';
 import { buildForwardContent, getForwardSource } from './forwardContent';
 
 const plain = { sourceEncrypted: false };
@@ -56,6 +57,59 @@ const threadRelation = {
   'm.in_reply_to': { event_id: '$root' },
 };
 
+it.each([
+  ['a non-reply with LF', '\n', undefined],
+  ['a non-reply with CRLF', '\r\n', undefined],
+  ['a thread fallback with LF', '\n', threadRelation],
+  ['a thread fallback with CRLF', '\r\n', threadRelation],
+])('preserves authored HTML-tag quotations in %s', (_, newline, relation) => {
+  const body = ['> <button>Continue</button>', '', 'Next'].join(newline);
+  const source = get({
+    content: { msgtype: 'm.text', body, ...(relation && { 'm.relates_to': relation }) },
+  })!;
+  expect(buildForwardContent(source, plain).body).toBe(body);
+});
+
+it('preserves reply-shaped quotations without a reply relation or mx-reply block', () => {
+  const body = '> <@alice:example.org> Quoted message\r\n\r\nMy text';
+  const source = get({ content: { msgtype: 'm.text', body } })!;
+  expect(buildForwardContent(source, plain).body).toBe(body);
+});
+
+it('strips an edited reply fallback when only the original event has the reply relation', () => {
+  const { room } = makeUiRoom();
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.text',
+        body: '> <@alice:example.org> Quoted message\n\nMy reply',
+        'm.relates_to': { 'm.in_reply_to': { event_id: '$parent' } },
+      },
+    }
+  );
+  event.makeReplaced(
+    makeUiEvent(
+      {},
+      {
+        event_id: '$edit',
+        origin_server_ts: event.getTs() + 1,
+        content: {
+          msgtype: 'm.text',
+          body: '* Edited reply',
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: '> <@alice:example.org> Quoted message\r\n\r\nEdited reply',
+          },
+          'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+        },
+      }
+    )
+  );
+  const source = getForwardSource(room, event)!;
+  expect(buildForwardContent(source, plain).body).toBe('Edited reply');
+});
+
 it.each(['LF', 'CRLF'])('strips an attributable plain-text reply fallback with %s', (ending) => {
   const newline = ending === 'CRLF' ? '\r\n' : '\n';
   const body = ['> <@alice:example.org> Quoted message', '> Second line', '', 'My reply'].join(
@@ -94,7 +148,6 @@ it('strips a senderless reply fallback when the HTML has a matching mx-reply blo
       format: 'org.matrix.custom.html',
       formatted_body:
         '<mx-reply><blockquote>Private fallback</blockquote></mx-reply><p>I agree</p>',
-      'm.relates_to': threadRelation,
     },
   })!;
   expect(buildForwardContent(source, plain)).toEqual({
@@ -125,7 +178,7 @@ it('strips internal reasoning and tool markers from both text and HTML', () => {
 });
 
 it.each([false, true])(
-  'strips tool rows but keeps wrench emoji in prose (formatted: %s)',
+  'rejects mixed tool rows and prose wrench icons (formatted: %s)',
   (formatted) => {
     const source = get({
       content: {
@@ -138,11 +191,41 @@ it.each([false, true])(
         }),
       },
     })!;
-    expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
-      msgtype: 'm.text',
-      body: 'Try this fix 🔧.\n\nHere is the result.',
-      'm.mentions': {},
-    });
+    expect(() => buildForwardContent(source, { ...plain, toolRows: true })).toThrow(
+      'unresolvedToolRows'
+    );
+  }
+);
+
+const cleanedBackendBodies: Partial<Record<keyof typeof backendBodies, string>> = {
+  'reply with one tool call': 'Let me check.\n\nIt is sunny.',
+  'grouped and pending tool calls': 'Let me check.\n\nIt is sunny.',
+  'leading and trailing tool calls': 'Answer',
+  'LaTeX around a tool call': '$$\nE = mc^2\n$$\n\nInline $x^2$ stays.',
+  'indented code block containing a fence': 'Example:\n\n    ```\n    code\n\nAnswer',
+  'fence closed by the end of its block quote': '> ```\n> code\n\nAnswer',
+  'fence closed by the end of its list item': '- ```\n  code\n\nAnswer',
+  'tool call after an escaped HTML comment opener': '<!--\n\nAnswer',
+  'CRLF line endings': 'A\n\nB',
+  'unspaced consecutive tool calls': 'Answer',
+};
+
+it.each(Object.entries(backendBodies))(
+  'forwards tool-marker fixture safely: %s',
+  (name, fixture) => {
+    const source = get({
+      content: { msgtype: 'm.text', format: 'org.matrix.custom.html', ...fixture },
+    })!;
+    const forward = () => buildForwardContent(source, { ...plain, toolRows: true });
+    const cleanedBody = cleanedBackendBodies[name as keyof typeof backendBodies];
+    if (cleanedBody !== undefined) {
+      expect(forward()).toEqual({ msgtype: 'm.text', body: cleanedBody, 'm.mentions': {} });
+    } else {
+      // Ambiguous fixtures include literal examples that would be corrupted by guessing.
+      expect(forward).toThrow(
+        name === 'tool calls only' ? 'noShareableText' : 'unresolvedToolRows'
+      );
+    }
   }
 );
 
@@ -150,6 +233,7 @@ it.each([
   ['🔧 `read_file` [1]\n\nAnswer', '<p>Different text</p>'],
   ['Answer', '<p>🔧 <code>read_file</code> [1]</p><p>Answer</p>'],
   ['🔧 `read_file` [1]\n\nAnswer', '<p>🔧 <code>other</code> [1]</p><p>Answer</p>'],
+  ['🔧 `read_file` [1]\n\nAnswer 🔧', '<p>🔧 <code>read_file</code> [1]</p><p>Answer</p>'],
 ])('blocks a forward when tool markers cannot be matched between body and HTML', (body, html) => {
   const source = get({
     content: { msgtype: 'm.text', body, format: 'org.matrix.custom.html', formatted_body: html },

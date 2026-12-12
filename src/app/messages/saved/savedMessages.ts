@@ -51,6 +51,7 @@ function readItems(values: readonly unknown[]): SavedMessage[] {
   return [...unique.values()].sort(newestFirst);
 }
 
+// Missing or non-numeric versions are treated as empty, and writes drop unknown top-level v1 fields.
 export function parseSavedMessages(payload: unknown): SavedMessages {
   const version = isRecord(payload) ? payload.version : undefined;
   const unsupportedVersion = typeof version === 'number' && version > 1;

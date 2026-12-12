@@ -152,7 +152,7 @@ export const scanToolMarkerLines = (
   return countToolRefIcons(body) === markerIconCount ? scan : undefined;
 };
 
-/** Forward drops the old HTML after a match, so unrelated wrench icons need not count. */
+/** Unlike copy, forwarding stops when a possible tool marker cannot be matched safely. */
 export const scanForwardToolMarkerLines = (
   body: string,
   formattedBody: string | undefined
@@ -160,8 +160,18 @@ export const scanForwardToolMarkerLines = (
   if (!formattedBody && !body.includes(MINDROOM_TOOL_REF_ICON)) return undefined;
   const rawHtml = formattedBody ?? formatMessageTextBodyAsHtml(body);
   const html = rawHtml ? sanitizeCustomHtml(rawHtml) : '';
-  const { toolBlocks } = getRenderedToolRefs(html);
-  if (toolBlocks.length) return matchToolMarkerLines(body, toolBlocks) ?? 'ambiguous';
+  const { toolBlocks, iconCount, toolBlockIconCount } = getRenderedToolRefs(html);
+  if (toolBlocks.length > 0) {
+    if (iconCount !== toolBlockIconCount) return 'ambiguous';
+    const scan = matchToolMarkerLines(body, toolBlocks);
+    if (!scan) return 'ambiguous';
+    const markerIconCount = scan.lines.reduce(
+      (count, line, index) => (scan.toolRefs[index] ? count + countToolRefIcons(line) : count),
+      0
+    );
+    if (countToolRefIcons(body) !== markerIconCount) return 'ambiguous';
+    return scan;
+  }
 
   // A marker in either representation that the scanner could not match is not safe to forward.
   if (

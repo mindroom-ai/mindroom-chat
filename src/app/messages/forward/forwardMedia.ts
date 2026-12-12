@@ -45,6 +45,7 @@ export async function forwardMedia(
       ? Math.min(uploadLimit, MAX_MEDIA_BYTES)
       : MAX_MEDIA_BYTES;
   const info = isRecord(source.info) ? source.info : {};
+  // Plaintext MXC reuse checks optional sender-supplied info.size; encrypted upload checks actual downloaded bytes.
   if (typeof info.size === 'number' && info.size > maxBytes)
     throw new ForwardError('mediaTooLarge');
   if (!targetEncrypted) {

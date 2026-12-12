@@ -67,6 +67,31 @@ describe('saved message client store', () => {
     expect(store.has('$remote')).toBe(true);
   });
 
+  it('does not overwrite account data synced from another device while a PUT is pending', async () => {
+    const { store, read, put, sync } = setup();
+    let finish!: (result: Record<string, never>) => void;
+    put.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    read.mockResolvedValueOnce(wire([]));
+    const unsubscribe = store.subscribe(() => {});
+    try {
+      const saving = store.mutate(a);
+      await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+      const synced = [...store.getSnapshot().items, fromOtherDevice];
+      sync(wire(synced));
+      expect(store.has('$remote')).toBe(true);
+      finish({});
+      await saving;
+      expect(store.getSnapshot().items).toEqual(synced);
+      expect(store.isPending('$a')).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('rolls back a failed PUT, preserves the fresh snapshot, and refuses an unknown version', async () => {
     const { store, read, put } = setup();
     read

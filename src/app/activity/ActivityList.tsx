@@ -151,7 +151,9 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // Senders are named from the member lists, which a room the user has not opened lacks.
   const namesVersion = useLoadedRoomMembers(
     mx,
-    visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
+    view === 'saved'
+      ? []
+      : visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
   );
 
   // Show more appends a page when it is activated and when it nears the view. Its focus then

@@ -26,9 +26,15 @@ export class ForwardError extends Error {
   }
 }
 
-export type ForwardSource =
-  | { kind: 'text'; msgtype: TextType; content: Record<string, unknown>; longText?: boolean }
-  | { kind: 'media'; msgtype: MediaType; content: Record<string, unknown> };
+export type ForwardSource = { content: Record<string, unknown>; hasReply?: boolean } & (
+  { kind: 'text'; msgtype: TextType; longText?: boolean } | { kind: 'media'; msgtype: MediaType }
+);
+
+function hasReplyRelation(content: Record<string, unknown>): boolean {
+  const relation = content['m.relates_to'];
+  const reply = isRecord(relation) ? relation['m.in_reply_to'] : undefined;
+  return isRecord(reply) && typeof reply.event_id === 'string' && reply.event_id.length > 0;
+}
 
 export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource | undefined {
   const id = event.getId();
@@ -49,6 +55,11 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
     event,
     getEditedEvent(id, event, timeline)
   );
+  // Once the SDK applies an edit, getContent() can omit the original reply relation.
+  const hasReply =
+    hasReplyRelation(event.getContent()) ||
+    hasReplyRelation(content) ||
+    hasReplyRelation(event.getOriginalContent());
   const { msgtype } = content;
   if (
     (listed(TEXT, msgtype) || msgtype === 'm.file') &&
@@ -58,12 +69,13 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
       kind: 'text',
       msgtype: listed(TEXT, msgtype) ? msgtype : 'm.text',
       content,
+      hasReply,
       longText: true,
     };
   }
   if (typeof content.body !== 'string') return undefined;
-  if (listed(TEXT, msgtype)) return { kind: 'text', msgtype, content };
-  if (listed(MEDIA, msgtype)) return { kind: 'media', msgtype, content };
+  if (listed(TEXT, msgtype)) return { kind: 'text', msgtype, content, hasReply };
+  if (listed(MEDIA, msgtype)) return { kind: 'media', msgtype, content, hasReply };
   return undefined;
 }
 
@@ -86,20 +98,20 @@ const escapeNote = (note: string): string =>
     .replaceAll('>', '&gt;')
     .replace(/\r\n?|\n/g, '<br>');
 
-function stripReply(content: Record<string, unknown>): string {
+function stripReply(content: Record<string, unknown>, hasReply?: boolean): string {
   const body = text(content.body);
-  // The shared helper expects LF. Keep the original line endings when there is no fallback.
-  const normalized = body.startsWith('> <') ? body.replaceAll('\r\n', '\n') : body;
-  const trimmed = trimReplyFromBody(normalized);
-  if (trimmed !== normalized) return trimmed;
-  // An m.in_reply_to alone does not identify a fallback: ordinary thread messages have one.
-  if (
-    content.format !== 'org.matrix.custom.html' ||
-    !/^\s*<mx-reply(?:\s[^>]*)?>[\s\S]*?<\/mx-reply>/i.test(text(content.formatted_body))
-  )
-    return body;
+  const hasMxReply =
+    content.format === 'org.matrix.custom.html' &&
+    /^\s*<mx-reply(?:\s[^>]*)?>[\s\S]*?<\/mx-reply>/i.test(text(content.formatted_body));
+  if (!hasReply && !hasMxReply) return body;
+  // A thread fallback relation alone is not enough: require the MSC2781 sender prefix.
+  if (hasMxReply ? body.startsWith('> <') : /^> <@[^\s>]+:[^\s>]+>/.test(body)) {
+    const normalized = body.replaceAll('\r\n', '\n');
+    const trimmed = trimReplyFromBody(normalized);
+    if (trimmed !== normalized) return trimmed;
+  }
   // Some clients omit the sender in the plain-text reply fallback.
-  return body.replace(/^(?:> [^\n]*\r?\n)+\r?\n/, '');
+  return hasMxReply ? body.replace(/^(?:> [^\n]*\r?\n)+\r?\n/, '') : body;
 }
 
 export function allowlistedMediaInfo(value: unknown): Record<string, string | number> {
@@ -145,7 +157,7 @@ export function buildForwardContent(
   const original = source.content;
   const content: ForwardContent = { msgtype: source.msgtype, body: '', 'm.mentions': {} };
   if (source.kind === 'media') {
-    const body = stripReply(original);
+    const body = stripReply(original, source.hasReply);
     const filename = text(original.filename) || (caption ? body : '');
     content.body = caption || body;
     if (filename) content.filename = filename;
@@ -156,7 +168,7 @@ export function buildForwardContent(
       throw new ForwardError('longTextUnavailable');
     }
     const display = source.longText && hydrated ? hydrated : original;
-    let body = stripReply(display);
+    let body = stripReply(display, source.hasReply);
     let html = display.format === 'org.matrix.custom.html' ? text(display.formatted_body) : '';
     if (toolRows) {
       body = stripBlockTags(body);

@@ -33,6 +33,7 @@ function createStore(mx: MatrixClient) {
   let snapshot = confirmed;
   let ids = new Set(snapshot.items.map(({ event_id }) => event_id));
   let queue = Promise.resolve();
+  let syncGeneration = 0;
   const publish = () => {
     let { items } = confirmed;
     if (!confirmed.unsupportedVersion) {
@@ -45,6 +46,7 @@ function createStore(mx: MatrixClient) {
   const onAccountData = (event: MatrixEvent) => {
     if (event.getType() !== SAVED_MESSAGES_EVENT || event === lastSeen) return;
     lastSeen = event;
+    syncGeneration += 1;
     confirmed = parseSavedMessages(event.getContent());
     publish();
   };
@@ -62,8 +64,11 @@ function createStore(mx: MatrixClient) {
         }
         confirmed = fresh;
         const next = serializeSavedMutation(confirmed, delta);
+        const genBeforePut = syncGeneration;
         await mx.setAccountDataRaw(SAVED_MESSAGES_EVENT as never, next as never);
-        if (!confirmed.unsupportedVersion) confirmed = parseSavedMessages(next);
+        if (!confirmed.unsupportedVersion && syncGeneration === genBeforePut) {
+          confirmed = parseSavedMessages(next);
+        }
       } finally {
         pending.delete(reference.event_id);
         publish();
