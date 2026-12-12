@@ -390,6 +390,7 @@ describe('buildCommandPaletteThreadItems', () => {
         findEventById: () => undefined,
       }) as unknown as Room;
     const plain = room('!plain:example.org');
+    plain.name = 'Tea \u200Fشاي';
     const encrypted = room('!private:example.org', true);
     const left = room('!left:example.org', false, 'leave');
     const archived = room('!archived:example.org');
@@ -399,8 +400,9 @@ describe('buildCommandPaletteThreadItems', () => {
       index: new Map(),
       t: translateFromEn as unknown as TFunction,
       visits: [
-        { roomId: plain.roomId, threadId: '$saved', openedAt: 4, summaryText: 'Saved title' },
-        { roomId: encrypted.roomId, threadId: '$encrypted', openedAt: 3 },
+        { roomId: plain.roomId, threadId: '$saved', openedAt: 5, summaryText: 'Saved title' },
+        { roomId: encrypted.roomId, threadId: '$encrypted', openedAt: 4 },
+        { roomId: plain.roomId, threadId: '$id-only', openedAt: 3 },
         { roomId: left.roomId, threadId: '$left', openedAt: 2 },
         { roomId: archived.roomId, threadId: '$archived', openedAt: 1 },
       ],
@@ -418,6 +420,7 @@ describe('buildCommandPaletteThreadItems', () => {
     ).toEqual([
       { threadId: '$saved', summaryText: 'Saved title', isFallbackSummary: false },
       { threadId: '$encrypted', summaryText: 'Encrypted thread', isFallbackSummary: true },
+      { threadId: '$id-only', summaryText: 'Thread in Tea <U+200F>شاي', isFallbackSummary: true },
     ]);
     items[1]?.onSelect?.();
     expect(onOpenRecentThread).toHaveBeenCalledWith(encrypted.roomId, '$encrypted');
