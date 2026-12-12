@@ -1009,7 +1009,40 @@ describe('deep diagnostic trace storage failure', () => {
     dispose();
   });
 
-  it('retains failure evidence when clearing a closed IndexedDB connection fails', async () => {
+  it('wipes persisted live events on Debug Mode off after the connection closes', async () => {
+    const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+    const tracked = await trackLiveDatabase();
+    const storage = window.localStorage;
+    storage.clear();
+    storage.setItem(DEBUG_MODE_KEY, '1');
+    let dispose = trace.initializeDeepTraceRecorder(storage);
+    try {
+      await trace.setDeepTraceEnabled(true, storage);
+      trace.recordDeepTraceEvent('test.before_opt_out');
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.before_opt_out' })
+      );
+      forceCloseDatabase(unwrap(tracked.database) as never);
+
+      await expect(setDebugModeEnabled(false, { storage })).resolves.toBe(true);
+      expect(storage.getItem(DEBUG_MODE_KEY)).toBeNull();
+      expect(tracked.openLive).toHaveBeenCalledTimes(2);
+
+      dispose();
+      vi.resetModules();
+      const reloaded = await import('./deepTrace');
+      dispose = reloaded.initializeDeepTraceRecorder(storage);
+      expect(await reloaded.readDeepTraceSnapshot()).toMatchObject({
+        enabled: false,
+        events: [],
+        stats: { eventCount: 0, byteCount: 0 },
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it('retains failure evidence when reopening a closed connection for Clear fails', async () => {
     const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
@@ -1023,8 +1056,10 @@ describe('deep diagnostic trace storage failure', () => {
 
     expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
     tracked.database.close();
+    tracked.openLive.mockRejectedValueOnce(new DOMException('Could not reopen', 'UnknownError'));
 
-    await expect(trace.clearDeepTrace()).rejects.toMatchObject({ name: 'InvalidStateError' });
+    await expect(trace.clearDeepTrace()).rejects.toMatchObject({ name: 'UnknownError' });
+    expect(tracked.openLive).toHaveBeenCalledTimes(2);
     expect(trace.getDeepTraceHealthSnapshot().lastFailure).toEqual(failure);
     expect(storage.getItem(trace.DEEP_TRACE_FAILURE_KEY)).toBe(JSON.stringify(failure));
 

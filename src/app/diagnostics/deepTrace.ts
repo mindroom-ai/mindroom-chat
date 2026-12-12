@@ -1195,10 +1195,10 @@ const stopCapture = (target: Runtime): void => {
   target.loafObserver = undefined;
 };
 
-const releaseDatabase = (): void => {
-  const released = databaseOpening;
+const releaseDatabase = (opening = databaseOpening): void => {
+  if (databaseOpening !== opening) return;
   databaseOpening = undefined;
-  void released?.promise.then((database) => database.close()).catch(() => undefined);
+  void opening?.promise.then((database) => database.close()).catch(() => undefined);
 };
 
 const releaseAbnormalDatabase = (opening = abnormalDatabasePromise): void => {
@@ -1468,13 +1468,27 @@ export const setDeepTraceEnabled = async (
 };
 
 const clearLiveStore = async (): Promise<void> => {
-  const db = await getDatabase().promise;
-  const tx = db.transaction([EVENT_STORE, META_STORE], 'readwrite');
-  await Promise.all([
-    tx.objectStore(EVENT_STORE).clear(),
-    tx.objectStore(META_STORE).put(EMPTY_STATS, STATS_KEY),
-    tx.done,
-  ]);
+  // The abandoned flush cannot recover a closed connection, so retry the wipe once.
+  for (const retryOnClose of [true, false]) {
+    const opening = getDatabase();
+    const db = await opening.promise;
+    let tx;
+    try {
+      tx = db.transaction([EVENT_STORE, META_STORE], 'readwrite');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'InvalidStateError') {
+        releaseDatabase(opening);
+        if (retryOnClose) continue;
+      }
+      throw error;
+    }
+    await Promise.all([
+      tx.objectStore(EVENT_STORE).clear(),
+      tx.objectStore(META_STORE).put(EMPTY_STATS, STATS_KEY),
+      tx.done,
+    ]);
+    return;
+  }
 };
 
 const clearAbnormalStore = async (storage: Storage | undefined): Promise<void> => {
