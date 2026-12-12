@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, DefaultReset, toRem } from 'folds';
+import { glassFlat, glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 
@@ -32,14 +33,18 @@ export const AgentStartError = style({
   margin: 0,
 });
 
-/** Search, All threads and list controls stay above the independent list scroll area. */
-export const TopNavCategory = style({
-  flexShrink: 0,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S100,
-  paddingInline: config.space.S200,
-});
+/** Search, All threads and list controls stay with the sticky title bar. */
+export const TopNavCategory = style([
+  glassSurface({ level: 'panel', variant: 'Background' }),
+  glassFlat,
+  glassFloating,
+  {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: config.space.S100,
+    paddingInline: config.space.S200,
+  },
+]);
 
 export const HomeTabs = style([Segments, { marginBlock: config.space.S100 }]);
 

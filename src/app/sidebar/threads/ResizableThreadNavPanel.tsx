@@ -71,7 +71,7 @@ type ResizableThreadNavPanelProps = {
   resizeLabel: string;
   panelTestId: string;
   resizeTestId: string;
-  /** The last fixed control above the list, whose height can change with the active tab. */
+  /** The sticky title and controls above the list, whose height can change with the active tab. */
   chromeRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 };

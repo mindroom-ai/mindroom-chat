@@ -89,6 +89,15 @@ for (const [themeId, width] of [
       const panel = page.getByTestId('resizable-page-nav');
       const header = panel.locator('header').filter({ hasText: 'MindRoom' });
       const scroller = panel.locator('[data-y-scrollbar-width]').first();
+      const overview = panel.getByRole('link', { name: 'Space overview', exact: true });
+      const overviewOffset = () =>
+        scroller.evaluate((element) => {
+          const title = element.querySelector('header')!;
+          const overviewLink = Array.from(element.querySelectorAll('a')).find(
+            (link) => link.textContent?.trim() === 'Space overview'
+          )!;
+          return overviewLink.getBoundingClientRect().bottom - title.getBoundingClientRect().bottom;
+        });
       const firstRoom = panel.getByRole('link', { name: '01 · 🎨 Design studio', exact: true });
       await expect(firstRoom).toBeVisible();
       await expect(page.getByText('Catching up...', { exact: true })).toHaveCount(0, {
@@ -133,7 +142,7 @@ for (const [themeId, width] of [
       expect(material.blur).not.toBe('none');
       expect(material.blur).not.toContain('url(');
       await expectFloatingNavHeader(header);
-      await expectInsetScrollbar(page, scroller, header);
+      await expectInsetScrollbar(page, scroller, overview, panel.getByTestId('live-threads-dock'));
       await scroller.getByRole('scrollbar').press('Home');
       await scroller.getByRole('scrollbar').evaluate((el) => (el as HTMLElement).blur());
       await scroller.getByRole('scrollbar').hover();
@@ -187,7 +196,9 @@ for (const [themeId, width] of [
       // Use an interior row so bottom clamping cannot hide a missing header inset.
       const interiorRoom = panel.getByRole('link', { name: '05 · 🎨 Design studio', exact: true });
       await interiorRoom.evaluate((element) => element.scrollIntoView({ block: 'start' }));
-      await expect.poll(() => roomOffset('05 · 🎨 Design studio')).toBeCloseTo(0, 0);
+      await expect
+        .poll(async () => (await roomOffset('05 · 🎨 Design studio')) - (await overviewOffset()))
+        .toBeCloseTo(0, 0);
 
       await scroller.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
@@ -205,7 +216,7 @@ for (const [themeId, width] of [
       await expect
         .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight))
         .toBeLessThanOrEqual(1);
-      await expect(panel.getByRole('link', { name: 'Space overview', exact: true })).toBeVisible();
+      await expect(overview).toBeVisible();
       expect(errors).toEqual([]);
     } finally {
       const cleanup = await Promise.allSettled([

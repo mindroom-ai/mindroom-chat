@@ -1,5 +1,4 @@
 import {
-  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -185,79 +184,6 @@ const homeBrowsingAtom = (client: MatrixClient, userId: string) => {
   return state;
 };
 
-function HomePeoplePanel({
-  list,
-  userId,
-  selectedRoomId,
-  scrollRef,
-  revealKey,
-  children,
-}: {
-  list: HomePeopleList;
-  userId: string;
-  revealKey?: string;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  selectedRoomId?: string;
-  children: ReactNode;
-}) {
-  useNavScrollPosition(makeNavScrollMemoryKey(userId, `home-${list}`), scrollRef);
-  useLayoutEffect(() => {
-    if (revealKey && selectedRoomId) {
-      scrollRef.current
-        ?.querySelector('a[aria-current="page"]')
-        ?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [revealKey, scrollRef, selectedRoomId]);
-  return <PageNavContent scrollRef={scrollRef}>{children}</PageNavContent>;
-}
-
-/** The sortable Rooms tab; all groups share one drag context, including the empty Rooms target. */
-function HomeRoomsPanel({
-  rooms,
-  userId,
-  selectedRoomId,
-  revealKey,
-  listScrollRef,
-  children,
-}: {
-  rooms: ReturnType<typeof useHomeRoomSections>;
-  revealKey?: string;
-  userId: string;
-  selectedRoomId?: string;
-  listScrollRef: RefObject<HTMLDivElement | null>;
-  children: (
-    virtualizer: ReturnType<typeof useNavVirtualizer<HTMLDivElement, Element>>
-  ) => ReactNode;
-}) {
-  const { listedRoomIds, canMoveRoom, onMoveRoom } = rooms;
-  const virtualizer = useNavVirtualizer(makeNavScrollMemoryKey(userId, 'home'), {
-    getScrollElement: () => listScrollRef.current,
-    count: listedRoomIds.length,
-    getItemKey: (index) => listedRoomIds[index] ?? index,
-    estimateSize: () => ROOM_ROW_HEIGHT,
-    overscan: 10,
-  });
-  useEffect(() => {
-    const scroll = listScrollRef.current;
-    if (!scroll || !selectedRoomId || !revealKey) return;
-    const row = scroll.querySelector('a[aria-current="page"]');
-    if (row) row.scrollIntoView?.({ block: 'nearest' });
-    else {
-      const index = listedRoomIds.indexOf(selectedRoomId);
-      if (index !== -1) virtualizer.scrollToIndex(index);
-    }
-    // A sort or sync does not move the viewport while the user is browsing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedRoomId, revealKey]);
-  return (
-    <PageNavContent scrollRef={listScrollRef}>
-      <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
-        {children(virtualizer)}
-      </SortableRoomGroup>
-    </PageNavContent>
-  );
-}
-
 /** Keep the mounted panel's transient UI scoped to the account. */
 export function Home() {
   const userId = useMatrixClient().getSafeUserId();
@@ -387,6 +313,39 @@ function HomeNavigation({ userId }: { userId: string }) {
     setBrowsing,
     tab,
   ]);
+  useNavScrollPosition(makeNavScrollMemoryKey(userId, `home-${tab}`), peopleScrollRef);
+  const [roomsInset, setRoomsInset] = useState(0);
+  useLayoutEffect(() => {
+    const chrome = chromeRef.current;
+    if (tab !== 'rooms' || !chrome) return undefined;
+    const measure = () => setRoomsInset(chrome.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(chrome);
+    return () => observer.disconnect();
+  }, [tab]);
+  const virtualizer = useNavVirtualizer(makeNavScrollMemoryKey(userId, 'home'), {
+    getScrollElement: () => listScrollRef.current,
+    count: listedRoomIds.length,
+    getItemKey: (index) => listedRoomIds[index] ?? index,
+    estimateSize: () => ROOM_ROW_HEIGHT,
+    scrollMargin: roomsInset,
+    scrollPaddingStart: roomsInset,
+    overscan: 10,
+  });
+  useEffect(() => {
+    const scroll = tab === 'rooms' ? listScrollRef.current : peopleScrollRef.current;
+    if (!scroll || !selectedRoomId || !revealKey) return;
+    const row = scroll.querySelector('a[aria-current="page"]');
+    if (row) row.scrollIntoView?.({ block: 'nearest' });
+    else if (tab === 'rooms') {
+      const index = listedRoomIds.indexOf(selectedRoomId);
+      if (index !== -1) virtualizer.scrollToIndex(index, { align: 'start' });
+    }
+    // A sort or sync does not move the viewport while the user is browsing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedRoomId, revealKey]);
   const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
@@ -476,73 +435,64 @@ function HomeNavigation({ userId }: { userId: string }) {
         />
       )}
       {addRoomsMenu.popover}
-      <HomeHeader
-        roomIds={allMarkReadRoomIds}
-        sort={tab === 'rooms' && hasUnspacedRooms ? roomOrder : undefined}
-      />
-      <NavCategory ref={chromeRef} className={homeSectionsCss.TopNavCategory}>
-        {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
-        <NavItem radii="400" variant="Background">
-          <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
-            <HomeActionRowContent
-              icon={Icons.Thread}
-              label={t('home.recent.allThreads')}
-              quiet={false}
+      <PageNavContent
+        scrollRef={tab === 'rooms' ? listScrollRef : peopleScrollRef}
+        header={
+          <div ref={chromeRef}>
+            <HomeHeader
+              roomIds={allMarkReadRoomIds}
+              sort={tab === 'rooms' && hasUnspacedRooms ? roomOrder : undefined}
             />
-          </NavLink>
-        </NavItem>
-        <HomeListTabs
-          prefix={tabsId}
-          active={tab}
-          roomIds={tabRoomIds}
-          onSelect={(list) => {
-            setBrowsing((state) => ({ ...state, tab: list }));
-            setRevealKey(undefined);
-          }}
-        />
-        {tab !== 'rooms' && (
-          <HomePeopleFilter
-            list={tab}
-            count={tab === 'dms' ? visibleDms.length : visibleAgents.length}
-            value={filters[tab]}
-            onChange={(value) => {
-              setBrowsing((state) => ({
-                ...state,
-                filters: { ...state.filters, [tab]: value },
-              }));
-              const scroll = peopleScrollRef.current;
-              if (scroll) scroll.scrollTop = 0;
-            }}
-          />
-        )}
-      </NavCategory>
-      <div
-        role="tabpanel"
+            <NavCategory className={homeSectionsCss.TopNavCategory}>
+              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              <NavItem radii="400" variant="Background">
+                <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
+                  <HomeActionRowContent
+                    icon={Icons.Thread}
+                    label={t('home.recent.allThreads')}
+                    quiet={false}
+                  />
+                </NavLink>
+              </NavItem>
+              <HomeListTabs
+                prefix={tabsId}
+                active={tab}
+                roomIds={tabRoomIds}
+                onSelect={(list) => {
+                  setBrowsing((state) => ({ ...state, tab: list }));
+                  setRevealKey(undefined);
+                }}
+              />
+              {tab !== 'rooms' && (
+                <HomePeopleFilter
+                  list={tab}
+                  count={tab === 'dms' ? visibleDms.length : visibleAgents.length}
+                  value={filters[tab]}
+                  onChange={(value) => {
+                    setBrowsing((state) => ({
+                      ...state,
+                      filters: { ...state.filters, [tab]: value },
+                    }));
+                    const scroll = peopleScrollRef.current;
+                    if (scroll) scroll.scrollTop = 0;
+                  }}
+                />
+              )}
+            </NavCategory>
+          </div>
+        }
+      >
+        <div
+          role="tabpanel"
         id={`${tabsId}-panel`}
         aria-labelledby={`${tabsId}-${tab}`}
         className={homeSectionsCss.ListPanel}
       >
-        {tab !== 'rooms' ? (
-          <HomePeoplePanel
-            key={tab}
-            list={tab}
-            userId={userId}
-            revealKey={revealKey}
-            scrollRef={peopleScrollRef}
-            selectedRoomId={selectedRoomId}
-          >
-            {people(tab)}
-          </HomePeoplePanel>
-        ) : (
-          <HomeRoomsPanel
-            rooms={rooms}
-            userId={userId}
-            selectedRoomId={selectedRoomId}
-            listScrollRef={listScrollRef}
-            revealKey={revealKey}
-          >
-            {(virtualizer) =>
-              isEmptyHome ? (
+          {tab !== 'rooms' ? (
+            people(tab)
+          ) : (
+            <SortableRoomGroup canMoveRoom={rooms.canMoveRoom} onMoveRoom={rooms.onMoveRoom}>
+              {isEmptyHome ? (
                 <NavEmptyLayout
                   icon={<Icon size="600" src={Icons.Hash} />}
                   title={
@@ -648,11 +598,11 @@ function HomeNavigation({ userId }: { userId: string }) {
                   ))}
                   {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
                 </div>
-              )
-            }
-          </HomeRoomsPanel>
-        )}
-      </div>
+              )}
+            </SortableRoomGroup>
+          )}
+        </div>
+      </PageNavContent>
       <LiveThreadsDock chromeRef={chromeRef} />
     </PageNav>
   );

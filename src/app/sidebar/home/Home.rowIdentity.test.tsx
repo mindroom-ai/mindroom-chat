@@ -40,7 +40,12 @@ vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
 vi.mock('../../ui/glass/GlassPrimitives', () => ({ Menu: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
   PageNav: passthrough,
-  PageNavContent: passthrough,
+  PageNavContent: ({ header, children }: { header: React.ReactNode; children: React.ReactNode }) => (
+    <div>
+      {header}
+      {children}
+    </div>
+  ),
   PageNavHeader: passthrough,
 }));
 vi.mock('../../ui/nav/NavItem', () => ({
@@ -123,10 +128,15 @@ vi.mock('../../ui/nav/navScrollMemory', () => ({
   // Every row is on screen.
   useNavVirtualizer: (
     _key: string,
-    { count, getItemKey }: { count: number; getItemKey?: (index: number) => unknown }
+    {
+      count,
+      getItemKey,
+      scrollMargin,
+    }: { count: number; getItemKey?: (index: number) => unknown; scrollMargin: number }
   ) => {
     virtualizerKeys.keyOf = getItemKey;
     return {
+      options: { scrollMargin },
       getTotalSize: () => count * 36,
       getVirtualItems: () =>
         Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 36 })),

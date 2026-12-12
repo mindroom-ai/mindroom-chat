@@ -329,23 +329,29 @@ export function Space() {
 
   return (
     <PageNav label={title}>
-      <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
-      <NavCategory ref={chromeRef} className={TopNavCategory}>
-        {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
-        <SpacePageLink
-          icon={Icons.Thread}
-          label={t('featureUi.spaceNav.allThreadsIn', { name: title })}
-          to={getSpaceThreadsPath(spaceIdOrAlias)}
-          selected={threadsSelected}
-        />
-        <SpacePageLink
-          icon={Icons.Category}
-          label={t('sharedUi.space.overview')}
-          to={getSpaceLobbyPath(spaceIdOrAlias)}
-          selected={lobbySelected}
-        />
-      </NavCategory>
-      <PageNavContent scrollRef={listScrollRef}>
+      <PageNavContent
+        scrollRef={listScrollRef}
+        header={
+          <div ref={chromeRef}>
+            <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
+            <NavCategory className={TopNavCategory}>
+              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              <SpacePageLink
+                icon={Icons.Thread}
+                label={t('featureUi.spaceNav.allThreadsIn', { name: title })}
+                to={getSpaceThreadsPath(spaceIdOrAlias)}
+                selected={threadsSelected}
+              />
+              <SpacePageLink
+                icon={Icons.Category}
+                label={t('sharedUi.space.overview')}
+                to={getSpaceLobbyPath(spaceIdOrAlias)}
+                selected={lobbySelected}
+              />
+            </NavCategory>
+          </div>
+        }
+      >
         <Box direction="Column" gap="300">
           <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
             {rootNodes.map(renderSection)}

@@ -105,6 +105,7 @@ export function HomeUnspacedRoomsSection({
                 // By room, so a row's open prompt stays with its room when the list shifts.
                 key={roomId}
                 virtualItem={item}
+                style={{ top: item.start - virtualizer.options.scrollMargin }}
                 ref={virtualizer.measureElement}
               >
                 <SortableRoomRow {...rowProps(room)} />

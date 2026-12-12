@@ -455,9 +455,15 @@ test.describe('persistent thread navigation', () => {
         const before = await liveResizeHandle(page).getAttribute('aria-valuenow');
         await page.getByRole('tab', { name: 'DMs' }).click();
         await liveResizeHandle(page).press('End');
-        const peopleList = page.getByRole('tabpanel').locator('[data-y-scrollbar-width]');
+        const peopleList = page
+          .getByRole('tabpanel')
+          .locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
         await expect
-          .poll(() => peopleList.evaluate((node) => node.clientHeight))
+          .poll(() =>
+            peopleList.evaluate(
+              (node) => node.clientHeight - parseFloat(getComputedStyle(node).scrollPaddingTop)
+            )
+          )
           .toBeGreaterThanOrEqual(64);
         await liveResizeHandle(page).press('Enter');
         await page.getByRole('tab', { name: 'Rooms' }).click();

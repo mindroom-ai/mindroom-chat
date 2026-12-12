@@ -172,7 +172,8 @@ vi.mock('folds', async () => {
 });
 
 vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: ({ count }: { count: number }) => ({
+  useVirtualizer: ({ count, scrollMargin }: { count: number; scrollMargin: number }) => ({
+    options: { scrollMargin },
     getTotalSize: () => count * 36,
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 36 })),
