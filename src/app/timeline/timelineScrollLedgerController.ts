@@ -17,10 +17,11 @@ import {
   useVirtualizer,
   type Range,
   type ReactVirtualizer,
+  type ScrollDirection,
   type VirtualItem,
   type Virtualizer,
 } from '@tanstack/react-virtual';
-import { threadScrollRange } from './threadScrollRange';
+import { createThreadScrollProjector, threadScrollRange } from './threadScrollRange';
 import { useTimelineSelectionRange } from './timelineSelection';
 import type { ItemRange } from './useVirtualPaginator';
 import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
@@ -50,6 +51,7 @@ type RowReport = {
   visibleInset?: { scroll: HTMLElement; top: number };
   activePass: number;
   held: boolean;
+  windowMoved: boolean;
   releaseTimer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -109,6 +111,8 @@ export type TimelineScrollLedgerController = {
   unrenderedInRowReport: () => boolean;
   /** Whether the ledger owns releasing a held ResizeObserver commit. */
   rowReportHoldActive: () => boolean;
+  /** An external scroll advanced the window during this row report. */
+  rowReportWindowMoved: () => boolean;
   getPinnedSelectionRange: () => ItemRange | undefined;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
@@ -158,6 +162,7 @@ export const useTimelineScrollLedgerController = ({
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
   const resettingView = viewKeyRef.current !== viewKey;
+  const projector = useMemo(() => createThreadScrollProjector(), [viewKey]);
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
@@ -194,9 +199,11 @@ export const useTimelineScrollLedgerController = ({
   // A rewrap or height-only resize can change the pixel buffer without changing the visible indexes.
   const [viewportResizeTick, setViewportResizeTick] = useState(0);
   const observeThreadRectRef = useRef(!!threadId);
+  const projectorRef = useRef(projector);
   useInsertionEffect(() => {
     observeThreadRectRef.current = !!threadId;
-  }, [threadId]);
+    projectorRef.current = projector;
+  }, [projector, threadId]);
   // Resize the sizer before paint only in the RO pass that reports the scroll area's new
   // width. Its descendants can still be reported in a later pass without a loop error.
   // Either the scroll area's observer measures the rows, or the rows report first and see
@@ -210,6 +217,7 @@ export const useTimelineScrollLedgerController = ({
     fromObserver: false,
     activePass: 0,
     held: false,
+    windowMoved: false,
     releaseTimer: null,
   });
   const enterPass = useCallback(() => {
@@ -227,6 +235,7 @@ export const useTimelineScrollLedgerController = ({
       tx.releaseTimer = null;
       if (tx.activePass === 0 && tx.held) {
         tx.held = false;
+        tx.windowMoved = false;
         requestCommit();
       }
     }, 0);
@@ -315,9 +324,10 @@ export const useTimelineScrollLedgerController = ({
             }
           }
         }
+        const threadGeometryChanged = observeThreadRectRef.current && (heightChanged || widthChanged);
+        if (threadGeometryChanged) projectorRef.current.reset();
         onRect(rect);
-        if (observeThreadRectRef.current && (heightChanged || widthChanged))
-          setViewportResizeTick((tick) => tick + 1);
+        if (threadGeometryChanged) setViewportResizeTick((tick) => tick + 1);
       });
       observing = true;
       return stop;
@@ -343,11 +353,11 @@ export const useTimelineScrollLedgerController = ({
       void threadResizeTick;
       const base =
         threadId && virtualizerRef.current
-          ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem)
+          ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem, projector.distance())
           : defaultRangeExtractor(range);
       return mergeRange(base, range);
     },
-    [mergeRange, pinThreadLeadingItem, threadId, threadResizeTick, threadSizeVersion]
+    [mergeRange, pinThreadLeadingItem, projector, threadId, threadResizeTick, threadSizeVersion]
   );
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
@@ -363,6 +373,15 @@ export const useTimelineScrollLedgerController = ({
     itemCount > 0 &&
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
+  const onExternalScroll = (offset: number, moving: boolean, timeMs: number, direction: ScrollDirection | null) => {
+    const tx = rowReportRef.current;
+    const admitRows = moving && !tx.windowMoved && (tx.held || tx.activePass > 0);
+    if (admitRows) tx.windowMoved = true;
+    const projectionChanged = threadId
+      ? projector.sample(offset, timeMs, direction, virtualizerRef.current.scrollRect?.height ?? 0)
+      : false;
+    return admitRows || projectionChanged;
+  };
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
@@ -372,6 +391,11 @@ export const useTimelineScrollLedgerController = ({
       ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
       : {}),
     rangeExtractor,
+    onExternalScroll,
+    activeOffsetSampling: !!threadId,
+    holdExternalScrollFirstMeasurement: !!threadId,
+    externalScrollKey: threadId ? viewKey : undefined,
+    shouldDeferResizeObserve: () => rowReportRef.current.activePass > 0 || rowReportRef.current.held,
     ...(opensAtLatest && itemCount > 0
       ? {
           // Core calls this from getScrollOffset, after setOptions, and reuses its measurements.
@@ -394,7 +418,10 @@ export const useTimelineScrollLedgerController = ({
     virtualizer,
     !(unrenderedInRowReportRef.current || rowReportRef.current.held) || unrenderedRewrapRef.current
   );
-  useLayoutEffect(() => commit(virtualizer, reflowPlan));
+  useLayoutEffect(() => {
+    if (threadId) projector.committed(virtualizer.targetWindow?.performance.now() ?? 0);
+    commit(virtualizer, reflowPlan);
+  });
   const reflowOwnsOffset = reflow.ownsOffset();
   const measureElement = useMemo(
     () => createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer)),
@@ -524,6 +551,7 @@ export const useTimelineScrollLedgerController = ({
     []
   );
   const rowReportHoldActive = useCallback(() => rowReportRef.current.held, []);
+  const rowReportWindowMoved = useCallback(() => rowReportRef.current.windowMoved, []);
   const unrenderedRowMovesPxRef = useRef(0);
   useInsertionEffect(() => {
     const tx = rowReportRef.current;
@@ -591,6 +619,7 @@ export const useTimelineScrollLedgerController = ({
   useInsertionEffect(() => {
     if (resettingView) {
       viewKeyRef.current = viewKey;
+      rowReportRef.current.windowMoved = false;
       roomLedgerAnchorRef.current = undefined;
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
@@ -681,6 +710,7 @@ export const useTimelineScrollLedgerController = ({
     unrenderedRewrap,
     unrenderedInRowReport,
     rowReportHoldActive,
+    rowReportWindowMoved,
     getPinnedSelectionRange,
     virtualInnerRef,
     virtualizer,
