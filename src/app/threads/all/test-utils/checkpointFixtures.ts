@@ -1,6 +1,7 @@
 import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { vi } from 'vitest';
 import type { AllThreadsFact } from '../../../event-store/cache/eventRepository';
+import { createCheckpointRoomReader } from '../allThreadsCheckpointModel';
 import { buildCrossRoomThreadIndexEntry } from '../../cross-room/crossRoomThreadIndex';
 
 export const ME = '@reader:example.org';
@@ -114,3 +115,6 @@ export const decrypted = (event: MatrixEvent) => {
   });
   return encrypted;
 };
+
+export const captureLive = (room: Room, live: ReturnType<typeof liveEntry>) =>
+  createCheckpointRoomReader(room, room.myUserId)(undefined, live).next!.fact;

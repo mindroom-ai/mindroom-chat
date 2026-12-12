@@ -35,6 +35,7 @@ import {
   decrypted,
   enableEncryption,
   liveEntry,
+  captureLive,
   reply,
   root,
 } from './test-utils/checkpointFixtures';
@@ -915,10 +916,10 @@ it('refreshes sender labels and capture only in the room whose members loaded', 
   await orchard.addLiveEvents([root(), response], { addToState: false, fromCache: true });
   const live = [liveEntry(orchard), liveBench(roomById.get(GARDEN)!, '$gate', 'Garden gate')];
   for (const observed of live) {
-    const row = checkpointModel.checkpointFact(roomById.get(observed.roomId)!, observed, false);
+    const row = captureLive(roomById.get(observed.roomId)!, observed);
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, observed.roomId), [row]);
   }
-  const capture = vi.spyOn(checkpointModel, 'checkpointFact');
+  const capture = vi.spyOn(checkpointModel, 'createCheckpointRoomReader');
   const { rerender } = render(page(false, live));
   await screen.findByText('Plant the lavender,Garden gate');
   const garden = entry(GARDEN);
@@ -957,7 +958,7 @@ it('keeps a projection when handoff recaptures the same serialized evidence', as
   const room = roomById.get(ORCHARD)!;
   const live = liveBench(room);
   await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    checkpointModel.checkpointFact(room, live, false),
+    captureLive(room, live),
   ]);
   await save(GARDEN, 'Garden gate');
   const { rerender } = render(page(false, [live]));
@@ -1911,7 +1912,7 @@ it.each([
             .toMatchObject({ rootSenderId: senderId, isForUser: mentions });
           expect
             .soft(
-              checkpointModel.checkpointFact(coldRoom, staleLive, indexed, retained, projection)
+              projection.next?.fact
             )
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
           sdkRoot.makeReplaced(

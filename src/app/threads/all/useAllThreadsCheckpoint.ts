@@ -21,7 +21,6 @@ import {
   getAllThreadsRevision,
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
-  scrubAllThreadsFact,
   subscribeAllThreadsInvalidation,
   type AllThreadsFact,
 } from '../../event-store/cache/eventRepository';
@@ -30,12 +29,9 @@ import type { SyncEngine } from '../../event-store/engine/types';
 import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
-import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
-import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getSyncedEdit, onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isReadableEdit } from '../../matrix/room';
@@ -43,49 +39,34 @@ import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
   getCrossRoomThreadIndexKey,
-  parseCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
-import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import {
-  checkpointFact,
   createCheckpointRoomReader,
-  replyEvidence,
 } from './allThreadsCheckpointModel';
 import {
   checkpointLocation,
+  keyOf,
+  type RoomSnapshot,
   clearSearchWindow,
-  hasCheckpointThreadEvidence,
   createCheckpointWindow,
   reportCheckpointViewport,
   readCheckpointWindow,
   scrollSnapshot,
   storeWindow,
 } from './allThreadsCheckpointWindow';
-import { createAllThreadsRoomSnapshot, type AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
+import { createAllThreadsRoomSnapshot, type AllThreadsLocalEvents, type AllThreadsRow } from './allThreadsRoomSnapshot';
 
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
 
-type Observation = {
-  live: CrossRoomThreadIndexEntry;
-  summary: IThreadBundledRelationship | undefined;
-  membersLoaded: boolean;
-  replies?: ThreadReplyObservation;
-};
-const matchesObservation = (
-  saved: Observation | undefined,
-  live: CrossRoomThreadIndexEntry,
-  summary: Observation['summary'],
-  membersLoaded: boolean
-) => saved?.live === live && saved.summary === summary && saved.membersLoaded === membersLoaded;
-
+type Candidate = { key: string; snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 type Projection = {
   live?: CrossRoomThreadIndexEntry;
   restored?: AllThreadsLocalEvents;
-  summary: Observation['summary'];
+  summary?: IThreadBundledRelationship;
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
 };
 type RoomProjections = { membersLoaded: boolean; rows: WeakMap<AllThreadsFact, Projection> };
@@ -94,7 +75,6 @@ const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
   engine,
   dirty: new Set<string>(),
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
-  captured: new WeakMap<AllThreadsFact, Observation>(),
   ...createCheckpointWindow(),
   placement: undefined as { priority: readonly string[]; coldPosition: boolean } | undefined,
   locationLease: engine?.isStarted()
@@ -151,7 +131,6 @@ export function useAllThreadsCheckpoint({
   const [unavailable, fallBack] = useState<typeof visit>();
   const ready = paused || !needsRead || !!visit.placement || unavailable === visit;
   const userId = mx.getSafeUserId();
-  const current = useLatestRef({ paused, roomById, live, userId });
   const subscribe = useCallback(
     (notify: () => void) =>
       sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
@@ -194,6 +173,7 @@ export function useAllThreadsCheckpoint({
     const { engine, locationLease } = visit;
     if (
       !sessionId ||
+      unavailable === visit ||
       paused ||
       !engine?.isStarted() ||
       !locationLease ||
@@ -266,7 +246,7 @@ export function useAllThreadsCheckpoint({
       if (!signal.aborted && engine.isStarted()) fallBack(visit);
     });
     return () => restoreWork.abort();
-  }, [mx, paused, retainEdit, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, visit]);
+  }, [mx, paused, retainEdit, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, unavailable, visit]);
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {
@@ -286,14 +266,26 @@ export function useAllThreadsCheckpoint({
     void [memberVersion, windowVersion];
     if (!ready) return { entries: [] };
     if (!sessionId) return { entries: live };
-    const entries = new Map(live.map((entry) => [entry.key, entry]));
+    const entries = new Map<string, CrossRoomThreadIndexEntry>();
+    const catalogue: Candidate[] = [];
+    const byRoom = new Map<string, Map<string, CrossRoomThreadIndexEntry | undefined>>();
+    for (const entry of live) {
+      entries.set(entry.key, entry);
+      let rows = byRoom.get(entry.roomId);
+      if (!rows) byRoom.set(entry.roomId, (rows = new Map()));
+      rows.set(entry.threadRootId, entry);
+    }
     const roots = new Map<string, AllThreadsLocalEvents>();
-    const removed = new Map<string, boolean>();
     let workflowDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room } = snapshot;
+      if (roomById.get(roomId) !== room || !snapshot.current()) return;
       const rows = snapshot.read();
-      if (roomById.get(roomId) !== room || !rows.size) return;
+      const inputs = byRoom.get(roomId) ?? new Map<string, CrossRoomThreadIndexEntry | undefined>();
+      rows.forEach((_row, id) => {
+        if (!inputs.has(id)) inputs.set(id, undefined);
+      });
+      if (!inputs.size) return;
       const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
       workflowDeadline = Math.min(
         workflowDeadline,
@@ -308,34 +300,25 @@ export function useAllThreadsCheckpoint({
       }
       const cachedRows = bucket.rows;
       let read: ReturnType<typeof createCheckpointRoomReader> | undefined;
-      rows.forEach(({ fact, local }, id) => {
-        const key = getCrossRoomThreadIndexKey(roomId, id);
-        const live = entries.get(key);
+      inputs.forEach((live, id) => {
+        const key = live?.key ?? getCrossRoomThreadIndexKey(roomId, id);
+        const row = rows.get(id);
+        const { fact, local, replies } = row ?? {};
         const summary = room.getThread(id)?.serverThreadSummary;
-        let cached = cachedRows.get(fact);
-        if (
-          !cached ||
-          cached.live !== live ||
-          cached.restored !== local ||
-          cached.summary !== summary
-        ) {
+        let cached = fact && cachedRows.get(fact);
+        if (!cached || cached.live !== live || cached.restored !== local || cached.summary !== summary) {
           read ??= createCheckpointRoomReader(room, userId, statusMap);
-          cached = {
-            live,
-            restored: local,
-            summary,
-            result: read(fact, live, local, visit.captured.get(fact)?.replies),
-          };
-          cachedRows.set(fact, cached);
+          cached = { live, restored: local, summary, result: read(fact, live, local, replies) };
+          if (fact) cachedRows.set(fact, cached);
         }
-        const { entry, local: hydrated, removed: gone } = cached.result;
+        const { entry, local: hydrated, removed, next } = cached.result;
         if (entry) entries.set(key, entry);
         else entries.delete(key);
-        if (gone) removed.set(key, !entry);
-        else if (hydrated) roots.set(key, hydrated);
+        if (hydrated) roots.set(key, hydrated);
+        catalogue.push({ key, snapshot, id, row: removed ? undefined : next ?? row });
       });
     });
-    return { entries: [...entries.values()], roots, removed, workflowDeadline };
+    return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
   }, [live, memberVersion, ready, projections, roomById, sessionId, userId, visit, windowVersion]);
 
   useWorkflowDeadline(refresh, paused ? undefined : merged.workflowDeadline);
@@ -388,6 +371,28 @@ export function useAllThreadsCheckpoint({
     };
   }, [flush, paused, sessionId]);
 
+  // Keep the full live projection. Only its bounded, viewport-first subset survives a restart.
+  const commit = useCallback((catalogue: Candidate[], anchors?: readonly string[]) => {
+    let excess: Set<Candidate> | undefined;
+    if (catalogue.length > THREAD_CATALOGUE_LIMIT) {
+      const visible = new Set(anchors);
+      const rank = ({ key, row }: Candidate) => visible.has(key) ? Infinity : row!.fact.activity;
+      const ranked = catalogue.filter(({ row }) => row).sort((a, b) => rank(b) - rank(a));
+      excess = new Set(ranked.slice(THREAD_CATALOGUE_LIMIT));
+    }
+    for (const candidate of catalogue) {
+      const { snapshot, id } = candidate;
+      const { roomId } = snapshot.room;
+      if (!snapshot.current() || visit.rooms.get(roomId) !== snapshot) continue;
+      const rows = snapshot.read();
+      const previous = rows.get(id);
+      const next = excess?.has(candidate) ? undefined : candidate.row;
+      if (next) rows.set(id, next);
+      else rows.delete(id);
+      if (previous?.fact !== next?.fact) visit.dirty.add(roomId);
+    }
+    if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
+  }, [flush, visit]);
   useLayoutEffect(() => {
     visit.rooms.forEach(({ room }, id) => {
       if (roomById.get(id) !== room) visit.rooms.delete(id);
@@ -401,91 +406,7 @@ export function useAllThreadsCheckpoint({
       visit.placement ??= { priority: NO_PRIORITY, coldPosition: false };
     }
     if (!visit.placement) return;
-    const drop = (roomId: string, id: string) => {
-      if (visit.rooms.get(roomId)?.read().delete(id)) visit.dirty.add(roomId);
-    };
-    merged.removed?.forEach((_suppressed, key) => {
-      const ids = parseCrossRoomThreadIndexKey(key);
-      if (ids) drop(ids.roomId, ids.threadRootId);
-    });
-    // A new live observation triggers capture; save the facts selected by its projection.
-    const { live, userId } = current.current;
-    const now = Date.now();
-    for (const entry of live) {
-      const snapshot = visit.rooms.get(entry.roomId);
-      const id = entry.threadRootId;
-      if (!snapshot?.current() || !id.startsWith('$') || merged.removed?.get(entry.key)) continue;
-      const { room } = snapshot;
-      const rows = snapshot.read();
-      const row = rows.get(id);
-      const previous = row && visit.captured.get(row.fact);
-      const summary = room.getThread(id)?.serverThreadSummary;
-      const bucket = projections.get(room);
-      const membersLoaded = bucket?.membersLoaded ?? room.membersLoaded();
-      const indexed = hasCheckpointThreadEvidence(room, id, row?.fact);
-      if (
-        row?.fact.indexed === indexed &&
-        matchesObservation(previous, entry, summary, membersLoaded)
-      )
-        continue;
-      const projection = row && bucket?.rows.get(row.fact)?.result;
-      const local = projection?.local;
-      const thread = room.getThread(id);
-      const evidence = projection?.evidence ?? replyEvidence(thread, entry, row?.fact);
-      const captured = checkpointFact(room, entry, indexed, row?.fact, projection, evidence);
-      const signals =
-        (local || thread) &&
-        getThreadSignalsReader(mx).read(room, projection?.entry ?? entry, userId, now, local);
-      const waitingIds = signals
-        ? [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId]
-        : [];
-      if (projection?.evidence?.keepPeople) {
-        for (const id of row?.fact.waitingIds ?? []) {
-          const event = thread?.findEventById(id);
-          if (
-            (!event || isUnreadableYet(event)) &&
-            !local?.waiting?.some((event) => event.getId() === id)
-          )
-            waitingIds.push(id);
-        }
-      }
-      if (waitingIds.some(Boolean))
-        captured.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(
-          0,
-          2
-        );
-      let fact = scrubAllThreadsFact(captured, (id) => isKnownRedactedEventId(room, id));
-      if (!fact) continue;
-      // A displaced event cannot come back as a waiting pointer or a detached preview.
-      let retained = row?.local;
-      const title = row?.fact.indexed && !indexed ? local?.title : retained?.title;
-      if (
-        retained &&
-        projection?.evidence?.superseded &&
-        (retained.reply !== local?.reply ||
-          retained.waiting !== local?.waiting ||
-          retained.title !== title)
-      )
-        retained = { ...retained, reply: local?.reply, waiting: local?.waiting, title };
-      if (row && arePlainValuesEqual(row.fact, fact)) fact = row.fact;
-      rows.set(id, { fact, local: retained });
-      visit.captured.set(fact, {
-        live: entry,
-        summary,
-        membersLoaded,
-        replies: evidence.observation,
-      });
-      visit.dirty.add(room.roomId);
-    }
-    const rooms = [...visit.rooms.values()];
-    const count = rooms.reduce((size, snapshot) => size + snapshot.read().size, 0);
-    if (count > THREAD_CATALOGUE_LIMIT) {
-      const catalogue = rooms.flatMap(({ room, read }) =>
-        Array.from(read().values(), ({ fact }) => ({ roomId: room.roomId, fact }))
-      );
-      catalogue.sort((a, b) => b.fact.activity - a.fact.activity);
-      for (const { roomId, fact } of catalogue.slice(THREAD_CATALOGUE_LIMIT)) drop(roomId, fact.id);
-    }
+    commit(merged.catalogue ?? [], visit.viewport?.anchors.map(keyOf));
     visit.rooms.forEach((held, id) => {
       if (!held.current())
         visit.rooms.set(
@@ -493,23 +414,28 @@ export function useAllThreadsCheckpoint({
           createAllThreadsRoomSnapshot(held.room, captureAllThreadsWriteLease(sessionId, id))
         );
     });
-    if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
-  }, [current, flush, merged, mx, paused, projections, ready, roomById, sessionId, visit]);
+  }, [commit, merged, paused, ready, roomById, sessionId, visit]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
   }, [scopeKey, scrollMemory, searchRoomIds, visit]);
 
+  const current = useLatestRef({ paused, roomById, catalogue: merged.catalogue });
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
-      const { paused, roomById } = current.current;
-      if (!engine || (paused && !departing)) return;
+      const { paused, roomById, catalogue } = current.current;
+      if (!engine?.isStarted() || (paused && !departing)) return;
+      if (catalogue && catalogue.length > THREAD_CATALOGUE_LIMIT) {
+        const previous = visit.viewport?.anchors;
+        if (snapshot.anchors.some(({ key }, i) => !previous?.[i] || keyOf(previous[i]) !== key))
+          commit(catalogue, snapshot.anchors.map(({ key }) => key));
+      }
       void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing)
         .then((changed) => {
           if (changed) refreshWindow();
         })
         .catch(() => {});
     },
-    [current, engine, mx, visit]
+    [commit, current, engine, mx, visit]
   );
 
   return {

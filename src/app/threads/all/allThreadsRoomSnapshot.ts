@@ -1,3 +1,4 @@
+import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   captureAllThreadsWriteLease,
@@ -16,6 +17,12 @@ export type AllThreadsLocalEvents = {
   reply?: MatrixEvent;
   title?: MatrixEvent;
   waiting?: MatrixEvent[];
+};
+
+export type AllThreadsRow = {
+  fact: AllThreadsFact;
+  local?: AllThreadsLocalEvents;
+  replies?: ThreadReplyObservation;
 };
 
 export const scrubAllThreadsLocalEvents = (
@@ -60,7 +67,7 @@ export const createAllThreadsRoomSnapshot = (
   facts: readonly AllThreadsFact[] = []
 ) => {
   const { fence, sessionId, roomId } = lease;
-  const rows = new Map<string, { fact: AllThreadsFact; local?: AllThreadsLocalEvents }>(
+  const rows = new Map<string, AllThreadsRow>(
     facts.map((fact) => [fact.id, { fact }])
   );
   let version = lease.version;
@@ -71,10 +78,10 @@ export const createAllThreadsRoomSnapshot = (
     if (!current()) rows.clear();
     else if (version !== fence.version) {
       version = fence.version;
-      rows.forEach(({ fact, local }, id) => {
+      rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         if (!valid) rows.delete(id);
-        else rows.set(id, { fact: valid, local: scrubAllThreadsLocalEvents(local, removed) });
+        else rows.set(id, { fact: valid, local: scrubAllThreadsLocalEvents(local, removed), replies: valid === fact ? replies : undefined });
       });
       saved = undefined;
     }

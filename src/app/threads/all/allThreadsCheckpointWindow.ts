@@ -71,14 +71,14 @@ export const scrollSnapshot = (
     })),
 });
 
-type RoomSnapshot = ReturnType<typeof createAllThreadsRoomSnapshot>;
+export type RoomSnapshot = ReturnType<typeof createAllThreadsRoomSnapshot>;
 export const createCheckpointWindow = () => ({
   rooms: new Map<string, RoomSnapshot>(),
   viewport: undefined as AllThreadsLocation | undefined,
   searchRooms: undefined as ReadonlySet<string> | undefined,
 });
 type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
-const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
+export const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
   getCrossRoomThreadIndexKey(roomId, rootId);
 
 /** Detached data may fill a hole or upgrade an older saved-sync copy, never a redaction. */

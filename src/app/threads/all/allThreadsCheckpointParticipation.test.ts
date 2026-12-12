@@ -1,7 +1,7 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
-import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
@@ -17,6 +17,7 @@ import {
   reply,
   listRoot,
   liveEntry,
+  captureLive,
 } from './test-utils/checkpointFixtures';
 
 it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
@@ -28,7 +29,7 @@ it('keeps known People and For Me when the server only rediscovers the latest re
   const warm = setup();
   const own = reply('$mine', 200, 'Use the wooden planter');
   own.event.sender = ME;
-  const fromWarm = checkpointFact(warm, listRoot(warm, root(), own, 4), true);
+  const fromWarm = captureLive(warm, listRoot(warm, root(), own, 4));
   const merged = createCheckpointRoomReader(room, ME)(fromWarm, live, undefined);
   expect(matchesThreadPeopleFilter(merged.entry!.threadRecord, [ME])).toBe(true);
   expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });
@@ -57,7 +58,7 @@ it('keeps a read old reply in Quiet when reopening without an SDK thread', () =>
       status: { ...live.threadRecord.status, isUnread: false },
     },
   };
-  const fact = checkpointFact(warm, readEntry, true);
+  const fact = captureLive(warm, readEntry);
   const group = (
     room: Room,
     entry: CrossRoomThreadIndexEntry,
@@ -96,7 +97,7 @@ it('drops a standalone mention when a readable root edit removes it', () => {
   const build = () => liveEntry(room);
   const warm = build();
   expect(warm.isInvolved).toBe(true);
-  const fact = checkpointFact(room, warm, false);
+  const fact = captureLive(room, warm);
   original.makeReplaced(
     new MatrixEvent({
       ...original.event,
@@ -125,7 +126,7 @@ it('drops a cached relay attribution when its sender is no longer trusted', () =
   try {
     const warm = liveEntry(room, event);
     expect(warm.isForUser).toBe(true);
-    const fact = checkpointFact(room, warm, false);
+    const fact = captureLive(room, warm);
     const cold = setup();
     expect(createCheckpointRoomReader(cold, ME)(fact, undefined, undefined).entry?.isForUser).toBe(
       true

@@ -1,6 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
@@ -13,6 +13,7 @@ import {
   reply,
   listRoot,
   liveEntry,
+  captureLive,
   saved,
 } from './test-utils/checkpointFixtures';
 
@@ -149,9 +150,9 @@ it('takes the surviving server preview instead of a detached reply after a count
   const live = listRoot(room, event, survivor);
   const detached = reply('$reply', 300, 'Use the wooden planter');
   const read = createCheckpointRoomReader(room, ME);
-  const merged = read(saved, live, { root: event, reply: detached }).entry!;
-  expect(merged.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
-  expect(checkpointFact(room, live, true, saved, { entry: merged })).toMatchObject({
+  const merged = read(saved, live, { root: event, reply: detached });
+  expect(merged.entry!.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
+  expect(merged.next?.fact).toMatchObject({
     replyId: '$survivor',
     replyCount: 1,
     presentation: { preview: 'Use the clay pot' },
@@ -163,7 +164,7 @@ it('takes the surviving server preview instead of a detached reply after a count
     root: emptyRoot,
     reply: detached,
   }).entry!;
-  expect(checkpointFact(emptyRoom, empty, true, saved).replyId).toBeUndefined();
+  expect(createCheckpointRoomReader(emptyRoom, ME)(saved, empty).next?.fact.replyId).toBeUndefined();
   expect(matchesThreadPeopleFilter(afterLastReply.threadRecord, [ME])).toBe(false);
 });
 
@@ -171,9 +172,9 @@ it('keeps the saved name until a member profile supplies a current one', () => {
   const room = setup();
   const restored = { root: root(), reply: reply('$reply', 302, 'Use the wooden planter') };
   const read = () => createCheckpointRoomReader(room, ME)(saved, undefined, restored).entry!;
-  expect(checkpointFact(room, read(), true).presentation?.senderName).toBe('Garden Writer');
+  expect(captureLive(room, read()).presentation?.senderName).toBe('Garden Writer');
   setWriterName(room, 'Garden Planner');
-  expect(checkpointFact(room, read(), true).presentation?.senderName).toBe('Garden Planner');
+  expect(captureLive(room, read()).presentation?.senderName).toBe('Garden Planner');
 });
 
 it('projects current room tags including an explicit clear, then honors removal', () => {
@@ -226,7 +227,7 @@ it('names the earlier reply and its edit when a newer title notice is not the pr
       visibleReplyEvents: [preview, title],
     })
   );
-  const fact = checkpointFact(room, live, true);
+  const fact = captureLive(room, live);
   expect(fact).toMatchObject({
     replyId: '$reply',
     titleId: '$title',
@@ -265,13 +266,13 @@ it('keeps a standalone root edit until live catches up and persists the newer re
   const edited = root();
   edited.makeReplaced(makeEdit('$correction', 200, 'Plant the rosemary'));
   const snapshot = (event: MatrixEvent) => liveEntry(room, event);
-  const fact = checkpointFact(room, snapshot(edited), false);
+  const fact = captureLive(room, snapshot(edited));
   const read = createCheckpointRoomReader(room, ME);
   for (const local of [undefined, { root: edited }]) {
     const live = snapshot(unedited);
     const merged = read(fact, live, local);
     expect(merged.entry?.summaryText).toBe('Plant the rosemary');
-    expect(checkpointFact(room, live, false, fact, merged).rootEdit).toEqual({
+    expect(merged.next?.fact.rootEdit).toEqual({
       eventId: '$correction',
       ts: 200,
     });
@@ -287,7 +288,7 @@ it('saves the name shown after member hydration without rebuilding the live inde
   const live = listRoot(room, root(), reply('$reply', 300, 'Use the wooden planter'));
   expect(live.threadRecord.presentation.lastSenderDisplayName).toBe(WRITER);
   setWriterName(room, 'Garden Writer');
-  const fact = checkpointFact(room, live, true);
+  const fact = captureLive(room, live);
   const restored = createCheckpointRoomReader(setup(), ME)(fact, undefined, undefined).entry!;
   expect(restored.threadRecord.presentation.lastSenderDisplayName).toBe('Garden Writer');
 });

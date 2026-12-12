@@ -2,7 +2,7 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
-import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
   ME,
@@ -13,6 +13,7 @@ import {
   reply,
   listRoot,
   liveEntry,
+  captureLive,
   saved,
   enableEncryption,
   decrypted,
@@ -25,7 +26,7 @@ it.each(['readable', 'without its key'] as const)(
     const detached = decrypted(reply('$reply', 300, 'Use the wooden planter'));
     const warm = setup();
     enableEncryption(warm);
-    const saved = checkpointFact(warm, listRoot(warm, event, detached, 4), true);
+    const saved = captureLive(warm, listRoot(warm, event, detached, 4));
     expect(saved.replyId).toBe('$reply');
     expect(saved).not.toHaveProperty('presentation');
 
@@ -43,7 +44,7 @@ it.each(['readable', 'without its key'] as const)(
     expect(merged.entry?.threadRecord.presentation.latestReplyPreviewText).toBe(
       survivorState === 'readable' ? 'Use the clay pot' : undefined
     );
-    const next = checkpointFact(room, live, true, saved, merged);
+    const next = merged.next!.fact;
     expect(next.replyId).toBe('$survivor');
     expect(next).not.toHaveProperty('presentation');
   }
@@ -60,7 +61,7 @@ it('keeps the selected encrypted title when a weaker title replays before or out
   const old = setup();
   enableEncryption(old);
   const newer = title('$new-title', 300, 'Planters');
-  const fact = checkpointFact(old, listRoot(old, decrypted(root()), newer), true);
+  const fact = captureLive(old, listRoot(old, decrypted(root()), newer));
   const room = setup();
   enableEncryption(room);
   const live = listRoot(room, decrypted(root()), title('$old-title', 200, 'Old plan'));
@@ -68,7 +69,7 @@ it('keeps the selected encrypted title when a weaker title replays before or out
   for (const local of [{ title: newer }, undefined]) {
     const projection = read(fact, live, local);
     if (local) expect(projection.entry?.summaryText).toBe('Planters');
-    const saved = checkpointFact(room, live, true, fact, projection);
+    const saved = projection.next!.fact;
     expect(saved).toMatchObject({ titleId: '$new-title', titleTs: 300 });
     expect(JSON.stringify(saved)).not.toMatch(/Planters|presentation|search/);
   }
@@ -90,7 +91,7 @@ it.each(['own reply', 'mention'] as const)(
     enableEncryption(warm);
     const live = listRoot(warm, event, detached);
     expect(live.isForUser).toBe(true);
-    const saved = checkpointFact(warm, live, true);
+    const saved = captureLive(warm, live);
     expect(saved).not.toHaveProperty('presentation');
     expect(JSON.stringify(saved)).not.toContain('Plant them together');
 
@@ -131,7 +132,7 @@ it.each(['own reply', 'mention'] as const)(
         }).orderedKeys
       ).toEqual(kind === 'own reply' ? [offscreen.key] : []);
     }
-    expect(checkpointFact(cold, offscreen, true, saved)).toMatchObject({
+    expect(read(saved, offscreen).next?.fact).toMatchObject({
       ownReplyId: kind === 'own reply' ? '$reply' : undefined,
     });
     cold.redactedBundledEdits.add('$reply');
@@ -176,7 +177,7 @@ it('matches For Me from a locally decrypted root by the viewer without a live en
     { root: encrypted }
   );
   expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });
-  expect(checkpointFact(room, merged.entry!, false)).not.toHaveProperty('presentation');
+  expect(captureLive(room, merged.entry!)).not.toHaveProperty('presentation');
 });
 
 it('does not reconstruct earlier plaintext in a room that is now encrypted', () => {
@@ -184,7 +185,7 @@ it('does not reconstruct earlier plaintext in a room that is now encrypted', () 
   const event = root();
   const live = liveEntry(room, event);
   enableEncryption(room);
-  expect(checkpointFact(room, live, true)).not.toHaveProperty('presentation');
+  expect(captureLive(room, live)).not.toHaveProperty('presentation');
   expect(
     createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }).entry?.threadRecord
       .presentation.rootPreviewText
@@ -197,7 +198,7 @@ it('keeps text-free unread and sender evidence outside the viewport until the cu
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
   enableEncryption(room);
   const live = liveEntry(room, event);
-  const fact = checkpointFact(room, live, false);
+  const fact = captureLive(room, live);
   expect(fact).toMatchObject({ senderId: WRITER, rootTs: 100, unread: true });
   expect(JSON.stringify(fact)).not.toContain('lavender');
   const cold = setup();
