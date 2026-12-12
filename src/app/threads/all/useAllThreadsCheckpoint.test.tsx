@@ -1586,15 +1586,15 @@ it('keeps the saved-sync root but clears its only reply after an empty complete 
 });
 
 it.each([
-  ['hydrated', true],
-  ['hydrated', false],
-  ['offscreen before restore', true],
-  ['offscreen after restore', true],
+  ['hydrated', true, false],
+  ['hydrated', false, false],
+  ['offscreen before restore', true, false],
+  ['offscreen after restore', true, false],
   ['offscreen after restore', true, true],
   ['hydrated', false, true],
 ] as const)(
   'retains a newer synced root edit (%s, mentions viewer: %s, indexed: %s)',
-  async (mode, mentions, indexed = false) => {
+  async (mode, mentions, indexed) => {
     const { mx, page, roomById, entry, reportViewport } = setup(false, 'Harvest the plums');
     const room = roomById.get(ORCHARD)!;
     const rootId = '$detached-edit-root';

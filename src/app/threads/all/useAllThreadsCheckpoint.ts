@@ -448,21 +448,15 @@ export function useAllThreadsCheckpoint({
       const membersLoaded = bucket?.membersLoaded ?? room.membersLoaded();
       const indexed = hasCheckpointThreadEvidence(room, id, row?.fact);
       if (
-        row?.fact.indexed === indexed && matchesObservation(previous, entry, summary, membersLoaded)
+        row?.fact.indexed === indexed &&
+        matchesObservation(previous, entry, summary, membersLoaded)
       )
         continue;
       const projection = row && bucket?.rows.get(row.fact)?.result;
       const local = projection?.local;
       const thread = room.getThread(id);
       const evidence = projection?.evidence ?? replyEvidence(thread, entry, row?.fact);
-      const captured = checkpointFact(
-        room,
-        entry,
-        indexed,
-        row?.fact,
-        projection,
-        evidence
-      );
+      const captured = checkpointFact(room, entry, indexed, row?.fact, projection, evidence);
       const signals =
         (local || thread) &&
         getThreadSignalsReader(mx).read(room, projection?.entry ?? entry, userId, now, local);

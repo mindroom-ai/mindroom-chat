@@ -78,7 +78,8 @@ export const replyEvidence = (
   const complete =
     omissionProvesZero ||
     (thread?.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward) ===
-      null && hasLoadedEveryThreadReply(thread));
+      null &&
+      hasLoadedEveryThreadReply(thread));
   const point = fact?.confirmedCount;
   const retained =
     point && fact?.replyCount !== undefined
