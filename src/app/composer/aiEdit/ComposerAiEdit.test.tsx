@@ -26,7 +26,7 @@ import type {
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
 import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
-import { Anchor } from './ComposerAiEdit.css';
+import { Anchor, Docked, PhoneSelection } from './ComposerAiEdit.css';
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
 
@@ -118,6 +118,7 @@ async function mount({
   status = Response.json(enabled),
   voice,
   phone = true,
+  hasFloatingUploadBoard = false,
   statusProbe,
   initialDraft,
   ownerKey,
@@ -127,6 +128,7 @@ async function mount({
   status?: Response;
   voice?: DictationTranscriber;
   phone?: boolean;
+  hasFloatingUploadBoard?: boolean;
   statusProbe?: () => Response | Promise<Response>;
   initialDraft?: Descendant[];
   ownerKey?: string;
@@ -180,7 +182,12 @@ async function mount({
             />
           </Profiler>
         )}
-        <ComposerAiEdit ai={ai} phone={phoneLayout} floating />
+        <ComposerAiEdit
+          ai={ai}
+          phone={phoneLayout}
+          floating
+          hasFloatingUploadBoard={hasFloatingUploadBoard}
+        />
         <div>
           <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
             <ComposerAiEdit ai={ai} phone={phoneLayout} />
@@ -928,6 +935,32 @@ it('stops at the 25-second cap and automatically sends the captured voice instru
   expect(body()).toMatchObject({ instruction: 'Make it formal.', target_text: 'rough' });
   expect(content()).toBe('A unpolished sentence.');
 });
+
+it.each([false, true])(
+  'docks a failed phone rewrite without replacing its focused button (floating uploads: %s)',
+  async (hasFloatingUploadBoard) => {
+    const { select, editable, content } = await mount({ hasFloatingUploadBoard });
+    let fail!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        fail = resolve;
+      })
+    );
+    await select(2, 7);
+    await click('Fix');
+    const cancel = find('Cancel')!;
+    const group = cancel.closest('[role="group"]')!;
+    expect(group.className).toContain(hasFloatingUploadBoard ? Docked : PhoneSelection);
+    await act(async () => cancel.focus());
+    await act(async () => fail(new Response(null, { status: 500 })));
+    expect(find('Dismiss')).toBe(cancel);
+    expect(document.activeElement).toBe(cancel);
+    expect(group.classList.contains(Docked)).toBe(true);
+    await click('Dismiss');
+    expect(document.activeElement).toBe(editable);
+    expect(content()).toBe('A rough sentence.');
+  }
+);
 
 it('recovers failed rewrites and aborts late results when the composer switches rooms', async () => {
   const { render, content, editable } = await mount();

@@ -349,10 +349,12 @@ export function ComposerAiEdit({
   ai,
   phone,
   floating = false,
+  hasFloatingUploadBoard = false,
 }: {
   ai: AiEdit;
   phone: boolean;
   floating?: boolean;
+  hasFloatingUploadBoard?: boolean;
 }) {
   const { t } = useTranslation();
   const prompt = useRef<HTMLInputElement>(null);
@@ -363,6 +365,8 @@ export function ComposerAiEdit({
   }, []);
   const { panel } = ai;
   if (!panel || floating !== ('floating' in panel && panel.floating)) return null;
+  // Dock without replacing the status node: errors may wrap, and uploads need their own space.
+  const floatStatus = floating && panel.kind !== 'error' && !hasFloatingUploadBoard;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
@@ -373,7 +377,7 @@ export function ComposerAiEdit({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
       className={classNames(
-        floating ? css.PhoneSelection : css.Docked,
+        floatStatus ? css.PhoneSelection : css.Docked,
         (floating || phone) && css.Phone,
         panel.kind === 'prompt' && css.Prompt
       )}

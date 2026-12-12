@@ -1376,7 +1376,12 @@ export function RoomInput({
           phone={phone}
         />
       )}
-      <ComposerAiEdit ai={aiEdit} phone={phone} floating />
+      <ComposerAiEdit
+        ai={aiEdit}
+        phone={phone}
+        floating
+        hasFloatingUploadBoard={stagedDraftKey === undefined && !!attachments.board}
+      />
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
