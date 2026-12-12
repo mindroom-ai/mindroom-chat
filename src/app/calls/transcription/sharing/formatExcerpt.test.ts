@@ -18,8 +18,10 @@ import {
 
 const draft = { title: 'Call excerpt', note: '', selectedIndices: new Set([2, 0, 1]) };
 const eventHash = `$${'Ab0+/'.repeat(8)}abc`;
+const roomHash = `!${'Ab0_-'.repeat(8)}abc`;
 const standaloneIds = [
   '$legacy:example.org',
+  '$legacy:server',
   '$another:[::1]:8448',
   '$local:localhost',
   eventHash,
@@ -128,6 +130,21 @@ describe('excerpt formatting', () => {
     expect(result.formatted_body).toContain('<p>See ([redacted]).</p>');
   });
 
+  it('redacts copied links for both source and other aliases with commas', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const alias = '#handoff,confidential-team:example.org';
+    seedState(room, 'm.room.canonical_alias', { alias });
+    const copyLink = getMatrixToRoom(alias);
+    const otherLink = getMatrixToRoom('#handoff,team:example.org');
+    expect(copyLink).toContain('/%23handoff,confidential-team:example.org');
+    const note = `See ${copyLink} or ${otherLink},team@example.org.`;
+    const result = formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+    expect(result.body).toContain(String.raw`See \[redacted\] or \[redacted\],team@example.org.`);
+    expect(result.formatted_body).toContain(
+      '<p>See [redacted] or [redacted],team@example.org.</p>'
+    );
+  });
+
   it.each([
     [
       'raw and encoded standalone IDs',
@@ -135,9 +152,14 @@ describe('excerpt formatting', () => {
       standaloneIds.flatMap(() => ['[redacted]', '[redacted]']).join(', '),
     ],
     [
-      'currency, spoken tags, and strings that are not bounded event IDs',
-      `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol and ${eventHash}x.`,
-      `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol and ${eventHash}x.`,
+      'currency, spoken tags, and strings that are not bounded opaque IDs',
+      `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol, ${roomHash}x and ${eventHash}x.`,
+      `Pay $25, $100.50, $5:30 or $25:00. Keep #tag:word #1/#2:abc Wow!!!:lol, ${roomHash}x and ${eventHash}x.`,
+    ],
+    [
+      'emphasized opaque IDs',
+      `See _${roomHash}_ and _${eventHash}_.`,
+      'See _[redacted]_ and _[redacted]_.',
     ],
     [
       'whole encoded permalinks, without decoding surrounding text',
@@ -154,6 +176,26 @@ describe('excerpt formatting', () => {
       'a link followed by a comma and an email address',
       'See https://matrix.to/#/!source:example.org,team@example.org.',
       'See [redacted],team@example.org.',
+    ],
+    [
+      'an app route with comma-separated routing servers',
+      `See ${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=example.org,relay.example.org.`,
+      'See [redacted].',
+    ],
+    [
+      'routing servers followed by a comma and an email address',
+      `See ${window.location.origin}${getHomeRoomPath(SOURCE)}?viaServers=example.org,relay.example.org,team@example.org.`,
+      'See [redacted],team@example.org.',
+    ],
+    [
+      'a whole encoded route URL followed by another address',
+      `See ${encodeURIComponent(`https://chat.example.org${getHomeRoomPath(SOURCE)}?viaServers=example.org,relay.example.org`)},!other:example.org.`,
+      'See [redacted],[redacted].',
+    ],
+    [
+      'a link followed by a comma and another link',
+      `See https://matrix.to/#/${SOURCE},https://matrix.to/#/!other:example.org.`,
+      'See [redacted],[redacted].',
     ],
     [
       'an event permalink with routing parameters followed by a semicolon',
@@ -214,7 +256,7 @@ describe('excerpt formatting', () => {
       'Call duration: 2 min',
       expected,
     ]);
-    const unescapedBody = result.body.replace(/\\([()[\]{}#$])/gu, '$1');
+    const unescapedBody = result.body.replace(/\\([()[\]{}#$_])/gu, '$1');
     expect(unescapedBody).toBe(`### Call excerpt\n\nCall duration: 2 min\n\n${expected}`);
   });
 

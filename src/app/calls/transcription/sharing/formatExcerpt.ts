@@ -24,16 +24,20 @@ export type ExcerptContent = {
 };
 
 const ID_START = String.raw`(?<![\p{L}\p{N}.%+$@-])`;
-const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'()-]{1,255}`;
+const ID_LOCALPART = String.raw`[\p{L}\p{N}._=+/'(),-]{1,255}`;
 const HOST_LABEL = String.raw`[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?`;
 const QUALIFIED_HOST = String.raw`(?:\[[\da-f.]*:[\da-f:.]*\]|localhost|${HOST_LABEL}(?:\.${HOST_LABEL})+)`;
-// Accept single-label hosts for users and rooms, but not for spoken tags or prices.
+const SERVER_NAME = new RegExp(
+  String.raw`^(?:${QUALIFIED_HOST}|${HOST_LABEL})(?::\d{1,5})?$`,
+  'iu'
+);
+// Accept single-label hosts for users, rooms and legacy events, but not spoken tags or prices.
 const MATRIX_ID = new RegExp(
-  String.raw`${ID_START}(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!]${ID_LOCALPART}:(?!\d+(?![a-z\d-]))${HOST_LABEL})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`,
+  String.raw`${ID_START}(?:[@!#$]${ID_LOCALPART}:${QUALIFIED_HOST}|[@!$]${ID_LOCALPART}:(?!\d+(?![a-z\d-]))${HOST_LABEL})(?::\d{1,5})?(?![\p{L}\p{N}%@-]|\.[\p{L}\p{N}-]|:\d)`,
   'giu'
 );
 const OPAQUE_ID = new RegExp(
-  String.raw`${ID_START}(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![\p{L}\p{N}%+/_-])`,
+  String.raw`${ID_START}(?:![A-Za-z0-9_-]{43}|\$[A-Za-z0-9+/_-]{43})(?![\p{L}\p{N}%+/-])`,
   'gu'
 );
 const HTTP_START = String.raw`https?(?:://|%3a%2f%2f)`;
@@ -45,8 +49,8 @@ const LINK_START = new RegExp(
   'giu'
 );
 const ADDRESS_START = new RegExp(`${ID_START}(?:[@!#$]|%40|%21|%23|%24)`, 'giu');
-const LINK_BREAK = /[\s<>"`,;\u2013\u2014\u2018\u2019\u201c\u201d]/u;
-const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[!?]`, 'u');
+const LINK_BREAK = /[\s<>"`;\u2013\u2014\u2018\u2019\u201c\u201d]/u;
+const ADDRESS_BREAK = new RegExp(`${LINK_BREAK.source}|[,!?]`, 'u');
 const TRAILING_PROSE = /[.,;:!?']/u;
 const BRACKETS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
 
@@ -63,6 +67,10 @@ const decodeAddress = (text: string): string => {
     return text;
   }
 };
+
+// Decode a whole encoded URL before splitting it, but keep escapes in ordinary URLs.
+const decodeLink = (token: string): string =>
+  /^(?:https?|matrix)%3a/iu.test(token) ? decodeAddress(token) : token;
 
 // Keep balanced punctuation in a link, but stop at a bracket that belongs to the prose.
 const tokenEnd = (text: string, start: number, breakAt: RegExp): number => {
@@ -84,14 +92,16 @@ const redactTokens = (
   starts: RegExp,
   breakAt: RegExp,
   replacement: string,
-  isPrivate: (token: string, match: RegExpExecArray) => boolean
+  isPrivate: (token: string, match: RegExpExecArray) => boolean,
+  tokenLength?: (token: string) => number
 ): string => {
   const tokens = new RegExp(starts);
   let result = '';
   let cursor = 0;
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
     const start = match.index;
-    const end = tokenEnd(text, tokens.lastIndex, breakAt);
+    const untrimmed = tokenEnd(text, tokens.lastIndex, breakAt);
+    const end = tokenLength ? start + tokenLength(text.slice(start, untrimmed)) : untrimmed;
     tokens.lastIndex = end;
     if (isPrivate(text.slice(start, end), match)) {
       result += text.slice(cursor, start) + replacement;
@@ -120,6 +130,30 @@ const addressRedactor = (room: Room) => {
     );
   };
 
+  const linkLength = (token: string): number => {
+    const link = decodeLink(token);
+    // When decoding changed the length, trim at the original comma offset.
+    const rawCommas = /,|%2c/giu;
+    for (const { index } of link.matchAll(/,/gu)) {
+      const end = link === token ? index : (rawCommas.exec(token)?.index ?? token.length);
+      const before = link.slice(0, index);
+      const after = link.slice(index + 1);
+      if (before.includes('?')) {
+        const server = decodeAddress(after.split(/[,&#]|%2c/iu, 1)[0] ?? '');
+        if (!/^[^?]*\?(?:[^#]*&)?viaServers=[^&#]*$/u.test(before) || !SERVER_NAME.test(server))
+          return end;
+      } else {
+        const path = before.replace(/^matrix:(?:r|room)\//iu, '#');
+        const segment = path.slice(path.lastIndexOf('/') + 1);
+        const combined = decodeAddress(`${segment},${after.split(/[/?]/u, 1)[0] ?? ''}`);
+        // The first comma after the server starts prose, not part of the address.
+        const address = /^[^:]+:[^,]*/u.exec(combined)?.[0] ?? combined;
+        if (isMatrixAddress(segment) || !isMatrixAddress(address)) return end;
+      }
+    }
+    return token.length;
+  };
+
   return (text: string, replacement: string) => {
     // Redact the whole URL, including thread/event IDs and routing parameters. Classify
     // decoded path segments so both Copy Link and section/space routes are covered.
@@ -130,13 +164,13 @@ const addressRedactor = (room: Room) => {
       replacement,
       (token, [, matrixLink]) => {
         if (matrixLink !== undefined) return true;
-        // Decode a whole encoded URL before splitting it, but keep escapes in ordinary URLs.
-        const link = /^https?%3a/i.test(token) ? decodeAddress(token) : token;
+        const link = decodeLink(token);
         return (
           testMatrixTo(link, { allowExtraParams: true }) ||
           link.split(/[/?]/).slice(3).some(isMatrixAddress)
         );
-      }
+      },
+      linkLength
     );
     return redactTokens(
       withoutLinks,
