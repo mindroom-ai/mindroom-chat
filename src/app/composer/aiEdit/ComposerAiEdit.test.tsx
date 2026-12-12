@@ -25,7 +25,12 @@ import type {
 } from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
-import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
+import {
+  AiEditSelectionPill,
+  AiEditSparkle,
+  ComposerAiEdit,
+  useAiEditStatusActions,
+} from './ComposerAiEdit';
 import { Anchor } from './ComposerAiEdit.css';
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
@@ -166,6 +171,7 @@ async function mount({
       trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
     });
+    const statusActions = useAiEditStatusActions(ai.panel);
     return (
       <div ref={container} className={Anchor}>
         {!ai.panel && ai.selection && (
@@ -179,10 +185,10 @@ async function mount({
             />
           </Profiler>
         )}
-        {phoneLayout && <ComposerAiEdit ai={ai} phone floating />}
+        {phoneLayout && <ComposerAiEdit ai={ai} phone floating statusActions={statusActions} />}
         <div>
           <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
-            <ComposerAiEdit ai={ai} phone={phoneLayout} />
+            <ComposerAiEdit ai={ai} phone={phoneLayout} statusActions={statusActions} />
             <div data-composer-editor-scrollport>
               <Editable onKeyDown={ai.onKeyDown} scrollSelectionIntoView={() => undefined} />
             </div>
@@ -837,7 +843,7 @@ it('reserves the microphone, retries empty speech, and sends the spoken text as 
   expect(host.textContent).toContain('Voice edit applied to selection');
 });
 
-it('keeps Escape in the bar after Apply moves focus from Apply to Cancel', async () => {
+it('keeps Escape in the bar after Apply and across responsive layout changes', async () => {
   capture.mockImplementation(async ({ onFrame }) => {
     onFrame(new Float32Array([0.1]));
     return { dispose: vi.fn(), stopAndFlush: async () => undefined };
@@ -845,17 +851,25 @@ it('keeps Escape in the bar after Apply moves focus from Apply to Cancel', async
   const transcribe = vi
     .fn<DictationTranscriber['transcribe']>()
     .mockImplementation(() => new Promise(() => undefined));
-  const { select, editable } = await mount({ voice: { transcribe } });
+  const { select, editable, render } = await mount({ voice: { transcribe } });
   await select(2, 7);
   await click('Voice edit');
   expect(document.activeElement).toBe(find('Apply'));
+  await render(undefined, false, undefined, false);
+  expect(document.activeElement).toBe(find('Apply'));
+  await act(async () => editable.focus());
+  await render();
+  expect(document.activeElement).toBe(editable);
   await click('Apply');
   expect(host.textContent).toContain('Transcribing');
-  const cancel = find('Cancel')!;
-  expect(document.activeElement).toBe(cancel);
+  expect(document.activeElement).toBe(find('Cancel'));
   const signal = transcribe.mock.calls[0]?.[2];
   expect(signal?.aborted).toBe(false);
-  await key(cancel, 'Escape');
+  for (const phoneLayout of [false, true]) {
+    await render(undefined, false, undefined, phoneLayout);
+    expect(document.activeElement).toBe(find('Cancel'));
+  }
+  await key(find('Cancel')!, 'Escape');
   expect(signal?.aborted).toBe(true);
   expect(find('Cancel')).toBeUndefined();
   expect(document.activeElement).toBe(editable);

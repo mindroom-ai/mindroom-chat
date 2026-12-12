@@ -118,7 +118,12 @@ import {
 } from './useRoomInputUploadTransport';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { VoiceMessageIcon } from './voice/VoiceMessageIcon';
-import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './aiEdit/ComposerAiEdit';
+import {
+  AiEditSelectionPill,
+  AiEditSparkle,
+  ComposerAiEdit,
+  useAiEditStatusActions,
+} from './aiEdit/ComposerAiEdit';
 import { Anchor as AiEditAnchor } from './aiEdit/ComposerAiEdit.css';
 import { useComposerAiEdit } from './aiEdit/useComposerAiEdit';
 import { useRoomInputDictation } from './dictation/useRoomInputDictation';
@@ -691,6 +696,7 @@ export function RoomInput({
     transcriber: dictation.instructionTranscriber,
     canStartInstruction: dictation.canStartInstruction,
   });
+  const aiEditStatusActions = useAiEditStatusActions(aiEdit.panel);
   const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
 
   // Every text message says what MindRoom does with it should it arrive while an agent replies
@@ -1375,7 +1381,7 @@ export function RoomInput({
           phone={phone}
         />
       )}
-      {phone && <ComposerAiEdit ai={aiEdit} phone floating />}
+      {phone && <ComposerAiEdit ai={aiEdit} phone floating statusActions={aiEditStatusActions} />}
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
@@ -1394,7 +1400,7 @@ export function RoomInput({
         onPaste={attachments.onPaste}
         top={
           <>
-            <ComposerAiEdit ai={aiEdit} phone={phone} />
+            <ComposerAiEdit ai={aiEdit} phone={phone} statusActions={aiEditStatusActions} />
             {replyDraft ? (
               <RoomInputReplyPreview
                 room={room}
