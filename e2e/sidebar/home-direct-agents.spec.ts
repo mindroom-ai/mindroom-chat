@@ -15,16 +15,14 @@ import {
   registerAgentAccount,
   sendRoomMessage,
   sendStateEvent,
+  sendThreadInRoom,
   setAccountData,
 } from '../helpers/matrix';
+import { openThreadsCategory } from '../helpers/threadsCategory';
 
-// Slack-style Home sidebar: Search -> Rooms (+ inline Add rooms menu) -> Spaces -> Direct messages
-// (1:1 human DM with unread, group DM with count avatar, self-DM "you", local draft pencil) ->
-// Agents (@mindroom_* agent rows opening in /home/...). Also verifies collapsing Direct messages /
-// Agents shows quiet unread dots and turning off Direct Messages in Settings -> Sidebar hides the
-// rail button, adds Direct Messages to Home Options, and rolls DM unread onto Home's rail badge.
-// Set HOME_DIRECT_AGENTS_SHOTS=<directory> to save home-expanded.png, home-collapsed.png, and
-// settings-rail-off.png.
+// Home tabs preserve all DM and agent rows and their actions. Filters and inactive-tab unread
+// indicators stay scoped, while the optional Direct Messages rail shortcut still works separately.
+// Set HOME_DIRECT_AGENTS_SHOTS=<directory> for Home tab and rail preference screenshots.
 const PASSWORD = 'home-direct-agents-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.HOME_DIRECT_AGENTS_SHOTS;
@@ -59,12 +57,12 @@ const captureShot = async (page: Page, name: string) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
-test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and supports hiding the Direct Messages rail tab', async ({
+test('browses and filters Home lists without losing conversations or Direct Messages rail preferences', async ({
   page,
 }) => {
   test.setTimeout(240_000);
 
-  // Register invented personas and 7 invented agents (exceeding the 6-item Agents compact cap).
+  // Register invented personas and 7 invented agents.
   const agentSpecs = [
     { slug: 'dev', name: 'DevAgent', role: 'Builds features' },
     { slug: 'researcher', name: 'Researcher', role: 'Answers research questions' },
@@ -121,6 +119,9 @@ test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and
   const groupDm = await createDm([liam.userId, sora.userId]);
   const selfDm = await createDm(undefined, 'Maya Patel');
   const devDm = await createDm([devAgent.userId]);
+  const fillerDms = await Promise.all(
+    Array.from({ length: 18 }, (_, index) => createDm(undefined, `Filler DM ${index}`))
+  );
 
   await Promise.all([
     ...agents.map((agent) => joinRoom(HOMESERVER, agent.accessToken, general)),
@@ -141,7 +142,7 @@ test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and
   await setAccountData(HOMESERVER, viewer.accessToken, viewer.userId, 'm.direct', {
     [liam.userId]: [liamDm, groupDm],
     [sora.userId]: [groupDm],
-    [viewer.userId]: [selfDm],
+    [viewer.userId]: [selfDm, ...fillerDms],
     [devAgent.userId]: [devDm],
   });
 
@@ -163,10 +164,11 @@ test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and
   const agentsSection = nav.getByTestId('home-agents-section');
 
   await expect(roomsSection).toBeVisible({ timeout: 30_000 });
-  await expect(dmSection).toBeVisible({ timeout: 30_000 });
-  await expect(agentsSection).toBeVisible({ timeout: 30_000 });
+  const tab = (label: string) => nav.getByRole('tab', { name: new RegExp(`^${label}(?:,|$)`) });
+  await expect(dmSection).toHaveCount(0);
+  await expect(agentsSection).toHaveCount(0);
 
-  // 1. Populated Home renders Search -> Rooms (+ Add rooms) -> Spaces -> Direct messages -> Agents.
+  // Populated Home keeps Search, room actions and spaces in the Rooms tab.
   await expect(nav.locator('[data-home-room-action="create"]')).toHaveCount(0);
   await expect(nav.locator('[data-home-room-action="join"]')).toHaveCount(0);
   const addRoomsBtn = nav.locator('[data-home-room-action="add"]');
@@ -179,6 +181,11 @@ test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and
   await expect(page.locator('[data-home-room-action="create"]')).toHaveCount(0);
   await expect(addRoomsBtn).toBeFocused();
 
+  await expect(nav.locator(`button[data-category-id="home|space|${engineering}"]`)).toBeVisible();
+  await expect(nav.locator(`button[data-category-id="home|space|${product}"]`)).toBeVisible();
+  await tab('Rooms').press('ArrowRight');
+  await expect(tab('DMs')).toBeFocused();
+  await expect(tab('DMs')).toHaveAttribute('aria-selected', 'true');
   // Verify Direct messages chrome: 1:1 human DM, group DM count badge (3), and self-DM "you" tag.
   const liamRow = roomLink(dmSection, liamDm);
   const groupRow = roomLink(dmSection, groupDm);
@@ -193,54 +200,74 @@ test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and
   await expect(composer).toBeVisible({ timeout: 30_000 });
   await composer.click();
   await page.keyboard.type('Draft note for design sync');
+  await tab('Rooms').click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+    .toBe(`/home/${groupDm}`);
   await roomLink(nav, general).click();
+  await tab('DMs').click();
   await page.mouse.move(0, 0);
-  await expect(groupRow.locator('[data-draft-indicator="true"]')).toBeVisible({ timeout: 15_000 });
-
-  // Verify Engineering and Product spaces sit between Rooms and Direct messages, and Agents caps at 5 + Show all (7).
-  await expect(nav.locator(`button[data-category-id="home|space|${engineering}"]`)).toBeVisible();
-  await expect(nav.locator(`button[data-category-id="home|space|${product}"]`)).toBeVisible();
-  const devRow = roomLink(agentsSection, devDm);
-  await expect(agentsSection.getByText('Researcher', { exact: true })).toBeVisible({
-    timeout: 30_000,
+  await expect(groupRow.locator('[data-draft-indicator="true"]')).toBeVisible({
+    timeout: 15_000,
   });
-  await expect(devRow).toBeVisible({ timeout: 30_000 });
-  await expect(devRow).toContainText('DevAgent');
-  const agentsCapToggle = agentsSection.locator('[data-home-agents-action="toggle-all"]');
-  await expect(agentsCapToggle).toHaveText('Show all (7)', { timeout: 30_000 });
-  await expect(agentsSection.getByText('TriageBot', { exact: true })).toHaveCount(0);
-  await captureShot(page, 'home-expanded');
 
-  await agentsCapToggle.click();
-  await expect(agentsCapToggle).toHaveText('Show less');
+  const dmFilter = nav.getByRole('textbox', { name: 'Filter direct messages' });
+  await dmFilter.fill('Liam');
+  await expect(liamRow).toBeVisible();
+  await expect(selfRow).toHaveCount(0);
+  await tab('Agents').click();
+  const devRow = roomLink(agentsSection, devDm);
+  await expect(devRow).toContainText('DevAgent');
   await expect(agentsSection.getByText('TriageBot', { exact: true })).toBeVisible();
-  await agentsCapToggle.click();
-  await expect(agentsCapToggle).toHaveText('Show all (7)');
-  await expect(agentsSection.getByText('TriageBot', { exact: true })).toHaveCount(0);
+  await captureShot(page, 'home-expanded');
+  const agentFilter = nav.getByRole('textbox', { name: 'Filter agents' });
+  await agentFilter.fill('releasebot');
+  await expect(agentsSection.getByText('ReleaseBot', { exact: true })).toBeVisible();
+  await expect(devRow).toHaveCount(0);
+  const roomUrl = page.url();
+  await railNav(page).getByRole('button', { name: 'Collapse navigation panel' }).click();
+  await expect(nav).toHaveCount(0);
+  await railNav(page).getByRole('button', { name: 'Expand navigation panel' }).click();
+  await expect(page).toHaveURL(roomUrl);
+  await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
+  await expect(agentFilter).toHaveValue('releasebot');
+  await tab('DMs').click();
+  await expect(dmFilter).toHaveValue('Liam');
+  await tab('Agents').click();
+  await expect(agentFilter).toHaveValue('releasebot');
+  await agentFilter.fill('this agent does not exist');
+  await expect(agentsSection.getByText('No results')).toBeVisible();
+  await agentFilter.press('Escape');
+  await expect(agentFilter).toHaveValue('');
 
   await devRow.click();
   await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${devDm}`);
   await expect(nav).toBeVisible();
-  await expect(devRow).toHaveAttribute('aria-current', 'page');
+  await expect(devRow.locator('xpath=..')).toHaveAttribute('data-selected', 'true');
 
-  // Return to general so neither Liam's DM nor DevAgent's DM is selected, then send a fresh agent DM
-  // message so both Direct messages and Agents have unread items when collapsed.
+  // While browsing Rooms the inactive people tabs retain their unread roll-up.
+  await tab('Rooms').click();
   await roomLink(nav, general).click();
   await sendRoomMessage(HOMESERVER, devAgent.accessToken, devDm, {
     msgtype: 'm.text',
     body: 'Follow-up ready in Agents.',
   });
-
-  // 2. Collapsing Direct messages and Agents reveals quiet unread dots on their headers.
-  const dmHeader = dmSection.locator('button[data-category-id="mindroom|home-direct"]');
-  const agentsHeader = agentsSection.locator('button[data-category-id="mindroom|home-agents"]');
-  await dmHeader.click();
-  await agentsHeader.click();
-  await expect(dmHeader).toHaveAttribute('aria-expanded', 'false');
-  await expect(agentsHeader).toHaveAttribute('aria-expanded', 'false');
-  await expect(dmHeader.locator('[data-unread]')).toHaveCount(1, { timeout: 20_000 });
-  await expect(agentsHeader.locator('[data-unread]')).toHaveCount(1, { timeout: 20_000 });
+  await expect(tab('DMs')).toHaveAccessibleName('DMs, unread messages');
+  await expect(tab('Agents')).toHaveAccessibleName('Agents, unread messages');
   await captureShot(page, 'home-collapsed');
+
+  // Opening an agent from the real palette reveals its row even outside the Agents filter.
+  await tab('Agents').click();
+  await agentFilter.fill('releasebot');
+  await tab('Rooms').click();
+  await nav.getByRole('button', { name: 'Find anything' }).click();
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox', { name: 'Command palette' }).fill('DevAgent');
+  await palette.locator(`[role="option"][data-item-id="user:${devAgent.userId}"]`).click();
+  await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
+  await expect(agentFilter).toHaveValue('');
+  await expect(devRow.locator('xpath=..')).toHaveAttribute('data-selected', 'true');
+  await tab('Rooms').click();
 
   // 3. Turning off Direct Messages in Settings -> Sidebar hides the rail tab, adds it to Home's
   //    options menu, and rolls DM unread onto Home's rail badge.
@@ -271,4 +298,95 @@ test('renders Slack-style Rooms, Spaces, Direct messages, and Agents on Home and
   await expect(page.getByRole('menuitem', { name: 'Direct Messages', exact: true })).toBeVisible();
   await captureShot(page, 'settings-rail-off');
   await page.keyboard.press('Escape');
+
+  // On a phone, Escape clears the focused filter before it dismisses the drawer.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/home/');
+  await tab('DMs').click();
+  await dmFilter.fill('Liam');
+  await dmFilter.press('Escape');
+  await expect(dmFilter).toHaveValue('');
+  await expect(dmFilter).toBeFocused();
+  await expect(selfRow).toBeVisible();
+  await dmFilter.press('Escape');
+  await expect(nav).toBeHidden();
+
+  // Hiding the drawer over a room is not navigation: keep both queries and the active tab.
+  await page.goto(roomUrl);
+  const drawerToggle = page.getByRole('button', { name: 'Navigation', exact: true });
+  await expect(drawerToggle).toHaveAttribute('aria-expanded', 'false');
+  await drawerToggle.click();
+  await tab('DMs').click();
+  await dmFilter.fill('Liam');
+  await tab('Agents').click();
+  await agentFilter.fill('releasebot');
+  await drawerToggle.click();
+  await expect(nav).toHaveCount(0);
+  await drawerToggle.click();
+  await expect(page).toHaveURL(roomUrl);
+  await expect(tab('Agents')).toHaveAttribute('aria-selected', 'true');
+  await expect(agentFilter).toHaveValue('releasebot');
+  await tab('DMs').click();
+  await expect(dmFilter).toHaveValue('Liam');
+
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      sendThreadInRoom(HOMESERVER, viewer.accessToken, general, {
+        rootBody: `Live dock fixture ${i}`,
+        replyBody: 'Fill the Live dock while revealing People.',
+      })
+    )
+  );
+  await page.setViewportSize({ width: 1280, height: 440 });
+  await page.goto('/home/');
+  await openThreadsCategory(page);
+  await expect
+    .poll(() =>
+      nav.getByTestId('thread-nav-list').evaluate((el) => el.scrollHeight > el.clientHeight)
+    )
+    .toBe(true);
+  for (const [label, target, userId, name] of [
+    ['DMs', liamRow, liam.userId, 'Liam'],
+    ['Agents', devRow, devAgent.userId, 'DevAgent'],
+  ] as const) {
+    // eslint-disable-next-line no-await-in-loop
+    await test.step(`palette reveals ${label} below the sticky filter`, async () => {
+      await tab(label).click();
+      expect(
+        await target.evaluate((link) => {
+          const view = link.closest<HTMLElement>('[data-y-scrollbar-width]')!;
+          view.scrollTop = view.scrollHeight;
+          return (
+            link.getBoundingClientRect().bottom <=
+            view.firstElementChild!.getBoundingClientRect().bottom
+          );
+        })
+      ).toBe(true);
+      await tab('Rooms').click();
+      await nav.getByRole('button', { name: 'Find anything' }).click();
+      await palette.getByRole('combobox', { name: 'Command palette' }).fill(name);
+      await palette.locator(`[role="option"][data-item-id="user:${userId}"]`).click();
+      await expect(palette).toBeHidden();
+      await expect(target).toHaveAttribute('aria-current', 'page');
+      const shown = await target.evaluate((link) => {
+        const frame = link.closest<HTMLElement>('[data-y-scrollbar-width]')!;
+        const chrome = frame.firstElementChild!;
+        const bounds = link.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          bounds.x + bounds.width / 2,
+          bounds.y + bounds.height / 2
+        );
+        return {
+          rowTop: bounds.top,
+          rowBottom: bounds.bottom,
+          chromeBottom: chrome.getBoundingClientRect().bottom,
+          panel: frame.clientHeight,
+          offset: frame.scrollTop,
+          hit: link.contains(hit),
+        };
+      });
+      expect(shown.rowTop, JSON.stringify(shown)).toBeGreaterThanOrEqual(shown.chromeBottom - 1);
+      expect(shown.hit, JSON.stringify(shown)).toBe(true);
+    });
+  }
 });

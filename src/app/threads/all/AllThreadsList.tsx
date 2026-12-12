@@ -33,9 +33,10 @@ const getSpaceRowId = (row: Element): string | undefined => {
   return anchor ? (roomId ? getCrossRoomThreadIndexKey(roomId, anchor) : anchor) : undefined;
 };
 
-export type AllThreadsEmptyKey = 'no-rooms' | 'no-threads' | 'no-matching';
+export type AllThreadsEmptyKey = 'no-rooms' | 'no-threads' | 'no-matching' | 'outside-needs-you';
 
 const EMPTY_MESSAGE_KEYS = {
+  'outside-needs-you': 'threadNav.live.outsideEmpty',
   'no-rooms': 'spaceThreads.empty.noRooms',
   'no-threads': 'spaceThreads.empty.noThreads',
   'no-matching': 'mindroomUi.threads.roomThreadOverview.noThreadsMatchCurrentFilters',

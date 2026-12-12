@@ -14,7 +14,7 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
-import { getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
+import { getHomeRoomPath, getSpacePath, getSpaceRoomPath } from '../../routes/pathUtils';
 
 // Integration tests for Space sidebar navigation: inline collapsible sub-space sections, persisted
 // collapse state, scoped collapsed unread indicators, single shortcut hook, and atomic sort reset.
@@ -26,6 +26,7 @@ const {
   categoryButtonStats,
   dragGroup,
   editableSpaces,
+  focusRoute,
   moveSpaceRoomMock,
   openCreateRoomMock,
   openCreateSpaceMock,
@@ -102,6 +103,7 @@ const {
     activeSpace: { roomId: ids.space },
     activityByRoom: activity,
     editableSpaces: editable,
+    focusRoute: { pathname: '/home/', navigate: vi.fn() },
     stateListeners: listeners,
     timelineListeners: timeline,
     moveSpaceRoomMock: vi.fn(async (): Promise<void> => undefined),
@@ -161,8 +163,10 @@ const client = {
 
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => focusRoute.navigate,
+  useLocation: () => ({ pathname: focusRoute.pathname, search: '', hash: '' }),
   useMatch: () => null,
+  useSearchParams: () => [new URLSearchParams()],
 }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
@@ -232,14 +236,12 @@ vi.mock('../../ui/MenuEntry', () => ({
 vi.mock('../room-nav/RoomNavCategoryButton', () => ({
   RoomNavCategoryButton: function MockRoomNavCategoryButton({
     closed,
-    ownDirection,
     after,
     children,
     ref,
     ...props
   }: React.ComponentPropsWithRef<'button'> & {
     closed?: boolean;
-    ownDirection?: boolean;
     after?: React.ReactNode;
     children?: React.ReactNode;
     'data-category-id'?: string;
@@ -267,7 +269,6 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
         type="button"
         data-section-button
         data-closed={closed ? 'true' : 'false'}
-        data-own-direction-prop={ownDirection ? 'true' : 'false'}
         {...props}
       >
         {children}
@@ -400,8 +401,14 @@ vi.mock('../../matrix/hooks/useSpace', () => ({
 }));
 vi.mock('../../matrix/hooks/useRoomMeta', () => ({
   useRoomName: (room: { name?: string; roomId: string }) => room.name ?? room.roomId,
+  useRoomAvatar: () => undefined,
 }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => selected.roomId }));
+vi.mock('../../routes/useNavToActivePath', async () => {
+  const { atom } = await import('jotai');
+  const lastPaths = atom(new Map());
+  return { useNavToActivePathAtom: () => lastPaths };
+});
 vi.mock('../../routes/useNavToActivePathMapper', () => ({
   useNavToActivePathMapper: () => undefined,
 }));
@@ -429,8 +436,7 @@ vi.mock('../../matrix/state/archivedRooms', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/state/archivedRooms')>()),
   useVisibleRooms: (roomIds: string[]) => roomIds,
 }));
-vi.mock('../threads/ThreadNavCategory', () => ({ ThreadNavCategory: () => null }));
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({ RecentlyOpenedNavCategory: () => null }));
+vi.mock('../threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Desktop: 'Desktop', Tablet: 'Tablet', Mobile: 'Mobile' },
   useScreenSizeContext: () => screen.size,
@@ -451,6 +457,8 @@ describe('Space navigation', () => {
     shortcutCalls.length = 0;
     activeSpace.roomId = rooms.ids.space;
     activityByRoom.clear();
+    focusRoute.pathname = '/home/';
+    focusRoute.navigate.mockReset();
     editableSpaces.clear();
     stateListeners.clear();
     timelineListeners.clear();
@@ -480,6 +488,15 @@ describe('Space navigation', () => {
 
   const sectionButtons = () =>
     renderer!.root.findAll((node) => node.type === 'button' && 'data-section-button' in node.props);
+
+  const spaceNameButtons = () =>
+    renderer!.root.findAll((node) => node.type === 'button' && 'data-space-focus' in node.props);
+  const spaceNameText = (button: ReactTestInstance) =>
+    textOf(
+      button.find((node) => typeof node.type === 'string' && 'data-own-direction' in node.props)
+    ).trim();
+  const spaceNameButton = (label: string) =>
+    spaceNameButtons().find((node) => spaceNameText(node) === label)!;
 
   const unreadDots = (node: ReactTestInstance) =>
     node.findAll((child) => typeof child.type === 'string' && 'data-unread' in child.props);
@@ -554,11 +571,10 @@ describe('Space navigation', () => {
       makeNavCategoryId(space, 'subspace', design),
       makeNavCategoryId(space, 'subspace', research),
     ]);
-    expect(sectionButtons().map((node) => node.props['data-own-direction-prop'])).toEqual([
-      'false',
-      'true',
-      'true',
-    ]);
+    expect(spaceNameButtons().map(spaceNameText)).toEqual(['Design Team', 'Research Group']);
+    expect(
+      spaceNameButtons().every((node) => node.findAllByProps({ dir: 'auto' }).length > 0)
+    ).toBe(true);
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([
       joined,
       designReview,
@@ -600,16 +616,16 @@ describe('Space navigation', () => {
       iconSketches,
     ]);
     expect(sectionButtons()[2]!.props['data-closed']).toBe('true');
-    expect(sectionButtons()[2]!.props['aria-label']).toContain('Research Group');
-    expect(unreadDots(sectionButtons()[2]!)).toHaveLength(1);
+    expect(spaceNameButton('Research Group').props['aria-label']).toContain('Research Group');
+    expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(1);
     expect(shortcutCalls).toEqual([[joined, designReview, iconSketches]]);
 
     // Unread changes while collapsed refresh only the collapsed header, not Space.
     shortcutCalls.length = 0;
     act(() => store.set(roomToUnreadAtom, { type: 'RESET', unreadInfos: [] }));
     expect(shortcutCalls).toHaveLength(0);
-    expect(unreadDots(sectionButtons()[2]!)).toHaveLength(0);
-    expect(sectionButtons()[2]!.props['aria-label']).toBeUndefined();
+    expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(0);
+    expect(spaceNameButton('Research Group').props['aria-label']).toBeUndefined();
 
     act(() =>
       store.set(roomToUnreadAtom, {
@@ -618,7 +634,7 @@ describe('Space navigation', () => {
       })
     );
     expect(shortcutCalls).toHaveLength(0);
-    expect(unreadDots(sectionButtons()[2]!)).toHaveLength(1);
+    expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(1);
 
     // Selecting the unread room keeps it visible under the collapsed header and clears the dot.
     selected.roomId = readingList;
@@ -629,9 +645,49 @@ describe('Space navigation', () => {
       iconSketches,
       readingList,
     ]);
-    expect(unreadDots(sectionButtons()[2]!)).toHaveLength(0);
-    expect(sectionButtons()[2]!.props['aria-label']).toBeUndefined();
+    expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(0);
+    expect(spaceNameButton('Research Group').props['aria-label']).toBeUndefined();
     expect(shortcutCalls).toEqual([[joined, designReview, iconSketches, readingList]]);
+  });
+
+  it('folds with the chevron but focuses with the name, preserving a valid current room on desktop', () => {
+    const { space, design, designReview } = rooms.ids;
+    focusRoute.pathname = getSpaceRoomPath(space, designReview);
+    const { store, closedAtom, rerender } = renderSpace([space, design, designReview], {
+      [design]: [space],
+      [designReview]: [design],
+    });
+    const categoryId = makeNavCategoryId(space, 'subspace', design);
+    const chevron = sectionButtons().find(
+      (button) => button.props['data-category-id'] === categoryId
+    )!;
+    const name = spaceNameButton('Design Team');
+
+    act(() => {
+      chevron.props.onClick({ currentTarget: { getAttribute: () => categoryId } });
+    });
+    expect(store.get(closedAtom).has(categoryId)).toBe(true);
+    expect(focusRoute.navigate).not.toHaveBeenCalled();
+    expect(name.props['aria-expanded']).toBeUndefined();
+
+    act(() => {
+      name.props.onClick({ defaultPrevented: true });
+    });
+    expect(focusRoute.navigate).not.toHaveBeenCalled();
+    act(() => {
+      name.props.onClick({ defaultPrevented: false });
+    });
+    expect(focusRoute.navigate).toHaveBeenLastCalledWith(getSpaceRoomPath(design, designReview));
+    expect(store.get(closedAtom).has(categoryId)).toBe(true);
+
+    // On a phone the same action opens the new space's list rather than jumping into a room.
+    screen.size = 'Mobile';
+    rerender();
+    act(() => {
+      spaceNameButton('Design Team').props.onClick({ defaultPrevented: false });
+    });
+    expect(focusRoute.navigate).toHaveBeenLastCalledWith(getSpacePath(design));
+    expect(store.get(closedAtom).has(categoryId)).toBe(true);
   });
 
   it('switches sort modes via the Space header Sort rooms menu while preserving saved custom order', () => {
@@ -904,7 +960,7 @@ describe('Space navigation', () => {
     });
 
     // Organizer is hidden, yet Research inherits Recent and showTimes from root space!
-    expect(sectionButtons().map((node) => textOf(node))).toEqual(['Research Group']);
+    expect(spaceNameButtons().map(spaceNameText)).toEqual(['Research Group']);
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': research }).props['data-reorder-disabled']
@@ -1010,7 +1066,9 @@ describe('Space navigation', () => {
     const organizerButton = () =>
       sectionButtons().find((node) => node.props['data-category-id'] === organizerCategoryId)!;
     act(() => {
-      organizerButton().props.onClick({ currentTarget: { getAttribute: () => organizerCategoryId } });
+      organizerButton().props.onClick({
+        currentTarget: { getAttribute: () => organizerCategoryId },
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1019,7 +1077,7 @@ describe('Space navigation', () => {
     ]);
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([joined, designReview]);
     expect(shortcutCalls.at(-1)).toEqual([joined, designReview]);
-    expect(unreadDots(organizerButton())).toHaveLength(1);
+    expect(unreadDots(spaceNameButton(rooms.of(organizer).name))).toHaveLength(1);
 
     selected.roomId = readingList;
     rerender();
@@ -1060,11 +1118,13 @@ describe('Space navigation', () => {
       )
     ).toHaveLength(0);
     expect(shortcutCalls.at(-1)).toEqual([joined, designReview, readingList]);
-    expect(unreadDots(organizerButton())).toHaveLength(0);
+    expect(unreadDots(spaceNameButton(rooms.of(organizer).name))).toHaveLength(0);
 
     // Expanding the parent restores nested Research Group and its sortable room row cleanly.
     act(() => {
-      organizerButton().props.onClick({ currentTarget: { getAttribute: () => organizerCategoryId } });
+      organizerButton().props.onClick({
+        currentTarget: { getAttribute: () => organizerCategoryId },
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1085,7 +1145,9 @@ describe('Space navigation', () => {
     selected.roomId = undefined;
     rerender();
     act(() => {
-      organizerButton().props.onClick({ currentTarget: { getAttribute: () => organizerCategoryId } });
+      organizerButton().props.onClick({
+        currentTarget: { getAttribute: () => organizerCategoryId },
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1698,7 +1760,7 @@ describe('Space navigation', () => {
     });
 
     // Plain unread rolled up from nested sub-space: data-unread present, no data-highlight.
-    const plainDot = unreadDots(sectionButtons()[0]!);
+    const plainDot = unreadDots(spaceNameButton(rooms.of(space).name));
     expect(plainDot).toHaveLength(1);
     expect(plainDot[0]!.props['data-highlight']).toBeUndefined();
 
@@ -1709,7 +1771,7 @@ describe('Space navigation', () => {
         unreadInfos: [{ roomId: designReview, total: 2, highlight: 1 }],
       })
     );
-    const highlightDot = unreadDots(sectionButtons()[0]!);
+    const highlightDot = unreadDots(spaceNameButton(rooms.of(space).name));
     expect(highlightDot).toHaveLength(1);
     expect(highlightDot[0]!.props['data-highlight']).toBe('true');
   });

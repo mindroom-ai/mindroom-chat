@@ -1,17 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import {
+  matchesSidebarThreadInvolvement,
+  partitionLiveThreadWorkflow,
+} from '../../threads/page/liveThreadWorkflow';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
-import {
-  buildSidebarThreadEntries,
-  buildSidebarThreadSections,
-  matchesSidebarThreadInvolvement,
-  MAX_SIDEBAR_RESOLVED_THREADS,
-  MAX_SIDEBAR_LATER_THREADS,
-  MAX_SIDEBAR_QUIET_THREADS,
-  MAX_SIDEBAR_THREADS,
-  type SidebarThreadSection,
-} from './threadNavCategoryUtils';
+import { buildLiveThreadDockRows, MAX_SIDEBAR_THREADS } from './threadNavCategoryUtils';
 
 const makeEntry = ({
   key,
@@ -65,75 +60,6 @@ describe('matchesSidebarThreadInvolvement', () => {
     expect(
       entries.filter((entry) => matchesSidebarThreadInvolvement(entry, false, pinned))
     ).toEqual(entries);
-  });
-});
-
-describe('buildSidebarThreadEntries', () => {
-  it('keeps pins first in saved order and sorts the rest by last activity', () => {
-    const oldestPinned = makeEntry({ key: 'pinned-old', lastActivityTs: 1 });
-    const newestPinned = makeEntry({ key: 'pinned-new', lastActivityTs: 10 });
-    const older = makeEntry({ key: 'older', lastActivityTs: 20 });
-    const newer = makeEntry({ key: 'newer', lastActivityTs: 30 });
-
-    expect(
-      buildSidebarThreadEntries(
-        [oldestPinned, newer, newestPinned, older],
-        ['pinned-old', 'pinned-new']
-      ).map((entry) => entry.key)
-    ).toEqual(['pinned-old', 'pinned-new', 'newer', 'older']);
-  });
-
-  it('includes uninvolved room threads in activity order', () => {
-    const newest = makeEntry({ key: 'newest', lastActivityTs: 30, isInvolved: false });
-    const pinned = makeEntry({ key: 'pinned', lastActivityTs: 10, isInvolved: false });
-    const involved = makeEntry({ key: 'involved', lastActivityTs: 20 });
-
-    expect(
-      buildSidebarThreadEntries([newest, involved, pinned], ['pinned']).map((entry) => entry.key)
-    ).toEqual(['pinned', 'newest', 'involved']);
-  });
-
-  it('excludes resolved threads even when they are pinned', () => {
-    const unresolved = makeEntry({ key: 'unresolved', lastActivityTs: 10 });
-    const resolved = makeEntry({ key: 'resolved', lastActivityTs: 20, isResolved: true });
-
-    expect(
-      buildSidebarThreadEntries([unresolved, resolved], ['resolved']).map((entry) => entry.key)
-    ).toEqual(['unresolved']);
-  });
-
-  it('drops a snoozed thread from the sidebar until its time passes', () => {
-    const open = makeEntry({ key: 'open', lastActivityTs: 10 });
-    const snoozed = { ...makeEntry({ key: 'snoozed', lastActivityTs: 20 }), snoozedUntilTs: 500 };
-    const keys = (now: number) =>
-      buildSidebarThreadEntries([open, snoozed], ['snoozed'], new Set(), 50, now).map(
-        (entry) => entry.key
-      );
-
-    expect(keys(499)).toEqual(['open']);
-    expect(keys(500)).toEqual(['snoozed', 'open']);
-  });
-
-  it('excludes threads from direct-message rooms even when they are pinned', () => {
-    const roomThread = makeEntry({ key: 'room', lastActivityTs: 10, roomId: '!room' });
-    const directThread = makeEntry({ key: 'direct', lastActivityTs: 20, roomId: '!direct' });
-
-    expect(
-      buildSidebarThreadEntries([roomThread, directThread], ['direct'], new Set(['!direct'])).map(
-        (entry) => entry.key
-      )
-    ).toEqual(['room']);
-  });
-
-  it('caps the compact sidebar list after sorting', () => {
-    const entries = Array.from({ length: 5 }, (_, index) =>
-      makeEntry({ key: `${index}`, lastActivityTs: index })
-    );
-
-    expect(buildSidebarThreadEntries(entries, [], new Set(), 2).map((entry) => entry.key)).toEqual([
-      '4',
-      '3',
-    ]);
   });
 });
 
@@ -191,150 +117,89 @@ const makeSectionEntry = ({
     },
   }) as CrossRoomThreadIndexEntry;
 
-const NO_SIGNALS = () => undefined;
+const NO_SIGNALS = (): ThreadSignals | undefined => undefined;
 
-const sectionKeys = (sections: SidebarThreadSection[]) =>
-  sections.map(({ id, entries }) => [id, entries.map((entry) => entry.key)]);
+const sectionKeys = (sections: ReturnType<typeof buildLiveThreadDockRows>['sections']) =>
+  sections.map(({ id, rows }) => [id, rows.map(({ entry }) => entry.key)]);
 
-describe('buildSidebarThreadSections', () => {
-  it('shows Needs you first while giving Working first claim on the shared limit', () => {
-    const entries = [
-      makeSectionEntry({ key: 'done', isResolved: true }),
-      makeSectionEntry({ key: 'idle-old', lastActivityTs: 1 }),
-      makeSectionEntry({ key: 'later', snoozedUntilTs: 1000 }),
-      makeSectionEntry({ key: 'working', isStreaming: true }),
-      makeSectionEntry({ key: 'idle-new', lastActivityTs: 3 }),
-      makeSectionEntry({ key: 'idle-middle', lastActivityTs: 2 }),
-    ];
+const dock = (
+  entries: CrossRoomThreadIndexEntry[],
+  {
+    now = 100,
+    pins = [],
+    signalsOf = NO_SIGNALS,
+  }: {
+    now?: number;
+    pins?: string[];
+    signalsOf?: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
+  } = {}
+) =>
+  buildLiveThreadDockRows(
+    partitionLiveThreadWorkflow(entries, new Map(), undefined, new Set(pins), now, signalsOf)
+      .scoped,
+    pins
+  );
 
-    expect(
-      sectionKeys(buildSidebarThreadSections(entries, [], new Set(), 100, NO_SIGNALS, 2))
-    ).toEqual([
-      ['idle', ['idle-new']],
-      ['working', ['working']],
-      ['later', ['later']],
-      ['resolved', ['done']],
+describe('Live threads dock order and counts', () => {
+  it('reserves room for older Working threads in both layouts without displacing pins', () => {
+    const idle = Array.from({ length: MAX_SIDEBAR_THREADS + 5 }, (_, i) =>
+      makeSectionEntry({ key: `idle-${i}`, lastActivityTs: i + 3 })
+    );
+    const pin = makeSectionEntry({ key: 'pin', lastActivityTs: 1 });
+    const job = makeSectionEntry({ key: 'job', lastActivityTs: 2 });
+    job.threadRecord.status.hasBackgroundJob = true;
+
+    const { flat, sections, totals } = dock([...idle, pin, job], { pins: [pin.key] });
+    expect(totals).toEqual({ idle: idle.length + 1, working: 1 });
+    expect(flat).toHaveLength(MAX_SIDEBAR_THREADS);
+    expect(flat[0]?.entry).toBe(pin);
+    expect(flat.at(-1)?.entry).toBe(job);
+    expect(new Set(sections.flatMap(({ rows }) => rows))).toEqual(new Set(flat));
+  });
+
+  it('keeps pins first in saved order and sorts the others by latest activity in the flat list', () => {
+    const oldestPin = makeSectionEntry({ key: 'old-pin', lastActivityTs: 1 });
+    const newestPin = makeSectionEntry({
+      key: 'new-pin',
+      lastActivityTs: 2,
+      isStreaming: true,
+    });
+    const older = makeSectionEntry({ key: 'older', lastActivityTs: 3 });
+    const newer = makeSectionEntry({ key: 'newer', lastActivityTs: 4 });
+    const { flat, sections } = dock([older, newestPin, newer, oldestPin], {
+      pins: [oldestPin.key, newestPin.key],
+    });
+    expect(flat).toMatchObject([
+      { entry: oldestPin, section: 'idle' },
+      { entry: newestPin, section: 'working' },
+      { entry: newer, section: 'idle' },
+      { entry: older, section: 'idle' },
+    ]);
+    expect(sectionKeys(sections)).toEqual([
+      ['idle', ['old-pin', 'newer', 'older']],
+      ['working', ['new-pin']],
     ]);
   });
 
-  it('puts each thread in the first section that fits, and leaves out empty ones', () => {
-    const entries = [
-      makeSectionEntry({
-        key: 'streaming-resolved',
-        isStreaming: true,
-        isResolved: true,
-        rootTs: 2,
-      }),
-      makeSectionEntry({ key: 'sending', hasPendingSend: true, snoozedUntilTs: 1000, rootTs: 1 }),
-      makeSectionEntry({ key: 'resolved-snoozed', isResolved: true, snoozedUntilTs: 1000 }),
-      makeSectionEntry({ key: 'snoozed', snoozedUntilTs: 1000 }),
-      makeSectionEntry({ key: 'idle', lastActivityTs: 5 }),
-    ];
-
-    expect(
-      sectionKeys(buildSidebarThreadSections(entries, [], new Set(), 100, NO_SIGNALS))
-    ).toEqual([
-      ['idle', ['idle']],
-      ['later', ['sending', 'snoozed']],
-      ['resolved', ['resolved-snoozed', 'streaming-resolved']],
-    ]);
-    expect(
-      sectionKeys(
-        buildSidebarThreadSections(
-          [makeSectionEntry({ key: 'idle' })],
-          [],
-          new Set(),
-          100,
-          NO_SIGNALS
-        )
-      )
-    ).toEqual([['idle', ['idle']]]);
-  });
-
-  it('moves a snoozed thread to Idle once its time passes', () => {
-    const snoozed = makeSectionEntry({ key: 'snoozed', snoozedUntilTs: 500 });
-    const sectionOf = (now: number) =>
-      buildSidebarThreadSections([snoozed], [], new Set(), now, NO_SIGNALS)[0]?.id;
-
-    expect(sectionOf(499)).toBe('later');
-    expect(sectionOf(500)).toBe('idle');
-  });
-
-  it('orders Later by active snooze or schedule, with unknown times last by activity and pins first', () => {
-    const entries = [
-      makeSectionEntry({
-        key: 'snoozed',
-        snoozedUntilTs: 900,
-        scheduledTaskCount: 1,
-        nextScheduledTs: 550,
-      }),
-      makeSectionEntry({ key: 'scheduled', scheduledTaskCount: 1, nextScheduledTs: 600 }),
-      makeSectionEntry({
-        key: 'expired',
-        snoozedUntilTs: 400,
-        scheduledTaskCount: 1,
-        nextScheduledTs: 800,
-      }),
-      makeSectionEntry({ key: 'unknown-old', scheduledTaskCount: 1, lastActivityTs: 10 }),
-      makeSectionEntry({ key: 'unknown-new', scheduledTaskCount: 1, lastActivityTs: 20 }),
-      makeSectionEntry({
-        key: 'tie-new',
-        scheduledTaskCount: 1,
-        nextScheduledTs: 600,
-        lastActivityTs: 30,
-      }),
-      makeSectionEntry({ key: 'pinned', scheduledTaskCount: 1 }),
-    ];
-    expect(
-      sectionKeys(buildSidebarThreadSections(entries, ['pinned'], new Set(), 500, NO_SIGNALS))
-    ).toEqual([
-      [
-        'later',
-        ['pinned', 'tie-new', 'scheduled', 'expired', 'snoozed', 'unknown-new', 'unknown-old'],
-      ],
-    ]);
-  });
-
-  it('orders Later by the end of the snooze, soonest first', () => {
-    const later = makeSectionEntry({ key: 'later', snoozedUntilTs: 900, lastActivityTs: 1 });
-    const sooner = makeSectionEntry({ key: 'sooner', snoozedUntilTs: 600, lastActivityTs: 2 });
-
-    expect(
-      sectionKeys(buildSidebarThreadSections([later, sooner], [], new Set(), 100, NO_SIGNALS))
-    ).toEqual([['later', ['sooner', 'later']]]);
-  });
-
-  it('keeps pinned threads first inside their own section, by pin rank', () => {
-    const entries = [
-      makeSectionEntry({ key: 'new', lastActivityTs: 30 }),
-      makeSectionEntry({ key: 'pinned-a', lastActivityTs: 10 }),
-      makeSectionEntry({ key: 'pinned-b', lastActivityTs: 20 }),
-      makeSectionEntry({ key: 'pinned-working', isStreaming: true, rootTs: 1 }),
-      makeSectionEntry({ key: 'working', isStreaming: true, rootTs: 2 }),
-    ];
-
-    expect(
-      sectionKeys(
-        buildSidebarThreadSections(
-          entries,
-          ['pinned-a', 'pinned-working', 'pinned-b'],
-          new Set(),
-          100,
-          NO_SIGNALS
-        )
-      )
-    ).toEqual([
-      ['idle', ['pinned-a', 'pinned-b', 'new']],
-      ['working', ['pinned-working', 'working']],
+  it('ages an idle thread into Quiet and does not remove a quiet-aged pin', () => {
+    const thread = makeSectionEntry({ key: 'old', lastActivityTs: 100 });
+    const now = 101 + QUIET_AFTER_MS;
+    expect(dock([thread], { now }).flat).toEqual([]);
+    expect(dock([thread], { now, pins: [thread.key] }).flat.map(({ entry }) => entry)).toEqual([
+      thread,
     ]);
   });
 
   it('orders Working by when each thread started, whatever its replies do', () => {
     const older = makeSectionEntry({ key: 'older', isStreaming: true, rootTs: 100 });
     const newer = makeSectionEntry({ key: 'newer', isStreaming: true, rootTs: 200 });
-    const unloadedRoot = makeSectionEntry({ key: 'unloaded', isStreaming: true, oldestTs: 150 });
+    const unloadedRoot = makeSectionEntry({
+      key: 'unloaded',
+      isStreaming: true,
+      oldestTs: 150,
+    });
     const working = (entries: CrossRoomThreadIndexEntry[]) =>
-      sectionKeys(buildSidebarThreadSections(entries, [], new Set(), 1000, NO_SIGNALS));
+      sectionKeys(dock(entries, { now: 1000 }).sections);
 
     expect(working([older, newer, unloadedRoot])).toEqual([
       ['working', ['newer', 'unloaded', 'older']],
@@ -358,13 +223,10 @@ describe('buildSidebarThreadSections', () => {
 
     expect(
       sectionKeys(
-        buildSidebarThreadSections(
-          [news, plain, finished],
-          [],
-          new Set(),
-          1000,
-          (entry) => signals.get(entry.key) as ThreadSignals | undefined
-        )
+        dock([news, plain, finished], {
+          now: 1000,
+          signalsOf: (entry) => signals.get(entry.key) as ThreadSignals | undefined,
+        }).sections
       )
     ).toEqual([['idle', ['finished', 'plain', 'news']]]);
   });
@@ -377,149 +239,12 @@ describe('buildSidebarThreadSections', () => {
 
     expect(
       sectionKeys(
-        buildSidebarThreadSections(
-          [other, stale],
-          [],
-          new Set(),
-          1000,
-          (entry) => signals.get(entry.key) as ThreadSignals | undefined
-        )
+        dock([other, stale], {
+          now: 1000,
+          signalsOf: (entry) => signals.get(entry.key) as ThreadSignals | undefined,
+        }).sections
       )
     ).toEqual([['idle', ['stale', 'other']]]);
-  });
-
-  it('orders Resolved by when it was resolved and caps it apart from the other sections', () => {
-    const resolved = Array.from({ length: 25 }, (_, index) =>
-      makeSectionEntry({
-        key: `resolved-${index}`,
-        isResolved: true,
-        lastActivityTs: 1000 + index,
-        ...(index === 0 ? { resolvedTs: 5000 } : {}),
-      })
-    );
-    const idle = Array.from({ length: 3 }, (_, index) =>
-      makeSectionEntry({ key: `idle-${index}`, lastActivityTs: index })
-    );
-    const working = makeSectionEntry({ key: 'working', isStreaming: true, rootTs: 1 });
-
-    const sections = buildSidebarThreadSections(
-      [...resolved, ...idle, working],
-      [],
-      new Set(),
-      100,
-      NO_SIGNALS,
-      3
-    );
-
-    expect(sectionKeys(sections).slice(0, 2)).toEqual([
-      ['idle', ['idle-2', 'idle-1']],
-      ['working', ['working']],
-    ]);
-    const resolvedKeys = sections.find(({ id }) => id === 'resolved')?.entries.map((e) => e.key);
-    expect(resolvedKeys).toHaveLength(MAX_SIDEBAR_RESOLVED_THREADS);
-    expect(resolvedKeys?.slice(0, 3)).toEqual(['resolved-0', 'resolved-24', 'resolved-23']);
-  });
-
-  it('gives Later its own cap, so many idle threads leave it its threads', () => {
-    const idle = Array.from({ length: 60 }, (_, index) =>
-      makeSectionEntry({ key: `idle-${index}`, lastActivityTs: index })
-    );
-    const snoozed = Array.from({ length: 25 }, (_, index) =>
-      makeSectionEntry({ key: `snoozed-${index}`, snoozedUntilTs: 1000 + index })
-    );
-
-    const sections = buildSidebarThreadSections(
-      [...idle, ...snoozed],
-      [],
-      new Set(),
-      100,
-      NO_SIGNALS
-    );
-
-    expect(sections.map(({ id, entries }) => [id, entries.length])).toEqual([
-      ['idle', MAX_SIDEBAR_THREADS],
-      ['later', MAX_SIDEBAR_LATER_THREADS],
-    ]);
-  });
-
-  it('counts every thread of a section, also those past its cap', () => {
-    const idle = Array.from({ length: 60 }, (_, index) =>
-      makeSectionEntry({ key: `idle-${index}`, lastActivityTs: index })
-    );
-    const resolved = Array.from({ length: 25 }, (_, index) =>
-      makeSectionEntry({ key: `resolved-${index}`, isResolved: true })
-    );
-
-    const sections = buildSidebarThreadSections(
-      [...idle, ...resolved],
-      [],
-      new Set(),
-      100,
-      NO_SIGNALS
-    );
-
-    expect(sections.map(({ id, entries, total }) => [id, entries.length, total])).toEqual([
-      ['idle', MAX_SIDEBAR_THREADS, 60],
-      ['resolved', MAX_SIDEBAR_RESOLVED_THREADS, 25],
-    ]);
-  });
-
-  it('splits read 5-day idle threads into Quiet with its own cap and keeps Recent unchanged', () => {
-    const now = 10 * QUIET_AFTER_MS;
-    const stale = now - QUIET_AFTER_MS;
-    const quietEntries = Array.from({ length: 25 }, (_, i) =>
-      makeSectionEntry({ key: `quiet-${i}`, lastActivityTs: stale - 100 + i })
-    );
-    const all = [
-      ...quietEntries,
-      makeSectionEntry({ key: 'active', lastActivityTs: stale + 10 }),
-      makeSectionEntry({ key: 'pinned-old', lastActivityTs: stale - 500 }),
-      makeSectionEntry({ key: 'unread-old', lastActivityTs: stale - 500, isUnread: true }),
-      makeSectionEntry({ key: 'waiting-old', lastActivityTs: stale - 500, replyCount: 1 }),
-      makeSectionEntry({ key: 'unloaded-replies', lastActivityTs: stale - 500, replyCount: 2 }),
-      makeSectionEntry({ key: 'working', isStreaming: true }),
-      makeSectionEntry({ key: 'later', snoozedUntilTs: now + 100 }),
-      makeSectionEntry({ key: 'done', isResolved: true }),
-    ];
-    const sections = buildSidebarThreadSections(all, ['pinned-old'], new Set(), now, (entry) =>
-      entry.key === 'waiting-old'
-        ? ({ pendingApproval: {}, newCount: 0, mentionedMe: false } as ThreadSignals)
-        : undefined
-    );
-
-    expect(sections.map(({ id, entries, total }) => [id, entries.length, total])).toEqual([
-      ['idle', 5, 5],
-      ['working', 1, 1],
-      ['later', 1, 1],
-      ['quiet', MAX_SIDEBAR_QUIET_THREADS, 25],
-      ['resolved', 1, 1],
-    ]);
-    expect(
-      sections
-        .find(({ id }) => id === 'quiet')
-        ?.entries.slice(0, 2)
-        .map((e) => e.key)
-    ).toEqual(['quiet-24', 'quiet-23']);
-    expect(
-      buildSidebarThreadEntries([quietEntries[0]!], [], new Set(), 50, now).map((e) => e.key)
-    ).toEqual(['quiet-0']);
-  });
-
-  it('leaves out threads of direct-message rooms', () => {
-    const roomThread = makeSectionEntry({ key: 'room', roomId: '!room' });
-    const directThread = makeSectionEntry({ key: 'direct', roomId: '!direct', isStreaming: true });
-
-    expect(
-      sectionKeys(
-        buildSidebarThreadSections(
-          [roomThread, directThread],
-          ['direct'],
-          new Set(['!direct']),
-          100,
-          NO_SIGNALS
-        )
-      )
-    ).toEqual([['idle', ['room']]]);
   });
 });
 
@@ -530,24 +255,48 @@ describe('shared workflow precedence', () => {
       makeSectionEntry({ key: 'streaming', snoozedUntilTs: 1000, isStreaming: true }),
       makeSectionEntry({ key: 'later', snoozedUntilTs: 1000 }),
     ];
-    expect(
-      sectionKeys(buildSidebarThreadSections(entries, [], new Set(), 100, NO_SIGNALS))
-    ).toEqual([
-      ['working', ['streaming']],
-      ['later', ['later']],
-      ['resolved', ['done']],
-    ]);
+    expect(sectionKeys(dock(entries).sections)).toEqual([['working', ['streaming']]]);
   });
   it('includes snoozed background work, but approval wins over snooze and streaming', () => {
     const job = makeSectionEntry({ key: 'job', snoozedUntilTs: 1000 });
     const approval = makeSectionEntry({ key: 'approval', isStreaming: true, snoozedUntilTs: 1000 });
     job.threadRecord.status.hasBackgroundJob = true;
     approval.threadRecord.status.hasBackgroundApproval = true;
-    expect(
-      sectionKeys(buildSidebarThreadSections([job, approval], [], new Set(), 100, NO_SIGNALS))
-    ).toEqual([
+    expect(sectionKeys(dock([job, approval]).sections)).toEqual([
       ['idle', ['approval']],
       ['working', ['job']],
+    ]);
+  });
+});
+
+describe('the Live threads dock projection', () => {
+  it('counts Needs you outside a nested, multi-parent scope before capping either layout', () => {
+    const now = 1_000_000;
+    const parents = new Map([
+      ['nested', new Set(['focus'])],
+      ['inside', new Set(['nested', 'other'])],
+    ]);
+    const candidate = (key: string, roomId: string, lastActivityTs: number, isStreaming = false) =>
+      makeSectionEntry({ key, roomId, lastActivityTs, isStreaming });
+    const inside = [candidate('working', 'inside', 500, true), candidate('idle', 'inside', 100)];
+    const outside = Array.from({ length: MAX_SIDEBAR_THREADS + 5 }, (_, index) =>
+      candidate(`outside-${index}`, 'outside', 900 + index)
+    );
+    const result = partitionLiveThreadWorkflow(
+      [...inside, ...outside],
+      parents,
+      'focus',
+      new Set(),
+      now,
+      () => undefined
+    );
+    expect(result.outsideNeedsYou.map(({ key }) => key)).toEqual(outside.map(({ key }) => key));
+    const rows = buildLiveThreadDockRows(result.scoped, [], 2);
+    expect(rows.totals).toEqual({ idle: 1, working: 1 });
+    expect(rows.flat.map(({ entry }) => entry.key)).toEqual(['working', 'idle']);
+    expect(sectionKeys(rows.sections)).toEqual([
+      ['idle', ['idle']],
+      ['working', ['working']],
     ]);
   });
 });

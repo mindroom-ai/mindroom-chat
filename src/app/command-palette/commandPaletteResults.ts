@@ -47,7 +47,8 @@ const getSearchedActions = ({ actions, commands }: Source): Source['actions'] =>
 
 const matchSection = (
   sectionId: LocalSectionId,
-  { source, tab, searchText }: Options
+  { source, tab, searchText }: Options,
+  representedDmRooms: ReadonlySet<string> = new Set()
 ): CommandPaletteMatch<ExecutableCommandPaletteItem>[] => {
   const limit = getCommandPaletteSectionLimit(sectionId, tab);
   const typed = searchText.length > 0;
@@ -62,29 +63,41 @@ const matchSection = (
     case 'threads':
       return matchCommandPaletteSection({
         items: source.threads,
+        historyFirst: tab === 'threads',
         query: searchText,
         config: { ...commandPaletteSearchConfig.threads, limit },
       });
-    case 'rooms':
-      return matchCommandPaletteSection({
+    case 'rooms': {
+      const matches = matchCommandPaletteSection({
         // All's starter list is for switching rooms; spaces match by name or beside the word
         // Space, and Rooms lists them.
         items:
           tab === 'all' && !typed
             ? source.rooms.filter((item) => item.kind === 'room')
             : source.rooms,
+        historyFirst: tab === 'rooms',
         query: searchText,
-        config: { ...commandPaletteSearchConfig.rooms, limit },
+        config: { ...commandPaletteSearchConfig.rooms, limit: limit + representedDmRooms.size },
       });
-    default:
+      return matches
+        .filter(({ item }) => !item.recentDirectRoom || !representedDmRooms.has(item.id))
+        .slice(0, limit);
+    }
+    default: {
+      const people = source.getUsers({
+        exhaustive: typed,
+        includeRelatedRooms: tab === 'users' || typed,
+      });
       return matchCommandPaletteSection({
-        items: source.getUsers({
-          exhaustive: typed,
-          includeRelatedRooms: tab === 'users' || typed,
-        }),
+        items: representedDmRooms.size
+          ? people.filter(
+              ({ existingDmRoomId }) => !representedDmRooms.has(`room:${existingDmRoomId}`)
+            )
+          : people,
         query: searchText,
         config: { ...commandPaletteSearchConfig.users, limit },
       });
+    }
   }
 };
 
@@ -111,9 +124,25 @@ const gradeOf = (matches: readonly CommandPaletteMatch<unknown>[]): number => {
 export const getCommandPaletteLocalSections = (options: Options): CommandPaletteLocalSection[] => {
   const { tab, searchText } = options;
   const typed = searchText.length > 0;
+  // Blank All leads with room history. Typed All keeps the People hit when both rows open
+  // the same chat. Only matches that fit in the preferred section can displace the other row.
+  const preferred = typed ? 'users' : 'rooms';
+  const preferredMatches = tab === 'all' ? matchSection(preferred, options) : undefined;
+  const representedDmRooms = new Set(
+    preferredMatches?.flatMap(({ item }) => {
+      if (item.kind === 'user' && item.existingDmRoomId) return [`room:${item.existingDmRoomId}`];
+      if (item.kind === 'room' && item.recentDirectRoom) return [item.id];
+      return [];
+    })
+  );
   const sections = getCommandPaletteSectionOrder(tab, typed)
     .filter((id): id is LocalSectionId => id !== 'messages')
-    .map((id) => ({ id, matches: matchSection(id, options) }));
+    .map((id) => ({
+      id,
+      matches:
+        (id === preferred ? preferredMatches : undefined) ??
+        matchSection(id, options, representedDmRooms),
+    }));
   if (tab === 'all' && typed) {
     // Array sort is stable: equal grades keep the order above.
     sections.sort((left, right) => gradeOf(right.matches) - gradeOf(left.matches));

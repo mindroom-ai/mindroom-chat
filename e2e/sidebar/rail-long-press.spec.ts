@@ -11,7 +11,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { addRoomToSpace } from '../helpers/matrix';
+import { addRoomToSpace, setAccountData } from '../helpers/matrix';
 import {
   PASSWORD,
   PHONE,
@@ -58,6 +58,7 @@ const ENTRIES = [
   'Invite',
   'Copy Link',
   'Space Settings',
+  'Unpin',
   'Leave Space',
 ];
 
@@ -67,6 +68,7 @@ const seed = async (engine: string) => {
   const id = `${engine}_${RUN}_${randomUUID().slice(0, 6)}`;
   const tester = await register(`rlp_${id}`, 'Robin Tester');
   await createOtherRooms(tester);
+  const sidebar: string[] = [];
   for (const name of ['Field Team', 'Grove', 'Meadow']) {
     // eslint-disable-next-line no-await-in-loop
     const space = await withRetry(() =>
@@ -78,7 +80,11 @@ const seed = async (engine: string) => {
     );
     // eslint-disable-next-line no-await-in-loop
     await withRetry(() => addRoomToSpace(HOMESERVER, tester.token, space, roomId));
+    sidebar.push(space);
   }
+  await setAccountData(HOMESERVER, tester.token, tester.userId, 'io.mindroom.spaces', {
+    sidebar: sidebar,
+  });
   return { tester };
 };
 

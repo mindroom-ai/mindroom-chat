@@ -105,8 +105,10 @@ for (const [themeId, width] of [
         // eslint-disable-next-line no-await-in-loop
         const scroll = await expectFloatingNavHeader(header);
         if (path === '/home/' || path === '/direct/') {
+          const lastControl = path === '/home/' ? panel.getByRole('tablist') : header;
+          const dock = path === '/home/' ? panel.getByTestId('live-threads-dock') : undefined;
           // eslint-disable-next-line no-await-in-loop
-          await expectInsetScrollbar(page, scroll, header);
+          await expectInsetScrollbar(page, scroll, lastControl, dock);
           if (path === '/home/' && width >= 750) {
             const splitter = panel.getByRole('separator', { name: 'Resize navigation panel' });
             // eslint-disable-next-line no-await-in-loop
@@ -158,7 +160,7 @@ for (const [themeId, width] of [
             scale: 'css',
           });
           // eslint-disable-next-line no-await-in-loop
-          await header.getByRole('button').click();
+          await header.getByRole('button', { name: /Options$/ }).click();
           // eslint-disable-next-line no-await-in-loop
           await expect(page.getByRole('menuitem', { name: /Mark.*read/i })).toBeVisible();
           // eslint-disable-next-line no-await-in-loop
@@ -167,6 +169,9 @@ for (const [themeId, width] of [
             .getByRole('link')
             .filter({ hasText: path === '/home/' ? '02 · Design studio' : '18 · Design studio' })
             .locator('..');
+          // The title and list controls don't cover a row revealed by native scrolling.
+          // eslint-disable-next-line no-await-in-loop
+          await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
           // eslint-disable-next-line no-await-in-loop
           await row.hover();
           // eslint-disable-next-line no-await-in-loop

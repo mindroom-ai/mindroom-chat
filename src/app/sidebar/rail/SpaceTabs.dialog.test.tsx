@@ -10,12 +10,13 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { SpaceTabs } from './SpaceTabs';
 
-const { mockSpace, sortableListeners } = vi.hoisted(() => ({
+const { mockSpace, shortcuts, sortableListeners } = vi.hoisted(() => ({
   mockSpace: {
     roomId: '!space-alpha:example.org',
     name: 'Alpha Space',
     isSpaceRoom: () => true,
   } as unknown as Room,
+  shortcuts: { pinned: true },
   sortableListeners: {
     onMouseDown: vi.fn(),
     onPointerDown: vi.fn(),
@@ -107,12 +108,17 @@ vi.mock('../../ui/UnreadBadge', () => ({
   UnreadBadge: () => null,
 }));
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
+vi.mock('../../matrix/hooks/useMatrixClient', () => {
+  const event = { getContent: () => ({ sidebar: [mockSpace.roomId] }) };
+  const client = {
     getSafeUserId: () => '@tester:example.org',
     getRoom: (roomId: string) => (roomId === mockSpace.roomId ? mockSpace : null),
-  }),
-}));
+    getAccountData: () => (shortcuts.pinned ? event : undefined),
+    on: vi.fn(),
+    off: vi.fn(),
+  };
+  return { useMatrixClient: () => client };
+});
 
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -144,16 +150,6 @@ vi.mock('./spaceRailRooms', () => ({
 
 vi.mock('./RailScrollArea', () => ({
   revealRailEntry: vi.fn(),
-}));
-
-vi.mock('../../spaces/sidebarSpaces', () => ({
-  getShownSidebarItems: vi.fn(() => [mockSpace.roomId]),
-  useShownSidebarItems: () => ({
-    items: [mockSpace.roomId],
-    saved: [],
-    topLevelSpaces: [mockSpace.roomId],
-    joinedSpaces: new Map([[mockSpace.roomId, mockSpace]]),
-  }),
 }));
 
 vi.mock('./SidebarContextMenu', async () => {
@@ -188,13 +184,16 @@ vi.mock('../../spaces/SpaceActions', () => ({
   SpaceMenuGroups: ({
     dialogs,
     onClose,
+    pinMode,
   }: {
     dialogs: { openInvite: () => void };
     onClose: () => void;
+    pinMode?: string;
   }) => (
     <button
       type="button"
       role="menuitem"
+      data-pin-mode={pinMode}
       onClick={() => {
         onClose();
         dialogs.openInvite();
@@ -208,6 +207,7 @@ vi.mock('../../spaces/SpaceActions', () => ({
 describe('SpaceTabs portaled dialog and menu isolation from sortable listeners', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    shortcuts.pinned = true;
   });
 
   afterEach(() => {
@@ -231,6 +231,12 @@ describe('SpaceTabs portaled dialog and menu isolation from sortable listeners',
     );
   };
 
+  it('does not show an unpinned joined root in the rail', () => {
+    shortcuts.pinned = false;
+    renderSpaceTabs();
+    expect(screen.queryByRole('button', { name: 'Alpha Space' })).toBeNull();
+  });
+
   it('does not bubble pointer, mouse, or touch events from a SpaceTab dialog or menu to sortable listeners', () => {
     const { container } = renderSpaceTabs();
 
@@ -251,6 +257,7 @@ describe('SpaceTabs portaled dialog and menu isolation from sortable listeners',
     // Open the rail context menu and interact with it via pointer/mouse/touch.
     fireEvent.contextMenu(spaceButton!);
     const inviteMenuItem = screen.getByRole('menuitem', { name: 'Invite' });
+    expect(inviteMenuItem.getAttribute('data-pin-mode')).toBe('unpin');
     fireEvent.mouseDown(inviteMenuItem);
     fireEvent.mouseMove(inviteMenuItem, { clientX: 20, clientY: 20 });
     fireEvent.pointerDown(inviteMenuItem);

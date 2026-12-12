@@ -7,7 +7,7 @@ import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize'
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
-import { getSpaceLobbyPath, getSpacePath } from '../../routes/pathUtils';
+import { getSpaceLobbyPath, getSpacePath, getSpaceThreadsPath } from '../../routes/pathUtils';
 import { HOME_PATH } from '../../routes/paths';
 import { revealDirectionControls } from '../../ui/directional';
 import { PageHeader } from '../../ui/page/Page';
@@ -22,6 +22,7 @@ type Counts = { activeRoomCount?: number; totalRoomCount?: number };
 type AllThreadsHeaderProps = Counts & {
   scope: AllThreadsScope;
   showSpaceSwitcher?: boolean;
+  needsYouOutside?: string;
 };
 
 function RoomCount({ activeRoomCount, totalRoomCount }: Counts) {
@@ -89,9 +90,39 @@ function SpaceHeading({
   );
 }
 
+function OutsideHeading({ spaceId }: { spaceId: string }) {
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const space = mx.getRoom(spaceId);
+  const spaceName = revealDirectionControls(space?.name ?? spaceId);
+  const spaceAddress = getCanonicalAliasOrRoomId(mx, spaceId);
+  return (
+    <>
+      <PhoneBackButton
+        to={getSpacePath(spaceAddress)}
+        openedFrom={[getSpaceThreadsPath(spaceAddress), getSpaceThreadsPath(spaceId)]}
+      />
+      <Box grow="Yes" direction="Column" style={{ minInlineSize: 0 }}>
+        <Text as="h1" size="H5" truncate>
+          {t('threadNav.live.outsideTitle')}
+        </Text>
+        <Text as="span" size="T200" priority="300" truncate>
+          {t('threadNav.live.outsideSpace', { spaceName })}
+        </Text>
+      </Box>
+      <PageHeaderIconLink
+        label={t('featureUi.spaceNav.allThreadsIn', { name: spaceName })}
+        icon={Icons.Thread}
+        to={getSpaceThreadsPath(spaceAddress)}
+      />
+    </>
+  );
+}
+
 export function AllThreadsHeader({
   scope,
   showSpaceSwitcher = true,
+  needsYouOutside,
   ...counts
 }: AllThreadsHeaderProps) {
   const { t } = useTranslation();
@@ -99,7 +130,9 @@ export function AllThreadsHeader({
   return (
     <PageHeader balance={mobile}>
       <Box grow="Yes" alignItems="Center" gap="200" style={{ minInlineSize: 0 }}>
-        {scope.kind === 'space' ? (
+        {needsYouOutside ? (
+          <OutsideHeading spaceId={needsYouOutside} />
+        ) : scope.kind === 'space' ? (
           <SpaceHeading space={scope.space} showSpaceSwitcher={showSpaceSwitcher} {...counts} />
         ) : (
           <>

@@ -32,8 +32,8 @@ import {
 } from '../../preferences/accountStorageKeys';
 import { listSessions } from '../../matrix/session/sessions';
 import { clearSeenThreadRoots } from '../../matrix/seenThreadRoots';
+import { clearNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { clearClosedNavCategoriesStore } from '../../ui/nav/closedNavCategories';
-import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
 import { clearSyncFilterIds } from '../../matrix/client/clientSyncPolicy';
 import { clearNotified } from '../../notifications/notifiedOnce';
 import {
@@ -133,7 +133,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
       .filter((session) => session.userId !== userId)
       .map((session) => sidebarFoldsPendingStorageKey(session.userId, session.deviceId))
   );
-  clearExpandedHomeDirectSectionsStore(userId);
+  clearNavScrollMemory(userId);
   clearComputerServicePreferenceStore(userId);
   clearSyncFilterIds(userId);
   clearNotified(userId);
