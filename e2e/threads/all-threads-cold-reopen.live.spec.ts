@@ -53,7 +53,8 @@ function recordFrames(selector: string) {
             actual: this.scrollTop,
             height: this.scrollHeight,
             time: performance.now(),
-            stack: new Error().stack,
+            stack: new Error().stack?.split('\n').slice(0, 4),
+            fallback: this.getAttribute('data-reopen-fallback'),
           });
       },
     });
@@ -309,6 +310,7 @@ test(
       const replied = cold.waitForResponse(
         (response) => response.url().includes('/threads?') && response.ok()
       );
+      const releaseTime = await cold.evaluate(() => performance.now());
       release();
       await replied;
       await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL));
@@ -319,6 +321,7 @@ test(
           {
             warm,
             frames,
+            releaseTime,
             writes: await cold.evaluate(
               () => (window as unknown as { reopenWrites: unknown[] }).reopenWrites
             ),

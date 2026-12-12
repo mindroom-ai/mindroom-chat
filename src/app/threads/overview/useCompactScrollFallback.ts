@@ -151,7 +151,7 @@ export const useCompactScrollFallback = (
     () => () => {
       layoutRef.current = rowsInViewRef.current = undefined;
     },
-    [viewRef]
+    []
   );
   // Every commit: a card's thread that loads above the view changes its height without an order
   // change.
@@ -177,7 +177,27 @@ export const useCompactScrollFallback = (
       // WebKit can parse overflow-anchor without keeping these rows in place. Read the anchor's
       // geometry before checking the offset again so native anchoring can finish first.
       const moved = anchor?.element ? anchor.element.getBoundingClientRect().top - anchor.top : 0;
-      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) {
+        view.dataset.reopenFallback = JSON.stringify({
+          moved,
+          before: before.anchors,
+          beforeView: before.viewTop,
+          nowView: view.getBoundingClientRect().top,
+          orderUnchanged:
+            before.order.every((id, i) => id === rows[i]) && before.order.length === rows.length,
+          anchor:
+            anchor?.element?.getAttribute('data-scroll-anchor') ??
+            anchor?.element?.getAttribute('data-compact-section'),
+          nowTop: anchor?.element?.getBoundingClientRect().top,
+          rect: before.anchors.map(
+            ({ id }) =>
+              elements
+                .find((element) => anchorKey(element, sectionRowKey, getRowId) === id)
+                ?.getBoundingClientRect().top
+          ),
+        });
+        view.scrollTop += moved;
+      }
     }
     layoutRef.current = readAnchorLayout(view, elements);
     rowsInViewRef.current =
