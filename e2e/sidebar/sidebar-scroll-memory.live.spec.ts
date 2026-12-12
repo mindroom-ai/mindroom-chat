@@ -233,7 +233,10 @@ test('the navigation panel keeps its scroll position across thread and room open
     await openPaletteHistory(page);
     await paletteHistoryThread(page, classic.roomId, classic.rootId).click();
     await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(classic.rootId)}/?$`));
-    await expect(page.getByRole('main').getByText(classic.body, { exact: true })).toBeVisible();
+    const eventBody = page
+      .locator('[data-find-searchable="body"]')
+      .and(page.getByText(classic.body, { exact: true }));
+    await expect(eventBody).toBeVisible();
     // The mobile steps below exercise the same Live thread navigation in Threads again.
     await seedRoomOverviewState({ page, roomId: classic.roomId, userId: session.userId });
   });
