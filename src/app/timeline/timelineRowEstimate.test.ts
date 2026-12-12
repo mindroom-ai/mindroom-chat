@@ -188,7 +188,12 @@ describe('native poll row estimation', () => {
     const type = 'm.poll.start';
     const content = buildPollStartContent({ ...pollDraft(), kind: 'undisclosed' }, type);
     const poll = ev({ type, content });
-    const timelineSet = new Room('!r:x', {} as MatrixClient, USER).getUnfilteredTimelineSet();
+    const room = new Room('!r:x', {} as MatrixClient, USER);
+    const moderator = '@moderator:example.org';
+    vi.spyOn(room.currentState, 'maySendRedactionForEvent').mockImplementation(
+      (event, sender) => event === poll && sender === moderator
+    );
+    const timelineSet = room.getUnfilteredTimelineSet();
     const opts = { ...FINE, timelineSet };
     const height = () => continuedH(poll, opts);
     const add = async (type: string, offset: number, answers?: string[], sender = USER) => {
@@ -211,10 +216,13 @@ describe('native poll row estimation', () => {
     const openPx = 254 + 9 + 18;
     const noVotesPx = 254 - 36;
     expect(height()).toBe(openPx);
-    const laterEnd = await add('org.matrix.msc3381.poll.end', 6);
+    await add('m.poll.end', 2, undefined, '@bob:example.org');
+    expect(height()).toBe(openPx);
+    const laterEnd = await add('org.matrix.msc3381.poll.end', 6, undefined, moderator);
+    expect(height()).toBe(noVotesPx);
     const end = await add('m.poll.end', 4);
     await add('m.poll.response', 5, ['0']); // After the earliest end.
-    await add('m.poll.response', 1, ['unknown'], '@bob:example.org');
+    await add('m.poll.response', 1, ['0', 'unknown'], '@bob:example.org');
     expect(height()).toBe(noVotesPx);
     const vote = await add('org.matrix.msc3381.poll.response', 3, ['0']);
     expect(height()).toBe(254);

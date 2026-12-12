@@ -309,7 +309,7 @@ export type MessageRowEstimateOptions = {
   coarsePointer?: boolean;
   showToolCalls?: boolean;
   expandAll?: boolean;
-  timelineSet?: Pick<EventTimelineSet, 'relations'>;
+  timelineSet?: Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>;
   longTextCacheOwner?: object;
   urlPreviewCacheOwner?: object;
   matchMessageLink?: (url: string) => MessageLinkCard | undefined;
@@ -319,11 +319,17 @@ type PollEstimateState = { pollEnded: boolean; pollHasVotes: boolean };
 const OPEN_POLL: PollEstimateState = { pollEnded: false, pollHasVotes: false };
 
 const readPollState = (
-  rels: EventTimelineSet['relations'] | undefined,
-  pollId: string | undefined,
+  timelineSet: MessageRowEstimateOptions['timelineSet'],
+  rootEvent: MatrixEvent,
   { answers }: ParsedPollStart
 ): PollEstimateState => {
+  const pollId = rootEvent.getId?.();
+  const rels = timelineSet?.relations;
   if (!pollId || !rels) return OPEN_POLL;
+  const mayClose = (sender: string | undefined) =>
+    !!sender &&
+    (sender === rootEvent.getSender() ||
+      !!timelineSet?.room?.currentState?.maySendRedactionForEvent?.(rootEvent, sender));
   const references = (name: string, altName: string) =>
     [name, altName].flatMap(
       (type) =>
@@ -331,7 +337,8 @@ const readPollState = (
     );
   let end: MatrixEvent | undefined;
   for (const event of references(M_POLL_END.name, M_POLL_END.altName)) {
-    if (!event.isRedacted() && (!end || isEventOrderedAfter(end, event))) end = event;
+    if (event.isRedacted() || !mayClose(event.getSender())) continue;
+    if (!end || isEventOrderedAfter(end, event)) end = event;
   }
 
   const latest = new Map<string, MatrixEvent>();
@@ -345,7 +352,8 @@ const readPollState = (
   const answerIds = new Set(answers.map(({ id }) => id));
   for (const event of latest.values()) {
     const vote = parsePollResponseContent(event.getOriginalContent());
-    if (vote?.some((id) => answerIds.has(id))) return { pollEnded: !!end, pollHasVotes: true };
+    if (!!vote?.length && vote.every((id) => answerIds.has(id)))
+      return { pollEnded: !!end, pollHasVotes: true };
   }
   return { pollEnded: !!end, pollHasVotes: false };
 };
@@ -557,7 +565,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     (!known.question || isAnswered(known.question) === known.questionAnswered)
   ) {
     if (!known.isPoll || !known.poll) return known;
-    pollState = readPollState(rels, id, known.poll);
+    pollState = readPollState(timelineSet, event, known.poll);
     if (pollState.pollEnded === known.pollEnded && pollState.pollHasVotes === known.pollHasVotes)
       return known;
   }
@@ -587,7 +595,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const hasSummary = hasThreadSummary(content);
   const poll =
     isPoll && !redacted && !decryptionFailed ? parsePollStartContent(content) : undefined;
-  pollState ??= poll ? readPollState(rels, id, poll) : OPEN_POLL;
+  pollState ??= poll ? readPollState(timelineSet, event, poll) : OPEN_POLL;
   const previewUrls =
     urlPreviewCacheOwner &&
     !isPoll &&
