@@ -1,6 +1,6 @@
 import { randomUuid } from '../../../lib/randomUuid';
 import { getAttachmentRevision } from './cacheEvictionProof';
-import { requestResult, scanIndexKeyPages } from './cacheStorePages';
+import { requestResult, scanIndexKeyPages, transactionComplete } from './cacheStorePages';
 import {
   ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
   ATTACHMENTS_STORE,
@@ -12,7 +12,6 @@ import {
 } from './cacheStoreSchema';
 
 type TxnSummaryState = {
-  stamp: string;
   byteDelta: number;
   countDelta: number;
   deletedKeys: Set<string>;
@@ -82,10 +81,8 @@ const putQuotaSafe = <T extends { mxcUri: string }>(
   }
 };
 
-export const writeAttachmentBytesStamp = (blobs: IDBObjectStore): string => {
-  const stamp = randomUuid();
-  putQuotaSafe(blobs, { mxcUri: ATTACHMENT_BYTES_STAMP_KEY, stamp });
-  return stamp;
+export const writeAttachmentBytesStamp = (blobs: IDBObjectStore): void => {
+  putQuotaSafe(blobs, { mxcUri: ATTACHMENT_BYTES_STAMP_KEY, stamp: randomUuid() });
 };
 
 const getStamp = (value: unknown): string | undefined => {
@@ -115,18 +112,17 @@ const putSummaryQuotaSafe = (
  * Coalesces attachment byte/count deltas inside the caller's readwrite transaction on
  * `attachments`. Leaves a missing summary absent so the first admission seeds it lazily;
  * `deletedKey` prevents double-subtracting concurrent prunes of one shared key.
- * The returned stamp must be checked against the store before reuse: quota can drop it.
  */
 export const adjustAttachmentBytesSummary = (
   blobs: IDBObjectStore,
   byteDelta: number,
   countDelta: number,
   deletedKey?: string
-): string | undefined => {
+): void => {
   if (byteDelta === 0 && countDelta === 0) return;
   const existing = summaryStateByTransaction.get(blobs.transaction);
   if (existing) {
-    if (deletedKey !== undefined && existing.deletedKeys.has(deletedKey)) return existing.stamp;
+    if (deletedKey !== undefined && existing.deletedKeys.has(deletedKey)) return;
     if (deletedKey !== undefined) existing.deletedKeys.add(deletedKey);
     existing.byteDelta += byteDelta;
     existing.countDelta += countDelta;
@@ -140,11 +136,11 @@ export const adjustAttachmentBytesSummary = (
         }
       );
     }
-    return existing.stamp;
+    return;
   }
+  // A second connection must see size/count changes even if there's no summary yet.
+  writeAttachmentBytesStamp(blobs);
   const state: TxnSummaryState = {
-    // A second connection must see size/count changes even if there's no summary yet.
-    stamp: writeAttachmentBytesStamp(blobs),
     byteDelta,
     countDelta,
     deletedKeys: deletedKey !== undefined ? new Set([deletedKey]) : new Set(),
@@ -168,11 +164,20 @@ export const adjustAttachmentBytesSummary = (
       }
     );
   };
-  return state.stamp;
 };
 
-const sumLedgerBytes = (rows: readonly CachedRoomLedgerRecord[]): number =>
-  rows.reduce((sum, row) => sum + row.approxBytes, 0);
+export const readTotalBytesInTxn = async (ledgerStore: IDBObjectStore, blobs: IDBObjectStore) => {
+  const [ledgerRows, summary, indexCount] = await Promise.all([
+    requestResult<CachedRoomLedgerRecord[]>(ledgerStore.getAll()),
+    requestResult<unknown>(blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)),
+    requestResult(blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count()),
+  ]);
+  return {
+    ledgerRows,
+    ledgerBytes: ledgerRows.reduce((sum, row) => sum + row.approxBytes, 0),
+    attachmentBytes: resolveSummaryBytes(summary, indexCount),
+  };
+};
 
 export type AttachmentTotals = { totalBytes: number; count: number };
 
@@ -246,25 +251,13 @@ export type CachedByteBreakdown = {
  * transactions on `attachments` only. Summary persistence is best effort under quota pressure.
  */
 const readCachedBytes = async (db: IDBDatabase) => {
-  const { ledgerRows, attachmentBytes } = await new Promise<{
-    ledgerRows: CachedRoomLedgerRecord[];
-    attachmentBytes: number | undefined;
-  }>((resolve, reject) => {
-    const transaction = db.transaction([ATTACHMENTS_STORE, ROOM_LEDGER_STORE], 'readonly');
-    const ledgerRequest = transaction.objectStore(ROOM_LEDGER_STORE).getAll();
-    const blobs = transaction.objectStore(ATTACHMENTS_STORE);
-    const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
-    const countRequest = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
-    transaction.oncomplete = () =>
-      resolve({
-        ledgerRows: ledgerRequest.result as CachedRoomLedgerRecord[],
-        attachmentBytes: resolveSummaryBytes(summaryRequest.result as unknown, countRequest.result),
-      });
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+  const txn = db.transaction([ATTACHMENTS_STORE, ROOM_LEDGER_STORE], 'readonly');
+  const [, { ledgerRows, ledgerBytes, attachmentBytes }] = await Promise.all([
+    transactionComplete(txn),
+    readTotalBytesInTxn(txn.objectStore(ROOM_LEDGER_STORE), txn.objectStore(ATTACHMENTS_STORE)),
+  ]);
   const mediaBytes = attachmentBytes ?? (await seedAttachmentBytesSummary(db));
-  return { ledgerRows, textBytes: sumLedgerBytes(ledgerRows), mediaBytes };
+  return { ledgerRows, textBytes: ledgerBytes, mediaBytes };
 };
 
 export const readCachedByteBreakdown = async (db: IDBDatabase): Promise<CachedByteBreakdown> => {

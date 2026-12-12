@@ -244,7 +244,7 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
     const stillCurrent = planCurrent();
     const media =
       plan.bytes > budget && stillCurrent
-        ? await reclaimOptionalMedia(sessionId, db, plan, target, planCurrent)
+        ? await reclaimOptionalMedia(sessionId, db, plan, budget, target, planCurrent)
         : {
             bytesAfter: stillCurrent ? plan.bytes : bytesBefore,
             evictedMxcUris: [],
@@ -291,10 +291,9 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
         media.replan ||
         (result.underPressure && plan.earliestExpiry <= now) ||
         budget !== getCacheStoreByteBudget());
-    if (!dirty && plan.totalProtectedBytes > budget)
+    if (!dirty && result.underPressure && plan.totalProtectedBytes > budget)
       proof.install({
         budget,
-        durableProtectedBytes: plan.durableProtectedBytes,
         totalProtectedBytes: plan.totalProtectedBytes,
         expiresAt: Math.min(now + EVICTION_PROTECTED_VERDICT_TTL_MS, plan.earliestExpiry),
         result: { ...result, bytesBefore: bytesAfter, evictedMxcUris: [], evictedRoomIds: [] },

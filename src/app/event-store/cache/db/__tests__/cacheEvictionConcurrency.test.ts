@@ -3,11 +3,17 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import * as store from '../index';
+import { getEvictionProof } from '../cacheEvictionProof';
 import { adjustAttachmentBytesSummary } from '../cacheStoreAttachmentBytes';
 import { createLedgerTracker } from '../cacheStoreLedger';
 import { requestResult, transactionComplete } from '../cacheStorePages';
 import { scaledPictureKey } from '../cacheStoreScaledPictures';
-import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ROOM_SCOPE } from '../cacheStoreSchema';
+import {
+  ATTACHMENT_BYTES_STAMP_KEY,
+  ATTACHMENT_BYTES_SUMMARY_KEY,
+  ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
+  ROOM_SCOPE,
+} from '../cacheStoreSchema';
 
 const { ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE } = store;
 
@@ -24,6 +30,7 @@ beforeEach(() => {
   store.__resetEvictionForTests();
 });
 afterEach(() => {
+  store.__resetEvictionForTests();
   store.__setCacheStoreByteBudgetForTests(undefined);
   vi.restoreAllMocks();
 });
@@ -127,29 +134,46 @@ const afterFirstMediaPage = (after: () => void) => {
   });
 };
 
-it('preserves optional media when a text-only deletion gets the write lock first', async () => {
-  const roomId = 'text-room';
-  const blob = attachment('optional');
-  await store.putCachedAttachment(session, blob, { roomId: 'media-room' });
-  await store.saveRoomEventsToCacheCommitted(session, roomId, [
-    {
-      event_id: '$text',
-      type: 'm.room.message',
-      origin_server_ts: 1,
-      content: { body: 'x'.repeat(3000) },
-    },
-  ]);
-  await store.runCacheEvictionIfOverBudget(session);
-  store.__setCacheStoreByteBudgetForTests(3000);
-
-  const db = (await store.openCacheStore(session))!;
+const beforeFirstMediaBatch = (db: IDBDatabase, before: () => Promise<void>) => {
   const transaction = db.transaction.bind(db);
-  let deleted: Promise<void> | undefined;
-  vi.spyOn(db, 'transaction').mockImplementation((names, mode, options) => {
-    if (!deleted && mode === 'readwrite' && Array.isArray(names) && names.length === 4) {
-      // Commit a text-only deletion and its real ledger hook ahead of the queued media batch.
-      const tx = transaction([store.EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
-      deleted = transactionComplete(tx);
+  let write: Promise<void> | undefined;
+  const spy = vi.spyOn(db, 'transaction').mockImplementation((names, mode, options) => {
+    if (mode === 'readwrite' && Array.isArray(names) && names.length === 4) {
+      spy.mockRestore();
+      write = before();
+    }
+    return transaction(names, mode, options);
+  });
+  return async () => {
+    expect(write).toBeDefined();
+    await write;
+  };
+};
+
+it.each(['same', 'second'] as const)(
+  'preserves optional media when a text-only deletion on the %s connection gets the write lock first',
+  async (connection) => {
+    const roomId = 'text-room';
+    const blob = attachment('optional');
+    await store.putCachedAttachment(session, blob, { roomId: 'media-room' });
+    await store.saveRoomEventsToCacheCommitted(session, roomId, [
+      {
+        event_id: '$text',
+        type: 'm.room.message',
+        origin_server_ts: 1,
+        content: { body: 'x'.repeat(3000) },
+      },
+    ]);
+    await store.runCacheEvictionIfOverBudget(session);
+    // After the text deletion, usage is below budget but still above the target.
+    store.__setCacheStoreByteBudgetForTests(2100);
+
+    const reader = (await store.openCacheStore(session))!;
+    const writer =
+      connection === 'same' ? reader : await requestResult(indexedDB.open(reader.name));
+    const deleted = beforeFirstMediaBatch(reader, () => {
+      const tx = writer.transaction([store.EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+      const done = transactionComplete(tx);
       const events = tx.objectStore(store.EVENTS_STORE);
       const ledger = tx.objectStore(ROOM_LEDGER_STORE);
       const tracker = createLedgerTracker(roomId);
@@ -162,14 +186,83 @@ it('preserves optional media when a text-only deletion gets the write lock first
           tracker.finalize(ledger);
         };
       });
+      return done;
+    });
+    try {
+      const result = await store.runCacheEvictionIfOverBudget(session);
+      await deleted();
+      expect(result).toMatchObject({
+        bytesAfter: 2000,
+        evictedMxcUris: [],
+        evictedRoomIds: [],
+        underPressure: false,
+      });
+      expect(await store.loadCachedAttachment(session, blob.mxcUri)).toBeDefined();
+    } finally {
+      if (writer !== reader) writer.close();
     }
-    return transaction(names, mode, options);
+  }
+);
+
+it('reclaims optional media despite a missing stamp and quota errors on accounting writes', async () => {
+  await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      store.putCachedAttachment(session, attachment(`blob-${i}`, 100))
+    )
+  );
+  const db = (await store.openCacheStore(session))!;
+  const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+  const blobs = txn.objectStore(ATTACHMENTS_STORE);
+  blobs.delete(ATTACHMENT_BYTES_STAMP_KEY);
+  blobs.delete(ATTACHMENT_BYTES_SUMMARY_KEY);
+  await transactionComplete(txn);
+
+  const put = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function failAccounting(
+    this: IDBObjectStore,
+    value: unknown,
+    key
+  ) {
+    const mxcUri = (value as { mxcUri?: unknown } | null)?.mxcUri;
+    if (
+      this.name === ATTACHMENTS_STORE &&
+      (mxcUri === ATTACHMENT_BYTES_STAMP_KEY || mxcUri === ATTACHMENT_BYTES_SUMMARY_KEY)
+    )
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    return key === undefined ? put.call(this, value) : put.call(this, value, key);
   });
+  store.__setCacheStoreByteBudgetForTests(300);
   const result = await store.runCacheEvictionIfOverBudget(session);
-  expect(deleted).toBeDefined();
-  await deleted;
-  expect(result).toMatchObject({ bytesAfter: 2000, evictedMxcUris: [], underPressure: false });
-  expect(await store.loadCachedAttachment(session, blob.mxcUri)).toBeDefined();
+  expect(result).toMatchObject({ bytesBefore: 2000, bytesAfter: 200, underPressure: false });
+  expect(result.evictedMxcUris).toHaveLength(18);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 200 });
+});
+
+it('invalidates a zero-transaction pressure proof when another tab clears its room', async () => {
+  const roomId = 'protected-room';
+  await store.putCachedAttachment(session, attachment(roomId), { roomId });
+  await store.noteRoomOpened(session, roomId);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+  expect(transaction).not.toHaveBeenCalled();
+
+  // A second module instance has its own connections, leases and proof state, like another tab.
+  vi.resetModules();
+  const otherTab = await import('../index');
+  try {
+    expect(await otherTab.clearRoomCachedContent(session, roomId)).toBe(2000);
+    await vi.waitFor(() => expect(getEvictionProof(session)).toBeUndefined());
+    expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+      bytesBefore: 0,
+      bytesAfter: 0,
+      underPressure: false,
+    });
+  } finally {
+    otherTab.__resetEvictionForTests();
+  }
 });
 
 it('preserves optional media when a second connection shrinks a scaled picture before the batch', async () => {
@@ -188,26 +281,21 @@ it('preserves optional media when a second connection shrinks a scaled picture b
   seed.objectStore(ATTACHMENTS_STORE).put(scaled);
   await transactionComplete(seed);
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 6000 });
-  store.__setCacheStoreByteBudgetForTests(3500);
+  store.__setCacheStoreByteBudgetForTests(2700);
 
   const writer = await requestResult(indexedDB.open(reader.name));
-  const transaction = reader.transaction.bind(reader);
-  let replacement: Promise<void> | undefined;
-  vi.spyOn(reader, 'transaction').mockImplementation((names, mode, options) => {
-    if (!replacement && mode === 'readwrite' && Array.isArray(names) && names.length === 4) {
-      // The plan saw 6000 bytes. Give the other tab the write lock before the media batch.
-      const tx = writer.transaction(ATTACHMENTS_STORE, 'readwrite');
-      replacement = transactionComplete(tx);
-      const blobs = tx.objectStore(ATTACHMENTS_STORE);
-      blobs.put({ ...scaled, bytes: new ArrayBuffer(500), byteLength: 500, lastAccessedAt: 2 });
-      adjustAttachmentBytesSummary(blobs, -3500, 0);
-    }
-    return transaction(names, mode, options);
+  const replacement = beforeFirstMediaBatch(reader, () => {
+    // The plan saw 6000 bytes. Give the other tab the write lock before the media batch.
+    const tx = writer.transaction(ATTACHMENTS_STORE, 'readwrite');
+    const done = transactionComplete(tx);
+    const blobs = tx.objectStore(ATTACHMENTS_STORE);
+    blobs.put({ ...scaled, bytes: new ArrayBuffer(500), byteLength: 500, lastAccessedAt: 2 });
+    adjustAttachmentBytesSummary(blobs, -3500, 0);
+    return done;
   });
   try {
     const result = await store.runCacheEvictionIfOverBudget(session);
-    expect(replacement).toBeDefined();
-    await replacement;
+    await replacement();
     expect(await store.loadCachedAttachment(session, blob.mxcUri)).toBeDefined();
     expect(result).toEqual({
       bytesBefore: 6000,
@@ -294,10 +382,16 @@ it('pages legacy seeding and media planning across equal index keys, allowing th
     )
   ).toHaveLength(3);
   expect(await threadIO).toEqual([expect.objectContaining({ event_id: '$reply' })]);
+  // The thread write committed after the plan read the ledger, but counts toward the live target.
+  const { textBytes } = (await store.readSessionCachedByteBreakdown(session))!;
+  const expectedCount = Math.ceil((5200 + textBytes - 4500) / 10);
   expect(result.evictedMxcUris).toEqual(
-    Array.from({ length: 70 }, (_, i) => attachment(`a-${String(i).padStart(3, '0')}`).mxcUri)
+    Array.from(
+      { length: expectedCount },
+      (_, i) => attachment(`a-${String(i).padStart(3, '0')}`).mxcUri
+    )
   );
-  expect([...deletesPerCommit.values()]).toEqual([16, 16, 16, 16, 6]);
+  expect([...deletesPerCommit.values()]).toEqual([16, 16, 16, 16, expectedCount - 64]);
 });
 
 it('does not resurrect a room when a save queues behind its guarded clear', async () => {

@@ -3,6 +3,7 @@ import {
   forgetEvictionConnection,
   invalidateEvictionProof,
   registerEvictionConnection,
+  resetEvictionProofsForTests,
   revokeAllEvictionSessions,
   revokeEvictionSession,
 } from './cacheEvictionProof';
@@ -351,12 +352,16 @@ export const revokeCacheStoreWrites = (sessionId: string): void => {
   revocationListeners.get(sessionId)?.forEach((listener) => listener());
 };
 
-export const revokeAllCacheStoreWrites = (): void => {
-  revokeAllEvictionSessions();
+const revokeAllWriteLeases = (): void => {
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
   });
   revocationListeners.forEach((listeners) => listeners.forEach((listener) => listener()));
+};
+
+export const revokeAllCacheStoreWrites = (): void => {
+  revokeAllEvictionSessions();
+  revokeAllWriteLeases();
 };
 
 /**
@@ -364,7 +369,8 @@ export const revokeAllCacheStoreWrites = (): void => {
  * `openCacheStore` re-opens against a fresh `IDBFactory`.
  */
 export const resetCacheStoreForTesting = (): void => {
-  revokeAllCacheStoreWrites();
+  resetEvictionProofsForTests();
+  revokeAllWriteLeases();
   revocationListeners.clear();
   dbPromiseByName.clear();
   writeGenerationBySession.clear();

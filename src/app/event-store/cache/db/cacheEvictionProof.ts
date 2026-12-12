@@ -1,12 +1,9 @@
 import type { EvictionResult } from './cacheEviction';
 import { getCacheStoreByteBudget } from './cacheStoreSchema';
 
-type Protection = {
-  durableProtectedBytes: number;
+type Proof = {
   totalProtectedBytes: number;
   volatileOnlyRoomIds: Set<string>;
-};
-type Proof = Protection & {
   db: IDBDatabase;
   revision: number;
   budget: number;
@@ -14,6 +11,7 @@ type Proof = Protection & {
   result: EvictionResult;
 };
 type Session = {
+  id: string;
   db?: IDBDatabase;
   revision: number;
   attachmentRevision: number;
@@ -28,6 +26,7 @@ const sessionFor = (id: string): Session => {
   let session = sessions.get(id);
   if (!session) {
     session = {
+      id,
       revision: 0,
       attachmentRevision: 0,
       downloading: new Set(),
@@ -41,20 +40,52 @@ const invalidate = (session: Session): void => {
   session.revision += 1;
   delete session.proof;
 };
-export const invalidateEvictionProof = (sessionId: string): void =>
+type Invalidation = { sessionId?: string; all?: true };
+let invalidationChannel: BroadcastChannel | undefined;
+const getInvalidationChannel = (): BroadcastChannel | undefined => {
+  if (!invalidationChannel && typeof BroadcastChannel !== 'undefined') {
+    try {
+      invalidationChannel = new BroadcastChannel('mindroom-cache-eviction-proof');
+      invalidationChannel.onmessage = ({ data }: MessageEvent<Invalidation | null>) => {
+        if (data?.all === true) sessions.forEach(invalidate);
+        else if (typeof data?.sessionId === 'string') invalidate(sessionFor(data.sessionId));
+      };
+    } catch {
+      // Cross-tab invalidation is best effort when the channel is unavailable.
+    }
+  }
+  return invalidationChannel;
+};
+const broadcastInvalidation = (message: Invalidation): void => {
+  try {
+    getInvalidationChannel()?.postMessage(message);
+  } catch {
+    // Local invalidation still applies if the channel is closed or unavailable.
+  }
+};
+export const invalidateEvictionProof = (sessionId: string): void => {
   invalidate(sessionFor(sessionId));
+  broadcastInvalidation({ sessionId });
+};
 const revoke = (session: Session): void => {
   session.attachmentRevision += 1;
   invalidate(session);
 };
-export const revokeEvictionSession = (sessionId: string): void => revoke(sessionFor(sessionId));
-export const revokeAllEvictionSessions = (): void => sessions.forEach(revoke);
+export const revokeEvictionSession = (sessionId: string): void => {
+  revoke(sessionFor(sessionId));
+  broadcastInvalidation({ sessionId });
+};
+export const revokeAllEvictionSessions = (): void => {
+  sessions.forEach(revoke);
+  broadcastInvalidation({ all: true });
+};
 
 export const registerEvictionConnection = (sessionId: string, db: IDBDatabase): void => {
   const session = sessionFor(sessionId);
   session.db = db;
   connectionSessions.set(db, session);
   invalidate(session);
+  getInvalidationChannel();
 };
 export const forgetEvictionConnection = (db: IDBDatabase): void => {
   const session = connectionSessions.get(db);
@@ -73,17 +104,17 @@ export const noteEvictionAttachmentMutation = (db: IDBDatabase, external = true)
   const session = currentSession(db);
   if (!session) return;
   session.attachmentRevision += 1;
-  if (external) invalidate(session);
+  if (external) invalidateEvictionProof(session.id);
 };
 
 /** Subtract a conservative upper bound on protected bytes lost, for this connection only. */
 export const noteEvictionBytesFreed = (db: IDBDatabase | undefined, freedBytes: number): void => {
   const session = db && currentSession(db);
   if (!session || !(freedBytes > 0)) return;
+  broadcastInvalidation({ sessionId: session.id });
   session.revision += 1;
   const { proof } = session;
   if (!proof) return;
-  proof.durableProtectedBytes = Math.max(0, proof.durableProtectedBytes - freedBytes);
   proof.totalProtectedBytes -= freedBytes;
   if (proof.totalProtectedBytes <= proof.budget) delete session.proof;
   else proof.revision = session.revision;
@@ -167,6 +198,8 @@ export const holdEvictionOpenStamp = (sessionId: string, roomId: string): (() =>
 };
 
 export const resetEvictionProofsForTests = (): void => {
+  invalidationChannel?.close();
+  invalidationChannel = undefined;
   for (const session of sessions.values()) {
     revoke(session);
     delete session.db;

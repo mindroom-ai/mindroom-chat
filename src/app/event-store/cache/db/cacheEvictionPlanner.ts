@@ -6,6 +6,7 @@ import {
 import {
   adjustAttachmentBytesSummary,
   readAttachmentBytesStamp,
+  readTotalBytesInTxn,
   repairAttachmentBytesSummary,
 } from './cacheStoreAttachmentBytes';
 import {
@@ -94,11 +95,9 @@ export const planEviction = async (
     earliestExpiry = Math.min(earliestExpiry, recencyExpiry(ts));
   }
 
-  let durableProtectedBytes = 0;
   let totalProtectedBytes = 0;
   const protect = (roomIds: readonly string[], bytes: number): boolean => {
     if (roomIds.some((id) => durable.has(id))) {
-      durableProtectedBytes += bytes;
       totalProtectedBytes += bytes;
       return true;
     }
@@ -187,13 +186,12 @@ export const planEviction = async (
   return {
     candidates,
     revision,
-    stamp,
     bytes: textBytes + totals.totalBytes,
+    attachmentBytes: totals.totalBytes,
     ledger,
     lastOpened,
     durable,
     earliestExpiry,
-    durableProtectedBytes,
     totalProtectedBytes,
   };
 };
@@ -233,14 +231,15 @@ export const reclaimOptionalMedia = async (
   sessionId: string,
   db: IDBDatabase,
   plan: Plan,
+  budget: number,
   target: number,
   planCurrent: () => boolean
 ) => {
   let bytesAfter = plan.bytes;
+  let totalFreed = 0;
   const evictedMxcUris: string[] = [];
   let replan = false;
   let revision = plan.revision;
-  let stamp = plan.stamp;
   const current = () => planCurrent() && getAttachmentRevision(db) === revision;
   for (
     let offset = 0;
@@ -264,10 +263,15 @@ export const reclaimOptionalMedia = async (
       return protection;
     };
     const write = async () => {
-      // Other tabs don't update our in-memory revision. Check the byte total's witness
-      // under the write lock, including when quota dropped a previous batch's stamp.
-      const currentStamp = await readAttachmentBytesStamp(blobs);
-      if (stamp === undefined || currentStamp !== stamp) return undefined;
+      // Read live totals under the write lock. If quota prevented summary persistence,
+      // keep using the scanned attachment total, but still use the live ledger.
+      const { ledgerBytes, attachmentBytes } = await readTotalBytesInTxn(
+        txn.objectStore(ROOM_LEDGER_STORE),
+        blobs
+      );
+      bytesAfter =
+        ledgerBytes + (attachmentBytes ?? Math.max(0, plan.attachmentBytes - totalFreed));
+      if ((evictedMxcUris.length === 0 && bytesAfter <= budget) || bytesAfter <= target) return;
       let freed = 0;
       let count = 0;
       for (const { mxcUri, lastAccessedAt, byteLength } of plan.candidates.slice(
@@ -303,7 +307,8 @@ export const reclaimOptionalMedia = async (
         count += 1;
         evictedMxcUris.push(mxcUri);
       }
-      return { freed, count, nextStamp: adjustAttachmentBytesSummary(blobs, -freed, -count) };
+      adjustAttachmentBytesSummary(blobs, -freed, -count);
+      return { freed, count };
     };
     const guardedWrite = write().catch((error: unknown) => {
       try {
@@ -315,14 +320,11 @@ export const reclaimOptionalMedia = async (
     });
     // eslint-disable-next-line no-await-in-loop
     const [, batch] = await Promise.all([done, guardedWrite]);
-    if (!batch) {
-      replan = true;
-      break;
-    }
-    const { freed, count, nextStamp } = batch;
+    if (!batch) break;
+    const { freed, count } = batch;
     bytesAfter -= freed;
+    totalFreed += freed;
     if (count > 0) {
-      stamp = nextStamp;
       const unchanged = getAttachmentRevision(db) === revision;
       noteEvictionAttachmentMutation(db, false);
       if (unchanged) revision = getAttachmentRevision(db);
