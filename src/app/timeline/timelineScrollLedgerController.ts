@@ -174,6 +174,7 @@ export const useTimelineScrollLedgerController = ({
   }, [viewKey]);
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
+  const flushScrolledRowsRef = useRef<() => void>(undefined);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
   const { reflow, plan, commit } = useWidthReflowAnchor({
     getScrollElement,
@@ -389,7 +390,6 @@ export const useTimelineScrollLedgerController = ({
     itemCount > 0 &&
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
-  const flushScrolledRowsRef = useRef<() => void>(undefined);
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
