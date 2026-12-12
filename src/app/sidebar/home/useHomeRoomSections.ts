@@ -84,8 +84,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
         allVisibleHomeRooms,
         directRoomIds,
         roomToParents,
-        chatRooms,
-        canEditSpace
+        chatRooms
       ),
     [
       client,
@@ -96,7 +95,6 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
       directRoomIds,
       roomToParents,
       chatRooms,
-      canEditSpace,
     ]
   );
 

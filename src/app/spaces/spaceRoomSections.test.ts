@@ -666,7 +666,7 @@ describe('getHomeSpaceSections', () => {
     );
 
     expect(result.unspacedByName).toEqual([]);
-    // !alpha is kept as !leaf's displayed parent container, while !beta (empty and unused) is omitted.
+    // Both empty branches remain discoverable; !leaf is displayed under !alpha.
     expect(
       result.sections.map((section) => ({
         spaceId: section.spaceId,
@@ -689,6 +689,12 @@ describe('getHomeSpaceSections', () => {
       },
       {
         spaceId: '!alpha',
+        parentSpaceId: '!root',
+        ancestorSpaceIds: ['!root'],
+        scopeRoomsByName: [],
+      },
+      {
+        spaceId: '!beta',
         parentSpaceId: '!root',
         ancestorSpaceIds: ['!root'],
         scopeRoomsByName: [],
@@ -747,12 +753,13 @@ describe('getHomeSpaceSections', () => {
       ])
     ).toEqual([
       ['!orphan-space', undefined, ['!orphan-space-room']],
+      ['!cycle-a', '!cycle-b', []],
       ['!cycle-b', '!cycle-a', ['!cycle-room']],
     ]);
     expectEveryRoomCovered(homeRooms, result);
   });
 
-  it('keeps editable empty spaces and read-only parent containers with kept descendants, omitting truly empty read-only spaces', () => {
+  it('keeps empty and read-only spaces discoverable', () => {
     const mx = makeClient({
       '!org': { name: 'Empty Organizer', space: true },
       '!editable-empty': { name: 'Editable Empty', space: true },
@@ -786,8 +793,7 @@ describe('getHomeSpaceSections', () => {
       homeRooms,
       new Set(),
       parents,
-      new Set(['!archived-parent']),
-      (spaceId) => spaceId === '!editable-empty'
+      new Set(['!archived-parent'])
     );
 
     expect(result.unspacedByName).toEqual([]);
@@ -819,6 +825,14 @@ describe('getHomeSpaceSections', () => {
       },
       {
         spaceId: '!editable-empty',
+        isEmpty: true,
+        parentSpaceId: undefined,
+        ancestorSpaceIds: [],
+        ownRoomsByName: [],
+        scopeRoomsByName: [],
+      },
+      {
+        spaceId: '!readonly-empty',
         isEmpty: true,
         parentSpaceId: undefined,
         ancestorSpaceIds: [],

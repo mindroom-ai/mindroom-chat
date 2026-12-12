@@ -104,8 +104,7 @@ describe('editing rail shortcuts', () => {
         ['!room'],
         new Set(),
         parents,
-        new Set(),
-        () => true
+        new Set()
       );
     const pins = () =>
       getPinnedSidebarItems({ saved: parseSidebarItems(accountData), isJoinedSpace });
