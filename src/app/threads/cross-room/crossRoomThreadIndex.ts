@@ -260,6 +260,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   threadRootId,
   threadRootEvent,
   summaryInfo,
+  localPreviews,
   currentUserId,
   tagSnapshot,
   scheduledStatus,
@@ -269,6 +270,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   threadRootId: string;
   threadRootEvent?: MatrixEvent;
   summaryInfo?: ThreadSummaryInfo;
+  localPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   currentUserId?: string;
   /** null is an explicitly untagged root in a shared room snapshot. */
   tagSnapshot?: ThreadTagSnapshot | null;
@@ -284,7 +286,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
-  const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
+  const bundledPreviews = localPreviews ?? getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
     room,

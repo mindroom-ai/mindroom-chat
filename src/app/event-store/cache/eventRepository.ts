@@ -96,6 +96,7 @@ export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
 export {
   deleteRoomEventsFromCache,
   getRoomCursorAnchor,
+  loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEvent,
   loadCachedRoomEventsBefore,
   loadCachedRoomPaginationToken,

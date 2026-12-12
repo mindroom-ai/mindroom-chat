@@ -13,7 +13,13 @@ export const ALL_THREADS_CHECKPOINT_SCOPE = '__allThreads';
 export const ALL_THREADS_LOCATION_ROOM = '__allThreadsLocation';
 export const THREAD_CATALOGUE_LIMIT = 5000;
 
-export type AllThreadsPointer = { id: string; indexed: boolean; activity: number };
+export type AllThreadsPointer = {
+  id: string;
+  indexed: boolean;
+  activity: number;
+  replyId?: string;
+  titleId?: string;
+};
 export type AllThreadsPresentation = {
   rootTs?: number;
   rootSender?: string;
@@ -58,7 +64,11 @@ const text = (value: unknown) => typeof value === 'string' ? value.slice(0, 2048
 const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | undefined => {
   if (!isRecord(raw) || !isEventId(raw.id) || typeof raw.indexed !== 'boolean' || !isNonnegative(raw.activity)) return undefined;
   const { id, indexed, activity, presentation: p } = raw;
-  const pointer = { id, indexed, activity };
+  const pointer = {
+    id, indexed, activity,
+    ...(isEventId(raw.replyId) && { replyId: raw.replyId }),
+    ...(isEventId(raw.titleId) && { titleId: raw.titleId }),
+  };
   if (pointersOnly || !isRecord(p)) return pointer;
   if (!isNonnegative(p.replyCount) || !isNonnegative(p.messageCount) || typeof p.unread !== 'boolean' ||
       typeof p.involved !== 'boolean' || typeof p.forUser !== 'boolean') return undefined;
@@ -99,8 +109,9 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
   };
 };
 
-export const allThreadsFactReferences = ({ id, presentation }: AllThreadsFact, ids: ReadonlySet<string>) =>
-  ids.has(id) || presentation?.sources.some((source) => ids.has(source)) === true;
+export const allThreadsFactReferences = ({ id, replyId, titleId, presentation }: AllThreadsFact, ids: ReadonlySet<string>) =>
+  ids.has(id) || (!!replyId && ids.has(replyId)) || (!!titleId && ids.has(titleId)) ||
+  presentation?.sources.some((source) => ids.has(source)) === true;
 
 // Event removal must fence already captured checkpoint writes without revoking the engine's
 // independent room/history writers. The IDB removal then filters the same room record.
@@ -124,8 +135,8 @@ export const removeAllThreadsFactsForEvents = (meta: IDBObjectStore, roomId: str
   const get = meta.get(key);
   get.onsuccess = () => {
     const row = get.result as CachedMetaRecord | undefined;
-    if (row?.allThreads?.v !== 1 || !row.allThreads.facts) return;
-    const facts = row.allThreads.facts.filter((fact) => !allThreadsFactReferences(fact, ids));
+    if (row?.allThreads?.v !== 1 || !Array.isArray(row.allThreads.facts)) return;
+    const facts = normalizeFacts(row.allThreads.facts, false).filter((fact) => !allThreadsFactReferences(fact, ids));
     if (facts.length !== row.allThreads.facts.length) meta.put({ ...row, allThreads: { v: 1, facts } });
   };
 };
@@ -146,7 +157,7 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
     if (!row) return;
     const encrypted = isEncryptedRoom(sessionId, id);
     facts.set(id, normalizeFacts(row.facts, encrypted));
-    if (encrypted && row.facts?.some((fact) => fact.presentation)) void scrubAllThreadsPlaintext(sessionId, id);
+    if (encrypted && Array.isArray(row.facts) && row.facts.some((fact) => fact.presentation)) void scrubAllThreadsPlaintext(sessionId, id);
   });
   return { facts, location: isCacheStoreWriteLeaseCurrent(sessionLease) ? normalizeLocation(read(ALL_THREADS_LOCATION_ROOM)?.location) : undefined };
 };
@@ -179,7 +190,7 @@ export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: Al
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   await updateMetaRecord(sessionId, roomId, ALL_THREADS_CHECKPOINT_SCOPE, (row, store) => {
-    if (!row?.allThreads?.facts?.some((fact) => fact.presentation)) return;
+    if (!Array.isArray(row?.allThreads?.facts) || !row.allThreads.facts.some((fact) => fact?.presentation)) return;
     store.put({ ...row, allThreads: { v: 1, facts: normalizeFacts(row.allThreads.facts, true) } });
   }, lease).catch((error: unknown) => reportCacheWriteError('allThreadsCheckpoint.scrub', error));
 };

@@ -1,8 +1,10 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getMemberDisplayName } from '../../matrix/room';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
+import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
+import type { CheckpointEvents } from './allThreadsCheckpointWindow';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import {
   isNestedThreadReplyEvent,
@@ -36,13 +38,16 @@ export function checkpointFact(
   cached?: AllThreadsFact,
 ): AllThreadsFact {
   const id = entry.threadRootId;
-  const pointer = { id, indexed, activity: entry.lastActivityTs };
   const root = getThreadRootCandidate(room, id);
-  if (room.hasEncryptionStateEvent() || root?.isEncrypted()) return pointer;
   const { presentation: p, status } = entry.threadRecord;
   const thread = room.getThread(id);
   const bundled = getBundledThreadPreviews(room, root);
   const latest = thread && getLatestVisibleReply(thread);
+  const pointer = { id, indexed, activity: entry.lastActivityTs,
+    replyId: latest?.getId() ?? bundled.reply?.getId() ?? cached?.replyId,
+    titleId: p.summaryInfo?.eventId ?? cached?.titleId,
+  };
+  if (room.hasEncryptionStateEvent() || root?.isEncrypted() || latest?.isEncrypted()) return pointer;
   const inherited = cached?.presentation;
   const sources = new Set([
     inherited?.root === p.rootPreviewText || inherited?.preview === p.latestReplyPreviewText
@@ -74,11 +79,12 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
   return (
     fact: AllThreadsFact,
     live: CrossRoomThreadIndexEntry | undefined,
-    restoredRoot: MatrixEvent | undefined,
+    restored: CheckpointEvents | undefined,
     explicitlyRemoved: boolean,
   ): { entry?: CrossRoomThreadIndexEntry; retire: boolean } => {
     const id = fact.id;
     const root = getThreadRootCandidate(room, id);
+    const restoredRoot = restored?.root;
     const knownRoot = root ?? restoredRoot;
     const thread = room.getThread(id);
     const authoritativeCount = isServerListedThreadRoot(room, id) || hasLoadedEveryThreadReply(thread);
@@ -89,13 +95,18 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
 
     const current = snapshot(id);
     const cached = room.hasEncryptionStateEvent() || knownRoot?.isEncrypted() ? undefined : fact.presentation;
-    const reconstructed = !cached && knownRoot && !knownRoot.isDecryptionFailure() && knownRoot.getType() !== 'm.room.encrypted'
-      ? buildCrossRoomThreadIndexEntry({ room, threadRootId: id, threadRootEvent: knownRoot, currentUserId: userId, ...current })
+    const reconstructed = !live && knownRoot && (!room.hasEncryptionStateEvent() || knownRoot.isEncrypted()) && !knownRoot.isDecryptionFailure() && knownRoot.getType() !== 'm.room.encrypted'
+      ? buildCrossRoomThreadIndexEntry({
+          room, threadRootId: id, threadRootEvent: knownRoot, currentUserId: userId,
+          summaryInfo: restored?.title && getThreadSummaryEventInfo(restored.title),
+          localPreviews: restored?.reply ? { ...getBundledThreadPreviews(room, knownRoot), reply: restored.reply } : undefined,
+          ...current,
+        })
       : undefined;
     if (!cached && live) return { entry: live, retire: !!root && (authoritativeCount || !fact.indexed) };
-    if (reconstructed) return { entry: reconstructed, retire: false };
+    if (reconstructed && !cached) return { entry: { ...reconstructed, generation: -1 }, retire: false };
     // Ciphertext that could not be read can lend its identity and order, never stale card text.
-    const p = live?.threadRecord.presentation;
+    const p = (live ?? reconstructed)?.threadRecord.presentation;
     const s = live?.threadRecord.status;
     const sameOrNewerReply = p?.latestReplyTs !== undefined && p.latestReplyTs >= (cached?.latestTs ?? 0);
     const definitiveReply = authoritativeCount || sameOrNewerReply;

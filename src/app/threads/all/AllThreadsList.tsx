@@ -1,4 +1,4 @@
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { CheckpointEvents } from './allThreadsCheckpointWindow';
 import type { ComponentProps } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
@@ -90,7 +90,7 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
-  cachedRoots?: ReadonlyMap<string, MatrixEvent>;
+  cachedRoots?: ReadonlyMap<string, CheckpointEvents>;
   checkpointRestored?: boolean;
   onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
   filterScopeKey?: string;
@@ -280,7 +280,7 @@ export function AllThreadsList({
           <AllThreadCardRow
             key={entry.key}
             entry={entry}
-            cachedRoot={cachedRoots?.get(entry.key)}
+            cachedRoot={cachedRoots?.get(entry.key)?.root}
             freeText={freeText}
             ignoredFilter={ignoredFilter}
             roomItem={roomItem}
