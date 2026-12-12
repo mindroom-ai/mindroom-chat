@@ -194,11 +194,19 @@ export const sortThreadRecordRootIds = (
 };
 
 export const hasIndependentThreadControls = (record: ThreadRecord | undefined): boolean => {
-  const { replyCount, isIgnored, tags, scheduledTaskCount } = record?.status ?? {};
-  return !!(replyCount || isIgnored || tags?.length || scheduledTaskCount);
+  const { replyCount, isIgnored, isResolved, snoozedUntilTs, tags, scheduledTaskCount } =
+    record?.status ?? {};
+  return !!(
+    replyCount ||
+    isIgnored ||
+    isResolved ||
+    snoozedUntilTs ||
+    tags?.length ||
+    scheduledTaskCount
+  );
 };
 
-/** A peer remains reachable when its anchor is absent, or it has independent replies or controls. */
+/** Fold the loaded source before filtering so peers follow the anchor's workflow state. */
 export const foldRoomSubmissionPeerIds = (
   ids: string[],
   recordMap: ReadonlyMap<string, ThreadRecord>,
@@ -208,7 +216,7 @@ export const foldRoomSubmissionPeerIds = (
   const shown = new Set(ids);
   return ids.filter((id) => {
     const anchor = peerAnchors.get(id);
-    if (!anchor || !shown.has(anchor)) return true;
+    if (!anchor || !shown.has(anchor) || !recordMap.has(anchor)) return true;
     return hasIndependentThreadControls(recordMap.get(id));
   });
 };
@@ -247,7 +255,7 @@ export const resolveThreadRecordOverviewRootIds = ({
 } => {
   const matchingIds = filterThreadRecordsBySearch(
     filterThreadRecordRootIds(
-      threadRootIds,
+      foldRoomSubmissionPeerIds(threadRootIds, recordMap, submissionPeerAnchors),
       threadFilterState,
       recordMap,
       now,
@@ -258,10 +266,9 @@ export const resolveThreadRecordOverviewRootIds = ({
     recordMap,
     displayName
   );
-  const visibleIds = foldRoomSubmissionPeerIds(matchingIds, recordMap, submissionPeerAnchors);
-  const pins = [...new Set(pinnedThreadRootIds)].filter((id) => visibleIds.includes(id));
+  const pins = [...new Set(pinnedThreadRootIds)].filter((id) => matchingIds.includes(id));
   const prependPins = (ids: string[]) => [...pins, ...ids.filter((id) => !pins.includes(id))];
-  const filteredIds = prependPins(visibleIds);
+  const filteredIds = prependPins(matchingIds);
   const liveOrderedIds = prependPins(
     sortThreadRecordRootIds(
       filteredIds,

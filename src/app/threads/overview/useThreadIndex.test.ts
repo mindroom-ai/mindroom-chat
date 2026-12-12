@@ -9,6 +9,7 @@ import {
   DIRECT_ROOM_TIMELINE_FILTER_STATE,
   resolveRoomTimelineViewState,
 } from '../../event-store/timeline/roomTimelineViewState';
+import { buildThreadRecordMap } from '../../event-store/threads/threadRecord';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { resolveThreadIndexSnapshot } from './useThreadIndex';
 
@@ -104,37 +105,35 @@ describe('resolveThreadIndexSnapshot', () => {
     expect(snapshot.normalOverviewOrdering.filteredIds).toEqual(expected);
   });
 
-  it('folds only loaded overview peers with a matching anchor, leaving pins and real threads', async () => {
+  it('filters a loaded submission as a unit, keeping independent peers and searching its filenames', async () => {
     const fixture = new Room(room.roomId, room.client, userId);
-    const message = (id: string, msgtype = 'm.file', send = 'upload') =>
+    const message = (id: string, body: string, msgtype = 'm.file', send = 'upload') =>
       new MatrixEvent({
         event_id: id,
         room_id: fixture.roomId,
         sender: userId,
         type: 'm.room.message',
         origin_server_ts: Date.now(),
-        content: { msgtype, body: id, [SUBMISSION_CONTENT_KEY]: { id: send, more: true } },
+        content: { msgtype, body, [SUBMISSION_CONTENT_KEY]: { id: send, more: true } },
       });
-    const anchor = message('$anchor');
-    const peer = message('$peer');
-    const caption = message('$caption', 'm.text');
-    const pinned = message('$pinned');
-    const independent = message('$independent');
-    const unrelated = message('$unrelated', 'm.file', 'other-send');
-    const detached = message('$detached');
-    await fixture.addLiveEvents([anchor, peer, caption, pinned, independent, unrelated], {
-      addToState: false,
-    });
-    const events = new Map(
-      [anchor, peer, caption, pinned, independent, unrelated, detached].map((event) => [
-        event.getId()!,
-        event,
-      ])
-    );
+    const anchor = message('$anchor', 'first.png');
+    const peer = message('$peer', 'second.png');
+    const caption = message('$caption', 'Shipment photos', 'm.text');
+    const pinned = message('$pinned', 'pinned.png');
+    const independent = message('$independent', 'discussed.png');
+    const done = message('$done', 'reviewed.png');
+    const snoozed = message('$snoozed', 'later.png');
+    const detached = message('$detached', 'detached.png');
+    const live = [anchor, peer, caption, pinned, independent, done, snoozed];
+    await fixture.addLiveEvents(live, { addToState: false });
+    const events = new Map([...live, detached].map((event) => [event.getId()!, event]));
     const ids = [...events.keys()];
-    const records = new Map(ids.map((id) => [id, makeRecord(id)]));
-    records.get('$independent')!.status.replyCount = 1;
-    const resolve = (freeText = '', compactViewRequested = true) =>
+    const records = buildThreadRecordMap({
+      room: fixture,
+      threadRootIds: ids,
+      threadRootEventMap: events,
+    });
+    const resolve = (filters: Partial<ThreadFilterState> = {}, compactViewRequested = true) =>
       resolveThreadIndexSnapshot({
         room: fixture,
         threadId: undefined,
@@ -145,24 +144,40 @@ describe('resolveThreadIndexSnapshot', () => {
         pinnedThreadRootIds: ['$pinned'],
         normalThreadRecordMap: records,
         compactThreadRecordMap: records,
-        threadFilterState: makeFilterState({ freeText }),
+        threadFilterState: makeFilterState({ resolved: 'exclude', snoozed: 'exclude', ...filters }),
         fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
         threadSortFreezeState: null,
         threadSortControlSignature: '',
         focusedRoomOverviewRequested: false,
         focusedRoomOverviewRootId: undefined,
+        now: 1_000,
       });
-    expect(resolve().overviewThreadRootIds).toEqual([
-      '$pinned',
-      '$anchor',
-      '$independent',
-      '$unrelated',
-      '$detached',
-    ]);
-    expect(resolve().totalThreadCount).toBe(5);
-    expect(resolve('$peer').overviewThreadRootIds).toEqual(['$peer']);
-    expect(resolve('', false).normalOverviewOrdering.filteredIds).toHaveLength(5);
-    expect(resolve('$peer', false).normalOverviewOrdering.filteredIds).toEqual(['$peer']);
+    const activePeers = ['$pinned', '$independent', '$detached'];
+    const anchorRecord = records.get('$anchor')!;
+    records.get('$independent')!.status.replyCount = 1;
+    expect(anchorRecord.presentation.rootPreviewText).toBe('Shipment photos');
+    expect(resolve({ freeText: 'second.png' }).overviewThreadRootIds).toEqual(['$anchor']);
+
+    anchorRecord.status.isResolved = true;
+    expect(resolve().overviewThreadRootIds).toEqual(activePeers);
+    records.get('$done')!.status.isResolved = true;
+    records.get('$snoozed')!.status.snoozedUntilTs = 2_000;
+    expect(resolve({ resolved: 'include' }).overviewThreadRootIds).toEqual(['$anchor', '$done']);
+    anchorRecord.status.isResolved = false;
+    anchorRecord.status.snoozedUntilTs = 2_000;
+    expect(resolve().overviewThreadRootIds).toEqual(activePeers);
+    expect(resolve({ snoozed: 'include' }).overviewThreadRootIds).toEqual(['$anchor', '$snoozed']);
+    expect(resolve({}, false).normalOverviewOrdering.filteredIds).toEqual(activePeers);
+
+    anchorRecord.status.isIgnored = true;
+    expect(resolve()).toMatchObject({
+      overviewThreadRootIds: activePeers,
+      ignoredCount: 1,
+      totalThreadCount: 5,
+      statusCounts: { resolved: 1, snoozed: 1 },
+    });
+    records.delete('$anchor');
+    expect(resolve({ freeText: 'second.png' }).overviewThreadRootIds).toEqual(['$peer']);
   });
 
   it('admits a root to room For Me when its available opening caption mentions me', () => {

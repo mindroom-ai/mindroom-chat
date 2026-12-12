@@ -390,15 +390,16 @@ export const resolveThreadIndexSnapshot = ({
     : roomThreadFilterActive
       ? normalOverviewOrdering.displayOrderedIds
       : [];
-  const rootIds = showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds;
-  const ignoredCount = countIgnoredThreadRecords(rootIds, threadRecordMap);
-  const countThreadRootIds = foldRoomSubmissionPeerIds(
-    ignoredCount > 0 && effectiveIgnoredFilter(threadFilterState) === 'exclude'
-      ? rootIds.filter((id) => !threadRecordMap.get(id)?.status.isIgnored)
-      : rootIds,
+  const rootIds = foldRoomSubmissionPeerIds(
+    showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds,
     threadRecordMap,
     submissionPeerAnchors
   );
+  const ignoredCount = countIgnoredThreadRecords(rootIds, threadRecordMap);
+  const countThreadRootIds =
+    ignoredCount > 0 && effectiveIgnoredFilter(threadFilterState) === 'exclude'
+      ? rootIds.filter((id) => !threadRecordMap.get(id)?.status.isIgnored)
+      : rootIds;
 
   return {
     showCompactRoomView,
