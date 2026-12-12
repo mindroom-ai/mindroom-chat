@@ -72,14 +72,13 @@ type Timeline = {
   height: number;
   below: number;
   padding: number;
-  edge: number;
   outOfPadding: string;
 };
 
 /**
  * The thread's timeline, the banner's nearest scrolling ancestor: its offset, its content's
- * height, the rest below, its computed top scroll padding, where that padding ends on the page, and
- * the flag the rule that leaves the banner out of the padding sets.
+ * height, the rest below, its computed top scroll padding, and the flag the rule that leaves
+ * the banner out of the padding sets.
  */
 const timeline = (banner: Locator): Promise<Timeline> =>
   banner.evaluate((element) => {
@@ -93,9 +92,6 @@ const timeline = (banner: Locator): Promise<Timeline> =>
       height: node.scrollHeight,
       below: node.scrollHeight - node.scrollTop - node.clientHeight,
       padding: Number.parseFloat(getComputedStyle(node).scrollPaddingTop),
-      edge:
-        node.getBoundingClientRect().top +
-        Number.parseFloat(getComputedStyle(node).scrollPaddingTop),
       outOfPadding: getComputedStyle(node)
         .getPropertyValue('--thread-header-out-of-padding')
         .trim(),
@@ -120,8 +116,8 @@ const settle = async (banner: Locator) => {
   await expect.poll(stillFor500Ms, { timeout: 20_000 }).toBe(true);
 };
 
-/** The thread's rows: the root and its replies, once all of them are loaded. */
-const threadRows = (page: Page, count: number) =>
+/** The thread's timeline events: the root, its replies, and any retained edits. */
+const expectThreadEventCount = (page: Page, count: number) =>
   expect(page.locator(`[data-thread-count="${count}"]`)).toBeAttached({ timeout: 30_000 });
 
 /** Signs the reader in and opens the seeded thread at its end, all of it loaded and still. */
@@ -142,7 +138,7 @@ const openThread = async (browser: Browser, key: string, baseURL?: string) => {
   );
   const banner = page.locator('[data-thread-context-banner]');
   await expect(banner).toBeVisible({ timeout: 30_000 });
-  await threadRows(page, REPLIES + 1);
+  await expectThreadEventCount(page, REPLIES + 1);
   await expect(page.getByText(`Example step ${REPLIES}:`, { exact: false })).toBeInViewport({
     timeout: 30_000,
   });
@@ -154,7 +150,8 @@ const openThread = async (browser: Browser, key: string, baseURL?: string) => {
   await settle(banner);
   const field = banner.getByRole('textbox', { name: 'Summary', exact: true });
   const editTitle = async () => {
-    await banner.locator('[data-thread-context-root-title]').dblclick();
+    // The sticky title is already visible. WebKit's inspector pre-scroll ignores its scroll margin.
+    await banner.locator('[data-thread-context-root-title]').dblclick({ scroll: 'none' });
     await expect(field).toBeFocused();
   };
   return { world, context, page, banner, field, editTitle };
@@ -171,7 +168,8 @@ const checkTyping = async (browser: Browser, engine: string, baseURL?: string) =
   // While the field has the focus, the scroll padding leaves the banner out.
   expect((await timeline(banner)).padding).toBeLessThan(padding);
   expect((await timeline(banner)).outOfPadding, 'the rule flags the scroller').toBe('1');
-  await page.keyboard.press('End');
+  // The editor selects the full title on focus. ArrowRight collapses it to the end on every OS.
+  await page.keyboard.press('ArrowRight');
   const offsets: number[] = [];
   for (const character of TYPED) {
     // eslint-disable-next-line no-await-in-loop
@@ -201,30 +199,51 @@ const checkAnchoring = async (browser: Browser, engine: string, baseURL?: string
     `${engine.slice(0, 1)}a`,
     baseURL
   );
-  // Step 6 at the top of the reader's view, where the scroll padding ends below the banner, well
-  // away from the end, which a reader there would follow; step 5 above it, under the banner.
+  // Step 6 at the top of the reader's view, well away from the end the reader would follow.
   const behind = page.locator(`[data-message-id="${world.replyIds[4]}"]`).first();
+  const behindTile = behind.locator('xpath=ancestor::*[@data-index][1]');
   const reading = page.locator(`[data-message-id="${world.replyIds[5]}"]`).first();
+  const readingText = reading.getByText('Example step 6:', { exact: false });
+  const paintedBanner = page.locator('[data-thread-header-banner]');
   const top = (row: Locator) => row.evaluate((element) => element.getBoundingClientRect().top);
   const bottom = (row: Locator) =>
     row.evaluate((element) => element.getBoundingClientRect().bottom);
+  // Step 5 must be fully covered, but its tile bottom must still be below the room header.
+  // Otherwise the test could pass even if anchoring forgot to count the banner during focus.
+  const tileBehindBanner = async () => {
+    const tileBottom = await bottom(behindTile);
+    return (
+      tileBottom > (await top(paintedBanner)) && tileBottom <= (await bottom(paintedBanner)) - 1
+    );
+  };
   // Rows measured after the jump can still move it, so it is repeated until it holds.
   await expect
     .poll(
       async () => {
-        await reading.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+        const targetBottom = (await bottom(paintedBanner)) - 1;
+        await behindTile.evaluate((tile, target) => {
+          const scroller = tile.closest<HTMLElement>('[data-thread-header-scroller]');
+          if (!scroller) throw new Error('no thread header scroller');
+          scroller.scrollTop += Math.ceil(tile.getBoundingClientRect().bottom - target);
+        }, targetBottom);
         await settle(banner);
-        const { edge } = await timeline(banner);
-        return (await top(reading)) >= edge - 1 && (await bottom(behind)) <= edge + 1;
+        return (
+          (await tileBehindBanner()) && (await top(readingText)) >= (await bottom(paintedBanner))
+        );
       },
-      { message: 'step 6 starts at the top of the view, step 5 above it', timeout: 60_000 }
+      {
+        message: 'step 6 is readable just below the painted banner, step 5 behind it',
+        timeout: 60_000,
+      }
     )
     .toBe(true);
+  await expect(readingText).toBeInViewport();
   const before = await top(reading);
   expect((await timeline(banner)).below, 'the end is out of view').toBeGreaterThan(200);
 
   await editTitle();
   expect(Math.abs((await top(reading)) - before), 'opening the field').toBeLessThanOrEqual(1);
+  expect(await tileBehindBanner(), 'step 5 is still behind the painted banner').toBe(true);
   // The reply behind the banner grows by four lines, and a new reply arrives at the end.
   await world.edit(
     world.replyIds[4]!,
@@ -232,7 +251,7 @@ const checkAnchoring = async (browser: Browser, engine: string, baseURL?: string
   );
   await world.reply(stepBody(REPLIES + 1));
   await expect(behind).toContainText('And a sixth.', { timeout: 30_000 });
-  await threadRows(page, REPLIES + 2);
+  await expectThreadEventCount(page, REPLIES + 3);
   await settle(banner);
   await expect(field).toBeFocused();
   expect(
