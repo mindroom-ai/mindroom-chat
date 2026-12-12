@@ -82,6 +82,8 @@ type ViewerOverlayProps = {
   label: string;
   /** Escape, a click outside, or the viewer closing itself. */
   onClose: () => void;
+  /** Start focus on the dialog itself, even while its content is loading. */
+  focusDialog?: boolean;
   /** The opener can lose focus while disabled during the download. */
   returnFocusTo?: RefObject<HTMLButtonElement | null>;
   returnFocus?: boolean;
@@ -115,10 +117,12 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
 export function ViewerOverlay({
   label,
   onClose,
+  focusDialog = false,
   returnFocusTo,
   returnFocus = true,
   children,
 }: ViewerOverlayProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   // FocusTrap reads its options at mount. The return target is resolved on deactivation,
   // so a dock click can suppress focus restoration in the same commit that opens the panel.
   const shouldReturnFocus = useRef(returnFocus);
@@ -129,7 +133,8 @@ export function ViewerOverlay({
   };
   const trapOptions: TrapOptions = {
     ...DISMISSIBLE,
-    initialFocus: false,
+    initialFocus: focusDialog ? () => dialogRef.current ?? false : false,
+    delayInitialFocus: !focusDialog,
     onDeactivate: onClose,
     returnFocusOnDeactivate: returnFocus,
     setReturnFocus: (previous) => {
@@ -144,9 +149,11 @@ export function ViewerOverlay({
       <OverlayCenter className={centerClassName}>
         <FocusTrap focusTrapOptions={trapOptions}>
           <Modal
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={revealDirectionControls(label)}
+            tabIndex={focusDialog ? -1 : undefined}
             size="500"
             appearance={modalAppearance}
             className={modalClassName}

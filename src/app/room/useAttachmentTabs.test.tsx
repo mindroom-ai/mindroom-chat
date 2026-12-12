@@ -12,6 +12,7 @@ import {
 } from 'matrix-js-sdk';
 import { useLayoutEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { getEventAttachmentOwner } from '../matrix/protocol/eventAttachments';
 import { describeAttachment } from '../messages/viewers/attachmentDock';
 import { MAX_DOCKED_TABS, useAttachmentTabs } from './useAttachmentTabs';
 
@@ -248,4 +249,64 @@ it('evicts attachments of cached replies on the SDK client announcement when no 
   expect(result.current.poppedOut).toBeUndefined();
   unmount();
   expect(mx.listenerCount(ClientEvent.Event)).toBe(0);
+});
+
+it.each([
+  ['docked tab', false],
+  ['popped-out attachment', true],
+] as const)('evicts the %s of a redacted replacement but keeps the original', async (_, popOut) => {
+  const room = createRoom('edited-attachment');
+  const original = file(room, 1);
+  const message = {
+    room_id: room.roomId,
+    sender: userId,
+    type: 'm.room.message',
+    origin_server_ts: 1,
+    content: { msgtype: 'm.file', body: original.name, url: original.source.url },
+  };
+  const root = new MatrixEvent({ ...message, event_id: '$file1' });
+  const editedUrl = 'mxc://example.org/edited';
+  const edit = new MatrixEvent({
+    ...message,
+    event_id: '$edit',
+    origin_server_ts: 2,
+    content: {
+      ...message.content,
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$file1' },
+      'm.new_content': { ...message.content, url: editedUrl },
+    },
+  });
+  await room.addLiveEvents([root, edit], { addToState: false });
+  const owner = getEventAttachmentOwner(edit, root);
+  expect(owner).toMatchObject({ eventId: '$file1', revisionId: '$edit' });
+  const edited = describeAttachment(
+    { ...original.source, owner, url: editedUrl },
+    'html',
+    'edited.html'
+  );
+  const { result } = renderHook(() => useAttachmentTabs(client, userId, room));
+  act(() => {
+    result.current.dock(original);
+    result.current.dock(edited);
+    if (popOut) result.current.popOutActive();
+  });
+  await act(async () => {
+    await room.addLiveEvents(
+      [
+        new MatrixEvent({
+          ...message,
+          event_id: '$redaction',
+          origin_server_ts: 3,
+          type: 'm.room.redaction',
+          redacts: '$edit',
+          content: {},
+        }),
+      ],
+      { addToState: false }
+    );
+  });
+  expect(edit.isRedacted()).toBe(true);
+  expect(result.current.tabs.map((tab) => tab.descriptor)).toEqual([original]);
+  expect(result.current.activeTab?.descriptor).toBe(original);
+  expect(result.current.poppedOut).toBeUndefined();
 });

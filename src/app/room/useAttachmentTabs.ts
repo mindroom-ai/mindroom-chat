@@ -55,7 +55,10 @@ export function useAttachmentTabs(
   const evictEvent = useCallback(
     (eventId: string) =>
       update((current) => {
-        const matches = (tab: DockedTab) => tab.descriptor.source.owner?.eventId === eventId;
+        const matches = ({ descriptor }: DockedTab) => {
+          const { owner } = descriptor.source;
+          return owner?.eventId === eventId || owner?.revisionId === eventId;
+        };
         const tabs = removeTabs(current, matches);
         return tabs.poppedOut && matches(tabs.poppedOut) ? { ...tabs, poppedOut: undefined } : tabs;
       }),

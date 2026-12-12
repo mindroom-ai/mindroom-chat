@@ -1502,6 +1502,7 @@ function RoomContent() {
             {poppedOut && (
               <AttachmentDockContext value={attachmentDock}>
                 <ViewerOverlay
+                  focusDialog
                   label={poppedOut.descriptor.name}
                   onClose={attachments.closePoppedOut}
                 >

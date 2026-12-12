@@ -76,7 +76,6 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
     viewer.getByRole('tab', { name: label, exact: true });
   const inHtml = (viewer: Locator) =>
     viewer.frameLocator(`iframe[title="${HTML}"]`).frameLocator('iframe');
-  const popOut = () => panel.getByRole('button', { name: 'Pop out to modal' }).click();
   const close = (name: string) =>
     panel.getByRole('button', { name: `Close ${name}`, exact: true }).click();
 
@@ -167,12 +166,18 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
   await expect(panel.getByRole('heading', { name: 'Example Markdown' })).toBeVisible();
 
   await tab(HTML).click();
-  await popOut();
+  await panel.getByRole('button', { name: 'Pop out to modal' }).press('Enter');
+  const poppedOut = dialog(HTML);
+  await expect(poppedOut).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(mode(poppedOut, 'Raw')).toHaveAttribute('aria-selected', 'true');
+  await expect(poppedOut).toBeFocused();
+  await expect(tab(MD)).toBeVisible();
+  await expect(tab(TXT)).toBeVisible();
   await expect(tab(HTML)).toHaveCount(0);
-  await expect(mode(dialog(HTML), 'Raw')).toHaveAttribute('aria-selected', 'true');
-  await mode(dialog(HTML), 'Rendered').click();
-  await dock(dialog(HTML));
-  await expect(dialog(HTML)).toHaveCount(0);
+  await mode(poppedOut, 'Rendered').click();
+  await dock(poppedOut);
+  await expect(poppedOut).toHaveCount(0);
   await expect(mode(panel, 'Rendered')).toHaveAttribute('aria-selected', 'true');
 
   await tab(HTML).press('Delete');
