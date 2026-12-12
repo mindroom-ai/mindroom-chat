@@ -8,6 +8,7 @@ import {
   setAccountData,
 } from '../helpers/matrix';
 import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 /**
  * Live behavior guards for the virtualized thread timeline (PR #44).
@@ -110,6 +111,7 @@ const getScrollState = (page: Page) =>
   });
 
 test.describe('virtualized thread behaviors', () => {
+  test.use(blockWebKitServiceWorkers);
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(420_000);
 
@@ -252,6 +254,10 @@ test.describe('virtualized thread behaviors', () => {
     // for the wheel walk, regardless of how fast the local homeserver responds.
     const relationsContinuation = (url: URL) =>
       url.pathname.includes('/relations/') && url.searchParams.has('from');
+    const isTargetRelationsContinuation = (url: URL) =>
+      relationsContinuation(url) &&
+      decodeURIComponent(url.pathname).split('/relations/')[1]?.split('/')[0] === seeded.rootId &&
+      url.searchParams.get('dir') === 'b';
     // Login also prefetches room history via /messages, which can cache the same replies.
     // Keep that alternate route to older history closed throughout the walk.
     const roomHistoryContinuation = (url: URL) =>
@@ -269,22 +275,32 @@ test.describe('virtualized thread behaviors', () => {
         });
         return Number.isFinite(min) ? min : undefined;
       });
+    const readPaginationProbe = () =>
+      page.evaluate(() => {
+        const snapshot = window.__MINDROOM_CACHE_PROBE__?.snapshot();
+        return {
+          threadAutoPaginateBackFired: snapshot?.threadAutoPaginateBackFired ?? 0,
+          threadPaginateBackNetworkCommits: snapshot?.threadPaginateBackNetworkCommits ?? 0,
+        };
+      });
+    let abortedOpenContinuations = 0;
     let continuationRequestsDuringWalk = 0;
     const countContinuation = (request: Request) => {
-      const url = new URL(request.url());
-      if (
-        relationsContinuation(url) &&
-        decodeURIComponent(url.pathname).split('/relations/')[1]?.split('/')[0] === seeded.rootId &&
-        url.searchParams.get('dir') === 'b'
-      )
+      if (isTargetRelationsContinuation(new URL(request.url())))
         continuationRequestsDuringWalk += 1;
     };
 
     try {
-      await page.route(relationsContinuation, (route) => route.abort());
+      await page.route(relationsContinuation, async (route) => {
+        if (isTargetRelationsContinuation(new URL(route.request().url())))
+          abortedOpenContinuations += 1;
+        await route.abort();
+      });
       await page.route(roomHistoryContinuation, (route) => route.abort());
       await loginWithPassword(page, { homeserver, username, password });
       await openThread(page, seeded);
+      // The open-time refresh must hit the abort before any continuation is allowed through.
+      await expect.poll(() => abortedOpenContinuations).toBeGreaterThanOrEqual(1);
 
       // An unmounted target alone does not prove its history is unloaded.
       const initialThreadCount = await readThreadCount();
@@ -298,6 +314,7 @@ test.describe('virtualized thread behaviors', () => {
       // Use the oldest mounted reply as the depth marker: a prepend can skip an exact
       // target mount between polls. Never activate the manual Load Older Messages chip.
       let deepest: number | undefined;
+      const probeBeforeWalk = await readPaginationProbe();
       for (let i = 0; i < 160; i += 1) {
         // eslint-disable-next-line no-await-in-loop
         await page.mouse.wheel(0, -1400);
@@ -313,15 +330,14 @@ test.describe('virtualized thread behaviors', () => {
       expect(finalThreadCount).toBeGreaterThan(initialThreadCount);
       expect(continuationRequestsDuringWalk).toBeGreaterThanOrEqual(1);
 
-      // Reaching the target is not enough: background backfill could also load the replies.
-      // The probe proves that the scroll-driven trigger itself fired.
-      const autoFires = await page.evaluate(() => {
-        const w = window as Window & {
-          __MINDROOM_CACHE_PROBE__?: { snapshot: () => Record<string, number> };
-        };
-        return w.__MINDROOM_CACHE_PROBE__?.snapshot()?.threadAutoPaginateBackFired ?? 0;
-      });
-      expect(autoFires).toBeGreaterThanOrEqual(1);
+      // Reaching the target is not enough: the walk must trigger pagination and commit a page.
+      const probeAfterWalk = await readPaginationProbe();
+      expect(probeAfterWalk.threadAutoPaginateBackFired).toBeGreaterThan(
+        probeBeforeWalk.threadAutoPaginateBackFired
+      );
+      expect(probeAfterWalk.threadPaginateBackNetworkCommits).toBeGreaterThan(
+        probeBeforeWalk.threadPaginateBackNetworkCommits
+      );
     } finally {
       page.off('request', countContinuation);
       await page.unrouteAll({ behavior: 'wait' });
@@ -460,7 +476,8 @@ test.describe('virtualized thread behaviors', () => {
     const DRIFT_TOLERANCE_PX = 48;
     const rideStartPx = 60;
     const tickPx = 30;
-    const ticks = 8;
+    const minTicks = 8;
+    const maxTicks = 18;
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
     const session = await loginToMatrix(homeserver, username, password);
@@ -530,19 +547,19 @@ test.describe('virtualized thread behaviors', () => {
             candidate.getBoundingClientRect().bottom <= viewport.top - 120 &&
             candidate.querySelector('[aria-label="Show full message"]')
         );
-        // Use the first fully visible row so the upward ticks have room to move it down.
-        const anchor = rows.find((candidate) => {
-          const rect = candidate.getBoundingClientRect();
-          return (
-            candidate !== target &&
-            rect.top >= viewport.top + 8 &&
-            rect.bottom <= viewport.bottom - 8
-          );
-        });
+        // Prefer a fully visible row high in the viewport so the upward ticks can move it down.
+        const findAnchor = (bottom: number) =>
+          rows.find((candidate) => {
+            const rect = candidate.getBoundingClientRect();
+            return candidate !== target && rect.top >= viewport.top + 8 && rect.bottom <= bottom;
+          });
+        const anchor =
+          findAnchor(viewport.top + viewport.height * 0.65) ?? findAnchor(viewport.bottom - 8);
         const targetId = target?.dataset.messageId;
         const anchorId = anchor?.dataset.messageId;
+        const targetTile = target?.closest<HTMLElement>('[data-index]');
         const anchorTile = anchor?.closest<HTMLElement>('[data-index]');
-        if (!target || !targetId || !anchorId || !anchorTile) return undefined;
+        if (!target || !targetId || !anchorId || !targetTile || !anchorTile) return undefined;
 
         const scrollElement = scroller;
         const anchorSelector = `[data-message-id="${CSS.escape(anchorId)}"]`;
@@ -563,11 +580,13 @@ test.describe('virtualized thread behaviors', () => {
         };
         (window as RideWindow).__mindroomRideSampler = sampler;
         sampler.frameId = requestAnimationFrame(sample);
+        const anchorTileTopBefore = Number.parseFloat(anchorTile.style.top);
         return {
           targetId,
           anchorId,
           targetHeightBefore: target.getBoundingClientRect().height,
-          anchorTileTopBefore: Number.parseFloat(anchorTile.style.top),
+          anchorTileTopBefore,
+          tileGapBefore: anchorTileTopBefore - Number.parseFloat(targetTile.style.top),
           startFrame: read(),
         };
       }, minSetupDistanceFromBottom);
@@ -582,9 +601,26 @@ test.describe('virtualized thread behaviors', () => {
         .toBeTruthy();
       if (!baseline)
         throw new Error('Could not find an above-viewport target and a visible anchor');
-      const { targetId, anchorId, targetHeightBefore, anchorTileTopBefore, startFrame } = baseline;
+      const { targetId, anchorId, targetHeightBefore, anchorTileTopBefore, tileGapBefore, startFrame } =
+        baseline;
       const target = page.locator(`[data-message-id="${targetId}"]`);
       const anchor = page.locator(`[data-message-id="${anchorId}"]`);
+      const readExpansion = () =>
+        page.evaluate(
+          ({ targetId, anchorId, targetHeightBefore, tileGapBefore }) => {
+            const targetRow = document.querySelector(`[data-message-id="${CSS.escape(targetId)}"]`);
+            const anchorRow = document.querySelector(`[data-message-id="${CSS.escape(anchorId)}"]`);
+            const tileTop = (row: Element | null) =>
+              Number.parseFloat(row?.closest<HTMLElement>('[data-index]')?.style.top ?? '');
+            return {
+              expansionDelta: targetRow?.querySelector('div[data-expanded="true"]')
+                ? targetRow.getBoundingClientRect().height - targetHeightBefore
+                : 0,
+              tileGapDelta: tileTop(anchorRow) - tileTop(targetRow) - tileGapBefore,
+            };
+          },
+          { targetId, anchorId, targetHeightBefore, tileGapBefore }
+        );
 
       await page.mouse.wheel(0, -rideStartPx);
       await page.waitForFunction(
@@ -595,34 +631,49 @@ test.describe('virtualized thread behaviors', () => {
         startFrame.distanceFromBottom,
         { timeout: 5_000 }
       );
+      const beforeExpandFrame = await page.evaluate(() =>
+        (window as RideWindow).__mindroomRideSampler!.read()
+      );
       // DOM activation avoids Playwright scrolling the above-viewport button into view.
       await target
         .locator('[aria-label="Show full message"]')
         .evaluate((button: HTMLElement) => button.click());
-      for (let i = 0; i < ticks; i += 1) {
+
+      // The tile gap grows on both engines as soon as the resize is measured, even when
+      // WebKit holds the anchor tile in place until the wheel goes quiet.
+      let actualTicks = 0;
+      let layoutCommittedAtTick = -1;
+      let expansionDelta = 0;
+      while (actualTicks < maxTicks) {
         // eslint-disable-next-line no-await-in-loop
         await page.mouse.wheel(0, -tickPx);
         // eslint-disable-next-line no-await-in-loop
         await page.waitForTimeout(30);
+        actualTicks += 1;
+        // eslint-disable-next-line no-await-in-loop
+        const expansion = await readExpansion();
+        expansionDelta = expansion.expansionDelta;
+        if (layoutCommittedAtTick === -1 && expansionDelta > 500 && expansion.tileGapDelta > 500)
+          layoutCommittedAtTick = actualTicks;
+        if (
+          layoutCommittedAtTick !== -1 &&
+          actualTicks >= Math.max(minTicks, layoutCommittedAtTick + 1)
+        )
+          break;
       }
+      expect(
+        layoutCommittedAtTick,
+        'The virtual layout must measure the resize during the ride'
+      ).not.toBe(-1);
+      expect(expansionDelta).toBeGreaterThan(500);
+      expect(actualTicks).toBeGreaterThan(layoutCommittedAtTick);
 
       // Mark rest before polling for layout so a deferred correction is still measured.
       const endOfRide = await page.evaluate(() => {
         const sampler = (window as RideWindow).__mindroomRideSampler!;
         return { frame: sampler.read(), restStartIndex: sampler.frames.length };
       });
-      await expect(target.locator('div[data-expanded="true"]')).toBeAttached();
-      let expansionDelta = 0;
-      await expect
-        .poll(async () => {
-          expansionDelta =
-            (await target.evaluate((element) => element.getBoundingClientRect().height)) -
-            targetHeightBefore;
-          return expansionDelta;
-        })
-        .toBeGreaterThan(500);
-      // The row grows before ResizeObserver updates the virtual layout. Check the downstream
-      // tile's layout position, which moves even when the reader's on-screen position does not.
+      // The anchor tile itself must also move once WebKit releases its wheel hold.
       await expect
         .poll(async () => {
           const anchorTileTopAfter = await anchor.evaluate((element) =>
@@ -642,19 +693,35 @@ test.describe('virtualized thread behaviors', () => {
       expect(settled.distanceFromBottom).toBeGreaterThan(startFrame.distanceFromBottom);
 
       const startAnchorTop = startFrame.anchorRectTop;
+      const beforeExpandAnchorTop = beforeExpandFrame.anchorRectTop;
       const endOfRideAnchorTop = endOfRide.frame.anchorRectTop;
       const afterSettleAnchorTop = settled.anchorRectTop;
-      if (startAnchorTop === null || endOfRideAnchorTop === null || afterSettleAnchorTop === null)
+      if (
+        startAnchorTop === null ||
+        beforeExpandAnchorTop === null ||
+        endOfRideAnchorTop === null ||
+        afterSettleAnchorTop === null
+      )
         throw new Error('The reading anchor was unmounted');
       let previous = startFrame;
+      let maxAnchorRectTop = startAnchorTop;
+      let maxDistanceFromBottom = startFrame.distanceFromBottom;
       for (const [index, frame] of [...frames, settled].entries()) {
-        const details = `Frame ${index}: ${JSON.stringify({ previous, frame })}`;
+        const details = `Frame ${index}: ${JSON.stringify({
+          previous,
+          frame,
+          maxAnchorRectTop,
+          maxDistanceFromBottom,
+        })}`;
         if (frame.anchorRectTop === null || previous.anchorRectTop === null)
           throw new Error(details);
         const anchorDelta = frame.anchorRectTop - previous.anchorRectTop;
         expect(anchorDelta, details).toBeGreaterThanOrEqual(-DRIFT_TOLERANCE_PX);
+        expect(frame.anchorRectTop, details).toBeGreaterThanOrEqual(
+          maxAnchorRectTop - DRIFT_TOLERANCE_PX
+        );
         expect(frame.distanceFromBottom, details).toBeGreaterThanOrEqual(
-          previous.distanceFromBottom - DRIFT_TOLERANCE_PX
+          maxDistanceFromBottom - DRIFT_TOLERANCE_PX
         );
         expect(anchorDelta, details).toBeLessThan(expansionDelta / 2);
         if (index >= endOfRide.restStartIndex) {
@@ -663,12 +730,17 @@ test.describe('virtualized thread behaviors', () => {
           );
         }
         previous = frame;
+        maxAnchorRectTop = Math.max(maxAnchorRectTop, frame.anchorRectTop);
+        maxDistanceFromBottom = Math.max(maxDistanceFromBottom, frame.distanceFromBottom);
       }
+      expect(afterSettleAnchorTop - beforeExpandAnchorTop).toBeGreaterThan(DRIFT_TOLERANCE_PX);
+      expect(settled.distanceFromBottom).toBeGreaterThan(
+        beforeExpandFrame.distanceFromBottom + DRIFT_TOLERANCE_PX
+      );
       const totalAnchorDelta = afterSettleAnchorTop - startAnchorTop;
       expect(totalAnchorDelta).toBeGreaterThanOrEqual(-DRIFT_TOLERANCE_PX);
-      expect(totalAnchorDelta).toBeLessThan(expansionDelta / 2);
       expect(totalAnchorDelta).toBeLessThanOrEqual(
-        rideStartPx + ticks * tickPx + DRIFT_TOLERANCE_PX
+        rideStartPx + actualTicks * tickPx + DRIFT_TOLERANCE_PX
       );
     } finally {
       await page.evaluate(() => {
