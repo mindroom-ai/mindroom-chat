@@ -1110,6 +1110,7 @@
         "loadFailed": "페어링된 컴퓨터를 불러오지 못했습니다.",
         "missingThisMac": "이 Mac은 더 이상 이 에이전트와 페어링되어 있지 않습니다. 로컬 설정은 그대로 저장되어 있습니다.",
         "name": "컴퓨터 이름",
+        "noResponse": "페어링된 컴퓨터에 관한 에이전트의 응답이 없습니다.",
         "pairAnother": "다른 Mac 페어링",
         "pairAgain": "이 Mac 다시 페어링",
         "rename": "이름 변경",

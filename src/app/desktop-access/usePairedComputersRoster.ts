@@ -16,7 +16,7 @@ import {
   forgetRemoteAgentComputer,
   renameAgentComputerPairing,
 } from './desktopComputerManagement';
-import { listAgentPairedComputers } from './desktopOlmTransport';
+import { agentComputerCapability, listAgentPairedComputers } from './desktopOlmTransport';
 import { matchesDesktopComputer, type DesktopComputersResult } from './desktopPairingProtocol';
 import { desktopRosterRevisionsFor } from './desktopRosterRevisions';
 import type { PairedComputersSectionProps } from './PairedComputersSection';
@@ -28,7 +28,7 @@ const useAgentPairedComputers = (mx: MatrixClient, agentUserId?: string, agentNa
     target: typeof target;
     revision: number;
     lastSuccess?: Extract<DesktopComputersResult, { ok: true }>;
-    failed: boolean;
+    failure?: 'reply' | 'unanswered';
   }>();
   const relayRevisions = useAtomValue(desktopRosterRevisionsFor(mx));
   const relayRevision = agentUserId ? (relayRevisions.get(agentUserId) ?? 0) : 0;
@@ -47,7 +47,7 @@ const useAgentPairedComputers = (mx: MatrixClient, agentUserId?: string, agentNa
           : previous?.target === target
             ? previous.lastSuccess
             : undefined,
-        failed: !reply?.ok,
+        failure: reply?.ok ? undefined : reply ? 'reply' : 'unanswered',
       }));
     };
     void listAgentPairedComputers(
@@ -63,7 +63,7 @@ const useAgentPairedComputers = (mx: MatrixClient, agentUserId?: string, agentNa
   return {
     computers: current?.lastSuccess?.computers ?? null,
     canonicalAgentName: current?.lastSuccess?.agent_name,
-    rosterFailed: current?.failed === true,
+    rosterFailure: current?.failure,
     rosterRefreshing: current?.revision !== revision,
     refreshRoster: () => setLocalRevision((value) => value + 1),
   };
@@ -78,7 +78,6 @@ type RosterOptions = {
   pairedController?: DesktopAccessControllerConfig;
   busy: boolean;
   pairing: boolean;
-  justPaired: boolean;
   runMutation: (
     kind: 'roster' | 'disconnect',
     action: () => Promise<void>,
@@ -96,17 +95,23 @@ export function usePairedComputersRoster({
   pairedController,
   busy,
   pairing,
-  justPaired,
   runMutation,
   onDisconnected,
 }: RosterOptions) {
   const dt = useDesktopT();
   const agentUserId = agent?.userId;
   const requestedName = pairedController?.allowed_agent_names[0] ?? agent?.agentName;
-  const { computers, canonicalAgentName, rosterFailed, rosterRefreshing, refreshRoster } =
+  const { computers, canonicalAgentName, rosterFailure, rosterRefreshing, refreshRoster } =
     useAgentPairedComputers(mx, owned ? agentUserId : undefined, requestedName);
   const agentName = canonicalAgentName ?? requestedName;
-  const remoteDisabled = rosterFailed || rosterRefreshing;
+  const remoteDisabled = rosterFailure !== undefined || rosterRefreshing;
+  const capability = agentUserId ? agentComputerCapability(mx, agentUserId) : 'unknown';
+  // A timeout alone cannot distinguish a legacy agent from a multi-computer agent that's offline.
+  const showRosterError = computers !== null || rosterFailure === 'reply' || capability === 'multi';
+  const retry =
+    rosterFailure && (showRosterError || capability !== 'legacy')
+      ? { onRetry: refreshRoster, pending: rosterRefreshing, error: showRosterError }
+      : undefined;
   const localStatus = desktopAvailable ? snapshot?.status : undefined;
   const localPairing = localStatus?.pairing;
   const hasLocalIdentity = Boolean(localPairing?.user_id && localPairing.device_id);
@@ -131,7 +136,7 @@ export function usePairedComputersRoster({
     hasLocalIdentity &&
     computers &&
     !localComputer &&
-    !(justPaired && remoteDisabled)
+    !remoteDisabled
   );
 
   const disconnectLocal = () => {
@@ -173,13 +178,13 @@ export function usePairedComputersRoster({
     return canForget ? 'forget' : undefined;
   };
   const section: PairedComputersSectionProps | undefined =
-    (computers || rosterFailed) && agentUserId && agentName
+    (computers || retry) && agentUserId && agentName
       ? {
           computers,
           localPairingRef,
           disabled: busy,
           remoteDisabled,
-          retry: rosterFailed ? { onRetry: refreshRoster, pending: rosterRefreshing } : undefined,
+          retry,
           removeActionFor,
           onRename: (computer, label) =>
             busy || remoteDisabled

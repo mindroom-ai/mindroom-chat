@@ -1110,6 +1110,7 @@
         "loadFailed": "Tidak dapat memuat komputer yang dipasangkan.",
         "missingThisMac": "Mac ini tidak lagi dipasangkan dengan agen ini. Pengaturan lokal masih tersimpan.",
         "name": "Nama komputer",
+        "noResponse": "Belum ada tanggapan dari agen tentang komputer yang dipasangkan.",
         "pairAnother": "Pasangkan Mac lain",
         "pairAgain": "Pasangkan ulang Mac ini",
         "rename": "Ubah nama",

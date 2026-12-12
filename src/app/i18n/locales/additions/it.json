@@ -1150,6 +1150,7 @@
         "loadFailed": "Impossibile caricare i computer associati.",
         "missingThisMac": "Questo Mac non è più abbinato a questo agente. Le impostazioni locali sono ancora salvate.",
         "name": "Nome del computer",
+        "noResponse": "L’agente non ha risposto in merito ai computer associati.",
         "pairAnother": "Abbina un altro Mac",
         "pairAgain": "Abbina di nuovo questo Mac",
         "rename": "Rinomina",

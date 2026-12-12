@@ -128,7 +128,6 @@ export function DesktopAccessModalContent({
     pairedController,
     busy,
     pairing: busyAction === 'pair',
-    justPaired,
     runMutation,
     onDisconnected: (warning) => {
       setJustPaired(false);

@@ -1130,6 +1130,7 @@
         "loadFailed": "Gekoppelte Computer konnten nicht geladen werden.",
         "missingThisMac": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Die lokalen Einstellungen sind weiterhin gespeichert.",
         "name": "Computername",
+        "noResponse": "Der Agent hat zu den gekoppelten Computern nicht geantwortet.",
         "pairAnother": "Weiteren Mac koppeln",
         "pairAgain": "Diesen Mac erneut koppeln",
         "rename": "Umbenennen",

@@ -1130,6 +1130,7 @@
         "loadFailed": "Could not load paired computers.",
         "missingThisMac": "This Mac is no longer paired with this agent. Local settings are still saved.",
         "name": "Computer name",
+        "noResponse": "No response from the agent about paired computers.",
         "pairAnother": "Pair another Mac",
         "pairAgain": "Pair this Mac again",
         "rename": "Rename",

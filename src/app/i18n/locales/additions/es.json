@@ -1150,6 +1150,7 @@
         "loadFailed": "No se pudieron cargar los ordenadores emparejados.",
         "missingThisMac": "Este Mac ya no está emparejado con este agente. Los ajustes locales siguen guardados.",
         "name": "Nombre del ordenador",
+        "noResponse": "El agente no ha respondido sobre los ordenadores emparejados.",
         "pairAnother": "Vincular otro Mac",
         "pairAgain": "Volver a emparejar este Mac",
         "rename": "Cambiar nombre",

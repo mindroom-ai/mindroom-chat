@@ -1110,6 +1110,7 @@
         "loadFailed": "無法載入已配對的電腦。",
         "missingThisMac": "這部 Mac 已不再與此代理程式配對。本機設定仍然保留。",
         "name": "電腦名稱",
+        "noResponse": "代理程式未回覆有關已配對電腦的請求。",
         "pairAnother": "配對另一台 Mac",
         "pairAgain": "重新配對這部 Mac",
         "rename": "重新命名",

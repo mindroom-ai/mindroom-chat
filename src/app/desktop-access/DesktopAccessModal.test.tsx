@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   pairAgentOnThisMac: vi.fn(),
   disconnectAgentFromThisMac: vi.fn<typeof disconnectAgentFromThisMac>(),
   listAgentPairedComputers: vi.fn<typeof listAgentPairedComputers>(),
+  agentComputerCapability: vi.fn<() => 'legacy' | 'multi' | 'unknown'>(),
   disconnectAgentComputer: vi.fn(),
   exchangeOverOlm: vi.fn(),
   forgetRemoteAgentComputer: vi.fn(),
@@ -91,6 +92,7 @@ vi.mock('./desktopComputerManagement', async (importOriginal) => ({
 vi.mock('./desktopOlmTransport', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./desktopOlmTransport')>()),
   listAgentPairedComputers: mocks.listAgentPairedComputers,
+  agentComputerCapability: mocks.agentComputerCapability,
   disconnectAgentComputer: mocks.disconnectAgentComputer,
   exchangeOverOlm: mocks.exchangeOverOlm,
 }));
@@ -352,6 +354,7 @@ beforeEach(() => {
   mocks.disconnectAgentFromThisMac.mockReset();
   // Most tests do not exercise roster reads. Leave them pending; error tests settle explicitly.
   mocks.listAgentPairedComputers.mockReset().mockReturnValue(new Promise(() => {}));
+  mocks.agentComputerCapability.mockReset().mockReturnValue('unknown');
   mocks.disconnectAgentComputer.mockReset();
   mocks.exchangeOverOlm.mockReset();
   mocks.forgetRemoteAgentComputer.mockReset().mockResolvedValue(undefined);
@@ -2439,6 +2442,47 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(region.queryByRole('alert')).toBeNull();
   });
 
+  it('does not show a roster error or Retry for a known single-computer agent', async () => {
+    makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+    mocks.agentComputerCapability.mockReturnValue('legacy');
+    let failRead!: (error: Error) => void;
+    mocks.listAgentPairedComputers.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failRead = reject;
+      })
+    );
+    open();
+
+    await waitFor(() => expect(mocks.listAgentPairedComputers).toHaveBeenCalledOnce());
+    await act(async () => failRead(new Error('Agent timed out')));
+    expect(screen.queryByRole('region', { name: 'Paired computers' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toHaveProperty('disabled', false);
+  });
+
+  it.each(['unknown', 'multi'] as const)(
+    'offers %s agents a roster retry with the appropriate timeout message',
+    async (capability) => {
+      makeDesktopAccessMock(makeSnapshot());
+      mocks.agentComputerCapability.mockReturnValue(capability);
+      mocks.listAgentPairedComputers
+        .mockRejectedValueOnce(new Error('Agent timed out'))
+        .mockResolvedValueOnce(roster(travel));
+      open();
+
+      const region = within(await findRoster());
+      if (capability === 'multi') {
+        expect(region.getByRole('alert').textContent).toBe('Could not load paired computers.');
+      } else {
+        expect(region.queryByRole('alert')).toBeNull();
+        expect(region.getByText('No response from the agent about paired computers.')).toBeTruthy();
+      }
+      fireEvent.click(region.getByRole('button', { name: 'Try again' }));
+      expect(await region.findByText('Travel Mac')).toBeTruthy();
+      expect(region.queryByRole('button', { name: 'Try again' })).toBeNull();
+    }
+  );
+
   it('keeps stale rows and usable local Disconnect when a refresh fails, and recovers on Retry', async () => {
     const access = makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
     const { disconnectAgentFromThisMac } = await vi.importActual<
@@ -2509,48 +2553,76 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(allow.querySelector('svg')).toBeNull();
   });
 
-  it('refreshes the open roster after approving an incoming browser relay', async () => {
-    const access = makeDesktopAccessMock(makeSnapshot());
-    const paired = makeSnapshot({ controllers: [controller] });
-    vi.mocked(access.pair).mockResolvedValueOnce({
-      ok: true,
-      value: {
-        controllerKey: controller.controller_key,
-        deviceId: local.device_id,
-        deviceEd25519: 'helper-key',
-        verification: 'verification',
-        confirmationCommand: 'confirmation',
-        snapshot: paired,
-      },
-    });
-    vi.mocked(access.finishSetup).mockImplementationOnce(async () => {
-      publishSnapshot(paired);
-      return { ok: true, value: paired };
-    });
-    mocks.exchangeOverOlm.mockResolvedValueOnce({ reply: { ok: true } });
-    mocks.listAgentPairedComputers
-      .mockResolvedValueOnce(roster(travel))
-      .mockResolvedValueOnce(roster(travel, local));
-    const store = open();
-    expect(within(await findRoster()).queryByText('This Mac')).toBeNull();
+  it.each(['success', 'timeout'] as const)(
+    'refreshes the open roster after incoming relay approval (%s)',
+    async (result) => {
+      const access = makeDesktopAccessMock(makeSnapshot());
+      const paired = makeSnapshot({ controllers: [controller] });
+      vi.mocked(access.pair).mockResolvedValueOnce({
+        ok: true,
+        value: {
+          controllerKey: controller.controller_key,
+          deviceId: local.device_id,
+          deviceEd25519: 'helper-key',
+          verification: 'verification',
+          confirmationCommand: 'confirmation',
+          snapshot: paired,
+        },
+      });
+      vi.mocked(access.finishSetup).mockImplementationOnce(async () => {
+        publishSnapshot(paired);
+        return { ok: true, value: paired };
+      });
+      mocks.exchangeOverOlm.mockResolvedValueOnce({ reply: { ok: true } });
+      mocks.listAgentPairedComputers.mockResolvedValueOnce(roster(travel));
+      if (result === 'success') {
+        mocks.listAgentPairedComputers.mockResolvedValueOnce(roster(travel, local));
+      } else {
+        mocks.listAgentPairedComputers.mockRejectedValueOnce(new Error('Agent timed out'));
+        const { disconnectAgentFromThisMac } = await vi.importActual<
+          typeof import('./desktopComputerManagement')
+        >('./desktopComputerManagement');
+        mocks.disconnectAgentFromThisMac.mockImplementationOnce(disconnectAgentFromThisMac);
+      }
+      const store = open();
+      expect(within(await findRoster()).queryByText('This Mac')).toBeNull();
 
-    const { approveIncomingPairInvite } =
-      await vi.importActual<typeof import('./macPairInvite')>('./macPairInvite');
-    await act(async () => {
-      await approveIncomingPairInvite(
-        mocks.mx,
-        sampleIncoming,
-        vi.fn(),
-        'full',
-        undefined,
-        {},
-        store
-      );
-    });
+      const { approveIncomingPairInvite } =
+        await vi.importActual<typeof import('./macPairInvite')>('./macPairInvite');
+      await act(async () => {
+        await approveIncomingPairInvite(
+          mocks.mx,
+          sampleIncoming,
+          vi.fn(),
+          'full',
+          undefined,
+          {},
+          store
+        );
+      });
 
-    expect(within(await findRoster()).getByText('This Mac')).toBeTruthy();
-    expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2);
-  });
+      expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2);
+      const region = within(await findRoster());
+      if (result === 'success') {
+        expect(region.getByText('This Mac')).toBeTruthy();
+      } else {
+        expect(region.getByText('Travel Mac')).toBeTruthy();
+        expect(region.getByRole('alert').textContent).toBe('Could not load paired computers.');
+        expect(region.getByRole('button', { name: 'Try again' })).toBeTruthy();
+        expect(screen.queryByText(/This Mac is no longer paired/)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Pair this Mac again' })).toBeNull();
+        const disconnect = screen.getByRole('button', { name: 'Disconnect' });
+        expect(disconnect).toHaveProperty('disabled', false);
+        await act(async () => {
+          fireEvent.click(disconnect);
+          expect(access.removeController).toHaveBeenCalledExactlyOnceWith(
+            controller.controller_key,
+            ACCOUNT_KEY
+          );
+        });
+      }
+    }
+  );
 
   it('shows pairing progress when the helper publishes a controller before confirmation', async () => {
     makeDesktopAccessMock(makeSnapshot());

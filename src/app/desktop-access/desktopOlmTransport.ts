@@ -64,15 +64,28 @@ export type ClaimedHelperDevice = {
   platform?: string;
 };
 
-// Positive evidence survives closing a modal or a transiently offline agent. Never downgrade it.
-const multiComputerAgents = new WeakMap<MatrixClient, Set<string>>();
-const rememberMultiComputer = (mx: MatrixClient, agentUserId: string): void => {
-  const agents = multiComputerAgents.get(mx) ?? new Set<string>();
-  agents.add(agentUserId);
-  multiComputerAgents.set(mx, agents);
+type KnownComputerCapability = 'multi' | 'legacy';
+
+// Multi-computer evidence survives transient outages and replies from older agent devices.
+const computerCapabilities = new WeakMap<MatrixClient, Map<string, KnownComputerCapability>>();
+const rememberComputerCapability = (
+  mx: MatrixClient,
+  agentUserId: string,
+  capability: KnownComputerCapability
+): void => {
+  const agents = computerCapabilities.get(mx) ?? new Map<string, KnownComputerCapability>();
+  if (agents.get(agentUserId) === 'multi') return;
+  agents.set(agentUserId, capability);
+  computerCapabilities.set(mx, agents);
 };
+export const agentComputerCapability = (
+  mx: MatrixClient,
+  agentUserId: string
+): KnownComputerCapability | 'unknown' =>
+  computerCapabilities.get(mx)?.get(agentUserId) ?? 'unknown';
+
 export const agentSupportsMultipleComputers = (mx: MatrixClient, agentUserId: string): boolean =>
-  multiComputerAgents.get(mx)?.has(agentUserId) ?? false;
+  agentComputerCapability(mx, agentUserId) === 'multi';
 
 /**
  * The device that holds this Curve25519 key, if its owner cross-signed it. The key comes from the
@@ -267,8 +280,8 @@ export const requestAgentSetupOffer = async (
         timeoutMs,
       }
     );
-    if (reply.multi_computer && isValidAgentNameForUserId(reply.agent_name, agentUserId, binding))
-      rememberMultiComputer(mx, agentUserId);
+    if (isValidAgentNameForUserId(reply.agent_name, agentUserId, binding))
+      rememberComputerCapability(mx, agentUserId, reply.multi_computer ? 'multi' : 'legacy');
     return { offer: reply, controller: device };
   };
 
@@ -366,6 +379,7 @@ export const disconnectAgentPairing = async (
     signal,
     timeoutMs,
   });
+  rememberComputerCapability(mx, agentUserId, 'legacy');
   return reply;
 };
 
@@ -420,7 +434,7 @@ const askRoster = async <T extends { nonce: string; agent_name: string; ok: bool
       },
     }
   );
-  rememberMultiComputer(mx, agentUserId);
+  rememberComputerCapability(mx, agentUserId, 'multi');
   return reply;
 };
 

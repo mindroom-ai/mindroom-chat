@@ -20,6 +20,7 @@ import {
   type DesktopPairedComputer,
 } from './desktopPairingProtocol';
 import {
+  agentComputerCapability,
   agentSupportsMultipleComputers,
   confirmAgentPairing,
   disconnectAgentComputer,
@@ -173,6 +174,47 @@ const OTHER_USER_DEVICE: MockDevice = {
 };
 
 describe('desktopOlmTransport', () => {
+  it('learns legacy support from an older offer and never downgrades known multi support', async () => {
+    const env = createMockMatrix([AGENT_DEVICE]);
+    let multi = false;
+    env.onSent(({ eventType, payload }) => {
+      if (eventType !== DESKTOP_SETUP_REQUEST_EVENT) return;
+      env.emitToDevice({
+        message: {
+          type: DESKTOP_SETUP_OFFER_EVENT,
+          sender: AGENT_USER,
+          content: {
+            v: 1,
+            nonce: payload.nonce,
+            agent_name: 'general',
+            eligible: true,
+            homeserver: 'https://mindroom.chat',
+            user_id: '@bas:mindroom.chat',
+            code: 'offer-token',
+            ...(multi ? { multi_computer: true } : {}),
+          },
+        },
+        encryptionInfo: {
+          sender: AGENT_USER,
+          senderDevice: AGENT_DEVICE.deviceId,
+          senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+          senderVerified: false,
+        },
+      });
+    });
+    const offer = () => requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {}, undefined, 500);
+
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+    await offer();
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('legacy');
+    multi = true;
+    await offer();
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('multi');
+    multi = false;
+    await offer();
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('multi');
+  });
+
   it('requests setup offer over Olm and resolves verified controller identity', async () => {
     const env = createMockMatrix([AGENT_DEVICE]);
     env.onSent((packet) => {
@@ -659,6 +701,7 @@ describe('desktopOlmTransport', () => {
 
     const result = await disconnectAgentPairing(env.mx, AGENT_USER, 'general', undefined, 500);
     expect(result).toMatchObject({ ok: true, agent_name: 'general' });
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('legacy');
   });
 
   it('refuses sendEncryptedToSingleDevice for unsigned, key-mismatched, or plaintext targets', async () => {

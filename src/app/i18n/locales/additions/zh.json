@@ -1110,6 +1110,7 @@
         "loadFailed": "无法加载已配对的计算机。",
         "missingThisMac": "这台 Mac 已不再与此智能体配对。本地设置仍然保留。",
         "name": "电脑名称",
+        "noResponse": "代理未回复有关已配对计算机的请求。",
         "pairAnother": "配对另一台 Mac",
         "pairAgain": "重新配对这台 Mac",
         "rename": "重命名",

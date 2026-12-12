@@ -1150,6 +1150,7 @@
         "loadFailed": "Impossible de charger les ordinateurs associés.",
         "missingThisMac": "Ce Mac n’est plus jumelé à cet agent. Les réglages locaux sont toujours enregistrés.",
         "name": "Nom de l’ordinateur",
+        "noResponse": "L’agent n’a pas répondu au sujet des ordinateurs associés.",
         "pairAnother": "Associer un autre Mac",
         "pairAgain": "Jumeler à nouveau ce Mac",
         "rename": "Renommer",

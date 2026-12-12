@@ -17,7 +17,7 @@ const ComputerAction = (props: ComponentProps<typeof Button>) => (
 export type PairedComputersSectionProps = {
   computers: DesktopPairedComputer[] | null;
   showEmpty?: boolean;
-  retry?: { onRetry: () => void; pending: boolean };
+  retry?: { onRetry: () => void; pending: boolean; error: boolean };
   localPairingRef?: string;
   disabled: boolean;
   remoteDisabled?: boolean;
@@ -59,8 +59,21 @@ export function PairedComputersSection({
       </Text>
       {retry && (
         <Box alignItems="Center" gap="200" wrap="Wrap">
-          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-            {dt('featureUi.desktopAccess.computers.loadFailed', 'Could not load paired computers.')}
+          <Text
+            size="T200"
+            role={retry.error ? 'alert' : undefined}
+            priority={retry.error ? undefined : '300'}
+            style={retry.error ? { color: color.Critical.Main } : undefined}
+          >
+            {retry.error
+              ? dt(
+                  'featureUi.desktopAccess.computers.loadFailed',
+                  'Could not load paired computers.'
+                )
+              : dt(
+                  'featureUi.desktopAccess.computers.noResponse',
+                  'No response from the agent about paired computers.'
+                )}
           </Text>
           <ComputerAction disabled={disabled || retry.pending} onClick={retry.onRetry}>
             {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}

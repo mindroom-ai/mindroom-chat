@@ -1130,6 +1130,7 @@
         "loadFailed": "Eşleştirilmiş bilgisayarlar yüklenemedi.",
         "missingThisMac": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yerel ayarlar hâlâ kayıtlı.",
         "name": "Bilgisayar adı",
+        "noResponse": "Ajan, eşleştirilmiş bilgisayarlar hakkında yanıt vermedi.",
         "pairAnother": "Başka bir Mac eşleştir",
         "pairAgain": "Bu Mac’i yeniden eşleştir",
         "rename": "Yeniden adlandır",

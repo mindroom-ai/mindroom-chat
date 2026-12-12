@@ -1130,6 +1130,7 @@
         "loadFailed": "Gekoppelde computers konden niet worden geladen.",
         "missingThisMac": "Deze Mac is niet meer aan deze agent gekoppeld. De lokale instellingen zijn nog opgeslagen.",
         "name": "Computernaam",
+        "noResponse": "De agent heeft niet geantwoord over de gekoppelde computers.",
         "pairAnother": "Een andere Mac koppelen",
         "pairAgain": "Deze Mac opnieuw koppelen",
         "rename": "Naam wijzigen",
