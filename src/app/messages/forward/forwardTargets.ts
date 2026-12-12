@@ -3,11 +3,20 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getThreadSummaryInfo, isUndecrypted } from '../../matrix/protocol/threadSummary';
-import { canSendMessageInRoom, getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import {
+  canSendMessageInRoom,
+  getEditedEvent,
+  getLatestMessageContent,
+  isEmojiRoom,
+} from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 
 export const isForwardTarget = (room: Room | null, userId: string): room is Room =>
-  !!room && isJoinedRoom(room) && !room.isSpaceRoom() && canSendMessageInRoom(room, userId);
+  !!room &&
+  isJoinedRoom(room) &&
+  !room.isSpaceRoom() &&
+  !isEmojiRoom(room) &&
+  canSendMessageInRoom(room, userId);
 
 export type ForwardTarget = {
   room: Room;

@@ -5,6 +5,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useJoinedRoom } from '../../matrix/hooks/useJoinedRoom';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import type { SavedMessage } from '../../messages/saved/savedMessages';
+import { useIsMessageSavePending } from '../../messages/saved/useSavedMessages';
 import { getActivityRoomPath, withSearchParam } from '../../routes/pathUtils';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import * as css from '../ActivityList.css';
@@ -53,6 +54,7 @@ export function SavedRow({
 }) {
   const mx = useMatrixClient();
   const room = useJoinedRoom(mx, item.room_id);
+  const pending = useIsMessageSavePending(item.event_id);
   const navigate = useNavigate();
   const open = () => {
     const path = getActivityRoomPath(getCanonicalAliasOrRoomId(mx, item.room_id), item.event_id);
@@ -72,7 +74,7 @@ export function SavedRow({
         size="300"
         variant="Secondary"
         fill="None"
-        disabled={readOnly}
+        disabled={readOnly || pending}
         onClick={() => onRemove(item)}
       >
         <Text size="B300">{strings.remove}</Text>

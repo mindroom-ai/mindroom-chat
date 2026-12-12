@@ -89,13 +89,19 @@ export function ForwardMessageDialog({
   const currentEvent = room.findEventById(event.getId() ?? '') ?? event;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
+    let mounted = true;
     const refresh = () => setRevision((value) => value + 1);
+    const refreshAfterRedaction = () =>
+      queueMicrotask(() => {
+        if (mounted) refresh();
+      });
     currentEvent.on(MatrixEventEvent.Replaced, refresh);
-    currentEvent.on(MatrixEventEvent.BeforeRedaction, refresh);
+    currentEvent.on(MatrixEventEvent.BeforeRedaction, refreshAfterRedaction);
     currentEvent.on(MatrixEventEvent.Decrypted, refresh);
     return () => {
+      mounted = false;
       currentEvent.removeListener(MatrixEventEvent.Replaced, refresh);
-      currentEvent.removeListener(MatrixEventEvent.BeforeRedaction, refresh);
+      currentEvent.removeListener(MatrixEventEvent.BeforeRedaction, refreshAfterRedaction);
       currentEvent.removeListener(MatrixEventEvent.Decrypted, refresh);
     };
   }, [currentEvent]);
@@ -103,12 +109,12 @@ export function ForwardMessageDialog({
     void revision;
     return getForwardSource(room, currentEvent);
   }, [room, currentEvent, revision]);
-  const sourceEncrypted = isEncryptedForwardSource(room, event, source);
+  const sourceEncrypted = isEncryptedForwardSource(room, currentEvent, source);
   const longEnvelope = source?.kind === 'text' && source.longText ? source.content : undefined;
   const longText = useMemo(() => longEnvelope && getLongTextSource(longEnvelope), [longEnvelope]);
   const resolved = useLongTextResolvedContent(longText, !sourceEncrypted);
   const hydrated = longText && getCachedLongTextContent(longText, mx);
-  const toolRows = isTrustedMindroomAgent(event.getSender(), mx.getUserId(), room);
+  const toolRows = isTrustedMindroomAgent(currentEvent.getSender(), mx.getUserId(), room);
   let warning: string | undefined;
   let preview = source?.content.body;
   try {
@@ -126,27 +132,29 @@ export function ForwardMessageDialog({
     [mx, roomIds, dmIds, sourceEncrypted, query]
   );
   const selected = filtered.find((target) => target.room.roomId === roomId);
-  if (roomId && !selected) {
-    setRoomId(undefined);
+  const selectRoom = (id?: string) => {
+    setRoomId(id);
     setThreadId('');
     setError(undefined);
-  }
+  };
+  if (roomId && !selected) selectRoom();
   const threads = useMemo(
     () => (selected ? getForwardThreads(selected.room) : undefined),
     [selected]
   );
   const unavailableThread = !!threadId && !threads?.some(({ id }) => id === threadId);
+  const sendTarget =
+    !warning && !unavailableThread && selected && !selected.blockedReason ? selected : undefined;
   const send = async () => {
-    if (attempt.current || warning || !selected || selected.blockedReason || unavailableThread)
-      return;
+    if (attempt.current || !sendTarget) return;
     const controller = new AbortController();
     attempt.current = controller;
     setSending(true);
     setError(undefined);
     try {
       await sendForward(mx, {
-        sourceEvent: event,
-        targetRoomId: selected.room.roomId,
+        sourceEvent: currentEvent,
+        targetRoomId: sendTarget.room.roomId,
         targetThreadRootId: threadId || undefined,
         note,
         uploadLimit: mediaConfig['m.upload.size'],
@@ -243,11 +251,7 @@ export function ForwardMessageDialog({
                       aria-label={revealDirectionControls(target.name)}
                       aria-pressed={chosen}
                       disabled={sending || !!target.blockedReason}
-                      onClick={() => {
-                        setRoomId(id);
-                        setThreadId('');
-                        setError(undefined);
-                      }}
+                      onClick={() => selectRoom(id)}
                     >
                       <Text size="B300">{dm ? strings.dm : strings.room}</Text>
                     </Button>
@@ -299,9 +303,7 @@ export function ForwardMessageDialog({
           <Button
             type="button"
             variant="Primary"
-            disabled={
-              sending || !!warning || !selected || !!selected.blockedReason || unavailableThread
-            }
+            disabled={sending || !sendTarget}
             onClick={() => void send()}
           >
             <Text size="B300">{sending ? strings.sending : strings.send}</Text>

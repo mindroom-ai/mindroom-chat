@@ -92,6 +92,34 @@ describe('saved message client store', () => {
     }
   });
 
+  it('retries a GET superseded by another device’s sync before building the PUT', async () => {
+    const { store, read, put, sync } = setup();
+    let finish!: (result: unknown) => void;
+    read
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValueOnce(wire([fromOtherDevice]));
+    const unsubscribe = store.subscribe(() => {});
+    try {
+      const saving = store.mutate(a);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      sync(wire([fromOtherDevice]));
+      finish(wire([]));
+      await saving;
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(put).toHaveBeenCalledExactlyOnceWith(
+        SAVED_MESSAGES_EVENT,
+        wire([{ ...a, saved_at: expect.any(Number) }, fromOtherDevice])
+      );
+      expect(store.has('$remote')).toBe(true);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('rolls back a failed PUT, preserves the fresh snapshot, and refuses an unknown version', async () => {
     const { store, read, put } = setup();
     read

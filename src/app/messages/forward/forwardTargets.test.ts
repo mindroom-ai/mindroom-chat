@@ -25,12 +25,14 @@ it('filters joined writable rooms and DMs, sorts by activity, and blocks plainte
   dmState('m.room.encryption', { algorithm: 'm.megolm.v1.aes-sha2' });
   const { room: space, state: spaceState } = roomFixture(mx, 'Space', 9);
   spaceState('m.room.create', { type: 'm.space' });
+  const { room: emoji, state: emojiState } = roomFixture(mx, 'Emoji', 11);
+  emojiState('m.room.create', { type: 'io.mindroom.emoji' });
   const { room: tombstoned, state: tombstone } = roomFixture(mx, 'Old', 10);
   tombstone('m.room.tombstone', { replacement_room: publicRoom.roomId });
   const { room: forbidden } = roomFixture(mx, 'Forbidden', 19, 50);
   const { room: left } = roomFixture(mx, 'Left', 30);
   vi.mocked(left.getMyMembership).mockReturnValue('leave');
-  const rooms = [forbidden, publicRoom, dm, space, tombstoned, left];
+  const rooms = [forbidden, publicRoom, dm, space, emoji, tombstoned, left];
   vi.spyOn(mx, 'getRoom').mockImplementation(
     (id) => rooms.find((room) => room.roomId === id) ?? null
   );

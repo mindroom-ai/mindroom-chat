@@ -1,5 +1,6 @@
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isClientClosed } from '../../matrix/client/closeClient';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { readEncryptedFile } from '../../matrix/protocol/encryptedFile';
@@ -8,7 +9,6 @@ import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
-  allowlistedMediaInfo,
   buildForwardContent,
   enforceForwardSize,
   ForwardError,
@@ -61,14 +61,12 @@ export async function sendForward(
     const sourceEncrypted = isEncryptedForwardSource(room, event, source);
     if (sourceEncrypted && source.kind === 'text') throw new ForwardError('encryptedText');
     const target = mx.getRoom(targetRoomId);
-    if (
-      !isForwardTarget(target, userId) ||
-      (targetThreadRootId &&
-        (!targetThreadRootId.startsWith('$') ||
-          !target.getThread(targetThreadRootId) ||
-          target.getThread(targetThreadRootId)?.rootEvent?.isRedacted()))
-    )
-      throw new ForwardError('invalidTarget');
+    if (!isForwardTarget(target, userId)) throw new ForwardError('invalidTarget');
+    if (targetThreadRootId) {
+      if (!isConfirmedMatrixEventId(targetThreadRootId)) throw new ForwardError('invalidTarget');
+      const thread = target.getThread(targetThreadRootId);
+      if (!thread || thread.rootEvent?.isRedacted()) throw new ForwardError('invalidTarget');
+    }
     const targetEncrypted = target.hasEncryptionStateEvent();
     if (sourceEncrypted && !targetEncrypted) throw new ForwardError('encrypted_to_plaintext');
     const longText =
@@ -111,10 +109,7 @@ export async function sendForward(
       if ('file' in media) content.file = media.file;
       else {
         content.url = media.url;
-        content.info = {
-          ...allowlistedMediaInfo(current.source.content.info),
-          ...media.thumbnailInfo,
-        };
+        if (media.thumbnailInfo) content.info = { ...content.info, ...media.thumbnailInfo };
       }
     }
     const relation = getMessageRelation(undefined, undefined, targetThreadRootId);

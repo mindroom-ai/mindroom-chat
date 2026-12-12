@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Room, type Thread } from 'matrix-js-sdk';
+import { MatrixEvent, MatrixEventEvent, Room, type IEvent, type Thread } from 'matrix-js-sdk';
+import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
@@ -23,7 +24,7 @@ afterEach(() => {
   vi.mocked(sendForward).mockReset();
 });
 
-function setup(encrypted = false) {
+function setup(encrypted = false, liveEvent?: MatrixEvent) {
   const { mx, room } = makeUiRoom();
   vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
   const targets = ['!plain', '!encrypted'].map((id, index) => {
@@ -45,6 +46,7 @@ function setup(encrypted = false) {
     new DOMRect(),
   ] as unknown as DOMRectList);
   const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Forward me' } });
+  if (liveEvent) vi.spyOn(room, 'findEventById').mockReturnValue(liveEvent);
   const onClose = vi.fn();
   render(
     <MatrixClientProvider value={mx}>
@@ -95,7 +97,8 @@ it('requires a new selection when search hides the selected room and thread', ()
 });
 
 it('filters destinations, offers room timeline by default, and presents errors without closing', async () => {
-  const { mx, event, onClose } = setup();
+  const liveEvent = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Live message' } });
+  const { mx, onClose } = setup(false, liveEvent);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'secure' } });
   expect(screen.queryByRole('button', { name: 'Plain room' })).toBeNull();
   fireEvent.click(
@@ -120,7 +123,7 @@ it('filters destinations, offers room timeline by default, and presents errors w
   expect(sendForward).toHaveBeenCalledWith(
     mx,
     expect.objectContaining({
-      sourceEvent: event,
+      sourceEvent: liveEvent,
       targetRoomId: '!encrypted',
       targetThreadRootId: '$root',
       note: 'note',
@@ -129,4 +132,27 @@ it('filters destinations, offers room timeline by default, and presents errors w
   await act(async () => fail(new Error('offline')));
   expect(screen.getByRole('alert').textContent).toBe('Could not forward this message. Try again.');
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it('blocks forwarding when the live timeline event is redacted while the dialog is open', async () => {
+  const liveEvent = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Live message' } });
+  const { event } = setup(false, liveEvent);
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+  expect(send.disabled).toBe(false);
+  const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: liveEvent.getId() });
+  await act(async () => {
+    // Reproduce a render during the SDK notification, before it marks the event redacted.
+    flushSync(() => {
+      liveEvent.emit(MatrixEventEvent.BeforeRedaction, liveEvent, redaction);
+    });
+    liveEvent.setUnsigned({ redacted_because: redaction.event as IEvent });
+  });
+  expect(event.isRedacted()).toBe(false);
+  expect(screen.getByRole('status').textContent).toBe(
+    'This message is no longer available to forward.'
+  );
+  expect(send.disabled).toBe(true);
+  fireEvent.click(send);
+  expect(sendForward).not.toHaveBeenCalled();
 });

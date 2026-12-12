@@ -123,39 +123,30 @@ export type ActivityListTabsProps = {
   onSelectTab?: (tab: ActivityView) => void;
 };
 
-/** Filter tabs (All, Mentions, Replies, Needs you) with unread counts. */
+/** Filter tabs with unread counts, plus an optional Saved tab. */
 export function ActivityListTabs({ tab, unreadByTab, onSelectTab }: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
+  const renderTab = (id: ActivityView, label: string, count = 0) => (
+    <Chip
+      key={id}
+      role="tab"
+      aria-selected={tab === id}
+      variant={tab === id ? 'Primary' : 'Background'}
+      radii="Pill"
+      onClick={() => onSelectTab?.(id)}
+    >
+      <Text size="T200">{label}</Text>
+      {count > 0 && (
+        <Text as="span" size="L400" aria-hidden>
+          {localDigits(`${count}`, i18n.language)}
+        </Text>
+      )}
+    </Chip>
+  );
   return (
     <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
-      {ACTIVITY_TABS.map((id) => (
-        <Chip
-          key={id}
-          role="tab"
-          aria-selected={tab === id}
-          variant={tab === id ? 'Primary' : 'Background'}
-          radii="Pill"
-          onClick={() => onSelectTab?.(id)}
-        >
-          <Text size="T200">{t(`activity.tabs.${id}`)}</Text>
-          {unreadByTab[id] > 0 && (
-            <Text as="span" size="L400" aria-hidden>
-              {localDigits(`${unreadByTab[id]}`, i18n.language)}
-            </Text>
-          )}
-        </Chip>
-      ))}
-      {onSelectTab && (
-        <Chip
-          role="tab"
-          aria-selected={tab === 'saved'}
-          variant={tab === 'saved' ? 'Primary' : 'Background'}
-          radii="Pill"
-          onClick={() => onSelectTab('saved')}
-        >
-          <Text size="T200">{savedListStrings.tab}</Text>
-        </Chip>
-      )}
+      {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
+      {onSelectTab && renderTab('saved', savedListStrings.tab)}
     </div>
   );
 }

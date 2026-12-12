@@ -86,7 +86,8 @@ export const isEncryptedForwardSource = (
 ): boolean =>
   room.hasEncryptionStateEvent() ||
   event.isEncrypted() ||
-  (source?.kind === 'media' && source.content.file !== undefined);
+  ((source?.kind === 'media' || (source?.kind === 'text' && source.longText === true)) &&
+    source.content.file !== undefined);
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const stripBlockTags = (body: string) =>
@@ -111,7 +112,7 @@ function stripReply(content: Record<string, unknown>, hasReply?: boolean): strin
     if (trimmed !== normalized) return trimmed;
   }
   // Some clients omit the sender in the plain-text reply fallback.
-  return hasMxReply ? body.replace(/^(?:> [^\n]*\r?\n)+\r?\n/, '') : body;
+  return hasMxReply ? body.replace(/^(?:> ?[^\n]*\r?\n)+\r?\n/, '') : body;
 }
 
 export function allowlistedMediaInfo(value: unknown): Record<string, string | number> {
@@ -137,7 +138,11 @@ export function enforceForwardSize(content: object): void {
 }
 
 /** Rebuild only display content. Transport and destination relations are added separately. */
-type ForwardContent = Record<string, unknown> & { body: string; msgtype: TextType | MediaType };
+type ForwardContent = Record<string, unknown> & {
+  body: string;
+  msgtype: TextType | MediaType;
+  info?: Record<string, unknown>;
+};
 
 export function buildForwardContent(
   source: ForwardSource,

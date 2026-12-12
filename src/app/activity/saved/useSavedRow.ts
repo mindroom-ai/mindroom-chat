@@ -16,6 +16,7 @@ export function useSavedRow(room: Room, item: SavedMessage) {
   if (event === undefined) return { preview: strings.loading, accessible: false };
   if (event === null) return { preview: strings.fetchError, accessible: false };
   if (event.isRedacted()) return { preview: strings.redacted, accessible: false };
+  if (event.isBeingDecrypted()) return { preview: strings.loading, accessible: false };
   if (event.isDecryptionFailure() || event.getType() === 'm.room.encrypted') {
     return { preview: strings.undecryptable, accessible: false };
   }

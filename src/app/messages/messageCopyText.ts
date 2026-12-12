@@ -1,3 +1,4 @@
+import { isRecord } from '../lib/isRecord';
 import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import {
   MINDROOM_TOOL_REF_HTML_REG_G,
@@ -6,7 +7,11 @@ import {
   parseToolRefText,
   type ToolRefParseResult,
 } from './html/blocks';
-import { countToolRefIcons, getRenderedToolRefs } from './agent-run/toolRefDom';
+import {
+  countToolRefIcons,
+  getRenderedToolRefs,
+  type RenderedToolRefs,
+} from './agent-run/toolRefDom';
 import {
   getContentToolTraceEvents,
   isToolTraceV2,
@@ -16,9 +21,6 @@ import {
 const COPY_TEXT_MSGTYPES = new Set(['m.text', 'm.notice', 'm.emote']);
 const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 const asNonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -92,8 +94,9 @@ export type ToolMarkerScan = {
 
 const matchToolMarkerLines = (
   body: string,
-  toolBlocks: ToolRefParseResult[]
+  { toolBlocks, iconCount, toolBlockIconCount }: RenderedToolRefs
 ): ToolMarkerScan | undefined => {
+  if (toolBlocks.length === 0 || iconCount !== toolBlockIconCount) return undefined;
   const lines = splitLines(body);
   const toolRefs = lines.map((line) => parseToolRefText(line));
   const markers = toolRefs.filter((toolRef): toolRef is ToolRefParseResult => !!toolRef);
@@ -110,7 +113,11 @@ const matchToolMarkerLines = (
   ) {
     return undefined;
   }
-  return { lines, toolRefs };
+  const markerIconCount = lines.reduce(
+    (count, line, index) => (toolRefs[index] ? count + countToolRefIcons(line) : count),
+    0
+  );
+  return countToolRefIcons(body) === markerIconCount ? { lines, toolRefs } : undefined;
 };
 
 /**
@@ -141,15 +148,7 @@ export const scanToolMarkerLines = (
   if (!rawHtml) return undefined;
   const html = sanitizeCustomHtml(rawHtml);
 
-  const { toolBlocks, iconCount, toolBlockIconCount } = getRenderedToolRefs(html);
-  if (toolBlocks.length === 0 || iconCount !== toolBlockIconCount) return undefined;
-  const scan = matchToolMarkerLines(body, toolBlocks);
-  if (!scan) return undefined;
-  const markerIconCount = scan.lines.reduce(
-    (count, line, index) => (scan.toolRefs[index] ? count + countToolRefIcons(line) : count),
-    0
-  );
-  return countToolRefIcons(body) === markerIconCount ? scan : undefined;
+  return matchToolMarkerLines(body, getRenderedToolRefs(html));
 };
 
 /** Unlike copy, forwarding stops when a possible tool marker cannot be matched safely. */
@@ -160,18 +159,8 @@ export const scanForwardToolMarkerLines = (
   if (!formattedBody && !body.includes(MINDROOM_TOOL_REF_ICON)) return undefined;
   const rawHtml = formattedBody ?? formatMessageTextBodyAsHtml(body);
   const html = rawHtml ? sanitizeCustomHtml(rawHtml) : '';
-  const { toolBlocks, iconCount, toolBlockIconCount } = getRenderedToolRefs(html);
-  if (toolBlocks.length > 0) {
-    if (iconCount !== toolBlockIconCount) return 'ambiguous';
-    const scan = matchToolMarkerLines(body, toolBlocks);
-    if (!scan) return 'ambiguous';
-    const markerIconCount = scan.lines.reduce(
-      (count, line, index) => (scan.toolRefs[index] ? count + countToolRefIcons(line) : count),
-      0
-    );
-    if (countToolRefIcons(body) !== markerIconCount) return 'ambiguous';
-    return scan;
-  }
+  const rendered = getRenderedToolRefs(html);
+  if (rendered.toolBlocks.length > 0) return matchToolMarkerLines(body, rendered) ?? 'ambiguous';
 
   // A marker in either representation that the scanner could not match is not safe to forward.
   if (

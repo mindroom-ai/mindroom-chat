@@ -33,7 +33,6 @@ function createStore(mx: MatrixClient) {
   let snapshot = confirmed;
   let ids = new Set(snapshot.items.map(({ event_id }) => event_id));
   let queue = Promise.resolve();
-  let syncGeneration = 0;
   const publish = () => {
     let { items } = confirmed;
     if (!confirmed.unsupportedVersion) {
@@ -46,7 +45,6 @@ function createStore(mx: MatrixClient) {
   const onAccountData = (event: MatrixEvent) => {
     if (event.getType() !== SAVED_MESSAGES_EVENT || event === lastSeen) return;
     lastSeen = event;
-    syncGeneration += 1;
     confirmed = parseSavedMessages(event.getContent());
     publish();
   };
@@ -57,18 +55,19 @@ function createStore(mx: MatrixClient) {
     pending.set(reference.event_id, delta);
     const task = queue.then(async () => {
       try {
-        const fresh = parseSavedMessages(await readFresh(mx));
-        // A newer version can arrive by sync while this read is in flight.
-        if (confirmed.unsupportedVersion && !fresh.unsupportedVersion) {
-          throw new SavedMessagesError('unsupportedVersion');
+        let fresh;
+        for (let attempt = 0; ; attempt += 1) {
+          const beforeGet = confirmed;
+          fresh = parseSavedMessages(await readFresh(mx));
+          if (confirmed.unsupportedVersion && !fresh.unsupportedVersion)
+            throw new SavedMessagesError('unsupportedVersion');
+          // Retry an overlapping sync without waiting indefinitely for a quiet interval.
+          if (confirmed === beforeGet || fresh.unsupportedVersion || attempt >= 2) break;
         }
         confirmed = fresh;
-        const next = serializeSavedMutation(confirmed, delta);
-        const genBeforePut = syncGeneration;
+        const next = serializeSavedMutation(fresh, delta);
         await mx.setAccountDataRaw(SAVED_MESSAGES_EVENT as never, next as never);
-        if (!confirmed.unsupportedVersion && syncGeneration === genBeforePut) {
-          confirmed = parseSavedMessages(next);
-        }
+        if (confirmed === fresh) confirmed = { items: next.items, unsupportedVersion: false };
       } finally {
         pending.delete(reference.event_id);
         publish();
@@ -92,7 +91,7 @@ function createStore(mx: MatrixClient) {
       };
     },
     getSnapshot: () => snapshot,
-    has: (eventId?: string) => eventId !== undefined && ids.has(eventId),
+    has: (eventId: string) => ids.has(eventId),
     isPending: (eventId?: string) => eventId !== undefined && pending.has(eventId),
     mutate,
   };
@@ -112,16 +111,21 @@ export function useSavedMessageItems() {
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 
-export function useIsMessageSaved(eventId: string | undefined) {
+export function useIsMessageSaved(eventId: string) {
   const store = getSavedMessagesStore(useMatrixClient());
   const getSnapshot = useCallback(() => store.has(eventId), [store, eventId]);
   return useSyncExternalStore(store.subscribe, getSnapshot);
 }
 
-export function useToggleSaveMessage(eventId?: string) {
+export function useIsMessageSavePending(eventId?: string) {
   const store = getSavedMessagesStore(useMatrixClient());
   const getPending = useCallback(() => store.isPending(eventId), [store, eventId]);
-  const pending = useSyncExternalStore(store.subscribe, getPending);
+  return useSyncExternalStore(store.subscribe, getPending);
+}
+
+export function useToggleSaveMessage(eventId?: string) {
+  const store = getSavedMessagesStore(useMatrixClient());
+  const pending = useIsMessageSavePending(eventId);
   const [failure, setFailure] = useState<{
     store: typeof store;
     code: SavedMessagesError['code'] | 'network';

@@ -2,7 +2,7 @@ import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import backendBodies from '../__fixtures__/backendToolMarkerBodies.json';
-import { buildForwardContent, getForwardSource } from './forwardContent';
+import { buildForwardContent, getForwardSource, isEncryptedForwardSource } from './forwardContent';
 
 const plain = { sourceEncrypted: false };
 const get = (fields: Record<string, unknown>) =>
@@ -140,24 +140,30 @@ it.each([false, true])('preserves authored thread quotations (formatted: %s)', (
   });
 });
 
-it('strips a senderless reply fallback when the HTML has a matching mx-reply block', () => {
-  const source = get({
-    content: {
+it.each([
+  '> Private fallback\r\n> Second line\r\n\r\n',
+  '> Private fallback\n>\n> Another paragraph\n\n',
+])(
+  'strips a senderless reply fallback when the HTML has a matching mx-reply block: %j',
+  (fallback) => {
+    const source = get({
+      content: {
+        msgtype: 'm.text',
+        body: `${fallback}I agree`,
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<mx-reply><blockquote>Private fallback</blockquote></mx-reply><p>I agree</p>',
+      },
+    })!;
+    expect(buildForwardContent(source, plain)).toEqual({
       msgtype: 'm.text',
-      body: '> Private fallback\r\n> Second line\r\n\r\nI agree',
+      body: 'I agree',
       format: 'org.matrix.custom.html',
-      formatted_body:
-        '<mx-reply><blockquote>Private fallback</blockquote></mx-reply><p>I agree</p>',
-    },
-  })!;
-  expect(buildForwardContent(source, plain)).toEqual({
-    msgtype: 'm.text',
-    body: 'I agree',
-    format: 'org.matrix.custom.html',
-    formatted_body: '<p>I agree</p>',
-    'm.mentions': {},
-  });
-});
+      formatted_body: '<p>I agree</p>',
+      'm.mentions': {},
+    });
+  }
+);
 
 it('strips internal reasoning and tool markers from both text and HTML', () => {
   const body = '<think>Internal reasoning</think>\n\n🔧 `read_file` [1]\n\nHere is the result.';
@@ -283,6 +289,28 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
     const text = get({ content: { msgtype, body: 'private' } })!;
     expect(() => buildForwardContent(text, { sourceEncrypted: true })).toThrow('encryptedText');
   }
+});
+
+it('blocks encrypted long-text sidecars even in a plaintext room', () => {
+  const { room } = makeUiRoom();
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.file',
+        body: 'preview',
+        file: { url: 'mxc://example.org/sidecar', v: 'v2' },
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      },
+    }
+  );
+  const source = getForwardSource(room, event)!;
+  expect(source).toMatchObject({ kind: 'text', longText: true });
+  const sourceEncrypted = isEncryptedForwardSource(room, event, source);
+  expect(sourceEncrypted).toBe(true);
+  expect(() =>
+    buildForwardContent(source, { sourceEncrypted, hydrated: { body: 'private' } })
+  ).toThrow('encryptedText');
 });
 
 it('sets an MSC2530 caption while allowlisting media metadata and keeping the original name', () => {

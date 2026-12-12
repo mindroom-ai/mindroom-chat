@@ -85,7 +85,6 @@ import {
   AiRunControls,
   AiRunMenuItem,
   DownloadOriginalMenuItem,
-  MessageForwardItem,
   useMessageControls,
 } from './MessageControls';
 import { AiRunDetailsTarget as aiRunDetailsTarget } from './MessageControls.css';
@@ -105,6 +104,7 @@ import { MessageSaveItem } from './saved/MessageSaveItem';
 import { SavedIndicator } from './saved/SavedIndicator';
 import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
 import { getForwardSource } from './forward/forwardContent';
+import { forwardStrings } from './forward/strings';
 
 type ToolbarActionProps = {
   label: string;
@@ -704,7 +704,14 @@ function MessageMenuContent(props: MessageMenuContentProps) {
           />
         ),
         getForwardSource(room, mEvent) && (
-          <MessageForwardItem key="forward" onOpen={props.onForward} />
+          <MenuEntry
+            key="forward"
+            label={forwardStrings.action}
+            icon={Icons.ArrowRight}
+            directional
+            aria-haspopup="dialog"
+            onSelect={props.onForward}
+          />
         ),
       ],
     },
