@@ -32,13 +32,13 @@ function setup(
   const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$forwarded' });
   const txn = vi.spyOn(mx, 'makeTxnId').mockReturnValue('forward-txn');
   const args = { sourceEvent: event, targetRoomId: destination.roomId, getActiveClient: () => mx };
-  const addAgent = () =>
+  const addAgent = (id = agentId) =>
     destination.currentState.setStateEvents([
       new MatrixEvent({
         room_id: destination.roomId,
         type: 'm.room.member',
-        state_key: agentId,
-        sender: agentId,
+        state_key: id,
+        sender: id,
         content: { membership: 'join' },
       }),
     ]);
@@ -78,13 +78,18 @@ it('sends to an ordinary room without agent confirmation', async () => {
   );
 });
 
-it('requires opt-in when a trusted agent is present in the destination', async () => {
-  const { mx, send, args, addAgent } = setup();
-  addAgent();
-  await expect(sendForward(mx, args)).rejects.toMatchObject({ code: 'agentConfirmationRequired' });
-  expect(send).not.toHaveBeenCalled();
-  await expect(sendForward(mx, { ...args, allowAgentTrigger: true })).resolves.toBe('$forwarded');
-});
+it.each([agentId, '@mindroom_assistant:remote.example'])(
+  'requires opt-in for destination agent %s',
+  async (id) => {
+    const { mx, send, args, addAgent } = setup();
+    addAgent(id);
+    await expect(sendForward(mx, args)).rejects.toMatchObject({
+      code: 'agentConfirmationRequired',
+    });
+    expect(send).not.toHaveBeenCalled();
+    await expect(sendForward(mx, { ...args, allowAgentTrigger: true })).resolves.toBe('$forwarded');
+  }
+);
 
 it('checks for agents after loading a cold destination roster', async () => {
   const { mx, send, args, addAgent, destination, membersLoaded } = setup();

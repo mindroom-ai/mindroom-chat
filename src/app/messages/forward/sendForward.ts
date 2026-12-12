@@ -2,10 +2,7 @@ import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isClientClosed } from '../../matrix/client/closeClient';
-import {
-  hasActiveRoomMindroomAgent,
-  isTrustedMindroomAgent,
-} from '../../matrix/protocol/agentTrustStore';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { readEncryptedFile } from '../../matrix/protocol/encryptedFile';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
@@ -19,7 +16,7 @@ import {
   isEncryptedForwardSource,
 } from './forwardContent';
 import { forwardMedia } from './forwardMedia';
-import { isForwardTarget } from './forwardTargets';
+import { hasActiveRoomAgentForForward, isForwardTarget } from './forwardTargets';
 
 const inFlight = new WeakMap<MatrixClient, Set<string>>();
 const mediaIdentity = (content: Record<string, unknown>) =>
@@ -67,7 +64,7 @@ export async function sendForward(
     if (sourceEncrypted && source.kind === 'text') throw new ForwardError('encryptedText');
     const target = mx.getRoom(targetRoomId);
     if (!isForwardTarget(target, userId)) throw new ForwardError('invalidTarget');
-    if (allowAgentTrigger !== true && hasActiveRoomMindroomAgent(target))
+    if (allowAgentTrigger !== true && hasActiveRoomAgentForForward(target))
       throw new ForwardError('agentConfirmationRequired');
     if (targetThreadRootId) {
       if (!isConfirmedMatrixEventId(targetThreadRootId)) throw new ForwardError('invalidTarget');

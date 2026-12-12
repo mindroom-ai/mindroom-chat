@@ -2,6 +2,8 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { hasActiveMindroomAgent } from '../../matrix/protocol/agentIdentity';
+import { hasActiveRoomMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getThreadSummaryInfo, isUndecrypted } from '../../matrix/protocol/threadSummary';
 import {
   canSendMessageInRoom,
@@ -17,6 +19,13 @@ export const isForwardTarget = (room: Room | null, userId: string): room is Room
   !room.isSpaceRoom() &&
   !isEmojiRoom(room) &&
   canSendMessageInRoom(room, userId);
+
+// Federated agents can respond too. This is a consent check, not metadata trust.
+export const hasActiveRoomAgentForForward = (
+  room: Room | null | undefined,
+  members = room?.getMembers() ?? []
+): boolean =>
+  !!room && (hasActiveRoomMindroomAgent(room, members) || hasActiveMindroomAgent(members));
 
 export type ForwardTarget = {
   room: Room;

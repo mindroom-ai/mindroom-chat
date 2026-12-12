@@ -102,9 +102,19 @@ function changeMembership(
   });
 }
 
-it('shows a quoted preview and lets ordinary destinations send without confirmation', async () => {
-  const { mx, onClose } = setup();
-  expect(screen.getByLabelText('Message to forward').textContent).toBe('> Forward me');
+it('shows a clean, unquoted preview and lets ordinary destinations send without confirmation', async () => {
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.text',
+        body: '> <@alice:example.org> Original reply fallback\n\nForward me',
+        'm.relates_to': { 'm.in_reply_to': { event_id: '$parent' } },
+      },
+    }
+  );
+  const { mx, onClose } = setup(false, event);
+  expect(screen.getByLabelText('Message to forward').textContent).toBe('Forward me');
   fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
   expect(screen.queryByRole('checkbox')).toBeNull();
   vi.mocked(sendForward).mockResolvedValue('$forwarded');
@@ -114,6 +124,17 @@ it('shows a quoted preview and lets ordinary destinations send without confirmat
     expect.objectContaining({ targetRoomId: '!plain', allowAgentTrigger: false })
   );
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('requires consent when a federated MindRoom agent joins the destination', () => {
+  const { mx } = setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  changeMembership(mx, mx.getRoom('!plain')!, '@mindroom_assistant:remote.example', 'join');
+  expect(
+    screen.getByRole<HTMLInputElement>('checkbox', { name: agentConfirmationLabel }).checked
+  ).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
 });
 
 it('requires informed opt-in per destination and thread, and resets it when an agent leaves', async () => {

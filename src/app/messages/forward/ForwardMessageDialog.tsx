@@ -13,10 +13,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
 import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
 import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
-import {
-  hasActiveRoomMindroomAgent,
-  isTrustedMindroomAgent,
-} from '../../matrix/protocol/agentTrustStore';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -27,12 +24,17 @@ import { Header } from '../../ui/glass/GlassPrimitives';
 import { Modal500 } from '../../ui/Modal500';
 import { useLongTextResolvedContent } from '../content/useResolvedMessageContent';
 import {
-  buildForwardContent,
   ForwardError,
   getForwardSource,
   isEncryptedForwardSource,
+  prepareForwardContent,
 } from './forwardContent';
-import { getForwardTargets, getForwardThreads, type ForwardTarget } from './forwardTargets';
+import {
+  getForwardTargets,
+  getForwardThreads,
+  hasActiveRoomAgentForForward,
+  type ForwardTarget,
+} from './forwardTargets';
 import { sendForward } from './sendForward';
 import { forwardStrings as strings } from './strings';
 import * as css from './ForwardMessageDialog.css';
@@ -129,8 +131,9 @@ export function ForwardMessageDialog({
     if (!source) throw new ForwardError('invalidSource');
     if (!sourceEncrypted && longText && !resolved && !hydrated)
       throw new ForwardError('longTextLoading');
-    preview = buildForwardContent(source, { sourceEncrypted, hydrated, toolRows }).body;
-    if (note.trim()) buildForwardContent(source, { sourceEncrypted, hydrated, toolRows, note });
+    const options = { sourceEncrypted, hydrated, toolRows };
+    preview = prepareForwardContent(source, options).previewBody;
+    if (note.trim()) prepareForwardContent(source, { ...options, note });
   } catch (problem) {
     warning = problem instanceof ForwardError ? strings[problem.code] : strings.failed;
   }
@@ -143,7 +146,7 @@ export function ForwardMessageDialog({
   const targetRoom = selected?.room;
   const members = useRoomMembers(mx, targetRoom?.roomId);
   useAgentTrustVersion(targetRoom?.roomId, mx);
-  const agentRoom = hasActiveRoomMindroomAgent(targetRoom, members) ? targetRoom : undefined;
+  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
   const allowAgentTrigger =
     !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
   if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);

@@ -253,7 +253,8 @@ type ForwardContent = Record<string, unknown> & {
   info?: Record<string, unknown>;
 };
 
-export function buildForwardContent(
+/** The dialog shows cleaned source text, without the wire quote or the user's note. */
+export function prepareForwardContent(
   source: ForwardSource,
   {
     note = '',
@@ -266,7 +267,7 @@ export function buildForwardContent(
     hydrated?: Record<string, unknown>;
     toolRows?: boolean;
   }
-): ForwardContent {
+): { content: ForwardContent; previewBody: string } {
   const caption = note.trim();
   const original = source.content;
   const content: ForwardContent = {
@@ -275,8 +276,10 @@ export function buildForwardContent(
     'm.mentions': {},
     'io.mindroom.exact_mentions': true,
   };
+  let previewBody: string;
   if (source.kind === 'media') {
     const body = stripReply(original, source.hasReply);
+    previewBody = body;
     const existingFilename = text(original.filename);
     const hasExistingCaption =
       existingFilename.length > 0 && body.length > 0 && body !== existingFilename;
@@ -317,6 +320,7 @@ export function buildForwardContent(
       }
       if (!body.trim()) throw new ForwardError('noShareableText');
     }
+    previewBody = body;
     const quoted = quoteText(body);
     // Forward is not the command composer. Treat command-like tokens in a note as literal too.
     const quoteNote = /(?:^|\s)[!/](?=\S|$)/.test(caption);
@@ -332,5 +336,9 @@ export function buildForwardContent(
     }
   }
   enforceForwardSize(content);
-  return content;
+  return { content, previewBody };
 }
+
+export const buildForwardContent = (
+  ...args: Parameters<typeof prepareForwardContent>
+): ForwardContent => prepareForwardContent(...args).content;
