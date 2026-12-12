@@ -19,7 +19,7 @@ interface Modal500Props {
   /**
    * On phones, fill the screen instead of floating inside a margin. Personal settings keep the
    * margin; the other large dialogs (room and space settings, the account switcher, creating a
-   * room or space, "Seen by") fill the screen.
+   * room or space, "Read by") fill the screen.
    */
   fillPhoneScreen?: boolean;
   /**

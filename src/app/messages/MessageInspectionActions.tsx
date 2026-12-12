@@ -6,7 +6,7 @@ import { Modal, type SurfaceAppearance } from '../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../ui/MenuEntry';
 import { ModalLayer } from '../ui/ModalLayer';
 import { EventSourceViewer } from './viewers/EventSourceViewer';
-import { EventReaders } from './EventReaders';
+import { EventReaders } from './EventReaders.tsx';
 
 type MenuDialogItemProps = {
   icon: IconSrc;
@@ -84,18 +84,18 @@ export function MessageSourceCodeItem({
   );
 }
 
-/** "Read receipts": who has read up to this event. */
+/** "Read by": who has read up to this event. */
 export function MessageReadReceiptItem({
   room,
   eventId,
   onClose,
 }: InspectionItemProps & { eventId: string }) {
   const { t } = useTranslation();
-  const readReceipts = t('mindroomUi.messages.messageInspectionActions.readReceipts');
+  const readBy = t('sharedUi.eventReaders.readBy');
   return (
     <MenuDialogItem
-      label={readReceipts}
-      dialogLabel={readReceipts}
+      label={readBy}
+      dialogLabel={readBy}
       icon={Icons.CheckTwice}
       onClose={onClose}
       renderDialog={(requestClose) => (

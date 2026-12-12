@@ -178,7 +178,10 @@
       }
     },
     "eventReaders": {
-      "close": "Sluiten"
+      "close": "Sluiten",
+      "readBy": "Gelezen door",
+      "empty": "Nog geen zichtbare leesbevestigingen.",
+      "privacyNote": "Je ziet alleen mensen met een openbare leesbevestiging voor dit bericht of een later bericht. Wie leesbevestigingen privé houdt of heeft uitgeschakeld, staat niet in de lijst. Een leesbevestiging garandeert niet dat iemand de inhoud heeft gelezen of er kennis van heeft genomen."
     },
     "imagePackContent": {
       "uploadFailed": "De afbeeldingen konden niet worden geüpload. Probeer het opnieuw.",

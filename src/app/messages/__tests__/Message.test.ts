@@ -324,7 +324,7 @@ vi.mock('../../emoji/useImagePacks', () => ({
   useRelevantImagePacks: () => [],
 }));
 
-vi.mock('../EventReaders', () => ({
+vi.mock('../EventReaders.tsx', () => ({
   EventReaders: () => React.createElement('div', null, 'readers'),
 }));
 
@@ -1106,7 +1106,7 @@ describe('Message copy text overflow integration', () => {
     expect(getButtonByText(shown, 'Download Original')).toBeDefined();
     expect(getButtonByText(shown, 'View Source')).toBeDefined();
     const texts = buttonTexts(shown);
-    expect(texts.indexOf('Download Original')).toBe(texts.indexOf('Read Receipts') + 1);
+    expect(texts.indexOf('Download Original')).toBe(texts.indexOf('Read by') + 1);
     expect(texts.indexOf('View Source')).toBe(texts.indexOf('Download Original') + 1);
     expect(texts.indexOf('Report a bug')).toBe(texts.indexOf('View Source') + 1);
   });
@@ -1430,7 +1430,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
         },
         {
           label: 'Details',
-          items: ['Reply details', 'View Reactions', 'Read Receipts', 'Report a bug'],
+          items: ['Reply details', 'View Reactions', 'Read by', 'Report a bug'],
         },
         { label: undefined, items: ['Delete', 'Report Message'] },
       ],
@@ -1466,7 +1466,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
       { label: undefined, items: ['Add Reaction'] },
       { label: undefined, items: ['Reply', 'Reply in Thread', 'Pin Message'] },
       { label: 'Copy', items: ['Copy Text', 'Copy Link'] },
-      { label: 'Details', items: ['Read Receipts', 'Report a bug'] },
+      { label: 'Details', items: ['Read by', 'Report a bug'] },
       { label: undefined, items: ['Delete', 'Report Message'] },
     ]);
   });
@@ -1484,7 +1484,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
           label: 'Copy & Fork',
           items: ['Copy Text', 'Copy Link', 'Open in original thread', 'Fork from here'],
         },
-        { label: 'Details', items: ['Read Receipts', 'Report a bug'] },
+        { label: 'Details', items: ['Read by', 'Report a bug'] },
       ],
     });
 

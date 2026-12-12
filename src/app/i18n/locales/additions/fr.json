@@ -183,7 +183,10 @@
       }
     },
     "eventReaders": {
-      "close": "Fermer"
+      "close": "Fermer",
+      "readBy": "Lu par",
+      "empty": "Aucun accusé de lecture visible pour le moment.",
+      "privacyNote": "Seules les personnes ayant envoyé un accusé de lecture public pour ce message ou un message ultérieur apparaissent ici. Celles qui ont masqué ou désactivé leurs accusés de lecture ne figurent pas dans la liste. Un accusé ne garantit pas que la personne a lu le contenu ou en a pris connaissance."
     },
     "imagePackContent": {
       "uploadFailed": "Impossible d’envoyer les images. Réessayez.",

@@ -183,7 +183,10 @@
       }
     },
     "eventReaders": {
-      "close": "Cerrar"
+      "close": "Cerrar",
+      "readBy": "Leído por",
+      "empty": "Aún no hay confirmaciones de lectura visibles.",
+      "privacyNote": "Solo se muestra a quienes tienen una confirmación de lectura pública para este mensaje o uno posterior. No aparecen quienes las mantienen privadas o las han desactivado. Una confirmación no garantiza que la persona haya leído el contenido o se haya dado por enterada."
     },
     "imagePackContent": {
       "uploadFailed": "No se pudieron subir las imágenes. Inténtalo de nuevo.",

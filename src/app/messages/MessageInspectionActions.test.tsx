@@ -41,7 +41,7 @@ vi.mock('focus-trap-react', () => ({
 vi.mock('./viewers/EventSourceViewer', () => ({
   EventSourceViewer: ({ name }: { name: string }) => <div data-viewer-name={name} />,
 }));
-vi.mock('./EventReaders', () => ({ EventReaders: () => null }));
+vi.mock('./EventReaders.tsx', () => ({ EventReaders: () => null }));
 vi.mock('./styles.css', () => ({}));
 
 describe('MessageSourceCodeItem', () => {
@@ -101,13 +101,7 @@ describe('MessageReadReceiptItem', () => {
       fallbackLng: 'en',
       react: { useSuspense: false },
       resources: {
-        en: {
-          translation: {
-            mindroomUi: {
-              messages: { messageInspectionActions: { readReceipts: 'Read receipts' } },
-            },
-          },
-        },
+        en: { translation: { sharedUi: { eventReaders: { readBy: 'Read by' } } } },
       },
     });
     const room = { getTimelineForEvent: () => undefined };
@@ -120,12 +114,14 @@ describe('MessageReadReceiptItem', () => {
       );
     });
 
-    await act(() => renderer.root.findByType('button').props.onClick());
+    const button = renderer.root.findByType('button');
+    expect(button.findByType('span').children).toEqual(['Read by']);
+    await act(() => button.props.onClick());
     const dialog = renderer.root.find(
       (node) => node.type === 'div' && node.props.role === 'dialog'
     );
     expect(dialog.props['aria-modal']).toBe('true');
-    expect(dialog.props['aria-label']).toBe('Read receipts');
+    expect(dialog.props['aria-label']).toBe('Read by');
     expect(dialog.props['data-appearance']).toBeUndefined();
   });
 });

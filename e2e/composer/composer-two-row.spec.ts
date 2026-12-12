@@ -235,9 +235,9 @@ test('two rows on a desktop, one row on a phone that expands while writing', asy
     const pillBox = await following.locator('button').boundingBox();
     if (!pillBox) throw new Error('no names');
     await page.mouse.click(pillBox.x + pillBox.width / 2, pillBox.y + pillBox.height / 2);
-    await expect(page.getByText('Seen by', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Read by', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByText('Seen by', { exact: true })).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Read by', exact: true })).toBeHidden();
     await page.mouse.move(0, 0);
     await shot(page, 'desktop-empty');
 

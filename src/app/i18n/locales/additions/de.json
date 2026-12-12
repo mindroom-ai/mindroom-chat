@@ -178,7 +178,10 @@
       }
     },
     "eventReaders": {
-      "close": "Schließen"
+      "close": "Schließen",
+      "readBy": "Gelesen von",
+      "empty": "Noch keine sichtbaren Lesebestätigungen.",
+      "privacyNote": "Hier siehst du nur Personen mit einer öffentlichen Lesebestätigung für diese oder eine spätere Nachricht. Wer Lesebestätigungen privat hält oder deaktiviert hat, wird nicht angezeigt. Eine Lesebestätigung garantiert nicht, dass die Person den Inhalt gelesen oder zur Kenntnis genommen hat."
     },
     "imagePackContent": {
       "uploadFailed": "Die Bilder konnten nicht hochgeladen werden. Versuche es erneut.",

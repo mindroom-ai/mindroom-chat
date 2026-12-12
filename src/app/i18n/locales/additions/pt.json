@@ -183,7 +183,10 @@
       }
     },
     "eventReaders": {
-      "close": "Fechar"
+      "close": "Fechar",
+      "readBy": "Lido por",
+      "empty": "Ainda não há recibos de leitura visíveis.",
+      "privacyNote": "Só aparecem pessoas com um recibo de leitura público para esta mensagem ou para uma posterior. Quem mantém os recibos de leitura privados ou os desativou não aparece na lista. Um recibo não garante que a pessoa tenha lido o conteúdo ou tomado conhecimento dele."
     },
     "imagePackContent": {
       "uploadFailed": "Não foi possível carregar as imagens. Tente novamente.",
