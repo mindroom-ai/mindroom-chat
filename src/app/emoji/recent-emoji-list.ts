@@ -26,7 +26,7 @@ const entryKey = (key: string): string => (isCustomKey(key) ? key : emojiPresent
 const compareRecency = (a: RecentEntry, b: RecentEntry): number =>
   a.rank - b.rank || a.order - b.order;
 
-const readRecentEmoji = (mx: MatrixClient): RecentEntry[] => {
+const readRecentEmoji = (mx: MatrixClient, includeStandard = true): RecentEntry[] => {
   const merged = new Map<string, RecentEntry>();
   const merge = (emoji: unknown, total: unknown, rank: number): boolean => {
     if (
@@ -57,16 +57,18 @@ const readRecentEmoji = (mx: MatrixClient): RecentEntry[] => {
   for (const entry of read(AccountDataEvent.ElementRecentEmoji)) {
     if (Array.isArray(entry) && merge(entry[0], entry[1], rank)) rank += 1;
   }
-  rank = 0;
-  for (const entry of read(AccountDataEvent.RecentEmoji)) {
-    if (
-      entry &&
-      typeof entry === 'object' &&
-      'emoji' in entry &&
-      'total' in entry &&
-      merge(entry.emoji, entry.total, rank)
-    )
-      rank += 1;
+  if (includeStandard) {
+    rank = 0;
+    for (const entry of read(AccountDataEvent.RecentEmoji)) {
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        'emoji' in entry &&
+        'total' in entry &&
+        merge(entry.emoji, entry.total, rank)
+      )
+        rank += 1;
+    }
   }
   return [...merged.values()].sort(compareRecency);
 };
@@ -124,11 +126,11 @@ const pendingWrites = new WeakMap<MatrixClient, Promise<void>>();
 export const addRecentEmoji = (mx: MatrixClient, emoji: string): Promise<void> => {
   const write = (pendingWrites.get(mx) ?? Promise.resolve())
     .then(async () => {
-      const recent = readRecentEmoji(mx);
       const key = entryKey(emoji);
-      const count = recent.find((entry) => entryKey(entry.emoji) === key)?.total ?? 0;
+      const count = readRecentEmoji(mx).find((entry) => entryKey(entry.emoji) === key)?.total ?? 0;
       const used: ElementEntry = [emoji, count + 1];
-      const remaining = recent
+      // Keep unrelated standard entries from displacing Element's own history.
+      const remaining = readRecentEmoji(mx, false)
         .filter((entry) => entryKey(entry.emoji) !== key)
         .map((entry): ElementEntry => [entry.emoji, entry.total]);
       const next = [used, ...remaining].slice(0, MAX_RECENT_EMOJI);

@@ -110,34 +110,52 @@ it('merges formats by maximum count, keeping exact keys and distinct tones', asy
       { emoji: '👍', total: 5 },
       { emoji: '😂', total: 2 },
       { emoji: '👍🏻', total: 1 },
+      { emoji: '👍🏽', total: 4 },
     ]
   );
   const resolve = () => resolveRecentEmoji(mx, (key) => key, [pack]);
   expect(resolve()).toEqual(['👍️', '👍🏽', '😂', parrot, '👍🏻']);
-  // A new MRU entry takes the spelling used, and stores MRU rather than score order.
+  // Only the used emoji takes its merged count. The rest stays in Element's MRU order.
   await addRecentEmoji(mx, '👍');
   expect(setAccountData).toHaveBeenCalledExactlyOnceWith(elementType, {
     recent_emoji: [
       ['👍', 6],
       ['mxc://example.org/parrot', 1],
-      // The standard-only laugh has rank 1, ahead of Element's rank-2 thumbs-up.
-      ['😂', 2],
       ['👍🏽', 3],
-      ['👍🏻', 1],
     ],
   });
 });
 
-it('ranks a fresh standard-only emoji first and keeps it when a full Element history is capped', async () => {
-  const { mx, setAccountData } = clientWithRecent(elementHistory(100), [
-    { emoji: '🇳🇱', total: 100_000 },
-  ]);
-  expect(resolveRecentEmoji(mx, (key) => key, [], 1)).toEqual(['🇳🇱']);
+it('ranks a standard-only emoji first but preserves the full Element history until it is used', async () => {
+  const element = elementHistory(100);
+  const [head, ...rest] = element;
+  const [used, initialTotal] = head!;
+  const standardCount = 100_000;
+  const standard = emojis
+    .slice(-100)
+    .map(({ unicode }) => ({ emoji: unicode, total: standardCount }));
+  const standardOnly = standard[0]!.emoji;
+  const { mx, setAccountData } = clientWithRecent(element, standard);
+  const top = () => resolveRecentEmoji(mx, (key) => key, [], 1);
+  expect(top()).toEqual([standardOnly]);
 
-  await addRecentEmoji(mx, '👍');
-  const saved = setAccountData.mock.calls[0]?.[1].recent_emoji;
-  expect(saved).toHaveLength(100);
-  expect(saved).toContainEqual(['🇳🇱', 100_000]);
+  const repeatedUses = 9;
+  for (let uses = 1; uses <= repeatedUses; uses += 1) {
+    await addRecentEmoji(mx, used);
+    expect(setAccountData).toHaveBeenNthCalledWith(uses, elementType, {
+      recent_emoji: [[used, initialTotal + uses], ...rest],
+    });
+  }
+  expect(top()).toEqual([standardOnly]);
+
+  await addRecentEmoji(mx, standardOnly);
+  expect(setAccountData).toHaveBeenNthCalledWith(repeatedUses + 1, elementType, {
+    recent_emoji: [
+      [standardOnly, standardCount + 1],
+      [used, initialTotal + repeatedUses],
+      ...rest.slice(0, -1),
+    ],
+  });
 });
 
 it('uses the fresher standard rank for an emoji that is stale in Element', () => {
