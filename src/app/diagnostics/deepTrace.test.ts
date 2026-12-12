@@ -934,20 +934,31 @@ describe('opt-in deep diagnostic trace', () => {
       expect(replacement?.abnormalSessionId).toBe(newerCrash?.sessionId);
       expect(replacement?.events.map(({ name }) => name)).toContain('test.new_crash');
       expect(replacement?.events.map(({ name }) => name)).not.toContain('test.pre_crash');
+      await fourth.trace.setDeepTraceEnabled(true);
       await fourth.trace.clearDeepTrace();
       expect(await fourth.trace.readAbnormalDeepTraceSnapshot()).toBeNull();
 
-      await fourth.trace.setDeepTraceEnabled(true);
-      fourth.trace.recordDeepTraceEvent('test.clear_on_debug_off');
+      // New evidence within the detection pad belongs only to the live ring after Clear.
+      now.mockReturnValue(61_000);
+      fourth.trace.recordDeepTraceEvent('test.after_clear');
       await fourth.trace.readDeepTraceSnapshot();
-      const fifth = await startPage(70_000);
+      window.dispatchEvent(new Event('pagehide'));
+      const fifth = await startPage(62_000);
+      const cleared = await fifth.buildDiagnosticsPayload(62_000);
+      expect(cleared.abnormalSession?.sessionId).toBe(newerCrash?.sessionId);
+      expect(cleared.deepTrace.events.map(({ name }) => name)).toContain('test.after_clear');
+      expect(cleared.deepTraceAbnormal).toBeNull();
+
+      fifth.trace.recordDeepTraceEvent('test.clear_on_debug_off');
+      await fifth.trace.readDeepTraceSnapshot();
+      const sixth = await startPage(70_000);
       const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
       flightStorage.setItem(DEBUG_MODE_KEY, '1');
       expect(
-        (await fifth.trace.readAbnormalDeepTraceSnapshot())?.events.map(({ name }) => name)
+        (await sixth.trace.readAbnormalDeepTraceSnapshot())?.events.map(({ name }) => name)
       ).toContain('test.clear_on_debug_off');
       await expect(setDebugModeEnabled(false)).resolves.toBe(true);
-      expect(await fifth.trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+      expect(await sixth.trace.readAbnormalDeepTraceSnapshot()).toBeNull();
     } finally {
       page?.stopFlight();
       await page?.trace.setDeepTraceEnabled(false);

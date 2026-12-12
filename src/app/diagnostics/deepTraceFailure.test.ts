@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import 'fake-indexeddb/auto';
-import { forceCloseDatabase } from 'fake-indexeddb';
+import { forceCloseDatabase, IDBFactory } from 'fake-indexeddb';
 import { unwrap } from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -125,6 +125,49 @@ describe('deep diagnostic trace storage failure', () => {
     unsubscribe();
     await trace.setDeepTraceEnabled(false, storage);
     restartedDispose();
+  });
+
+  it('settles a blocked v1 upgrade and resumes when the old tab closes', async () => {
+    const actual = await vi.importActual<typeof import('idb')>('idb');
+    const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const oldTab = await actual.openDB(trace.DEEP_TRACE_DB_NAME, 1, {
+      upgrade(db) {
+        db.createObjectStore('events', { autoIncrement: true });
+        db.createObjectStore('meta');
+      },
+    });
+    const storage = window.localStorage;
+    storage.clear();
+    const dispose = trace.initializeDeepTraceRecorder(storage);
+    const enabling = trace.setDeepTraceEnabled(true, storage);
+    try {
+      await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only'));
+      expect(await enabling).toBe(true);
+      await expect(trace.clearDeepTrace()).rejects.toMatchObject({ name: 'InvalidStateError' });
+      const payload = await buildDiagnosticsPayload(20_000);
+      expect(payload.deepTrace.status).toBe('unavailable');
+      expect(payload.deepTraceAbnormal?.status).toBe('unavailable');
+      expect(mocks.openDB).toHaveBeenCalledOnce();
+
+      oldTab.close();
+      await vi.waitFor(() => expect(trace.getDeepTraceRuntimeStatus()).toBe('recording'));
+      trace.recordDeepTraceEvent('test.after_upgrade');
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_upgrade' })
+      );
+
+      // Deleting the store also fires versionchange. The cached connection must not block it.
+      await actual.deleteDB(trace.DEEP_TRACE_DB_NAME);
+      expect((await trace.readDeepTraceSnapshot()).events).toEqual([]);
+    } finally {
+      oldTab.close();
+      await trace.setDeepTraceEnabled(false, storage);
+      await enabling;
+      await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+      dispose();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('ignores an old open failure after disable and re-enable', async () => {
@@ -590,7 +633,6 @@ describe('deep diagnostic trace storage failure', () => {
         status: 'recording',
         events: [expect.objectContaining({ name: 'test.persisted' })],
       });
-      expect(payload.deepTraceHealth).toMatchObject({ pendingEventCount: 1, flushing: false });
       expect(payload.deepTraceMemory.events).toContainEqual(
         expect.objectContaining({ name: 'test.stalled' })
       );
@@ -607,6 +649,49 @@ describe('deep diagnostic trace storage failure', () => {
       vi.useRealTimers();
       await trace.setDeepTraceEnabled(false, storage);
       await trace.readDeepTraceSnapshot();
+      dispose();
+    }
+  });
+
+  it('keeps writing when a live readonly request outlasts the export deadline', async () => {
+    const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+    const storage = window.localStorage;
+    storage.clear();
+    const dispose = trace.initializeDeepTraceRecorder(storage);
+    try {
+      await trace.setDeepTraceEnabled(true, storage);
+      await trace.clearDeepTrace();
+      const getAll = IDBObjectStore.prototype.getAll;
+      const hung = vi.fn(() => new IDBRequest());
+      vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (
+        this: IDBObjectStore,
+        ...args: Parameters<IDBObjectStore['getAll']>
+      ) {
+        // Model a lost request completion while the store can still service other requests.
+        return this.name === 'events' && !hung.mock.calls.length
+          ? hung()
+          : getAll.apply(this, args);
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const exporting = buildDiagnosticsPayload(20_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await exporting).deepTrace.status).toBe('timeout');
+      expect(hung).toHaveBeenCalledOnce();
+
+      trace.recordDeepTraceEvent('test.after_read_timeout', undefined, { flush: true });
+      await vi.waitFor(() =>
+        expect(trace.getDeepTraceHealthSnapshot()).toMatchObject({
+          pendingEventCount: 0,
+          flushing: false,
+        })
+      );
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_read_timeout' })
+      );
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+      await trace.setDeepTraceEnabled(false, storage);
       dispose();
     }
   });

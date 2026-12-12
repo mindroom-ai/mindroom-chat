@@ -215,6 +215,7 @@ const EMPTY_STATS: DeepTraceStats = {
 };
 
 let databasePromise: Promise<IDBPDatabase<DeepTraceDB>> | undefined;
+let databaseUpgradeBlocked = false;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
 const statusListeners = new Set<(status: DeepTraceRuntimeStatus) => void>();
@@ -428,6 +429,10 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
 
 const getDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
   if (!databasePromise) {
+    let rejectBlocked!: (error: DOMException) => void;
+    const blocked = new Promise<never>((_resolve, reject) => {
+      rejectBlocked = reject;
+    });
     const opening = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
       upgrade(db, oldVersion) {
         if (!db.objectStoreNames.contains(EVENT_STORE)) {
@@ -441,11 +446,45 @@ const getDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
           db.createObjectStore(ABNORMAL_META_STORE);
         }
       },
+      blocked() {
+        if (databasePromise === ready) databaseUpgradeBlocked = true;
+        rejectBlocked(
+          new DOMException('Deep trace database upgrade is blocked', 'InvalidStateError')
+        );
+      },
     });
-    databasePromise = opening;
-    void opening.catch(() => {
-      if (databasePromise === opening) databasePromise = undefined;
-    });
+    const ready = Promise.race([opening, blocked]);
+    databasePromise = ready;
+    void opening.then(
+      (db) => {
+        if (databasePromise !== ready) {
+          db.close();
+          return;
+        }
+        db.addEventListener('versionchange', () => {
+          db.close();
+          if (databasePromise === opening) databasePromise = undefined;
+        });
+        databasePromise = opening;
+        if (!databaseUpgradeBlocked) return;
+
+        databaseUpgradeBlocked = false;
+        const target = runtime;
+        if (
+          target?.enabled &&
+          target.unavailable &&
+          !target.disposed &&
+          getDeepTraceEnabled(target.storage)
+        ) {
+          void activate(target);
+        }
+      },
+      () => {
+        if (databasePromise !== ready) return;
+        databasePromise = undefined;
+        databaseUpgradeBlocked = false;
+      }
+    );
   }
   return databasePromise;
 };
@@ -492,16 +531,31 @@ const appendStoredEvents = async (
   await tx.done;
 };
 
-const readStoredEvents = async (): Promise<{
+const readStoredEvents = async (
+  target: Runtime | undefined
+): Promise<{
   stats: DeepTraceStats;
   events: DeepTraceEvent[];
 }> => {
-  const db = await getDatabase();
-  const tx = db.transaction([EVENT_STORE, META_STORE], 'readonly');
-  tx.done.catch(() => undefined);
-  const stored = await tx.objectStore(EVENT_STORE).getAll();
-  const storedStats = await tx.objectStore(META_STORE).get(STATS_KEY);
-  await tx.done;
+  if (target) target.pendingReads += 1;
+  let reading;
+  try {
+    const db = await getDatabase();
+    const tx = db.transaction([EVENT_STORE, META_STORE], 'readonly');
+    reading = Promise.all([
+      tx.objectStore(EVENT_STORE).getAll(),
+      tx.objectStore(META_STORE).get(STATS_KEY),
+      tx.done,
+    ]);
+  } finally {
+    // Once the read is queued, IndexedDB orders it before subsequent writes. Do not
+    // keep writes paused while waiting for request completion, which may never arrive.
+    if (target) {
+      target.pendingReads -= 1;
+      if (target.queue.length > 0 || target.droppedQueueEvents > 0) scheduleFlush(target);
+    }
+  }
+  const [stored, storedStats] = await reading;
   return {
     stats: { ...EMPTY_STATS, ...storedStats },
     events: stored.map(({ bytes: _bytes, ...event }) => event),
@@ -1177,6 +1231,9 @@ const stopCapture = (target: Runtime): void => {
 };
 
 const releaseDatabase = (): void => {
+  // The blocked open cannot be canceled. Reuse its rejection until it settles rather
+  // than queue another open behind it on each export or Clear.
+  if (databaseUpgradeBlocked) return;
   const released = databasePromise;
   databasePromise = undefined;
   void released?.then((database) => database.close()).catch(() => undefined);
@@ -1277,7 +1334,7 @@ const preserveAbnormalTraceIfNeeded = async (target: Runtime): Promise<void> => 
 
 const activate = (target: Runtime): Promise<boolean> => {
   if (target.activationPromise && target.starting) return target.activationPromise;
-  if (target.enabled) return Promise.resolve(true);
+  if (target.enabled && !target.unavailable) return Promise.resolve(true);
 
   target.unavailable = false;
   target.flushFailures = 0;
@@ -1428,11 +1485,24 @@ export const clearDeepTrace = async (): Promise<void> => {
     [EVENT_STORE, META_STORE, ABNORMAL_EVENT_STORE, ABNORMAL_META_STORE],
     'readwrite'
   );
+  const abnormal = readAbnormalFlightRecorderSession(storage);
+  const abnormalMeta = tx.objectStore(ABNORMAL_META_STORE);
+  // Mark the current crash handled without keeping its events. The flight recorder
+  // still knows about it, but a clean reload must not associate new events with it.
   await Promise.all([
     tx.objectStore(EVENT_STORE).clear(),
     tx.objectStore(META_STORE).put({ ...EMPTY_STATS }, STATS_KEY),
     tx.objectStore(ABNORMAL_EVENT_STORE).clear(),
-    tx.objectStore(ABNORMAL_META_STORE).clear(),
+    abnormal
+      ? abnormalMeta.put(
+          {
+            abnormalSessionId: abnormal.sessionId,
+            detectedAt: abnormal.detectedAt,
+            stats: EMPTY_STATS,
+          },
+          ABNORMAL_SNAPSHOT_KEY
+        )
+      : abnormalMeta.clear(),
     tx.done,
   ]);
   removeStorageItemSafe(storage, DEEP_TRACE_FAILURE_KEY);
@@ -1458,26 +1528,15 @@ const waitBrieflyForExport = async (work: Promise<void>): Promise<void> => {
 
 export const readDeepTraceSnapshot = async (): Promise<DeepTraceSnapshot> => {
   const target = runtime;
-  if (target) {
-    await waitBrieflyForExport(flush(target, true));
-    // Give the readonly transaction a turn after the current batch, even if the flush timed out.
-    target.pendingReads += 1;
-  }
-  try {
-    const { stats, events } = await readStoredEvents();
-    return {
-      schemaVersion: DEEP_TRACE_SCHEMA_VERSION,
-      enabled: getDeepTraceEnabled(target?.storage),
-      status: target?.unavailable ? 'unavailable' : target?.enabled ? 'recording' : 'disabled',
-      stats,
-      events,
-    };
-  } finally {
-    if (target) {
-      target.pendingReads -= 1;
-      if (target.queue.length > 0 || target.droppedQueueEvents > 0) scheduleFlush(target);
-    }
-  }
+  if (target) await waitBrieflyForExport(flush(target, true));
+  const { stats, events } = await readStoredEvents(target);
+  return {
+    schemaVersion: DEEP_TRACE_SCHEMA_VERSION,
+    enabled: getDeepTraceEnabled(target?.storage),
+    status: target?.unavailable ? 'unavailable' : target?.enabled ? 'recording' : 'disabled',
+    stats,
+    events,
+  };
 };
 
 export const readAbnormalDeepTraceSnapshot =
