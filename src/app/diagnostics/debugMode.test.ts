@@ -95,7 +95,7 @@ describe('debug mode', () => {
     expect(window.localStorage.getItem(FLIGHT_RECORDER_ABNORMAL_KEY)).toBe('{}');
   });
 
-  it('off stops the recorders and clears both live and preserved traces', async () => {
+  it('off stops the recorders and deletes what they recorded', async () => {
     await setDebugModeEnabled(true);
     window.localStorage.setItem(FLIGHT_RECORDER_CURRENT_KEY, '{}');
     window.localStorage.setItem(FLIGHT_RECORDER_ABNORMAL_KEY, '{}');

@@ -859,111 +859,61 @@ describe('opt-in deep diagnostic trace', () => {
     const flightStorage = window.localStorage;
     flightStorage.clear();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-    const now = vi.spyOn(Date, 'now');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(20_000);
     const openPage = async () => {
       vi.resetModules();
       const flight = await import('./flightRecorder');
       const trace = await import('./deepTrace');
-      const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
-      const stopFlight = flight.installFlightRecorder(flightStorage);
-      const stopTrace = trace.initializeDeepTraceRecorder(flightStorage);
-      return { flight, trace, stopFlight, stopTrace, buildDiagnosticsPayload };
+      return {
+        trace,
+        flight,
+        stopFlight: flight.installFlightRecorder(flightStorage),
+        stopTrace: trace.initializeDeepTraceRecorder(flightStorage),
+      };
     };
-    let page: Awaited<ReturnType<typeof openPage>> | undefined;
-    const startPage = async (at: number) => {
-      // Tear down listeners without a pagehide so the flight session remains unclean.
-      page?.stopFlight();
-      page?.stopTrace();
-      await page?.trace.readDeepTraceSnapshot();
-      now.mockReturnValue(at);
-      page = await openPage();
-      return page;
-    };
+    let page = await openPage();
     try {
-      const first = await startPage(20_000);
-      await first.trace.setDeepTraceEnabled(true);
+      await page.trace.setDeepTraceEnabled(true);
       now.mockReturnValue(14_999);
-      first.trace.recordDeepTraceEvent('test.outside_window');
+      page.trace.recordDeepTraceEvent('test.outside_window');
       now.mockReturnValue(28_000);
-      for (let i = 0; i < 125; i += 1) first.trace.recordDeepTraceEvent('test.pre_crash', { i });
-      const preCrashEvents = (await first.trace.readDeepTraceSnapshot()).events.filter(
+      page.trace.recordDeepTraceEvent('test.pre_crash');
+      const preCrash = (await page.trace.readDeepTraceSnapshot()).events.find(
         ({ name }) => name === 'test.pre_crash'
       );
-      expect(preCrashEvents).toHaveLength(125);
-      const crashed = first.flight.buildFlightRecorderPayload().currentOrPreservedSession;
-      expect(crashed).toMatchObject({ expectedEndAt: null });
-
-      const second = await startPage(30_000);
-      const immediate = await second.buildDiagnosticsPayload(30_000);
-      expect(immediate.abnormalSession?.sessionId).toBe(crashed?.sessionId);
-      expect(immediate.deepTraceAbnormal).toMatchObject({
-        abnormalSessionId: crashed?.sessionId,
-        detectedAt: 30_000,
-        status: 'available',
+      expect(preCrash).toBeDefined();
+      const crash = page.flight.buildFlightRecorderPayload().currentOrPreservedSession;
+      // Dispose without pagehide so the flight session looks like a crash on reload.
+      page.stopFlight();
+      page.stopTrace();
+      await page.trace.readDeepTraceSnapshot();
+      now.mockReturnValue(30_000);
+      page = await openPage();
+      const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+      expect((await buildDiagnosticsPayload(30_000)).deepTraceAbnormal).toMatchObject({
+        abnormalSessionId: crash?.sessionId,
+        events: expect.arrayContaining([preCrash]),
       });
-      await second.trace.setDeepTraceEnabled(true);
-      for (let start = 0; start < DEEP_TRACE_MAX_EVENTS + 5; start += 200) {
-        const end = Math.min(start + 200, DEEP_TRACE_MAX_EVENTS + 5);
-        for (let i = start; i < end; i += 1)
-          second.trace.recordDeepTraceEvent('test.after_reload', { i });
-        await second.trace.readDeepTraceSnapshot();
+
+      for (let i = 0; i < DEEP_TRACE_MAX_EVENTS + 5; i += 1) {
+        page.trace.recordDeepTraceEvent('test.after_reload', { i });
+        if (i % 200 === 199) await page.trace.readDeepTraceSnapshot();
       }
-
-      const payload = await second.buildDiagnosticsPayload(30_000);
-      const retained = await second.trace.readAbnormalDeepTraceSnapshot();
-      expect(payload.deepTraceAbnormal).toEqual(retained);
+      const payload = await buildDiagnosticsPayload(30_000);
       expect(payload.deepTrace.events).toHaveLength(DEEP_TRACE_MAX_EVENTS);
-      expect(payload.deepTrace.events.some(({ name }) => name === 'test.pre_crash')).toBe(false);
-      expect(retained?.events.filter(({ name }) => name === 'test.pre_crash')).toEqual(
-        preCrashEvents
+      expect(payload.deepTrace.events).not.toContainEqual(preCrash);
+      expect(payload.deepTraceAbnormal).toMatchObject({
+        abnormalSessionId: crash?.sessionId,
+        events: expect.arrayContaining([preCrash]),
+      });
+      expect(payload.deepTraceAbnormal?.events).not.toContainEqual(
+        expect.objectContaining({ name: 'test.outside_window' })
       );
-      expect(retained?.events.some(({ name }) => name === 'test.outside_window')).toBe(false);
-
-      window.dispatchEvent(new Event('pagehide'));
-      const third = await startPage(50_000);
-      expect((await third.buildDiagnosticsPayload(50_000)).deepTraceAbnormal).toEqual(retained);
-      const newerCrash = third.flight.buildFlightRecorderPayload().currentOrPreservedSession;
-      third.trace.recordDeepTraceEvent('test.new_crash');
-      await third.trace.setDeepTraceEnabled(true);
-      await third.trace.readDeepTraceSnapshot();
-
-      const fourth = await startPage(60_000);
-      await fourth.trace.setDeepTraceEnabled(true);
-      await fourth.trace.setDeepTraceEnabled(false);
-      const replacement = await fourth.trace.readAbnormalDeepTraceSnapshot();
-      expect(replacement?.abnormalSessionId).toBe(newerCrash?.sessionId);
-      expect(replacement?.events.map(({ name }) => name)).toContain('test.new_crash');
-      expect(replacement?.events.map(({ name }) => name)).not.toContain('test.pre_crash');
-      await fourth.trace.setDeepTraceEnabled(true);
-      await fourth.trace.clearDeepTrace();
-      expect(await fourth.trace.readAbnormalDeepTraceSnapshot()).toBeNull();
-
-      // New evidence within the detection pad belongs only to the live ring after Clear.
-      now.mockReturnValue(61_000);
-      fourth.trace.recordDeepTraceEvent('test.after_clear');
-      await fourth.trace.readDeepTraceSnapshot();
-      window.dispatchEvent(new Event('pagehide'));
-      const fifth = await startPage(62_000);
-      const cleared = await fifth.buildDiagnosticsPayload(62_000);
-      expect(cleared.abnormalSession?.sessionId).toBe(newerCrash?.sessionId);
-      expect(cleared.deepTrace.events.map(({ name }) => name)).toContain('test.after_clear');
-      expect(cleared.deepTraceAbnormal).toBeNull();
-
-      fifth.trace.recordDeepTraceEvent('test.clear_on_debug_off');
-      await fifth.trace.readDeepTraceSnapshot();
-      const sixth = await startPage(70_000);
-      const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
-      flightStorage.setItem(DEBUG_MODE_KEY, '1');
-      expect(
-        (await sixth.trace.readAbnormalDeepTraceSnapshot())?.events.map(({ name }) => name)
-      ).toContain('test.clear_on_debug_off');
-      await expect(setDebugModeEnabled(false)).resolves.toBe(true);
-      expect(await sixth.trace.readAbnormalDeepTraceSnapshot()).toBeNull();
     } finally {
-      page?.stopFlight();
-      await page?.trace.setDeepTraceEnabled(false);
-      page?.stopTrace();
-      await page?.trace.clearDeepTrace();
+      page.stopFlight();
+      await page.trace.setDeepTraceEnabled(false);
+      page.stopTrace();
+      await page.trace.clearDeepTrace();
       flightStorage.clear();
     }
   }, 30_000);

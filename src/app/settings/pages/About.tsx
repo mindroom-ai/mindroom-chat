@@ -152,6 +152,9 @@ function DeepTraceSetting() {
   const handleClear = async () => {
     try {
       await clearDeepTrace();
+      setNotice(undefined);
+    } catch {
+      setNotice('storage-unavailable');
     } finally {
       setRuntimeStatus(getDeepTraceRuntimeStatus());
     }

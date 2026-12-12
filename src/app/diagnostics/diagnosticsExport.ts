@@ -66,9 +66,12 @@ const emptyAbnormal = (status: 'unavailable' | 'timeout') => ({
   events: [],
 });
 
-const collectAbnormalDeepTrace = () =>
+const collectAbnormalDeepTrace = (sessionId?: string) =>
   withDeadline(
-    readAbnormalDeepTraceSnapshot().catch(() => emptyAbnormal('unavailable')),
+    readAbnormalDeepTraceSnapshot()
+      // A failed or delayed copy can leave the previous crash in the abnormal store.
+      .then((trace) => (sessionId && trace?.abnormalSessionId !== sessionId ? null : trace))
+      .catch(() => emptyAbnormal('unavailable')),
     emptyAbnormal('timeout')
   );
 
@@ -104,7 +107,7 @@ export const buildDiagnosticsPayload = async (exportedAt: number) => {
   const startupTimeline = readStartupTimeline();
   const [deepTrace, deepTraceAbnormal, nativeDiagnostics] = await Promise.all([
     collectDeepTrace(),
-    collectAbnormalDeepTrace(),
+    collectAbnormalDeepTrace(flightRecorderPayload.abnormalSession?.sessionId),
     collectNativeDiagnostics(),
   ]);
   const deepTraceHealth = getDeepTraceHealthSnapshot();

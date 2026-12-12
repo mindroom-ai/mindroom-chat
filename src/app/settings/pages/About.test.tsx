@@ -715,23 +715,30 @@ describe('About diagnostics export', () => {
     renderer.unmount();
   });
 
-  it('clears retained deep trace without changing its enabled state', async () => {
-    deepTracePreference = true;
-    deepTraceRuntimeStatus = 'recording';
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(<About requestClose={vi.fn()} />);
-    });
-    const clearButton = deepTraceTile(renderer).findByType('button');
+  it.each([false, true])(
+    'keeps the enabled state after Clear (storage fails: %s)',
+    async (fails) => {
+      deepTracePreference = true;
+      deepTraceRuntimeStatus = 'recording';
+      if (fails) mocks.clearDeepTrace.mockRejectedValueOnce(new DOMException('storage failed'));
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(<About requestClose={vi.fn()} />);
+      });
+      const clearButton = deepTraceTile(renderer).findByType('button');
 
-    await act(async () => {
-      await clearButton.props.onClick();
-    });
+      await act(async () => {
+        await clearButton.props.onClick();
+      });
 
-    expect(mocks.clearDeepTrace).toHaveBeenCalledOnce();
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
-    renderer.unmount();
-  });
+      expect(mocks.clearDeepTrace).toHaveBeenCalledOnce();
+      expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+      expect(deepTraceTile(renderer).props['data-description']).toContain(
+        fails ? 'Trace storage unavailable.' : 'Recording'
+      );
+      renderer.unmount();
+    }
+  );
 
   it('keeps unavailable trace storage truthful after clearing', async () => {
     deepTracePreference = true;
