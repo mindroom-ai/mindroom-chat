@@ -153,6 +153,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     activeRoomIds,
     paused,
     hydrateForSearch,
+    // Outside work uses the global catalog but has no People picker. Only cards hydrate there.
+    hydrateForPeople: !outsideView,
   });
   // Ordinary card hydration must not redo filter/sort work. `from:` can resolve new names.
   const searchMemberVersion = hydrateForSearch ? threadMembers.loadedMembersVersion : 0;
