@@ -28,6 +28,7 @@ import {
   getEventElementById,
   getRoomFocusScrollOptions,
   getRoomFocusScrollToItemOptions,
+  getSubmissionMemberElementById,
   setupFocusObserver,
 } from '../event-store/timeline/timelineScrollUtils';
 
@@ -450,7 +451,8 @@ const useThreadJumpTarget = (o: Options) => {
     const row = getEventElementById(o.scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
-      scrollToElement(row, { align: 'center', behavior: 'instant', stopInView: true });
+      const part = getSubmissionMemberElementById(row, eventId);
+      scrollToElement(part ?? row, { align: 'center', behavior: 'instant', stopInView: true });
       threadTargets.complete(requestId, true);
       return;
     }

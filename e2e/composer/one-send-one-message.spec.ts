@@ -240,10 +240,22 @@ test('Classic displays a mixed submission with caption edit, reactions, and per-
   await find.press('Escape');
   const row = inRow(content);
   const anchorId = (await row.getAttribute('data-message-id'))!;
-  await sendReaction(HOMESERVER, writer.accessToken, roomId, anchorId, '👍');
+  const captionId = (await caption.getAttribute('data-submission-member-id'))!;
+  const duplicates = await Promise.all(
+    [anchorId, captionId].map((id) =>
+      sendReaction(HOMESERVER, writer.accessToken, roomId, id, '👍')
+    )
+  );
+  await page.reload();
   const reaction = row.getByRole('button', { name: /👍/ });
-  await expect(reaction).toBeVisible();
+  await expect(reaction).toHaveText('👍1', { timeout: 30_000 });
+  const removed = duplicates.map((id) =>
+    page.waitForResponse(
+      (response) => response.ok() && decodeURIComponent(response.url()).includes(`/redact/${id}/`)
+    )
+  );
   await reaction.click();
+  await Promise.all(removed);
   await expect(reaction).toHaveCount(0);
   await editor(composer(page, 'room')).press('ArrowUp');
   const edit = caption.locator('[contenteditable="true"]');
@@ -267,7 +279,6 @@ test('Classic displays a mixed submission with caption edit, reactions, and per-
   await expect(content).toContainText('checklist.txt');
   await expect(caption).toHaveText('The inspection passed (edited)');
 
-  const captionId = await caption.getAttribute('data-submission-member-id');
   await row.hover();
   await row.getByRole('button', { name: 'Reply', exact: true }).click();
   const footer = composer(page, 'room');
@@ -282,6 +293,67 @@ test('Classic displays a mixed submission with caption edit, reactions, and per-
   expect((await quoted).postDataJSON()['m.relates_to']).toEqual({
     'm.in_reply_to': { event_id: captionId },
   });
+});
+
+test('a copied file link reveals the part inside a tall thread submission', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const { roomId, roomPath, writer } = await start(page, 'threaded');
+  const threadId = await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Shipment photos',
+  });
+  await page.goto(`${roomPath}?threadId=${encodeURIComponent(threadId)}`);
+  const footer = composer(page, 'thread');
+  await expect(editor(footer)).toBeVisible({ timeout: 30_000 });
+  const rows = page.getByTestId('thread-column').locator(roomRows);
+  await sendComposerFiles(
+    page,
+    footer,
+    Array.from({ length: 12 }, (_, i) => ({ ...notes, name: `checklist-${i + 1}.txt` })),
+    'The shipment checklists'
+  );
+  const submission = rows.locator(group);
+  await expect(submission.locator(files)).toHaveCount(12, { timeout: 30_000 });
+  const last = submission.locator(files).last();
+  const fileId = await last.getAttribute('data-submission-member-id');
+  expect(fileId).toMatch(/^\$/);
+  const options = last.getByRole('button', { name: 'File options: checklist-12.txt' });
+  await options.click();
+  await page.getByRole('menuitem', { name: 'Copy link to file' }).click();
+  const href = await page.evaluate(() => navigator.clipboard.readText());
+  expect(decodeURIComponent(href)).toContain(`/${fileId!}`);
+
+  const send = (body: string, formatted?: string) =>
+    sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+      msgtype: 'm.text',
+      body,
+      ...(formatted && { format: 'org.matrix.custom.html', formatted_body: formatted }),
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: threadId,
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: threadId },
+      },
+    });
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      send(`Later note ${i + 1}\n${'Delivery update. '.repeat(80)}`)
+    )
+  );
+  await send('See the last checklist', `<a href="${href}">See the last checklist</a>`);
+  const link = rows.getByRole('link', { name: 'See the last checklist' });
+  await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
+  await expect(options).not.toBeInViewport();
+  await link.click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+    .toContain(`/${fileId!}`);
+  await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(threadId);
+  await expect(options).toBeInViewport({ ratio: 1, timeout: 10_000 });
 });
 
 for (const withCaption of [true, false]) {

@@ -18,6 +18,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { useRelations } from '../../matrix/hooks/useRelations';
 import {
   getActiveAnnotationsByKey,
+  getReactionSenders,
   reactionShortcode,
 } from '../../matrix/protocol/reactionAnnotations';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -89,11 +90,6 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
   );
   const selected = groups[selectedIndex];
   const activeKey = selected?.[0];
-  const senders = new Set<string>();
-  selected?.[1].forEach((event) => {
-    const sender = event.getSender();
-    if (sender) senders.add(sender);
-  });
 
   useLayoutEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -165,7 +161,7 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
                 fallback
               )}
               <Text as="span" size="T300" style={{ fontWeight: 'inherit' }}>
-                {events.size}
+                {getReactionSenders(events).size}
               </Text>
             </button>
           );
@@ -179,7 +175,7 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
         viewportClassName={css.SenderList}
       >
         <Box direction="Column" gap="200" style={{ padding: config.space.S400 }}>
-          {[...senders].map((userId) => (
+          {[...getReactionSenders(selected[1])].map((userId) => (
             <SenderRow key={userId} room={room} userId={userId} />
           ))}
         </Box>

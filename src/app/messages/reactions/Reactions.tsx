@@ -8,7 +8,7 @@ import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useLongPress } from '../../lib/hooks/useLongPress';
-import { reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
+import { getReactionSenders, reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
 import { Reaction, ReactionTooltipMsg } from './Reaction';
 import { ReactionsDialog } from './ReactionViewer';
 import { byFirstUse } from './reactionOrder';
@@ -190,7 +190,7 @@ export function Reactions({
                 mx={client}
                 useAuthentication={authenticatedMedia}
                 reaction={key}
-                count={events.length}
+                count={getReactionSenders(events).size}
                 // Both labels in one cell: the chip keeps the wider one's size.
                 label={
                   stopButton && (

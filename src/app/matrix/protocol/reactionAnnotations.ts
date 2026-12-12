@@ -19,6 +19,16 @@ export const getActiveAnnotationsByKey = (
   }, []);
 };
 
+/** A displayed reaction counts people, even when they reacted to several parts of a message. */
+export const getReactionSenders = (events: Iterable<MatrixEvent>): Set<string> => {
+  const senders = new Set<string>();
+  for (const event of events) {
+    const sender = event.getSender();
+    if (sender) senders.add(sender);
+  }
+  return senders;
+};
+
 /** A custom reaction may have a shortcode in either of the client formats we receive. */
 export const reactionShortcode = (events: Iterable<MatrixEvent>): string | undefined => {
   for (const event of events) {

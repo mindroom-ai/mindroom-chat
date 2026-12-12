@@ -87,7 +87,7 @@ it('starts with the first-used reaction, switches pills, and lists each sender o
 
   fireEvent.keyDown(within(tabs).getByRole('tab', { selected: true }), { key: 'ArrowRight' });
   expect(second?.getAttribute('aria-selected')).toBe('true');
-  expect(second?.textContent).toBe('🎉<U+202E>2');
+  expect(second?.textContent).toBe('🎉<U+202E>1');
   expect(within(panel()).getAllByText('Samir Patel')).toHaveLength(1);
   expect(within(panel()).getByText(SAMIR).getAttribute('dir')).toBe('auto');
 });
