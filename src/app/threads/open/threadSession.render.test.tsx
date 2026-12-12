@@ -108,6 +108,8 @@ it('exposes history after a limited sync replaces the exhausted window', async (
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org', { timelineSupport: true });
   mx.store.storeRoom(room);
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
   const message = {
     room_id: room.roomId,
     sender: '@reader:example.org',

@@ -453,6 +453,15 @@ export const useTimelineScrollLedgerController = ({
     )
       index += 1;
     const defaultAnchor = measurements[index];
+    const unsettledAnchor = survivorAnchorKeyRef.current;
+    if (staleKeys.size && unsettledAnchor !== undefined) {
+      // If the fold arrives while the prepend is still settling, don't anchor on rows that
+      // were just inserted above the reader. Walk from the earlier anchor if it collapses.
+      index = Math.max(
+        index,
+        measurements.findIndex((row) => row.key === unsettledAnchor)
+      );
+    }
     for (; index < measurements.length; index += 1) {
       const { key, start, size } = measurements[index]!;
       if (!size || collapsing(key)) continue;
