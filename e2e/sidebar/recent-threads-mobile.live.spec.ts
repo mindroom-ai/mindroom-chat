@@ -533,12 +533,14 @@ test.describe('persistent thread navigation', () => {
       }
       if (viewport.label === 'desktop') {
         const storedFilters = [
-          [getRoomThreadFilterStorageKey(session.userId, 'all-threads'), {
-            ...createDefaultThreadFilterState(), searchQuery: 'unrelated saved query',
-          }],
-          [getRoomThreadFilterStorageKey(session.userId, spaceId), {
-            ...createDefaultThreadFilterState(), sortDirection: 'asc',
-          }],
+          [
+            getRoomThreadFilterStorageKey(session.userId, 'all-threads'),
+            { ...createDefaultThreadFilterState(), searchQuery: 'unrelated saved query' },
+          ],
+          [
+            getRoomThreadFilterStorageKey(session.userId, spaceId),
+            { ...createDefaultThreadFilterState(), sortDirection: 'asc' },
+          ],
         ] as const;
         await page.evaluate((filters) => {
           for (const [key, value] of filters) localStorage.setItem(key, JSON.stringify(value));
@@ -573,7 +575,12 @@ test.describe('persistent thread navigation', () => {
         await expect(
           main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)
         ).toHaveCount(0);
-        expect(await page.evaluate((keys) => keys.map((key) => localStorage.getItem(key)), storedFilters.map(([key]) => key))).toEqual(storedFilters.map(([, value]) => JSON.stringify(value)));
+        expect(
+          await page.evaluate(
+            (keys) => keys.map((key) => localStorage.getItem(key)),
+            storedFilters.map(([key]) => key)
+          )
+        ).toEqual(storedFilters.map(([, value]) => JSON.stringify(value)));
         await page.getByRole('link', { name: /^All threads in ISSUE-073 Space/ }).click();
         await expect(page).not.toHaveURL(/needsYouOutside/);
         await expect(
@@ -594,9 +601,9 @@ test.describe('persistent thread navigation', () => {
       await getRecentlyOpenedCategoryButton(page).click();
       const directHistory = fixtures.slice(0, 10);
       await waitForRecentlyOpenedEntries(page, directHistory);
-      await expect(page.getByTestId('recently-opened-nav-list').getByRole('button', {
-        name: /^Open thread:/,
-      })).toHaveCount(directHistory.length);
+      await expect(
+        page.getByTestId('recently-opened-nav-list').getByRole('button', { name: /^Open thread:/ })
+      ).toHaveCount(directHistory.length);
       if (viewport.label === 'desktop' || viewport.label === 'mobile-narrow') {
         await expect(page.getByTestId('recently-opened-resize-handle')).toHaveAttribute(
           'aria-valuenow',
