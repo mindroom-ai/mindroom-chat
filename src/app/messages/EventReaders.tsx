@@ -49,12 +49,14 @@ const useEventReaders = (
     room.on(RoomEvent.Timeline, refreshSoon);
     room.on(ThreadEvent.Update, refreshSoon);
     room.on(RoomStateEvent.NewMember, refreshSoon);
+    room.on(RoomStateEvent.Members, refreshSoon);
     return () => {
       subscribed = false;
       room.removeListener(RoomEvent.Receipt, refreshSoon);
       room.removeListener(RoomEvent.Timeline, refreshSoon);
       room.removeListener(ThreadEvent.Update, refreshSoon);
       room.removeListener(RoomStateEvent.NewMember, refreshSoon);
+      room.removeListener(RoomStateEvent.Members, refreshSoon);
     };
   }, [room, eventId, myUserId, enabled]);
 

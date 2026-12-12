@@ -72,6 +72,19 @@ it('counts receipts at or past a reply in its own thread and unthreaded receipts
   expect(getEventReadersById(room, '$reply', ME)).toEqual([AVERY, OTHER]);
 });
 
+it('counts unthreaded receipts across timelines at the same timestamp', async () => {
+  const room = makeRoom();
+  const root = message('$root', 1);
+  const main = message('$main', 2);
+  const reply = message('$reply', 2, '$root');
+  await room.addLiveEvents([root, main], { addToState: false });
+  room.createThread('$root', root, [reply], false);
+
+  room.addReceipt(synthesizeReceipt(AVERY, reply, ReceiptType.Read, true));
+  expect(room.hasUserReadEvent(AVERY, '$main')).toBe(true);
+  expect(getEventReadersById(room, '$main', ME)).toEqual([AVERY]);
+});
+
 it('keeps unthreaded and main-only read positions independent as they advance', async () => {
   const room = makeRoom();
   const root = message('$root', 1);

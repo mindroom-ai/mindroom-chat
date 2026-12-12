@@ -9,6 +9,7 @@ import {
 // getReadReceiptForUserId merges the room's main and unthreaded receipts, and
 // getLastUnthreadedReceiptFor lacks the event ID. The SDK's internal RoomReceipts
 // index used by hasUserReadEvent keeps both positions, each with a real and a synthetic entry.
+// The tests in receiptReaders.test.ts use the real SDK to catch layout changes on upgrades.
 type SdkReceipt = { eventId: string; receiptType: string };
 type SdkReceiptsByUser = { data?: ReadonlyMap<string, { real?: SdkReceipt }> };
 type SdkRoom = {
@@ -32,7 +33,7 @@ export const getJoinedEventReaders = (
 
   const { roomReceipts } = room as unknown as SdkRoom;
   const reachesEvent = (id: string): boolean =>
-    id === eventId || (room.compareEventOrdering(id, eventId) ?? -1) > 0;
+    id === eventId || (room.compareEventOrdering(id, eventId) ?? -1) >= 0;
 
   const hasPublicReceipt = (userId: string): boolean => {
     const receipt = timeline?.getReadReceiptForUserId(userId, true, ReceiptType.Read);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { ReceiptType, RoomEvent } from 'matrix-js-sdk';
+import { MatrixEvent, ReceiptType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -22,10 +22,11 @@ const setup = () => {
   return { room, target, join, show };
 };
 
-it('explains an empty list and updates for receipts and lazy-loaded members', async () => {
+it('explains an empty list and updates for receipts and membership changes', async () => {
   const { room, target, join, show } = setup();
   room.addReceipt(synthesizeReceipt(SAM, target, ReceiptType.Read));
   const listeners = room.listenerCount(RoomEvent.Receipt);
+  const memberListeners = room.listenerCount(RoomStateEvent.Members);
   const { unmount } = show();
   expect(screen.getByRole('heading', { name: 'Read by' })).toBeDefined();
   expect(screen.getByText('No visible read receipts yet.')).toBeDefined();
@@ -48,8 +49,23 @@ it('explains an empty list and updates for receipts and lazy-loaded members', as
   expect(screen.getByText('Sam')).toBeDefined();
   expect(screen.getByText(SAM)).toBeDefined();
   expect(screen.getByText(/private or disabled read receipts/)).toBeDefined();
+
+  await act(async () => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: room.roomId,
+        type: 'm.room.member',
+        state_key: SAM,
+        sender: SAM,
+        content: { membership: 'leave' },
+      }),
+    ]);
+  });
+  expect(screen.queryByText(SAM)).toBeNull();
+  expect(screen.getByText(AVERY)).toBeDefined();
   unmount();
   expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners);
+  expect(room.listenerCount(RoomStateEvent.Members)).toBe(memberListeners);
 });
 
 it('uses the supplied readers without subscribing or scanning the room', () => {
