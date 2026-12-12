@@ -31,6 +31,7 @@ const NO_PRIORITY: readonly string[] = [];
 
 const createCheckpointVisit = () => ({
   loaded: new Set<Room>(),
+  restored: false,
   cleared: new Set<string>(),
   held: new Map<string, Map<string, AllThreadsFact>>(),
   removed: new Map<string, Set<string>>(),
@@ -38,6 +39,7 @@ const createCheckpointVisit = () => ({
   rootRequests: new Set<string>(),
   saved: new Map<string, string>(),
   location: undefined as AllThreadsLocation | undefined,
+  pendingFacts: undefined as ReturnType<typeof setTimeout> | undefined,
   pendingLocation: undefined as ReturnType<typeof setTimeout> | undefined,
   lastLocation: '',
   priority: NO_PRIORITY,
@@ -58,12 +60,13 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
   const sessionId = global ? engine?.sessionId : undefined;
   const visit = useMemo(createCheckpointVisit, [mx, sessionId]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
-  const ready = !sessionId || [...roomById.values()].every((room) => visit.loaded.has(room));
+  const needsRead = !!sessionId && [...roomById.values()].some((room) => !visit.loaded.has(room));
+  const ready = !needsRead || visit.restored;
   const userId = mx.getSafeUserId();
   const current = useLatestRef({ roomById, paused, ready });
 
   useEffect(() => {
-    if (!sessionId || paused || ready) return undefined;
+    if (!sessionId || paused || !needsRead) return undefined;
     const waiting = [...roomById.values()].filter((room) => !visit.loaded.has(room));
     let cancelled = false;
     const load = async () => {
@@ -89,11 +92,12 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       roots?.forEach((event, key) => {
         if (!visit.cleared.has(event.getRoomId() ?? '')) visit.roots.set(key, event);
       });
+      visit.restored = true;
       refresh();
     };
     void load();
     return () => { cancelled = true; };
-  }, [mx, paused, ready, roomById, scopeKey, scrollMemory, sessionId, visit]);
+  }, [mx, needsRead, paused, roomById, scopeKey, scrollMemory, sessionId, visit]);
 
   // No checkpoint entries enter the shared index. Reconcile the full unfiltered catalogue once,
   // before the existing trigger, ignore, filter, grouping and sort owners see it.
@@ -125,7 +129,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
   }, [merged, visit]);
 
   useEffect(() => {
-    if (!sessionId || paused) return undefined;
+    if (!sessionId) return undefined;
     const stop = subscribeCacheStoreRevocation(sessionId, (roomId) => {
       const rooms = roomId ? [roomId] : [...current.current.roomById.keys()];
       rooms.forEach((id) => { visit.cleared.add(id); visit.held.delete(id); });
@@ -170,16 +174,16 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       mx.removeListener(RoomStateEvent.Events, onState);
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [current, mx, paused, sessionId, visit]);
+  }, [current, mx, sessionId, visit]);
 
   const latest = useLatestRef({ ...merged, indexed });
   useEffect(() => {
-    if (!sessionId || paused || !ready) return undefined;
-    // A periodic trailing write, not a debounce that can starve during stream edits or paging.
-    const timer = setInterval(() => {
+    if (!sessionId || paused || !ready) return;
+    // Don't debounce a burst indefinitely (paging and streams keep producing new frames).
+    visit.pendingFacts ??= setTimeout(() => {
+      visit.pendingFacts = undefined;
+      if (current.current.paused) return;
       const frame = latest.current;
-      if (frame.entries === written) return;
-      written = frame.entries;
       const groups = new Map<string, AllThreadsFact[]>();
       const entries = frame.entries.length > THREAD_CATALOGUE_LIMIT
         ? [...frame.entries].sort((a, b) => b.lastActivityTs - a.lastActivityTs).slice(0, THREAD_CATALOGUE_LIMIT)
@@ -196,7 +200,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
         groups.set(room.roomId, group);
       }
       current.current.roomById.forEach((room, id) => {
-        if (visit.cleared.has(id)) return;
+        if (visit.cleared.has(id) || !visit.loaded.has(room)) return;
         const facts = groups.get(id) ?? [];
         if (!facts.length && !visit.saved.has(id) && !visit.held.has(id)) return;
         const value = JSON.stringify(facts);
@@ -211,9 +215,9 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
         });
       });
     }, CHECKPOINT_INTERVAL_MS);
-    let written: readonly CrossRoomThreadIndexEntry[] | undefined;
-    return () => clearInterval(timer);
-  }, [current, latest, mx, paused, ready, sessionId, visit]);
+  }, [current, latest, merged, mx, paused, ready, sessionId, visit]);
+
+  useEffect(() => () => clearTimeout(visit.pendingFacts), [visit]);
 
   const onViewport = useCallback((snapshot: ScrollAnchorSnapshot) => {
     if (!sessionId || current.current.paused || !current.current.ready || !snapshot.anchors.length) return;
@@ -260,6 +264,8 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
 
   return { entries: merged.entries, ready, priority: visit.priority,
     roots: sessionId ? visit.roots : undefined,
+    restored: visit.held.size > 0,
+    onListed: sessionId ? refresh : undefined,
     onViewport: sessionId ? onViewport : undefined,
   };
 }

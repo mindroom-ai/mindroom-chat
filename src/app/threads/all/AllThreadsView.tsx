@@ -236,6 +236,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           emptyKey={emptyKey}
           scrollMemory={scrollMemory}
           cachedRoots={checkpoint.roots}
+          checkpointRestored={checkpoint.restored}
           onViewport={checkpoint.onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}

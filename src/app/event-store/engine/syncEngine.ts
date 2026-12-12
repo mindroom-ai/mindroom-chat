@@ -14,7 +14,7 @@ import type {
   MatrixEvent,
   Room,
   RoomEventHandlerMap,
-  RoomStateHandlerMap,
+  RoomState,
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
@@ -294,7 +294,7 @@ export const createSyncEngine = ({
     dispatchTimelineWrite(event, room);
   };
 
-  const handleEncryptionState: RoomStateHandlerMap[RoomStateEvent.Events] = (event, state) => {
+  const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
     if (event.getType() === (StateEvent.RoomEncryption as string) && event.getStateKey() === '') {
       void scrubAllThreadsPlaintext(sessionId, state.roomId);
     }

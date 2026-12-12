@@ -53,12 +53,14 @@ function Probe({
   allPages = false,
   explicitRoomIds,
   mode,
+  priority,
 }: {
   allPages?: boolean;
   explicitRoomIds?: readonly string[];
-  mode?: 'foreground' | 'background';
+  mode?: 'foreground' | 'background' | 'all-threads';
+  priority?: readonly string[];
 }) {
-  answers.push(useJoinedRoomThreadLists(allPages, explicitRoomIds, true, mode));
+  answers.push(useJoinedRoomThreadLists(allPages, explicitRoomIds, true, mode, priority));
   return null;
 }
 
@@ -91,13 +93,14 @@ const mount = (
   roomIds: string[],
   allPages = false,
   explicitRoomIds?: readonly string[],
-  mode?: 'foreground' | 'background'
+  mode?: 'foreground' | 'background' | 'all-threads',
+  priority?: readonly string[]
 ) => {
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
   act(() =>
     root.render(
       <Provider store={store}>
-        <Probe allPages={allPages} explicitRoomIds={explicitRoomIds} mode={mode} />
+        <Probe allPages={allPages} explicitRoomIds={explicitRoomIds} mode={mode} priority={priority} />
       </Provider>
     )
   );
@@ -248,4 +251,28 @@ it('cancels the background pacing timer when the feature unmounts', async () => 
   root = createRoot(host);
   expect(vi.getTimerCount()).toBe(0);
   expect(loads).toHaveLength(1);
+});
+
+
+it('gives the saved viewport and every first page a turn before going deeper', async () => {
+  mount(['!a', '!b', '!c', '!d'], true, undefined, 'all-threads', ['!d']);
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b']);
+  const activeRoom = loads[0]!;
+  // Its single-room subscriber continues paging, so the shared promise isn't resolved yet.
+  await act(async () => {
+    firstPages.add('!d');
+    activeRoom.onProgress?.();
+  });
+  expect(activeRoom.signal?.aborted).toBe(true);
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b', '!c']);
+  await act(async () => {
+    for (const load of loads.slice(1)) {
+      firstPages.add(load.roomId);
+      load.onProgress?.();
+      load.finish();
+    }
+  });
+  expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b']);
+  expect(loads.slice(4).every(({ signal }) => !signal?.aborted)).toBe(true);
+  activeRoom.finish();
 });

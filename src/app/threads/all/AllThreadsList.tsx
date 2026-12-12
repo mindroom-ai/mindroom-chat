@@ -91,6 +91,7 @@ export type AllThreadsListProps = {
   scrollMemoryKey: string;
   isSettled: boolean;
   cachedRoots?: ReadonlyMap<string, MatrixEvent>;
+  checkpointRestored?: boolean;
   onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
@@ -126,6 +127,7 @@ export function AllThreadsList({
   scrollMemoryKey,
   isSettled,
   cachedRoots,
+  checkpointRestored,
   onViewport,
   filterScopeKey = '',
   ignoredFilter,
@@ -261,7 +263,7 @@ export function AllThreadsList({
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
       memory={scrollMemory}
-      indexPending={!isSettled && !onViewport}
+      indexPending={!isSettled && !checkpointRestored}
       onViewport={onViewport}
       pinError={pinError}
       passive={passive}

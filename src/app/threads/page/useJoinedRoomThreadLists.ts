@@ -40,7 +40,8 @@ export const useJoinedRoomThreadLists = (
   roomIds?: readonly string[],
   enabled = true,
   mode: 'foreground' | 'background' | 'all-threads' = 'foreground',
-  priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS
+  priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
+  onListed?: () => void
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -84,6 +85,7 @@ export const useJoinedRoomThreadLists = (
       visit.signal.addEventListener('abort', leave, { once: true });
       try {
         await loadRoomThreads(room, allPages ? undefined : leave, page.signal);
+        if (!visit.signal.aborted && roomThreadListIsListed(room)) onListed?.();
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -133,7 +135,7 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priorityRoomIds]);
+  }, [mx, targetRooms, allPages, enabled, mode, priorityRoomIds, onListed]);
 
   return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

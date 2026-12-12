@@ -164,7 +164,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     scrollMemory, scopeKey, roomsVersion: metaVersion,
   });
   const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !paused && checkpoint.ready,
-    global ? 'all-threads' : 'foreground', checkpoint.priority);
+    global ? 'all-threads' : 'foreground', checkpoint.priority, checkpoint.onListed);
   const mergedEntries = useMemo(() =>
     global && ignoredUsersSet.size
       ? checkpoint.entries.filter((entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId))
