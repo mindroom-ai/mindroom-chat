@@ -10,9 +10,11 @@ vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
   return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
 });
-vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getUserId: () => '@alice:example.org' }),
-}));
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { MatrixClient } = await import('matrix-js-sdk');
+  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  return { useMatrixClient: () => mx };
+});
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));

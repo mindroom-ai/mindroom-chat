@@ -2,6 +2,7 @@ import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { getMimeTypeBase } from '../../lib/mimeTypes';
 import {
   contentBytes,
   hasLongTextMetadata,
@@ -88,8 +89,12 @@ const escapeNote = (note: string): string =>
 function stripReply(content: Record<string, unknown>): string {
   const body = text(content.body);
   const trimmed = trimReplyFromBody(body);
-  const relation = content['m.relates_to'];
-  if (trimmed !== body || !isRecord(relation) || !isRecord(relation['m.in_reply_to']))
+  // An m.in_reply_to alone does not identify a fallback: ordinary thread messages have one.
+  if (
+    trimmed !== body ||
+    content.format !== 'org.matrix.custom.html' ||
+    !/^\s*<mx-reply(?:\s[^>]*)?>[\s\S]*?<\/mx-reply>/i.test(text(content.formatted_body))
+  )
     return trimmed;
   // Some clients omit the sender in the plain-text reply fallback.
   return body.replace(/^(?:> [^\n]*\r?\n)+\r?\n/, '');
@@ -102,8 +107,9 @@ export function allowlistedMediaInfo(value: unknown): Record<string, string | nu
     const field = value[key];
     if (typeof field === 'number' && Number.isSafeInteger(field) && field >= 0) info[key] = field;
   }
-  if (typeof value.mimetype === 'string' && /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(value.mimetype)) {
-    info.mimetype = value.mimetype;
+  if (typeof value.mimetype === 'string') {
+    const mime = getMimeTypeBase(value.mimetype);
+    if (/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(mime)) info.mimetype = mime;
   }
   const blurhash = value['xyz.amorgan.blurhash'];
   if (typeof blurhash === 'string' && /^[\x21-\x7e]{6,166}$/.test(blurhash)) {

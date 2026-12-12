@@ -1,5 +1,6 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getThreadSummaryInfo, isUndecrypted } from '../../matrix/protocol/threadSummary';
 import { canSendMessageInRoom, getEditedEvent, getLatestMessageContent } from '../../matrix/room';
@@ -70,7 +71,7 @@ export function getForwardThreads(room: Room) {
           title:
             (content && getThreadSummaryInfo(content)?.summaryText) ??
             getThreadMessagePreviewText(content),
-          ts: Math.max(root?.getTs() ?? 0, thread.liveTimeline.getEvents().at(-1)?.getTs() ?? 0),
+          ts: getThreadLastActivityTs(room, thread.id) ?? 0,
         },
       ];
     })

@@ -121,11 +121,13 @@ export function ForwardMessageDialog({
     warning = problem instanceof ForwardError ? strings[problem.code] : strings.failed;
   }
 
-  const targets = getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, '');
-  const filtered = query.trim()
-    ? getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query)
-    : targets;
-  const selected = targets.find((target) => target.room.roomId === roomId);
+  const filtered = getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query);
+  const selected = filtered.find((target) => target.room.roomId === roomId);
+  if (roomId && !selected) {
+    setRoomId(undefined);
+    setThreadId('');
+    setError(undefined);
+  }
   const threads = selected && getForwardThreads(selected.room);
   const unavailableThread = !!threadId && !threads?.some(({ id }) => id === threadId);
   const send = async () => {

@@ -6,6 +6,7 @@ import {
   MATRIX_AUDIO_DETAILS_PROPERTY_NAME,
   MATRIX_VOICE_MESSAGE_PROPERTY_NAME,
 } from '../../matrix/types/common';
+import { buildForwardContent } from '../forward/forwardContent';
 import { MAudio } from './MsgTypeRenderers';
 
 vi.mock('folds', () => {
@@ -98,31 +99,36 @@ describe('MAudio voice branch', () => {
     renderer.unmount();
   });
 
-  it('renders non-voice m.audio with the canonical voice-style audio UI', () => {
+  it.each([
+    ['audio/ogg;codecs=opus', 'audio/ogg'],
+    ['audio/webm;codecs=opus', 'audio/webm'],
+  ])('keeps forwarded %s recordings in the audio player', (recordedMime, forwardedMime) => {
+    const content = buildForwardContent(
+      {
+        kind: 'media',
+        msgtype: 'm.audio',
+        content: {
+          body: 'voice recording',
+          info: { mimetype: recordedMime, duration: 5000 },
+          [MATRIX_VOICE_MESSAGE_PROPERTY_NAME]: {},
+        },
+      },
+      { sourceEncrypted: false }
+    );
+    expect(content.info).toEqual({ mimetype: forwardedMime, duration: 5000 });
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
         React.createElement(MAudio, {
-          content: {
-            msgtype: MsgType.Audio,
-            body: 'clip.ogg',
-            filename: 'clip.ogg',
-            url: 'mxc://mindroom/audio',
-            info: {
-              mimetype: 'audio/ogg',
-              duration: 5000,
-            },
-          },
+          content: { ...content, msgtype: MsgType.Audio, url: 'mxc://mindroom/voice' },
           renderAsFile: () => React.createElement('div', { 'data-renderer': 'file' }),
         })
       );
     });
-
-    const rendered = JSON.stringify(renderer.toJSON());
-    expect(rendered).toContain('voice-audio');
-    expect(rendered).toContain('clip.ogg');
-    expect(rendered).not.toContain('Download file');
-
-    renderer.unmount();
+    expect(renderer.root.findByProps({ 'data-renderer': 'voice-audio' }).props.mimeType).toBe(
+      forwardedMime
+    );
+    expect(renderer.root.findAllByProps({ 'data-renderer': 'file' })).toHaveLength(0);
+    act(() => renderer.unmount());
   });
 });

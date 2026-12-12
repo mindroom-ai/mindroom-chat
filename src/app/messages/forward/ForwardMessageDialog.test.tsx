@@ -66,6 +66,34 @@ it('explains why encrypted text cannot be sent even after selecting an encrypted
   expect(sendForward).not.toHaveBeenCalled();
 });
 
+it('requires a new selection when search hides the selected room and thread', () => {
+  setup();
+  const query = screen.getByRole('searchbox');
+  const secureChat = () => screen.getByRole('button', { name: 'Secure chat' });
+  const threadPicker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Send to' });
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+  fireEvent.click(secureChat());
+  fireEvent.change(threadPicker(), { target: { value: '$root' } });
+
+  fireEvent.change(query, { target: { value: 'secure' } });
+  expect(threadPicker().value).toBe('$root');
+  expect(send.disabled).toBe(false);
+
+  fireEvent.change(query, { target: { value: 'plain' } });
+  expect(screen.queryByRole('button', { name: 'Secure chat' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Send to' })).toBeNull();
+  expect(send.disabled).toBe(true);
+  fireEvent.click(send);
+  expect(sendForward).not.toHaveBeenCalled();
+
+  fireEvent.change(query, { target: { value: '' } });
+  expect(secureChat().getAttribute('aria-pressed')).toBe('false');
+  expect(send.disabled).toBe(true);
+  fireEvent.click(secureChat());
+  expect(threadPicker().value).toBe('');
+  expect(send.disabled).toBe(false);
+});
+
 it('filters destinations, offers room timeline by default, and presents errors without closing', async () => {
   const { mx, event, onClose } = setup();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'secure' } });

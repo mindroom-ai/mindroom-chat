@@ -49,6 +49,48 @@ it('resolves the latest readable edit and forwards only cleaned content with an 
   expect(latest['m.mentions']).toEqual({ room: true });
 });
 
+const threadRelation = {
+  rel_type: 'm.thread',
+  event_id: '$root',
+  is_falling_back: true,
+  'm.in_reply_to': { event_id: '$root' },
+};
+
+it.each([false, true])('preserves authored thread quotations (formatted: %s)', (formatted) => {
+  const body = '> Proposed deadline\n\nI agree';
+  const html = '<blockquote>Proposed deadline</blockquote><p>I agree</p>';
+  const formatting = formatted ? { format: 'org.matrix.custom.html', formatted_body: html } : {};
+  const source = get({
+    content: { msgtype: 'm.text', body, ...formatting, 'm.relates_to': threadRelation },
+  })!;
+  expect(buildForwardContent(source, plain)).toEqual({
+    msgtype: 'm.text',
+    body,
+    ...formatting,
+    'm.mentions': {},
+  });
+});
+
+it('strips a senderless reply fallback when the HTML has a matching mx-reply block', () => {
+  const source = get({
+    content: {
+      msgtype: 'm.text',
+      body: '> Private fallback\r\n> Second line\r\n\r\nI agree',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<mx-reply><blockquote>Private fallback</blockquote></mx-reply><p>I agree</p>',
+      'm.relates_to': threadRelation,
+    },
+  })!;
+  expect(buildForwardContent(source, plain)).toEqual({
+    msgtype: 'm.text',
+    body: 'I agree',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>I agree</p>',
+    'm.mentions': {},
+  });
+});
+
 it('strips internal reasoning and tool markers from both text and HTML', () => {
   const body = '<think>Internal reasoning</think>\n\n🔧 `read_file` [1]\n\nHere is the result.';
   const source = get({

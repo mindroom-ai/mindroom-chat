@@ -46,16 +46,34 @@ it('filters joined writable rooms and DMs, sorts by activity, and blocks plainte
   ]);
 });
 
-it('lists recent confirmed threads by reply activity, with safe root previews', () => {
+it('sorts by visible reply activity, including unopened threads, with safe root previews', () => {
   const { room } = makeUiRoom();
+  const reply = (rootId: string, ts: number, type = 'm.room.message') =>
+    new MatrixEvent({
+      event_id: `$reply-${ts}`,
+      type,
+      room_id: room.roomId,
+      origin_server_ts: ts,
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } },
+    });
   const thread = (
     id: string,
     body: string,
     rootTs: number,
-    latest: number,
-    type = 'm.room.message'
-  ) =>
-    ({
+    {
+      events = [],
+      replyToEvent,
+      bundled,
+      type = 'm.room.message',
+    }: {
+      events?: MatrixEvent[];
+      replyToEvent?: MatrixEvent;
+      bundled?: MatrixEvent;
+      type?: string;
+    } = {}
+  ) => {
+    const liveTimeline = { getEvents: () => events, getNeighbouringTimeline: () => null };
+    return {
       id,
       rootEvent: new MatrixEvent({
         event_id: id,
@@ -63,18 +81,31 @@ it('lists recent confirmed threads by reply activity, with safe root previews', 
         room_id: room.roomId,
         origin_server_ts: rootTs,
         content: { msgtype: 'm.text', body },
+        unsigned: bundled && { 'm.relations': { 'm.thread': { latest_event: bundled.event } } },
       }),
-      liveTimeline: { getEvents: () => [new MatrixEvent({ origin_server_ts: latest })] },
-    }) as unknown as Thread;
-  vi.spyOn(room, 'getThreads').mockReturnValue([
-    thread('$recent-root', 'Recent root', 6, 8),
-    thread('$older-root', '> <@a:b> old quote\n\nOlder root', 1, 10),
-    thread('~local', 'Pending', 9, 11),
-    thread('$encrypted', 'Not readable', 8, 9, 'm.room.encrypted'),
-  ]);
-  expect(getForwardThreads(room).map(({ id, title }) => [id, title])).toEqual([
-    ['$older-root', 'Older root'],
-    ['$encrypted', undefined],
-    ['$recent-root', 'Recent root'],
+      liveTimeline,
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => liveTimeline }),
+      lastReply: () => events.at(-1),
+      replyToEvent,
+    } as unknown as Thread;
+  };
+  const threads = [
+    thread('$loaded', 'Loaded', 6, {
+      events: [reply('$loaded', 8), reply('$loaded', 100, 'com.mindroom.thread.tag')],
+    }),
+    thread('$unopened', '> <@a:b> old quote\n\nOlder root', 1, {
+      replyToEvent: reply('$unopened', 12),
+    }),
+    thread('$bundled', 'Bundled', 2, { bundled: reply('$bundled', 10) }),
+    thread('~local', 'Pending', 20),
+    thread('$encrypted', 'Not readable', 9, { type: 'm.room.encrypted' }),
+  ];
+  vi.spyOn(room, 'getThreads').mockReturnValue(threads);
+  vi.spyOn(room, 'getThread').mockImplementation((id) => threads.find((t) => t.id === id) ?? null);
+  expect(getForwardThreads(room)).toEqual([
+    { id: '$unopened', title: 'Older root', ts: 12 },
+    { id: '$bundled', title: 'Bundled', ts: 10 },
+    { id: '$encrypted', title: undefined, ts: 9 },
+    { id: '$loaded', title: 'Loaded', ts: 8 },
   ]);
 });

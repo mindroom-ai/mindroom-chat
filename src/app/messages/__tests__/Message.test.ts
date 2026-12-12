@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { getLongTextSource } from '../../matrix/protocol/longText';
 import type { useLongTextResolvedContent } from '../content/useResolvedMessageContent';
 import { MessageLayout } from '../../preferences/settings';
@@ -120,7 +120,8 @@ vi.mock('react-aria', () => ({
   useFocusWithin: () => ({ focusWithinProps: {} }),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('folds')>();
   const reactModule = await import('react');
   const { createElement } = reactModule;
 
@@ -210,10 +211,12 @@ vi.mock('folds', async () => {
       ({ ref, ...props }: Record<string, unknown> & { ref?: React.Ref<unknown> }) =>
         render(props, ref ?? null),
     color: {
+      ...actual.color,
       Critical: { Main: '#f00' },
       Success: { Main: '#0a0' },
     },
     config: {
+      ...actual.config,
       borderWidth: {
         B300: '1px',
       },
@@ -311,14 +314,11 @@ vi.mock('../../matrix/matrix', async (importOriginal) => {
   };
 });
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getUserId: () => '@alice:example.org',
-    sendStateEvent: vi.fn(),
-    redactEvent: vi.fn(),
-    reportEvent: vi.fn(),
-  }),
-}));
+vi.mock('../../matrix/hooks/useMatrixClient', async () => {
+  const { MatrixClient } = await import('matrix-js-sdk');
+  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  return { useMatrixClient: () => mx };
+});
 
 vi.mock('../../emoji/useRecentEmoji', () => ({
   useRecentEmoji: () => recentEmojiMocks.recent,
@@ -471,19 +471,21 @@ const createMessageEvent = (
   eventId = '$event',
   redacted = false
 ) =>
-  ({
-    threadRootId: undefined,
-    getContent: () => content,
-    getId: () => eventId,
-    getSender: () => messageSender,
-    getTs: () => 1,
-    isRedacted: () => redacted,
-  }) as unknown as MatrixEvent;
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: '!room:example.org',
+    event_id: eventId,
+    sender: messageSender,
+    origin_server_ts: 1,
+    content,
+    unsigned: redacted ? { redacted_because: {} } : undefined,
+  });
 
 const createRoom = () =>
   ({
     roomId: '!room:example.org',
     getTimelineForEvent: () => undefined,
+    getUnfilteredTimelineSet: () => undefined,
   }) as unknown as Room;
 
 type RenderedMessage = {
@@ -1428,7 +1430,10 @@ describe('Grouped message menu & Reply in Thread gating', () => {
       kinds: ['group', 'line', 'group', 'line', 'group', 'line', 'group', 'line', 'group'],
       groups: [
         { label: undefined, items: ['thumbs up', 'Add Reaction'] },
-        { label: undefined, items: ['Reply', 'Reply in Thread', 'Pin Message'] },
+        {
+          label: undefined,
+          items: ['Reply', 'Reply in Thread', 'Pin Message', 'Save for later', 'Forward'],
+        },
         {
           label: 'Copy & Fork',
           items: ['Copy Text', 'Copy Link', 'Fork from here', 'Fork to room…'],
@@ -1469,7 +1474,10 @@ describe('Grouped message menu & Reply in Thread gating', () => {
     await openContextMenu(plain.renderer);
     expect(inspectMenu(plain.renderer).groups).toEqual([
       { label: undefined, items: ['Add Reaction'] },
-      { label: undefined, items: ['Reply', 'Reply in Thread', 'Pin Message'] },
+      {
+        label: undefined,
+        items: ['Reply', 'Reply in Thread', 'Pin Message', 'Save for later', 'Forward'],
+      },
       { label: 'Copy', items: ['Copy Text', 'Copy Link'] },
       { label: 'Details', items: ['Read Receipts', 'Report a bug'] },
       { label: undefined, items: ['Delete', 'Report Message'] },
@@ -1483,8 +1491,9 @@ describe('Grouped message menu & Reply in Thread gating', () => {
     );
     await openContextMenu(prefix);
     expect(inspectMenu(prefix)).toEqual({
-      kinds: ['group', 'line', 'group'],
+      kinds: ['group', 'line', 'group', 'line', 'group'],
       groups: [
+        { label: undefined, items: ['Save for later', 'Forward'] },
         {
           label: 'Copy & Fork',
           items: ['Copy Text', 'Copy Link', 'Open in original thread', 'Fork from here'],
@@ -1493,17 +1502,18 @@ describe('Grouped message menu & Reply in Thread gating', () => {
       ],
     });
 
-    // canPin=false despite canPinEvent=true and no Details items omits Group 1 and Details.
+    // A local echo cannot be pinned, saved, forwarded, or linked to.
     pinningMocks.canPin = false;
     bugReportMocks.canReport = false;
-    const minimal = await renderCustom(
-      { msgtype: 'm.text', body: 'minimal' },
-      { canPinEvent: true, hideReadReceipts: true }
-    );
+    const content = { msgtype: 'm.text', body: 'minimal' };
+    const minimal = await renderCustom(content, {
+      mEvent: createMessageEvent(content, '~pending'),
+      hideReadReceipts: true,
+    });
     await openContextMenu(minimal);
     expect(inspectMenu(minimal)).toEqual({
       kinds: ['group'],
-      groups: [{ label: 'Copy', items: ['Copy Text', 'Copy Link'] }],
+      groups: [{ label: 'Copy', items: ['Copy Text'] }],
     });
   });
 
