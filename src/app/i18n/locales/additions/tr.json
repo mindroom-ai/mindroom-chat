@@ -1220,6 +1220,7 @@
         "statusRuntimeMissing": "Çalışma zamanı eksik"
       },
       "consent": {
+        "sharedDisclosure": "Bu paylaşılan ajanı harici bir operatör çalıştırır. Yalnızca operatöre güveniyorsanız erişime izin verin.",
         "fullDisclosure": "{{agent}} ekranınızı görebilir, her uygulamayı kontrol edebilir ve yeniden başlatma sonrasında bile sormadan macOS kullanıcınız olarak kabuk komutları çalıştırabilir. İstediğiniz zaman menü çubuğundan durdurabilirsiniz.",
         "reconnectDescription": "Bu bağlantı MindRoom’un eski bir sürümüyle kuruldu. Kalıcı Tam Erişimi yeniden etkinleştirmek için {{agent}} ile bir kez yeniden bağlantı kurun.",
         "reconnectHeading": "Tam Erişim için yeniden bağlantı gerekli",
