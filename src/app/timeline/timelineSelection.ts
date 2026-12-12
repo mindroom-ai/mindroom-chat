@@ -274,7 +274,8 @@ export const useTimelineSelectionRange = ({
         shiftCaret &&
         selection?.isCollapsed &&
         selection.focusNode &&
-        resolveEndpoint(list, selection.focusNode, selection.focusOffset)?.key === shiftCaret.target &&
+        resolveEndpoint(list, selection.focusNode, selection.focusOffset)?.key ===
+          shiftCaret.target &&
         resolveEndpoint(list, shiftCaret.node, shiftCaret.offset)?.key === drag.current
       ) {
         selection.setBaseAndExtent(
