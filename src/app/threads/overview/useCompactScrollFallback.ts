@@ -164,7 +164,10 @@ export const useCompactScrollFallback = (
     }
     const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
     const before = rowsInViewRef.current;
-    if (before && view.scrollTop === before.scrollTop) {
+    const viewTop = view.getBoundingClientRect().top;
+    // A moving viewport can expose a transient layout between commits (e.g. a phone Back
+    // reveal). Its old coordinates are not evidence that cards moved inside the scroller.
+    if (before && view.scrollTop === before.scrollTop && viewTop === before.viewTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
       const anchor = before.anchors
@@ -182,14 +185,7 @@ export const useCompactScrollFallback = (
     layoutRef.current = readAnchorLayout(view, elements);
     rowsInViewRef.current =
       view.scrollTop > 0 && elements.length > 0
-        ? rowsInView(
-            view,
-            layoutRef.current,
-            view.getBoundingClientRect().top,
-            rows,
-            sectionRowKey,
-            getRowId
-          )
+        ? rowsInView(view, layoutRef.current, viewTop, rows, sectionRowKey, getRowId)
         : undefined;
   });
   // The reader's own scrolling moves the rows; the next commit compares from there.
