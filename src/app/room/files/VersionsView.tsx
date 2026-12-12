@@ -87,7 +87,8 @@ export function VersionsView({
       <ul className={css.list}>
         {page.items.map((version) => {
           const number = version.version_number;
-          const isCurrent = number === (current ?? entry).current_version?.version_number;
+          const isCurrent =
+            current !== undefined && number === current.current_version?.version_number;
           return (
             <li key={number} className={css.card}>
               <Text as="h4" size="H5">

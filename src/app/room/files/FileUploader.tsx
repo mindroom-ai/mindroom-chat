@@ -100,6 +100,7 @@ export function FileUploader({
           if (retry && (result.kind === 'done' || result.kind === 'uncertain')) {
             setConflicts((items) => items.filter((item) => item !== retry.conflict));
           }
+          if (result.kind === 'uncertain') break;
           if (result.kind === 'failed') {
             if (result.error.code === 'stale_etag' || roomFilesAccessDenial(result.error)) break;
             if (

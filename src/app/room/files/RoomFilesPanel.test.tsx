@@ -108,9 +108,9 @@ it('offers downloads and version history but not preview when quota is missing',
 });
 
 it.each(['Files', 'Versions'])(
-  'returns to %s when a refresh removes quota during preview',
+  'returns to %s when quota disappears during preview and stays there when it returns',
   async (from) => {
-    const currentVersion = { ...version, mime_type: 'application/octet-stream' };
+    const currentVersion = { ...version, version_number: 2, mime_type: 'application/octet-stream' };
     const existing = { ...entry, name: 'archive.bin', current_version: currentVersion };
     const upload = deferred<typeof entry>();
     let currentStatus = status;
@@ -118,7 +118,7 @@ it.each(['Files', 'Versions'])(
       if (path.endsWith('/status')) return Promise.resolve(currentStatus);
       if (path.includes('/upload?')) return upload.promise;
       if (path.endsWith('/versions'))
-        return Promise.resolve({ versions: [currentVersion], next_cursor: null });
+        return Promise.resolve({ versions: [currentVersion, version], next_cursor: null });
       if (path.endsWith(`/${entry.entry_id}`)) return Promise.resolve(existing);
       return Promise.resolve({ entries: [existing], next_cursor: null });
     });
@@ -126,8 +126,11 @@ it.each(['Files', 'Versions'])(
     await screen.findByText(existing.name);
     fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
     act(() => picker([new File(['one'], 'unrelated.txt')]));
-    if (from === 'Versions') fireEvent.click(screen.getByRole('button', { name: 'Versions' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    if (from === 'Versions') {
+      fireEvent.click(screen.getByRole('button', { name: 'Versions' }));
+      const current = await screen.findByRole('heading', { name: 'Version 2 · Current' });
+      fireEvent.click(within(current.closest('li')!).getByRole('button', { name: 'Preview' }));
+    } else fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     expect(await screen.findByText(filesText.binary)).toBeTruthy();
 
     currentStatus = { ...status, quota: null };
@@ -142,6 +145,25 @@ it.each(['Files', 'Versions'])(
       expect(screen.getByRole('button', { name: 'Upload files' })).toHaveProperty('disabled', true);
     }
     expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+
+    currentStatus = status;
+    if (from === 'Versions') {
+      await screen.findByRole('heading', { name: 'Version 2 · Current' });
+      fireEvent.click(screen.getByRole('button', { name: 'Restore as new version' }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Create folder' }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Create folder' }));
+      fireEvent.change(dialog.getByRole('textbox', { name: 'Name' }), {
+        target: { value: 'Drafts' },
+      });
+      fireEvent.click(dialog.getByRole('button', { name: 'Create folder' }));
+    }
+
+    expect(await screen.findByRole('progressbar')).toBeTruthy();
+    expect(await screen.findAllByRole('button', { name: 'Preview' })).toHaveLength(
+      from === 'Versions' ? 2 : 1
+    );
+    expect(screen.queryByText(filesText.binary)).toBeNull();
   }
 );
 

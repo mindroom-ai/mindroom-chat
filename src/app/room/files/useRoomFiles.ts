@@ -101,19 +101,25 @@ export function useRoomFiles(mx: MatrixClient, room: Room) {
   useEffect(() => {
     if (!api) return undefined;
     const controller = new AbortController();
-    const update = (state: Availability) => {
-      if (!controller.signal.aborted && !scope.denial && liveScope.current === scope) {
-        setResult({ scope, state });
-      }
-    };
+    const canUpdate = () =>
+      !controller.signal.aborted && !scope.denial && liveScope.current === scope;
     void api.status(controller.signal).then(
       (status) => {
         if (controller.signal.aborted) return;
         if (!status.enabled || status.reason === 'encrypted_room')
           denyAccess(new RoomFilesError(403, 'encrypted_room'));
-        else update({ kind: 'ready', status });
+        else if (canUpdate()) setResult({ scope, state: { kind: 'ready', status } });
       },
-      (error: RoomFilesError) => update({ kind: error.status === 404 ? 'unavailable' : 'error' })
+      (error: RoomFilesError) => {
+        if (!canUpdate()) return;
+        if (error.status === 404) setResult({ scope, state: { kind: 'unavailable' } });
+        else
+          setResult((prev) =>
+            prev?.scope === scope && prev.state.kind === 'ready'
+              ? prev
+              : { scope, state: { kind: 'error' } }
+          );
+      }
     );
     return () => controller.abort();
   }, [api, scope, revision, liveScope, denyAccess]);

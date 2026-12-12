@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { bytesToSize } from '../../lib/common';
@@ -118,11 +118,17 @@ function RoomFilesContents({
     ? s.quota(bytesToSize(quota.used_bytes), bytesToSize(quota.max_room_bytes))
     : undefined;
   const stale = changes.notice === 'stale';
-  const previewParent: SubView | undefined =
-    view?.kind === 'preview' && view.fromVersions
-      ? { kind: 'versions', entry: view.entry }
-      : undefined;
+  const previewParent = useMemo<SubView | undefined>(
+    () =>
+      view?.kind === 'preview' && view.fromVersions
+        ? { kind: 'versions', entry: view.entry }
+        : undefined,
+    [view]
+  );
   const activeView = view?.kind === 'preview' && !quota ? previewParent : view;
+  useEffect(() => {
+    if (view?.kind === 'preview' && !quota) setView(previewParent);
+  }, [view, quota, previewParent]);
 
   return (
     <>

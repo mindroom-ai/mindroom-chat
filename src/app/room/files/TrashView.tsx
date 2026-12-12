@@ -26,6 +26,7 @@ type Recovery = { kind: 'conflict' | 'parent'; options: RestoreOptions; suggeste
 
 export function TrashView(props: TrashProps) {
   const { api, revision, status } = props;
+  const [error, setError] = useState<RoomFilesError>();
   const load = useCallback(
     async (cursor: string | null, signal: AbortSignal) => {
       const { entries, next_cursor } = await api.trash(cursor, signal);
@@ -38,9 +39,10 @@ export function TrashView(props: TrashProps) {
     <>
       <Text size="T300">{s.retention(status.trash_retention_days)}</Text>
       {!page.busy && !page.error && !page.items.length && <Text size="T300">{s.emptyTrash}</Text>}
+      <ChangeError error={error} />
       <ul className={css.list}>
         {page.items.map((entry) => (
-          <TrashRow key={entry.entry_id} entry={entry} {...props} />
+          <TrashRow key={entry.entry_id} entry={entry} setError={setError} {...props} />
         ))}
       </ul>
       <PageMore {...page} />
@@ -55,10 +57,13 @@ function TrashRow({
   status,
   revision,
   changes,
-}: TrashProps & { entry: TrashedEntryInfo }) {
+  setError,
+}: TrashProps & {
+  entry: TrashedEntryInfo;
+  setError: (error: RoomFilesError | undefined) => void;
+}) {
   const [recovery, setRecovery] = useState<Recovery>();
   const [purge, setPurge] = useState(false);
-  const [error, setError] = useState<RoomFilesError>();
   const canRestore = status.enabled && status.can_write;
   const canPurge = status.enabled && entry.can_purge;
   const size = s.trashSize(entry.item_count, bytesToSize(entry.total_bytes));
@@ -89,6 +94,7 @@ function TrashRow({
   };
   const permanentlyDelete = async () => {
     if (!canPurge) return;
+    setError(undefined);
     const result = await changes.mutate((signal) => api.purge(entry.entry_id, entry.etag, signal));
     if (result.kind === 'failed' && result.error.code !== 'stale_etag') setError(result.error);
     setPurge(false);
@@ -124,7 +130,6 @@ function TrashRow({
           </Chip>
         )}
       </div>
-      <ChangeError error={error} />
       {canRestore && recovery?.kind === 'conflict' && (
         <RestoreConflict
           key={initialName}

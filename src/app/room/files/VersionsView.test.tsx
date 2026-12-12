@@ -18,9 +18,8 @@ it('previews the selected immutable revision and restores it as a new current ve
   const restored = { ...current, version_number: 3, restored_from_version: 1 };
   const onPreview = vi.fn();
   const response = deferred<typeof entry>();
-  api.getEntry
-    .mockResolvedValueOnce(selected)
-    .mockResolvedValue({ ...selected, current_version: restored });
+  const metadata = deferred<typeof entry>();
+  api.getEntry.mockResolvedValueOnce(selected).mockReturnValueOnce(metadata.promise);
   api.versions
     .mockResolvedValueOnce({ versions: [current, version], next_cursor: null })
     .mockResolvedValue({ versions: [restored, current, version], next_cursor: null });
@@ -59,6 +58,16 @@ it('previews the selected immutable revision and restores it as a new current ve
     expect.any(AbortSignal)
   );
   response.resolve({ ...selected, current_version: restored });
+  await screen.findByRole('heading', { name: 'Version 3' });
+  expect(screen.queryByRole('heading', { name: 'Version 2 · Current' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Version 2' })).toBeTruthy();
+  const restoreButtons = screen.getAllByRole('button', { name: 'Restore as new version' });
+  expect(restoreButtons).toHaveLength(3);
+  for (const button of restoreButtons) {
+    expect(button).toHaveProperty('disabled', true);
+  }
+
+  metadata.resolve({ ...selected, current_version: restored });
   await waitFor(() =>
     expect(screen.getByRole('heading', { name: 'Version 3 · Current' })).toBeTruthy()
   );

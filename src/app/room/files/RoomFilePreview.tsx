@@ -49,7 +49,10 @@ const markdownPolicy: SanitizeCustomHtmlOptions['policy'] = {
     a: (tagName, attribs) => {
       const href = attribs.href?.trim() ?? '';
       const safe: Record<string, string> = {};
-      if (isFootnoteHref(href) || /^(?:https?:\/\/[^/?#\s]+|mailto:)/i.test(href)) safe.href = href;
+      const footnote = isFootnoteHref(href);
+      if (footnote || /^(?:https?:\/\/[^/?#\s]+|mailto:)/i.test(href)) safe.href = href;
+      if (footnote && (attribs.class ?? '').split(/\s+/).includes('footnote-backref'))
+        safe.class = 'footnote-backref';
       if (attribs.id) safe.id = attribs.id;
       return { tagName, attribs: safe };
     },

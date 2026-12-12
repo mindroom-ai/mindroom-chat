@@ -196,6 +196,27 @@ it('does not reopen the conflict after cancelling a replacement with an uncertai
   expect(refresh).toHaveBeenCalledTimes(1);
 });
 
+it('stops a two-file batch and keeps the notice when the first upload outcome is uncertain', async () => {
+  const api = testApi();
+  api.upload.mockRejectedValueOnce(new RoomFilesError(0)).mockResolvedValueOnce(entry);
+  render(<Harness api={api} refresh={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  const first = new File(['one'], 'first.txt');
+  const second = new File(['two'], 'second.txt');
+
+  await act(async () => {
+    picker([first, second]);
+  });
+
+  expect(api.upload).toHaveBeenCalledExactlyOnceWith(
+    first,
+    first.name,
+    'folder',
+    expect.any(AbortSignal)
+  );
+  expect(screen.getByText(filesText.uncertain)).toBeTruthy();
+});
+
 it.each([
   [403, 'encrypted_room'],
   [503, 'encryption_state_unavailable'],

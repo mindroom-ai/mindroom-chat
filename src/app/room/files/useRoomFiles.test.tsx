@@ -96,6 +96,29 @@ it.each([
 });
 
 it.each([
+  [503, undefined, { kind: 'ready', status }],
+  [404, undefined, { kind: 'unavailable' }],
+  [403, 'encrypted_room', { kind: 'encrypted' }],
+] as const)(
+  'handles status refresh failure %s/%s after becoming ready',
+  async (httpStatus, code, state) => {
+    const { room, client } = fixture();
+    const { result } = renderHook(() => useRoomFiles(client, room));
+    await waitFor(() => expect(result.current.state).toEqual({ kind: 'ready', status }));
+    route.transport.request.mockRejectedValueOnce(
+      new MindroomServerError('unavailable', httpStatus, { code })
+    );
+
+    await act(async () => {
+      result.current.refresh();
+    });
+
+    expect(route.transport.request).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toEqual(state);
+  }
+);
+
+it.each([
   [403, 'encrypted_room', 'encrypted'],
   [503, 'encryption_state_unavailable', 'encrypted'],
   [403, 'not_joined', 'unavailable'],

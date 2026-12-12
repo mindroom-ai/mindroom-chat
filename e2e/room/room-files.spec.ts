@@ -395,6 +395,11 @@ test('renames and moves by ID, then resolves upload conflicts without silently o
   await button(conflict, 'Replace as new version').click();
   await button(row(panel, 'new.txt'), 'Versions').click();
   await expect(panel.getByText('Version 2 · Current')).toBeVisible();
+  await button(row(panel, 'Version 2 · Current'), 'Preview').click();
+  await expect(panel.getByText('New revision')).toBeVisible();
+  await button(panel, 'Back').click();
+  await button(row(panel, 'Version 1'), 'Preview').click();
+  await expect(panel.getByText('Original')).toBeVisible();
 });
 
 test('previews version-bound Markdown, text, image and sandboxed HTML', async ({
@@ -465,6 +470,9 @@ test('restores an old version, restores a conflicting trash entry, and confirms 
   await button(old, 'Restore as new version').click();
   await expect(panel.getByText('Restored from version 1')).toBeVisible();
   await expect(panel.getByText('Version 3 · Current')).toBeVisible();
+  await button(row(panel, 'Version 3 · Current'), 'Preview').click();
+  await expect(panel.getByText('First plan')).toBeVisible();
+  await button(panel, 'Back').click();
   await button(panel, 'Back').click();
   await confirmTrash(page, row(panel, 'plan.txt'));
   await upload(page, button(panel, 'Upload files'), 'plan.txt', 'Different file');

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,26 +11,23 @@ import { useRoomFilesMutations } from './useRoomFiles';
 vi.mock('../../ui/RoomDialogOverlay', () => import('./dialog.test.shared'));
 
 const room = { getMember: () => null } as unknown as Room;
-const refresh = vi.fn();
 const view = (api: ReturnType<typeof testApi>, can_write: boolean) => {
   function Harness() {
-    const changes = useRoomFilesMutations(api, refresh);
+    const [revision, setRevision] = useState(0);
+    const changes = useRoomFilesMutations(api, () => setRevision((value) => value + 1));
     return (
       <TrashView
         api={api}
         room={room}
         status={{ ...status, can_write }}
         changes={changes}
-        revision={0}
+        revision={revision}
       />
     );
   }
   return render(<Harness />);
 };
-afterEach(() => {
-  cleanup();
-  refresh.mockClear();
-});
+afterEach(cleanup);
 
 it('lets a read-only actor purge an owned trash entry only after confirming its path and size', async () => {
   const api = testApi();
@@ -48,6 +46,26 @@ it('lets a read-only actor purge an owned trash entry only after confirming its 
     trashed.etag,
     expect.any(AbortSignal)
   );
+});
+
+it('keeps the purge permission error visible after reloading the trash list', async () => {
+  const api = testApi();
+  const message = 'You can no longer permanently delete this entry.';
+  api.purge.mockRejectedValueOnce(new RoomFilesError(403, 'purge_forbidden', message));
+  api.trash
+    .mockResolvedValueOnce({ entries: [trashed], next_cursor: null })
+    .mockResolvedValueOnce({ entries: [{ ...trashed, can_purge: false }], next_cursor: null });
+  view(api, false);
+  fireEvent.click(await screen.findByRole('button', { name: 'Permanently delete' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await act(async () => {
+    fireEvent.click(dialog.getByRole('button', { name: 'Permanently delete' }));
+  });
+
+  expect(api.trash).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('heading', { name: trashed.name })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Permanently delete' })).toBeNull();
+  expect(screen.getByRole('alert').textContent).toBe(message);
 });
 
 it('does not grant purge to a writer and retries a conflicting restore only on explicit choice', async () => {

@@ -70,6 +70,20 @@ it('renders the selected Markdown version without remote images, active HTML or 
   expect(screen.queryByRole('heading', { name: 'Notes' })).toBeNull();
 });
 
+it('labels the Markdown footnote return link', async () => {
+  const api = testApi();
+  api.content.mockResolvedValue({
+    entry,
+    version,
+    encoding: 'utf-8',
+    content: 'Text[^1]\n\n[^1]: Note',
+  });
+  render(preview('notes.md', 'text/markdown', api));
+
+  const backref = await screen.findByRole('link', { name: 'Back to reference' });
+  expect(backref.getAttribute('title')).toBe('Back to reference');
+});
+
 it('defaults HTML to raw and renders only in a sandboxed srcdoc with a restrictive CSP', async () => {
   const api = testApi();
   api.content.mockResolvedValue({
