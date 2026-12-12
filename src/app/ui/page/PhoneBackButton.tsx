@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { TooltipProvider } from '../directional';
 import { previousHistoryPathname } from '../../routes/historyStack';
-import { BackTarget, ListBackTarget } from './PhoneBackButton.css';
+import { BackTarget } from './PhoneBackButton.css';
 
 export type PhoneBackButtonProps = (
   | {
@@ -25,23 +25,17 @@ export type PhoneBackButtonProps = (
   label?: string;
 };
 
-function BackChevron({
-  label,
-  onBack,
-  compact,
-}: {
-  label: string;
-  onBack: () => void;
-  compact?: boolean;
-}) {
+function BackChevron({ label, onBack }: { label: string; onBack: () => void }) {
   // A 44 px touch target that never shrinks beside a long title. Its start overhangs a page
   // header's start padding (S200 on a balanced PageHeader), so the chevron lands on the page's
   // content inset near the screen edge and the title follows right after it. The negative block
   // margins keep a header or banner row as tall as a 32 px button would make it, and no padding
   // leaves the whole target to the icon.
+  const target = toRem(44);
   const targetStyle = {
     flexShrink: 0,
-    blockSize: toRem(44),
+    width: target,
+    height: target,
     padding: 0,
     marginInlineStart: `calc(-1 * ${config.space.S200})`,
     marginBlock: toRem(-6),
@@ -68,7 +62,7 @@ function BackChevron({
           fill="None"
           aria-label={label}
           onClick={onBack}
-          className={compact ? ListBackTarget : BackTarget}
+          className={BackTarget}
           style={targetStyle}
         >
           <Icon
@@ -97,12 +91,7 @@ const samePath = (left: string, right: string): boolean => {
 
 type NavigateBackProps = { to: string; openedFrom?: string[]; label: string };
 
-function NavigateBack({
-  to,
-  openedFrom = [],
-  label,
-  compact,
-}: NavigateBackProps & { compact?: boolean }) {
+function NavigateBack({ to, openedFrom = [], label }: NavigateBackProps) {
   const navigate = useNavigate();
   // Back to the list, or to another page the page was opened from, steps back in history, so
   // the browser's own back then goes on from there instead of reopening the page. Opened from
@@ -114,7 +103,7 @@ function NavigateBack({
     if (cameFrom) void navigate(-1);
     else void navigate(to, { replace: true });
   };
-  return <BackChevron label={label} onBack={onBack} compact={compact} />;
+  return <BackChevron label={label} onBack={onBack} />;
 }
 
 /**
@@ -122,7 +111,7 @@ function NavigateBack({
  * the phone's, it steps back in history when the list came just before.
  */
 export function BackToListButton(props: NavigateBackProps) {
-  return <NavigateBack {...props} compact />;
+  return <NavigateBack {...props} />;
 }
 
 /**
