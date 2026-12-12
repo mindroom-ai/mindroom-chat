@@ -1411,6 +1411,29 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
+  it('shows a filtered-out DM when its new room name matches the current filter', () => {
+    const dm = Object.assign(
+      new EventEmitter(),
+      makeDm('!person:example.org', '@person:example.org')
+    );
+    homeState.directRooms = [dm];
+    const { renderer } = renderHome(['!room:example.org']);
+    selectTab(renderer, 'dms');
+    const field = () => renderer.root.findByType('input');
+    const row = { 'data-room-nav-item': dm.roomId };
+    act(() => field().props.onChange({ currentTarget: { value: 'Planning' } }));
+    expect(renderer.root.findAllByProps(row)).toHaveLength(0);
+
+    act(() => {
+      dm.name = 'Planning notes';
+      dm.emit(RoomEvent.Name, dm);
+    });
+    expect(renderer.root.findByProps(row)).toBeDefined();
+    expect(field().props.value).toBe('Planning');
+    act(() => renderer.unmount());
+    expect(dm.listenerCount(RoomEvent.Name)).toBe(0);
+  });
+
   it('re-splits Direct messages and Agents on DM membership, summary, and router roster updates even when homeAgents stays empty', () => {
     const client = getMockClient();
     const routerId = '@mindroom_router:example.org';

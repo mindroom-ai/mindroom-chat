@@ -22,7 +22,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { useHomeAgents } from './homeAgents';
 import { splitHomeDirectSections } from './homeDirectSections';
 
-/** Tracks mutable DM membership, summary, timeline ordering, and router-roster updates for Direct vs Agents. */
+/** Tracks mutable DM membership, name, summary, timeline ordering, and router-roster updates for Direct vs Agents. */
 const useDirectSectionMetaVersion = (
   directRooms: readonly Room[],
   topAgentDmRoomIdRef: RefObject<string | undefined>
@@ -68,11 +68,12 @@ const useDirectSectionMetaVersion = (
       mx.on(RoomStateEvent.Members, onMembers);
       mx.on(RoomEvent.Timeline, onTimeline);
     }
-    const summaryRooms: Room[] = [];
+    const observedRooms: Room[] = [];
     directRooms.forEach((room) => {
       if (typeof room.on === 'function' && typeof room.removeListener === 'function') {
         room.on(RoomEvent.Summary, bump);
-        summaryRooms.push(room);
+        room.on(RoomEvent.Name, bump);
+        observedRooms.push(room);
       }
     });
     return () => {
@@ -80,7 +81,10 @@ const useDirectSectionMetaVersion = (
         mx.removeListener(RoomStateEvent.Members, onMembers);
         mx.removeListener(RoomEvent.Timeline, onTimeline);
       }
-      summaryRooms.forEach((room) => room.removeListener(RoomEvent.Summary, bump));
+      observedRooms.forEach((room) => {
+        room.removeListener(RoomEvent.Summary, bump);
+        room.removeListener(RoomEvent.Name, bump);
+      });
     };
   }, [mx, directRooms, topAgentDmRoomIdRef, bump]);
 
