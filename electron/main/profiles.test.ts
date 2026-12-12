@@ -17,6 +17,7 @@ import {
   QUIT_PROFILE,
   runningProfilePid,
   selectedProfile,
+  spawnProfile,
   validProfileId,
 } from './profiles';
 
@@ -147,12 +148,9 @@ it.each([deadPid, process.pid])(
     fs.writeFileSync(marker, restored);
     expect(runningProfilePid(dir)).toBeUndefined();
 
-    const dispose = markProfileRunning(dir, true);
+    markProfileRunning(dir, true);
     expect(runningProfilePid(dir)).toBe(process.pid);
-    dispose();
     fs.writeFileSync(marker, restored);
-    dispose(); // Repeating disposal must not unlink a new marker.
-    expect(fs.readFileSync(marker, 'utf8')).toBe(restored);
     expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
     expect(fs.existsSync(dir)).toBe(false);
   }
@@ -162,17 +160,14 @@ it('ignores a hostname change and old Chromium lock when deciding liveness', () 
   add(record('work'));
   const dir = registry.profileDir('work');
   const hostname = vi.spyOn(os, 'hostname').mockReturnValue('before-rename');
-  const dispose = markProfileRunning(dir, true);
   try {
+    fs.mkdirSync(dir);
     fs.symlinkSync(`before-rename-${deadPid}`, path.join(dir, 'SingletonLock'));
     hostname.mockReturnValue('after-rename');
-    expect(runningProfilePid(dir)).toBe(process.pid);
-    dispose();
     expect(runningProfilePid(dir)).toBeUndefined();
-    markProfileRunning(dir, true)();
-    expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
+    markProfileRunning(dir, true);
+    expect(runningProfilePid(dir)).toBe(process.pid);
   } finally {
-    dispose();
     hostname.mockRestore();
   }
 });
@@ -196,10 +191,9 @@ it('protects unreadable and malformed markers from removal but heals corrupt JSO
     expect(registry.remove('work', 'default', prune)).toBe('PROFILE_RUNNING');
   }
   expect(prune).not.toHaveBeenCalled();
-  const dispose = markProfileRunning(dir, true); // The singleton lock has already succeeded.
+  markProfileRunning(dir, true); // The singleton lock has already succeeded.
   expect(runningProfilePid(dir)).toBe(process.pid);
-  dispose();
-  expect(registry.remove('work', 'default', prune)).toBeUndefined();
+  expect(registry.remove('work', 'default', prune)).toBe('PROFILE_RUNNING');
 });
 
 it('enforces strict containment and protects active, primary, running and symlinked profiles', () => {
@@ -207,7 +201,8 @@ it('enforces strict containment and protects active, primary, running and symlin
   expect(() => containedPath(registry.dir, '..', 'profiles-elsewhere')).toThrow();
   expect(() => containedPath(registry.dir, '.')).toThrow();
   expect(() => containedPath(registry.dir, path.resolve(root, 'outside'))).toThrow();
-  const clear = markProfileRunning(registry.profileDir('work'), false);
+  const dir = registry.profileDir('work');
+  markProfileRunning(dir, true);
   const prune = vi.fn();
   expect(registry.remove('default', 'work', prune)).toBe('PROTECTED_PROFILE');
   expect(registry.remove('work', 'work', prune)).toBe('PROTECTED_PROFILE');
@@ -215,7 +210,10 @@ it('enforces strict containment and protects active, primary, running and symlin
   fs.symlinkSync(root, registry.profileDir('link'));
   expect(registry.remove('link', 'default', prune)).toBe('PROFILE_RUNNING');
   expect(prune).not.toHaveBeenCalled();
-  clear();
+  fs.writeFileSync(
+    path.join(dir, 'running.json'),
+    JSON.stringify({ pid: deadPid, startId: 'old' })
+  );
   expect(registry.remove('work', 'default', prune)).toBeUndefined();
   expect(fs.existsSync(registry.profileDir('work'))).toBe(false);
   expect(prune).toHaveBeenCalledExactlyOnceWith(registry.read().profiles);
@@ -235,7 +233,6 @@ it('blocks deletion and relaunch until a live sibling PID no longer matches the 
 
   fs.writeFileSync(file, JSON.stringify({ pid, startId: `${startId}-old` }));
   expect(runningProfilePid(dir)).toBeUndefined();
-  markProfileRunning(dir, true)();
   expect(registry.remove('work', 'default', vi.fn())).toBeUndefined();
 });
 
@@ -288,10 +285,26 @@ it('launches the correct executable and passes each command argument separately'
   ).toEqual([args.execPath, [args.appPath]]);
 });
 
+it('rejects when a moved AppImage cannot be spawned', async () => {
+  await expect(
+    spawnProfile(
+      {
+        platform: 'linux',
+        packaged: true,
+        appPath: root,
+        execPath: process.execPath,
+        appImage: path.join(root, 'MindRoom-2026.12.0.AppImage'),
+      },
+      'default',
+      false
+    )
+  ).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
 it('autolaunches only opted-in stopped secondaries, from the primary', async () => {
   add(record('work', true), record('running', true), record('manual'));
-  const dispose = markProfileRunning(registry.profileDir('running'), true);
-  const open = vi.fn();
+  markProfileRunning(registry.profileDir('running'), true);
+  const open = vi.fn(async () => true);
   const options = {
     registry,
     open,
@@ -300,13 +313,9 @@ it('autolaunches only opted-in stopped secondaries, from the primary', async () 
     optIn: false,
     isQuitting: () => false,
   };
-  try {
-    await autoLaunchProfiles(options);
-    await autoLaunchProfiles({ ...options, optIn: true, isPrimary: false });
-    expect(open).not.toHaveBeenCalled();
-    await autoLaunchProfiles({ ...options, optIn: true });
-    expect(open).toHaveBeenCalledExactlyOnceWith('work');
-  } finally {
-    dispose();
-  }
+  await autoLaunchProfiles(options);
+  await autoLaunchProfiles({ ...options, optIn: true, isPrimary: false });
+  expect(open).not.toHaveBeenCalled();
+  await autoLaunchProfiles({ ...options, optIn: true });
+  expect(open).toHaveBeenCalledExactlyOnceWith('work');
 });

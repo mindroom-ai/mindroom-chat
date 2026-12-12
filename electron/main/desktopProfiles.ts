@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { BrowserWindow, dialog } from 'electron';
 import {
   DESKTOP_PROFILE_PRESETS,
@@ -14,7 +15,6 @@ import {
   isProfileRunning,
   missing,
   PRIMARY_PROFILE,
-  runningProfilePid,
   validPreset,
   validProfileId,
   type ProfileRegistry,
@@ -49,7 +49,7 @@ function parseSave(args: unknown[]): DesktopProfileSave | undefined {
 export function createDesktopProfiles(
   registry: ProfileRegistry,
   activeId: string,
-  launch: (id: string, quit: boolean) => void,
+  launch: (id: string, quit: boolean) => Promise<void>,
   onChange: () => void
 ) {
   const icons = createProfileIcons(registry.dir, path.join(__dirname, 'icon.png'));
@@ -58,7 +58,7 @@ export function createDesktopProfiles(
   if (!initialActive) throw new Error('Missing active desktop profile');
   let lastActive = initialActive;
   let gestureAt = -Infinity;
-  let lastStat = '';
+  let lastStat: string | undefined;
   let watcher: fs.FSWatcher | undefined;
   let polling: ReturnType<typeof setInterval> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -94,12 +94,12 @@ export function createDesktopProfiles(
           }
         }
       }
-      const stat = fs.statSync(registry.file, { throwIfNoEntry: false });
-      const stamp = stat ? `${stat.ino}:${stat.mtimeMs}:${stat.size}` : '';
+      const stat = fs.lstatSync(registry.file, { throwIfNoEntry: false });
+      const stamp = stat ? `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}` : '';
       if (stamp === lastStat) return;
       const next = registry.read();
       lastStat = stamp;
-      if (next.revision === snapshot.revision) return;
+      if (isDeepStrictEqual(next.profiles, snapshot.profiles)) return;
       snapshot = next;
       lastActive = next.profiles.find((record) => record.id === activeId) ?? lastActive;
       icons.refresh();
@@ -113,9 +113,9 @@ export function createDesktopProfiles(
     image: icons.get(lastActive.icon).image,
     count: snapshot.profiles.length,
   });
-  const open = (id: string): boolean => {
+  const open = async (id: string): Promise<boolean> => {
     if (!registry.read().profiles.some((profile) => profile.id === id)) return false;
-    launch(id, false);
+    await launch(id, false);
     return true;
   };
   const register = (mainOwners: () => readonly Electron.WebContents[]): void => {
@@ -137,7 +137,7 @@ export function createDesktopProfiles(
       },
     }));
     handle('desktop:profiles-open', mainOwners, parseId, async (id) =>
-      open(id) ? { ok: true, value: undefined } : { ok: false, code: 'UNKNOWN_PROFILE' }
+      (await open(id)) ? { ok: true, value: undefined } : { ok: false, code: 'UNKNOWN_PROFILE' }
     );
     handle('desktop:profiles-choose-image', mainOwners, noArgs, async (_arg, sender) => {
       const win = BrowserWindow.fromWebContents(sender);
@@ -202,18 +202,16 @@ export function createDesktopProfiles(
     });
   };
 
-  const running = () =>
-    registry.read().profiles.flatMap(({ id }) => {
-      if (id === PRIMARY_PROFILE) return [];
-      const pid = runningProfilePid(registry.profileDir(id));
-      return pid === undefined ? [] : [{ id, pid }];
-    });
   const closeSecondaries = async (): Promise<boolean> => {
-    for (const { id, pid } of running()) if (pid !== null) launch(id, true);
+    const running = registry.runningSecondaries();
+    if (!running.length) return true;
+    const registered = new Set(registry.read().profiles.map(({ id }) => id));
+    // A quit request uses normal profile selection. Never bypass it for an unlisted profile.
+    if (running.some(({ id, pid }) => pid === null || !registered.has(id))) return false;
+    await Promise.all(running.map(({ id }) => launch(id, true)));
     // The running marker covers native teardown. Recheck its owner, not just the PID.
-    const stillRunning = () => running().length > 0;
-    for (let i = 0; i < 15 && stillRunning(); i += 1) await delay(200);
-    return !stillRunning();
+    for (let i = 0; i < 15 && registry.runningSecondaries().length; i += 1) await delay(200);
+    return registry.runningSecondaries().length === 0;
   };
 
   return {
@@ -226,7 +224,6 @@ export function createDesktopProfiles(
     refresh,
     closeSecondaries,
     menu: () => ({ activeId, records: snapshot.profiles }),
-    hasRunningSecondaries: () => running().length > 0,
     close: () => {
       closed = true;
       watcher?.close();

@@ -6,7 +6,7 @@ import { createAuthCallback, registerSignInHandlers } from './authCallback';
 import { registerBundleScheme, serveBundle } from './bundleProtocol';
 import { createDesktopProfiles } from './desktopProfiles';
 import { handle, registerDebugModeHandler } from './ipc';
-import { createLinuxProfileBadge } from './linuxProfileBadge';
+import { createLinuxProfileLauncher, linuxProfileDesktopName } from './linuxProfileLauncher';
 import {
   configureMainWindow,
   flushMainWindowState,
@@ -23,6 +23,7 @@ import {
   createProfileRegistry,
   markProfileRunning,
   PRIMARY_PROFILE,
+  profileCommand,
   QUIT_PROFILE,
   selectedProfile,
   spawnProfile,
@@ -68,15 +69,6 @@ if (!refusedUnsandboxed) {
   );
 
   registerBundleScheme();
-
-  if (process.platform === 'linux') {
-    const linuxApp: Pick<Electron.App, 'isPackaged'> & {
-      setDesktopName?: (name: string) => void;
-    } = app;
-    if (typeof linuxApp.setDesktopName === 'function') {
-      linuxApp.setDesktopName('mindroom-chat.desktop');
-    }
-  }
 }
 
 const unpackaged = !app.isPackaged;
@@ -125,6 +117,10 @@ const gotLock = (() => {
     return false;
   }
 })();
+if (gotLock && activeProfileId && process.platform === 'linux') {
+  // Electron uses this ID both for the native window and LauncherEntry badge updates.
+  app.setDesktopName(linuxProfileDesktopName(activeProfileId));
+}
 const distDir =
   unpackaged && process.env.MINDROOM_DESKTOP_DIST
     ? path.resolve(process.env.MINDROOM_DESKTOP_DIST)
@@ -168,14 +164,9 @@ const focusMainWindow = (): void => {
   app.focus({ steal: true });
 };
 
-const linuxBadge =
-  gotLock && process.platform === 'linux'
-    ? createLinuxProfileBadge(primaryUserDataDir, (count) => app.setBadgeCount(count))
-    : undefined;
 const setAppBadge = (count: number): void => {
-  const n = Math.max(0, Math.floor(count));
-  if (linuxBadge) linuxBadge.set(n);
-  else app.setBadgeCount(n);
+  const n = Math.min(0x7fffffff, Math.max(0, Math.floor(count)));
+  app.setBadgeCount(n);
   if (process.platform === 'darwin' && app.dock) {
     app.dock.setBadge(n > 0 ? (n > 99 ? '99+' : String(n)) : '');
   }
@@ -207,6 +198,7 @@ const authCallback = createAuthCallback(notifyAppUrl, focusMainWindow);
 let primaryServices: ReturnType<typeof createPrimaryServices> | undefined;
 let desktopProfiles: ReturnType<typeof createDesktopProfiles> | undefined;
 let appInitialized = false;
+let linuxProfileLauncher: ReturnType<typeof createLinuxProfileLauncher> | undefined;
 
 const prepareForQuit = (): void => {
   if (isQuitting()) return;
@@ -215,27 +207,24 @@ const prepareForQuit = (): void => {
   primaryServices?.quickCapture.flushState();
 };
 
-const launch = (id: string, quit: boolean): void => {
+const profileLaunchOptions = () => ({
+  platform: process.platform,
+  packaged: app.isPackaged,
+  execPath: process.execPath,
+  appPath: app.getAppPath(),
+  appImage: process.env.APPIMAGE,
+  isDeb:
+    app.isPackaged &&
+    process.platform === 'linux' &&
+    fs.existsSync(path.join(process.resourcesPath, 'package-type')),
+});
+const launch = async (id: string, quit: boolean): Promise<void> => {
   if (id === activeProfileId && !quit) {
     focusMainWindow();
   } else if (telemetry && process.env.MINDROOM_DESKTOP_LAUNCH_PROFILES !== '1') {
     telemetry.profileLaunches.push({ id, quit });
   } else {
-    spawnProfile(
-      {
-        platform: process.platform,
-        packaged: app.isPackaged,
-        execPath: process.execPath,
-        appPath: app.getAppPath(),
-        appImage: process.env.APPIMAGE,
-        isDeb:
-          app.isPackaged &&
-          process.platform === 'linux' &&
-          fs.existsSync(path.join(process.resourcesPath, 'package-type')),
-      },
-      id,
-      quit
-    );
+    await spawnProfile(profileLaunchOptions(), id, quit);
   }
 };
 
@@ -333,11 +322,31 @@ const initializeApp = (): void => {
       return;
     }
   }
+  if (profiles && !isPrimaryProfile && process.platform === 'linux' && (app.isPackaged || isTest)) {
+    const xdgData = process.env.XDG_DATA_HOME;
+    linuxProfileLauncher = createLinuxProfileLauncher(
+      activeProfileId,
+      isTest
+        ? path.join(primaryUserDataDir, 'xdg-data')
+        : xdgData && path.isAbsolute(xdgData)
+          ? xdgData
+          : path.join(app.getPath('home'), '.local', 'share'),
+      registry.profileDir(activeProfileId),
+      profileCommand(profileLaunchOptions(), activeProfileId, false)
+    );
+  }
   const applyProfileIcon = (): void => {
-    const image = profiles?.active().image;
-    if (!image) return;
-    if (process.platform === 'darwin') app.dock?.setIcon(image);
-    if (process.platform === 'linux') getMainWindow()?.setIcon(image);
+    const active = profiles?.active();
+    if (!active?.image) return;
+    if (process.platform === 'darwin') app.dock?.setIcon(active.image);
+    if (process.platform === 'linux') {
+      getMainWindow()?.setIcon(active.image);
+      try {
+        linuxProfileLauncher?.update(active.name, active.image.toPNG());
+      } catch (error) {
+        console.warn('[desktop profiles] Could not update Linux launcher:', error);
+      }
+    }
   };
 
   let debugModeEnabled = false;
@@ -358,11 +367,10 @@ const initializeApp = (): void => {
         onRestartToUpdate: () => void updates?.install(),
         onQuickCapture: () => primaryServices?.quickCapture.toggle(),
         onOpenProfile: (id) => {
-          try {
-            profiles?.open(id);
-          } catch (error) {
-            console.error('[desktop profiles]', error);
-          }
+          void profiles?.open(id).catch((error: unknown) => {
+            console.error('[desktop profiles] Could not open profile:', error);
+            dialog.showErrorBox('MindRoom Profiles', 'Could not open the desktop profile.');
+          });
         },
         onManageProfiles: () => openMainWindowSurface('open-profiles'),
         onToggleDevTools: () => {
@@ -385,6 +393,7 @@ const initializeApp = (): void => {
       openDesktopAccessSettings: () => openMainWindowSurface('open-desktop-access-settings'),
       prepareForQuit,
       closeSecondaries: profiles?.closeSecondaries,
+      hasRunningSecondaries: () => registry.runningSecondaries().length > 0,
       onUpdateStatusChange: () => {
         rebuildMenu();
         getMainWindow()?.webContents.send('desktop:shell-event', { type: 'update-status' });
@@ -472,8 +481,14 @@ if (gotLock) {
     if (primaryServices?.holdQuit(event)) return;
     primaryServices?.close();
     desktopProfiles?.close();
-    linuxBadge?.close();
-    // Keep running.json until process exit, after Chromium's storage teardown.
+    if (process.platform === 'linux') {
+      setAppBadge(0);
+      try {
+        linuxProfileLauncher?.close();
+      } catch (error) {
+        console.warn('[desktop profiles] Could not remove Linux launcher:', error);
+      }
+    }
     authCallback.close();
   });
   app.on('activate', () => {

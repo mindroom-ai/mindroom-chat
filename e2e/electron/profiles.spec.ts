@@ -5,6 +5,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type ElectronApplication, type Locator } from '@playwright/test';
 import {
+  atomicWrite,
+  createProfileRegistry,
+  runningProfilePid,
+} from '../../electron/main/profiles';
+import {
   assertNoUnexpectedViolations,
   launchDesktop,
   type DesktopSession,
@@ -59,6 +64,7 @@ test('desktop profiles isolate instances and live-sync independent native identi
   test.setTimeout(90_000);
   // Chromium's Unix singleton socket should use short paths on macOS.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-profiles-'));
+  const registry = createProfileRegistry(root);
   let primary: DesktopSession | undefined;
   let secondary: DesktopSession | undefined;
   try {
@@ -86,10 +92,8 @@ test('desktop profiles isolate instances and live-sync independent native identi
       localStorage.setItem('profile-isolation', 'primary');
       return record;
     });
-    if (process.platform === 'linux') {
-      await primary.page.evaluate(() => window.mindroomDesktop?.setBadge(7));
-      await expect.poll(() => badgeCount(primaryApp)).toBe(7);
-    }
+    await primary.page.evaluate(() => window.mindroomDesktop?.setBadge(7));
+    await expect.poll(() => badgeCount(primaryApp)).toBe(7);
     secondary = await launchDesktop({ userData: root, profile: work.id, offline: true });
     const { app: secondaryApp, page: secondaryPage } = secondary;
     await expect(secondaryPage.locator('input[name="serverInput"]')).toBeVisible();
@@ -116,12 +120,22 @@ test('desktop profiles isolate instances and live-sync independent native identi
         };
       })
     ).toEqual({ currentId: work.id, singletonBridgesAbsent: true, storage: null });
+    await expect.poll(() => badgeCount(secondaryApp)).toBe(3);
+    expect(await badgeCount(primaryApp)).toBe(7);
+    const linuxWorkEntry = path.join(
+      root,
+      'xdg-data',
+      'applications',
+      `mindroom-chat-${work.id}.desktop`
+    );
     if (process.platform === 'linux') {
-      // Both windows share one launcher ID. The primary publishes the combined unread count.
-      await expect.poll(() => badgeCount(primaryApp)).toBe(10);
-      expect(await badgeCount(secondaryApp)).toBe(0);
-    } else {
-      await expect.poll(() => badgeCount(secondaryApp)).toBe(3);
+      const desktopName = (app: ElectronApplication) =>
+        app.evaluate(() => process.env.CHROME_DESKTOP);
+      expect(await desktopName(primaryApp)).toBe('mindroom-chat.desktop');
+      expect(await desktopName(secondaryApp)).toBe(path.basename(linuxWorkEntry));
+      expect(fs.readFileSync(linuxWorkEntry, 'utf8')).toContain(
+        `StartupWMClass=mindroom-chat-${work.id}`
+      );
     }
     const menu = await profileMenu(secondaryApp);
     expect(menu).toEqual(
@@ -171,6 +185,26 @@ test('desktop profiles isolate instances and live-sync independent native identi
     const workIcon = await iconApplied(secondaryApp);
     expect(workIcon).toMatch(/^data:image\/png;/);
 
+    // Restoring a different registry with the same revision must refresh all native surfaces.
+    const backup = registry.read();
+    atomicWrite(
+      registry.file,
+      JSON.stringify({
+        ...backup,
+        profiles: backup.profiles.map((profile) =>
+          profile.id === work.id
+            ? { ...profile, name: 'Restored Work', icon: { kind: 'preset', preset: 'emerald' } }
+            : profile
+        ),
+      })
+    );
+    await expect.poll(() => title(secondaryApp)).toBe('(3) MindRoom Chat — Restored Work');
+    await expect(secondaryDialog.getByText('Restored Work', { exact: true })).toBeVisible();
+    await expect
+      .poll(() => profileMenu(secondaryApp))
+      .toContainEqual({ label: 'Restored Work', checked: true });
+    await expect.poll(() => iconApplied(secondaryApp)).not.toBe(workIcon);
+
     // Exercise the real decoder and mask, stubbing only the OS file picker.
     const artwork = path.resolve(
       'ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png'
@@ -196,6 +230,23 @@ test('desktop profiles isolate instances and live-sync independent native identi
     expect(personalIcon).toMatch(/^data:image\/png;/);
     expect(personalIcon).not.toBe(workIcon);
 
+    // Capture ownership from Electron's actual quit event, before the OS process is gone.
+    const workData = registry.profileDir(work.id);
+    const marker = path.join(workData, 'running.json');
+    const observedOnQuit = path.join(root, 'quit-marker.json');
+    const owner = fs.readFileSync(marker, 'utf8');
+    await secondaryApp.evaluate(
+      ({ app }, { marker, observedOnQuit }) => {
+        app.once('quit', () => {
+          const fs = process.getBuiltinModule('node:fs');
+          fs.writeFileSync(
+            observedOnQuit,
+            fs.existsSync(marker) ? fs.readFileSync(marker) : 'missing'
+          );
+        });
+      },
+      { marker, observedOnQuit }
+    );
     // The same argv delivery used during updater coordination reaches only the target profile.
     const secondaryProcess = secondaryApp.process();
     const switches =
@@ -212,10 +263,13 @@ test('desktop profiles isolate instances and live-sync independent native identi
     );
     await expect.poll(() => secondaryProcess.exitCode).toBe(0);
     secondary = undefined;
-    if (process.platform === 'linux') await expect.poll(() => badgeCount(primaryApp)).toBe(7);
-    expect(fs.existsSync(path.join(root, 'profiles', work.id, 'running.json'))).toBe(false);
-    await confirmDelete(primaryDialog, 'Operations');
-    await expect(primaryDialog.getByText('Operations', { exact: true })).toBeHidden();
+    expect(await badgeCount(primaryApp)).toBe(7);
+    if (process.platform === 'linux') expect(fs.existsSync(linuxWorkEntry)).toBe(false);
+    expect(fs.readFileSync(observedOnQuit, 'utf8')).toBe(owner);
+    expect(fs.readFileSync(marker, 'utf8')).toBe(owner);
+    expect(runningProfilePid(workData)).toBeUndefined();
+    await confirmDelete(primaryDialog, 'Restored Work');
+    await expect(primaryDialog.getByText('Restored Work', { exact: true })).toBeHidden();
     await expect(primaryDialog.getByRole('alert')).toBeHidden();
     expect(fs.existsSync(path.join(root, 'profiles', work.id))).toBe(false);
     await expect.poll(() => title(primaryApp)).not.toMatch(/ — Personal$/);

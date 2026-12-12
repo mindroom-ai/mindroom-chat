@@ -1,8 +1,9 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import {
   DESKTOP_PROFILE_PRESETS,
   type DesktopProfileRecord,
@@ -127,17 +128,7 @@ export function runningProfilePid(dir: string): number | null | undefined {
 }
 export const isProfileRunning = (dir: string): boolean => runningProfilePid(dir) !== undefined;
 
-const activeMarkers = new Set<string>();
-let exitHandlerRegistered = false;
-const unlinkMarker = (file: string): void => {
-  try {
-    fs.unlinkSync(file);
-  } catch {
-    // Best effort: a stale marker is ignored once its owner is gone.
-  }
-};
-
-export function markProfileRunning(dir: string, protectShutdown: boolean): () => void {
+export function markProfileRunning(dir: string, protectShutdown: boolean): void {
   fs.mkdirSync(dir, { recursive: true });
   if (protectShutdown) {
     const owner = runningProfilePid(dir);
@@ -145,21 +136,12 @@ export function markProfileRunning(dir: string, protectShutdown: boolean): () =>
       throw new Error('Profile is still shutting down');
     }
   }
-  const file = path.join(dir, 'running.json');
-  atomicWrite(file, JSON.stringify({ pid: process.pid, startId: processStartId(process.pid) }));
-  activeMarkers.add(file);
-  if (!exitHandlerRegistered) {
-    exitHandlerRegistered = true;
-    // Chromium still flushes cookies and DOM storage after Electron's will-quit event.
-    process.on('exit', () => activeMarkers.forEach(unlinkMarker));
-  }
-  let disposed = false;
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    activeMarkers.delete(file);
-    unlinkMarker(file);
-  };
+  // Node's exit event can run before Chromium finishes flushing profile storage. Leave the
+  // marker in place; the next reader checks the owner, and the next launch overwrites it.
+  atomicWrite(
+    path.join(dir, 'running.json'),
+    JSON.stringify({ pid: process.pid, startId: processStartId(process.pid) })
+  );
 }
 
 const waitCell = new Int32Array(new SharedArrayBuffer(4));
@@ -267,7 +249,21 @@ export function createProfileRegistry(primaryDir: string) {
     fs.rmSync(result.target, { recursive: true, force: true });
     return undefined;
   };
-  return { dir, file, profileDir, read, locked, write, remove };
+  const runningSecondaries = (): { id: string; pid: number | null }[] => {
+    try {
+      checkDirectory(dir);
+      // Registry backups can omit a secondary that is still running.
+      return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        if (!entry.isDirectory() || !isSecondaryId(entry.name)) return [];
+        const pid = runningProfilePid(profileDir(entry.name));
+        return pid === undefined ? [] : [{ id: entry.name, pid }];
+      });
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return [];
+    }
+  };
+  return { dir, file, profileDir, read, locked, write, remove, runningSecondaries };
 }
 
 export type ProfileRegistry = ReturnType<typeof createProfileRegistry>;
@@ -298,18 +294,30 @@ export function profileCommand(
     args,
   ];
 }
-export function spawnProfile(options: LaunchOptions, id: string, quit: boolean): void {
+export async function spawnProfile(
+  options: LaunchOptions,
+  id: string,
+  quit: boolean
+): Promise<void> {
   const [command, args] = profileCommand(options, id, quit);
-  spawn(command, args, { detached: true, stdio: 'ignore' })
-    .on('error', (error) => console.error('Could not open desktop profile:', error.message))
-    .unref();
+  if (options.platform === 'darwin' && options.packaged) {
+    // `open` can start successfully but fail to resolve or launch the app bundle.
+    await promisify(execFile)(command, args);
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    spawn(command, args, { detached: true, stdio: 'ignore' })
+      .once('error', reject)
+      .once('spawn', resolve)
+      .unref();
+  });
 }
 export async function autoLaunchProfiles(options: {
   isPrimary: boolean;
   testOrHeadless: boolean;
   optIn: boolean;
   registry: ProfileRegistry;
-  open: (id: string) => void;
+  open: (id: string) => Promise<boolean>;
   isQuitting: () => boolean;
 }): Promise<void> {
   if (!options.isPrimary || (options.testOrHeadless && !options.optIn)) return;
@@ -321,7 +329,11 @@ export async function autoLaunchProfiles(options: {
       isProfileRunning(options.registry.profileDir(id))
     )
       continue;
-    options.open(id);
+    try {
+      await options.open(id);
+    } catch (error) {
+      console.warn('[desktop profiles] Could not auto-launch profile:', error);
+    }
     await delay(200, undefined, { ref: false });
   }
 }

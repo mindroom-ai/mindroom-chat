@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { APP_ORIGIN } from './bundleProtocol';
 import { createDesktopProfiles } from './desktopProfiles';
-import { createProfileRegistry } from './profiles';
+import { atomicWrite, createProfileRegistry, markProfileRunning } from './profiles';
 
 const ipcHandle = vi.hoisted(() =>
   vi.fn<
@@ -56,6 +56,74 @@ it('keeps the last valid active identity when the refreshed registry omits it', 
     profiles.refresh();
     expect(profiles.menu().records.map(({ id }) => id)).toEqual(['default']);
     expect(profiles.active()).toMatchObject({ id: 'work', name: 'Operations', count: 1 });
+  } finally {
+    profiles.close();
+  }
+});
+
+it('refreshes a different backup at the same revision and ignores an identical reload', () => {
+  const onChange = vi.fn();
+  const profiles = createDesktopProfiles(registry, 'work', vi.fn(), onChange);
+  try {
+    const backup = registry.read();
+    backup.profiles = backup.profiles.map((profile) =>
+      profile.id === 'work'
+        ? { ...profile, name: 'Restored', icon: { kind: 'preset', preset: 'crimson' } }
+        : profile
+    );
+    atomicWrite(registry.file, JSON.stringify(backup));
+    profiles.refresh();
+    expect(profiles.active()).toMatchObject({ name: 'Restored', icon: { preset: 'crimson' } });
+    expect(profiles.menu().records).toEqual(backup.profiles);
+    expect(onChange).toHaveBeenCalledOnce();
+
+    atomicWrite(registry.file, JSON.stringify(backup));
+    profiles.refresh();
+    expect(onChange).toHaveBeenCalledOnce();
+  } finally {
+    profiles.close();
+  }
+});
+
+it('defers updates when a restored registry omits a running secondary', async () => {
+  const launch = vi.fn(async () => undefined);
+  const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
+  const dir = registry.profileDir('work');
+  markProfileRunning(dir, true);
+  try {
+    writeProfiles();
+    await expect(profiles.closeSecondaries()).resolves.toBe(false);
+    expect(launch).not.toHaveBeenCalled();
+
+    // The persistent marker is no longer owned once the process is dead.
+    const marker = path.join(dir, 'running.json');
+    fs.writeFileSync(marker, JSON.stringify({ pid: 2_147_483_647, startId: 'old' }));
+    await expect(profiles.closeSecondaries()).resolves.toBe(true);
+    expect(fs.existsSync(marker)).toBe(true);
+    expect(launch).not.toHaveBeenCalled();
+  } finally {
+    profiles.close();
+  }
+});
+
+it('waits for the profile launch result before reporting success over IPC', async () => {
+  const launch = vi.fn(async () => {
+    throw new Error('AppImage not found');
+  });
+  const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
+  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
+  const sender = {
+    mainFrame: senderFrame,
+    isDestroyed: () => false,
+  } as unknown as Electron.WebContents;
+  try {
+    profiles.register(() => [sender]);
+    const [, open] = ipcHandle.mock.calls.find(([channel]) => channel === 'desktop:profiles-open')!;
+    await expect(open({ sender, senderFrame }, 'work')).resolves.toEqual({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+    expect(launch).toHaveBeenCalledExactlyOnceWith('work', false);
   } finally {
     profiles.close();
   }

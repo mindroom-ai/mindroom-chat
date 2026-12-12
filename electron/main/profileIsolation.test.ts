@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createProfileRegistry } from './profiles';
+import { createProfileRegistry, markProfileRunning } from './profiles';
 
 const spies = vi.hoisted(() => ({
   available: vi.fn(() => true),
@@ -11,11 +11,21 @@ const spies = vi.hoisted(() => ({
   accessHandlers: vi.fn(),
   quickCapture: vi.fn(() => ({ toggle: vi.fn() })),
   helper: vi.fn(),
-  updater: vi.fn(() => ({ readyVersion: () => undefined, check: vi.fn(), stop: vi.fn() })),
+  updater: vi.fn(() => ({
+    readyVersion: spies.readyVersion,
+    check: vi.fn(),
+    install: spies.install,
+    stop: vi.fn(),
+  })),
+  readyVersion: vi.fn<() => string | undefined>(),
+  install: vi.fn(),
+  autoUpdater: { autoInstallOnAppQuit: false },
   shortcut: vi.fn(() => true),
   power: vi.fn(),
   nativeUpdateEvent: vi.fn(),
-  ipc: vi.fn<(channel: string) => void>(),
+  ipc: vi.fn<
+    (channel: string, owners: unknown, parse: unknown, run: () => Promise<unknown>) => void
+  >(),
   configure: vi.fn(),
   show: vi.fn(() => ({ isMinimized: () => false })),
 }));
@@ -30,7 +40,7 @@ vi.mock('./helper', () => ({
   resolveHelperPath: () => process.execPath,
 }));
 vi.mock('./updater', () => ({ isUpdaterSupported: () => true, startUpdater: spies.updater }));
-vi.mock('electron-updater', () => ({ autoUpdater: {} }));
+vi.mock('electron-updater', () => ({ autoUpdater: spies.autoUpdater }));
 vi.mock('./authCallback', () => ({
   createAuthCallback: () => ({ close: vi.fn() }),
   registerSignInHandlers: vi.fn(),
@@ -57,7 +67,6 @@ vi.mock('./mainWindow', () => ({
   getMainWindow: () => undefined,
   isQuitting: () => false,
 }));
-// Reuse the real marker module (and its process exit handler) across main-entrypoint reloads.
 vi.mock('./profiles', (importOriginal) => importOriginal());
 vi.mock('./profileIcons', () => ({
   createProfileIcons: () => ({ get: () => ({}), refresh: vi.fn() }),
@@ -67,6 +76,8 @@ const argv = process.argv;
 afterEach(() => {
   process.argv = argv;
   vi.unstubAllEnvs();
+  spies.autoUpdater.autoInstallOnAppQuit = false;
+  spies.readyVersion.mockReset();
   vi.clearAllMocks();
   vi.resetModules();
 });
@@ -82,6 +93,9 @@ function fixture(primary: boolean) {
   });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false,
+    setDesktopName: vi.fn(),
+    setBadgeCount: vi.fn(),
+    getAppPath: () => root,
     setPath: (name: keyof typeof paths, value: string) => {
       paths[name] = value;
     },
@@ -162,6 +176,7 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
     );
     if (!primary) {
       app.emit('will-quit', { preventDefault: vi.fn() });
+      app.emit('quit', {}, 0);
       expect(fs.existsSync(path.join(profileDir, 'running.json'))).toBe(true);
     }
     expect(spies.ipc.mock.calls.map(([channel]) => channel)).toEqual(
@@ -220,6 +235,55 @@ it('refuses a secondary when its registration cannot be verified', async () => {
     expect(lock).not.toHaveBeenCalled();
     expect(spies.show).not.toHaveBeenCalled();
     expect(fs.existsSync(profileDir)).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it.runIf(process.platform === 'linux').each([false, true])(
+  'only lets the AppImage install on quit when no secondary is live (running=%s)',
+  async (running) => {
+    const { app, registry, close } = fixture(true);
+    try {
+      if (running) markProfileRunning(registry.profileDir('work'), true);
+      await import('./index');
+      spies.autoUpdater.autoInstallOnAppQuit = true;
+      // electron-updater registers this after the download finishes.
+      const installOnQuit = vi.fn(() => spies.autoUpdater.autoInstallOnAppQuit);
+      app.on('quit', installOnQuit);
+      app.emit('quit', {}, 0);
+      expect(installOnQuit).toHaveReturnedWith(!running);
+    } finally {
+      close();
+    }
+  }
+);
+
+it('blocks an explicit update until an unlisted secondary has exited', async () => {
+  const { registry, showMessageBox, close } = fixture(true);
+  try {
+    const dir = registry.profileDir('work');
+    markProfileRunning(dir, true);
+    spies.readyVersion.mockReturnValue('2026.12.12');
+    await import('./index');
+    const install = spies.ipc.mock.calls.find(
+      ([channel]) => channel === 'desktop:update-install'
+    )?.[3];
+    expect(install).toBeDefined();
+    await expect(install!()).resolves.toEqual({ ok: false, code: 'PROFILES_OPEN' });
+    expect(spies.install).not.toHaveBeenCalled();
+    expect(showMessageBox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Close the other MindRoom profiles, then restart to install the update.',
+      })
+    );
+
+    fs.writeFileSync(
+      path.join(dir, 'running.json'),
+      JSON.stringify({ pid: 2_147_483_647, startId: 'old' })
+    );
+    await expect(install!()).resolves.toEqual({ ok: true, value: undefined });
+    expect(spies.install).toHaveBeenCalledOnce();
   } finally {
     close();
   }

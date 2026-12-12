@@ -40,6 +40,7 @@ type Options = {
   openDesktopAccessSettings: () => void;
   prepareForQuit: () => void;
   closeSecondaries?: () => Promise<boolean>;
+  hasRunningSecondaries: () => boolean;
   onUpdateStatusChange: () => void;
 };
 
@@ -208,6 +209,7 @@ function createUpdates({
   mainOwners,
   prepareForQuit,
   closeSecondaries,
+  hasRunningSecondaries,
   onUpdateStatusChange,
 }: Options) {
   if (
@@ -227,6 +229,19 @@ function createUpdates({
     activeUpdateHud = undefined;
   };
 
+  if (process.platform === 'linux') {
+    // Run before BaseUpdater's quit listener. Quitting Default must not replace the AppImage
+    // while a secondary could still use its path. Leave the download staged in that case.
+    app.once('quit', () => {
+      if (!autoUpdater.autoInstallOnAppQuit) return;
+      try {
+        if (!hasRunningSecondaries()) return;
+      } catch (error) {
+        console.warn('[updater] Could not check for running profiles:', error);
+      }
+      autoUpdater.autoInstallOnAppQuit = false;
+    });
+  }
   const updater = startUpdater(autoUpdater, onUpdateStatusChange, {
     nativeUpdater: process.platform === 'darwin' ? nativeAutoUpdater : undefined,
     onBeforeInstall: () => {
@@ -258,7 +273,7 @@ function createUpdates({
     if (!updater.readyVersion() || coordinatingUpdate) return false;
     coordinatingUpdate = true;
     try {
-      if (process.platform === 'darwin' && !(await closeSecondaries?.())) {
+      if (!(await closeSecondaries?.())) {
         await showUpdateDialog({
           type: 'warning',
           message: closeSecondaries
