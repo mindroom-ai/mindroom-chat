@@ -35,6 +35,7 @@ import {
   buildThreadActionMenuGroups,
   ThreadActionsMenuContent,
   type ThreadActionMenuItem,
+  type ThreadSidebarPinAction,
 } from './ThreadActionsMenuContent';
 import { ActionDialog } from '../ui/ActionDialog';
 import { describeError } from '../lib/describeError';
@@ -83,6 +84,8 @@ export type ThreadActionsMenuProps = {
   tagsAtTop?: boolean;
   /** Opens directly on this dialog instead of the actions menu. */
   initialDialog?: 'snooze';
+  /** Personal Live dock pin, offered in All threads regardless of room pin permissions. */
+  sidebarPin?: ThreadSidebarPinAction;
 };
 
 type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom';
@@ -117,6 +120,7 @@ export function ThreadActionsMenu({
   shortcutless = false,
   tagsAtTop = false,
   initialDialog,
+  sidebarPin,
   plugins = registeredPlugins,
 }: ThreadActionsMenuProps) {
   const { t } = useTranslation();
@@ -609,6 +613,7 @@ export function ThreadActionsMenu({
     canEditState: tags.canEdit && rootLoaded,
     canPin: pinning.canPin && rootLoaded,
     pinned,
+    sidebarPin,
     ignored,
     isResolved: tags.isResolved,
     snoozed,

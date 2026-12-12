@@ -8,10 +8,13 @@ import {
   type RefObject,
 } from 'react';
 import type { RectCords } from 'folds';
+import { useAtom } from 'jotai';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
+import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
+import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
 import { findCompactCard } from './compactCardKeys';
 import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 
@@ -27,21 +30,33 @@ function LazyThreadActionsMenu(props: ThreadActionsMenuProps) {
   );
 }
 
-function ThreadActionsMenuWithPowerLevels(props: ThreadActionsMenuProps) {
-  const powerLevels = usePowerLevels(props.room);
+/** Both global and space All threads use the card menu outside the room's providers. */
+function CrossRoomThreadActionsMenu(props: ThreadActionsMenuProps) {
+  const { room, rootId } = props;
+  const powerLevels = usePowerLevels(room);
+  const [{ pinnedThreadKeys }, updateSidebar] = useAtom(
+    makeThreadSidebarPreferencesAtom(room.myUserId)
+  );
+  const threadKey = getCrossRoomThreadIndexKey(room.roomId, rootId);
   return (
     <PowerLevelsContextProvider value={powerLevels}>
-      <LazyThreadActionsMenu {...props} />
+      <LazyThreadActionsMenu
+        {...props}
+        sidebarPin={{
+          pinned: pinnedThreadKeys.includes(threadKey),
+          onToggle: () => updateSidebar({ type: 'TOGGLE_PIN', threadKey }),
+        }}
+      />
     </PowerLevelsContextProvider>
   );
 }
 
 export function CompactThreadActionsMenu({
-  providePowerLevels,
+  crossRoom,
   ...props
-}: ThreadActionsMenuProps & { providePowerLevels?: boolean }) {
-  return providePowerLevels ? (
-    <ThreadActionsMenuWithPowerLevels {...props} />
+}: Omit<ThreadActionsMenuProps, 'sidebarPin'> & { crossRoom: boolean }) {
+  return crossRoom ? (
+    <CrossRoomThreadActionsMenu {...props} />
   ) : (
     <LazyThreadActionsMenu {...props} />
   );

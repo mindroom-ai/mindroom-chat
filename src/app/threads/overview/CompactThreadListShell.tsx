@@ -405,7 +405,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           key={`${menuKey}:${menu.initialDialog ?? ''}`}
           room={menuTarget}
           rootId={menu.rootId}
-          providePowerLevels={variant === 'page'}
+          crossRoom={variant === 'page'}
           threadRecord={menuRecord}
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}

@@ -101,11 +101,35 @@ test('startup finds Live and resolved threads without opening their room', async
   await expectListed();
   // The room itself was never opened.
   expect(new URL(page.url()).pathname).toBe('/home/');
-  await page
+  const allThreads = page
     .getByRole('navigation', { name: 'Home', exact: true })
-    .getByRole('link', { name: 'All threads', exact: true })
-    .click();
-  const main = page.getByRole('main');
-  await expect(main.getByText(activeTitle, { exact: true })).toBeVisible();
-  await expect(main.getByText(resolvedTitle, { exact: true })).toBeVisible();
+    .getByRole('link', { name: 'All threads', exact: true });
+  const card = (title: string) =>
+    page.getByRole('main').getByRole('button', { name: `Open thread: ${title}` });
+  await allThreads.click();
+  await expect(card(activeTitle)).toBeVisible();
+  await expect(card(resolvedTitle)).toBeVisible();
+  await page.goBack();
+  await expectListed();
+
+  // A personal sidebar pin remains editable after the thread leaves Live.
+  const row = threadsSection.locator('[data-scroll-anchor]').filter({ hasText: activeTitle });
+  await row.hover();
+  await row.getByRole('button', { name: 'Pin thread', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Unpin thread', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await row.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await expect(row).toHaveCount(0);
+
+  await allThreads.click();
+  await expect(card(activeTitle)).toHaveAccessibleName(/\bresolved\b/i);
+  await card(activeTitle).click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Thread options' });
+  const roomPin = menu.getByRole('menuitem', { name: 'Pin thread', exact: true });
+  await expect(roomPin).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true }).click();
+  await expect(menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
+  await expect(roomPin).toBeVisible();
 });
