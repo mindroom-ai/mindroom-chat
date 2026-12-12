@@ -232,8 +232,9 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
             scroller.evaluate(
               (el, { towardsEnd, pointerY }) => {
                 const list = el.querySelector('[data-timeline-rows]')!.getBoundingClientRect();
+                const fromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
                 return towardsEnd
-                  ? Math.min(el.scrollHeight - el.clientHeight - el.scrollTop, list.bottom - pointerY)
+                  ? Math.min(fromBottom, list.bottom - pointerY)
                   : Math.min(el.scrollTop, pointerY - list.top);
               },
               { towardsEnd: down, pointerY: y }

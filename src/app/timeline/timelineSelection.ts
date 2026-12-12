@@ -198,10 +198,11 @@ const selectionEdgeScroll = (
     if (bottom - top < edge * 2) return stop();
     const offset = Math.max(0, y - bottom + edge) - Math.max(0, top + edge - y);
     const delta = Math.max(-edge, Math.min(edge, offset)) * 0.75;
+    if (!delta) return stop();
     const current = scroll.scrollTop;
     const rows = active.list.inner.getBoundingClientRect();
     const pointerY = Math.max(top + 1, Math.min(y, bottom - 1));
-    if (delta && previousTop === current) {
+    if (previousTop === current) {
       // The previous scroll has landed and the virtualizer has mounted the rows under the
       // pointer.
       const firstY = Math.max(top, rows.top) + 1;

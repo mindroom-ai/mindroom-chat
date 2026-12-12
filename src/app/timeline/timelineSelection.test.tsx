@@ -199,7 +199,9 @@ it.each([false, true])(
     act(() => pointerdown(pressed));
     expect(tile('row-70')).toBeNull();
     expect(selection().anchorNode).toBe(previous);
-    act(() => window.dispatchEvent(new Event('pointerup')));
+    act(() => {
+      window.dispatchEvent(new Event('pointerup'));
+    });
     expect(selection().anchorNode).toBe(previous);
 
     // Once the browser establishes the new anchor, a fast scroll can bridge the new drag
