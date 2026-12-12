@@ -100,6 +100,8 @@ import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspecti
 import * as css from './styles.css';
 import * as copyCss from './MessageCopyActions.css';
 import * as stateCss from './roomStateChange.css';
+import { MessageSaveItem } from './saved/MessageSaveItem';
+import { SavedIndicator } from './saved/SavedIndicator';
 
 type ToolbarActionProps = {
   label: string;
@@ -686,6 +688,17 @@ function MessageMenuContent(props: MessageMenuContentProps) {
             onClose={onClose}
           />
         ),
+        confirmed && !mEvent.status && !mEvent.isRedacted() && (
+          <MessageSaveItem
+            key="save"
+            reference={{
+              room_id: room.roomId,
+              event_id: eventId,
+              thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
+            }}
+            onClose={onClose}
+          />
+        ),
       ],
     },
     {
@@ -1217,6 +1230,7 @@ export function Message({
               })
             }
           />
+          {!grouped && confirmed && <SavedIndicator eventId={eventId} />}
         </Box>
       </Box>
     );
@@ -1515,6 +1529,9 @@ export function Message({
         {toolbarVisible && options}
         {menuPopOut}
         {emojiBoard}
+        {!grouped && confirmed && (embedded || (!showHeader && !compactLayout)) && (
+          <SavedIndicator eventId={eventId} floating />
+        )}
         <MessageInlineCanvasContext value={setInlineCanvasCount}>
           {layout}
         </MessageInlineCanvasContext>

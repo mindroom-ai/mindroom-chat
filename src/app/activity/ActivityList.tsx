@@ -31,7 +31,13 @@ import {
 import { markActivityRowsRead } from './activityActions';
 import { activityShowAutomationsAtom, activityUnreadOnlyAtom } from './activityState';
 import { useActivityRows } from './useActivityRows';
-import { ACTIVITY_TABS, ActivityListHeader, ActivityListTabs } from './ActivityListChrome';
+import {
+  ACTIVITY_TABS,
+  ActivityListHeader,
+  ActivityListTabs,
+  type ActivityView,
+} from './ActivityListChrome';
+import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
 import * as css from './ActivityList.css';
@@ -70,7 +76,8 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
-  const [tab, setTab] = useState<ActivityTab>('all');
+  const [view, setView] = useState<ActivityView>('all');
+  const tab = view === 'saved' ? 'all' : view;
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
@@ -105,7 +112,7 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // The window over the ordinary rows belongs to one filter: a tab or Unread change, automation
   // runs shown or hidden, and the loaded index each start it again at one page, from the first
   // render on. The last two come with the rows, which arrive a commit after their switch.
-  const filterKey = `${tab}:${unreadOnly}:${result.showAutomations}:${loading}`;
+  const filterKey = `${view}:${unreadOnly}:${result.showAutomations}:${loading}`;
   const [paged, setPaged] = useState({ filterKey, limit: PAGE_SIZE });
   if (paged.filterKey !== filterKey) setPaged({ filterKey, limit: PAGE_SIZE });
   const limit = paged.filterKey === filterKey ? paged.limit : PAGE_SIZE;
@@ -218,16 +225,27 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
     void navigate(getActivityInvitesPath());
     onNavigate?.();
   };
-  return (
-    <div className={css.List} data-activity-list={variant}>
+  const chrome = (
+    <>
       <ActivityListHeader
         variant={variant}
+        view={view}
         unreadOnly={unreadOnly}
         onUnreadOnlyChange={setUnreadOnly}
         onMarkAllRead={() => void markActivityRowsRead(mx, rows, hideActivity)}
         onExpand={onExpand}
       />
-      <ActivityListTabs tab={tab} unreadByTab={unreadByTab} onSelectTab={setTab} />
+      <ActivityListTabs tab={view} unreadByTab={unreadByTab} onSelectTab={setView} />
+    </>
+  );
+  return view === 'saved' ? (
+    <div className={css.List} data-activity-list={variant}>
+      {chrome}
+      <SavedList onNavigate={onNavigate} />
+    </div>
+  ) : (
+    <div className={css.List} data-activity-list={variant}>
+      {chrome}
       {shown.length === 0 ? (
         <div className={css.Empty}>
           {/* Before the index scanned the rooms, an empty list says nothing yet. */}

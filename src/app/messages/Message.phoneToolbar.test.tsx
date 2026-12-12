@@ -187,6 +187,21 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('offers Save or Remove from Saved through the phone toolbar menu', async () => {
+    allowMenuFocus();
+    const { mx, text } = await mountMessage();
+    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ version: 1, items: [] });
+    vi.spyOn(mx, 'setAccountDataRaw').mockResolvedValue({});
+    await press(text, 'touch', row());
+    await press(screen.getByRole('button', { name: 'More Options' }), 'touch');
+    fireEvent.click(screen.getByText('Save for later'));
+    await waitFor(() => expect(screen.queryByText('Save for later')).toBeNull());
+    expect(screen.getByRole('img', { name: 'Saved for later' })).toBeTruthy();
+    act(() => row().focus());
+    fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+    expect(screen.getByText('Remove from Saved')).toBeTruthy();
+  });
+
   it.each([MessageLayout.Modern, MessageLayout.Bubble, MessageLayout.Compact])(
     'keeps embedded messages focusable without timeline chrome (layout=%s)',
     async (messageLayout) => {
