@@ -1127,6 +1127,7 @@
         "forget": "Vergeten",
         "forgetHint": "Een computer vergeten verwijdert deze uit de lijst van deze agent zonder de instellingen op die computer te wijzigen.",
         "invalidName": "Gebruik alleen afdrukbare tekens (maximaal 128). Namen mogen niet beginnen met ‘pair:’.",
+        "loadFailed": "Gekoppelde computers konden niet worden geladen.",
         "missingThisMac": "Deze Mac is niet meer aan deze agent gekoppeld. De lokale instellingen zijn nog opgeslagen.",
         "name": "Computernaam",
         "pairAnother": "Een andere Mac koppelen",

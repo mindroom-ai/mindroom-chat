@@ -23,6 +23,7 @@ import {
   DESKTOP_PAIR_INVITE_RESULT_EVENT,
   createPairingNonce,
   derivePairInviteSas,
+  desktopPairingMetadata,
   parseDesktopPairInviteResult,
   parseMacDevicesAccountData,
   type DesktopPairInvite,
@@ -167,9 +168,11 @@ export const relayPairToMac = async (
     deviceId: result.device_id,
     deviceEd25519: result.device_ed25519,
     multiComputer: offer.multi_computer === true,
-    label: result.label ?? targetMacDevice.label,
-    hostname: result.hostname,
-    platform: result.platform,
+    ...desktopPairingMetadata({
+      label: result.label ?? targetMacDevice.label,
+      hostname: result.hostname,
+      platform: result.platform,
+    }),
   };
   const confirmed = await confirmAgentPairing(mx, controller, claimed, signal).catch(
     (error: unknown) => ({ ok: false as const, error: errorMessage(error).slice(0, 1024) })

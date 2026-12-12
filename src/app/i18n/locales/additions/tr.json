@@ -1127,6 +1127,7 @@
         "forget": "Unut",
         "forgetHint": "Bir bilgisayarı unutmak, o bilgisayarın ayarlarını değiştirmeden onu bu ajanın eşleştirme listesinden kaldırır.",
         "invalidName": "Yalnızca yazdırılabilir karakterler kullanın (en fazla 128). Adlar “pair:” ile başlayamaz.",
+        "loadFailed": "Eşleştirilmiş bilgisayarlar yüklenemedi.",
         "missingThisMac": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yerel ayarlar hâlâ kayıtlı.",
         "name": "Bilgisayar adı",
         "pairAnother": "Başka bir Mac eşleştir",

@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps } from 'react';
+import { useId, useRef, useState, type ComponentProps } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Input, Text, color } from 'folds';
 import { InsetField } from '../ui/DialogChrome.css';
@@ -15,7 +15,9 @@ const ComputerAction = (props: ComponentProps<typeof Button>) => (
 );
 
 export type PairedComputersSectionProps = {
-  computers: DesktopPairedComputer[];
+  computers: DesktopPairedComputer[] | null;
+  showEmpty?: boolean;
+  retry?: { onRetry: () => void; pending: boolean };
   localPairingRef?: string;
   disabled: boolean;
   remoteDisabled?: boolean;
@@ -26,6 +28,8 @@ export type PairedComputersSectionProps = {
 
 export function PairedComputersSection({
   computers,
+  showEmpty = true,
+  retry,
   localPairingRef,
   disabled,
   remoteDisabled,
@@ -39,22 +43,41 @@ export function PairedComputersSection({
   const hint = `${id}-hint`;
   const validationId = `${id}-validation`;
   const [edit, setEdit] = useState<{ ref: string; value: string }>();
+  const restoreFocusTo = useRef<string | undefined>(undefined);
+  const closeEditor = (ref: string) => {
+    restoreFocusTo.current = ref;
+    setEdit(undefined);
+  };
   const editedLabel = normalizeDesktopComputerLabel(edit?.value ?? null);
   const rosterActionsDisabled = disabled || remoteDisabled;
+  const rows = computers ?? [];
+  if (rows.length === 0 && !retry && (!showEmpty || !computers)) return null;
   return (
     <Box as="section" direction="Column" gap="200" aria-labelledby={heading}>
       <Text as="h3" size="H5" id={heading}>
         {dt('featureUi.desktopAccess.computers.title', 'Paired computers')}
       </Text>
-      {computers.length === 0 ? (
-        <Text size="T200" priority="300">
-          {dt('featureUi.desktopAccess.computers.empty', 'No paired computers listed.')}
-        </Text>
+      {retry && (
+        <Box alignItems="Center" gap="200" wrap="Wrap">
+          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+            {dt('featureUi.desktopAccess.computers.loadFailed', 'Could not load paired computers.')}
+          </Text>
+          <ComputerAction disabled={disabled || retry.pending} onClick={retry.onRetry}>
+            {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
+          </ComputerAction>
+        </Box>
+      )}
+      {rows.length === 0 ? (
+        !retry && (
+          <Text size="T200" priority="300">
+            {dt('featureUi.desktopAccess.computers.empty', 'No paired computers listed.')}
+          </Text>
+        )
       ) : (
         // Keep list semantics in Safari VoiceOver when list-style is none.
         // eslint-disable-next-line jsx-a11y/no-redundant-roles
         <ul className={css.PairedComputersList} role="list">
-          {computers.map((computer, index) => {
+          {rows.map((computer, index) => {
             const { pairing_ref: ref, label, hostname, device_id: deviceId } = computer;
             const name = label || hostname || deviceId;
             const details = [...new Set([hostname, deviceId])].filter(
@@ -113,7 +136,7 @@ export function PairedComputersSection({
                       event.preventDefault();
                       if (rosterActionsDisabled || editedLabel === undefined) return;
                       void onRename(computer, editedLabel).then((ok) => {
-                        if (ok) setEdit(undefined);
+                        if (ok) closeEditor(ref);
                       });
                     }}
                   >
@@ -155,7 +178,7 @@ export function PairedComputersSection({
                       <ComputerAction
                         fill="None"
                         disabled={disabled}
-                        onClick={() => setEdit(undefined)}
+                        onClick={() => closeEditor(ref)}
                       >
                         {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
                       </ComputerAction>
@@ -165,9 +188,20 @@ export function PairedComputersSection({
                 ) : (
                   <Box gap="100" wrap="Wrap">
                     <ComputerAction
-                      disabled={rosterActionsDisabled}
+                      ref={(button: HTMLButtonElement | null) => {
+                        if (button && restoreFocusTo.current === ref) {
+                          restoreFocusTo.current = undefined;
+                          button.focus();
+                        }
+                      }}
+                      className={css.ComputerRename}
+                      // A successful save restores focus here even while its roster read is pending.
+                      aria-disabled={rosterActionsDisabled || undefined}
+                      tabIndex={rosterActionsDisabled ? -1 : undefined}
                       aria-describedby={nameId}
-                      onClick={() => setEdit({ ref, value: label ?? '' })}
+                      onClick={() => {
+                        if (!rosterActionsDisabled) setEdit({ ref, value: label ?? '' });
+                      }}
                     >
                       {dt('featureUi.desktopAccess.computers.rename', 'Rename')}
                     </ComputerAction>
@@ -179,7 +213,7 @@ export function PairedComputersSection({
           })}
         </ul>
       )}
-      {computers.some((computer) => removeActionFor(computer) === 'forget') && (
+      {rows.some((computer) => removeActionFor(computer) === 'forget') && (
         <Text size="T200" priority="300" id={hint}>
           {dt(
             'featureUi.desktopAccess.computers.forgetHint',

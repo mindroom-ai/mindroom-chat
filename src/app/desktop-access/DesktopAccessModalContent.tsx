@@ -309,7 +309,9 @@ export function DesktopAccessModalContent({
                 { agent: activeAgent.displayName }
               );
 
-  const rosterView = roster && <PairedComputersSection key={activeAgent?.userId} {...roster} />;
+  const rosterView = roster && (
+    <PairedComputersSection key={activeAgent?.userId} {...roster} showEmpty={!!pairedController} />
+  );
 
   const renderContent = () => {
     if (resumeControllerKey && !pairedController) {
@@ -475,7 +477,7 @@ export function DesktopAccessModalContent({
         pairing={busyAction === 'pair'}
         progressText={progressText}
         error={error}
-        roster={roster?.computers.length ? rosterView : undefined}
+        roster={rosterView}
         hasOtherComputer={hasOtherComputer}
         onPair={() => void runPair('full')}
         onLimits={openLimits}

@@ -125,6 +125,8 @@ const strings = <K extends string>(
 
 const DESKTOP_COMPUTER_LABEL_LIMIT = 128;
 const METADATA_KEYS = ['label', 'hostname', 'platform'] as const;
+// The agent reserves this prefix for pairing references.
+const isReservedComputerLabel = (label: string) => /^pair:/i.test(label);
 
 /** Omit unknown metadata and bound values from the OS or the registered Mac picker. */
 export const desktopPairingMetadata = (
@@ -136,7 +138,8 @@ export const desktopPairingMetadata = (
       .slice(0, DESKTOP_COMPUTER_LABEL_LIMIT)
       .join('')
       .trimEnd();
-    if (value && isPrintable(value)) result[key] = value;
+    if (value && isPrintable(value) && (key !== 'label' || !isReservedComputerLabel(value)))
+      result[key] = value;
   }
   return result;
 };
@@ -153,8 +156,7 @@ const metadataText = (raw: unknown, limit = DESKTOP_COMPUTER_LABEL_LIMIT): strin
 export const normalizeDesktopComputerLabel = (label: string | null): string | null | undefined => {
   const value = label?.trim();
   if (!value) return null;
-  // The agent reserves this prefix for pairing references.
-  return /^pair:/i.test(value) ? undefined : metadataText(value);
+  return isReservedComputerLabel(value) ? undefined : metadataText(value);
 };
 
 const parseOptionalMetadata = (

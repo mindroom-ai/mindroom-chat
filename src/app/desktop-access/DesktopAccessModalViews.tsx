@@ -401,7 +401,7 @@ export function DesktopAccessManage({
         <Failure message={error} />
       </div>
       <div className={css.ModalFooter}>
-        {onDisconnect && (!justPaired || restriction || pairingMissing) && (
+        {onDisconnect && (
           <Action
             variant="Critical"
             fill="None"

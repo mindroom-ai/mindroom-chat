@@ -179,6 +179,12 @@ export const PairedComputersList = style([
   { listStyle: 'none', margin: 0, padding: 0 },
 ]);
 
+export const ComputerRename = style({
+  selectors: {
+    '&[aria-disabled="true"]': { opacity: 0.5, cursor: 'default', pointerEvents: 'none' },
+  },
+});
+
 export const PairedComputerText = style({
   flex: '1 1 auto',
   minInlineSize: 0,

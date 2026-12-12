@@ -1107,6 +1107,7 @@
         "forget": "Lupakan",
         "forgetHint": "Melupakan komputer menghapusnya dari daftar pasangan agen ini tanpa mengubah pengaturan pada komputer tersebut.",
         "invalidName": "Gunakan hanya karakter yang dapat dicetak (maksimal 128). Nama tidak boleh diawali dengan “pair:”.",
+        "loadFailed": "Tidak dapat memuat komputer yang dipasangkan.",
         "missingThisMac": "Mac ini tidak lagi dipasangkan dengan agen ini. Pengaturan lokal masih tersimpan.",
         "name": "Nama komputer",
         "pairAnother": "Pasangkan Mac lain",

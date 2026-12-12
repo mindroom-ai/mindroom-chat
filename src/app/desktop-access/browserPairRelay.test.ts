@@ -544,13 +544,21 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(mac.listenerCount()).toBe(0);
   });
 
-  it.each(['local retry', 'blocked', 'partial browser verification', 'hosted custom ID'] as const)(
+  const browserToMacInviteConfirmationCases = [
+    'local retry',
+    'blocked',
+    'partial browser verification',
+    'hosted custom ID',
+    'an older Mac with a reserved registered name',
+  ] as const;
+  it.each(browserToMacInviteConfirmationCases)(
     'completes a browser-to-Mac invite with %s',
     async (mode) => {
       const hostedAgent = mode === 'hosted custom ID';
       const blocked = mode === 'blocked';
       const partial = mode === 'partial browser verification';
       const exhausted = mode === 'local retry';
+      const reservedFallback = mode === 'an older Mac with a reserved registered name';
       const version = exhausted ? 1 : 2;
       const agentName = hostedAgent ? 'studio' : 'general';
       const server = version === 2 ? 'matrix.example.org' : 'mindroom.chat';
@@ -574,7 +582,9 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         macDevice.userId,
         exhausted
           ? undefined
-          : { computer_name: 'Studio Mac', hostname: 'studio.local', platform: 'darwin' }
+          : reservedFallback
+            ? { platform: 'darwin' }
+            : { computer_name: 'Studio Mac', hostname: 'studio.local', platform: 'darwin' }
       );
       if (exhausted) {
         const stopped = {
@@ -698,6 +708,9 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
             expect(message.content).toHaveProperty('label', 'Example Mac');
             expect(message.content).not.toHaveProperty('multi_computer');
             expect(message.content).not.toHaveProperty('hostname');
+          } else if (reservedFallback) {
+            expect(message.content).toMatchObject({ multi_computer: true, platform: 'darwin' });
+            expect(message.content).not.toHaveProperty('label');
           } else {
             expect(message.content).toMatchObject({
               multi_computer: true,
@@ -729,7 +742,11 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const states: RelayPairState[] = [];
       const relayPromise = relayPairToMac(
         browser.mx,
-        { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
+        {
+          device_id: MAC_DEVICE.deviceId,
+          label: reservedFallback ? 'Pair: Office Mac' : 'Example Mac',
+          updated_at: 1_700_000_000_000,
+        },
         agentDevice.userId,
         hostedAgent ? 'z.alice.studio' : agentName,
         (state) => states.push(state)

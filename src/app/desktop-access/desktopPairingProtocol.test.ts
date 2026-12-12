@@ -14,6 +14,7 @@ import {
   controllerKeyOf,
   createPairingNonce,
   derivePairInviteSas,
+  desktopPairingMetadata,
   normalizeDesktopComputerLabel,
   parseDesktopComputersRequest,
   parseDesktopComputersResult,
@@ -572,6 +573,13 @@ describe('multi-computer pairing wire formats', () => {
     expect(normalizeDesktopComputerLabel('  PaIR:office  ')).toBeUndefined();
     expect(normalizeDesktopComputerLabel('pair:')).toBeUndefined();
     expect(normalizeDesktopComputerLabel(' Office pair: desktop ')).toBe('Office pair: desktop');
+    expect(
+      desktopPairingMetadata({
+        label: '  PaIR:office  ',
+        hostname: 'office.local',
+        platform: 'darwin',
+      })
+    ).toEqual({ hostname: 'office.local', platform: 'darwin' });
   });
 
   it('validates editable labels with the same printable and Unicode length rules as the wire', () => {

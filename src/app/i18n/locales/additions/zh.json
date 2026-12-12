@@ -1107,6 +1107,7 @@
         "forget": "忘记",
         "forgetHint": "忘记电脑会将它从此智能体的配对列表中移除，不会更改该电脑上的设置。",
         "invalidName": "只能使用可打印字符（最多 128 个）。名称不能以“pair:”开头。",
+        "loadFailed": "无法加载已配对的计算机。",
         "missingThisMac": "这台 Mac 已不再与此智能体配对。本地设置仍然保留。",
         "name": "电脑名称",
         "pairAnother": "配对另一台 Mac",

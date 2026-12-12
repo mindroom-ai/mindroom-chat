@@ -1147,6 +1147,7 @@
         "forget": "Oublier",
         "forgetHint": "Oublier un ordinateur le retire de la liste de cet agent sans modifier ses réglages.",
         "invalidName": "Utilisez uniquement des caractères imprimables (128 au maximum). Les noms ne peuvent pas commencer par « pair: ».",
+        "loadFailed": "Impossible de charger les ordinateurs associés.",
         "missingThisMac": "Ce Mac n’est plus jumelé à cet agent. Les réglages locaux sont toujours enregistrés.",
         "name": "Nom de l’ordinateur",
         "pairAnother": "Associer un autre Mac",

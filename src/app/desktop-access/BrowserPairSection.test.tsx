@@ -58,7 +58,7 @@ it('pauses roster management during relay, refreshes it on success and can pair 
       onClose={vi.fn()}
       onRelayTargetChange={vi.fn()}
       onPaired={onPaired}
-      roster={makeRoster(computer('CHAT_SPARE'))}
+      roster={makeRoster(computer('HELPER_SPARE'))}
     />
   );
 
@@ -97,7 +97,7 @@ it('shows a roster mutation error even after a relay failed', async () => {
   const props = {
     mx,
     agent,
-    roster: makeRoster(computer('CHAT_TRAVEL')),
+    roster: makeRoster(computer('HELPER_TRAVEL')),
     onClose: vi.fn(),
     onRelayTargetChange: vi.fn(),
   };
@@ -114,26 +114,34 @@ it('shows a roster mutation error even after a relay failed', async () => {
   expect(screen.getByText('Rename failed').getAttribute('role')).toBe('alert');
 });
 
-it('preselects a different Mac not paired to this account when pairing another', async () => {
-  mocks.relay.mockResolvedValueOnce({
-    deviceId: 'HELPER_STUDIO',
-    deviceEd25519: 'key',
-    multiComputer: true,
-  });
-  render(
-    <BrowserPairSection
-      roster={makeRoster(computer('CHAT_TRAVEL'), computer('CHAT_SPARE', '@other:example.org'))}
-      mx={mx}
-      agent={agent}
-      onClose={vi.fn()}
-      onRelayTargetChange={vi.fn()}
-    />
-  );
+it('preselects the next unused Chat session after consecutive successful relays', async () => {
+  for (const deviceId of ['HELPER_STUDIO', 'HELPER_TRAVEL', 'HELPER_SPARE']) {
+    mocks.relay.mockResolvedValueOnce({ deviceId, deviceEd25519: 'key', multiComputer: true });
+  }
+  const props = { mx, agent, onClose: vi.fn(), onRelayTargetChange: vi.fn() };
+  const { rerender } = render(<BrowserPairSection {...props} />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Pair another Mac' }));
-  expect(screen.getByRole('radio', { name: 'Spare Mac' }).getAttribute('aria-checked')).toBe(
-    'true'
+  const first = await screen.findByRole('button', { name: 'Pair another Mac' });
+  rerender(<BrowserPairSection {...props} roster={makeRoster(computer('HELPER_STUDIO'))} />);
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button', { name: 'Send to Travel Mac' }));
+
+  const second = await screen.findByRole('button', { name: 'Pair another Mac' });
+  rerender(
+    <BrowserPairSection
+      {...props}
+      roster={makeRoster(computer('HELPER_STUDIO'), computer('HELPER_TRAVEL'))}
+    />
   );
-  expect(screen.getByRole('button', { name: 'Send to Spare Mac' })).toBeTruthy();
+  fireEvent.click(second);
+  expect(screen.getByRole('radio', { name: 'Spare Mac', checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Send to Spare Mac' }));
+  await screen.findByText('Code is now paired with Spare Mac.');
+  expect(mocks.relay.mock.calls.slice(-3).map(([, mac]) => mac.device_id)).toEqual([
+    'CHAT_STUDIO',
+    'CHAT_TRAVEL',
+    'CHAT_SPARE',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Pair another Mac' })).toBeNull();
 });

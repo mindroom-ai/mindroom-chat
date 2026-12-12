@@ -350,7 +350,8 @@ beforeEach(() => {
   mocks.shellListeners.clear();
   mocks.pairAgentOnThisMac.mockReset();
   mocks.disconnectAgentFromThisMac.mockReset();
-  mocks.listAgentPairedComputers.mockReset().mockRejectedValue(new Error('No roster reply'));
+  // Most tests do not exercise roster reads. Leave them pending; error tests settle explicitly.
+  mocks.listAgentPairedComputers.mockReset().mockReturnValue(new Promise(() => {}));
   mocks.disconnectAgentComputer.mockReset();
   mocks.exchangeOverOlm.mockReset();
   mocks.forgetRemoteAgentComputer.mockReset().mockResolvedValue(undefined);
@@ -2374,8 +2375,10 @@ describe('paired computers in the Desktop Access modal', () => {
     await waitFor(() => expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2));
     expect(region.getByRole('button', { name: 'Forget' })).toHaveProperty('disabled', true);
     expect(
-      region.getByRole('button', { name: 'Rename', description: 'Travel Mac' })
-    ).toHaveProperty('disabled', true);
+      region
+        .getByRole('button', { name: 'Rename', description: 'Travel Mac' })
+        .getAttribute('aria-disabled')
+    ).toBe('true');
 
     const disconnect = region.getByRole('button', { name: 'Disconnect', description: 'Studio' });
     expect(disconnect).toHaveProperty('disabled', false);
@@ -2386,6 +2389,112 @@ describe('paired computers in the Desktop Access modal', () => {
         ACCOUNT_KEY
       );
     });
+  });
+
+  it('revokes local access from the footer before the first post-pair roster arrives', async () => {
+    const access = makeDesktopAccessMock(makeSnapshot());
+    const paired = makeSnapshot({ controllers: [controller] });
+    mockPairAndPush(paired);
+    const { disconnectAgentFromThisMac } = await vi.importActual<
+      typeof import('./desktopComputerManagement')
+    >('./desktopComputerManagement');
+    mocks.disconnectAgentFromThisMac.mockImplementationOnce(disconnectAgentFromThisMac);
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce(roster(travel))
+      .mockReturnValue(new Promise(() => {}));
+    open();
+    expect(within(await findRoster()).getByText('Travel Mac')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow Full Access' }));
+    await waitFor(() => expect(mocks.listAgentPairedComputers).toHaveBeenCalledTimes(2));
+
+    const disconnect = screen.getByRole('button', { name: 'Disconnect' });
+    expect(disconnect).toHaveProperty('disabled', false);
+    await act(async () => {
+      fireEvent.click(disconnect);
+      expect(access.removeController).toHaveBeenCalledExactlyOnceWith(
+        controller.controller_key,
+        ACCOUNT_KEY
+      );
+    });
+  });
+
+  it('shows a failed first roster read rather than an empty roster and can retry', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce({
+        v: 1,
+        nonce: 'test-pairing-nonce',
+        agent_name: 'code',
+        ok: false,
+        error: 'Agent is restarting',
+      })
+      .mockResolvedValueOnce(roster(travel));
+    open();
+
+    const region = within(await findRoster());
+    expect(region.getByRole('alert').textContent).toBe('Could not load paired computers.');
+    expect(region.queryByText('No paired computers listed.')).toBeNull();
+    fireEvent.click(region.getByRole('button', { name: 'Try again' }));
+    expect(await region.findByText('Travel Mac')).toBeTruthy();
+    expect(region.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps stale rows and usable local Disconnect when a refresh fails, and recovers on Retry', async () => {
+    const access = makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+    const { disconnectAgentFromThisMac } = await vi.importActual<
+      typeof import('./desktopComputerManagement')
+    >('./desktopComputerManagement');
+    mocks.disconnectAgentFromThisMac.mockImplementationOnce(disconnectAgentFromThisMac);
+    mocks.disconnectAgentComputer.mockReturnValueOnce(new Promise(() => {}));
+    let finishRetry!: (reply: DesktopComputersResult) => void;
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce(roster(local, travel))
+      .mockRejectedValueOnce(new Error('Agent timed out'))
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRetry = resolve;
+        })
+      );
+    open();
+
+    const region = within(await findRoster());
+    fireEvent.click(region.getByRole('button', { name: 'Forget' }));
+    expect(await region.findByText('Could not load paired computers.')).toBeTruthy();
+    expect(region.getByText('Travel Mac')).toBeTruthy();
+    expect(region.getByRole('button', { name: 'Forget' })).toHaveProperty('disabled', true);
+    const rename = region.getByRole('button', { name: 'Rename', description: 'Travel Mac' });
+    expect(rename.matches(':disabled,[aria-disabled="true"]')).toBe(true);
+    fireEvent.click(rename);
+    expect(region.queryByRole('textbox')).toBeNull();
+    const disconnect = region.getByRole('button', { name: 'Disconnect' });
+    expect(disconnect).toHaveProperty('disabled', false);
+
+    fireEvent.click(region.getByRole('button', { name: 'Try again' }));
+    await act(async () => {
+      fireEvent.click(disconnect);
+      expect(access.removeController).toHaveBeenCalledExactlyOnceWith(
+        controller.controller_key,
+        ACCOUNT_KEY
+      );
+    });
+    await act(async () => finishRetry(roster(local, { ...travel, label: 'Reconnected Mac' })));
+    expect(region.getByText('Reconnected Mac')).toBeTruthy();
+    expect(region.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['Cancel', 'Save'])('returns focus to Rename after %s', async (action) => {
+    makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+    mocks.listAgentPairedComputers
+      .mockResolvedValueOnce(roster(local, travel))
+      .mockReturnValue(new Promise(() => {}));
+    open();
+    const region = within(await findRoster());
+    const rename = () => region.getByRole('button', { name: 'Rename', description: 'Travel Mac' });
+    fireEvent.click(rename());
+    const input = region.getByRole('textbox', { name: 'Computer name' });
+    expect(document.activeElement).toBe(input);
+    await act(async () => fireEvent.click(region.getByRole('button', { name: action })));
+    expect(document.activeElement).toBe(rename());
   });
 
   it('disables Allow Full Access without showing pairing progress during a roster mutation', async () => {

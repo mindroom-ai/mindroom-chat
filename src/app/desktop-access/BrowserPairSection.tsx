@@ -9,7 +9,7 @@ import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { relayPairToMac, useRegisteredMacDevices, type RelayPairState } from './browserPairRelay';
 import { useDesktopT, type RoomMindroomAgent } from './desktopAccessHelpers';
-import { matchesDesktopComputer, type MacDeviceEntry } from './desktopPairingProtocol';
+import type { MacDeviceEntry } from './desktopPairingProtocol';
 import { PairedComputersSection, type PairedComputersSectionProps } from './PairedComputersSection';
 import * as css from './desktopAccess.css';
 
@@ -45,6 +45,8 @@ export function BrowserPairSection({
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>();
   const [relayMac, setRelayMac] = useState<MacDeviceEntry>();
   const [relayState, setRelayState] = useState<BrowserPairState | null>(null);
+  // The relay targets Chat devices, but the agent roster tracks separate helper devices.
+  const [pairedMacs, setPairedMacs] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>();
   const abortRef = useRef<AbortController | null>(null);
@@ -71,17 +73,10 @@ export function BrowserPairSection({
     onRelayTargetChange(undefined);
   };
 
+  const nextMac = macDevices.find((mac) => !pairedMacs.has(mac.device_id));
   const pairAnotherMac = () => {
-    const userId = mx.getUserId();
-    // Exclude the last relay target even when its Chat and helper device IDs differ.
-    const unpairedMac = macDevices.find(
-      (mac) =>
-        mac.device_id !== selectedMac?.device_id &&
-        !roster?.computers.some((computer) =>
-          matchesDesktopComputer(computer, userId, mac.device_id)
-        )
-    );
-    if (unpairedMac) setSelectedDeviceId(unpairedMac.device_id);
+    if (!nextMac) return;
+    setSelectedDeviceId(nextMac.device_id);
     resetRelay();
   };
 
@@ -104,6 +99,7 @@ export function BrowserPairSection({
         controller.signal
       );
       if (controller.signal.aborted) return;
+      setPairedMacs((current) => new Map(current).set(selectedMac.device_id, deviceId));
       setRelayState({ phase: 'paired', deviceId, multiComputer });
       onPaired?.();
     } catch (cause) {
@@ -115,20 +111,23 @@ export function BrowserPairSection({
     }
   };
 
-  const rosterView = roster && roster.computers.length > 0 && (
+  const rosterView = roster && (
     <PairedComputersSection
       {...roster}
+      showEmpty={false}
       disabled={roster.disabled || (relayState !== null && relayState.phase !== 'paired')}
       onRemove={async (computer) => {
         const removed = await roster.onRemove(computer);
-        if (
-          removed &&
-          relayState?.phase === 'paired' &&
-          matchesDesktopComputer(computer, mx.getUserId(), relayState.deviceId)
-        ) {
-          resetRelay();
+        if (!removed) return false;
+        const userId = mx.getUserId();
+        if (computer.device_user_id === userId) {
+          setPairedMacs(
+            (current) => new Map([...current].filter(([, id]) => id !== computer.device_id))
+          );
+          if (relayState?.phase === 'paired' && relayState.deviceId === computer.device_id)
+            resetRelay();
         }
-        return removed;
+        return true;
       }}
     />
   );
@@ -344,22 +343,21 @@ export function BrowserPairSection({
       <div className={css.ModalFooter}>
         {relayState?.phase === 'paired' ? (
           <>
-            {relayState.multiComputer &&
-              macDevices.some((device) => device.device_id !== selectedMac.device_id) && (
-                <Button
-                  type="button"
-                  size="400"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  disabled={rosterBusy}
-                  onClick={pairAnotherMac}
-                >
-                  <Text size="B400">
-                    {dt('featureUi.desktopAccess.computers.pairAnother', 'Pair another Mac')}
-                  </Text>
-                </Button>
-              )}
+            {relayState.multiComputer && nextMac && (
+              <Button
+                type="button"
+                size="400"
+                radii="300"
+                variant="Secondary"
+                fill="Soft"
+                disabled={rosterBusy}
+                onClick={pairAnotherMac}
+              >
+                <Text size="B400">
+                  {dt('featureUi.desktopAccess.computers.pairAnother', 'Pair another Mac')}
+                </Text>
+              </Button>
+            )}
             <Button
               type="button"
               size="400"
