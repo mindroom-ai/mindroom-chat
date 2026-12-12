@@ -47,6 +47,7 @@ import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
 import type { ReplyTiming } from './replyTiming';
 import { LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
+import { today } from '../lib/time';
 import {
   AvatarBase,
   BubbleLayout,
@@ -1168,11 +1169,9 @@ export function Message({
       dismissMenu();
       controls?.openDetails();
     };
-    // Sender name and timestamp sit together at the start of the header row, freeing the end side
-    // for the hover toolbar pill.
     const header = (
       <Box
-        className={css.SenderLine}
+        className={classNames(css.SenderLine, reading && css.ReadingSenderLine)}
         data-message-sender-line=""
         gap="200"
         justifyContent="Start"
@@ -1191,16 +1190,14 @@ export function Message({
         </Username>
         {reading && modelBadge}
         <Box
-          className={classNames(
-            controls && aiRunDetailsTarget,
-            reading && (modelBadge || replyTiming) && css.ReadingTime
-          )}
+          className={classNames(controls && aiRunDetailsTarget, reading && css.ReadingTime)}
           shrink="No"
           alignItems="Center"
         >
           <Time
             ts={mEvent.getTs()}
             compact={compactLayout}
+            stacked={reading}
             timing={replyTiming}
             hour24Clock={hour24Clock}
             dateFormatString={dateFormatString}
@@ -1268,7 +1265,7 @@ export function Message({
             flexDirection: 'column',
           }}
         >
-          {reading && !showHeader && (
+          {reading && (!showHeader || !today(mEvent.getTs())) && (
             <Time
               ts={mEvent.getTs()}
               hour24Clock={hour24Clock}

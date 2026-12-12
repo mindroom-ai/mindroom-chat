@@ -3,6 +3,7 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { InlineBadge } from './agent-run/ModelBadge.css';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -11,11 +12,9 @@ export const MessageBase = style({
 });
 
 const senderTargetPx = 44;
-
 /**
- * Tight wrapper around the sender name and timestamp at the start of the header row so hover
- * toolbar placement measures only the occupied header width. The sender button reserves its touch
- * area in the row so no invisible layer covers links in the first body line.
+ * Outside phone reading, keep the header tight so the hover toolbar measures only its occupied
+ * width. Reserve the sender's touch area in the row without covering links in the body.
  */
 export const SenderLine = style({
   width: 'fit-content',
@@ -31,17 +30,40 @@ globalStyle(`${SenderLine} button`, {
   },
 });
 
-/** Reserve touch targets when timing unfolds, without squeezing a short, fitted header. */
-export const ReadingTime = style({
-  maxInlineSize: `max(80px, calc(100% - ${2 * senderTargetPx}px - 2 * ${config.space.S200}))`,
+/** One header track beside the avatar, with a second row only for a model or duration. */
+export const ReadingSenderLine = style({
+  alignSelf: 'stretch',
+  selectors: {
+    '&&': {
+      display: 'grid',
+      width: '100%',
+      gridTemplateColumns: `minmax(${senderTargetPx}px, 1fr) minmax(0, max-content)`,
+      gridTemplateRows: 'auto',
+      rowGap: 0,
+    },
+    [`&&:has(> ${InlineBadge}, [data-reply-time-part="duration"])`]: {
+      gridTemplateRows: 'auto auto',
+    },
+  },
+  '@media': { '(pointer: coarse)': { minBlockSize: senderTargetPx } },
 });
-globalStyle(`${ReadingTime} time`, {
+globalStyle(`${ReadingSenderLine} > [data-find-searchable="sender"]`, {
+  gridArea: '1 / 1 / -1',
+  justifySelf: 'start',
+  alignSelf: 'stretch',
+  alignItems: 'center',
   maxInlineSize: '100%',
-  minInlineSize: 0,
-  whiteSpace: 'normal',
-  flexWrap: 'wrap',
-  overflowWrap: 'anywhere',
+  // Match the visual center of the avatar, whose wrapper has a 4 px top inset.
+  paddingBlockStart: toRem(4),
 });
+globalStyle(`${ReadingSenderLine}:has(> ${InlineBadge}) > [data-find-searchable="sender"]`, {
+  gridRowEnd: 'span 1',
+  alignItems: 'end',
+  minBlockSize: 0,
+});
+
+/** Let the single time control take one or both rows of the reading header. */
+export const ReadingTime = style({ selectors: { '&&': { display: 'contents' } } });
 
 /** Subtle compact timestamp in the empty avatar column of a hovered follow-up row. */
 export const CollapsedTime = style({
@@ -237,10 +259,12 @@ export const MessageToolbarTime = style({
   paddingInline: config.space.S100,
 });
 
-/** A phone follow-up's time is in its menu, not competing with the toolbar actions for space. */
+/** The menu shows times missing from the phone header and dates that might be clipped there. */
 export const MessageMenuTime = style({
   padding: `${config.space.S100} ${config.space.S200}`,
   fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
 });
 
 /** Hairline vertical divider between sections of the message toolbar. */
