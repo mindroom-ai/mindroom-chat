@@ -27,7 +27,7 @@ import {
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from './cacheStoreEvents';
-import { readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
+import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import { buildMetaKey } from './cacheStoreSchema';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import { loadCachedThreadSnapshot } from '../eventRepository';
@@ -114,7 +114,7 @@ describe('All threads checkpoint', () => {
     ).not.toContain(GATE);
   });
 
-  it('ignores incompatible identity and schema, and falls back with no storage', async () => {
+  it('distinguishes invalid identity and schema from unavailable storage', async () => {
     await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
       store.put({
         metaKey: buildMetaKey(ORCHARD, SCOPE),
@@ -125,7 +125,9 @@ describe('All threads checkpoint', () => {
     );
     expect((await load(ORCHARD)).facts.size).toBe(0);
     vi.stubGlobal('indexedDB', undefined);
-    expect((await loadAllThreadsCheckpoint('no-idb', [ORCHARD])).facts.size).toBe(0);
+    await expect(loadAllThreadsCheckpoint('no-idb', [ORCHARD])).rejects.toBeInstanceOf(
+      CacheStoreMetaUnavailableError
+    );
   });
 
   it('replaces one room without blanking its neighbours and fences clears and sign-out', async () => {

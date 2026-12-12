@@ -8,7 +8,10 @@ import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../.
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
-import { decryptDetachedEvents, loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
+import {
+  decryptDetachedEvents,
+  loadCachedThreadRootsByIds,
+} from '../../event-store/cache/eventRepository';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { createIsKnownRedacted } from '../../matrix/eventRevision';
 import { resolveMessageEdits } from '../../matrix/room';

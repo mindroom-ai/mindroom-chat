@@ -67,9 +67,7 @@ export const createAllThreadsRoomSnapshot = (
   facts: readonly AllThreadsFact[] = []
 ) => {
   const { fence, sessionId, roomId } = lease;
-  const rows = new Map<string, AllThreadsRow>(
-    facts.map((fact) => [fact.id, { fact }])
-  );
+  const rows = new Map<string, AllThreadsRow>(facts.map((fact) => [fact.id, { fact }]));
   let version = lease.version;
   let saved: string | undefined = JSON.stringify(facts);
   const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
@@ -81,7 +79,12 @@ export const createAllThreadsRoomSnapshot = (
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         if (!valid) rows.delete(id);
-        else rows.set(id, { fact: valid, local: scrubAllThreadsLocalEvents(local, removed), replies: valid === fact ? replies : undefined });
+        else
+          rows.set(id, {
+            fact: valid,
+            local: scrubAllThreadsLocalEvents(local, removed),
+            replies: valid === fact ? replies : undefined,
+          });
       });
       saved = undefined;
     }

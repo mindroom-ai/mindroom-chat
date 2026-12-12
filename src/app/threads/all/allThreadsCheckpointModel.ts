@@ -28,7 +28,11 @@ import {
   getThreadSummaryReplyThrough,
 } from '../../matrix/client/unopenedThreadEdits';
 import { hasCheckpointThreadEvidence, preferCheckpointEvent } from './allThreadsCheckpointWindow';
-import { scrubAllThreadsLocalEvents, type AllThreadsLocalEvents, type AllThreadsRow } from './allThreadsRoomSnapshot';
+import {
+  scrubAllThreadsLocalEvents,
+  type AllThreadsLocalEvents,
+  type AllThreadsRow,
+} from './allThreadsRoomSnapshot';
 import { scrubAllThreadsFact, type AllThreadsFact } from '../../event-store/cache/eventRepository';
 import {
   isNestedThreadReplyEvent,
@@ -89,9 +93,7 @@ const replyEvidence = (
       ? { count: fact.replyCount, through: point === true ? undefined : point }
       : undefined;
   const summary = complete ? undefined : reconcileThreadReplyCount(thread, retained, previous);
-  const confirmed = complete
-    ? visible.filter((event) => event.status === null)
-    : undefined;
+  const confirmed = complete ? visible.filter((event) => event.status === null) : undefined;
   const exactCount = confirmed?.length ?? summary?.count;
   const through = confirmed ? latestThreadReplyPoint(confirmed) : summary?.through;
   const serverReply = summary?.serverReply;
@@ -289,7 +291,8 @@ export const createCheckpointRoomReader = (
   ): CheckpointProjection => {
     const id = retainedFact?.id ?? live!.threadRootId;
     const fact = retainedFact && scrubAllThreadsFact(retainedFact, gone);
-    if ((retainedFact ? !fact : gone(id)) || detachedEvents?.root?.isRedacted()) return { removed: true };
+    if ((retainedFact ? !fact : gone(id)) || detachedEvents?.root?.isRedacted())
+      return { removed: true };
     const restored = scrubAllThreadsLocalEvents(detachedEvents, gone);
     const thread = room.getThread(id);
     const visible = getPreferredVisibleThreadReplyEvents(thread);
@@ -415,43 +418,43 @@ export const createCheckpointRoomReader = (
     let entry = live;
     if (fact || exactCount !== undefined) {
       const projected = buildCrossRoomThreadIndexEntry({
-      room,
-      threadRootId: id,
-      threadRootEvent: staleRoot ? null : (root ?? null),
-      currentUserId: userId,
-      summaryInfo,
-      ...snapshot(id),
-      evidence: {
-        rootSender,
-        rootTs,
-        unread,
-        exactReplyCount: exactCount,
-        replyCount: fact?.replyCount,
-        indexed,
-        activity: decreased ? undefined : fact?.activity,
-        involved,
-        forUser,
-        people: ownReply ? [userId] : retained?.people,
-        participants: retained?.participants,
-        preview: {
-          threadBundle,
-          root: saved && { text: saved.root, edit: fact?.rootEdit },
-          detachedReply: detached,
-          reply:
-            !superseded && saved?.preview && fact?.replyId
-              ? {
-                  text: saved.preview,
-                  ts: fact?.replyTs,
-                  senderId: saved.latestSender,
-                  source: { eventId: fact?.replyId, edit: fact?.replyEdit, encrypted: false },
-                }
+        room,
+        threadRootId: id,
+        threadRootEvent: staleRoot ? null : (root ?? null),
+        currentUserId: userId,
+        summaryInfo,
+        ...snapshot(id),
+        evidence: {
+          rootSender,
+          rootTs,
+          unread,
+          exactReplyCount: exactCount,
+          replyCount: fact?.replyCount,
+          indexed,
+          activity: decreased ? undefined : fact?.activity,
+          involved,
+          forUser,
+          people: ownReply ? [userId] : retained?.people,
+          participants: retained?.participants,
+          preview: {
+            threadBundle,
+            root: saved && { text: saved.root, edit: fact?.rootEdit },
+            detachedReply: detached,
+            reply:
+              !superseded && saved?.preview && fact?.replyId
+                ? {
+                    text: saved.preview,
+                    ts: fact?.replyTs,
+                    senderId: saved.latestSender,
+                    source: { eventId: fact?.replyId, edit: fact?.replyEdit, encrypted: false },
+                  }
+                : undefined,
+            sender: saved?.latestSender
+              ? { id: saved.latestSender, name: saved.senderName }
               : undefined,
-          sender: saved?.latestSender
-            ? { id: saved.latestSender, name: saved.senderName }
-            : undefined,
+          },
         },
-      },
-    })!;
+      })!;
       // Signals also serve live-only consumers; don't alias a live generation.
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
@@ -461,13 +464,22 @@ export const createCheckpointRoomReader = (
     const pointersOnly = encrypted || localTitle?.isEncrypted() || p.replySource?.encrypted;
     const title = p.summaryInfo;
     const titleTs = fact?.titleTs ?? (localTitle && getThreadSummaryEventInfo(localTitle)?.eventTs);
-    const keepTitle = pointersOnly && !omissionProvesZero && keepsPointer(
-      fact?.titleId, titleTs, title?.eventId, title?.eventTs, (title?.eventTs ?? 0) - (titleTs ?? 0)
-    );
-    const candidate = p.replySource || !pointersOnly
-      ? presentationReply(p)
-      : { replyId: evidence.fallbackReply?.eventId, replyTs: evidence.fallbackReply?.ts };
-    const reply = pointersOnly && !superseded && keepsReply(fact, candidate, detached) ? fact : candidate;
+    const keepTitle =
+      pointersOnly &&
+      !omissionProvesZero &&
+      keepsPointer(
+        fact?.titleId,
+        titleTs,
+        title?.eventId,
+        title?.eventTs,
+        (title?.eventTs ?? 0) - (titleTs ?? 0)
+      );
+    const candidate =
+      p.replySource || !pointersOnly
+        ? presentationReply(p)
+        : { replyId: evidence.fallbackReply?.eventId, replyTs: evidence.fallbackReply?.ts };
+    const reply =
+      pointersOnly && !superseded && keepsReply(fact, candidate, detached) ? fact : candidate;
     const showReply = exactCount !== 0 && reply?.replyId !== title?.eventId;
     const next: AllThreadsFact = {
       id,
@@ -476,7 +488,10 @@ export const createCheckpointRoomReader = (
       senderId: entry.rootSenderId ?? rootSender,
       rootTs: entry.rootTs ?? rootTs,
       unread: !pointersOnly || rootSender ? entry.isUnread : undefined,
-      rootEdit: pointersOnly && compareReplacementRevision(p.rootEdit, fact?.rootEdit) < 0 ? fact?.rootEdit : p.rootEdit,
+      rootEdit:
+        pointersOnly && compareReplacementRevision(p.rootEdit, fact?.rootEdit) < 0
+          ? fact?.rootEdit
+          : p.rootEdit,
       titleId: keepTitle ? fact?.titleId : title?.eventId,
       titleTs: keepTitle ? fact?.titleTs : title?.eventTs,
       titleEditId: keepTitle ? fact?.titleEditId : title?.replacingEventId,
@@ -484,20 +499,40 @@ export const createCheckpointRoomReader = (
       replyTs: showReply ? reply?.replyTs : undefined,
       replyEdit: showReply ? reply?.replyEdit : undefined,
       confirmedCount: exactCount !== undefined ? (evidence.through ?? true) : undefined,
-      replyCount: exactCount ?? (!pointersOnly || liveRoot || !indexed || fact?.replyCount !== undefined ? status.replyCount : undefined),
+      replyCount:
+        exactCount ??
+        (!pointersOnly || liveRoot || !indexed || fact?.replyCount !== undefined
+          ? status.replyCount
+          : undefined),
     };
     if (pointersOnly) {
       // Only a wire sender and direct relation can prove authorship, never a decrypted mention.
       if (next.senderId !== room.myUserId && exactCount !== 0) {
         const own = (event?: MatrixEvent) => ownEncryptedReplyId(room, id, event);
-        next.ownReplyId = visible.findLast(own)?.getId() ?? (!complete ? own(summaryReply) : undefined) ?? own(detached) ?? (evidence.keepOwnReply ? fact?.ownReplyId : undefined);
+        next.ownReplyId =
+          visible.findLast(own)?.getId() ??
+          (!complete ? own(summaryReply) : undefined) ??
+          own(detached) ??
+          (evidence.keepOwnReply ? fact?.ownReplyId : undefined);
       }
       if (next.unread) {
         const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
-        next.unreadReplyTs = (unreadReply && getThreadReplyActivityTs(unreadReply, getFinishingEdit(unreadReply, thread))) ?? (!superseded ? fact?.unreadReplyTs : undefined);
+        next.unreadReplyTs =
+          (unreadReply &&
+            getThreadReplyActivityTs(unreadReply, getFinishingEdit(unreadReply, thread))) ??
+          (!superseded ? fact?.unreadReplyTs : undefined);
       }
     } else {
-      const participation = plaintextParticipation(room, missingRoot ? undefined : root, withDetachedReply(visible, detached), saved, replyParticipation, summaryReply, complete, threadBundle);
+      const participation = plaintextParticipation(
+        room,
+        missingRoot ? undefined : root,
+        withDetachedReply(visible, detached),
+        saved,
+        replyParticipation,
+        summaryReply,
+        complete,
+        threadBundle
+      );
       if (participation.replyParticipation?.senderId === room.myUserId)
         next.ownReplyId = participation.replyParticipation.eventId;
       next.presentation = {
@@ -508,11 +543,15 @@ export const createCheckpointRoomReader = (
         title,
         root: p.rootPreviewText,
         preview: next.replyId ? p.latestReplyPreviewText : undefined,
-        senderName: (p.lastSenderId ? getMemberDisplayName(room, p.lastSenderId) : undefined) ??
-          (p.lastSenderId === saved?.latestSender ? saved?.senderName : undefined) ?? p.lastSenderDisplayName,
+        senderName:
+          (p.lastSenderId ? getMemberDisplayName(room, p.lastSenderId) : undefined) ??
+          (p.lastSenderId === saved?.latestSender ? saved?.senderName : undefined) ??
+          p.lastSenderDisplayName,
       };
     }
-    const signals = (local || thread) && getThreadSignalsReader(room.client).read(room, entry, userId, now, local);
+    const signals =
+      (local || thread) &&
+      getThreadSignalsReader(room.client).read(room, entry, userId, now, local);
     const waitingIds = new Set<string>();
     if (signals?.pendingQuestion) waitingIds.add(signals.pendingQuestion.eventId);
     if (signals?.pendingApproval) waitingIds.add(signals.pendingApproval.eventId);
@@ -532,7 +571,10 @@ export const createCheckpointRoomReader = (
       next: {
         fact: fact && arePlainValuesEqual(fact, valid) ? fact : valid,
         // Never reintroduce a displaced preview through a still-held waiting event.
-        local: superseded && restored ? { ...restored, reply: detached, waiting, title: localTitle } : restored,
+        local:
+          superseded && restored
+            ? { ...restored, reply: detached, waiting, title: localTitle }
+            : restored,
         replies: evidence.observation,
       },
     };

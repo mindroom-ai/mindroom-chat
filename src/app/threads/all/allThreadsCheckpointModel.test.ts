@@ -164,7 +164,9 @@ it('takes the surviving server preview instead of a detached reply after a count
     root: emptyRoot,
     reply: detached,
   }).entry!;
-  expect(createCheckpointRoomReader(emptyRoom, ME)(saved, empty).next?.fact.replyId).toBeUndefined();
+  expect(
+    createCheckpointRoomReader(emptyRoom, ME)(saved, empty).next?.fact.replyId
+  ).toBeUndefined();
   expect(matchesThreadPeopleFilter(afterLastReply.threadRecord, [ME])).toBe(false);
 });
 

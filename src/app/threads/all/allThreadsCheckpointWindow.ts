@@ -155,7 +155,10 @@ export const readCheckpointWindow = async (
     hydrateCachedEvents({ room, events: valid });
     // The window retains only readable copies. Unlike Home it has no subsequent key listener.
     const batchLife = new AbortController();
-    const copies = valid.flatMap((event) => [event, ...(event.replacingEvent() ? [event.replacingEvent()!] : [])]);
+    const copies = valid.flatMap((event) => [
+      event,
+      ...(event.replacingEvent() ? [event.replacingEvent()!] : []),
+    ]);
     await decryptDetachedEvents(mx, copies, batchLife.signal);
     batchLife.abort();
     const events = new Map<string, MatrixEvent>();

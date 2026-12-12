@@ -69,7 +69,9 @@ export const useJoinedRoomThreadLists = (
     if (waiting.length === 0) return undefined;
     const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
     // Cold placement may arrive after discovery starts. Reorder only work not yet requested.
-    const firstPages = breadthFirst ? waiting.filter((room) => !roomThreadListHasFirstPage(room)) : [];
+    const firstPages = breadthFirst
+      ? waiting.filter((room) => !roomThreadListHasFirstPage(room))
+      : [];
     let ranked: readonly string[] | undefined;
     const prioritize = () => {
       if (ranked === priority.current) return;

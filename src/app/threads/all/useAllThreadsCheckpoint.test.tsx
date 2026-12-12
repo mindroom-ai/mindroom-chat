@@ -61,6 +61,7 @@ import {
   saveAllThreadsFacts,
   saveAllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
+import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils';
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -832,7 +833,8 @@ it.each(['catalogue', 'viewport'])(
       anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 12 }],
     });
     const error = new Error('IDB read failed');
-    if (failure === 'viewport') vi.spyOn(windowReader, 'readCheckpointWindow').mockRejectedValueOnce(error);
+    if (failure === 'viewport')
+      vi.spyOn(windowReader, 'readCheckpointWindow').mockRejectedValueOnce(error);
     else vi.spyOn(meta, 'readMetaRecords').mockRejectedValueOnce(error);
     const warm = setup();
     const live = liveBench(warm.roomById.get(ORCHARD)!, '$gate', 'Garden gate');
@@ -843,7 +845,9 @@ it.each(['catalogue', 'viewport'])(
       expect.soft(warm.scrollMemory.get('all')?.scrollTop).toBe(600);
     } else warm.reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] });
     view.unmount();
-    expect.soft(await savedIds(ORCHARD)).toEqual(failure === 'viewport' ? ['$gate', '$root'] : ['$root']);
+    expect
+      .soft(await savedIds(ORCHARD))
+      .toEqual(failure === 'viewport' ? ['$gate', '$root'] : ['$root']);
     const cold = setup();
     render(cold.page(false));
     await screen.findByText(/Orchard bench/);
@@ -851,12 +855,39 @@ it.each(['catalogue', 'viewport'])(
   }
 );
 
-it('starts live discovery while a cold catalogue read is blocked', async () => {
+it('honors a complete listing that arrives before the cold catalogue', async () => {
   const client = setup();
-  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
-  const fetch = vi.spyOn(client.roomById.get(ORCHARD)!, 'fetchRoomThreads').mockResolvedValue(undefined);
-  renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), { wrapper: controllerWrapper(client) });
-  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  const room = client.roomById.get(ORCHARD)!;
+  const old = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const list = new EventTimelineSet(room);
+    list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+    const sets: EventTimelineSet[] = room.threadsTimelineSets;
+    sets.push(list);
+    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      { ...fact('$gone', 'Gone'), indexed: true }, fact('$kept', 'Kept'),
+    ]);
+    const load = eventRepository.loadAllThreadsCheckpoint;
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockImplementationOnce(async (...args) => {
+      await blocked;
+      return load(...args);
+    });
+    const { result, unmount } = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: controllerWrapper(client),
+    });
+    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    release();
+    await waitFor(() => expect(result.current.checkpoint.ready).toBe(true));
+    expect(result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$kept']);
+    unmount();
+    expect(await savedIds(ORCHARD)).toEqual(['$kept']);
+  } finally {
+    Thread.hasServerSideListSupport = old;
+  }
 });
 
 it('keeps all 5001 live cards but saves the latest visible oldest card and position', async () => {
@@ -870,7 +901,10 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   }));
   const view = render(warm.page(false, live));
   await waitFor(() => expect(warm.entries()).toHaveLength(5001));
-  const position = (i: number) => ({ scrollTop: 600, anchors: [{ key: live[i]!.key, offset: 12 }] });
+  const position = (i: number) => ({
+    scrollTop: 600,
+    anchors: [{ key: live[i]!.key, offset: 12 }],
+  });
   act(() => warm.reportViewport(position(1)));
   view.rerender(warm.page(false, [...live]));
   expect(warm.entries()).toHaveLength(5001);
@@ -887,27 +921,38 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
 
-it.each([false, true])('applies a thread receipt without a live thread (parked: %s)', async (parked) => {
-  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    { ...fact('$root', 'Orchard bench'), indexed: true, unread: true, replyTs: 200, replyId: '$reply' },
-  ]);
-  const { mx, roomById, page } = setup();
-  const stop = keepUnthreadedReceiptEvents(mx);
-  try {
-    const view = render(page(false));
-    expect((await screen.findByText('Orchard bench')).dataset.unread).toBe('true');
-    if (parked) view.rerender(page(true));
-    const receipt = new MatrixEvent({
-      type: 'm.receipt',
-      content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
-    });
-    act(() => { mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!); });
-    if (parked) view.rerender(page(false));
-    expect(screen.getByText('Orchard bench').dataset.unread).toBe('false');
-  } finally {
-    stop();
+it.each([false, true])(
+  'applies a thread receipt without a live thread (parked: %s)',
+  async (parked) => {
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        ...fact('$root', 'Orchard bench'),
+        indexed: true,
+        unread: true,
+        replyTs: 200,
+        replyId: '$reply',
+      },
+    ]);
+    const { mx, roomById, page } = setup();
+    const stop = keepUnthreadedReceiptEvents(mx);
+    try {
+      const view = render(page(false));
+      expect((await screen.findByText('Orchard bench')).dataset.unread).toBe('true');
+      if (parked) view.rerender(page(true));
+      const receipt = new MatrixEvent({
+        type: 'm.receipt',
+        content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+      });
+      act(() => {
+        mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!);
+      });
+      if (parked) view.rerender(page(false));
+      expect(screen.getByText('Orchard bench').dataset.unread).toBe('false');
+    } finally {
+      stop();
+    }
   }
-});
+);
 
 it('refreshes sender labels and capture only in the room whose members loaded', async () => {
   const { mx, page, entry, roomById } = setup(false, '', true);
@@ -1059,7 +1104,9 @@ it.each(['before', 'after'])(
     expect((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))?.unsigned).toMatchObject(
       bundle(4, removed)
     );
-    expect.soft(await savedRow()).toMatchObject({ replyId: '$survivor', activity: survivor.getTs() });
+    expect
+      .soft(await savedRow())
+      .toMatchObject({ replyId: '$survivor', activity: survivor.getTs() });
     view.unmount();
     const cold = setup(false, '', false, true);
     render(cold.page(false));
@@ -1388,7 +1435,7 @@ it.each(['approved', 'denied'] as const)(
       .getUnfilteredTimelineSet()
       .getLiveTimeline()
       .setPaginationToken(null, Direction.Backward);
-    expect(checkpointModel.replyEvidence(thread).complete).toBe(true);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
     view.rerender(warm.page(false, [liveEntry(room)]));
     const entry = warm.entry(ORCHARD)!;
     expect(entry.isInvolved).toBe(false);
@@ -1911,9 +1958,7 @@ it.each([
             .soft(projection.entry)
             .toMatchObject({ rootSenderId: senderId, isForUser: mentions });
           expect
-            .soft(
-              projection.next?.fact
-            )
+            .soft(projection.next?.fact)
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
           sdkRoot.makeReplaced(
             edit('$sdk-edit', 400, body === '---' ? body : 'Harvest the apples', !mentions)
@@ -2045,9 +2090,11 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
     }
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
     unmount();
-    expect(release.mock.calls.some(([, copies, signal]) =>
-      signal.aborted && copies.some((event) => event.getId() === first)
-    )).toBe(true);
+    expect(
+      release.mock.calls.some(
+        ([, copies, signal]) => signal.aborted && copies.some((event) => event.getId() === first)
+      )
+    ).toBe(true);
   }
 );
 

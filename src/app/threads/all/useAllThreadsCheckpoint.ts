@@ -43,9 +43,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
-import {
-  createCheckpointRoomReader,
-} from './allThreadsCheckpointModel';
+import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import {
   checkpointLocation,
   keyOf,
@@ -57,7 +55,11 @@ import {
   scrollSnapshot,
   storeWindow,
 } from './allThreadsCheckpointWindow';
-import { createAllThreadsRoomSnapshot, type AllThreadsLocalEvents, type AllThreadsRow } from './allThreadsRoomSnapshot';
+import {
+  createAllThreadsRoomSnapshot,
+  type AllThreadsLocalEvents,
+  type AllThreadsRow,
+} from './allThreadsRoomSnapshot';
 
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
@@ -246,7 +248,18 @@ export function useAllThreadsCheckpoint({
       if (!signal.aborted && engine.isStarted()) fallBack(visit);
     });
     return () => restoreWork.abort();
-  }, [mx, paused, retainEdit, roomById, scopeKey, scrollMemory, searchRoomIds, sessionId, unavailable, visit]);
+  }, [
+    mx,
+    paused,
+    retainEdit,
+    roomById,
+    scopeKey,
+    scrollMemory,
+    searchRoomIds,
+    sessionId,
+    unavailable,
+    visit,
+  ]);
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {
@@ -306,7 +319,12 @@ export function useAllThreadsCheckpoint({
         const { fact, local, replies } = row ?? {};
         const summary = room.getThread(id)?.serverThreadSummary;
         let cached = fact && cachedRows.get(fact);
-        if (!cached || cached.live !== live || cached.restored !== local || cached.summary !== summary) {
+        if (
+          !cached ||
+          cached.live !== live ||
+          cached.restored !== local ||
+          cached.summary !== summary
+        ) {
           read ??= createCheckpointRoomReader(room, userId, statusMap);
           cached = { live, restored: local, summary, result: read(fact, live, local, replies) };
           if (fact) cachedRows.set(fact, cached);
@@ -315,7 +333,7 @@ export function useAllThreadsCheckpoint({
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
-        catalogue.push({ key, snapshot, id, row: removed ? undefined : next ?? row });
+        catalogue.push({ key, snapshot, id, row: removed ? undefined : (next ?? row) });
       });
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
@@ -372,27 +390,31 @@ export function useAllThreadsCheckpoint({
   }, [flush, paused, sessionId]);
 
   // Keep the full live projection. Only its bounded, viewport-first subset survives a restart.
-  const commit = useCallback((catalogue: Candidate[], anchors?: readonly string[]) => {
-    let excess: Set<Candidate> | undefined;
-    if (catalogue.length > THREAD_CATALOGUE_LIMIT) {
-      const visible = new Set(anchors);
-      const rank = ({ key, row }: Candidate) => visible.has(key) ? Infinity : row!.fact.activity;
-      const ranked = catalogue.filter(({ row }) => row).sort((a, b) => rank(b) - rank(a));
-      excess = new Set(ranked.slice(THREAD_CATALOGUE_LIMIT));
-    }
-    for (const candidate of catalogue) {
-      const { snapshot, id } = candidate;
-      const { roomId } = snapshot.room;
-      if (!snapshot.current() || visit.rooms.get(roomId) !== snapshot) continue;
-      const rows = snapshot.read();
-      const previous = rows.get(id);
-      const next = excess?.has(candidate) ? undefined : candidate.row;
-      if (next) rows.set(id, next);
-      else rows.delete(id);
-      if (previous?.fact !== next?.fact) visit.dirty.add(roomId);
-    }
-    if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
-  }, [flush, visit]);
+  const commit = useCallback(
+    (catalogue: Candidate[], anchors?: readonly string[]) => {
+      let excess: Set<Candidate> | undefined;
+      if (catalogue.length > THREAD_CATALOGUE_LIMIT) {
+        const visible = new Set(anchors);
+        const rank = ({ key, row }: Candidate) =>
+          visible.has(key) ? Infinity : row!.fact.activity;
+        const ranked = catalogue.filter(({ row }) => row).sort((a, b) => rank(b) - rank(a));
+        excess = new Set(ranked.slice(THREAD_CATALOGUE_LIMIT));
+      }
+      for (const candidate of catalogue) {
+        const { snapshot, id } = candidate;
+        const { roomId } = snapshot.room;
+        if (!snapshot.current() || visit.rooms.get(roomId) !== snapshot) continue;
+        const rows = snapshot.read();
+        const previous = rows.get(id);
+        const next = excess?.has(candidate) ? undefined : candidate.row;
+        if (next) rows.set(id, next);
+        else rows.delete(id);
+        if (previous?.fact !== next?.fact) visit.dirty.add(roomId);
+      }
+      if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
+    },
+    [flush, visit]
+  );
   useLayoutEffect(() => {
     visit.rooms.forEach(({ room }, id) => {
       if (roomById.get(id) !== room) visit.rooms.delete(id);
@@ -427,7 +449,10 @@ export function useAllThreadsCheckpoint({
       if (catalogue && catalogue.length > THREAD_CATALOGUE_LIMIT) {
         const previous = visit.viewport?.anchors;
         if (snapshot.anchors.some(({ key }, i) => !previous?.[i] || keyOf(previous[i]) !== key))
-          commit(catalogue, snapshot.anchors.map(({ key }) => key));
+          commit(
+            catalogue,
+            snapshot.anchors.map(({ key }) => key)
+          );
       }
       void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing)
         .then((changed) => {
