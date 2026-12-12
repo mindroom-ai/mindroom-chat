@@ -7,10 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EXPAND_ALL_LINE_ESTIMATE_PX, ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
-import {
-  readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from './timelineScrollLedgerController';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 
 const ROW_HEIGHT = 100;
 const INTRO_ESTIMATE_PX = 160.5;
@@ -455,9 +453,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     scrollElement.scrollTop = 1300;
     scrollElement.dispatchEvent(new Event('scroll'));
     scrollElement.dispatchEvent(new Event('touchend'));
-    expect(
-      (getVirtualizer() as unknown as { _canWriteScroll: () => boolean })._canWriteScroll()
-    ).toBe(false);
+    expect(canWriteScroll(getVirtualizer())).toBe(false);
 
     render([keys[30]!, ...keys.filter((_, i) => i !== 30)]);
     // Must stay at 1300 during the iOS fling while holding +100px so row $ev-13 stays still.
@@ -467,9 +463,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
 
     // At rest (after the fling tail closes), virtual-core flushes the hold and lands at 1400.
     vi.advanceTimersByTime(500);
-    expect(
-      (getVirtualizer() as unknown as { _canWriteScroll: () => boolean })._canWriteScroll()
-    ).toBe(true);
+    expect(canWriteScroll(getVirtualizer())).toBe(true);
     expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
     expect(scrollElement.scrollTop).toBe(1400);
     expect(getTileTop('$ev-13')! - scrollElement.scrollTop).toBe(0);
@@ -552,9 +546,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
 
     // At rest (after the wheel timer expires), virtual-core flushes the hold and lands at 1400.
     vi.advanceTimersByTime(500);
-    expect(
-      (getVirtualizer() as unknown as { _canWriteScroll: () => boolean })._canWriteScroll()
-    ).toBe(true);
+    expect(canWriteScroll(getVirtualizer())).toBe(true);
     expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
     expect(scrollElement.scrollTop).toBe(1400);
     expect(getTileTop('$ev-13')! - scrollElement.scrollTop).toBe(0);

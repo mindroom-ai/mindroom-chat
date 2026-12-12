@@ -1,8 +1,6 @@
-import { MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
-import { isTrustedAgentSender } from '../../matrix/protocol/untrustedContent';
-import { getThreadSummaryInfo, hasThreadSummary } from '../../matrix/protocol/threadSummary';
+import { MatrixEvent, Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
-import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
+import { getLatestEdit } from '../../matrix/room';
 import { countCacheProbe } from '../cache/cacheProbe';
 
 export type ThreadInitialRenderMode = 'loading' | 'cached' | 'live';
@@ -95,80 +93,6 @@ export const shouldAutoPaginateThreadBack = ({
   showLoadOlder &&
   firstRenderedIndex !== undefined &&
   firstRenderedIndex <= triggerRows;
-
-// Estimate from each message's content rather than a shared average: short
-// messages and folded long messages have substantially different heights.
-// The base and line sizes were calibrated against measured virtualizer tiles;
-// the fold budget tracks CollapsibleMessage's preview with an overlaid control.
-// Tile rectangles exclude inter-row margins, as does the virtualizer cache.
-// MessageBase vertical padding (S100 * 2 = 8px) and Folds T400 line height (22px).
-export const THREAD_ROW_BASE_PX = 8;
-export const THREAD_ROW_BASE_COMPACT_PX = 6;
-export const THREAD_ROW_LINE_PX = 22;
-// CollapsibleMessage previews 11em; its collapsed control adds no row height.
-export const THREAD_ROW_FOLD_CONTENT_LINES = 9;
-export const THREAD_ROW_WRAP_CHARS_PER_LINE = 48;
-// Always-expanded rows (agent replies, legacy summaries) render in full; keep a
-// ceiling high enough for long replies on 390 px phones while bounding abuse.
-export const THREAD_ROW_MAX_ESTIMATED_LINES = 240;
-const THREAD_ROW_BODY_SCAN_CHARS = 16_384;
-
-const estimateBodyLines = (
-  body: string,
-  wrapChars = THREAD_ROW_WRAP_CHARS_PER_LINE,
-  maxLines = THREAD_ROW_MAX_ESTIMATED_LINES
-): number => {
-  const scanned =
-    body.length > THREAD_ROW_BODY_SCAN_CHARS ? body.slice(0, THREAD_ROW_BODY_SCAN_CHARS) : body;
-  let lines = 0;
-  let lineStart = 0;
-  for (let i = 0; i <= scanned.length; i += 1) {
-    if (i === scanned.length || scanned.charCodeAt(i) === 10) {
-      const lineLength = i - lineStart;
-      lines += Math.max(1, Math.ceil(lineLength / wrapChars));
-      lineStart = i + 1;
-      if (lines >= maxLines) return maxLines;
-    }
-  }
-  if (body.length > scanned.length) return maxLines;
-  return Math.min(lines, maxLines);
-};
-
-export const estimateThreadEventRowHeight = (
-  mEvent: MatrixEvent,
-  {
-    compact,
-    wrapChars = THREAD_ROW_WRAP_CHARS_PER_LINE,
-    content: resolvedContent,
-    showsInFull: showsInFullOverride,
-  }: {
-    compact: boolean;
-    wrapChars?: number;
-    content?: Record<string, unknown>;
-    showsInFull?: boolean;
-  }
-): number => {
-  const base = compact ? THREAD_ROW_BASE_COMPACT_PX : THREAD_ROW_BASE_PX;
-  const relationType = mEvent.getRelation()?.rel_type;
-  // Edits and reactions have no tile to measure. Reserve exactly zero
-  // space so a streaming history cannot accumulate phantom scroll height.
-  if (relationType === RelationType.Replace || relationType === RelationType.Annotation) {
-    return 0;
-  }
-  const contentRecord = resolvedContent ?? mEvent.getContent<Record<string, unknown>>();
-  const body = typeof contentRecord.body === 'string' ? trimReplyFromBody(contentRecord.body) : '';
-  // Thread rows render a summary as a one-line marker under the reply before it.
-  if (getThreadSummaryInfo(contentRecord)?.summaryText) return base + THREAD_ROW_LINE_PX;
-  // Always-expanded rows (agent replies and legacy thread summaries) never fold:
-  // plain-text and inline-HTML agent replies render in full.
-  const inFull =
-    showsInFullOverride ??
-    (isTrustedAgentSender(mEvent.getSender(), mEvent.getRoomId?.()) ||
-      hasThreadSummary(contentRecord));
-  const maxLines = inFull ? THREAD_ROW_MAX_ESTIMATED_LINES : THREAD_ROW_FOLD_CONTENT_LINES;
-  const lines = estimateBodyLines(body, wrapChars, maxLines);
-  return base + lines * THREAD_ROW_LINE_PX;
-};
 
 export const isThreadOnlyRoomActivity = (room: Room, mEvt: MatrixEvent): boolean => {
   const mEventId = mEvt.getId();

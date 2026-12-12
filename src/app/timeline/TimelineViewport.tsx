@@ -82,10 +82,10 @@ import {
 import type { ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
-  clearVirtualizerHoldOffset,
   useTimelineScrollLedgerController,
   type WidthReflowControl,
 } from './timelineScrollLedgerController';
+import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';

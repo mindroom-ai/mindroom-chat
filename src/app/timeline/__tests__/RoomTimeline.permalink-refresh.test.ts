@@ -2,6 +2,7 @@ import React from 'react';
 import { RoomEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { readVirtualizerHoldOffset } from '../virtualizerPort';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import {
@@ -1120,7 +1121,7 @@ describe('RoomTimeline', () => {
             await flushAsyncWork(2);
           });
 
-          expect(instance._holdOffset).toBe(0);
+          expect(readVirtualizerHoldOffset(instance)).toBe(0);
           expect(notify).toHaveBeenCalledWith(false);
         } finally {
           await act(async () => {
@@ -1175,7 +1176,7 @@ describe('RoomTimeline', () => {
             await flushAsyncWork(2);
           });
 
-          expect(instance._holdOffset).toBe(-200);
+          expect(readVirtualizerHoldOffset(instance)).toBe(-200);
           expect(notify).not.toHaveBeenCalled();
         } finally {
           await act(async () => {

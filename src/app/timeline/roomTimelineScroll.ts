@@ -23,7 +23,7 @@ import {
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { scrollToBottom } from '../lib/dom';
 import { stopIOSFlick } from '../lib/iosFlickStop';
-import { clearVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 
