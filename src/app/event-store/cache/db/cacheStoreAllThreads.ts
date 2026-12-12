@@ -134,25 +134,23 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
       Array.isArray(columns.panels) && {
         columns: {
           left: columns.left,
-          panels: (columns.panels as unknown[])
-            .slice(0, 5)
-            .flatMap((panel) =>
-              isRecord(panel) &&
-              typeof panel.id === 'string' &&
-              COLUMN_IDS.includes(panel.id) &&
-              isNonnegative(panel.top)
-                ? [
-                    {
-                      id: panel.id,
-                      top: panel.top,
-                      limit:
-                        isNonnegative(panel.limit) && Number.isInteger(panel.limit)
-                          ? Math.min(THREAD_CATALOGUE_LIMIT, panel.limit)
-                          : undefined,
-                    },
-                  ]
-                : []
-            ),
+          panels: (columns.panels as unknown[]).slice(0, 5).flatMap((panel) =>
+            isRecord(panel) &&
+            typeof panel.id === 'string' &&
+            COLUMN_IDS.includes(panel.id) &&
+            isNonnegative(panel.top)
+              ? [
+                  {
+                    id: panel.id,
+                    top: panel.top,
+                    limit:
+                      isNonnegative(panel.limit) && Number.isInteger(panel.limit)
+                        ? Math.min(THREAD_CATALOGUE_LIMIT, panel.limit)
+                        : undefined,
+                  },
+                ]
+              : []
+          ),
         },
       }),
     anchors: (raw.anchors as unknown[])
