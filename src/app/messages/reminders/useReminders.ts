@@ -12,6 +12,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { clientSessions } from '../../computer/clientSessions';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
+import type { MindroomCarrier } from '../../lib/mindroomHttp';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
@@ -93,23 +94,22 @@ async function probeRemindersIsolated(
   const { key, directOrigin } = route;
   if (!route.hasDirect || !directOrigin) return probeReminders(route, signal);
 
-  // Older servers can block reminder CORS while allowing other client routes. Share sign-in only.
-  const directProbe = new MindroomTransport(key, directOrigin, clientSessions(mx, directOrigin));
-  const unbind = onClientClose(mx, () => directProbe.dispose());
+  // Keep probe failures out of shared direct health without bypassing hybrid sign-in failover.
+  const matrixFallback: MindroomCarrier | undefined = route.hasMatrix
+    ? { send: (path, init) => route.send(path, { ...init, carrier: 'matrix' }) }
+    : undefined;
+  const probeRoute = new MindroomTransport(
+    key,
+    directOrigin,
+    clientSessions(mx, directOrigin),
+    matrixFallback
+  );
+  const unbind = onClientClose(mx, () => probeRoute.dispose());
   try {
-    return await probeReminders(directProbe, signal);
-  } catch (error) {
-    if (
-      signal.aborted ||
-      isClientClosed(mx) ||
-      (error instanceof ReminderApiError && error.kind === 'cancelled')
-    )
-      throw error;
-    if (route.hasMatrix) return probeReminders(route, signal, 'matrix');
-    throw error;
+    return await probeReminders(probeRoute, signal);
   } finally {
     unbind();
-    directProbe.dispose();
+    probeRoute.dispose();
   }
 }
 

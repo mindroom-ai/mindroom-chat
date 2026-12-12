@@ -60,6 +60,61 @@ it.each([403, 404, 405])(
   }
 );
 
+const probeOrigin = 'https://api.example.org';
+const sessionsPath = '/api/client-sessions';
+const healthPath = `${sessionsPath}/health`;
+const triggersPath = '/api/client/triggers';
+const remindersPath = '/api/reminders?limit=1';
+
+function directProbeFixture(matrixStatus?: number) {
+  const { mx, client, wrapper } = fixture();
+  onTestFinished(() => markClientClosed(mx));
+  const signIn = vi.spyOn(openidAudience, 'requestAudienceOpenIdToken').mockResolvedValue({
+    access_token: 'fixture-openid',
+    token_type: 'Bearer',
+    matrix_server_name: 'example.org',
+    expires_in: 60,
+  });
+  const signInReply = vi.fn(() =>
+    Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 })
+  );
+  const probeDirect = vi.fn(() => new Response(null, { status: 200 }));
+  const fetchDirect = vi.fn<typeof fetch>(async (input) => {
+    const { pathname, search } = new URL(String(input));
+    const path = pathname + search;
+    if (path === sessionsPath) return signInReply();
+    if (path === healthPath) return Response.json({ status: 'ok', service: 'mindroom' });
+    if (path === triggersPath) return Response.json({ rooms: {} });
+    if (path === remindersPath) return probeDirect();
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchDirect);
+  const sendMatrix = vi
+    .spyOn(MatrixHttpCarrier.prototype, 'send')
+    .mockImplementation(async () => new Response(null, { status: matrixStatus ?? 500 }));
+  const sibling = directMindroomTransport(mx, probeOrigin)!;
+  const route =
+    matrixStatus === undefined
+      ? sibling
+      : mindroomTransport(mx, {
+          directOrigin: probeOrigin,
+          matrix: { scope: 'room', roomId: reminder.room_id },
+        });
+  const readTriggers = () =>
+    fetchClientTriggers(sibling, new AbortController().signal, { skipDirectWhenDown: true });
+  return {
+    client,
+    wrapper,
+    route,
+    signIn,
+    signInReply,
+    probeDirect,
+    fetchDirect,
+    sendMatrix,
+    readTriggers,
+  };
+}
+
 it.each([
   { carrier: 'direct only', matrixStatus: undefined, availability: undefined },
   { carrier: 'hybrid (Matrix 404)', matrixStatus: 404, availability: 'unsupported' },
@@ -67,40 +122,11 @@ it.each([
 ])(
   'keeps sibling direct reads working when a $carrier probe fails CORS',
   async ({ matrixStatus, availability }) => {
-    const { mx, client, wrapper } = fixture();
-    onTestFinished(() => markClientClosed(mx));
-    const origin = 'https://api.example.org';
-    const signIn = vi.spyOn(openidAudience, 'requestAudienceOpenIdToken').mockResolvedValue({
-      access_token: 'fixture-openid',
-      token_type: 'Bearer',
-      matrix_server_name: 'example.org',
-      expires_in: 60,
+    const { client, wrapper, route, signIn, probeDirect, fetchDirect, sendMatrix, readTriggers } =
+      directProbeFixture(matrixStatus);
+    probeDirect.mockImplementation(() => {
+      throw new TypeError('Failed to fetch');
     });
-    const triggersPath = '/api/client/triggers';
-    const remindersPath = '/api/reminders?limit=1';
-    const fetchDirect = vi.fn<typeof fetch>(async (input) => {
-      const { pathname, search } = new URL(String(input));
-      const path = pathname + search;
-      if (path === '/api/client-sessions')
-        return Response.json({ session_token: 'fixture', expires_at: Date.now() / 1000 + 3600 });
-      if (path === triggersPath) return Response.json({ rooms: {} });
-      if (path === remindersPath) throw new TypeError('Failed to fetch');
-      return new Response(null, { status: 404 });
-    });
-    vi.stubGlobal('fetch', fetchDirect);
-    const sendMatrix = vi
-      .spyOn(MatrixHttpCarrier.prototype, 'send')
-      .mockImplementation(async () => new Response(null, { status: matrixStatus ?? 500 }));
-    const sibling = directMindroomTransport(mx, origin)!;
-    const route =
-      matrixStatus === undefined
-        ? sibling
-        : mindroomTransport(mx, {
-            directOrigin: origin,
-            matrix: { scope: 'room', roomId: reminder.room_id },
-          });
-    const readTriggers = () =>
-      fetchClientTriggers(sibling, new AbortController().signal, { skipDirectWhenDown: true });
     await expect(readTriggers()).resolves.toEqual({});
 
     const { result } = renderHook(() => useRemindersAvailability(route), { wrapper });
@@ -117,10 +143,10 @@ it.each([
     expect(result.current).toBe(availability);
     await expect(readTriggers()).resolves.toEqual({});
     expect(signIn).toHaveBeenCalledOnce();
+    const probeRequests =
+      matrixStatus === undefined ? [remindersPath] : [healthPath, remindersPath];
     expect(fetchDirect.mock.calls.map(([input]) => String(input))).toEqual(
-      ['/api/client-sessions', triggersPath, remindersPath, triggersPath].map(
-        (path) => `${origin}${path}`
-      )
+      [sessionsPath, triggersPath, ...probeRequests, triggersPath].map((path) => `${probeOrigin}${path}`)
     );
     if (matrixStatus === undefined) {
       expect(sendMatrix).not.toHaveBeenCalled();
@@ -132,6 +158,33 @@ it.each([
     }
   }
 );
+
+it('falls back to Matrix on direct sign-in 403 without backing off sibling direct reads', async () => {
+  const { route, wrapper, signInReply, probeDirect, sendMatrix, readTriggers } =
+    directProbeFixture(200);
+  signInReply.mockReturnValueOnce(new Response(null, { status: 403 }));
+  const { result } = renderHook(() => useRemindersAvailability(route), { wrapper });
+  await waitFor(() => expect(result.current).toBe('available'));
+  expect(signInReply).toHaveBeenCalledOnce();
+  expect(probeDirect).not.toHaveBeenCalled();
+  expect(sendMatrix).toHaveBeenCalledExactlyOnceWith(
+    remindersPath,
+    expect.objectContaining({ method: 'GET', carrier: 'matrix' })
+  );
+
+  await expect(readTriggers()).resolves.toEqual({});
+  expect(signInReply).toHaveBeenCalledTimes(2);
+});
+
+it('treats a direct reminder endpoint 403 as unsupported without Matrix fallback', async () => {
+  const { route, wrapper, signInReply, probeDirect, sendMatrix } = directProbeFixture(200);
+  probeDirect.mockReturnValueOnce(new Response(null, { status: 403 }));
+  const { result } = renderHook(() => useRemindersAvailability(route), { wrapper });
+  await waitFor(() => expect(result.current).toBe('unsupported'));
+  expect(signInReply).toHaveBeenCalledOnce();
+  expect(probeDirect).toHaveBeenCalledOnce();
+  expect(sendMatrix).not.toHaveBeenCalled();
+});
 
 it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
   vi.useFakeTimers();
