@@ -278,7 +278,11 @@ it('keeps a room pinned while the pass runs', async () => {
     // eslint-disable-next-line no-await-in-loop
     await saveText(`room-${index}`, index);
   }
-  store.__setCacheStoreByteBudgetForTests(1);
+  // The refreshed plan can still reach its target with the pinned room intact.
+  const pinnedBytes = await store.readRoomTextBytes(session, 'room-4');
+  store.__setCacheStoreByteBudgetForTests(
+    Math.ceil(pinnedBytes / store.EVICTION_TARGET_UTILIZATION)
+  );
   const deleteKey = IDBObjectStore.prototype.delete;
   vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function deleteSpy(
     this: IDBObjectStore,
@@ -288,7 +292,10 @@ it('keeps a room pinned while the pass runs', async () => {
     return deleteKey.call(this, key);
   });
   const result = await store.runCacheEvictionIfOverBudget(session);
-  expect(result.evictedRoomIds).toEqual(['room-1', 'room-2', 'room-3']);
+  expect(result).toMatchObject({
+    evictedRoomIds: ['room-1', 'room-2', 'room-3'],
+    underPressure: false,
+  });
   expect(await hasText('room-4')).toBe(true);
 });
 
