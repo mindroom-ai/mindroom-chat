@@ -1468,7 +1468,9 @@ describe('Home', () => {
     selectTab(renderer, 'dms');
     const field = () => renderer.root.findByType('input');
     const row = { 'data-room-nav-item': dm.roomId };
-    act(() => field().props.onChange({ currentTarget: { value: 'Planning' } }));
+    act(() => {
+      field().props.onChange({ currentTarget: { value: 'Planning' } });
+    });
     expect(renderer.root.findAllByProps(row)).toHaveLength(0);
 
     act(() => {
