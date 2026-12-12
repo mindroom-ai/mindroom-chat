@@ -35,12 +35,26 @@ const isReplyOf = (thread: Thread, event: MatrixEvent): boolean =>
   event.getId() !== thread.id && event.isRelation(THREAD_RELATION_TYPE.name);
 
 /** How many replies the thread holds that came after the summary's latest reply. */
-export const countRepliesAfterSummary = (thread: Thread, summary: ThreadSummary): number => {
-  const sent = thread.events.filter((event) => isReplyOf(thread, event) && !event.isRedacted() && event.status === null);
+const countRepliesAfterSummary = (thread: Thread, summary: ThreadSummary): number => {
+  const sent = thread.events.filter((event) => isReplyOf(thread, event) && event.status === null);
   const latestIndex = sent.findIndex((event) => event.getId() === summary.latest_event.event_id);
   if (latestIndex !== -1) return sent.length - latestIndex - 1;
   // The latest reply is not held (a sync gap moved it out of the live timeline): go by time.
   return sent.filter((event) => event.getTs() > summary.latest_event.origin_server_ts).length;
+};
+
+/** A real list reply count plus confirmed replies newer than that observation. */
+export const getListedReplyEvidence = (thread: Thread | null | undefined) => {
+  const listed = thread?.listedThreadSummary;
+  if (!thread || !listed || !Number.isSafeInteger(listed.count) || listed.count < 0) return;
+  const latest = listed.latest_event;
+  const current = readSummary(thread.rootEvent);
+  // A newer bundle with replies we have not seen can outdate the listing. Never lower from it.
+  if (current && latest && current.latest_event.origin_server_ts > latest.origin_server_ts) return;
+  return {
+    count: listed.count + (latest ? countRepliesAfterSummary(thread, listed) : 0),
+    replyId: latest?.event_id,
+  };
 };
 
 /**
@@ -68,17 +82,23 @@ const settleThreadReplyCount = (thread: Thread): boolean => {
  * the thread cards and badges, which show the larger of the thread's count and the summary's, kept
  * showing the old number.
  */
+const withoutRedactedReply = (summary: ThreadSummary | undefined, reply: MatrixEvent) => {
+  const latest = summary?.latest_event;
+  return summary && latest && (reply.getId() === latest.event_id || reply.getTs() <= latest.origin_server_ts)
+    ? { ...summary, count: Math.max(0, summary.count - 1) }
+    : summary;
+};
+
 const removeRedactedReplyFromSummary = (root: MatrixEvent, reply: MatrixEvent): void => {
   const summary = readSummary(root);
-  if (!summary) return;
-  const latest = summary.latest_event;
-  if (reply.getId() !== latest.event_id && reply.getTs() > latest.origin_server_ts) return;
+  const updated = withoutRedactedReply(summary, reply);
+  if (updated === summary) return;
   const unsigned = root.getUnsigned();
   root.setUnsigned({
     ...unsigned,
     'm.relations': {
       ...unsigned['m.relations'],
-      [THREAD_RELATION_TYPE.name]: { ...summary, count: Math.max(0, summary.count - 1) },
+      [THREAD_RELATION_TYPE.name]: updated,
     },
   });
 };
@@ -148,6 +168,7 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
       if (redaction.status || !event.isRelation(THREAD_RELATION_TYPE.name)) return;
       const thread = event.threadRootId ? room.getThread(event.threadRootId) : null;
       if (!thread || event.getId() === thread.id) return;
+      thread.listedThreadSummary = withoutRedactedReply(thread.listedThreadSummary, event);
       new Set([thread.rootEvent, room.findEventById(thread.id)]).forEach(
         (root) => root && removeRedactedReplyFromSummary(root, event)
       );

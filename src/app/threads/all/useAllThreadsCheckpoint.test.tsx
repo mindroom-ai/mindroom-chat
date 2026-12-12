@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventTimelineSet, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Activity, useLayoutEffect } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
 import { resetCacheStoreForTesting } from '../../event-store/cache/db/cacheStoreDb';
 import {
@@ -54,7 +55,10 @@ const setup = (paused = false, freeText = '') => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
   const roomById = new Map([ORCHARD, GARDEN].map((id) => [id, new Room(id, mx, ME)]));
-  roomById.forEach((room) => mx.store.storeRoom(room));
+  roomById.forEach((room) => {
+    room.updateMyMembership(KnownMembership.Join);
+    mx.store.storeRoom(room);
+  });
   const scrollMemory: ScrollAnchorMemory = new Map();
   const noEntries = [] as const;
   const indexed = new Map();
@@ -536,3 +540,47 @@ it.each(['offline', 'missing keys', 'unfiltered'] as const)(
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
   }
 );
+
+
+it('saves during continuous updates and flushes only the dirty latest frame on departure', async () => {
+  const { page, roomById } = setup();
+  const { rerender, unmount } = render(page(false));
+  await screen.findByText('empty');
+  const room = roomById.get(ORCHARD)!;
+  const facts = async () => (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    for (const id of ['$one', '$two', '$three']) {
+      act(() => rerender(page(false, [liveBench(room, id, id)])));
+      act(() => vi.advanceTimersByTime(90));
+    }
+    expect((await facts())?.map(({ id }) => id)).toEqual(['$one', '$two', '$three']);
+    act(() => rerender(page(false, [liveBench(room, '$last', 'Last')])));
+    unmount();
+    expect((await facts())?.map(({ id }) => id)).toEqual(['$one', '$two', '$three', '$last']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['evict', 'leave'] as const)('does not write retained facts back after %s', async (how) => {
+  await save(ORCHARD, 'Old orchard bench');
+  const { page, roomById } = setup();
+  const { rerender, unmount } = render(page(false));
+  await screen.findByText('Old orchard bench');
+  const room = roomById.get(ORCHARD)!;
+  const entry = liveBench(room);
+  rerender(page(false, [entry]));
+  await act(async () => {
+    if (how === 'evict') await clearRoomCachedContent(SESSION, ORCHARD);
+    else {
+      room.updateMyMembership(KnownMembership.Leave);
+      await discardAllThreadsRoom(SESSION, ORCHARD);
+    }
+  });
+  room.resetLiveTimeline('limited', null);
+  rerender(page(false));
+  expect(screen.getByRole('status').textContent).toBe('empty');
+  unmount();
+  expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
+});

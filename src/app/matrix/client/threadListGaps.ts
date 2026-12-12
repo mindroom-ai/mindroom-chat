@@ -108,12 +108,14 @@ const relistSince = async (
       ThreadFilterType.All
     );
     if (isStopped()) return;
-    const roots = page.chunk.map((event) => mapper({ ...event, room_id: room.roomId }));
-    const news = roots.filter((root) => listedActivityTs(root) > knownTs);
-    const loaded = news
+    const news = page.chunk
+      .map((event) => [mapper({ ...event, room_id: room.roomId }), event] as const)
+      .filter(([root]) => listedActivityTs(root) > knownTs);
+    const roots = news.map(([root]) => root);
+    const loaded = roots
       .map((root) => room.getThread(root.getId() ?? ''))
       .filter((thread): thread is Thread => !!thread?.initialEventsFetched);
-    room.processListedThreadRoots(news, false);
+    room.processListedThreadRoots(roots, false, news.map(([, event]) => event));
     // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
     const results = await Promise.allSettled(
@@ -123,7 +125,7 @@ const relistSince = async (
     // A loaded thread's 429 must hold off the relist even if another thread also failed.
     const failure = failures.find(({ reason }) => isRateLimited(reason)) ?? failures[0];
     if (failure) throw failure.reason;
-    if (news.length < roots.length || !page.end || page.end === from) return;
+    if (news.length < page.chunk.length || !page.end || page.end === from) return;
     from = page.end;
   }
 };

@@ -30,7 +30,7 @@ import {
   isUserInvolvedInThread,
 } from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { countRepliesAfterSummary } from '../../matrix/client/threadReplyCounts';
+import { getListedReplyEvidence } from '../../matrix/client/threadReplyCounts';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import {
   getPreferredVisibleThreadReplyEvents,
@@ -55,17 +55,11 @@ const replyEvidence = (room: Room, id: string, live?: CrossRoomThreadIndexEntry)
   const thread = room.getThread(id);
   const listed = getThreadListRoot(room, id);
   const complete = hasLoadedEveryThreadReply(thread);
-  const summary = thread?.listedThreadSummary;
-  const wireLatest = summary?.latest_event?.event_id;
-  const count = summary?.count;
-  const exactCount = complete
-    ? getVisibleThreadMessageCount(thread)
-    : typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
-      ? count + (thread && wireLatest && summary ? countRepliesAfterSummary(thread, summary) : 0)
-      : undefined;
+  const summary = getListedReplyEvidence(thread);
+  const exactCount = complete ? getVisibleThreadMessageCount(thread) : summary?.count;
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
-    (!complete && wireLatest) ||
+    (!complete && summary?.replyId) ||
     live?.threadRecord.presentation.replySource?.eventId ||
     getThreadSummaryReply(thread)?.getId();
   return { exactCount, replyId, complete, listed };
@@ -400,10 +394,10 @@ export const createCheckpointRoomReader = (
           : (saved?.unread ?? fact.unread);
 
     const localTitle = permitted(restored?.title);
-    const local =
-      localRoot || detached || localTitle || waiting?.length
-        ? { root: localRoot, reply: detached, title: localTitle, waiting }
-        : undefined;
+    const detachedRoot = root !== liveRoot ? localRoot : undefined;
+    const local = detachedRoot || detached || localTitle || waiting?.length
+      ? { root: detachedRoot, reply: detached, title: localTitle, waiting }
+      : undefined;
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: id,

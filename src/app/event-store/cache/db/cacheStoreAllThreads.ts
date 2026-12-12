@@ -11,7 +11,7 @@ import {
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
 import { isEncryptedRoom } from './cacheStoreEncryptedRooms';
-import { readMetaRecords, updateMetaRecord } from './cacheStoreMeta';
+import { readMetaRecord, readMetaRecords, updateMetaRecord } from './cacheStoreMeta';
 import { buildMetaKey, type CachedMetaRecord } from './cacheStoreSchema';
 
 export const ALL_THREADS_CHECKPOINT_SCOPE = '__allThreads';
@@ -239,13 +239,13 @@ export const allThreadsFactReferences = (
 // clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
 const roomFences = new Map<
   string,
-  { lease: CacheStoreWriteLease; removed: Set<string>; version: number }
+  { lease: CacheStoreWriteLease; removed: Set<string>; version: number; discarded?: boolean }
 >();
 const roomFence = (lease: CacheStoreWriteLease) => {
   const key = JSON.stringify([lease.sessionId, lease.roomId]);
   const current = roomFences.get(key);
-  if (current && isCacheStoreWriteLeaseCurrent(current.lease)) return current;
-  const next = { lease, removed: new Set<string>(), version: 0 };
+  if (current && !current.discarded && isCacheStoreWriteLeaseCurrent(current.lease)) return current;
+  const next = { lease, removed: new Set<string>(), version: 0, discarded: false };
   if (isCacheStoreWriteLeaseCurrent(lease)) roomFences.set(key, next);
   return next;
 };
@@ -270,6 +270,22 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
   return { ...lease, fence, version: fence.version };
 };
 
+const notifyRemoval = (sessionId: string) => {
+  versions.set(sessionId, (versions.get(sessionId) ?? 0) + 1);
+  subscribers.get(sessionId)?.forEach((notify) => notify());
+};
+
+/** Leaving a room invalidates its reopen facts, not the user's other offline data. */
+export const discardAllThreadsRoom = async (sessionId: string, roomId: string) => {
+  const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
+  fence.discarded = true;
+  const removal = updateMetaRecord(sessionId, roomId, ALL_THREADS_CHECKPOINT_SCOPE, (_row, store) => {
+    store.delete(buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE));
+  });
+  notifyRemoval(sessionId);
+  await removal.catch(() => undefined);
+};
+
 const dependsOn = (fact: AllThreadsFact, ids: ReadonlySet<string>) =>
   allThreadsFactReferences(fact, (id) => ids.has(id));
 
@@ -286,8 +302,7 @@ export const removeAllThreadsFactsForEvents = (
   const fence = roomFence(captureCacheStoreWriteLease(sessionId, roomId));
   ids.forEach((id) => fence.removed.add(id));
   fence.version++;
-  versions.set(sessionId, (versions.get(sessionId) ?? 0) + 1);
-  subscribers.get(sessionId)?.forEach((notify) => notify());
+  notifyRemoval(sessionId);
   const key = buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE);
   const get = meta.get(key);
   get.onsuccess = () => {
@@ -321,7 +336,7 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
       : undefined;
   };
   leases.forEach((lease, id) => {
-    if (!isRoomId(id) || !isCacheStoreWriteLeaseCurrent(lease)) return;
+    if (!isRoomId(id) || lease.fence.discarded || !isCacheStoreWriteLeaseCurrent(lease)) return;
     const row = read(id);
     if (!row) return;
     const encrypted = isEncryptedRoom(sessionId, id);
@@ -389,7 +404,7 @@ export const saveAllThreadsFacts = (
         (fact) => !dependsOn(fact, lease.fence.removed)
       ),
     }),
-    () => lease.version === lease.fence.version && (canWrite?.() ?? true)
+    () => !lease.fence.discarded && lease.version === lease.fence.version && (canWrite?.() ?? true)
   );
 
 export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: AllThreadsLocation) =>
@@ -398,6 +413,8 @@ export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: Al
 /** Encryption is permanent; drop an earlier plaintext catalogue even when saves are disabled. */
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const row = await readMetaRecord(sessionId, roomId, ALL_THREADS_CHECKPOINT_SCOPE).catch(() => undefined);
+  if (!row?.allThreads?.facts?.some(hasPlaintext)) return;
   await updateMetaRecord(
     sessionId,
     roomId,
@@ -435,7 +452,7 @@ export const createAllThreadsRoomSnapshot = (
   );
   let version = lease.version;
   let saved: string | undefined = JSON.stringify(facts);
-  const current = () => isCacheStoreWriteLeaseCurrent(lease);
+  const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
   const affected = (local: AllThreadsLocalEvents) =>
     [local.root, local.reply, local.title, ...(local.waiting ?? [])].some(
       (event) =>
@@ -455,6 +472,7 @@ export const createAllThreadsRoomSnapshot = (
     return rows;
   };
   return {
+    current,
     read,
     setLocal(id: string, local: AllThreadsLocalEvents) {
       const row = read().get(id);

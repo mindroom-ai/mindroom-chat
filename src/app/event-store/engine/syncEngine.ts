@@ -18,7 +18,7 @@ import type {
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
-import { scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
+import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -226,10 +226,13 @@ export const createSyncEngine = ({
   };
 
   const handleMembership: RoomEventHandlerMap[RoomEvent.MyMembership] = (
-    _room,
+    room,
     current,
     previous
   ) => {
+    if (matchesEnum(previous, KnownMembership.Join) && !matchesEnum(current, KnownMembership.Join)) {
+      void discardAllThreadsRoom(sessionId, room.roomId);
+    }
     if (
       liveMode &&
       matchesEnum(current, KnownMembership.Join) !== matchesEnum(previous, KnownMembership.Join)
