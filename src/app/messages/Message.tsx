@@ -931,8 +931,9 @@ export function Message({
       if (!inside) setFocusInside(false);
     },
   });
-  // The kind of pointer that pressed in the row, until the focus that press gives arrives.
-  const pressedPointer = useRef<string>(undefined);
+  // The pointer and where it pressed, until the press gives focus, clicks or is cancelled.
+  const pressedPointer = useRef<{ pointerType: string; onControl: boolean }>(undefined);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   // Whether text was selected when a press that opens a context menu (a right click, or a
   // Control click on macOS) went down, until its contextmenu event. Safari selects the word
   // under the pointer between the two; that word is the click's, not the reader's selection.
@@ -942,7 +943,13 @@ export function Message({
   const noteRowPointer = (evt: PointerEvent<HTMLDivElement>) => {
     // The row's portaled dialogs do not press or focus the row itself.
     if (!evt.currentTarget.contains(evt.target as Node)) return;
-    pressedPointer.current = evt.pointerType;
+    const pressTarget =
+      evt.target instanceof Element ? evt.target : (evt.target as Node).parentElement;
+    const onControl =
+      !!pressTarget &&
+      !toolbarRef.current?.contains(pressTarget) &&
+      pressTarget.closest(ROW_FOCUSABLE) !== evt.currentTarget;
+    pressedPointer.current = { pointerType: evt.pointerType, onControl };
     if (grouped) return;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
@@ -954,22 +961,42 @@ export function Message({
   // The kind of pointer that last pressed on the header's time: a touch there unfolds the time,
   // other pointers open the reply details. A touchscreen laptop's primary pointer hovers too.
   const timePointer = useRef<string>(undefined);
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on one
-  // of the row's controls, such as a streaming reply's Stop, does not: the focus stayed in the
-  // row and kept the toolbar open over the message above it. A tap on one of the toolbar's own
-  // buttons keeps it: Chromium focuses the button on the tap's mousedown, and a toolbar hidden
-  // then is gone before the click, so Reply did nothing.
+  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on
+  // a nested control, such as a streaming reply's Stop, should not open it. A tap on one of the
+  // toolbar's own buttons keeps it: Chromium focuses the button on the tap's mousedown, and a
+  // toolbar hidden then is gone before the click, so Reply did nothing.
   const noteRowFocus = (evt: FocusEvent<HTMLDivElement>) => {
-    if (!evt.currentTarget.contains(evt.target)) return;
-    const pointer = pressedPointer.current;
+    const row = evt.currentTarget;
+    if (!row.contains(evt.target)) return;
+    const { pointerType: pointer, onControl: fromControl } = pressedPointer.current ?? {};
     pressedPointer.current = undefined;
-    const tapped = evt.target === evt.currentTarget || !!toolbarRef.current?.contains(evt.target);
-    setFocusInside(
+    // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
+    // that focus was already showing in this row, without opening one that was closed.
+    const keepOpen = focusInside && row.contains(evt.relatedTarget);
+    const tapped =
+      (evt.target === row && (!fromControl || keepOpen)) ||
+      !!toolbarRef.current?.contains(evt.target);
+    const show =
       isKeyboardFocus(evt.target) ||
-        pointer === undefined ||
-        (pointer !== 'mouse' && tapped && !hasInlineCanvas)
-    );
+      pointer === undefined ||
+      (pointer !== 'mouse' && tapped && !hasInlineCanvas);
+    setFocusInside(show);
+    if (
+      pointer !== undefined &&
+      pointer !== 'mouse' &&
+      fromControl &&
+      evt.target === row &&
+      !show
+    ) {
+      // WebKit touch/pen presses can focus the row for a nested control. Wait a task so focus
+      // has bubbled to useFocusWithin before blurring, and the next tap can focus the row again.
+      window.setTimeout(() => {
+        if (document.activeElement === row) row.blur();
+      }, 0);
+    }
+  };
+  const clearRowPress = () => {
+    pressedPointer.current = undefined;
   };
   // A tap on the message itself hides the toolbar its focus showed: the row keeps the focus, so
   // the tap gives no focus event, and iOS WebKit does not blur the row for a tap on its text.
@@ -1464,7 +1491,9 @@ export function Message({
         onKeyDown={grouped ? onKeyDown : openMenuFromKey}
         {...(!grouped && longPress)}
         onPointerDownCapture={noteRowPointer}
+        onPointerCancelCapture={clearRowPress}
         onFocusCapture={noteRowFocus}
+        onClickCapture={clearRowPress}
         onClick={grouped ? undefined : hideToolbarOnTap}
         {...hoverProps}
         {...focusWithinProps}
