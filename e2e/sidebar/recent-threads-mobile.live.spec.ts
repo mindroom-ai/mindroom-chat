@@ -3,7 +3,12 @@ import {
   DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT,
   RECENTLY_OPENED_PANEL_RESERVED_HEIGHT,
 } from '../../src/app/preferences/recentlyOpenedPanelHeight';
-import { getHomeserver, getPrimaryCredentials } from '../env';
+import {
+  DISPOSABLE_HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import {
   attachBrowserDiagnostics,
@@ -14,13 +19,13 @@ import {
   createDefaultThreadFilterState,
   createPrivateSpace,
   createThreadFixture,
-  loginToMatrix,
   seedRoomOverviewState,
   setAccountData,
   type ThreadFixture,
 } from '../helpers/matrix';
 
-const hasCredentials = !!process.env.E2E_USERNAME;
+const RUN = Date.now().toString(36);
+const PASSWORD = 'live-threads-spec';
 
 type ViewportFixture = {
   height: number;
@@ -56,8 +61,8 @@ const getThreadsCategoryButton = (page: Page) =>
 const getRecentlyOpenedCategoryButton = (page: Page) =>
   page.locator('button[data-category-id="mindroom|recently-opened"]');
 
-const getRecentlyOpenedResizeHandle = (page: Page) =>
-  page.getByTestId('recently-opened-resize-handle');
+const liveResizeHandle = (page: Page) => page.getByTestId('live-threads-resize-handle');
+const dock = (page: Page) => page.getByTestId('live-threads-dock');
 
 const seedRecentThreadsState = async ({
   page,
@@ -180,17 +185,17 @@ const expectRecentlyOpenedRowGrouping = async (page: Page, expectedRowCount: num
   );
 };
 
-const expectRecentlyOpenedAtViewportBottom = async (page: Page, viewportHeight: number) => {
+const expectDockAtViewportBottom = async (page: Page, viewportHeight: number) => {
   await expect
     .poll(async () => {
-      const bounds = await page.getByTestId('recently-opened-nav-panel').boundingBox();
+      const bounds = await dock(page).boundingBox();
       if (!bounds) return Number.POSITIVE_INFINITY;
       return Math.abs(bounds.y + bounds.height - viewportHeight);
     })
     .toBeLessThanOrEqual(1);
 };
 
-const expectExpandedRecentlyOpenedSize = async (
+const expectExpandedDockSize = async (
   page: Page,
   viewportHeight: number,
   expectedHeight?: number
@@ -198,7 +203,7 @@ const expectExpandedRecentlyOpenedSize = async (
   if (expectedHeight !== undefined) {
     await expect
       .poll(async () => {
-        const bounds = await page.getByTestId('recently-opened-nav-panel').boundingBox();
+        const bounds = await dock(page).boundingBox();
         if (!bounds) return Number.POSITIVE_INFINITY;
         return Math.abs(bounds.height - expectedHeight);
       })
@@ -206,18 +211,18 @@ const expectExpandedRecentlyOpenedSize = async (
   }
   await expect
     .poll(async () => {
-      const bounds = await page.getByTestId('recently-opened-nav-panel').boundingBox();
+      const bounds = await dock(page).boundingBox();
       if (!bounds) return Number.POSITIVE_INFINITY;
       return bounds.height;
     })
     .toBeLessThanOrEqual(viewportHeight - RECENTLY_OPENED_PANEL_RESERVED_HEIGHT + 1);
 };
 
-const dragRecentlyOpenedPanel = async (page: Page, deltaY: number, viewportHeight: number) => {
-  const panelBounds = await page.getByTestId('recently-opened-nav-panel').boundingBox();
-  const handleBounds = await getRecentlyOpenedResizeHandle(page).boundingBox();
+const dragDock = async (page: Page, deltaY: number, viewportHeight: number) => {
+  const panelBounds = await dock(page).boundingBox();
+  const handleBounds = await liveResizeHandle(page).boundingBox();
   if (!panelBounds || !handleBounds) {
-    throw new Error('Recently Opened resize target is unavailable');
+    throw new Error('Live threads resize target is unavailable');
   }
 
   await page.mouse.move(
@@ -234,31 +239,31 @@ const dragRecentlyOpenedPanel = async (page: Page, deltaY: number, viewportHeigh
 
   await expect
     .poll(async () => {
-      const resizedBounds = await page.getByTestId('recently-opened-nav-panel').boundingBox();
+      const resizedBounds = await dock(page).boundingBox();
       if (!resizedBounds) return 0;
       return deltaY < 0
         ? resizedBounds.height - panelBounds.height
         : panelBounds.height - resizedBounds.height;
     })
     .toBeGreaterThan(0);
-  await expectExpandedRecentlyOpenedSize(page, viewportHeight);
-  return (await page.getByTestId('recently-opened-nav-panel').boundingBox())!.height;
+  await expectExpandedDockSize(page, viewportHeight);
+  return (await dock(page).boundingBox())!.height;
 };
 
-const expectCollapsedRecentlyOpenedVisible = async (page: Page, viewportHeight: number) => {
+const expectCollapsedDockVisible = async (page: Page, viewportHeight: number) => {
   await expect
     .poll(async () => {
-      const bounds = await getRecentlyOpenedCategoryButton(page).boundingBox();
+      const bounds = await getThreadsCategoryButton(page).boundingBox();
       if (!bounds) return Number.POSITIVE_INFINITY;
       return Math.max(0, bounds.y + bounds.height - viewportHeight);
     })
     .toBeLessThanOrEqual(1);
 };
 
-const prepareThreadFixtures = async (threadCount: number) => {
-  const homeserver = getHomeserver();
-  const { username, password } = getPrimaryCredentials();
-  const session = await loginToMatrix(homeserver, username, password);
+const prepareThreadFixtures = async (threadCount: number, label: string) => {
+  const homeserver = DISPOSABLE_HOMESERVER;
+  const session = await registerDisposableUser(`live_threads_${label.replaceAll('-', '_')}_${RUN}`, PASSWORD);
+  const { username, password } = session;
   await setAccountData(
     homeserver,
     session.accessToken,
@@ -268,11 +273,9 @@ const prepareThreadFixtures = async (threadCount: number) => {
   );
   const stamp = Date.now();
   const fixtures: ThreadFixture[] = [];
-  const roomNames: string[] = [];
 
   for (let index = 0; index < threadCount; index += 1) {
     const roomName = `ISSUE-073 ${index} ${stamp}`;
-    roomNames.push(roomName);
     fixtures.push(
       await createThreadFixture(homeserver, session.accessToken, {
         name: roomName,
@@ -290,11 +293,13 @@ const prepareThreadFixtures = async (threadCount: number) => {
   });
   await addRoomToSpace(homeserver, session.accessToken, spaceId, fixtures[0]!.roomId);
 
-  return { fixtures, homeserver, password, roomNames, session, spaceId, username };
+  return { fixtures, homeserver, password, session, spaceId, username };
 };
 
-test.describe('live issue073 persistent thread navigation', () => {
-  test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
+test.describe('persistent thread navigation', () => {
+  test.beforeEach(async () => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${DISPOSABLE_HOMESERVER}`);
+  });
 
   test('keeps two-line rows grouped at a 42px pitch with dividers only between entries', async ({
     page,
@@ -302,7 +307,7 @@ test.describe('live issue073 persistent thread navigation', () => {
     test.slow();
 
     const diagnostics = attachBrowserDiagnostics(page);
-    const { fixtures, homeserver, password, session, username } = await prepareThreadFixtures(2);
+    const { fixtures, homeserver, password, session, username } = await prepareThreadFixtures(2, 'geometry');
     await setAccountData(
       homeserver,
       session.accessToken,
@@ -334,7 +339,7 @@ test.describe('live issue073 persistent thread navigation', () => {
       openedAtBase: now - 35_000,
     });
 
-    await page.goto('/home/');
+    await page.goto('/direct/');
     await waitForLoggedInShell(page);
     await getRecentlyOpenedCategoryButton(page).click();
     await waitForRecentlyOpenedEntries(page, fixtures);
@@ -358,219 +363,107 @@ test.describe('live issue073 persistent thread navigation', () => {
   });
 
   for (const viewport of VIEWPORTS) {
-    test(`keeps Recently Opened at the bottom at ${viewport.width}x${viewport.height}`, async ({
-      page,
-    }) => {
-      test.slow();
-
+    test(`keeps the Live dock and history reachable at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      test.setTimeout(120_000);
       const diagnostics = attachBrowserDiagnostics(page);
-      const threadCount =
-        viewport.label === 'mobile-narrow'
-          ? 10
-          : viewport.label === 'desktop'
-            ? 8
-            : viewport.label === 'desktop-short'
-              ? 1
-              : 2;
-      const { fixtures, homeserver, password, roomNames, session, spaceId, username } =
-        await prepareThreadFixtures(threadCount);
-      await setAccountData(
-        homeserver,
-        session.accessToken,
-        session.userId,
-        'io.mindroom.settings',
-        {}
-      );
-
+      const threadCount = viewport.label === 'mobile-narrow' ? 10 : viewport.label === 'desktop' ? 8 : 2;
+      const { fixtures, homeserver, password, session, spaceId, username } =
+        await prepareThreadFixtures(threadCount, viewport.label);
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/');
       await seedExistingNavState(page, session.userId);
       await loginWithPassword(page, { homeserver, username, password });
-
-      for (const fixture of fixtures) {
-        await seedRoomOverviewState({
-          page,
-          roomId: fixture.roomId,
-          userId: session.userId,
-          viewMode: 'threaded',
-          filterState: createDefaultThreadFilterState(),
-        });
-      }
       await seedRecentThreadsState({ page, userId: session.userId, fixtures });
-
       await page.goto('/home/');
       await waitForLoggedInShell(page);
 
       const roomsCategory = page.getByTestId('room-nav-category');
-      const threadsCategory = page.getByTestId('thread-nav-category');
-      const recentlyOpenedCategory = page.getByTestId('recently-opened-nav-category');
-      const recentlyOpenedPanel = page.getByTestId('recently-opened-nav-panel');
+      const liveToggle = getThreadsCategoryButton(page);
+      const liveList = page.getByTestId('thread-nav-list');
+      const expectHistory = async () => {
+        await openPaletteHistory(page);
+        for (const fixture of fixtures) {
+          await expect(paletteHistoryThread(page, fixture.roomId, fixture.rootId)).toContainText(fixture.rootBody);
+        }
+        await page.keyboard.press('Escape');
+      };
       await expect(roomsCategory).toBeVisible();
-      await expect(threadsCategory).toBeVisible();
-      await expect(recentlyOpenedCategory).toBeVisible();
-      await expect(recentlyOpenedPanel).toBeVisible();
-      const navLayout = await page.evaluate(() => {
-        const rooms = document.querySelector('[data-testid="room-nav-category"]');
-        const nav = rooms?.closest('nav');
-        const threads = nav?.querySelector('[data-testid="thread-nav-category"]');
-        const recentPanel = nav?.querySelector('[data-testid="recently-opened-nav-panel"]');
-        const scrollContainer = rooms?.closest('[data-y-scrollbar-width]');
-        return {
-          roomsBeforeThreads: Boolean(
-            rooms &&
-            threads &&
-            (rooms.compareDocumentPosition(threads) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
-          ),
-          threadsIsLastInScrollNav: Boolean(
-            scrollContainer &&
-            threads &&
-            scrollContainer.contains(threads) &&
-            threads.matches(':last-child') &&
-            threads.parentElement?.matches(':last-child')
-          ),
-          recentPanelOutsideScrollNav: Boolean(
-            scrollContainer && recentPanel && !scrollContainer.contains(recentPanel)
-          ),
-        };
-      });
-      expect(navLayout).toEqual({
-        roomsBeforeThreads: true,
-        threadsIsLastInScrollNav: true,
-        recentPanelOutsideScrollNav: true,
-      });
-      await expect(getRoomsCategoryButton(page)).toHaveText('Rooms');
-      await expect(getThreadsCategoryButton(page)).toHaveText('Threads');
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveText('Recently Opened');
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      // THREADS starts collapsed too, until the person opens it.
-      await expect(getThreadsCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByTestId('thread-nav-list')).toHaveCount(0);
-      await getThreadsCategoryButton(page).click();
-      await expect(getThreadsCategoryButton(page)).toHaveAttribute('aria-expanded', 'true');
+      await expect(liveToggle).toHaveText('Live threads');
+      await expect(liveToggle).toHaveAttribute('aria-expanded', 'true');
       await waitForThreadEntries(page, fixtures);
-      await expect(page.getByTestId('recently-opened-nav-list')).toHaveCount(0);
-      await expect(getRecentlyOpenedResizeHandle(page)).toHaveCount(0);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectCollapsedRecentlyOpenedVisible(page, viewport.height);
-
-      await getRecentlyOpenedCategoryButton(page).click();
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'true');
-      await waitForRecentlyOpenedEntries(page, fixtures);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectExpandedRecentlyOpenedSize(
-        page,
-        viewport.height,
-        viewport.label === 'desktop' || viewport.label === 'mobile-narrow'
-          ? DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT
-          : undefined
-      );
-      let expectedExpandedHeight =
-        (await recentlyOpenedPanel.boundingBox())?.height ?? DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT;
-      await expect(getRecentlyOpenedResizeHandle(page)).toHaveAttribute(
-        'aria-label',
-        'Resize Recently Opened'
-      );
+      expect(await roomsCategory.evaluate((rooms) => {
+        const nav = rooms.closest('nav');
+        const live = nav?.querySelector('[data-testid="live-threads-dock"]');
+        const scroll = rooms.closest('[data-y-scrollbar-width]');
+        return !!live && !!scroll && !scroll.contains(live) &&
+          !!(rooms.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING);
+      })).toBe(true);
+      await expectHistory();
+      await expectDockAtViewportBottom(page, viewport.height);
+      await expectExpandedDockSize(page, viewport.height,
+        viewport.label === 'desktop' || viewport.label === 'mobile-narrow' ? DEFAULT_RECENTLY_OPENED_PANEL_HEIGHT : undefined);
+      let expectedExpandedHeight = (await dock(page).boundingBox())!.height;
+      await expect(liveResizeHandle(page)).toHaveAccessibleName('Resize Live threads');
       if (viewport.label === 'desktop') {
-        await dragRecentlyOpenedPanel(page, -80, viewport.height);
-        expectedExpandedHeight = await dragRecentlyOpenedPanel(page, 40, viewport.height);
+        await dragDock(page, -80, viewport.height);
+        expectedExpandedHeight = await dragDock(page, 40, viewport.height);
+        await liveResizeHandle(page).focus();
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(async () => (await dock(page).boundingBox())!.height).toBeGreaterThan(expectedExpandedHeight);
+        await page.keyboard.press('ArrowDown');
+        await expectExpandedDockSize(page, viewport.height, expectedExpandedHeight);
         await page.reload();
         await waitForLoggedInShell(page);
-        await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute(
-          'aria-expanded',
-          'true'
-        );
-        await waitForRecentlyOpenedEntries(page, fixtures);
-        await expectExpandedRecentlyOpenedSize(page, viewport.height, expectedExpandedHeight);
+        await expect(liveToggle).toHaveAttribute('aria-expanded', 'true');
+        await waitForThreadEntries(page, fixtures);
+        await expectExpandedDockSize(page, viewport.height, expectedExpandedHeight);
       }
       if (viewport.label === 'mobile-narrow') {
-        const oldestThreadButton = getRecentlyOpenedThreadButton(
-          page,
-          fixtures[fixtures.length - 1]!.rootBody
-        );
-        await expect
-          .poll(async () => (await recentlyOpenedPanel.boundingBox())?.height ?? Infinity)
-          .toBeLessThanOrEqual(viewport.height - RECENTLY_OPENED_PANEL_RESERVED_HEIGHT + 1);
-        await expect(oldestThreadButton).not.toBeInViewport();
-        await oldestThreadButton.scrollIntoViewIfNeeded();
-        await expect(oldestThreadButton).toBeInViewport();
-        await expect
-          .poll(() =>
-            page.getByTestId('recently-opened-nav-list').evaluate((list) => list.scrollTop)
-          )
-          .toBeGreaterThan(0);
+        const oldest = getThreadButton(page, fixtures.at(0)!.rootBody);
+        await expect(oldest).not.toBeInViewport();
+        await oldest.scrollIntoViewIfNeeded();
+        await expect(oldest).toBeInViewport();
+        await expect.poll(() => liveList.evaluate((list) => list.scrollTop)).toBeGreaterThan(0);
       }
-
       await getRoomsCategoryButton(page).click();
       await expect(getRoomsCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(roomsCategory.getByText(roomNames[0]!, { exact: true })).toHaveCount(0);
+      await expect(roomsCategory.getByText(`ISSUE-073 1`, { exact: false })).toHaveCount(0);
       await waitForThreadEntries(page, fixtures);
-      await waitForRecentlyOpenedEntries(page, fixtures);
+      await page.screenshot({ path: test.info().outputPath(`issue073-thread-nav-${viewport.width}.png`) });
 
-      await page.screenshot({
-        path: test.info().outputPath(`issue073-thread-nav-${viewport.width}.png`),
-        fullPage: true,
-      });
-
-      await getThreadsCategoryButton(page).click();
-      await expect(getThreadsCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByTestId('thread-nav-list')).toHaveCount(0);
-      await waitForRecentlyOpenedEntries(page, fixtures);
-      await getThreadsCategoryButton(page).click();
-      await waitForThreadEntries(page, fixtures);
-
-      await getRecentlyOpenedCategoryButton(page).click();
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByTestId('recently-opened-nav-list')).toHaveCount(0);
-      await expect(getRecentlyOpenedResizeHandle(page)).toHaveCount(0);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectCollapsedRecentlyOpenedVisible(page, viewport.height);
-
+      await liveToggle.click();
+      await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(liveList).toHaveCount(0);
+      await expect(liveResizeHandle(page)).toHaveCount(0);
+      await expectDockAtViewportBottom(page, viewport.height);
+      await expectCollapsedDockVisible(page, viewport.height);
+      await expectHistory();
       await page.reload();
       await waitForLoggedInShell(page);
       await expect(getRoomsCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await waitForThreadEntries(page, fixtures);
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByTestId('recently-opened-nav-list')).toHaveCount(0);
-      await expect(getRecentlyOpenedResizeHandle(page)).toHaveCount(0);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectCollapsedRecentlyOpenedVisible(page, viewport.height);
-      await getRecentlyOpenedCategoryButton(page).click();
-      await waitForRecentlyOpenedEntries(page, fixtures);
-      await expectExpandedRecentlyOpenedSize(page, viewport.height, expectedExpandedHeight);
-
-      await getRoomsCategoryButton(page).click();
-      await expect(getRoomsCategoryButton(page)).toHaveAttribute('aria-expanded', 'true');
-
-      await page.goto('/direct/');
-      await waitForLoggedInShell(page);
-      await waitForRecentlyOpenedEntries(page, fixtures);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectExpandedRecentlyOpenedSize(page, viewport.height, expectedExpandedHeight);
-
-      await getRecentlyOpenedCategoryButton(page).click();
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByTestId('recently-opened-nav-list')).toHaveCount(0);
-      await expect(getRecentlyOpenedResizeHandle(page)).toHaveCount(0);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectCollapsedRecentlyOpenedVisible(page, viewport.height);
+      await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(liveList).toHaveCount(0);
+      await expect(liveResizeHandle(page)).toHaveCount(0);
+      await expectCollapsedDockVisible(page, viewport.height);
 
       await page.goto(`/${encodeURIComponent(spaceId)}/`);
       await waitForLoggedInShell(page);
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByTestId('recently-opened-nav-list')).toHaveCount(0);
-      await expect(getRecentlyOpenedResizeHandle(page)).toHaveCount(0);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectCollapsedRecentlyOpenedVisible(page, viewport.height);
+      await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');
+      await expectHistory();
+      await liveToggle.click();
+      await waitForThreadEntries(page, fixtures.slice(0, 1));
+      await expect(liveList.getByRole('button', { name: /^Open thread:/ })).toHaveCount(1);
+      await expectDockAtViewportBottom(page, viewport.height);
+      await expectExpandedDockSize(page, viewport.height, expectedExpandedHeight);
 
+      await page.goto('/direct/');
+      await waitForLoggedInShell(page);
+      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
       await getRecentlyOpenedCategoryButton(page).click();
       await waitForRecentlyOpenedEntries(page, fixtures);
-      await expectRecentlyOpenedAtViewportBottom(page, viewport.height);
-      await expectExpandedRecentlyOpenedSize(page, viewport.height, expectedExpandedHeight);
-
-      await expectNoUnexpectedBrowserDiagnostics(
-        diagnostics,
-        `issue073-persistent-thread-navigation-${viewport.label}`
-      );
+      await expect.poll(async () => (await page.getByTestId('recently-opened-nav-panel').boundingBox())!.height)
+        .toBeCloseTo(expectedExpandedHeight, 0);
+      await expectNoUnexpectedBrowserDiagnostics(diagnostics, `issue073-persistent-thread-navigation-${viewport.label}`);
     });
   }
 });

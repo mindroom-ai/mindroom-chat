@@ -190,7 +190,7 @@ const routeDeployment = async (context: BrowserContext) => {
 
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Main', exact: true });
 const threadsCategory = (page: Page) =>
-  page.getByTestId('thread-nav-category').getByRole('button', { name: 'Threads', exact: true });
+  page.getByTestId('thread-nav-category').getByRole('button', { name: 'Live threads', exact: true });
 
 /** Home with every seeded room listed. */
 const openHome = async (page: Page) => {
@@ -256,23 +256,16 @@ const checkFreshAccount = async (page: Page, layout: Layout, user: Seeded) => {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('switch', { name: THREADS_SWITCH })).toHaveCount(0);
 
-  // THREADS starts collapsed; once opened it stays open, after a reload too.
-  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'false', {
-    timeout: 60_000,
-  });
-  await expect(page.getByTestId('thread-nav-list')).toHaveCount(0);
+  // Live starts open with work; an explicit fold stays closed after reload.
+  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'true', { timeout: 60_000 });
+  await expect(page.getByTestId('thread-nav-list').getByText(FIRST_THREAD, { exact: true })).toBeVisible({ timeout: 60_000 });
   await threadsCategory(page).click();
-  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'true');
-  await expect(
-    page.getByTestId('thread-nav-list').getByText(FIRST_THREAD, { exact: true })
-  ).toBeVisible({ timeout: 60_000 });
+  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('thread-nav-list')).toHaveCount(0);
   await page.reload();
-  await expect(activeAccountButton(page)).toBeVisible({
-    timeout: 120_000,
-  });
-  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'true', {
-    timeout: 60_000,
-  });
+  await expect(activeAccountButton(page)).toBeVisible({ timeout: 120_000 });
+  await expect(threadsCategory(page)).toHaveAttribute('aria-expanded', 'false');
+  await threadsCategory(page).click();
   await expect(page.getByTestId('thread-nav-list')).toBeVisible();
 
   // Home's options menu lists every hidden button; Canvases waits for a canvas, as its button does.
