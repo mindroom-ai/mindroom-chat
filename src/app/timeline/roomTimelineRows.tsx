@@ -272,6 +272,7 @@ const inlinePastePx = (
 
 const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   wrapChars: o.wrapChars,
+  readingLayout: o.readingLayout,
   coarsePointer: o.coarsePointer,
   showToolCalls: o.showToolCalls,
   longTextCacheOwner: o.longTextCacheOwner,

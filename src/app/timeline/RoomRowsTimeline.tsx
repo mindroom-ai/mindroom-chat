@@ -1,5 +1,6 @@
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
+import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
@@ -506,9 +507,11 @@ export function RoomRowsTimeline({
     activeTimelineRange.start > 0 || canPaginateRoomBack || state.roomHasMoreCachedBack;
   const showRoomFrontSentinel = activeTimelineRange.end < roomRows.length || canPaginateRoomFront;
   const [showToolCalls] = useToolCallsShown(room.roomId);
+  const readingLayout = usePhoneReadingLayout(settings.messageLayout);
   const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
     scrollElement?.clientWidth,
-    phone
+    phone,
+    { readingLayout }
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     // The estimates read live refs; a change to their inputs still invalidates cached estimates.
@@ -530,6 +533,7 @@ export function RoomRowsTimeline({
       hiddenIds: groupedTailIds,
       renderedRoomRowsRef,
       wrapChars,
+      readingLayout,
       coarsePointer,
       timelineSet: rowTimelineSet,
       showToolCalls,
@@ -552,6 +556,7 @@ export function RoomRowsTimeline({
     mx,
     pasteAttachments.byCaption,
     groupedTailIds,
+    readingLayout,
     rowDataRevision,
     roomRows,
     roomRowsRef,
