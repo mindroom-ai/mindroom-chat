@@ -105,6 +105,13 @@ it.each(['own reply', 'mention'] as const)(
     });
     const offscreen = read(saved, undefined, undefined).entry!;
     expect(offscreen.isForUser).toBe(kind === 'own reply');
+    const cachedRoot = new MatrixEvent({
+      ...event.event,
+      unsigned: { 'm.relations': {
+        'm.thread': { count: 4, latest_event: detached.event, current_user_participated: true },
+      } },
+    });
+    expect(read(saved, undefined, { root: cachedRoot }).entry?.isForUser).toBe(kind === 'own reply');
     expect(cold.getThread('$root')).toBeFalsy();
     for (const filter of [
       { people: [ME] },

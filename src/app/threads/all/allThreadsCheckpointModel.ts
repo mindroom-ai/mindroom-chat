@@ -2,6 +2,7 @@ import { Direction, RelationType, type MatrixEvent, type Room, type Thread } fro
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
+import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
 import {
   checkpointThreadReadTs,
@@ -161,10 +162,13 @@ const threadBundleForCheckpoint = (
   // Wire is a fresh observation, not an unsigned blob merged from saved-sync and cache copies.
   // On cold reopen the confirmed checkpoint supplies the same veto without an SDK thread.
   const ts = through?.ts ?? (exactCount === 0 ? 0 : undefined);
-  const keepCached = ts === undefined || (latest?.origin_server_ts ?? 0) <= ts;
+  const cached = ts === undefined || (latest?.origin_server_ts ?? 0) <= ts
+    ? getRootThreadBundle(root)
+    : undefined;
+  // A partial merge can keep a stale true even when the latest reply ID and timestamp agree.
+  const bundle = wire ?? (isRecord(cached) ? { ...cached, current_user_participated: undefined } : undefined);
   return {
-    bundle:
-      exactCount === 0 ? undefined : (wire ?? (keepCached ? getRootThreadBundle(root) : undefined)),
+    bundle: exactCount === 0 ? undefined : bundle,
     through: ts,
     sdkReply: exactCount === 0 ? undefined : getThreadSummaryReplyThrough(thread, ts),
   };

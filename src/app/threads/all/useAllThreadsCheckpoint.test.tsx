@@ -888,10 +888,12 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
         'm.thread': { count, latest_event: survivor.event, current_user_participated: count > 1 },
       },
     });
-    const matching = (room: Room, entry: CrossRoomThreadIndexEntry, viewer = ME) => [
+    const matching = (room: Room, entry: CrossRoomThreadIndexEntry) => [
       { forMe: true },
-      { people: [viewer] },
-      { fromTerms: [{ state: 'include' as const, value: viewer === ME ? 'me' : 'writer' }] },
+      { people: [ME] },
+      { fromTerms: [{ state: 'include' as const, value: 'me' }] },
+      { people: [survivor.getSender()!] },
+      { fromTerms: [{ state: 'include' as const, value: 'writer' }] },
     ].map((filter) => filterAndSortMultiRoomThreads({
       entries: [entry],
       roomsById: new Map([[ORCHARD, { name: room.name, room }]]),
@@ -907,14 +909,20 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     const { unmount } = render(page(false, [liveEntry(room)]));
     expect((await screen.findByText('Planters')).dataset.badge).toBe('4');
     await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root']));
-    room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(1) }]);
-    act(() => invalidate(ORCHARD));
+    const list = (count: number) => {
+      room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(count) }]);
+      act(() => invalidate(ORCHARD));
+    };
+    list(4);
+    expect(matching(room, entry(ORCHARD)!)).toEqual([1, 1, 1, 1, 1]);
+    await waitFor(async () => expect((await savedRow())?.presentation?.people).toContain(ME));
+    list(1);
     expect(screen.getByText('Planters').dataset.badge).toBe('1');
-    expect(matching(room, entry(ORCHARD)!)).toEqual([0, 0, 0]);
+    expect(matching(room, entry(ORCHARD)!)).toEqual([0, 0, 0, 1, 1]);
     await waitFor(async () =>
       expect(
-        (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]
-      ).toMatchObject({ replyCount: 1 })
+        (await savedRow())
+      ).toMatchObject({ replyCount: 1, presentation: { people: [survivor.getSender()] } })
     );
     if (after === 'unrelated listing') act(() => invalidate(GARDEN));
     else {
@@ -939,8 +947,7 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
 
       const coldRoom = cold.roomById.get(ORCHARD)!;
       expect(coldRoom.getThread('$root')).toBeFalsy();
-      expect.soft(matching(coldRoom, cold.entry(ORCHARD)!)).toEqual([0, 0, 0]);
-      expect.soft(matching(coldRoom, cold.entry(ORCHARD)!, survivor.getSender()!)).toEqual([0, 1, 1]);
+      expect(matching(coldRoom, cold.entry(ORCHARD)!)).toEqual([0, 0, 0, 1, 1]);
       await coldRoom.addLiveEvents(
         [cachedRoot, title.event, survivor.event].map((raw) => new MatrixEvent(raw)),
         { addToState: false, fromCache: true }
