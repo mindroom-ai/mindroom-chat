@@ -1,3 +1,9 @@
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import {
+  planSubmissionMessageGroups,
+  projectSubmissionEvidence,
+  submissionMemberTimeline,
+} from '../submissionMessageGroups';
 import {
   createClient,
   MatrixEvent,
@@ -299,6 +305,83 @@ it('indexes a grouped sender only for a layout that actually shows that sender',
       'alice'
     ).map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
+});
+
+it('finds a detached edited caption at its anchor with one sender and no hidden paste filename', () => {
+  const marker = { [SUBMISSION_CONTENT_KEY]: { id: 'one-send', more: true } };
+  const anchor = message('$file', {
+    msgtype: 'm.file',
+    body: 'hidden-paste.txt',
+    url: 'mxc://example.org/paste',
+    ...marker,
+  });
+  const caption = message(
+    '$caption',
+    {
+      body: 'Original caption',
+      ...marker,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$file' },
+    },
+    { origin_server_ts: 2 }
+  );
+  const later = message('$later', { body: 'Later caption' }, { origin_server_ts: 3 });
+  const edit = message(
+    '$edit',
+    {
+      'm.new_content': { msgtype: 'm.text', body: 'Edited caption' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+    },
+    { origin_server_ts: 4 }
+  );
+  const timelineSet = {
+    relations: { getChildEventsForEvent: () => ({ getRelations: () => [edit] }) },
+  } as unknown as EventTimelineSet;
+  const room = { getMember: () => null, getThread: () => ({ timelineSet }) } as unknown as Room;
+  const submissionGroups = planSubmissionMessageGroups({
+    ...projectSubmissionEvidence([anchor, later], [caption]),
+    unavailable: () => false,
+    pasteAttachments: {
+      hiddenEventIds: new Set(['$file']),
+      byCaption: new Map([
+        [
+          '$caption',
+          new Map([
+            [
+              'paste',
+              {
+                event: anchor,
+                attachment: {
+                  id: 'paste',
+                  fileName: 'hidden-paste.txt',
+                  mxcUri: 'mxc://example.org/paste',
+                  mimeType: 'text/plain',
+                },
+              },
+            ],
+          ]),
+        ],
+      ]),
+    },
+  });
+  const entries = timelineFindEntries({
+    events: [anchor, later],
+    submissionGroups,
+    isSkipped: (event) => event === anchor,
+    roomFor: () => room,
+    timelineSetFor: (event) => submissionMemberTimeline(room, event, {} as EventTimelineSet),
+    voiceEchoes: new Map(),
+    alwaysShowSender: true,
+    getAbsoluteIndex: (index) => {
+      expect(index).toBeLessThan(2);
+      return index;
+    },
+  });
+  const find = (query: string) =>
+    buildTimelineFindIndex(entries, query).map(({ eventId }) => eventId);
+  expect(find('caption')).toEqual(['$caption', '$later']);
+  expect(find('Edited')).toEqual(['$caption']);
+  expect(find('alice')).toEqual(['$file', '$later']);
+  expect(find('hidden-paste.txt')).toEqual([]);
 });
 
 it('keeps the sender searchable after a silent audit break without indexing the audit', () => {

@@ -1,3 +1,4 @@
+import { getFoldedThreadReplyCount } from '../event-store/threads/submissionCounts';
 import type { EventTimelineSet, Room } from 'matrix-js-sdk';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
@@ -32,9 +33,16 @@ const resolveReplyCount = (
   timelineSet: EventTimelineSet | undefined
 ): number | undefined => {
   const thread = room.getThread?.(threadRootId);
-  if (thread) return thread.length;
-  const rootEvent = timelineSet?.findEventById(threadRootId) ?? room.findEventById?.(threadRootId);
-  return getThreadRootReplyCount(rootEvent);
+  const rootEvent =
+    thread?.rootEvent ??
+    timelineSet?.findEventById(threadRootId) ??
+    room.findEventById?.(threadRootId);
+  const knownCount = getThreadRootReplyCount(rootEvent);
+  return (
+    getFoldedThreadReplyCount(rootEvent, thread, knownCount, { room }) ??
+    thread?.length ??
+    knownCount
+  );
 };
 
 /**

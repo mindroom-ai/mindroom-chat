@@ -1,3 +1,13 @@
+import { loadCachedThreadSubmissionEvidence } from '../../event-store/cache/threadSubmissionCache';
+import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
+import {
+  isRoomSubmissionUpload,
+  submissionMember,
+} from '../../event-store/threads/submissionGroups';
+import {
+  getThreadRootCandidate,
+  hasLoadedEveryThreadReply,
+} from '../../event-store/threads/threadUtils';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import {
   getRoomThreadSchedules,
@@ -48,6 +58,7 @@ import {
   createCrossRoomThreadEntrySnapshot,
   createCrossRoomThreadDirtyCoalescer,
   crossRoomThreadIndexAtom,
+  crossRoomSubmissionDemandAtom,
   emptyCrossRoomThreadIndexSnapshot,
   getCrossRoomThreadRootsForEvent,
   getCrossRoomThreadIndexKey,
@@ -248,6 +259,59 @@ export const useCrossRoomThreadIndex = () => {
       (mx.getUserId() ?? effectUserId) === effectUserId;
     const roomDisposers = roomDisposersRef.current;
 
+    // Incomplete threads can have cached submission members absent from their SDK bundle.
+    type SubmissionEvidenceSlot = { includesOpening: boolean; events?: MatrixEvent[] };
+    const submissionEvidenceByRoom = new WeakMap<Room, Map<string, SubmissionEvidenceSlot>>();
+    const readSubmissionEvidence = (keys: string[]) => {
+      if (!effectSessionId) return;
+      const queues = new Map<Room, MatrixEvent[]>();
+      const demand = store.get(crossRoomSubmissionDemandAtom);
+      for (const key of keys) {
+        if (!demand.has(key)) continue;
+        const parsed = parseCrossRoomThreadIndexKey(key);
+        if (!parsed || !roomDisposers.has(parsed.roomId)) continue;
+        const room = mx.getRoom(parsed.roomId);
+        if (!isJoinedTimelineRoom(room)) continue;
+        const thread = room.getThread(parsed.threadRootId);
+        const root = getThreadRootCandidate(room, parsed.threadRootId, thread);
+        if (!root?.getId() || hasLoadedEveryThreadReply(thread)) continue;
+        const roots = queues.get(room) ?? [];
+        roots.push(root);
+        queues.set(room, roots);
+      }
+      for (const [room, roots] of queues) {
+        const evidence =
+          submissionEvidenceByRoom.get(room) ?? new Map<string, SubmissionEvidenceSlot>();
+        submissionEvidenceByRoom.set(room, evidence);
+        const pending = new Map<string, SubmissionEvidenceSlot>();
+        const missing = roots.filter((root) => {
+          const id = root.getId()!;
+          const previous = evidence.get(id);
+          const includesOpening = isRoomSubmissionUpload(root);
+          // An encrypted root may have received only the tail sample before decryption.
+          if (previous && (previous.includesOpening || !includesOpening)) return false;
+          const slot = { includesOpening, events: previous?.events };
+          evidence.set(id, slot);
+          pending.set(id, slot);
+          return true;
+        });
+        if (!missing.length) continue;
+        void loadCachedThreadSubmissionEvidence(effectSessionId, room, missing)
+          .then((members) => {
+            if (!isEffectCurrent() || submissionEvidenceByRoom.get(room) !== evidence) return;
+            for (const [id, slot] of pending) {
+              if (evidence.get(id) !== slot) continue;
+              const hadEvidence = slot.events?.length;
+              slot.events = members.get(id);
+              if (hadEvidence || slot.events?.length) enqueueThread(room.roomId, id);
+            }
+          })
+          .catch(() => {
+            // Keep the live snapshot when cache is unavailable. A cache change can retry this read.
+          });
+      }
+    };
+
     const buildEntry = (
       roomId: string,
       threadRootId: string,
@@ -259,7 +323,7 @@ export const useCrossRoomThreadIndex = () => {
       if (!isJoinedTimelineRoom(room)) return undefined;
 
       const thread = room.getThread(threadRootId);
-      const rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId);
+      const rootEvent = getThreadRootCandidate(room, threadRootId, thread);
       if (isPendingThreadRootEvent(rootEvent)) return undefined;
       // Old data only: until mid-2026 the backend sent its "Stopping generation..."
       // notice as a thread reply to a message that was itself a thread reply.
@@ -283,6 +347,7 @@ export const useCrossRoomThreadIndex = () => {
         room,
         threadRootId,
         summaryInfo: summaryMap.get(threadRootId),
+        cachedSubmissionEvents: submissionEvidenceByRoom.get(room)?.get(threadRootId)?.events,
         currentUserId: userIdRef.current,
         ...snapshot(threadRootId),
       });
@@ -290,6 +355,7 @@ export const useCrossRoomThreadIndex = () => {
 
     const flushDirtyKeys = (keys: string[]) => {
       if (!isEffectCurrent()) return;
+      readSubmissionEvidence(keys);
 
       setSnapshot((current) => {
         if (!isEffectCurrent()) return current;
@@ -329,7 +395,7 @@ export const useCrossRoomThreadIndex = () => {
       if (!isJoinedTimelineRoom(room)) return;
 
       const thread = room.getThread(threadRootId);
-      if (isPendingThreadRootEvent(thread?.rootEvent ?? room.findEventById(threadRootId))) {
+      if (isPendingThreadRootEvent(getThreadRootCandidate(room, threadRootId, thread))) {
         return;
       }
 
@@ -460,7 +526,10 @@ export const useCrossRoomThreadIndex = () => {
           (candidate): candidate is MatrixEvent =>
             !!candidate && typeof candidate === 'object' && 'getId' in candidate
         );
-        enqueueThread(room.roomId, getThreadRootId(thread) ?? getThreadRelationRootId(event));
+        const rootId = getThreadRootId(thread) ?? getThreadRelationRootId(event);
+        enqueueThread(room.roomId, rootId);
+        if (thread.rootEvent && submissionMember(thread.rootEvent)?.caption)
+          enqueueTrackedEntriesContainingEventId(room, rootId);
       };
       const handleThreadDelete = (thread: Thread, ...args: unknown[]) => {
         const event = args.find(
@@ -471,6 +540,7 @@ export const useCrossRoomThreadIndex = () => {
         if (!threadRootId || !isEffectCurrent()) return;
         // Drop the rebuild queued before the delete; a later update still re-adds it.
         coalescer.discardDirty(getCrossRoomThreadIndexKey(room.roomId, threadRootId));
+        submissionEvidenceByRoom.get(room)?.delete(threadRootId);
 
         setSnapshot((current) => {
           if (!isEffectCurrent()) return current;
@@ -576,9 +646,13 @@ export const useCrossRoomThreadIndex = () => {
         },
       });
       const handleActiveRunsRoomChange = () => syncActiveRuns();
+      const handleRedaction = (event: MatrixEvent) => {
+        syncActiveRuns();
+        enqueueTrackedEntriesContainingEventId(room, event.getAssociatedId());
+      };
       activeRunsRefreshers.set(room.roomId, syncActiveRuns);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-      room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
+      room.on(RoomEvent.Redaction, handleRedaction);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimeline);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -616,13 +690,20 @@ export const useCrossRoomThreadIndex = () => {
         ? subscribeToThreadSummaryState(sessionId, room.roomId, handleSummaryStateChange)
         : undefined;
 
+      const unsubscribeSubmissionEvidence =
+        effectSessionId &&
+        subscribeThreadCacheChanges(effectSessionId, room.roomId, (id) => {
+          if (submissionEvidenceByRoom.get(room)?.delete(id)) enqueueThread(room.roomId, id);
+        });
       roomDisposers.set(room.roomId, () => {
+        if (unsubscribeSubmissionEvidence) unsubscribeSubmissionEvidence();
+        submissionEvidenceByRoom.delete(room);
         activeRunsTimer.clear();
         schedulesTimer.clear();
         scheduleWatchers.delete(room.roomId);
         activeRunsRefreshers.delete(room.roomId);
         room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-        room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
+        room.removeListener(RoomEvent.Redaction, handleRedaction);
         room.removeListener(RoomEvent.Receipt, handleReceipt);
         room.removeListener(RoomEvent.Timeline, handleTimeline);
         room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -836,6 +917,18 @@ export const useCrossRoomThreadIndex = () => {
         }
       });
     }, mx);
+    let previousDemand = new Map<string, number>();
+    const requestDemandedThreads = () => {
+      const demand = store.get(crossRoomSubmissionDemandAtom);
+      for (const key of demand.keys()) {
+        if (previousDemand.has(key)) continue;
+        const parsed = parseCrossRoomThreadIndexKey(key);
+        if (parsed) enqueueThread(parsed.roomId, parsed.threadRootId);
+      }
+      previousDemand = new Map(demand);
+    };
+    const unsubscribeDemand = store.sub(crossRoomSubmissionDemandAtom, requestDemandedThreads);
+    requestDemandedThreads();
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(RoomStateEvent.Events, handleStateEvent);
     // Members fires after the SDK updates getMember(); Events fires before it.
@@ -850,6 +943,7 @@ export const useCrossRoomThreadIndex = () => {
       unsubscribePendingPins();
       unsubscribePendingTags();
       unsubscribeTrust();
+      unsubscribeDemand();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {
         controllerRef.current = undefined;
       }

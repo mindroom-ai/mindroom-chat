@@ -1,6 +1,7 @@
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Relations, Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -135,7 +136,7 @@ export function MessageAllReactionItem({
   onClose,
 }: {
   room: Room;
-  relations: Relations;
+  relations: ReactionRelations;
   onClose?: () => void;
 }) {
   const { t } = useTranslation();

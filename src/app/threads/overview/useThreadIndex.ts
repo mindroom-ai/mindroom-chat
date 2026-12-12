@@ -164,6 +164,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   compactThreadRootData: VisibleThreadRootData;
   standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
+  cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>;
   threadParticipantMap: Map<string, string[]>;
   threadSummaryInfoMap: Map<string, ThreadSummaryInfo>;
   scheduledStatusMap: Map<string, ThreadScheduledStatus>;
@@ -201,6 +202,7 @@ export type ResolveThreadIndexSnapshotOptions = {
   visibleThreadRootIds: string[];
   compactThreadRootIds: string[];
   compactThreadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
+  cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>;
   normalThreadRecordMap: Map<string, ThreadRecord>;
   compactThreadRecordMap: Map<string, ThreadRecord>;
   threadFilterState: ThreadFilterState;
@@ -308,6 +310,7 @@ export const resolveThreadIndexSnapshot = ({
   visibleThreadRootIds,
   compactThreadRootIds,
   compactThreadRootEventMap,
+  cachedSubmissionEventsMap,
   normalThreadRecordMap,
   compactThreadRecordMap,
   threadFilterState,
@@ -320,7 +323,12 @@ export const resolveThreadIndexSnapshot = ({
 }: ResolveThreadIndexSnapshotOptions): ThreadIndexSnapshot => {
   const isForUser =
     !threadId && threadFilterState.forMe
-      ? createThreadForMeMatcher(room, undefined, compactThreadRootEventMap)
+      ? createThreadForMeMatcher(
+          room,
+          undefined,
+          compactThreadRootEventMap,
+          cachedSubmissionEventsMap
+        )
       : undefined;
   const agentContext = { viewerUserId: room.myUserId, isAgentDm, room };
   const searchQuery = threadFilterState.freeText;
@@ -871,6 +879,7 @@ export const useThreadIndex = ({
         visibleThreadRootIds: visibleThreadRootData.ids,
         compactThreadRootIds: compactThreadRootData.ids,
         compactThreadRootEventMap,
+        cachedSubmissionEventsMap: cachedMetadata.submissionEventsMap,
         normalThreadRecordMap,
         compactThreadRecordMap,
         threadFilterState: requestedThreadFilterState,
@@ -893,6 +902,7 @@ export const useThreadIndex = ({
     visibleThreadRootData.ids,
     compactThreadRootData.ids,
     compactThreadRootEventMap,
+    cachedMetadata.submissionEventsMap,
     normalThreadRecordMap,
     compactThreadRecordMap,
     requestedThreadFilterState,
@@ -910,6 +920,7 @@ export const useThreadIndex = ({
     visibleThreadRootData,
     compactThreadRootData,
     threadReplyCountMap,
+    cachedSubmissionEventsMap: cachedMetadata.submissionEventsMap,
     threadParticipantMap,
     threadSummaryInfoMap,
     scheduledStatusMap,

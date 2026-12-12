@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { MAX_FORK_DEPTH, threadForkContent } from '../../event-store/threads/threadFork';
 import { loadThreadForkPrefix } from './loadThreadForkPrefix';
 
@@ -64,6 +65,39 @@ describe('loadThreadForkPrefix', () => {
     expect(ids(prefix.events)).toEqual(['$p', '$a', '$b']);
     expect(prefix.parent).toEqual(parent);
     expect(loadThreadEvents).toHaveBeenCalledWith(ROOM_A, '$p', '$b');
+  });
+
+  it('does not expand an older saved cutoff when more submission members arrive', async () => {
+    const parent = { roomId: ROOM_A, threadId: '$upload', eventId: '$upload' };
+    const member = (id: string, ts: number, msgtype: string, related = {}) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: ROOM_A,
+        sender: '@alice:example.org',
+        type: 'm.room.message',
+        origin_server_ts: ts,
+        content: {
+          body: id,
+          msgtype,
+          [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: ts < 4 },
+          ...(id !== '$upload' && {
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$upload', ...related },
+          }),
+        },
+      });
+    const upload = member('$upload', 1, 'm.image');
+    const unrelated = message('$unrelated', 2, '$upload');
+    const file = member('$file', 3, 'm.file');
+    const caption = member('$caption', 4, 'm.text');
+    const quoted = member('$quoted', 5, 'm.file', { 'm.in_reply_to': { event_id: '$unrelated' } });
+    const loadThreadEvents = loaderOf({ $upload: [quoted, caption, file, unrelated, upload] });
+    const prefix = await loadThreadForkPrefix(
+      { loadThreadEvents },
+      root('$fork', 10, parent, ROOM_B)
+    );
+    expect(ids(prefix.events)).toEqual(['$upload']);
+    expect(prefix.parent).toEqual(parent);
+    expect(loadThreadEvents).toHaveBeenCalledWith(ROOM_A, '$upload', '$upload');
   });
 
   it("puts a parent's own prefix in front of its messages", async () => {

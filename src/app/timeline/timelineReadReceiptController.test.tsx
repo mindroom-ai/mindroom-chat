@@ -3,14 +3,18 @@ import React from 'react';
 import { getDefaultStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { Direction, type MatrixClient, MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
+  markShownThreadRepliesAsRead,
   markThreadAsRead,
 } from '../notifications/readReceipts';
 import type { DesktopShellEvent } from '../lib/desktopBridge';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
+import { classicRepliesForReceipt } from './roomTimelineClassicRows';
+import { planSubmissionMessageGroups } from './submissionMessageGroups';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { useReaderSees } from './useReaderSees';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import {
@@ -25,6 +29,7 @@ import {
 vi.mock('../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
   markRoomAndThreadsAsRead: vi.fn(),
+  markShownThreadRepliesAsRead: vi.fn(),
   markThreadAsRead: vi.fn(),
 }));
 
@@ -160,6 +165,7 @@ const loadedTimelines: Record<string, object> = {
 };
 const roomWithTimelines = {
   roomId: room.roomId,
+  getThread: () => null,
   getLiveTimeline: () => liveTimeline,
   getUnfilteredTimelineSet: () => ({
     getTimelineForEvent: (eventId: string) => loadedTimelines[eventId] ?? null,
@@ -236,6 +242,58 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('rechecks the committed Classic replies without a new latest-anchor report', () => {
+    const source = (id: string, content: object) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: room.roomId,
+        type: 'm.room.message',
+        sender: '@sender:example.org',
+        content,
+      });
+    const relates = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$upload' } };
+    const root = source('$upload', {
+      msgtype: 'm.file',
+      [SUBMISSION_CONTENT_KEY]: { id: 'one', more: true },
+    });
+    const retry = source('$retry', {
+      msgtype: 'm.file',
+      ...relates,
+      [SUBMISSION_CONTENT_KEY]: { id: 'one', more: false },
+    });
+    const trailing = source('$trailing', { msgtype: 'm.text', ...relates });
+    const area = document.createElement('div');
+    area.innerHTML =
+      '<div data-message-id="$upload"><div data-submission-member-id="$retry"></div></div>';
+    const placement = vi.spyOn(area.firstElementChild!, 'getBoundingClientRect');
+    placement.mockReturnValue(new DOMRect(0, -100, 400, 80));
+    const rows = [root, retry, trailing];
+    const plan = planSubmissionMessageGroups({
+      events: rows,
+      pasteAttachments: { byCaption: new Map(), hiddenEventIds: new Set() },
+      unavailable: () => false,
+    });
+    const project = () => classicRepliesForReceipt(roomWithTimelines, rows, plan, area);
+    const options = optionsWith({ room: roomWithTimelines, classicRows: () => [] });
+    mount(options);
+    runFrames();
+    rerender({ ...options, classicRows: project });
+    runFrames();
+    expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+      mx,
+      room.roomId,
+      [root, trailing],
+      false
+    );
+
+    // Overscan mounts the folded reply even above the viewport. Once the row reaches the reader,
+    // include it without a second lower-edge threshold inside Classic's live-end margin.
+    placement.mockReturnValue(new DOMRect(0, 20, 400, 80));
+    reportAnchor(true);
+    runFrames();
+    expect(markShownThreadRepliesAsRead).toHaveBeenLastCalledWith(mx, room.roomId, rows, false);
   });
 
   describe('bottom detection', () => {

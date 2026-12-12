@@ -2529,6 +2529,13 @@
         "reporting": "正在举报…",
         "report": "举报"
       },
+      "submission": {
+        "fileOptions": "文件选项",
+        "copyFileLink": "复制文件链接",
+        "deleteFile": "删除文件",
+        "deleteScope": "要删除此消息当前显示的部分吗？此操作无法撤销。",
+        "keepReplies": "讨论串中的回复将保留。"
+      },
       "messageReactionActions": {
         "viewReactions": "查看反应"
       },

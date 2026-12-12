@@ -62,11 +62,13 @@ const visibleIds = (root: HTMLElement | null) => {
   const viewport = root?.getBoundingClientRect();
   const ids = new Set<string>();
   if (viewport && viewport.height > 0) {
-    root?.querySelectorAll<HTMLElement>('[data-message-id]').forEach((row) => {
-      const rect = row.getBoundingClientRect();
-      if (row.dataset.messageId && rect.bottom > viewport.top && rect.top < viewport.bottom)
-        ids.add(row.dataset.messageId);
-    });
+    root
+      ?.querySelectorAll<HTMLElement>('[data-message-id], [data-submission-member-id]')
+      .forEach((row) => {
+        const rect = row.getBoundingClientRect();
+        const id = row.dataset.submissionMemberId ?? row.dataset.messageId;
+        if (id && rect.bottom > viewport.top && rect.top < viewport.bottom) ids.add(id);
+      });
   }
   return ids;
 };

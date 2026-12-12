@@ -1,3 +1,4 @@
+import { getFoldedThreadReplyCount } from '../event-store/threads/submissionCounts';
 import React, {
   useEffect,
   useId,
@@ -180,30 +181,10 @@ export const ThreadBadge = ({
   );
 };
 
-const getThreadBadgeModel = ({
-  eventId,
-  event,
-  threadRecordMap,
-  activeThreadId,
-}: {
-  eventId: string;
-  event: Pick<MatrixEvent, 'threadRootId'>;
-  threadRecordMap: ReadonlyMap<string, ThreadRecord>;
-  activeThreadId?: string;
-}): ThreadBadgeViewModel | undefined => {
-  const record = threadRecordMap.get(eventId);
-  if (!record) return undefined;
-
-  return buildThreadBadgeViewModelFromRecord({
-    record,
-    activeThreadId,
-    eventThreadRootId: event.threadRootId,
-  });
-};
-
 type RenderThreadBadgeOptions = {
   eventId: string;
-  event: Pick<MatrixEvent, 'threadRootId'>;
+  submissionReplies?: readonly MatrixEvent[];
+  event: MatrixEvent;
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   activeThreadId?: string;
   room: Room;
@@ -214,23 +195,31 @@ type RenderThreadBadgeOptions = {
 export const renderThreadBadge = ({
   eventId,
   event,
+  submissionReplies,
   threadRecordMap,
   activeThreadId,
   room,
   onClick,
   includeRecentSummaryData,
 }: RenderThreadBadgeOptions) => {
-  const model = getThreadBadgeModel({
-    eventId,
-    event,
-    threadRecordMap,
+  const record = threadRecordMap.get(eventId);
+  if (!record) return null;
+  const model = buildThreadBadgeViewModelFromRecord({
+    record,
     activeThreadId,
+    eventThreadRootId: event.threadRootId,
   });
   if (!model) return null;
+  const displayed = submissionReplies
+    ? (getFoldedThreadReplyCount(event, room.getThread(eventId), record.status.replyCount, {
+        room,
+        cachedReplies: submissionReplies,
+      }) ?? record.status.replyCount)
+    : model.replyCount;
 
   return (
     <ThreadBadge
-      model={model}
+      model={displayed === model.replyCount ? model : { ...model, replyCount: displayed }}
       room={room}
       onClick={onClick}
       includeRecentSummaryData={includeRecentSummaryData}

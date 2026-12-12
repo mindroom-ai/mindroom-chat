@@ -75,6 +75,12 @@ export const getEventElementById = (
       return item;
     }
   }
+  // A folded event has no row of its own; focus and visibility belong to the anchor.
+  for (const member of container.querySelectorAll<HTMLElement>('[data-submission-member-id]')) {
+    if (member.getAttribute('data-submission-member-id') === eventId) {
+      return member.closest<HTMLElement>('[data-message-id]');
+    }
+  }
   return null;
 };
 

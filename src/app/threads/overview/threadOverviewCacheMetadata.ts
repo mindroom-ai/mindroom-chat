@@ -1,3 +1,4 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import {
   useCallback,
   useLayoutEffect,
@@ -20,6 +21,7 @@ export type ThreadOverviewCachedMetadataSnapshot = {
   latestReplyTsMap?: Map<string, number>;
   lastSenderIdMap: Map<string, string>;
   messageCountMap: Map<string, number>;
+  submissionEventsMap?: Map<string, readonly MatrixEvent[]>;
   coverageMap: Map<string, ThreadCacheCoverage>;
 };
 
@@ -32,6 +34,8 @@ export type ThreadOverviewCachedMetadataUpdate = {
   nextReplyTs?: number;
   nextLastSenderId?: string;
   nextMessageCount?: number;
+  /** Marked members and title notices used by the display-only submission count. */
+  nextSubmissionEvents?: readonly MatrixEvent[];
   nextCacheCoverage?: ThreadCacheCoverage;
 };
 
@@ -66,19 +70,24 @@ export const createEmptyThreadOverviewCachedMetadata =
     latestReplyTsMap: new Map(),
     lastSenderIdMap: new Map(),
     messageCountMap: new Map(),
+    submissionEventsMap: new Map(),
     coverageMap: new Map(),
   });
 
 const updateMap = <K, V>(
   previous: Map<K, V>,
-  entries: Array<{ key: K; value: V | undefined }>
+  entries: Array<{ key: K; value: V | undefined }>,
+  removeIf?: (value: V) => boolean
 ): Map<K, V> => {
   let next: Map<K, V> | undefined;
 
   entries.forEach(({ key, value }) => {
-    if (value === undefined || Object.is(previous.get(key), value)) return;
-    if (!next) next = new Map(previous);
-    next.set(key, value);
+    if (value === undefined) return;
+    if (removeIf?.(value)) {
+      if ((next ?? previous).has(key)) (next ??= new Map(previous)).delete(key);
+    } else if (!Object.is((next ?? previous).get(key), value)) {
+      (next ??= new Map(previous)).set(key, value);
+    }
   });
 
   return next ?? previous;
@@ -125,6 +134,14 @@ export const applyThreadOverviewCachedMetadataUpdates = (
     previous.latestReplyTsMap ?? new Map<string, number>(),
     updates.map(({ rootId, nextReplyTs }) => ({ key: rootId, value: nextReplyTs }))
   );
+  const submissionEventsMap = updateMap(
+    previous.submissionEventsMap ?? new Map<string, readonly MatrixEvent[]>(),
+    updates.map(({ rootId, nextSubmissionEvents }) => ({
+      key: rootId,
+      value: nextSubmissionEvents,
+    })),
+    (events) => events.length === 0
+  );
   const messageCountMap = updateMap(
     previous.messageCountMap,
     updates.map(({ rootId, nextMessageCount }) => ({ key: rootId, value: nextMessageCount }))
@@ -142,6 +159,7 @@ export const applyThreadOverviewCachedMetadataUpdates = (
     latestReplyTsMap === previous.latestReplyTsMap &&
     lastSenderIdMap === previous.lastSenderIdMap &&
     messageCountMap === previous.messageCountMap &&
+    submissionEventsMap === previous.submissionEventsMap &&
     coverageMap === previous.coverageMap
   ) {
     return previous;
@@ -155,6 +173,7 @@ export const applyThreadOverviewCachedMetadataUpdates = (
     latestReplyTsMap,
     lastSenderIdMap,
     messageCountMap,
+    submissionEventsMap,
     coverageMap,
   };
 };

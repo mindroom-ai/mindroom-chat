@@ -1,6 +1,7 @@
 import i18next from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
+import { DuplicateStrategy } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import {
@@ -29,6 +30,7 @@ import { RESOLVED_TAG, SNOOZED_TAG } from '../../../event-store/threads/threadTa
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
+import { SUBMISSION_CONTENT_KEY } from '../../../matrix/protocol/submission';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../../matrix/protocol/toolApproval';
 import { WORKFLOW_ANSWER_EVENT_TYPE } from '../../../matrix/protocol/workflowRunContent';
 import { readThreadSignals } from '../threadSignals';
@@ -374,6 +376,154 @@ describe('thread involvement and agent attribution with SDK events', () => {
       expect(isUserInvolvedInThread({ rootEvent, thread, userId })).toBe(false);
     }
   );
+
+  it('keeps a mention in the upload root caption without treating it as a reply', () => {
+    const root = new MatrixEvent(
+      message('$root', {
+        msgtype: 'm.image',
+        body: 'picture.png',
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+      })
+    );
+    const caption = new MatrixEvent(
+      reply({
+        body: 'Review this picture',
+        'm.mentions': { user_ids: [userId] },
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+      })
+    );
+    const room = makeRoom({ root, replies: [caption] });
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: userId,
+    });
+    expect(entry).toMatchObject({
+      isInvolved: true,
+      isForUser: true,
+      threadRecord: {
+        presentation: { rootPreviewText: 'Review this picture', replyParticipantIds: [] },
+        status: { replyCount: 1, displayedReplyCount: 0 },
+      },
+    });
+  });
+
+  it('uses the placed room retry caption for previews and For Me without counting it as a reply', async () => {
+    const marker = { [SUBMISSION_CONTENT_KEY]: { id: 'retry', more: false } };
+    const quote = { 'm.in_reply_to': { event_id: '$previous' } };
+    const root = new MatrixEvent(
+      message('$root', {
+        ...marker,
+        msgtype: 'm.file',
+        body: 'manifest.txt',
+        'm.relates_to': quote,
+      })
+    );
+    const caption = new MatrixEvent(
+      message('$caption', {
+        ...marker,
+        body: 'Review the manifest',
+        'm.relates_to': quote,
+        'm.mentions': { user_ids: [userId] },
+      })
+    );
+    const secondary = new MatrixEvent(reply({ ...marker, msgtype: 'm.file', body: 'labels.txt' }));
+    const thread = createThread(root, [root, secondary]);
+    const { room } = thread;
+    const entry = () =>
+      buildCrossRoomThreadIndexEntry({
+        room,
+        threadRootId: thread.id,
+        currentUserId: userId,
+        ...createCrossRoomThreadEntrySnapshot(room, new Map())(thread.id),
+      });
+    const liveOptions = { addToState: false, duplicateStrategy: DuplicateStrategy.Ignore };
+    await room.addLiveEvents([caption], liveOptions);
+    expect(entry()?.isForUser).toBe(false); // The room has not placed the upload yet.
+    await room.addLiveEvents([root], liveOptions);
+    expect(entry()).toMatchObject({
+      isForUser: true,
+      indexedEventIds: expect.arrayContaining(['$caption']),
+      threadRecord: {
+        presentation: { rootPreviewText: 'Review the manifest', replyParticipantIds: [] },
+        status: { replyCount: 1, displayedReplyCount: 0 },
+      },
+    });
+    expect(createThreadForMeMatcher(room)(thread.id)).toBe(true);
+  });
+
+  it.each(['SDK preview', 'bundled reply'])(
+    'uses the unopened upload caption from the %s for For Me',
+    (source) => {
+      const caption = reply({
+        body: 'Review this picture',
+        'm.mentions': { user_ids: [userId] },
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+      });
+      const summary =
+        source === 'SDK preview'
+          ? bundledRoot(1, false, caption)
+          : bundledRoot(2, false, title, caption);
+      const root = new MatrixEvent({
+        ...message('$root', {
+          msgtype: 'm.image',
+          body: 'picture.png',
+          [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+        }),
+        unsigned: summary.getUnsigned(),
+      });
+      const { room, events } = createThread(root);
+      expect(events).toHaveLength(0);
+      expect(createThreadForMeMatcher(room)('$root')).toBe(true);
+      expect(
+        buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: userId })
+      ).toMatchObject({
+        isForUser: true,
+        isInvolved: true,
+        threadRecord: { presentation: { rootPreviewText: 'Review this picture' } },
+      });
+    }
+  );
+
+  it('does not restore a mention removed from an SDK caption using a stale cache copy', () => {
+    const caption = reply({
+      body: 'Review this picture',
+      'm.mentions': { user_ids: [userId] },
+      [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+    });
+    const root = new MatrixEvent({
+      ...message('$root', {
+        msgtype: 'm.image',
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+      }),
+      unsigned: bundledRoot(1, false, caption).getUnsigned(),
+    });
+    const { room, replyToEvent } = createThread(root);
+    replyToEvent!.makeReplaced(
+      new MatrixEvent(
+        message('$edit', {
+          'm.new_content': { msgtype: 'm.text', body: 'Picture' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        })
+      )
+    );
+    const cachedSubmissionEvents = [new MatrixEvent(caption)];
+    const matches = createThreadForMeMatcher(
+      room,
+      userId,
+      undefined,
+      new Map([['$root', cachedSubmissionEvents]])
+    );
+    expect(matches('$root')).toBe(false);
+    expect(
+      buildCrossRoomThreadIndexEntry({
+        room,
+        threadRootId: '$root',
+        currentUserId: userId,
+        cachedSubmissionEvents,
+      })
+    ).toMatchObject({ isForUser: false, isInvolved: false });
+  });
 
   it.each([true, false])(
     'does not resurrect a live-redacted reply (all replies loaded: %s)',

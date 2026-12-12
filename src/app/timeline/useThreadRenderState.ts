@@ -53,7 +53,7 @@ type UseThreadRenderStateOpts = {
   debugTraceId?: string;
   /** A fork's parent messages up to its fork point (`useThreadForkPrefix`), shown before its own. */
   prefixEvents?: MatrixEvent[];
-  /** A fork draft's fork point: the rows end there when it is one of the thread's own events. */
+  /** A fork draft's wire cutoff, when it is one of the thread's own events. */
   forkAt?: string;
   ignoredUsersSet?: ReadonlySet<string>;
 };
@@ -82,8 +82,7 @@ const indexEvents = (events: MatrixEvent[], indexes = new Map<string, number>())
 /**
  * The thread's rows: the root, the SDK thread's events, the supplemental ones and the local echoes,
  * in thread order. A fork's prefix goes before them once the thread has rows of its own; `ownEvents`
- * leaves it out. In a fork draft the rows end at the fork point (`forkPointIndex`), while
- * `ownEvents` keeps the whole thread.
+ * leaves it out. A fork draft stops at its wire cutoff; `ownEvents` keeps the whole thread.
  */
 const buildThreadEvents = ({
   room,
@@ -159,7 +158,6 @@ const buildThreadEvents = ({
       prefix.push(mEvent);
     }
   }
-  // A fork draft shows the thread up to its fork point, one of its own events, and nothing after.
   const ownCut =
     forkAt === undefined ? -1 : ownEvents.findIndex((mEvent) => mEvent.getId() === forkAt);
   const forkPointIndex = ownCut === -1 ? undefined : prefix.length + ownCut;
@@ -203,7 +201,7 @@ export const useThreadRenderState = ({
   threadEvents: MatrixEvent[];
   /** The thread's own events, without a fork's prefix: what it reads, counts and loads. */
   ownThreadEvents: MatrixEvent[];
-  /** In a fork draft, the row of its fork point, the last of `threadEvents`. */
+  /** In a fork draft, the row of its wire fork point. */
   forkPointIndex: number | undefined;
   threadInitialRenderMode: ThreadInitialRenderMode;
   setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;

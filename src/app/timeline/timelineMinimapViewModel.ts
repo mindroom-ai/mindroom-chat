@@ -106,7 +106,8 @@ const resolveMinimapPreviewText = (mEvent: TimelineMinimapEvent, t?: TFunction):
  */
 export const deriveTimelineMinimapItems = (
   events: readonly TimelineMinimapEvent[],
-  t?: TFunction
+  t?: TFunction,
+  previewOf?: (event: TimelineMinimapEvent) => TimelineMinimapEvent
 ): TimelineMinimapItem[] => {
   const kinds = events.map(resolveMinimapSourceKind);
   const items: TimelineMinimapItem[] = [];
@@ -139,7 +140,7 @@ export const deriveTimelineMinimapItems = (
 
     items.push({
       id: eventId,
-      userText: resolveMinimapPreviewText(mEvent, t),
+      userText: resolveMinimapPreviewText(previewOf?.(mEvent) ?? mEvent, t),
       agentText,
     });
   }

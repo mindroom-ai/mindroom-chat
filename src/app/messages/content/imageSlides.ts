@@ -39,17 +39,20 @@ export const buildImageSlides = (
   events: readonly MatrixEvent[],
   timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined,
   isHidden: (event: MatrixEvent) => boolean,
-  ignoredUserIds: ReadonlySet<string>
+  ignoredUserIds: ReadonlySet<string>,
+  expandMembers?: (event: MatrixEvent) => readonly MatrixEvent[] | undefined
 ): ImageSlide[] =>
-  events.flatMap((event): ImageSlide[] => {
-    const eventId = event.getId();
-    if (!eventId || event.getType() !== 'm.room.message' || event.isRedacted()) return [];
-    if (event.isDecryptionFailure() || ignoredUserIds.has(event.getSender() ?? '')) return [];
-    const edit = getEditedEvent(eventId, event, timelineSetFor(event));
-    const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
-    if (content.msgtype !== MsgType.Image || content[MEDIA_SPOILER_PROPERTY] === true) return [];
-    const image = readImageAttachment(content);
-    if (!image || image === 'file' || isHidden(event)) return [];
-    const owner = edit ? getEventAttachmentOwner(edit, event) : getEventAttachmentOwner(event);
-    return [{ eventId, ...image, owner }];
-  });
+  (expandMembers ? events.flatMap((event) => expandMembers(event) ?? event) : events).flatMap(
+    (event): ImageSlide[] => {
+      const eventId = event.getId();
+      if (!eventId || event.getType() !== 'm.room.message' || event.isRedacted()) return [];
+      if (event.isDecryptionFailure() || ignoredUserIds.has(event.getSender() ?? '')) return [];
+      const edit = getEditedEvent(eventId, event, timelineSetFor(event));
+      const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
+      if (content.msgtype !== MsgType.Image || content[MEDIA_SPOILER_PROPERTY] === true) return [];
+      const image = readImageAttachment(content);
+      if (!image || image === 'file' || isHidden(event)) return [];
+      const owner = edit ? getEventAttachmentOwner(edit, event) : getEventAttachmentOwner(event);
+      return [{ eventId, ...image, owner }];
+    }
+  );

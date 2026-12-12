@@ -2529,6 +2529,13 @@
         "reporting": "Melaporkan...",
         "report": "Laporkan"
       },
+      "submission": {
+        "fileOptions": "Opsi file",
+        "copyFileLink": "Salin tautan file",
+        "deleteFile": "Hapus file",
+        "deleteScope": "Hapus bagian pesan yang ditampilkan? Tindakan ini tidak dapat dibatalkan.",
+        "keepReplies": "Balasan di utas akan tetap ada."
+      },
       "messageReactionActions": {
         "viewReactions": "Lihat reaksi"
       },

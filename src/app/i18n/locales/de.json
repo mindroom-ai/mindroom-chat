@@ -2529,6 +2529,13 @@
         "reporting": "Wird gemeldet...",
         "report": "Melden"
       },
+      "submission": {
+        "fileOptions": "Dateioptionen",
+        "copyFileLink": "Dateilink kopieren",
+        "deleteFile": "Datei löschen",
+        "deleteScope": "Die angezeigten Teile der Nachricht löschen? Das kann nicht rückgängig gemacht werden.",
+        "keepReplies": "Die Antworten im Thread bleiben erhalten."
+      },
       "messageReactionActions": {
         "viewReactions": "Reaktionen anzeigen"
       },

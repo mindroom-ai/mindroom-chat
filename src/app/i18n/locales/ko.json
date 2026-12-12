@@ -2529,6 +2529,13 @@
         "reporting": "신고 중...",
         "report": "신고"
       },
+      "submission": {
+        "fileOptions": "파일 옵션",
+        "copyFileLink": "파일 링크 복사",
+        "deleteFile": "파일 삭제",
+        "deleteScope": "표시된 메시지 부분을 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
+        "keepReplies": "스레드의 답글은 삭제되지 않습니다."
+      },
       "messageReactionActions": {
         "viewReactions": "반응 보기"
       },

@@ -232,6 +232,7 @@ export const useTimelineImageSlides = (opts: {
   rowTimelineSet: EventTimelineSet;
   forkPrefixEventIds?: ReadonlySet<string>;
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
+  expandMembers?: (event: MatrixEvent) => readonly MatrixEvent[] | undefined;
   ignoredUsersSet: ReadonlySet<string>;
 }): (() => readonly ImageSlide[]) => {
   const sourceRef = useLatestRef(opts);
@@ -250,7 +251,8 @@ export const useTimelineImageSlides = (opts: {
         );
       },
       s.isHiddenByPlugin ?? NEVER_HIDDEN,
-      s.ignoredUsersSet
+      s.ignoredUsersSet,
+      s.expandMembers
     );
   }, [sourceRef]);
 };

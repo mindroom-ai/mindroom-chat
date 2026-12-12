@@ -1,3 +1,4 @@
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import {
   useContext,
   useId,
@@ -10,7 +11,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Avatar, Box, Icon, Icons, Text, config } from 'folds';
 import type { Room } from 'matrix-js-sdk';
-import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -34,11 +34,11 @@ import * as css from './ReactionViewer.css';
 
 type ReactionViewerProps = {
   room: Room;
-  relations: Relations;
+  relations: ReactionRelations;
   initialKey?: string;
 };
 
-const getReactionGroups = (relations: Relations) =>
+const getReactionGroups = (relations: ReactionRelations) =>
   byFirstUse(getActiveAnnotationsByKey(relations));
 
 function SenderRow({ room, userId }: { room: Room; userId: string }) {

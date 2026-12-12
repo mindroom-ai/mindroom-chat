@@ -1,3 +1,5 @@
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
+import { getSubmissionRowActions, renderSubmissionGroupRow } from './renderSubmissionGroupRow';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
@@ -21,7 +23,6 @@ import {
   type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
-  type Relations,
   type Room,
   type RoomState,
 } from 'matrix-js-sdk';
@@ -73,7 +74,10 @@ import {
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
-import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
+import {
+  MessageDeletedContent,
+  MessageEditNotDecryptedContent,
+} from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { CollapsibleMessage, CollapsibleMessageStateProvider } from '../CollapsibleMessage';
@@ -96,7 +100,9 @@ import { TodoPokeMarker } from '../../messages/TodoPokeMarker';
 import { CompactionNoticeSeam } from '../../messages/agent-run/CompactionSeam';
 import { getToolApprovalRenderContent } from '../../matrix/protocol/toolApproval';
 import { renderThreadBadge } from '../ThreadBadge';
-import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
+import { buildRoomTimelineReplyDraft, type TimelineReplySource } from '../roomTimelineReplyDraft';
+import { sentBefore } from '../roomTimelineClassicRows';
+import { mergeSubmissionEvidence } from '../../event-store/threads/submissionGroups';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPrefixTimelineSet';
@@ -146,6 +152,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   editor: Editor;
   threadId?: string;
   scrollRef: RefObject<HTMLDivElement | null>;
+  submissionChildrenRef?: RefObject<readonly MatrixEvent[]>;
   showThreadRepliesInRoom: boolean;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
@@ -158,7 +165,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
  */
 const latestConfirmedOwnMessage = (
   client: MatrixClient,
-  events: MatrixEvent[]
+  events: readonly MatrixEvent[]
 ): MatrixEvent | undefined => {
   const latest = [...events].reverse().find((event) => canEditEvent(client, event));
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
@@ -194,7 +201,8 @@ const UNFOLDED_MEDIA_MSGTYPES: ReadonlySet<string> = new Set(['m.image', 'm.vide
  * the loaded replies and the server's `m.thread` count.
  */
 export const hasThreadReplies = (record: ThreadRecord | undefined): boolean =>
-  (record?.status.replyCount ?? 0) > 0;
+  (record?.status.displayedReplyCount ?? record?.status.replyCount ?? 0) > 0 ||
+  (record?.status.displayedReplyCount === 0 && record.status.replyCount > 0);
 
 /** The settings each message row reads; the row list re-renders when one changes. */
 const useMessageDisplaySettings = () => ({
@@ -209,8 +217,9 @@ type ReactionToggle = (
   targetEventId: string,
   key: string,
   shortcode: string | undefined,
-  relations?: Relations,
-  resend?: boolean
+  relations?: ReactionRelations,
+  resend?: boolean,
+  threadOverride?: string | null
 ) => Promise<boolean>;
 
 /** How long the note that a reaction could not be changed stays under its message. */
@@ -230,7 +239,7 @@ function TimelineReactions({
 }: {
   room: Room;
   event: MatrixEvent;
-  relations: Relations | undefined;
+  relations: ReactionRelations | undefined;
   failed: boolean;
   /** Off for a row read-only here, whose chips (an agent question's answers too) do not react. */
   canSendReaction: boolean;
@@ -273,10 +282,10 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEventId, key, shortcode, relations, resend) => {
+    (targetEventId, key, shortcode, relations, resend, threadOverride) => {
       return sendReactionToggle(client, {
         room,
-        threadId,
+        threadId: threadOverride === undefined ? threadId : (threadOverride ?? undefined),
         targetEventId,
         key,
         shortcode,
@@ -431,6 +440,7 @@ export const useTimelineMessageFeature = ({
   editor,
   threadId,
   scrollRef,
+  submissionChildrenRef,
   showThreadRepliesInRoom,
   hideActivity,
   messageLayout,
@@ -464,6 +474,8 @@ export const useTimelineMessageFeature = ({
   threadIdRef.current = threadId;
 
   const findLatestEditableEvent = useCallback((): MatrixEvent | undefined => {
+    const withSubmissionCaptions = (events: MatrixEvent[]) =>
+      mergeSubmissionEvidence(events, submissionChildrenRef?.current ?? [], sentBefore);
     const activeThreadId = threadIdRef.current;
     if (activeThreadId) {
       const thread = room.getThread(activeThreadId);
@@ -472,10 +484,14 @@ export const useTimelineMessageFeature = ({
         ? getLinkedTimelines(thread.liveTimeline).flatMap((timeline) => timeline.getEvents())
         : [];
       const root = thread?.rootEvent;
-      return latestConfirmedOwnMessage(client, root ? [root, ...events] : events);
+      const own = root ? [root, ...events] : events;
+      return latestConfirmedOwnMessage(client, withSubmissionCaptions(own));
     }
-    return latestConfirmedOwnMessage(client, room.getLiveTimeline().getEvents());
-  }, [client, room]);
+    return latestConfirmedOwnMessage(
+      client,
+      withSubmissionCaptions(room.getLiveTimeline().getEvents())
+    );
+  }, [client, room, submissionChildrenRef]);
 
   // Up in an empty composer edits the user's latest message, as in most chat clients. The
   // composer is this timeline's own (they share the editor): another view of the room has its own.
@@ -531,8 +547,8 @@ export const useTimelineMessageFeature = ({
   const forksAnswered = useRoomThreadMode(forkDestRoom.roomId, !!threadId) !== 'room';
   const forksByPoint = useThreadForks(room, threadId);
   const handleReplyClick = useCallback(
-    (replyEventId: string, startThread = false) => {
-      const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread);
+    (replyEventId: string, startThread = false, source?: TimelineReplySource) => {
+      const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread, source);
       if (!reply) return;
       setReplyDraft(reply.draft);
       if (startThread && threadIdRef.current !== reply.threadRootId) {
@@ -568,6 +584,7 @@ export const useTimelineMessageFeature = ({
         <Reply
           room={room}
           replyEventId={rootId}
+          submissionCaption={data.submissionGroups?.byAnchor.get(rootId)?.caption}
           timelineSet={timelineSet}
           onClick={() => navigateRoomThread(room.roomId, rootId)}
         />
@@ -622,7 +639,10 @@ export const useTimelineMessageFeature = ({
     (
       row: TimelineMessageRow,
       data: TimelineMessageData,
-      options?: { shelf?: { receipt: ReactNode; showEventId: boolean }; groupTail?: boolean }
+      options?: {
+        shelf?: { receipt: ReactNode; showEventId: boolean };
+        groupTail?: boolean;
+      }
     ): ReactNode | null => {
       void trustVersion;
       void liveExpansionRevision;
@@ -637,26 +657,203 @@ export const useTimelineMessageFeature = ({
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
-      const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
-      const readOnly = prefixThreadId !== undefined;
-      const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
-      const isCrossRoomRow = eventRoom.roomId !== room.roomId;
-      const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, row.timelineSet);
-      const editedEvent = getEditedEvent(eventId, event, timelineSet);
-      // A newer edit that could not be decrypted leaves this version shown, with a note; a row
-      // that shows no readable version says so itself (P2-e2ee-F004).
-      const editNotDecrypted =
-        kind === 'message' &&
-        (!!editedEvent || !event.isDecryptionFailure?.()) &&
-        hasUndecryptedNewerEdit(eventId, event, timelineSet, editedEvent);
-      // Multi-message rows track replacements for all members in the anchor's row capture.
       const renderedEvents = options ? undefined : renderedEventsRef.current;
-      renderedEvents?.push(...getPendingEdits(eventId, event, timelineSet));
-      const content = (
-        kind === 'approval'
-          ? getToolApprovalRenderContent(event.getOriginalContent(), editedEvent?.getContent())
-          : getLatestMessageContent(event, editedEvent)
-      ) as Record<string, unknown>;
+      const prepareBody = (
+        event: MatrixEvent,
+        eventId: string,
+        sourceTimeline: EventTimelineSet,
+        kind: NonNullable<ReturnType<typeof getTimelineMessageKind>>
+      ) => {
+        const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
+        const readOnly = prefixThreadId !== undefined;
+        const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
+        const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, sourceTimeline);
+        const editedEvent = getEditedEvent(eventId, event, timelineSet);
+        // A newer edit that could not be decrypted leaves this version shown, with a note; a row
+        // that shows no readable version says so itself (P2-e2ee-F004).
+        const editNotDecrypted =
+          kind === 'message' &&
+          (!!editedEvent || !event.isDecryptionFailure?.()) &&
+          hasUndecryptedNewerEdit(eventId, event, timelineSet, editedEvent);
+        // Multi-message rows track replacements for all members in the anchor's row capture.
+        renderedEvents?.push(...getPendingEdits(eventId, event, timelineSet));
+        const content = (
+          kind === 'approval'
+            ? getToolApprovalRenderContent(event.getOriginalContent(), editedEvent?.getContent())
+            : getLatestMessageContent(event, editedEvent)
+        ) as Record<string, unknown>;
+        const sendState = getSendStateEvent(event, editedEvent);
+        const failedSend = sendState.status === EventStatus.NOT_SENT;
+        const pendingSend = PENDING_SEND_STATUSES.has(sendState.status);
+        // The footer of an open thread offers the actions for its own failed root. A read-only row
+        // offers none: its failed send is the parent thread's.
+        const showFailedActions = failedSend && !readOnly && !(threadId && eventId === threadId);
+        const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
+        const render = (shelfReceipt?: ReactNode) => {
+          const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
+          const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
+          inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
+          const collapseMode =
+            inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
+              ? 'always-expanded'
+              : getCollapsibleMessageMode(eventId, content, liveExpansionIds, isAgentReply);
+          // A text drawer owns its fold; keep the message fold on its caption, not the whole file.
+          const foldCaptionOnly =
+            collapseMode !== 'always-expanded' &&
+            msgType === 'm.file' &&
+            !getLongTextMxcUri(content) &&
+            hasTextFilePreview(content);
+          const wrapInFold = (children: ComponentProps<typeof CollapsibleMessage>['children']) => (
+            <CollapsibleMessage
+              expansionKey={eventId}
+              collapseMode={collapseMode}
+              forceOverflowing={shouldForceCollapsibleMessageOverflow(content)}
+              measurementKey={getCollapsibleMessageMeasurementKey(event, collapseMode, editedEvent)}
+              onInitialExpandConsumed={() => consumeLiveExpansion(eventId)}
+            >
+              {children}
+            </CollapsibleMessage>
+          );
+          const cards = data.replyCards?.byReply.get(eventId);
+          const {
+            showUrlPreview: eventShowUrlPreview,
+            linkifyOpts: rowLinkifyOpts,
+            htmlReactParserOptions: rowHtmlReactParserOptions,
+          } = getRoomRenderers(eventRoom);
+          // Only split the fold for text with homeserver previews. Agent and summary cards are always
+          // expanded; receipts, action notices and lazily hydrated long-text sidecars use the outer fold.
+          const foldTextBody =
+            eventShowUrlPreview &&
+            collapseMode !== 'always-expanded' &&
+            kind === 'message' &&
+            !getLongTextMxcUri(content) &&
+            getTextMessagePreviewUrls(content).some((url) => !matchMessageLink(url));
+          const contentProps = {
+            mEvent: event,
+            eventId,
+            // Approval cards send their responses to this room and thread.
+            roomId: eventRoom.roomId,
+            threadId: prefixThreadId ?? threadId ?? event.threadRootId,
+            readOnly,
+            displayName:
+              eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
+            msgType,
+            eventType: event.getType(),
+            ts: event.getTs(),
+            edited: !!editedEvent || !!event.replacingEvent(),
+            workflowCardUpdatedAt: workflowRunCardUpdatedAt(event, editedEvent),
+            pendingSend,
+            failedSend,
+            getContent: (() => content) as <T>() => T,
+            mediaAutoLoad: !!mediaAutoLoad,
+            autoPreview: Boolean(mediaAutoLoad),
+            wrapFileCaption: foldCaptionOnly ? wrapInFold : undefined,
+            wrapTextBody: foldTextBody ? wrapInFold : undefined,
+            urlPreview: !!eventShowUrlPreview,
+            htmlReactParserOptions: rowHtmlReactParserOptions,
+            linkifyOpts: rowLinkifyOpts,
+          };
+          const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
+          const renderContent = (hydrateLongText: boolean) => (
+            <PasteAttachmentsContext
+              value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
+            >
+              <Content {...contentProps} hydrateLongText={hydrateLongText} />
+            </PasteAttachmentsContext>
+          );
+          // A voice message's echo shows under it, as its latest version says.
+          const voiceEcho = data.voiceTranscripts.byVoiceId.get(eventId);
+          const voiceEchoId = voiceEcho?.getId() ?? '';
+          if (voiceEcho) {
+            renderedEvents?.push(
+              voiceEcho,
+              ...getPendingEdits(voiceEchoId, voiceEcho, timelineSet)
+            );
+          }
+          const voiceTranscript = voiceEcho ? (
+            <VoiceTranscript
+              content={getLatestMessageContent(
+                voiceEcho,
+                getEditedEvent(voiceEchoId, voiceEcho, timelineSet)
+              )}
+              senderName={
+                eventRoom.getMember?.(voiceEcho.getSender() ?? '')?.name ??
+                voiceEcho.getSender() ??
+                ''
+              }
+              renderBody={({ body, customBody }) => (
+                <RenderBody
+                  body={body}
+                  customBody={customBody}
+                  linkifyOpts={rowLinkifyOpts}
+                  htmlReactParserOptions={rowHtmlReactParserOptions}
+                />
+              )}
+            />
+          ) : data.voiceTranscripts.pendingVoiceIds.has(eventId) ? (
+            <VoiceTranscriptPending />
+          ) : null;
+          cards?.forEach((card) => 'canvas' in card && renderedEvents?.push(card.canvas.event));
+          return event.isRedacted() ? (
+            <MessageDeletedContent />
+          ) : (
+            <div
+              data-message-fold={
+                collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
+              }
+            >
+              {shelfReceipt !== undefined
+                ? shelfReceipt
+                : foldCaptionOnly || foldTextBody || inlinePastes
+                  ? renderContent(true)
+                  : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
+              {voiceTranscript}
+              {cards && <ReplyCards cards={cards} />}
+              {isAgentReply &&
+                kind === 'message' &&
+                !editNotDecrypted &&
+                shouldShowSteeredSeam(content) && <SteeredSeam />}
+              {editNotDecrypted && (
+                <div>
+                  <MessageEditNotDecryptedContent />
+                </div>
+              )}
+            </div>
+          );
+        };
+        const renderMember = () => (
+          <>
+            {render()}
+            {showFailedActions && <FailedSendActions room={room} event={sendState} />}
+          </>
+        );
+        return {
+          prefixThreadId,
+          readOnly,
+          eventRoom,
+          timelineSet,
+          editedEvent,
+          content,
+          isAgentReply,
+          sendState,
+          showFailedActions,
+          render,
+          renderMember,
+        };
+      };
+      const {
+        prefixThreadId,
+        readOnly,
+        eventRoom,
+        timelineSet,
+        editedEvent,
+        content,
+        isAgentReply,
+        sendState,
+        showFailedActions,
+        render,
+        renderMember,
+      } = prepareBody(event, eventId, row.timelineSet, kind);
       const quietMarker =
         threadId && kind === 'message'
           ? readQuietMarker(
@@ -748,124 +945,35 @@ export const useTimelineMessageFeature = ({
           </MessageAside>
         );
       }
-      const sendState = getSendStateEvent(event, editedEvent);
-      const failedSend = sendState.status === EventStatus.NOT_SENT;
-      const pendingSend = PENDING_SEND_STATUSES.has(sendState.status);
-      // The footer of an open thread offers the actions for its own failed root. A read-only row
-      // offers none: its failed send is the parent thread's.
-      const showFailedActions = failedSend && !readOnly && !(threadId && eventId === threadId);
-      // In Bubble layout the reader's own messages, the only ones that fail to send, sit at the end.
       const bubbles = messageLayout === MessageLayout.Bubble;
       const editable = kind === 'message' && !readOnly;
-      const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
-      const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
-      inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
-      const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
-      const collapseMode =
-        inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
-          ? 'always-expanded'
-          : getCollapsibleMessageMode(eventId, content, liveExpansionIds, isAgentReply);
-      // A text drawer owns its fold; keep the message fold on its caption, not the whole file.
-      const foldCaptionOnly =
-        collapseMode !== 'always-expanded' &&
-        msgType === 'm.file' &&
-        !getLongTextMxcUri(content) &&
-        hasTextFilePreview(content);
-      const wrapInFold = (children: ComponentProps<typeof CollapsibleMessage>['children']) => (
-        <CollapsibleMessage
-          expansionKey={eventId}
-          collapseMode={collapseMode}
-          forceOverflowing={shouldForceCollapsibleMessageOverflow(content)}
-          measurementKey={getCollapsibleMessageMeasurementKey(event, collapseMode, editedEvent)}
-          onInitialExpandConsumed={() => consumeLiveExpansion(eventId)}
-        >
-          {children}
-        </CollapsibleMessage>
-      );
-      const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      const {
-        encrypted: eventEncrypted,
-        showUrlPreview: eventShowUrlPreview,
-        linkifyOpts: rowLinkifyOpts,
-        htmlReactParserOptions: rowHtmlReactParserOptions,
-        openSenderProfile,
-      } = getRoomRenderers(eventRoom);
-      // Only split the fold for text with homeserver previews. Agent and summary cards are always
-      // expanded; receipts, action notices and lazily hydrated long-text sidecars use the outer fold.
-      const foldTextBody =
-        eventShowUrlPreview &&
-        collapseMode !== 'always-expanded' &&
-        kind === 'message' &&
-        !getLongTextMxcUri(content) &&
-        getTextMessagePreviewUrls(content).some((url) => !matchMessageLink(url));
-      const contentProps = {
-        mEvent: event,
-        eventId,
-        // Approval cards send their responses to this room and thread.
-        roomId: eventRoom.roomId,
-        threadId: prefixThreadId ?? threadId ?? event.threadRootId,
-        readOnly,
-        displayName:
-          eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
-        msgType,
-        eventType: event.getType(),
-        ts: event.getTs(),
-        edited: !!editedEvent || !!event.replacingEvent(),
-        workflowCardUpdatedAt: workflowRunCardUpdatedAt(event, editedEvent),
-        pendingSend,
-        failedSend,
-        getContent: (() => content) as <T>() => T,
-        mediaAutoLoad: !!mediaAutoLoad,
-        autoPreview: Boolean(mediaAutoLoad),
-        wrapFileCaption: foldCaptionOnly ? wrapInFold : undefined,
-        wrapTextBody: foldTextBody ? wrapInFold : undefined,
-        urlPreview: !!eventShowUrlPreview,
-        htmlReactParserOptions: rowHtmlReactParserOptions,
-        linkifyOpts: rowLinkifyOpts,
-      };
-      const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
-      const renderContent = (hydrateLongText: boolean) => (
-        <PasteAttachmentsContext
-          value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
-        >
-          <Content {...contentProps} hydrateLongText={hydrateLongText} />
-        </PasteAttachmentsContext>
-      );
-      // A voice message's echo shows under it, as its latest version says.
-      const voiceEcho = data.voiceTranscripts.byVoiceId.get(eventId);
-      const voiceEchoId = voiceEcho?.getId() ?? '';
-      if (voiceEcho) {
-        renderedEvents?.push(voiceEcho, ...getPendingEdits(voiceEchoId, voiceEcho, timelineSet));
-      }
-      const voiceTranscript = voiceEcho ? (
-        <VoiceTranscript
-          content={getLatestMessageContent(
-            voiceEcho,
-            getEditedEvent(voiceEchoId, voiceEcho, timelineSet)
-          )}
-          senderName={
-            eventRoom.getMember?.(voiceEcho.getSender() ?? '')?.name ?? voiceEcho.getSender() ?? ''
-          }
-          renderBody={({ body, customBody }) => (
-            <RenderBody
-              body={body}
-              customBody={customBody}
-              linkifyOpts={rowLinkifyOpts}
-              htmlReactParserOptions={rowHtmlReactParserOptions}
-            />
-          )}
-        />
-      ) : data.voiceTranscripts.pendingVoiceIds.has(eventId) ? (
-        <VoiceTranscriptPending />
-      ) : null;
-      cards?.forEach((card) => 'canvas' in card && renderedEvents?.push(card.canvas.event));
-      const relations = getEventReactions(timelineSet, eventId);
-      const canDelete =
+      const isCrossRoomRow = eventRoom.roomId !== room.roomId;
+      const { encrypted: eventEncrypted, openSenderProfile } = getRoomRenderers(eventRoom);
+      const canDeleteEvent = (target: MatrixEvent) =>
         !readOnly &&
         canSendRedaction &&
-        !event.isRedacted() &&
-        (event.getSender() === userId || canRedactOthers);
+        !target.isRedacted() &&
+        (target.getSender() === userId || canRedactOthers);
+      const group = data.submissionGroups?.byAnchor.get(eventId);
+      const submission =
+        group &&
+        getSubmissionRowActions(
+          group,
+          eventRoom,
+          threadId,
+          timelineSet,
+          canDeleteEvent,
+          data.cachedSubmissionAnnotations
+        );
+      const actionEvent = submission?.primary ?? event;
+      const actionId = submission?.primaryId ?? eventId;
+      const relations = submission ? submission.relations : getEventReactions(timelineSet, eventId);
+      const react: ReactionToggle = submission
+        ? (id, key, shortcode, current, resend) =>
+            toggleReaction(id, key, shortcode, current, resend, submission.reactionThreadId)
+        : toggleReaction;
+      const edit = editable && editingEventId === actionId;
       const canSendReaction = !readOnly && kind !== 'sticker';
       // Inside a thread a message can start a fork, also one from a parent shown in a fork: that
       // forks its own thread. Never downgrade an encrypted source into an unencrypted destination.
@@ -873,12 +981,20 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      const messageForkTarget = threadId ? forkTargetFor(event, room.roomId) : undefined;
+      const messageForkTarget = threadId
+        ? forkTargetFor(event, room.roomId, group?.members)
+        : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;
       // The forks made at this message, under it in the thread they were forked from: not on the
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
-      const forks = readOnly ? undefined : forksByPoint.get(eventId);
+      const forks = readOnly
+        ? undefined
+        : group
+          ? group.members
+              .flatMap((member) => forksByPoint.get(member.getId()!) ?? [])
+              .sort((a, b) => a.ts - b.ts)
+          : forksByPoint.get(eventId);
       // Room rows show the thread they start under their reactions once it has a reply; a message
       // without one, resolved or not, shows none (Reply in Thread on its toolbar starts one). An
       // open thread shows none, and neither does the classic view, which shows the replies.
@@ -889,6 +1005,7 @@ export const useTimelineMessageFeature = ({
               eventId,
               event,
               threadRecordMap: data.threadRecordMap,
+              submissionReplies: data.roomSubmissionReplies?.get(eventId),
               room,
               onClick: handleOpenThread,
               includeRecentSummaryData: true,
@@ -904,9 +1021,11 @@ export const useTimelineMessageFeature = ({
             collapse={collapse}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editingEventId === eventId ? true : undefined}
+            edit={edit || undefined}
+            submissionCaption={submission?.caption}
+            submissionDeleteScope={submission?.deleteScope}
             onEditId={editable ? setEditingEventId : undefined}
-            canDelete={canDelete}
+            canDelete={submission ? !!submission.deleteScope : canDeleteEvent(event)}
             canSendReaction={canSendReaction}
             canPinEvent={!readOnly && canPinEvent}
             imagePackRooms={imagePackRooms}
@@ -915,6 +1034,7 @@ export const useTimelineMessageFeature = ({
               replyEventId ? (
                 <Reply
                   room={eventRoom}
+                  submissionCaption={data.submissionGroups?.byAnchor.get(replyEventId)?.caption}
                   replyEventId={replyEventId}
                   threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
@@ -946,13 +1066,13 @@ export const useTimelineMessageFeature = ({
                 <>
                   <TimelineReactions
                     room={eventRoom}
-                    event={event}
+                    event={actionEvent}
                     relations={relations}
-                    failed={reactionFailedEventId === eventId}
+                    failed={reactionFailedEventId === actionId}
                     canSendReaction={canSendReaction}
-                    onReactionToggle={toggleReaction}
+                    onReactionToggle={react}
                   />
-                  {forks && <ThreadForksChip room={room} forks={forks} />}
+                  {!!forks?.length && <ThreadForksChip room={room} forks={forks} />}
                   {threadBadge}
                 </>
               ) : undefined
@@ -965,7 +1085,16 @@ export const useTimelineMessageFeature = ({
             }
             messageLayout={messageLayout}
             messageSpacing={messageSpacing}
-            onReplyClick={readOnly ? undefined : handleReplyClick}
+            onReplyClick={
+              readOnly
+                ? undefined
+                : submission
+                  ? (_id, startThread = false) => {
+                      const source = submission.quote(startThread);
+                      handleReplyClick(source.target.getId()!, startThread, source);
+                    }
+                  : handleReplyClick
+            }
             canReplyInThread={!threadId}
             onOpenInOriginalThread={
               prefixThreadId
@@ -990,42 +1119,39 @@ export const useTimelineMessageFeature = ({
             onReactionToggle={
               readOnly
                 ? undefined
-                : (key, shortcode) => void toggleReaction(eventId, key, shortcode, relations)
+                : (key, shortcode) => void react(actionId, key, shortcode, relations)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}
             dateFormatString={dateFormatString}
           >
-            <div
-              // Text bodies are only as wide as their text (`data-message-fold`, layout.css.ts).
-              data-message-fold={
-                collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
-              }
-            >
-              {shelved
-                ? shelved.receipt
-                : foldCaptionOnly || foldTextBody || inlinePastes
-                  ? renderContent(true)
-                  : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
-              {voiceTranscript}
-              {cards && <ReplyCards cards={cards} />}
-              {isAgentReply &&
-                kind === 'message' &&
-                !editNotDecrypted &&
-                shouldShowSteeredSeam(content) && <SteeredSeam />}
-              {editNotDecrypted && (
-                <div>
-                  <MessageEditNotDecryptedContent />
-                </div>
-              )}
-            </div>
+            {group && submission
+              ? renderSubmissionGroupRow({
+                  group,
+                  room: eventRoom,
+                  edit,
+                  finishEdit: () => setEditingEventId(undefined),
+                  renderedEvents: renderedEventsRef.current,
+                  timelineSetFor: submission.timelineSetFor,
+                  renderFileControls: submission.fileControls,
+                  renderMember: (member) =>
+                    member === event
+                      ? renderMember()
+                      : prepareBody(
+                          member,
+                          member.getId()!,
+                          submission.timelineSetFor(member),
+                          'message'
+                        ).renderMember(),
+                })
+              : render(shelved?.receipt)}
           </Message>
           {historyRecords && historyRecords.length > 0 && (
             <MessageAside messageLayout={messageLayout}>
               <ApprovalHistory records={historyRecords} />
             </MessageAside>
           )}
-          {showFailedActions && (
+          {!group && showFailedActions && (
             // Lined up with the message body it belongs to; under an own bubble, with its end.
             <MessageAside end={bubbles} messageLayout={messageLayout}>
               <FailedSendActions

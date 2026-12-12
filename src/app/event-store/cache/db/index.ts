@@ -87,6 +87,7 @@ export {
   loadCachedThreadEventsBefore,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
+  loadEarliestCachedThreadEventsBatch,
   loadLatestCachedThreadEventsBatch,
   noteRoomOpened,
   noteThreadOpened,

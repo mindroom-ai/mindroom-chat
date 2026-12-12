@@ -38,6 +38,33 @@ export const fetchThreadRelationPage = (
     ...(from ? { from } : {}),
   });
 
+/** A bounded opening sample, not a backward cursor or a full history snapshot. */
+export const fetchThreadHeadRelations = async (
+  mx: MatrixClient,
+  roomId: string,
+  threadId: string,
+  signal: AbortSignal,
+  limit: number
+) => {
+  const events: Partial<IEvent>[] = [];
+  let from: string | undefined;
+  for (let i = 0; i < 3; i += 1) {
+    signal.throwIfAborted();
+    // eslint-disable-next-line no-await-in-loop
+    const page = await mx.fetchRelations(roomId, threadId, RelationType.Thread, null, {
+      dir: Direction.Forward,
+      limit,
+      abortSignal: signal,
+      ...(from ? { from } : {}),
+    });
+    events.push(...page.chunk);
+    if (!page.next_batch || page.next_batch === from) break;
+    from = page.next_batch;
+  }
+  signal.throwIfAborted();
+  return events;
+};
+
 export const isThreadHistoryUnavailable = (error: unknown): boolean =>
   (error instanceof HTTPError && (error.httpStatus === 403 || error.httpStatus === 404)) ||
   (error instanceof MatrixError &&

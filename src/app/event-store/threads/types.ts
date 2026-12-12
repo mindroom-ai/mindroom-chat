@@ -30,6 +30,8 @@ export type ThreadPresentationSnapshot = {
 export type ThreadStatusSnapshot = {
   isKnownThreadRoot: boolean;
   replyCount: number;
+  /** Present only when a submission folds replies; never a history or cache coverage fact. */
+  displayedReplyCount?: number;
   isResolved: boolean;
   resolvedByUserId?: string;
   isUnread: boolean;

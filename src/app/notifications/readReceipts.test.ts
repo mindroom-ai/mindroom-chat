@@ -10,6 +10,7 @@ import * as roomUnread from '../matrix/state/roomToUnread';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
+  markShownThreadRepliesAsRead,
   markThreadAsRead,
   markThreadFinishAsRead,
 } from './readReceipts';
@@ -72,6 +73,27 @@ const makeClient = (room: unknown) => ({
   getUserId: vi.fn(() => USER_ID),
   sendReadReceipt: vi.fn(),
   sendReceipt: vi.fn(),
+});
+
+it('reads a shown Classic reply through its finish even when a later reply is shown', async () => {
+  const reply = makeThreadReplyEvent('$stream', 1);
+  const later = makeThreadReplyEvent('$later', 2);
+  const finish = new MatrixEvent({
+    ...makeMessageEvent('$finish', 3).event,
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$stream' },
+      'm.new_content': { msgtype: 'm.text', body: 'Finished' },
+      'io.mindroom.stream_status': 'completed',
+    },
+  });
+  reply.makeReplaced(finish);
+  const mx = makeClient(makeRoom([]));
+  await markShownThreadRepliesAsRead(mx as never, ROOM_ID, [reply, later], false);
+  expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ event: expect.objectContaining({ event_id: '$finish' }) }),
+    ReceiptType.Read,
+    { thread_id: THREAD_ID }
+  );
 });
 
 describe('markMainTimelineAsRead', () => {

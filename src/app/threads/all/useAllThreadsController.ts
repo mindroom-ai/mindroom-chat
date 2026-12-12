@@ -1,5 +1,8 @@
-import { useCallback, useMemo, useState } from 'react';
-import { useAtom, useAtomValue } from 'jotai';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
+import { isRoomSubmissionUpload } from '../../event-store/threads/submissionGroups';
+import { requestCrossRoomSubmissionEvidence } from '../cross-room/crossRoomThreadIndex';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
@@ -172,6 +175,24 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     return latest;
   }, [allEntries]);
   const quietNow = Math.max(snoozeNow, quietClock.now);
+  // A cached root caption can be the mention that admits a card to For Me, before it mounts.
+  const mentionCandidates = useMemo(() => {
+    if (paused || !filterState.forMe) return '[]';
+    return JSON.stringify(
+      allEntries.flatMap((entry) => {
+        if (entry.isForUser || !allowedRoomIds.has(entry.roomId)) return [];
+        const room = roomsById.get(entry.roomId)?.room;
+        const root = room && getThreadRootCandidate(room, entry.threadRootId);
+        return root && isRoomSubmissionUpload(root) ? [entry.key] : [];
+      })
+    );
+  }, [allEntries, allowedRoomIds, filterState.forMe, paused, roomsById]);
+  const store = useStore();
+  useEffect(() => {
+    const keys = JSON.parse(mentionCandidates) as string[];
+    requestCrossRoomSubmissionEvidence(store, keys, 1);
+    return () => requestCrossRoomSubmissionEvidence(store, keys, -1);
+  }, [mentionCandidates, store]);
   const activity = useMemo(
     () =>
       filterState.time

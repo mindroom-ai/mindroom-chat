@@ -1,6 +1,7 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { describe, expect, it } from 'vitest';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import {
   getThreadPrimarySummaryText,
   resolveThreadPresentationSnapshot,
@@ -77,6 +78,101 @@ const room = {
 } as unknown as Room;
 
 describe('resolveThreadPresentationSnapshot', () => {
+  it.each(['encrypted', 'edited plaintext', 'edited bundle'])(
+    'uses the SDK caption as the unopened upload root preview (%s)',
+    async (source) => {
+      const roomId = '!room:example.org';
+      const sender = '@alice:example.org';
+      const rootId = '$root';
+      const captionId = '$caption';
+      const relation = { rel_type: RelationType.Thread, event_id: rootId };
+      const captionContent = {
+        msgtype: 'm.text',
+        body: 'Original caption',
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+      };
+      const encrypted = source === 'encrypted';
+      const bundled = source === 'edited bundle';
+      const rawCaption = {
+        event_id: captionId,
+        room_id: roomId,
+        origin_server_ts: 2,
+        sender,
+        type: encrypted ? 'm.room.encrypted' : 'm.room.message',
+        content: encrypted
+          ? { 'm.relates_to': relation, algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'encrypted' }
+          : { 'm.relates_to': relation, ...captionContent },
+      };
+      const replacement = {
+        ...rawCaption,
+        event_id: '$edit',
+        origin_server_ts: 3,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: captionId },
+          'm.new_content': { msgtype: 'm.text', body: 'Edited caption' },
+        },
+      };
+      const rootEvent = new MatrixEvent({
+        event_id: rootId,
+        room_id: roomId,
+        origin_server_ts: 1,
+        sender,
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.image',
+          body: 'launch.png',
+          [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+        },
+        unsigned: {
+          'm.relations': {
+            'm.thread': {
+              count: 1,
+              latest_event: rawCaption,
+              'io.mindroom.latest_reply': bundled
+                ? { ...rawCaption, unsigned: { 'm.relations': { 'm.replace': replacement } } }
+                : rawCaption,
+            },
+          },
+        },
+      });
+      const sdkCaption = new MatrixEvent(structuredClone(rawCaption));
+      if (encrypted) {
+        await sdkCaption.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: { type: 'm.room.message', content: captionContent },
+          }),
+        } as never);
+      } else {
+        sdkCaption.makeReplaced(new MatrixEvent(replacement));
+      }
+      const presentation = resolveThreadPresentationSnapshot({
+        room: {
+          ...room,
+          roomId,
+          hasEncryptionStateEvent: () => encrypted,
+          findEventById: () => undefined,
+          getThread: () => undefined,
+        } as unknown as Room,
+        threadRootId: rootId,
+        rootEvent,
+        thread: {
+          events: [],
+          timeline: [],
+          length: 1,
+          replyToEvent: bundled ? undefined : sdkCaption,
+        },
+      });
+      expect(presentation).toMatchObject({
+        rootPreviewText: encrypted ? 'Original caption' : 'Edited caption',
+        messageCount: 1,
+        displayedReplyCount: 0,
+        latestReplyPreviewText: undefined,
+        latestReplyTs: undefined,
+        lastSenderId: undefined,
+      });
+    }
+  );
+
   it('uses a finishing edit, but not an ordinary edit, to reorder the reply preview', () => {
     const reply = makeRootEvent('$reply', 'Still checking', '@alice:example.org', 100);
     reply.setThreadId('$root');

@@ -2593,6 +2593,13 @@
         "reporting": "Отправка жалобы…",
         "report": "Пожаловаться"
       },
+      "submission": {
+        "fileOptions": "Параметры файла",
+        "copyFileLink": "Копировать ссылку на файл",
+        "deleteFile": "Удалить файл",
+        "deleteScope": "Удалить отображаемые части сообщения? Это действие нельзя отменить.",
+        "keepReplies": "Ответы в ветке сохранятся."
+      },
       "messageReactionActions": {
         "viewReactions": "Просмотреть реакции"
       },

@@ -34,9 +34,18 @@ import {
 import { setRoomEventPinned } from '../../../event-store/threads/threadPinning';
 import { buildSidebarThreadEntries } from '../../../sidebar/threads/threadNavCategoryUtils';
 import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
-import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+  requestCrossRoomSubmissionEvidence,
+} from '../crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../crossRoomThreadOrder';
 import { threadBoardColumn } from '../../board/threadBoardColumns';
+
+import * as eventRepository from '../../../event-store/cache/eventRepository';
+import * as submissionCache from '../../../event-store/cache/threadSubmissionCache';
+import { notifyThreadCacheChanged } from '../../../event-store/cache/threadCacheChanges';
+import { SUBMISSION_CONTENT_KEY } from '../../../matrix/protocol/submission';
 
 const { matrixClientMock, activeSessionMock } = vi.hoisted(() => ({
   matrixClientMock: vi.fn(),
@@ -109,6 +118,8 @@ const makeEvent = ({
     getTs: () => ts,
     getType: () => eventType,
     getContent: () => eventContent,
+    getOriginalContent: () => eventContent,
+    getWireContent: () => ({ ...eventContent, 'm.relates_to': eventRelation }),
     getUnsigned: () => ({}),
     getRelation: () => eventRelation,
     isRelation: (relationType: string) => eventRelation?.rel_type === relationType,
@@ -354,6 +365,217 @@ describe('useCrossRoomThreadIndex', () => {
     vi.restoreAllMocks();
     localStorage.clear();
     clearThreadSummarySharedState();
+  });
+
+  it('updates a cold All Threads entry when its cached opening submission changes', async () => {
+    const { room, thread } = makeRoom('!room:example.org', {
+      rootContent: {
+        msgtype: 'm.image',
+        body: 'first.png',
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+      },
+    });
+    Object.defineProperty(thread, 'length', { value: 40 });
+    const caption = new StateMatrixEvent({
+      event_id: '$opening-caption',
+      room_id: room.roomId,
+      sender: '@alice:example.org',
+      type: 'm.room.message',
+      origin_server_ts: 101,
+      content: {
+        body: 'Cold upload caption',
+        msgtype: 'm.text',
+        [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false },
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+        'm.mentions': { user_ids: ['@me:example.org'] },
+      },
+    });
+    const readOpening = vi
+      .spyOn(submissionCache, 'loadCachedThreadSubmissionEvidence')
+      .mockResolvedValueOnce(new Map([['$root', [caption]]]))
+      .mockResolvedValue(new Map());
+    matrixClientMock.mockReturnValue(makeClient(room));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    const entry = () =>
+      store
+        .get(crossRoomThreadIndexAtom)
+        .entries.get(getCrossRoomThreadIndexKey(room.roomId, '$root'))!;
+    try {
+      await flushScheduledWork();
+      await flushScheduledWork();
+      expect(readOpening).not.toHaveBeenCalled();
+      await act(async () =>
+        requestCrossRoomSubmissionEvidence(
+          store,
+          [getCrossRoomThreadIndexKey(room.roomId, '$root')],
+          1
+        )
+      );
+      await flushScheduledWork();
+      await flushScheduledWork();
+      expect(readOpening).toHaveBeenCalledTimes(1);
+      expect(entry()).toMatchObject({
+        rootPreviewText: 'Cold upload caption',
+        isForUser: true,
+        threadRecord: { status: { replyCount: 40, displayedReplyCount: 39 } },
+      });
+      await act(async () => notifyThreadCacheChanged('session', room.roomId, '$root'));
+      await flushScheduledWork();
+      expect(entry().threadRecord.status.displayedReplyCount).toBeUndefined();
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
+
+  it('reads the cached opening caption outside the tail when an upload root decrypts', async () => {
+    const { room, thread } = makeRoom();
+    const rootId = '$root';
+    const sender = '@alice:example.org';
+    const roomId = room.roomId;
+    const root = new StateMatrixEvent({
+      event_id: rootId,
+      room_id: roomId,
+      sender,
+      origin_server_ts: 100,
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'encrypted' },
+    });
+    const reply = (index: number) => ({
+      event_id: `$reply${index}`,
+      room_id: roomId,
+      sender,
+      origin_server_ts: 100 + index,
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.text',
+        body: index === 1 ? 'Opening caption' : `Reply ${index}`,
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: rootId },
+        ...(index === 1 && { [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: false } }),
+      },
+    });
+    const replies = Array.from({ length: 40 }, (_, index) => reply(index + 1));
+    const tail = vi
+      .spyOn(eventRepository, 'loadLatestCachedThreadEventsBatch')
+      .mockResolvedValue(new Map([[rootId, { events: replies.slice(-32), hasMoreBefore: true }]]));
+    const opening = vi
+      .spyOn(eventRepository, 'loadEarliestCachedThreadEventsBatch')
+      .mockResolvedValue(new Map([[rootId, replies]]));
+    Object.defineProperties(thread, { rootEvent: { value: root }, length: { value: 40 } });
+    Object.defineProperty(room, 'client', {
+      value: {
+        getEventMapper: () => (raw: ConstructorParameters<typeof StateMatrixEvent>[0]) =>
+          new StateMatrixEvent(raw),
+      },
+    });
+    room.findEventById.mockImplementation((id) => (id === rootId ? root : undefined));
+    const mx = makeClient(room);
+    matrixClientMock.mockReturnValue(mx);
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    const entry = () =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
+    try {
+      await flushScheduledWork();
+      expect(tail).not.toHaveBeenCalled();
+      await act(async () =>
+        requestCrossRoomSubmissionEvidence(
+          store,
+          [getCrossRoomThreadIndexKey(roomId, rootId)],
+          1
+        )
+      );
+      await flushScheduledWork();
+      expect(tail).toHaveBeenCalledWith('session', roomId, [rootId], 32);
+      expect(opening).not.toHaveBeenCalled();
+      expect(entry()?.threadRecord.status.replyCount).toBe(40);
+      expect(entry()?.threadRecord.status.displayedReplyCount).toBeUndefined();
+
+      await act(async () => {
+        await root.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: 'm.room.message',
+              content: {
+                msgtype: 'm.image',
+                body: 'upload.png',
+                [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: true },
+              },
+            },
+          }),
+        } as never);
+        mx.emit(MatrixEventEvent.Decrypted, root);
+      });
+      await flushScheduledWork();
+      await flushScheduledWork();
+      expect(opening).toHaveBeenCalledTimes(1);
+      expect(entry()).toMatchObject({
+        rootPreviewText: 'Opening caption',
+        threadRecord: { status: { replyCount: 40, displayedReplyCount: 39 } },
+      });
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
+
+  it('folds cached reply submissions on a cold text thread in All Threads', async () => {
+    const { room, root, thread } = makeRoom();
+    const member = (id: string, msgtype: string, ts: number, more: boolean) =>
+      new StateMatrixEvent({
+        event_id: id,
+        room_id: room.roomId,
+        sender: '@alice:example.org',
+        origin_server_ts: ts,
+        type: 'm.room.message',
+        content: {
+          msgtype,
+          body: id,
+          [SUBMISSION_CONTENT_KEY]: { id: 'reply-upload', more },
+          'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+        },
+      });
+    const file = member('$file', 'm.image', 101, true);
+    const caption = member('$caption', 'm.text', 102, false);
+    Object.defineProperties(thread, { length: { value: 2 }, replyToEvent: { value: caption } });
+    const read = vi
+      .spyOn(submissionCache, 'loadCachedThreadSubmissionEvidence')
+      .mockResolvedValue(new Map([['$root', [file, caption]]]));
+    matrixClientMock.mockReturnValue(makeClient(room));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    try {
+      await flushScheduledWork();
+      await flushScheduledWork();
+      expect(read).not.toHaveBeenCalled();
+      await act(async () =>
+        requestCrossRoomSubmissionEvidence(
+          store,
+          [getCrossRoomThreadIndexKey(room.roomId, '$root')],
+          1
+        )
+      );
+      await flushScheduledWork();
+      await flushScheduledWork();
+      expect(read).toHaveBeenCalledWith('session', room, [root]);
+      const entry = store
+        .get(crossRoomThreadIndexAtom)
+        .entries.get(getCrossRoomThreadIndexKey(room.roomId, '$root'));
+      expect(entry?.threadRecord.status).toMatchObject({ replyCount: 2, displayedReplyCount: 1 });
+    } finally {
+      await act(async () => renderer.unmount());
+    }
   });
 
   it('joins trusted schedules at bootstrap and refreshes only affected roots', async () => {

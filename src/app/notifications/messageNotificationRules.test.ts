@@ -373,3 +373,15 @@ describe('isNoticeOnScreen', () => {
     expect(isNoticeOnScreen(notice, { roomId: '!other:example.org' }, true)).toBe(false);
   });
 });
+
+it('exposes the submission ID only after the event passes eligibility', () => {
+  const { client, room } = setup({ notify: true, tweaks: { highlight: false } });
+  const attachment = makeEvent({
+    msgtype: 'm.image',
+    body: 'Photo.png',
+    'io.mindroom.submission': { id: 'one-send', more: true },
+  });
+  const suppressed = makeEvent({ ...attachment.getContent(), [SUPPRESS_PUSH_KEY]: true });
+  expect(readMessageNotice(client, room, suppressed, NOW)).toBeUndefined();
+  expect(readMessageNotice(client, room, attachment, NOW)?.submissionId).toBe('one-send');
+});

@@ -63,6 +63,7 @@ const secretNotice = ({
   });
 
 const room = {
+  findEventById: () => undefined,
   myUserId: VIEWER,
   getMember: () => undefined,
   getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),

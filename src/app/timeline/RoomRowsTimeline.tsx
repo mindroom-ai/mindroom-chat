@@ -1,3 +1,14 @@
+import { useRoomRootSubmissionHydration } from './useRoomRootSubmissionHydration';
+import {
+  editableSubmissionCaptions,
+  projectSubmissionEvidence,
+  submissionMemberTimeline,
+  submissionSlideMembers,
+  useSubmissionAnchorMeasurements,
+  useSubmissionMessageGroups,
+} from './submissionMessageGroups';
+import { readSubmissionMarker } from '../matrix/protocol/submission';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { MessageLayout } from '../preferences/settings';
@@ -44,6 +55,7 @@ import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { classicRepliesForReceipt, sentBefore } from './roomTimelineClassicRows';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
@@ -105,6 +117,8 @@ export function RoomRowsTimeline({
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
   const showThreadRepliesInRoom = viewMode === 'classic';
+  const { loadedWindowRows } = state;
+  const loadedWindowRowsRef = useLatestRef(loadedWindowRows);
   const {
     threadFilteredEvents: loadedRoomRows,
     threadFilteredEventEntries: loadedRoomEntries,
@@ -154,12 +168,14 @@ export function RoomRowsTimeline({
   const unreadMarkerShown = useShownInScrollArea(unreadMarker, scrollElement);
   const readerScrolledRef = useViewScopedFlag(viewKey);
 
+  const submissionChildrenRef = useRef<readonly MatrixEvent[]>([]);
   const feature = useTimelineMessageFeature({
     room,
     forkTargetRoom: props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined,
     editor: props.editor,
     scrollRef,
     showThreadRepliesInRoom,
+    submissionChildrenRef,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
@@ -178,14 +194,19 @@ export function RoomRowsTimeline({
   useEffect(() => {
     const wasGrouping = wasGroupingRef.current;
     wasGroupingRef.current = groupRenderersEnabled;
-    if (!groupRenderersEnabled) return undefined;
     // A wake may have decrypted while this listener was off.
-    if (!wasGrouping) setTimeline((timeline) => ({ ...timeline }));
+    if (groupRenderersEnabled && !wasGrouping) setTimeline((timeline) => ({ ...timeline }));
     // Mounted rows repaint on decryption, but a wake can decrypt offscreen and leave the projection.
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
       if (!id || event.getRoomId() !== room.roomId) return;
       const { threadRootId } = event;
+      if (
+        readSubmissionMarker(event) ||
+        (showThreadRepliesInRoom && isThreadReplyEvent(id, threadRootId))
+      )
+        repaintDecrypted();
+      if (!groupRenderersEnabled) return;
       if (!showThreadRepliesInRoom && isThreadReplyEvent(id, threadRootId)) return;
       if (!isSilentScheduledWake(event, room)) return;
       if (
@@ -198,13 +219,26 @@ export function RoomRowsTimeline({
         setTimeline((timeline) => ({ ...timeline }));
       }
     };
+    // An unopened thread can apply a finish to a reply without adding an edit to its timeline.
+    const onReplaced = (event: MatrixEvent) => {
+      const edit = event.replacingEvent();
+      if (
+        edit &&
+        loadedWindowRowsRef.current.includes(event) &&
+        hasOwnTerminalStreamMetadata(edit.getContent())
+      )
+        repaintDecrypted();
+    };
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    if (showThreadRepliesInRoom) mx.on(MatrixEventEvent.Replaced, onReplaced);
     return () => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+      if (showThreadRepliesInRoom) mx.removeListener(MatrixEventEvent.Replaced, onReplaced);
     };
   }, [
     groupRenderersEnabled,
     linkedTimelinesRef,
+    loadedWindowRowsRef,
     mx,
     room,
     rowTimelineSet,
@@ -212,14 +246,6 @@ export function RoomRowsTimeline({
     showThreadRepliesInRoom,
   ]);
   const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
-  const getImageSlides = useTimelineImageSlides({
-    mx,
-    room,
-    events: loadedRoomRows,
-    rowTimelineSet,
-    isHiddenByPlugin: isHiddenByThreadIgnore,
-    ignoredUsersSet,
-  });
   const approvalTimeline = useThreadApprovalTimeline(
     loadedRoomRows,
     ignoredUsersSet,
@@ -292,18 +318,41 @@ export function RoomRowsTimeline({
         messageData: { approvalTimeline, voiceTranscripts },
         ignoredUsersSet,
         showHiddenEvents: settings.showHiddenEvents,
+        redactedThreadRootRoom: showThreadRepliesInRoom ? undefined : room,
       }),
     [
       approvalTimeline,
       voiceTranscripts,
       ignoredUsersSet,
       isHiddenByThreadIgnore,
+      room,
       settings.showHiddenEvents,
+      showThreadRepliesInRoom,
     ]
   );
 
+  const retained = useMemo(() => getHistoryReplies(linkedTimelines), [linkedTimelines]);
+  const hydrationWindow = useMemo(() => {
+    void rowDataRevision; // An in-place SDK event update can change row visibility.
+    return state.loadedWindowRows.filter((event) => !isHiddenWithoutPastes(event));
+  }, [state.loadedWindowRows, isHiddenWithoutPastes, rowDataRevision]);
+  const { rootChildren, cachedAnnotations } = useRoomRootSubmissionHydration({
+    engine: env.engine,
+    sessionId: env.sessionId,
+    room,
+    windowEvents: hydrationWindow,
+    retained,
+    revision: rowDataRevision,
+    enabled: !compactViewRequested,
+    fetchMissing: !showThreadRepliesInRoom,
+  });
+  const detachedBefore = showThreadRepliesInRoom ? sentBefore : undefined;
+  const submissionEvidence = useMemo(
+    () => projectSubmissionEvidence(loadedRoomRows, rootChildren, detachedBefore),
+    [loadedRoomRows, rootChildren, detachedBefore]
+  );
   const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
-    events: loadedRoomRows,
+    events: submissionEvidence.events,
     // Unlike thread row content, this getter has no revision for in-place SDK changes.
     getContent: (event) => getRoomRowContent(event),
     isHidden: isHiddenWithoutPastes,
@@ -387,7 +436,6 @@ export function RoomRowsTimeline({
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
   });
-  const { loadedWindowRows } = state;
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
     return collectRoomSilentWakeBreaks(
@@ -397,6 +445,13 @@ export function RoomRowsTimeline({
       showThreadRepliesInRoom
     );
   }, [linkedTimelines, loadedWindowRows, room, rowDataRevision, showThreadRepliesInRoom]);
+  const hasRoomThreadReplies = useCallback(
+    (id: string) =>
+      (threadReplyCountMap.get(id) ?? 0) > 0 ||
+      (room.getThread(id)?.length ?? 0) > 0 ||
+      hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+    [threadReplyCountMap, room, threadIndex.threadRecordMap]
+  );
   const pluginGroups = usePluginGroupPlan(
     useMemo(
       () => ({
@@ -408,10 +463,7 @@ export function RoomRowsTimeline({
         forksByPoint: feature.forksByPoint,
         editingEventId: feature.editingEventId,
         isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
-        hasThreadReplies: (id: string) =>
-          (threadReplyCountMap.get(id) ?? 0) > 0 ||
-          (room.getThread(id)?.length ?? 0) > 0 ||
-          hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+        hasThreadReplies: hasRoomThreadReplies,
       }),
       [
         shelfRows,
@@ -422,15 +474,12 @@ export function RoomRowsTimeline({
         feature.forksByPoint,
         feature.editingEventId,
         membershipFolds.view,
-        threadReplyCountMap,
-        room,
-        threadIndex.threadRecordMap,
+        hasRoomThreadReplies,
       ]
     ),
     !findSearching && !latestAtTop,
     collectBreakBeforeEventIds
   );
-  const groupedTailIds = pluginGroups?.hiddenEventIds;
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
@@ -450,6 +499,62 @@ export function RoomRowsTimeline({
     () => roomRows.slice(activeTimelineRange.start, activeTimelineRange.end),
     [activeTimelineRange.end, activeTimelineRange.start, roomRows]
   );
+  const ownsThread = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId();
+      if (!id || (event.threadRootId && event.threadRootId !== id)) return false;
+      return (getKnownThreadReplyCount(event) ?? 0) > 0 || hasRoomThreadReplies(id);
+    },
+    [hasRoomThreadReplies]
+  );
+  const submissionGroups = useSubmissionMessageGroups(
+    useMemo(
+      () => ({
+        ...submissionEvidence,
+        windowEvents: roomWindowRows,
+        ownsThread,
+        pasteAttachments,
+        viewerId,
+        getContent: getRoomRowContent,
+        revision: rowDataRevision,
+        unavailable: (event: MatrixEvent) => {
+          const id = event.getId() ?? '';
+          return (
+            isHiddenWithoutPastes(event) ||
+            membershipFolds.view.breaks.get(id)?.open === false ||
+            !!pluginGroups?.hiddenEventIds.has(id) ||
+            workflowRunShelves.hiddenEventIds.has(id)
+          );
+        },
+      }),
+      [
+        submissionEvidence,
+        roomWindowRows,
+        ownsThread,
+        pasteAttachments,
+        viewerId,
+        rowDataRevision,
+        isHiddenWithoutPastes,
+        membershipFolds.view,
+        pluginGroups,
+        workflowRunShelves.hiddenEventIds,
+      ]
+    )
+  );
+  submissionChildrenRef.current = editableSubmissionCaptions(submissionGroups);
+  const groupedTailIds = useMemo(
+    () => new Set([...(pluginGroups?.hiddenEventIds ?? []), ...submissionGroups.hiddenEventIds]),
+    [pluginGroups, submissionGroups]
+  );
+  const getImageSlides = useTimelineImageSlides({
+    mx,
+    room,
+    events: loadedRoomRows,
+    rowTimelineSet,
+    isHiddenByPlugin: isHiddenByThreadIgnore,
+    ignoredUsersSet,
+    expandMembers: submissionSlideMembers(submissionGroups),
+  });
   useWindowHoldsWholeFolds({
     timeline: state.timeline,
     roomWindow: !threadIndex.roomThreadFilterActive,
@@ -511,6 +616,7 @@ export function RoomRowsTimeline({
     void rowDataRevision;
     return timelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
+      submissionGroups,
       compactLayout: env.compactLayout,
       showThreadRepliesInRoom,
       hasRoomIntro: hasRoomLeadingTile,
@@ -544,6 +650,7 @@ export function RoomRowsTimeline({
     membershipFoldsRef,
     mx,
     pasteAttachments.byCaption,
+    submissionGroups,
     groupedTailIds,
     rowDataRevision,
     roomRows,
@@ -590,6 +697,13 @@ export function RoomRowsTimeline({
     roomWindowRows,
     pluginGroups,
     groupedTailIds ?? EMPTY_IDS,
+    estimateSize,
+    roomLeadingOffset
+  );
+  useSubmissionAnchorMeasurements(
+    virtualizer,
+    roomWindowRows,
+    submissionGroups,
     estimateSize,
     roomLeadingOffset
   );
@@ -650,6 +764,20 @@ export function RoomRowsTimeline({
         : rowIndexOfLoaded(roomProjection, windowState.unreadScrollAnchorIndex),
   });
 
+  const classicRowsPlaced = showThreadRepliesInRoom && !automaticFill.hideInitialRows;
+  const readClassicRows = useMemo(() => {
+    void rowDataRevision; // A reply may have decrypted or finished streaming in place.
+    if (!classicRowsPlaced) return undefined;
+    return () =>
+      classicRepliesForReceipt(room, loadedWindowRows, submissionGroups, getScrollElement());
+  }, [
+    classicRowsPlaced,
+    getScrollElement,
+    loadedWindowRows,
+    room,
+    rowDataRevision,
+    submissionGroups,
+  ]);
   const {
     handleJumpToLatest,
     handleJumpToLatestTap,
@@ -671,7 +799,7 @@ export function RoomRowsTimeline({
     readUptoEventIdRef: state.readUptoEventIdRef,
     readsMainTimeline: !compactCards,
     setAtBottom: state.setAtBottom,
-    classicRows: state.classicRows,
+    classicRows: readClassicRows,
     timelineAtLiveEnd,
     unreadInfo: state.unreadInfo,
   });
@@ -701,7 +829,12 @@ export function RoomRowsTimeline({
   state.loadedRangeRef.current = loadedRange;
   state.roomRowsRef.current = roomRows;
   state.foldedRowsRef.current = roomProjection.foldedRows;
-  state.viewportApiRef.current = { scrollToItem, scrollToElement, followOwnSend };
+  state.viewportApiRef.current = {
+    scrollToItem,
+    scrollToElement,
+    followOwnSend,
+    resolveEventId: (id) => submissionGroups.anchorByMember.get(id) ?? id,
+  };
   useLayoutEffect(
     () => () => {
       state.viewportApiRef.current = null;
@@ -787,6 +920,19 @@ export function RoomRowsTimeline({
     />
   );
 
+  const roomSubmissionReplies = useMemo(() => {
+    const replies = new Map<string, MatrixEvent[]>();
+    for (const event of rootChildren) {
+      const id = event.threadRootId!;
+      const known = replies.get(id);
+      if (known) known.push(event);
+      else replies.set(id, [event]);
+    }
+    for (const [id, events] of replies) {
+      events.push(...(threadIndex.cachedSubmissionEventsMap?.get(id) ?? []));
+    }
+    return replies;
+  }, [rootChildren, threadIndex.cachedSubmissionEventsMap]);
   const messageData = useMemo(
     () => ({
       threadRecordMap: threadIndex.threadRecordMap,
@@ -795,6 +941,9 @@ export function RoomRowsTimeline({
       pasteAttachments,
       workflowRunShelves,
       pluginGroups,
+      submissionGroups,
+      cachedSubmissionAnnotations: cachedAnnotations,
+      roomSubmissionReplies,
       handleOpenReply,
     }),
     [
@@ -804,19 +953,27 @@ export function RoomRowsTimeline({
       pasteAttachments,
       workflowRunShelves,
       pluginGroups,
+      submissionGroups,
+      cachedAnnotations,
+      roomSubmissionReplies,
       handleOpenReply,
     ]
   );
 
+  const findTimelineSet = useCallback(
+    (event: MatrixEvent) => submissionMemberTimeline(room, event, timelineSetForRow()),
+    [room, timelineSetForRow]
+  );
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     if (!findSearching) return [];
     return timelineFindEntries({
       events: roomRows,
+      submissionGroups,
       isSkipped: isHiddenBeforeFolding,
       isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
       roomFor: () => room,
-      timelineSetFor: timelineSetForRow,
+      timelineSetFor: findTimelineSet,
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
@@ -824,7 +981,8 @@ export function RoomRowsTimeline({
     });
   }, [
     findSearching,
-    timelineSetForRow,
+    submissionGroups,
+    findTimelineSet,
     isHiddenBeforeFolding,
     latestAtTop,
     membershipFolds.view,
@@ -845,15 +1003,16 @@ export function RoomRowsTimeline({
     priority: 1,
     scrollRef,
     makeEntries: makeFindEntries,
-    events: loadedRoomRows,
-    timelineSetFor: timelineSetForRow,
+    events: submissionEvidence.events,
+    timelineSetFor: findTimelineSet,
     mx,
     encrypted: !!room.hasEncryptionStateEvent?.(),
     onDecrypted: repaintDecrypted,
     onSearchActivity: setFindSearching,
     onRevealEvent: setFindResultId,
     scrollToEvent: (id) => {
-      const index = roomRows.findIndex((event) => event.getId() === id);
+      const anchor = submissionGroups.anchorByMember.get(id) ?? id;
+      const index = roomRows.findIndex((event) => event.getId() === anchor);
       return index >= 0 && scrollToItem(index, { align: 'center' });
     },
     older: {
@@ -908,6 +1067,7 @@ export function RoomRowsTimeline({
           </>
         ) : undefined,
         roomWindowRows,
+        redactedThreadRootRoom: showThreadRepliesInRoom ? undefined : room,
         roomRowEntries: roomProjection.entries,
         windowStart: activeTimelineRange.start,
         readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,

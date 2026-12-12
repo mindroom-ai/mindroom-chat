@@ -1,3 +1,4 @@
+import { estimateSubmissionExtraHeight } from './submissionMessageGroups';
 import {
   memo,
   useContext,
@@ -19,7 +20,7 @@ import {
   type SecretRequestRowScope,
 } from '../messages/inlineSecretRequests';
 import { useTranslation } from 'react-i18next';
-import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
+import { RelationType, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
@@ -32,6 +33,7 @@ import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature'
 import type { ThreadRecord } from '../event-store/threads/types';
 import {
   getRenderableEventEntries,
+  isRedactedThreadRootWithReplies,
   type TimelineEventEntry,
 } from '../event-store/timeline/roomTimelineEvents';
 import {
@@ -224,6 +226,7 @@ const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASUR
 export const timelineRowSizing = (o: {
   threadId?: string;
   compactLayout: boolean;
+  submissionGroups?: TimelineMessageData['submissionGroups'];
   inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
   showThreadRepliesInRoom?: boolean;
   threadEvents?: MatrixEvent[];
@@ -259,7 +262,13 @@ export const timelineRowSizing = (o: {
   const threadLeadingOffset = o.threadId && o.hasThreadLoadOlder ? 1 : 0;
   const roomLeadingOffset = !o.threadId && o.hasRoomIntro ? 1 : 0;
   const wrapChars = o.wrapChars ?? columnWrapCharsForWidth(o.columnWidth);
-  const pastePx = (id: string) => (o.inlinePastesByCaption?.get(id)?.size ?? 0) * 155;
+  const pastePx = (id: string) => {
+    const group = o.submissionGroups?.byAnchor.get(id);
+    return (
+      (o.inlinePastesByCaption?.get(group?.caption?.getId() ?? id)?.size ?? 0) * 155 +
+      estimateSubmissionExtraHeight(group)
+    );
+  };
   const estimateSize = (index?: number): number => {
     if (!o.threadId) {
       if (roomLeadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
@@ -460,20 +469,28 @@ export const isTimelineRowHidden = (
       pasteAttachments,
       workflowRunShelves,
       pluginGroups,
+      submissionGroups,
     },
     ignoredUsersSet,
     showHiddenEvents,
+    redactedThreadRootRoom,
     isHiddenByPlugin = NEVER_HIDDEN,
   }: {
     messageData: Pick<TimelineMessageData, 'approvalTimeline' | 'voiceTranscripts'> &
       Partial<
         Pick<
           TimelineMessageData,
-          'modelChanges' | 'replyCards' | 'pasteAttachments' | 'workflowRunShelves' | 'pluginGroups'
+          | 'modelChanges'
+          | 'replyCards'
+          | 'pasteAttachments'
+          | 'workflowRunShelves'
+          | 'pluginGroups'
+          | 'submissionGroups'
         >
       >;
     ignoredUsersSet: ReadonlySet<string>;
     showHiddenEvents: boolean;
+    redactedThreadRootRoom?: Room;
     isHiddenByPlugin?: (event: MatrixEvent) => boolean;
   }
 ): boolean => {
@@ -481,17 +498,22 @@ export const isTimelineRowHidden = (
   if (
     approvalTimeline.hiddenEventIds.has(id) ||
     voiceTranscripts.hiddenEventIds.has(id) ||
-    !!pasteAttachments?.hiddenEventIds.has(id) ||
+    (!!pasteAttachments?.hiddenEventIds.has(id) && !submissionGroups?.byAnchor.has(id)) ||
     !!modelChanges?.hiddenEventIds.has(id) ||
     !!replyCards?.hiddenEventIds.has(id) ||
     !!workflowRunShelves?.hiddenEventIds.has(id) ||
-    !!pluginGroups?.hiddenEventIds.has(id)
+    !!pluginGroups?.hiddenEventIds.has(id) ||
+    !!submissionGroups?.hiddenEventIds.has(id)
   ) {
     return true;
   }
   const sender = event.getSender();
   if (sender && ignoredUsersSet.has(sender)) return true;
-  if (event.isRedacted()) return !showHiddenEvents;
+  if (
+    event.isRedacted() &&
+    !(redactedThreadRootRoom && isRedactedThreadRootWithReplies(event, redactedThreadRootRoom))
+  )
+    return !showHiddenEvents;
   return isHiddenByPlugin(event);
 };
 
@@ -518,7 +540,6 @@ type TimelineRowContentProps = {
   membershipFoldOpen: boolean | undefined;
   onToggleMembershipFold: ((fold: MembershipFold) => void) | undefined;
   forkDividerNode: ReactNode;
-  forkingDividerNode: ReactNode;
   forkDraftPrefixClassName: string | undefined;
 };
 
@@ -582,7 +603,6 @@ function TimelineRowContent(p: TimelineRowContentProps) {
         ) : (
           rendered
         )}
-        {p.forkingDividerNode}
       </>
     );
   };
@@ -641,10 +661,9 @@ const MemoizedTimelineRowContent = memo(TimelineRowContent, (prev, next) => {
  * The tiles of the rows the virtual list mounts. A row groups with the one above it and gets its
  * date and unread dividers from the fold over the mounted window (timelineRowFold); rows the
  * thread's plans hide, replies a plugin hides, ignored senders and redactions take no place in
- * that walk. A fork's divider goes above the row it names, before that row's own dividers; a fork
- * draft's divider goes under the row it names. A thread's folded turn hides its middle rows, and
- * the first of them draws the turn's break, open or not, above its own dividers. A closed fold of
- * the room's membership events is one row (`RoomRowProjection`), which draws its break under the
+ * that walk. A fork's divider goes above the row it names, before that row's own dividers. A
+ * thread's folded turn hides its middle rows; the first draws the break above its own dividers.
+ * A closed fold of the room's membership events is one row (`RoomRowProjection`), which draws its break under the
  * unread divider; an open one draws its break above its first row.
  */
 export const renderTimelineTiles = (p: {
@@ -661,6 +680,7 @@ export const renderTimelineTiles = (p: {
   readUptoAbsoluteIndex?: number;
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
+  redactedThreadRootRoom?: Room;
   timelineSet: EventTimelineSet;
   focusItem: RoomTimelineFocusItem | undefined;
   messageData: TimelineMessageData;
@@ -686,8 +706,6 @@ export const renderTimelineTiles = (p: {
   ) => boolean;
   /** In a fork, the line between its parent's messages and its first row of its own (`index`). */
   forkDivider?: { index: number; node: ReactNode };
-  /** In a fork draft, the line under its fork point (`index`), the last row it shows. */
-  forkingDivider?: { index: number; node: ReactNode };
   /** In a fork draft, class styling each read-only parent context row above the fork divider. */
   forkDraftPrefixClassName?: string;
   /** The open thread's folded turns (`threadTurnFolds.ts`) and what their breaks do on a click. */
@@ -735,6 +753,7 @@ export const renderTimelineTiles = (p: {
         messageData,
         ignoredUsersSet: p.ignoredUsersSet,
         showHiddenEvents: p.showHiddenEvents,
+        redactedThreadRootRoom: p.redactedThreadRootRoom,
         isHiddenByPlugin: p.isHiddenByPlugin ?? NEVER_HIDDEN,
       })
     );
@@ -801,22 +820,25 @@ export const renderTimelineTiles = (p: {
         index: eventIndex,
         timelineSet,
         collapse: context.collapse,
-        highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
+        highlighted:
+          !!p.focusItem?.highlight &&
+          !!p.focusItem.eventId &&
+          (messageData.submissionGroups?.anchorByMember.get(p.focusItem.eventId) ??
+            p.focusItem.eventId) === id,
         previousEventId: replyNeedingNoQuote(
           event,
           context.inPlaceReplyEventId,
           (replyId) =>
             (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
             messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
+            (messageData.submissionGroups?.anchorByMember.get(replyId) ===
+              context.inPlaceReplyEventId &&
+              messageData.submissionGroups?.anchorByMember.has(replyId) === true) ||
             captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId)
         ),
         quietRun,
       };
     }
-    const forkingHere =
-      p.forkingDivider !== undefined &&
-      (p.forkingDivider.index === eventIndex ||
-        !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
     return (
       <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
         <MemoizedTimelineRowContent
@@ -842,7 +864,6 @@ export const renderTimelineTiles = (p: {
           membershipFoldOpen={membershipFold ? fold?.open : undefined}
           onToggleMembershipFold={membershipFold ? membershipFolds?.toggle : undefined}
           forkDividerNode={p.forkDivider?.index === eventIndex ? p.forkDivider.node : undefined}
-          forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
       </VirtualTile>

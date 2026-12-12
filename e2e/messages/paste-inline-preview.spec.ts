@@ -168,18 +168,22 @@ test('a paste upload that starts a thread still has a row in the room', async ({
   await expect(names(composer)).toHaveCount(1);
   const filename = (await names(composer).innerText()).trim();
   await composer.press('Enter');
-  const root = page.locator(ROW).filter({ has: page.locator(`[title="${filename}"]`) });
-  const open = root.getByRole('button', { name: /1 reply/i });
-  await expect(open).toBeVisible({ timeout: 30_000 });
-  const rootId = (await root.getAttribute('data-message-id'))!;
-  await expect(page.locator(PREVIEW)).toHaveCount(0);
-  await open.click();
-  const preview = page.locator(ROW).filter({ hasText: FIRST }).locator(PREVIEW);
-  await expect(preview.locator('code')).toContainText('0001  INFO  queue-worker');
-  const fileRow = preview
-    .locator('xpath=ancestor::*[@data-timeline-rows]')
-    .locator(`[title="${filename}"]`);
-  await expect(fileRow).toHaveCount(0);
+  const preview = page
+    .locator(ROW)
+    .filter({ has: page.locator(PREVIEW) })
+    .first();
+  await expect(preview.locator(`${PREVIEW} code`)).toContainText('0001  INFO  queue-worker', {
+    timeout: 30_000,
+  });
+  const rootId = (await preview.getAttribute('data-message-id'))!;
+  const open = preview.getByRole('button', { name: /0 replies/i });
+  await expect(open).toBeVisible();
+  await expect(preview.locator(`[title="${filename}"]`)).toHaveCount(0);
   await sendReaction(HOMESERVER, writer.accessToken, roomId, rootId, '👍');
-  await expect(fileRow).toBeVisible();
+  await expect(preview.getByRole('button', { name: /👍/ })).toBeVisible();
+  await expect(preview.locator(PREVIEW)).toHaveCount(1);
+  await open.click();
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.locator(`${PREVIEW} code`)).toContainText('0001  INFO  queue-worker');
+  await expect(thread.locator(`[title="${filename}"]`)).toHaveCount(0);
 });

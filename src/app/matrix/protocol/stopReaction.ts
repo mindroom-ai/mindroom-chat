@@ -1,5 +1,5 @@
+import type { ReactionRelations } from './reactionAnnotations';
 import { MatrixEvent } from 'matrix-js-sdk';
-import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { isAiRunStreaming, readReplyPhase } from './aiRun';
 import { type AnnotationEntry, getActiveAnnotationsByKey } from './reactionAnnotations';
 import { getReadableContent } from '../room';
@@ -45,7 +45,7 @@ export const isStaleStopReactionKey = (
 };
 
 export const getRenderableAnnotationsByKey = (
-  relations: Relations | undefined,
+  relations: ReactionRelations | undefined,
   targetEvent: MatrixEvent | undefined
 ): AnnotationEntry[] =>
   getActiveAnnotationsByKey(relations).filter(([key]) => !isStaleStopReactionKey(key, targetEvent));

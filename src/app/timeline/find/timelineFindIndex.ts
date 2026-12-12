@@ -1,3 +1,5 @@
+import { readFileName } from '../../messages/content/MsgTypeRenderers';
+import { revealDirectionControls } from '../../ui/directional';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import {
   EventType,
@@ -41,6 +43,7 @@ export type TimelineFindEntry = {
   timelineSet?: EventTimelineSet;
   senderName?: string;
   voiceTranscript?: string;
+  submissionAttachment?: 'inline' | 'standalone';
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
@@ -164,6 +167,7 @@ export function extractSearchableFields(
     if (typeof text === 'string' && text.trim()) fields.push({ field, text });
   };
   add('sender', senderName);
+  if (entry.submissionAttachment === 'inline') return fields;
   const fromAgent = isTrustedMindroomAgent(
     event.getSender(),
     mx?.getUserId(),
@@ -187,7 +191,13 @@ export function extractSearchableFields(
         : content;
     const body = visibleBodyText(display, content, event, fromAgent && (!!sidecar || isText));
     if (!sidecar && isMedia) {
-      add('body', visibleAttachmentFilename(content));
+      const filename =
+        entry.submissionAttachment === 'standalone' ? readFileName(content) : undefined;
+      add(
+        'body',
+        visibleAttachmentFilename(content) ??
+          (filename ? revealDirectionControls(filename) : undefined)
+      );
       if (getMediaCaption(content)) add('caption', body);
     } else {
       add('body', body);

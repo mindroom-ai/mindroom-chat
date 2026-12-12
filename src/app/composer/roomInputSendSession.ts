@@ -1,3 +1,4 @@
+import type { SubmissionMarker } from '../matrix/protocol/submission';
 import { IEventRelation, RelationType } from 'matrix-js-sdk';
 import { IReplyDraft } from './roomInputDrafts';
 import { Upload, UploadStatus } from '../matrix/state/upload';
@@ -17,12 +18,6 @@ export type RoomInputSendSessionState = {
   failedFiles: Set<TUploadContent>;
   /** Names the submission in the `io.mindroom.submission` marker of each of its events. */
   submissionId: string;
-};
-
-export type SubmissionMarker = {
-  id: string;
-  /** The session will send another event of this submission without the person doing anything. */
-  more: boolean;
 };
 
 export type RoomInputSendStep =

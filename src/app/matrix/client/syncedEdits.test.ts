@@ -113,7 +113,7 @@ describe('reply status from the event content guard', () => {
     const annotations = [['🛑', new Set([reaction])]];
     const relations = {
       getSortedAnnotationsByKey: () => annotations,
-    } as unknown as Parameters<typeof getRenderableAnnotationsByKey>[0];
+    } as unknown as Parameters<typeof isEventStreaming>[1];
     const mx = Object.assign(new EventEmitter(), {
       getRoom: () => null,
     }) as unknown as MatrixClient;

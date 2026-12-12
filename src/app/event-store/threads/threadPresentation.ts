@@ -1,3 +1,5 @@
+import { getBundledSubmissionReply, projectThreadSubmission } from './submissionCounts';
+import { getRootSubmissionGroup } from './submissionGroups';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { TFunction } from 'i18next';
@@ -49,6 +51,7 @@ export type ThreadPresentationSnapshot = {
   lastSenderId: string | undefined;
   lastSenderDisplayName: string | undefined;
   messageCount: number;
+  displayedReplyCount?: number;
 };
 
 type ResolveThreadSummaryInfoOptions = {
@@ -99,7 +102,10 @@ export const resolveThreadRootPreviewText = ({
 /** The title and root fallback shared by cards and title-only consumers. */
 export const resolveThreadPrimaryPresentation = (
   options: ResolveThreadRootPreviewTextOptions &
-    ResolveThreadSummaryInfoOptions & { bundledPreviews?: { title?: MatrixEvent } }
+    ResolveThreadSummaryInfoOptions & {
+      bundledPreviews?: { title?: MatrixEvent };
+      rootSubmissionCaption?: MatrixEvent | null;
+    }
 ) => {
   const { room, rootEvent, thread, preferredSummaryInfo, bundledPreviews } = options;
   const { title } =
@@ -111,9 +117,21 @@ export const resolveThreadPrimaryPresentation = (
     ),
     thread,
   });
-  const rootPreviewText = resolveThreadRootPreviewText(options);
+  const root = rootEvent ?? thread?.rootEvent;
+  const bundledSubmission = getBundledSubmissionReply(room, root);
+  const rootSubmissionCaption =
+    options.rootSubmissionCaption !== undefined
+      ? options.rootSubmissionCaption
+      : getRootSubmissionGroup(root, [
+          ...getPreferredVisibleThreadReplyEvents(thread),
+          ...(thread?.replyToEvent ? [thread.replyToEvent] : []),
+          ...(bundledSubmission ? [bundledSubmission] : []),
+        ])?.caption;
+  const rootPreviewText =
+    getVisibleThreadEventBodyPreviewText(rootSubmissionCaption ?? undefined) ??
+    resolveThreadRootPreviewText(options);
   const rootPreviewLocalization = getThreadPreviewLocalization(
-    getEventPreviewContent(rootEvent),
+    getEventPreviewContent(rootSubmissionCaption ?? rootEvent),
     rootPreviewText
   );
   return {
@@ -158,6 +176,8 @@ type ResolveThreadPresentationSnapshotOptions = {
   thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
+  cachedSubmissionEvents?: readonly MatrixEvent[];
+  submission?: ReturnType<typeof projectThreadSubmission>;
   /** Per-pass member display-name memo shared across records in one room build. */
   memberDisplayNameCache?: Map<string, string | undefined>;
 };
@@ -174,6 +194,8 @@ export const resolveThreadPresentationSnapshot = ({
   fallbackMessageCount,
   fallbackParticipantIds,
   visibleReplyEvents,
+  cachedSubmissionEvents = [],
+  submission,
   fallbackLatestReplyTs,
   fallbackLastActivityTs,
   bundledPreviews,
@@ -183,14 +205,28 @@ export const resolveThreadPresentationSnapshot = ({
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
-  const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
-  const summaryReply = getThreadSummaryReply(thread);
+  const rawReplies = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
+  const root = rootEvent ?? thread?.rootEvent;
+  const bundledSubmission = getBundledSubmissionReply(room, root);
+  const { rootChildIds, rootCaption, displayedReplyCount } =
+    submission ??
+    projectThreadSubmission(root, thread, fallbackMessageCount, {
+      room,
+      replyEvents: rawReplies,
+      cachedReplies: cachedSubmissionEvents,
+      bundledPreviews: bundle,
+    });
+  const replyEvents = rawReplies.filter((event) => !rootChildIds.has(event.getId()));
+  const summaryCandidate = getThreadSummaryReply(thread);
+  const summaryReply = rootChildIds.has(summaryCandidate?.getId()) ? undefined : summaryCandidate;
   const finishOf = (event: MatrixEvent) => getFinishingEdit(event, thread ?? undefined);
   const shownEdit = (event: MatrixEvent, finish?: MatrixEvent) =>
     finish && (getEditedEvent(event.getId()!, event, thread?.timelineSet) ?? finish);
   const knownReplies = [
-    ...replyEvents,
+    ...rawReplies,
+    ...cachedSubmissionEvents,
     thread?.replyToEvent,
+    bundledSubmission,
     getRetainedThreadSummaryReply(thread),
   ];
   // A root fetched earlier keeps the server's previews of that moment. Once this device knows a
@@ -210,7 +246,10 @@ export const resolveThreadPresentationSnapshot = ({
     knownReplies.some(
       (event) => !!event && event.getId() === bundle.reply?.getId() && isFolded(event)
     );
-  const visibleBundledReply = outgrown || bundledReplyFolded ? undefined : bundle.reply;
+  const visibleBundledReply =
+    outgrown || bundledReplyFolded || rootChildIds.has(bundle.reply?.getId())
+      ? undefined
+      : bundle.reply;
   let loadedPreviewEvent: MatrixEvent | undefined;
   let loadedPreview: ThreadPreview | undefined;
   let loadedActivityTs = -Infinity;
@@ -242,23 +281,24 @@ export const resolveThreadPresentationSnapshot = ({
   // A cached prompt from a secret request that has since folded must not outlive its folding edit
   // and shadow an older agent reply; cached answers predating the request (< event.getTs()), from
   // another sender, or genuinely newer after the fold (> revisionTs) still win.
-  const cachedSupersededByFoldedSecret =
+  const cachedSupersededBy = (predicate: (event: MatrixEvent) => boolean) =>
     cachedReplyTs !== undefined &&
     knownReplies.some(
       (event) =>
         !!event &&
-        isFolded(event) &&
+        predicate(event) &&
         (!fallbackLastSenderId || fallbackLastSenderId === event.getSender()) &&
-        cachedReplyTs >= event.getTs() &&
+        event.getTs() <= cachedReplyTs &&
         getThreadPreviewRevisionTs(event) >= cachedReplyTs
     );
-  const cachedFallback = cachedSupersededByFoldedSecret
-    ? undefined
-    : {
-        previewText: fallbackLatestReplyPreviewText,
-        replyTs: fallbackLatestReplyTs,
-        lastSenderId: fallbackLastSenderId,
-      };
+  const cachedFallback =
+    cachedSupersededBy(isFolded) || cachedSupersededBy((event) => rootChildIds.has(event.getId()))
+      ? undefined
+      : {
+          previewText: fallbackLatestReplyPreviewText,
+          replyTs: fallbackLatestReplyTs,
+          lastSenderId: fallbackLastSenderId,
+        };
   const bundledReplyPreview =
     (!cachedFallback?.previewText ||
       (cachedReplyTs !== undefined && bundledRevisionTs > cachedReplyTs)) &&
@@ -301,7 +341,13 @@ export const resolveThreadPresentationSnapshot = ({
   const lastSenderId =
     getThreadParticipantSenderId(lastEvent) ??
     cachedFallback?.lastSenderId ??
-    fallbackParticipantIds?.find((candidateId) => !!candidateId);
+    fallbackParticipantIds?.find(
+      (candidateId) =>
+        !!candidateId &&
+        (!rootChildIds.size ||
+          candidateId !== root?.getSender() ||
+          replyEvents.some((event) => event.getSender() === candidateId))
+    );
   let resolvedMemberDisplayName: string | undefined;
   if (lastSenderId) {
     if (memberDisplayNameCache) {
@@ -325,12 +371,13 @@ export const resolveThreadPresentationSnapshot = ({
     thread,
     preferredSummaryInfo,
     preferredPreviewText: preferredRootPreviewText,
+    rootSubmissionCaption: rootCaption ?? null,
     bundledPreviews: bundle,
   });
   const visibleMessageCount = getVisibleThreadMessageCount(
     thread,
     fallbackMessageCount,
-    replyEvents
+    rawReplies
   );
   const latestReplyPreviewText = latestPreview?.text ?? cachedFallback?.previewText;
   const latestReplyPreviewLocalization = latestPreview?.localization;
@@ -342,6 +389,7 @@ export const resolveThreadPresentationSnapshot = ({
     ...(latestReplyPreviewLocalization ? { latestReplyPreviewLocalization } : {}),
     lastSenderId,
     lastSenderDisplayName,
+    displayedReplyCount,
     messageCount:
       typeof primary.summaryInfo?.messageCount === 'number'
         ? Math.max(primary.summaryInfo.messageCount, visibleMessageCount)

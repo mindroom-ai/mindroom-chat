@@ -1,3 +1,8 @@
+import { getBundledSubmissionReply } from '../../event-store/threads/submissionCounts';
+import {
+  getRootSubmissionGroup,
+  isRoomSubmissionUpload,
+} from '../../event-store/threads/submissionGroups';
 import React, { MouseEventHandler, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -37,9 +42,10 @@ type ReplyBodyProps = {
   room: Room;
   replyEvent: MatrixEvent | null | undefined;
   timelineSet?: EventTimelineSet;
+  submissionCaption?: MatrixEvent;
 };
 
-function ReplyBody({ room, replyEvent, timelineSet }: ReplyBodyProps) {
+function ReplyBody({ room, replyEvent, timelineSet, submissionCaption }: ReplyBodyProps) {
   const { t } = useTranslation();
 
   if (replyEvent === undefined) return <ReplyPlaceholder />;
@@ -57,8 +63,24 @@ function ReplyBody({ room, replyEvent, timelineSet }: ReplyBodyProps) {
     body = <MessageBadEncryptedContent />;
   } else {
     // The newest readable edit, as the message's own row shows it.
-    const edit = getEditedEvent(replyEvent.getId() ?? '', replyEvent, timelineSet);
-    body = getReplyPreviewText(room, getLatestMessageContent(replyEvent, edit), t) ?? '';
+    const upload = isRoomSubmissionUpload(replyEvent);
+    const thread = upload ? room.getThread?.(replyEvent.getId()!) : undefined;
+    const bundled =
+      thread?.replyToEvent ?? (upload ? getBundledSubmissionReply(room, replyEvent) : undefined);
+    const knownCaption =
+      (thread || bundled) &&
+      getRootSubmissionGroup(replyEvent, [...(thread?.events ?? []), ...(bundled ? [bundled] : [])])
+        ?.caption;
+    const target =
+      submissionCaption && !submissionCaption.isRedacted()
+        ? submissionCaption
+        : (knownCaption ?? replyEvent);
+    const edit = getEditedEvent(
+      target.getId() ?? '',
+      target,
+      target === replyEvent ? timelineSet : (thread?.timelineSet ?? timelineSet)
+    );
+    body = getReplyPreviewText(room, getLatestMessageContent(target, edit), t) ?? '';
   }
 
   return (
@@ -78,6 +100,7 @@ function ReplyBody({ room, replyEvent, timelineSet }: ReplyBodyProps) {
 type ReplyProps = {
   room: Room;
   replyEventId: string;
+  submissionCaption?: MatrixEvent;
   /** The thread the replied-to event belongs to, when known. */
   threadRootId?: string;
   timelineSet?: EventTimelineSet;
@@ -93,6 +116,7 @@ export const Reply = as<'div', ReplyProps>(
     {
       room,
       replyEventId,
+      submissionCaption,
       threadRootId,
       timelineSet,
       hideThreadIndicator,
@@ -118,6 +142,14 @@ export const Reply = as<'div', ReplyProps>(
     const wrapperProps: Record<string, unknown> = { ...props };
     delete wrapperProps['data-event-id'];
 
+    const body = (
+      <ReplyBody
+        room={room}
+        replyEvent={replyEvent}
+        timelineSet={timelineSet}
+        submissionCaption={submissionCaption}
+      />
+    );
     return (
       <Box direction="Column" alignItems="Start" {...wrapperProps} ref={ref}>
         {threadRootId && !hideThreadIndicator ? (
@@ -139,11 +171,11 @@ export const Reply = as<'div', ReplyProps>(
             className={classNames(css.Reply, className)}
             onClick={onClick}
           >
-            <ReplyBody room={room} replyEvent={replyEvent} timelineSet={timelineSet} />
+            {body}
           </Box>
         ) : (
           <Box className={classNames(css.Reply, className)} data-event-id={replyEventId}>
-            <ReplyBody room={room} replyEvent={replyEvent} timelineSet={timelineSet} />
+            {body}
           </Box>
         )}
       </Box>

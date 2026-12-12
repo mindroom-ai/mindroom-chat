@@ -134,6 +134,7 @@ export const useRoomEventOpenController = (opts: {
    * (`RoomRowProjection`). A jump to any of them unfolds the run instead of scrolling to a row.
    */
   foldedRows?: ReadonlyMap<string, number>;
+  resolveEventId?: (eventId: string) => string;
   /** Live ref to `foldedRows`, when provided by a mounted rows viewport bridge. */
   foldedRowsRef?: MutableRefObject<ReadonlyMap<string, number> | undefined>;
   threadFilterStateRef?: MutableRefObject<ThreadFilterState>;
@@ -288,8 +289,9 @@ export const useRoomEventOpenController = (opts: {
   );
 
   const handleOpenEvent = useCallback(
-    async (...[evtId, highlight = true, onScroll, options, context]: OpenRoomEventArgs) => {
+    async (...[requestedId, highlight = true, onScroll, options, context]: OpenRoomEventArgs) => {
       const o = optsRef.current;
+      const evtId = o.resolveEventId?.(requestedId) ?? requestedId;
       const { threadId, room, mx, setFocusItem, setTimeline } = o;
       if (threadId && evtId !== threadId) {
         // The render index map is authoritative thread membership: events loaded through the
@@ -414,8 +416,13 @@ export const useRoomEventOpenController = (opts: {
         await handleOpenEvent(targetEventId, true, undefined, undefined, { returned: true });
         return;
       }
-      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       const o = optsRef.current;
+      const anchorId = o.resolveEventId?.(targetEventId) ?? targetEventId;
+      if (anchorId !== targetEventId) {
+        await handleOpenEvent(anchorId, true, undefined, undefined, { fromRoute: true });
+        return;
+      }
+      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (

@@ -13,7 +13,10 @@ import { ReplyLayout } from '../messages/layout/layout';
 import type { IReplyDraft } from './roomInputDrafts';
 import { getMemberDisplayName } from '../matrix/room';
 import { getQuotedContent } from '../matrix/quotedContent';
+import { findReply } from '../matrix/client/unopenedThreadEdits';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { getMxIdLocalPart } from '../matrix/matrix';
+import { useRoomEvent } from '../event-store/cache/useRoomEvent';
 import {
   getReplyPreviewText,
   replaceMatrixUserIdsWithDisplayNames,
@@ -51,6 +54,39 @@ const useQuotedContent = (room: Room, replyDraft: IReplyDraft): Record<string, u
     : { msgtype: 'm.bad.encrypted' };
 };
 
+/** A restored caption can be in the upload's thread cache but not the SDK timeline. */
+function RestoredCaptionPreview({
+  room,
+  threadId,
+  quoteEventId,
+  fallback,
+}: {
+  room: Room;
+  threadId: string;
+  quoteEventId: string;
+  fallback: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const thread = room.getThread(threadId);
+  const caption = useRoomEvent(
+    room,
+    quoteEventId,
+    () =>
+      room.findEventById(quoteEventId) ?? (thread ? findReply(thread, quoteEventId) : undefined),
+    { threadId }
+  );
+  if (
+    !caption ||
+    caption.isRedacted() ||
+    isKnownRedactedEventId(room, quoteEventId) ||
+    isUnreadableYet(caption)
+  ) {
+    return fallback;
+  }
+  const content = getQuotedContent(room, quoteEventId, caption);
+  return typeof content.body === 'string' ? getReplyPreviewText(room, content, t) : fallback;
+}
+
 type RoomInputReplyPreviewProps = {
   room: Room;
   replyDraft: IReplyDraft;
@@ -83,6 +119,8 @@ export function RoomInputReplyPreview({
         '@'
       )
     : getReplyPreviewText(room, quoted, t);
+  const restoredCaptionId =
+    !replyDraft.body && replyDraft.previewText === undefined ? replyDraft.quoteEventId : undefined;
 
   const isThreadReply = replyDraft.relation?.rel_type === RelationType.Thread;
 
@@ -107,7 +145,16 @@ export function RoomInputReplyPreview({
             }
           >
             <Text size="T300" priority="300" truncate>
-              {preview}
+              {restoredCaptionId ? (
+                <RestoredCaptionPreview
+                  room={room}
+                  threadId={replyDraft.eventId}
+                  quoteEventId={restoredCaptionId}
+                  fallback={preview}
+                />
+              ) : (
+                preview
+              )}
             </Text>
           </ReplyLayout>
         </Box>

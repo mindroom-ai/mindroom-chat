@@ -1271,6 +1271,13 @@
         "thisActionIsIrreversibleAreYouSureThatYouWant": "यह क्रिया अपरिवर्तनीय है! क्या आप वाकई इस संदेश को हटाना चाहते हैं?",
         "unpinMessage": "संदेश अनपिन करें"
       },
+      "submission": {
+        "fileOptions": "फ़ाइल के विकल्प",
+        "copyFileLink": "फ़ाइल का लिंक कॉपी करें",
+        "deleteFile": "फ़ाइल हटाएँ",
+        "deleteScope": "क्या संदेश के दिखाई दे रहे हिस्से मिटाने हैं? इसे वापस नहीं किया जा सकता।",
+        "keepReplies": "थ्रेड के जवाब नहीं हटाए जाएँगे।"
+      },
       "messageReactionActions": {
         "viewReactions": "प्रतिक्रियाएँ देखें"
       },

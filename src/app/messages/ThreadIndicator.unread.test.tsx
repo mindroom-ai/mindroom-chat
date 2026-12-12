@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ThreadIndicator, type ThreadIndicatorUnread } from './ThreadIndicator';
@@ -43,6 +43,20 @@ describe('ThreadIndicator while its thread is unread', () => {
 
     expect(classes).toEqual([css.ThreadIndicator]);
     expect(screen.queryByRole('img', { name: 'Mentions you' })).toBeNull();
+  });
+
+  it('keeps the SDK count of an ordinary incomplete thread despite stale bundled totals', () => {
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'ordinary' },
+      unsigned: { 'm.relations': { 'm.thread': { count: 20 } } },
+    });
+    const room = {
+      getThread: () => ({ length: 2, rootEvent, events: [], timeline: [] }),
+    } as unknown as Room;
+    render(<ThreadIndicator as="button" room={room} threadRootId="$root" />);
+    expect(screen.getByRole('button', { name: 'Thread 2 replies' })).toBeTruthy();
   });
 
   it('reads New and takes the accent', () => {

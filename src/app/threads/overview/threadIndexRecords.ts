@@ -34,6 +34,7 @@ export type BuildThreadIndexRecordMapsOptions = {
     | 'latestReplyTsMap'
     | 'lastSenderIdMap'
     | 'messageCountMap'
+    | 'submissionEventsMap'
     | 'lastActivityTsMap'
     | 'coverageMap'
   >;
@@ -91,6 +92,7 @@ export const buildThreadIndexRecordMaps = ({
     fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
     fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,
     fallbackMessageCountMap: cachedMetadata.messageCountMap,
+    cachedSubmissionEventsMap: cachedMetadata.submissionEventsMap,
     fallbackLastActivityTsMap: cachedMetadata.lastActivityTsMap,
     fallbackParticipantMap,
     threadResolutionMap,

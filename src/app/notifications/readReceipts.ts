@@ -16,6 +16,7 @@ import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
+import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { getThreadRootReadAction } from '../matrix/room';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
@@ -57,7 +58,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
-const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
+const finishingEditOf = (reply: MatrixEvent, thread?: Thread): MatrixEvent | undefined => {
   const edit = getFinishingEdit(reply, thread);
   return isConfirmed(edit) ? edit : undefined;
 };
@@ -258,8 +259,7 @@ const receiptReachesKnownTail = (
         isLater(finishingEditOf(event, thread))
       : isConfirmedFinishingEdit(event) && isLater(event);
   return (
-    loadedTail !== undefined &&
-    !loadedTail.some(followsTarget) &&
+    !loadedTail?.some(followsTarget) &&
     !thread.events?.some(followsTarget) &&
     !(thread.replyToEvent && followsTarget(thread.replyToEvent))
   );
@@ -286,7 +286,9 @@ export const markThreadFinishAsRead = async (
       { thread_id: thread.id }
     );
   await send(
-    receiptReachesKnownTail(thread, finish, loadedTail) ? sendOwnReceipt(sendFinish) : sendFinish()
+    loadedTail && receiptReachesKnownTail(thread, finish, loadedTail)
+      ? sendOwnReceipt(sendFinish)
+      : sendFinish()
   );
 };
 
@@ -386,25 +388,26 @@ const readShownThreadReplies = async (
   shown.forEach((event) => {
     const rootId = event.threadRootId;
     if (!rootId || !isConfirmedMatrixEventId(rootId)) return;
-    if (!isConfirmedReply(event, room) && !isConfirmedFinishingEdit(event)) return;
-    newestByThread.set(rootId, newer(newestByThread.get(rootId), event) ?? event);
+    if (
+      isUnreadableYet(event) ||
+      (!isConfirmedReply(event, room) && !isConfirmedFinishingEdit(event))
+    )
+      return;
+    const target =
+      newer(event, finishingEditOf(event, room.getThread(rootId) ?? undefined)) ?? event;
+    newestByThread.set(rootId, newer(newestByThread.get(rootId), target) ?? target);
   });
   const userId = mx.getUserId() ?? undefined;
   await Promise.all(
-    [...newestByThread].map(async ([rootId, seen]) => {
+    [...newestByThread].map(async ([rootId, target]) => {
       const thread = room.getThread(rootId);
-      const target =
-        thread && !seen.isRelation(RelationType.Replace)
-          ? newer(seen, finishingEditOf(seen, thread))
-          : seen;
-      if (!target || (thread && threadReceiptReads(thread, userId, target))) return;
-      await send(
-        sendOwnReceipt(() =>
-          mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
-            thread_id: rootId,
-          })
-        )
-      );
+      if (thread && threadReceiptReads(thread, userId, target)) return;
+      const sendReceipt = () =>
+        mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
+          thread_id: rootId,
+        });
+      const reachesTail = !thread || receiptReachesKnownTail(thread, target);
+      await send(reachesTail ? sendOwnReceipt(sendReceipt) : sendReceipt());
     })
   );
 };

@@ -2561,6 +2561,13 @@
         "reporting": "Segnalazione...",
         "report": "Segnala"
       },
+      "submission": {
+        "fileOptions": "Opzioni file",
+        "copyFileLink": "Copia il link al file",
+        "deleteFile": "Elimina il file",
+        "deleteScope": "Eliminare le parti del messaggio visualizzate? Questa azione non può essere annullata.",
+        "keepReplies": "Le risposte nella discussione verranno conservate."
+      },
       "messageReactionActions": {
         "viewReactions": "Visualizza reazioni"
       },

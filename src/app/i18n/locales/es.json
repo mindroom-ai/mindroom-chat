@@ -2561,6 +2561,13 @@
         "reporting": "Denunciando...",
         "report": "Denunciar"
       },
+      "submission": {
+        "fileOptions": "Opciones del archivo",
+        "copyFileLink": "Copiar enlace al archivo",
+        "deleteFile": "Eliminar archivo",
+        "deleteScope": "¿Eliminar las partes visibles del mensaje? Esta acción no se puede deshacer.",
+        "keepReplies": "Las respuestas del hilo se conservarán."
+      },
       "messageReactionActions": {
         "viewReactions": "Ver reacciones"
       },

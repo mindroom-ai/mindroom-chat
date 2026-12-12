@@ -18,8 +18,10 @@ export const useEditableContent = (room: Room, mEvent: MatrixEvent): EditableCon
 
   useEffect(() => {
     const eventId = mEvent.getId()!;
-    const timeline = room.getTimelineForEvent(eventId);
-    const editedEvent = timeline && getEditedEvent(eventId, mEvent, timeline.getTimelineSet());
+    const timelineSet =
+      room.getTimelineForEvent(eventId)?.getTimelineSet() ??
+      (mEvent.threadRootId ? room.getThread(mEvent.threadRootId)?.timelineSet : undefined);
+    const editedEvent = getEditedEvent(eventId, mEvent, timelineSet);
     const latest: Record<string, unknown> =
       editedEvent?.getContent()['m.new_content'] ?? mEvent.getContent();
     let cancelled = false;

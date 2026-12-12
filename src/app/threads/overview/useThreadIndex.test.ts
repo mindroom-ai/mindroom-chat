@@ -1,4 +1,5 @@
-import { createClient, Room } from 'matrix-js-sdk';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultThreadFilterState,
@@ -101,6 +102,48 @@ describe('resolveThreadIndexSnapshot', () => {
     });
     expect(snapshot.compactOverviewOrdering.filteredIds).toEqual(expected);
     expect(snapshot.normalOverviewOrdering.filteredIds).toEqual(expected);
+  });
+
+  it('admits a root to room For Me when its available opening caption mentions me', () => {
+    const rootId = '$upload';
+    const sender = '@bob:example.org';
+    const event = (id: string, content: object) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: room.roomId,
+        sender,
+        type: 'm.room.message',
+        origin_server_ts: id === rootId ? 1 : 2,
+        content: { ...content, [SUBMISSION_CONTENT_KEY]: { id: 'upload', more: id === rootId } },
+      });
+    const root = event(rootId, { msgtype: 'm.file', body: 'notes.txt' });
+    const caption = event('$caption', {
+      msgtype: 'm.text',
+      body: 'For Alice',
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      'm.mentions': { user_ids: [userId] },
+    });
+    const records = new Map([[rootId, makeRecord(rootId)]]);
+    const resolve = (evidence: MatrixEvent[]) =>
+      resolveThreadIndexSnapshot({
+        room,
+        threadId: undefined,
+        compactViewRequested: true,
+        visibleThreadRootIds: [rootId],
+        compactThreadRootIds: [rootId],
+        compactThreadRootEventMap: new Map([[rootId, root]]),
+        cachedSubmissionEventsMap: new Map([[rootId, evidence]]),
+        normalThreadRecordMap: records,
+        compactThreadRecordMap: records,
+        threadFilterState: makeFilterState({ forMe: true }),
+        fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+        threadSortFreezeState: null,
+        threadSortControlSignature: 'for-me',
+        focusedRoomOverviewRequested: false,
+        focusedRoomOverviewRootId: undefined,
+      }).compactOverviewOrdering.filteredIds;
+    expect(resolve([])).toEqual([]);
+    expect(resolve([caption])).toEqual([rootId]);
   });
 
   it('selects the compact record map and derives counts from the active root set', () => {

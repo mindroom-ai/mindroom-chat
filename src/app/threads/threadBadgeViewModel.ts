@@ -23,7 +23,7 @@ export const buildThreadBadgeViewModelFromRecord = ({
     },
     summaryInfo: record.presentation.summaryInfo,
     recentThreadSummaryText: record.presentation.recentThreadSummaryText,
-    replyCount: record.status.replyCount,
+    replyCount: record.status.displayedReplyCount ?? record.status.replyCount,
     participantIds:
       record.presentation.replyParticipantIds.length > 0
         ? record.presentation.replyParticipantIds

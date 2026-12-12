@@ -3,6 +3,36 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRenderableEvent } from './roomTimelineEvents';
 
 describe('isRenderableEvent', () => {
+  it('leaves a room entry for a redacted root with surviving thread replies', () => {
+    const room = { getThread: () => undefined } as unknown as Room;
+    const redacted = (count: number) =>
+      new MatrixEvent({
+        type: 'm.room.message',
+        event_id: '$root',
+        content: {},
+        unsigned: {
+          redacted_because: {
+            type: 'm.room.redaction',
+            event_id: '$redaction',
+            sender: '@sender:server',
+            origin_server_ts: 2,
+            content: { redacts: '$root' },
+            unsigned: {},
+          },
+          'm.relations': { 'm.thread': { count } },
+        },
+      });
+    expect(isRenderableEvent(redacted(2), room, undefined, new Set(), false, false, false)).toBe(
+      true
+    );
+    expect(isRenderableEvent(redacted(0), room, undefined, new Set(), false, false, false)).toBe(
+      false
+    );
+    expect(
+      isRenderableEvent(redacted(2), room, undefined, new Set(), false, false, false, true)
+    ).toBe(false);
+  });
+
   it('never shows a reference, such as an encrypted copy of a canvas state not decrypted yet', () => {
     const encryptedCopy = new MatrixEvent({
       type: 'm.room.encrypted',

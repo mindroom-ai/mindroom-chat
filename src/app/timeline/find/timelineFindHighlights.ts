@@ -5,7 +5,7 @@ import { createFindText, isFindBlock, isFindPreformatted } from './timelineFindT
 const ALL = 'mindroom-find';
 const ACTIVE = 'mindroom-find-active';
 const ACTIVE_ROW = 'data-find-active-row';
-const ROW = '[data-message-id]';
+const ROW = '[data-message-id], [data-submission-member-id]';
 const SEARCHABLE = '[data-find-searchable]';
 const OVERVIEW_TITLE = '[data-find-overview-searchable="true"]';
 const IGNORE_TEXT = '[data-find-ignore], [role="toolbar"], [aria-hidden="true"]';
@@ -106,7 +106,9 @@ export function collectPaneFindRanges(
   const fallback = !highlightRegistry();
   for (const row of root.querySelectorAll<HTMLElement>(ROW)) {
     const active =
-      activeOccurrence?.eventId === row.dataset.messageId ? activeOccurrence : undefined;
+      activeOccurrence?.eventId === (row.dataset.submissionMemberId ?? row.dataset.messageId)
+        ? activeOccurrence
+        : undefined;
     if (fallback && active) row.setAttribute(ACTIVE_ROW, 'true');
     const counts = new Map<string, number>();
     let eventIndex = 0;

@@ -104,7 +104,7 @@ it('preselects the opening pill on a phone and restores the opener on close', ()
           open={open}
           initialKey={initialKey}
           room={room}
-          relations={relations as unknown as Relations}
+          relations={relations}
           onDismiss={onDismiss}
         />
       </DialogOpenerContext>
@@ -146,14 +146,7 @@ it('uses a custom emoji shortcode for the image alt and the loading and failed f
   ];
   const image = vi.mocked(useAvatarImage);
   const onImageError = vi.fn();
-  const view = () => (
-    <ReactionsDialog
-      open
-      room={room}
-      relations={relations as unknown as Relations}
-      onDismiss={vi.fn()}
-    />
-  );
+  const view = () => <ReactionsDialog open room={room} relations={relations} onDismiss={vi.fn()} />;
   const tab = () => within(dialog()).getByRole('tab', { name: /festival<U\+202E>lantern/ });
 
   image.mockReturnValue({ imageSrc: undefined, loading: true, deferred: false, onImageError });

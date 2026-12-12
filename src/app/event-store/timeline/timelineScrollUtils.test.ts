@@ -120,4 +120,14 @@ describe('thread prepend scroll anchors', () => {
     expect(getEventElementById(container, '$target')).toBe(target);
     expect(getEventElementById(container, '$missing')).toBeNull();
   });
+
+  it('returns the grouped row for a folded file or caption target', () => {
+    const anchor = { getAttribute: () => '$anchor' };
+    const member = { getAttribute: () => '$caption', closest: () => anchor };
+    const container = {
+      querySelectorAll: (selector: string) =>
+        selector === '[data-message-id]' ? [anchor] : [member],
+    } as unknown as ParentNode;
+    expect(getEventElementById(container, '$caption')).toBe(anchor);
+  });
 });
