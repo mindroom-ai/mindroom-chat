@@ -58,11 +58,7 @@ import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
 import { RoomSortMenu } from '../room-nav/RoomSortMenu';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
-import {
-  SpaceRoomSection,
-  type SpaceSortControl,
-  useSpaceRoomSections,
-} from './SpaceRoomSection';
+import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { TopNavCategory } from '../home/HomeSections.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
@@ -288,10 +284,7 @@ export function Space() {
     !getSpaceThreadsSearchParams(searchParams).needsYouOutside;
   const listScrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
-  useNavScrollPosition(
-    makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId),
-    listScrollRef
-  );
+  useNavScrollPosition(makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId), listScrollRef);
 
   const parents = useJoinedParentSpaces(space.roomId).flatMap(
     (roomId) => client.getRoom(roomId) ?? []

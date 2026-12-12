@@ -1,7 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { activeAccountButtonNamePattern } from '../helpers/auth';
 import { buildLoginPath } from '../env';
-import { createPrivateRoom, sendRoomMessage, sendStateEvent, sendThreadInRoom } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  sendRoomMessage,
+  sendStateEvent,
+  sendThreadInRoom,
+} from '../helpers/matrix';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 import {
@@ -103,8 +108,11 @@ test('a palette thread jump reveals its room without disturbing the list for doc
   expect(
     await destination.evaluate((link) => {
       const viewport = link.closest('[data-y-scrollbar-width]')!;
-      return link.getBoundingClientRect().top >=
-        viewport.getBoundingClientRect().top + parseFloat(getComputedStyle(viewport).scrollPaddingTop);
+      return (
+        link.getBoundingClientRect().top >=
+        viewport.getBoundingClientRect().top +
+          parseFloat(getComputedStyle(viewport).scrollPaddingTop)
+      );
     })
   ).toBe(true);
 });

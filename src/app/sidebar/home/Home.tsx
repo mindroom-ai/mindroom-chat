@@ -480,10 +480,10 @@ function HomeNavigation({ userId }: { userId: string }) {
       >
         <div
           role="tabpanel"
-        id={`${tabsId}-panel`}
-        aria-labelledby={`${tabsId}-${tab}`}
-        className={homeSectionsCss.ListPanel}
-      >
+          id={`${tabsId}-panel`}
+          aria-labelledby={`${tabsId}-${tab}`}
+          className={homeSectionsCss.ListPanel}
+        >
           {tab !== 'rooms' ? (
             people(tab)
           ) : (

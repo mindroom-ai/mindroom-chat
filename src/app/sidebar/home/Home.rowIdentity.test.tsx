@@ -40,7 +40,13 @@ vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
 vi.mock('../../ui/glass/GlassPrimitives', () => ({ Menu: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
   PageNav: passthrough,
-  PageNavContent: ({ header, children }: { header: React.ReactNode; children: React.ReactNode }) => (
+  PageNavContent: ({
+    header,
+    children,
+  }: {
+    header: React.ReactNode;
+    children: React.ReactNode;
+  }) => (
     <div>
       {header}
       {children}

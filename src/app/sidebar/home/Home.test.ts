@@ -816,9 +816,7 @@ describe('Home', () => {
     show('dms');
     expect(field().props.value).toBe('person-8');
     homeState.selectedRoomId = '!person-0:example.org';
-    act(() =>
-      renderer.update(React.createElement(Provider, { store }, React.createElement(Home)))
-    );
+    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
     expect(field().props.value).toBe('');
     expect(shortcutCalls.at(-1)).toContain('!person-0:example.org');
     show('agents');
@@ -967,9 +965,7 @@ describe('Home', () => {
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
     expect(
-      renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props[
-        'data-section-drop'
-      ]
+      renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
     expect(
       renderer.root.findAll(
@@ -1055,9 +1051,7 @@ describe('Home', () => {
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
     expect(
-      renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props[
-        'data-section-drop'
-      ]
+      renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
     expect(
       renderer.root.findAll(
@@ -1328,12 +1322,8 @@ describe('Home', () => {
 
     const { renderer } = renderHome(['!room:example.org']);
 
-    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(
-      0
-    );
-    expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(
-      0
-    );
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-agents-section' })).toHaveLength(0);
     expect(shortcutCalls.at(-1)).toEqual(['!room:example.org']);
     selectTab(renderer, 'dms');
     const dmSection = renderer.root.findByProps({ 'data-testid': 'home-direct-section' });
@@ -1352,9 +1342,7 @@ describe('Home', () => {
 
     expect(shortcutCalls.at(-1)).toEqual(['!dm-maya:example.org', '!dm-group:example.org']);
     selectTab(renderer, 'agents');
-    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(
-      0
-    );
+    expect(renderer.root.findAllByProps({ 'data-testid': 'home-direct-section' })).toHaveLength(0);
     const agentsSection = renderer.root.findByProps({ 'data-testid': 'home-agents-section' });
     expect(
       agentsSection
@@ -1688,9 +1676,7 @@ describe('Home', () => {
       renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'dev' } });
     });
     homeState.userId = '@bob:example.org';
-    act(() =>
-      renderer.update(React.createElement(Provider, { store }, React.createElement(Home)))
-    );
+    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
     selectTab(renderer, 'agents');
     expect(renderer.root.findByType('input').props.value).toBe('');
     act(() => renderer.unmount());

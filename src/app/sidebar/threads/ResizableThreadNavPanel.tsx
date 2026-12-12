@@ -45,9 +45,7 @@ const getPanelMaxHeight = (panel?: HTMLElement | null, chrome?: HTMLElement | nu
   const containerHeight = container?.height;
   const fallbackHeight = typeof window === 'undefined' ? 0 : window.innerHeight;
   const availableHeight =
-    typeof containerHeight === 'number' &&
-    Number.isFinite(containerHeight) &&
-    containerHeight > 0
+    typeof containerHeight === 'number' && Number.isFinite(containerHeight) && containerHeight > 0
       ? containerHeight
       : fallbackHeight;
   const reservedHeight =

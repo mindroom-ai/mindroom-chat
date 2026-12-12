@@ -401,9 +401,9 @@ test.describe('persistent thread navigation', () => {
       const expectHistory = async () => {
         await openPaletteHistory(page);
         for (const fixture of fixtures) {
-          await expect(
-            paletteHistoryThread(page, fixture.roomId, fixture.rootId)
-          ).toContainText(fixture.rootBody);
+          await expect(paletteHistoryThread(page, fixture.roomId, fixture.rootId)).toContainText(
+            fixture.rootBody
+          );
         }
         await page.keyboard.press('Escape');
       };
@@ -574,13 +574,9 @@ test.describe('persistent thread navigation', () => {
         const main = page.getByRole('main');
         await expect(main.getByRole('heading', { name: 'Needs you elsewhere' })).toBeVisible();
         for (const fixture of fixtures.slice(1)) {
-          await expect(
-            main.locator(`[data-thread-root-id="${fixture.rootId}"]`)
-          ).toBeAttached();
+          await expect(main.locator(`[data-thread-root-id="${fixture.rootId}"]`)).toBeAttached();
         }
-        await expect(
-          main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)
-        ).toHaveCount(0);
+        await expect(main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)).toHaveCount(0);
         expect(
           await page.evaluate(
             (keys) => keys.map((key) => localStorage.getItem(key)),
@@ -589,21 +585,14 @@ test.describe('persistent thread navigation', () => {
         ).toEqual(storedFilters.map(([, value]) => JSON.stringify(value)));
         await page.getByRole('link', { name: /^All threads in ISSUE-073 Space/ }).click();
         await expect(page).not.toHaveURL(/needsYouOutside/);
-        await expect(
-          main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)
-        ).toBeAttached();
-        await expect(
-          main.locator(`[data-thread-root-id="${fixtures[1]!.rootId}"]`)
-        ).toHaveCount(0);
+        await expect(main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)).toBeAttached();
+        await expect(main.locator(`[data-thread-root-id="${fixtures[1]!.rootId}"]`)).toHaveCount(0);
         await liveToggle.click();
       }
 
       await page.goto('/direct/');
       await waitForLoggedInShell(page);
-      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute(
-        'aria-expanded',
-        'false'
-      );
+      await expect(getRecentlyOpenedCategoryButton(page)).toHaveAttribute('aria-expanded', 'false');
       await getRecentlyOpenedCategoryButton(page).click();
       const directHistory = fixtures.slice(0, 10);
       await waitForRecentlyOpenedEntries(page, directHistory);
@@ -617,8 +606,7 @@ test.describe('persistent thread navigation', () => {
         );
         await expect
           .poll(
-            async () =>
-              (await page.getByTestId('recently-opened-nav-panel').boundingBox())!.height
+            async () => (await page.getByTestId('recently-opened-nav-panel').boundingBox())!.height
           )
           .toBeCloseTo(expectedExpandedHeight, 0);
       }
