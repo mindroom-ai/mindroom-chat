@@ -2280,43 +2280,46 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
 
-it.each(['replaces', 'restarts'])('restores checkpoint-only cards when the same client %s its engine', async (mode) => {
-  const { mx, page, roomById, frames } = setup();
-  const engine = createSyncEngine({ mx });
-  const replacement = createSyncEngine({ mx });
-  const useEngine = vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
-  const room = roomById.get(ORCHARD)!;
-  const lease = captureAllThreadsWriteLease(engine.sessionId, ORCHARD);
-  await saveAllThreadsFacts(lease, [fact('$older', 'Old orchard bench')]);
-  engine.start();
-  try {
-    let view = render(page(false));
-    await screen.findByText('Old orchard bench');
-    frames.length = 0;
-    const live = liveBench(room);
-    if (mode === 'restarts') {
+it.each(['replaces', 'restarts'])(
+  'restores checkpoint-only cards when the same client %s its engine',
+  async (mode) => {
+    const { mx, page, roomById, frames } = setup();
+    const engine = createSyncEngine({ mx });
+    const replacement = createSyncEngine({ mx });
+    const useEngine = vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+    const room = roomById.get(ORCHARD)!;
+    const lease = captureAllThreadsWriteLease(engine.sessionId, ORCHARD);
+    await saveAllThreadsFacts(lease, [fact('$older', 'Old orchard bench')]);
+    engine.start();
+    try {
+      let view = render(page(false));
+      await screen.findByText('Old orchard bench');
+      frames.length = 0;
+      const live = liveBench(room);
+      if (mode === 'restarts') {
+        view.unmount();
+        engine.stop();
+        engine.start();
+        view = render(page(false, [live]));
+      } else {
+        act(() => {
+          replacement.start();
+          useEngine.mockReturnValue(replacement);
+          view.rerender(page(false, [live]));
+        });
+      }
+      await screen.findByText('Orchard bench,Old orchard bench');
+      expect(frames).not.toContain('Orchard bench');
       view.unmount();
+      const { facts } = await loadAllThreadsCheckpoint(engine.sessionId, [ORCHARD]);
+      const ids = facts.get(ORCHARD)?.map(({ id }) => id);
+      expect(ids?.sort()).toEqual(['$bench', '$older']);
+    } finally {
       engine.stop();
-      engine.start();
-      view = render(page(false, [live]));
-    } else {
-      act(() => {
-        replacement.start();
-        useEngine.mockReturnValue(replacement);
-        view.rerender(page(false, [live]));
-      });
+      replacement.stop();
     }
-    await screen.findByText('Orchard bench,Old orchard bench');
-    expect(frames).not.toContain('Orchard bench');
-    view.unmount();
-    const { facts } = await loadAllThreadsCheckpoint(engine.sessionId, [ORCHARD]);
-    const ids = facts.get(ORCHARD)?.map(({ id }) => id);
-    expect(ids?.sort()).toEqual(['$bench', '$older']);
-  } finally {
-    engine.stop();
-    replacement.stop();
   }
-});
+);
 
 it('does not capture or persist a departing viewport after stopping the mounted engine', async () => {
   const { mx, page, roomById, reportViewport } = setup();

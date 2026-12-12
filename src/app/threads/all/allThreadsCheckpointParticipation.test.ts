@@ -110,11 +110,14 @@ it.each([false, true])(
     const unread = (row = fact) => createCheckpointRoomReader(cold, ME)(row).entry?.isUnread;
     if (!earlier) expect.soft(unread({ ...fact, unreadReplyTs: undefined })).toBe(true);
     expect.soft(unread()).toBe(true);
-    const receipt = (ts: number) => cold.addReceipt(new MatrixEvent({
-      room_id: ROOM,
-      type: 'm.receipt',
-      content: { [`$read${ts}`]: { 'm.read': { [ME]: { ts } } } },
-    }));
+    const receipt = (ts: number) =>
+      cold.addReceipt(
+        new MatrixEvent({
+          room_id: ROOM,
+          type: 'm.receipt',
+          content: { [`$read${ts}`]: { 'm.read': { [ME]: { ts } } } },
+        })
+      );
     receipt(200);
     expect.soft(unread()).toBe(true);
     receipt(300);
