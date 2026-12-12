@@ -8,6 +8,8 @@ import {
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import * as roomUtils from '../matrix/room';
+import { buildPollEditContent, buildPollStartContent } from '../event-store/polls/pollProtocol';
+import type { PollDraft } from '../event-store/polls/pollTypes';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { INTERACTIVE_INSTRUCTION_TEXT } from '../matrix/protocol/interactiveQuestion';
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
@@ -136,6 +138,138 @@ const redact = (target: MatrixEvent, id: string) =>
     }),
     new Room('!r:x', {} as MatrixClient, USER)
   );
+
+const pollDraft = (count = 2): PollDraft => ({
+  question: 'Where should we meet?',
+  answers: Array.from({ length: count }, (_, i) => ({ id: String(i), text: `Place ${i + 1}` })),
+  kind: 'disclosed',
+  maxSelections: 1,
+});
+
+describe('native poll row estimation', () => {
+  it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'] as const)(
+    'prices %s as an unfolded room or thread card with the appropriate header',
+    (type) => {
+      const two = ev({ type, content: buildPollStartContent(pollDraft(), type) });
+      const ten = ev({ type, content: buildPollStartContent(pollDraft(10), type) });
+      const tenPx = 254 + 8 * (42 + 7);
+      expect(continuedH(two)).toBe(254);
+      expect(threadH(ten)).toBe(tenPx + 38);
+      expect(roomH(ten)).toBe(tenPx + 38);
+      expect(threadH(ten, undefined, { ...PHONE, compact: true })).toBe(tenPx - 2);
+
+      const readingLayout = true;
+      const reading = {
+        ...PHONE,
+        readingLayout,
+        ...resolveTimelineLayoutMetrics(390, true, { readingLayout }),
+      };
+      expect(threadH(ten, undefined, reading)).toBe(tenPx + 68);
+      expect(roomH(ten, undefined, reading)).toBe(tenPx + 68);
+    }
+  );
+
+  it('wraps the question and options using the card width, capped at 34rem', () => {
+    const draft = pollDraft();
+    draft.question = `${'Where '.repeat(18).trim()}?\nChoose one.`;
+    draft.answers = draft.answers.map(({ id }) => ({ id, text: `${'Place '.repeat(15)}${id}` }));
+    const poll = ev({
+      type: 'm.poll.start',
+      content: buildPollStartContent(draft, 'm.poll.start'),
+    });
+    const desktopPx = 254 + 2 * 24 + 2 * 20; // Three question lines and two lines per option.
+    expect(continuedH(poll, { ...FINE, wrapChars: 68 })).toBe(desktopPx);
+    expect(continuedH(poll, { ...FINE, wrapChars: 110 })).toBe(desktopPx);
+    expect(continuedH(poll, PHONE)).toBe(254 + 4 * 24 + 2 * (18 + 5 * 22 - 42));
+  });
+
+  it('updates the hidden notice and footer for ends, votes, retractions, and redactions', async () => {
+    const type = 'm.poll.start';
+    const content = buildPollStartContent({ ...pollDraft(), kind: 'undisclosed' }, type);
+    const poll = ev({ type, content });
+    const timelineSet = new Room('!r:x', {} as MatrixClient, USER).getUnfilteredTimelineSet();
+    const opts = { ...FINE, timelineSet };
+    const height = () => continuedH(poll, opts);
+    const add = async (type: string, offset: number, answers?: string[], sender = USER) => {
+      const event = ev({
+        type,
+        id: `$${type}-${offset}`,
+        sender,
+        ts: BASE_TS + offset,
+        content: {
+          [type]: { answers },
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$e' },
+        },
+      });
+      await timelineSet.relations.aggregateChildEvent(event, timelineSet, poll);
+      expect(threadH(event)).toBe(0);
+      expect(roomH(event)).toBe(0);
+      return event;
+    };
+
+    const openPx = 254 + 9 + 18;
+    const noVotesPx = 254 - 36;
+    expect(height()).toBe(openPx);
+    const laterEnd = await add('org.matrix.msc3381.poll.end', 6);
+    const end = await add('m.poll.end', 4);
+    await add('m.poll.response', 5, ['0']); // After the earliest end.
+    await add('m.poll.response', 1, ['unknown'], '@bob:example.org');
+    expect(height()).toBe(noVotesPx);
+    const vote = await add('org.matrix.msc3381.poll.response', 3, ['0']);
+    expect(height()).toBe(254);
+    const retraction = await add('m.poll.response', 4, []);
+    expect(height()).toBe(noVotesPx);
+    redact(retraction, '$redact-retraction');
+    expect(height()).toBe(254);
+    redact(vote, '$redact-vote');
+    expect(height()).toBe(noVotesPx);
+    redact(end, '$redact-end');
+    expect(height()).toBe(254); // The later end now includes the vote at timestamp +5.
+    redact(laterEnd, '$redact-later-end');
+    expect(height()).toBe(openPx);
+  });
+
+  it('reprices edited questions, options and visibility using m.new_content', () => {
+    const type = 'org.matrix.msc3381.poll.start';
+    const poll = ev({ type, content: buildPollStartContent(pollDraft(), type) });
+    const edits: MatrixEvent[] = [];
+    const opts = { ...FINE, timelineSet: relSet('$e', 'm.replace', type, edits) };
+    expect(continuedH(poll, opts)).toBe(254);
+    const content = buildPollEditContent(type, '$e', {
+      ...pollDraft(3),
+      question: 'Where should we meet?\nPick a place.',
+      kind: 'undisclosed',
+    });
+    const edit = ev({ type, id: '$edit', content, ts: BASE_TS + 1_000 });
+    edits.push(edit);
+    expect(threadH(edit)).toBe(0);
+    expect(continuedH(poll, opts)).toBe(254 + 24 + 42 + 7 + 9 + 18);
+    redact(edit, '$redact-edit');
+    expect(continuedH(poll, opts)).toBe(254);
+  });
+
+  it('estimates an unavailable warning or a single line until a poll is readable', async () => {
+    const type = 'm.poll.start';
+    const malformed = ev({ type, content: text('Fallback text') });
+    expect(continuedH(malformed)).toBe(8 + 42 + 38 + 18);
+    expect(continuedH(malformed, { ...PHONE, wrapChars: 24 })).toBe(8 + 42 + 38 + 2 * 18);
+    redact(malformed, '$redact-poll');
+    expect(continuedH(malformed)).toBe(8 + 22);
+
+    const sealed = ev({ type: 'm.room.encrypted', content: { ciphertext: 'sample' } });
+    expect(continuedH(sealed)).toBe(8 + 22);
+    await sealed.attemptDecryption({
+      decryptEvent: async () => ({
+        clearEvent: { type, content: buildPollStartContent(pollDraft(), type) },
+      }),
+    } as never);
+    expect(continuedH(sealed)).toBe(254);
+    const failure = vi.spyOn(sealed, 'isDecryptionFailure').mockReturnValue(true);
+    expect(continuedH(sealed)).toBe(8 + 22);
+    failure.mockRestore();
+    expect(continuedH(sealed)).toBe(254);
+  });
+});
 
 describe('formatted HTML body estimation', () => {
   it('falls back to plain body for empty HTML and prices inline HTML from visible text (not URLs)', () => {
@@ -814,6 +948,19 @@ describe('cached URL preview estimates', () => {
     await cache(guide, banner);
     const message = ev({ content: html(`<pre><code>${guide}</code></pre>`, guide) });
     expect(continuedH(message, opts)).toBe(continuedH(message, PHONE));
+  });
+
+  it('ignores a warm URL preview in a poll fallback body', async () => {
+    const { cache, opts } = setup();
+    await cache(guide, banner);
+    const type = 'm.poll.start';
+    const poll = ev({
+      type,
+      content: { ...buildPollStartContent(pollDraft(), type), ...text(guide) },
+    });
+    const matchMessageLink = vi.fn();
+    expect(continuedH(poll, { ...opts, matchMessageLink })).toBe(254);
+    expect(matchMessageLink).not.toHaveBeenCalled();
   });
 
   it('adds only the tallest compact card, including when the other link is still cold', async () => {

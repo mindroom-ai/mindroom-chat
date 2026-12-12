@@ -1,11 +1,14 @@
 import {
   EventType,
+  M_POLL_END,
+  M_POLL_RESPONSE,
   RelationType,
   type EventTimelineSet,
   type IPreviewUrlResponse,
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
+import { isEventOrderedAfter } from '../matrix/editEvent';
 import {
   getAiRunInfo,
   getStreamStatusFromContent,
@@ -42,6 +45,13 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { countWrappedLines } from '../lib/textWrap';
 import { inSameDay } from '../lib/time';
 import {
+  isPollRelationEventType,
+  isPollStartEventType,
+  parsePollResponseContent,
+  parsePollStartContent,
+} from '../event-store/polls/pollProtocol';
+import type { ParsedPollStart } from '../event-store/polls/pollTypes';
+import {
   getTimelineMessageKind,
   MEDIA_MAX_SIZE,
   NOTICE_STATE_EVENT_TYPES,
@@ -53,6 +63,7 @@ import {
   MINDROOM_TOOL_REF_TEXT_REG as TOOL_REF_TEXT,
 } from '../messages/html/blocks';
 import { getTextMessagePreviewUrls, hasMessageBodyUrlHint } from '../messages/content/bodyUrls';
+import { pollStrings } from '../messages/content/pollStrings';
 import { MESSAGE_AVATAR_WIDTH_PX, MESSAGE_LAYOUT_GAP_PX } from '../messages/layout/config';
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
@@ -304,6 +315,72 @@ export type MessageRowEstimateOptions = {
   matchMessageLink?: (url: string) => MessageLinkCard | undefined;
 };
 
+type PollEstimateState = { pollEnded: boolean; pollHasVotes: boolean };
+const OPEN_POLL: PollEstimateState = { pollEnded: false, pollHasVotes: false };
+
+const readPollState = (
+  rels: EventTimelineSet['relations'] | undefined,
+  pollId: string | undefined,
+  { answers }: ParsedPollStart
+): PollEstimateState => {
+  if (!pollId || !rels) return OPEN_POLL;
+  const references = (name: string, altName: string) =>
+    [name, altName].flatMap(
+      (type) =>
+        rels.getChildEventsForEvent(pollId, RelationType.Reference, type)?.getRelations() ?? []
+    );
+  let end: MatrixEvent | undefined;
+  for (const event of references(M_POLL_END.name, M_POLL_END.altName)) {
+    if (!event.isRedacted() && (!end || isEventOrderedAfter(end, event))) end = event;
+  }
+
+  const latest = new Map<string, MatrixEvent>();
+  for (const event of references(M_POLL_RESPONSE.name, M_POLL_RESPONSE.altName)) {
+    const sender = event.getSender();
+    if (!sender || event.isRedacted() || (end && event.getTs() > end.getTs())) continue;
+    const previous = latest.get(sender);
+    if (!previous || isEventOrderedAfter(event, previous)) latest.set(sender, event);
+  }
+  if (!latest.size && !end) return OPEN_POLL;
+  const answerIds = new Set(answers.map(({ id }) => id));
+  for (const event of latest.values()) {
+    const vote = parsePollResponseContent(event.getOriginalContent());
+    if (vote?.some((id) => answerIds.has(id))) return { pollEnded: !!end, pollHasVotes: true };
+  }
+  return { pollEnded: !!end, pollHasVotes: false };
+};
+
+const pollSmallTextPx = (text: string, width: number) =>
+  countWrappedLines(text, Math.floor(width / 7)) * 18;
+
+const estimatePollPx = (
+  poll: ParsedPollStart | undefined,
+  wrap: number,
+  { pollEnded, pollHasVotes }: PollEstimateState
+): number => {
+  // PollCard.css.ts Card: 34rem cap, 8px margins, 12px padding and 1px borders.
+  const innerWidth = Math.max(120, Math.min(544, wrap * COL.charPx) - 26);
+  const cardPx = 42;
+  // Warning: 10px margins and 9px padding, with 13px text like Status.
+  if (!poll) return cardPx + 38 + pollSmallTextPx(pollStrings.unavailable, innerWidth - 18);
+
+  // Head: 17px/1.4 question, 7px gap, 12px badge text with 3px padding, 12px end margin.
+  const questionLines = countWrappedLines(poll.question, Math.floor(innerWidth / 9));
+  const headPx = questionLines * 24 + 7 + 22 + 12;
+  // Options: 7px gaps, a 42px minimum, and 8px block/10px inline padding plus borders.
+  const showTally = pollEnded || poll.kind === 'disclosed';
+  const optionWrap = Math.floor(Math.max(80, innerWidth - 22 - (showTally ? 80 : 0)) / COL.charPx);
+  let optionsPx = (poll.answers.length - 1) * 7;
+  for (const { text } of poll.answers) {
+    optionsPx += Math.max(42, 18 + countWrappedLines(text, optionWrap) * LINE_PX);
+  }
+  // The 9px Status bottom margin collapses with Actions' 12px start margin.
+  const statusPx = showTally ? 0 : 9 + pollSmallTextPx(pollStrings.hiddenResults, innerWidth);
+  // Button: about 20px of text, 7px block padding and 1px border.
+  const actionsPx = 12 + (!pollEnded || pollHasVotes ? 36 : 0);
+  return cardPx + headPx + optionsPx + statusPx + actionsPx;
+};
+
 type RowPricingFacts = {
   event: MatrixEvent;
   content: ContentRecord;
@@ -314,6 +391,8 @@ type RowPricingFacts = {
   isSummaryMarker: boolean;
   hasSummary: boolean;
   question?: { total: number; shown: number };
+  poll?: ParsedPollStart;
+  pollState: PollEstimateState;
 };
 
 const priceMessageRow = ({
@@ -326,15 +405,27 @@ const priceMessageRow = ({
   isSummaryMarker,
   hasSummary,
   question,
+  poll,
+  pollState,
 }: RowPricingFacts): number => {
+  const type = event.getType();
   const relation = event.getRelation()?.rel_type;
-  if (relation === RelationType.Replace || relation === RelationType.Annotation) return 0;
+  if (
+    relation === RelationType.Replace ||
+    relation === RelationType.Annotation ||
+    isPollRelationEventType(type)
+  )
+    return 0;
   const { compact, wrapChars: wrap, coarse, expandAll } = layout;
   const base = compact ? ROW.compact : ROW.base;
-  if (isSummaryMarker) return base + LINE_PX;
+  if (isPollStartEventType(type)) {
+    if (event.isRedacted?.() || event.isDecryptionFailure?.()) return base + LINE_PX;
+    return base + estimatePollPx(poll, wrap, pollState);
+  }
+  if (isSummaryMarker || matchesEnum(type, EventType.RoomMessageEncrypted)) return base + LINE_PX;
   const alwaysExpanded = isAgent || hasSummary;
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-  const mediaPx = estimateMediaPx(content, event.getType());
+  const mediaPx = estimateMediaPx(content, type);
   if (mediaPx !== undefined)
     return base + Math.max(plainBodyPx(body, wrap, alwaysExpanded), mediaPx);
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
@@ -367,7 +458,7 @@ const priceMessageRow = ({
   return base + Math.min(innerPx, cap) + previewPx;
 };
 
-type RowEstimate = {
+type RowEstimate = PollEstimateState & {
   trustedAgent: boolean;
   key: readonly unknown[];
   resolvedEdit?: MatrixEvent;
@@ -378,6 +469,8 @@ type RowEstimate = {
   previewRaws: readonly (IPreviewUrlResponse | undefined)[];
   question?: InteractiveQuestion;
   questionAnswered?: boolean;
+  isPoll: boolean;
+  poll?: ParsedPollStart;
   px: number;
   ownRun: boolean;
   hasModelBadge: boolean;
@@ -419,8 +512,14 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const msgRelCount = msgRel?.getRelations().length ?? 0;
   const typeRelCount = typeRel?.getRelations().length ?? 0;
   const bundledEdit = recordOf(event.getUnsigned?.()?.['m.relations'])?.[RelationType.Replace];
-  const messageKey = [raw, keysOf(raw), repl, replContent, keysOf(replContent), syncedEdit];
+  const redacted = !!event.isRedacted?.();
+  const decryptionFailed = !!event.isDecryptionFailure?.();
+  const messageKey = [type, redacted, decryptionFailed, raw, keysOf(raw)];
   const editKey = [
+    repl,
+    replContent,
+    keysOf(replContent),
+    syncedEdit,
     syncedEdit?.getContent(),
     msgRel,
     msgRelCount,
@@ -444,6 +543,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
 
   const isAgent = isTrustedAgentSender(sender, event.getRoomId?.());
   const known = rowEstimates.get(event);
+  let pollState: PollEstimateState | undefined;
   if (
     known &&
     known.trustedAgent === isAgent &&
@@ -456,7 +556,10 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
       sameItems(known.previewRaws, cachedPreviews(known.previewUrls))) &&
     (!known.question || isAnswered(known.question) === known.questionAnswered)
   ) {
-    return known;
+    if (!known.isPoll || !known.poll) return known;
+    pollState = readPollState(rels, id, known.poll);
+    if (pollState.pollEnded === known.pollEnded && pollState.pollHasVotes === known.pollHasVotes)
+      return known;
   }
 
   const hasEdit =
@@ -479,8 +582,13 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
   const hasSummary = hasThreadSummary(content);
+  const isPoll = isPollStartEventType(type);
+  const poll =
+    isPoll && !redacted && !decryptionFailed ? parsePollStartContent(content) : undefined;
+  pollState ??= poll ? readPollState(rels, id, poll) : OPEN_POLL;
   const previewUrls =
     urlPreviewCacheOwner &&
+    !isPoll &&
     type !== 'm.sticker' &&
     hasMessageBodyUrlHint(content) &&
     !hasSummary &&
@@ -500,6 +608,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     isSummaryMarker,
     hasSummary,
     question: qCounts,
+    poll,
+    pollState,
   });
   const aiRun = getAiRunInfo(content);
   const entry: RowEstimate = {
@@ -513,6 +623,9 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     previewRaws,
     question: q,
     questionAnswered: q ? answered : undefined,
+    isPoll,
+    poll,
+    ...pollState,
     px,
     ownRun: !!aiRun || (isAgent && !!getStreamStatusFromContent(content)),
     hasModelBadge: !!aiRun && !!getAiRunCompactModelLabel(aiRun),
