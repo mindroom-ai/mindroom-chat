@@ -338,10 +338,17 @@ export function DesktopAccessManage({
       <div className={css.ModalBody}>
         {pairingMissing && (
           <Warning
-            message={dt(
-              'featureUi.desktopAccess.computers.missingThisMac',
-              'This Mac is no longer paired with this agent. Local settings are still saved.'
-            )}
+            message={
+              (snapshot.status?.config.controllers.length ?? 0) <= 1
+                ? dt(
+                    'featureUi.desktopAccess.computers.missingThisMacLastController',
+                    'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry and clears saved local settings on this Mac.'
+                  )
+                : dt(
+                    'featureUi.desktopAccess.computers.missingThisMac',
+                    'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.'
+                  )
+            }
           />
         )}
         {!pairingMissing && snapshot.availability === 'available' && (

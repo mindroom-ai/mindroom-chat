@@ -139,6 +139,7 @@ type SnapshotOverrides = {
   accessibility?: 'granted' | 'missing' | 'unknown';
   screenRecording?: 'granted' | 'missing' | 'unknown';
   relaunchRequired?: boolean;
+  enabled?: boolean;
   controllers?: DesktopAccessControllerConfig[];
   consent?: ScopedDesktopAccess['consent'];
   allowedAppIds?: string[];
@@ -166,7 +167,7 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): ScopedDesktopAccess =>
       config: {
         state: 'ready',
         revision: 1,
-        enabled: true,
+        enabled: overrides.enabled ?? true,
         controllers: (overrides.controllers ?? []).map((ctrl) => ({
           pairing_id: 'pair-default',
           ...ctrl,
@@ -2695,10 +2696,27 @@ describe('paired computers in the Desktop Access modal', () => {
   });
 
   it.each([
-    { mode: 'restricted', others: [], newController: controller, resume: true },
+    {
+      mode: 'restricted',
+      others: [],
+      otherLocalControllers: [],
+      newController: controller,
+      resume: true,
+      warning:
+        'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry and clears saved local settings on this Mac.',
+    },
     {
       mode: 'full',
       others: [travel],
+      otherLocalControllers: [
+        {
+          ...controller,
+          controller_key: 'ctrl:review',
+          user_id: '@mindroom_review:example.org',
+          device_id: 'REVIEW',
+          allowed_agent_names: ['review'],
+        } satisfies DesktopAccessControllerConfig,
+      ],
       newController: {
         ...controller,
         controller_key: 'ctrl:rotated',
@@ -2706,15 +2724,34 @@ describe('paired computers in the Desktop Access modal', () => {
         ed25519: 'NEW_KEY',
       },
       resume: false,
+      warning:
+        'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.',
     },
   ] as const)(
     'removes the stale controller on Pair this Mac again before fresh $mode consent',
-    async ({ mode, others, newController, resume }) => {
+    async ({ mode, others, otherLocalControllers, newController, resume, warning }) => {
+      const sharedSettings = {
+        fileRoots: ['/Users/alice/Projects'],
+        browserConfigured: true,
+      };
       const stale = makeSnapshot({
-        controllers: [controller],
+        ...sharedSettings,
+        controllers: [controller, ...otherLocalControllers],
         consent: { [controller.controller_key]: { mode: 'full', grantedAt: 1 } },
       });
-      const unpaired = makeSnapshot();
+      const afterRemoval = makeSnapshot({
+        controllers: [...otherLocalControllers],
+        ...(otherLocalControllers.length > 0
+          ? sharedSettings
+          : {
+              enabled: false,
+              allowedAppIds: [],
+              fileRoots: [],
+              shellEnabled: false,
+              bridgeState: 'stopped',
+              browserConfigured: false,
+            }),
+      });
       const access = makeDesktopAccessMock(stale);
       let finishRemoval!: () => void;
       vi.mocked(access.removeController)
@@ -2722,17 +2759,22 @@ describe('paired computers in the Desktop Access modal', () => {
           () =>
             new Promise((resolve) => {
               finishRemoval = () => {
-                vi.mocked(access.status).mockResolvedValue({ ok: true, value: unpaired });
-                publishSnapshot(unpaired);
-                resolve({ ok: true, value: unpaired });
+                vi.mocked(access.status).mockResolvedValue({ ok: true, value: afterRemoval });
+                publishSnapshot(afterRemoval);
+                resolve({ ok: true, value: afterRemoval });
               };
             })
         )
         .mockImplementationOnce(async () => {
-          publishSnapshot(unpaired);
-          return { ok: true, value: unpaired };
+          publishSnapshot(afterRemoval);
+          return { ok: true, value: afterRemoval };
         });
-      const paired = makeSnapshot({ controllers: [newController] });
+      const paired = makeSnapshot({
+        ...(mode === 'full'
+          ? sharedSettings
+          : { shellEnabled: false, browserConfigured: false, bridgeState: 'observe_only' }),
+        controllers: [newController, ...otherLocalControllers],
+      });
       const { pairAgentOnThisMac } = await vi.importActual<
         typeof import('./desktopAccessController')
       >('./desktopAccessController');
@@ -2785,7 +2827,10 @@ describe('paired computers in the Desktop Access modal', () => {
         .mockResolvedValueOnce(roster(...others));
       open(resume ? controller.controller_key : undefined);
 
-      await screen.findByText(/This Mac is no longer paired with this agent/);
+      const missingWarning = await screen.findByText(
+        /^This Mac is no longer paired with this agent/
+      );
+      expect(missingWarning.textContent).toBe(warning);
       const pairAgain = screen.getByRole('button', { name: 'Pair this Mac again' });
       const disconnect = screen.getByRole('button', { name: 'Disconnect' });
       expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
@@ -2825,7 +2870,11 @@ describe('paired computers in the Desktop Access modal', () => {
         ACCOUNT_KEY
       );
       expect(access.finishSetup).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ controllerKey: newController.controller_key, mode }),
+        expect.objectContaining({
+          controllerKey: newController.controller_key,
+          mode,
+          ...(mode === 'restricted' ? { fileRoots: [], shellEnabled: false } : {}),
+        }),
         ACCOUNT_KEY
       );
       expect(access.updateLimits).not.toHaveBeenCalled();
