@@ -23,6 +23,7 @@ import {
   DESKTOP_PAIR_INVITE_RESULT_EVENT,
   createPairingNonce,
   derivePairInviteSas,
+  desktopPairingMetadata,
   parseDesktopPairInviteResult,
   parseMacDevicesAccountData,
   type DesktopPairInvite,
@@ -33,7 +34,7 @@ import {
 const MAC_ANSWER_TIMEOUT_MS = 10 * 60_000;
 
 export type RelayPairState =
-  | { phase: 'requesting_offer' | 'confirming' | 'paired' }
+  | { phase: 'requesting_offer' | 'confirming' }
   /** `sasCode`: the six digits the Mac shows too. */
   | { phase: 'awaiting_mac'; sasCode: string };
 
@@ -53,15 +54,14 @@ const macDevicesOf = (mx: MatrixClient): MacDeviceEntry[] =>
 
 /**
  * In the Mac app: lists this device first among the account's Macs and drops the entries of
- * devices that are gone. The label defaults to the session's name.
+ * devices that are gone. Account data isn't encrypted; use only the Matrix session name.
  */
 export const registerThisMacDevice = async (
   mx: MatrixClient,
-  label?: string,
   now: () => number = Date.now
 ): Promise<void> => {
   const { deviceId, devices: known, name } = await thisDevice(mx);
-  const entry = { device_id: deviceId, label: label ?? (name || 'Mac'), updated_at: now() };
+  const entry = { device_id: deviceId, label: name || 'Mac', updated_at: now() };
   const listed = macDevicesOf(mx);
   const others = listed.filter((d) => d.device_id !== deviceId && known.has(d.device_id));
   const [first] = listed;
@@ -115,7 +115,7 @@ export const relayPairToMac = async (
   onState?: (state: RelayPairState) => void,
   signal?: AbortSignal,
   requireShared?: true
-): Promise<{ deviceId: string; deviceEd25519: string }> => {
+): Promise<{ deviceId: string; deviceEd25519: string; multiComputer: boolean }> => {
   const ownership = await requireOwnedAgent(mx, agentUserId, {
     forceRefresh: true,
     signal,
@@ -171,10 +171,17 @@ export const relayPairToMac = async (
   if (!result.ok) throw new Error(result.error);
   onState?.({ phase: 'confirming' });
   const claimed = {
+    agentName: offer.agent_name,
     token: offer.code,
     verification: result.verification,
     deviceId: result.device_id,
     deviceEd25519: result.device_ed25519,
+    multiComputer: offer.multi_computer === true,
+    ...desktopPairingMetadata({
+      label: result.label ?? targetMacDevice.label,
+      hostname: result.hostname,
+      platform: result.platform,
+    }),
   };
   const confirmed = await confirmAgentPairing(mx, controller, claimed, signal).catch(
     (error: unknown) => ({ ok: false as const, error: errorMessage(error).slice(0, 1024) })
@@ -187,6 +194,9 @@ export const relayPairToMac = async (
     ...(confirmed.ok ? {} : { error: confirmed.error }),
   });
   if (!confirmed.ok) throw new Error(confirmed.error);
-  onState?.({ phase: 'paired' });
-  return { deviceId: result.device_id, deviceEd25519: result.device_ed25519 };
+  return {
+    deviceId: claimed.deviceId,
+    deviceEd25519: claimed.deviceEd25519,
+    multiComputer: claimed.multiComputer,
+  };
 };

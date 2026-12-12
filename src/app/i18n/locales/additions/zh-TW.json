@@ -160,6 +160,7 @@
       "next": "更多連結預覽"
     },
     "emojiBoard": {
+      "frequentlyUsed": "常用表情符號",
       "addCustomEmojiName": "名稱",
       "cancel": "取消",
       "skinTone": "膚色",
@@ -1106,6 +1107,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配對這台 Mac 會將它加入現有配對清單。其他電腦將保持連線。",
+        "changedRetry": "配對已變更。請查看已配對的電腦清單，然後再試一次。",
+        "cleanupUnconfirmed": "此 Mac 的存取權限已撤銷，但代理程式尚未確認已將它從配對清單中移除。",
+        "empty": "清單中沒有已配對的電腦。",
+        "forget": "忘記",
+        "forgetHint": "忘記電腦會將它從此代理的配對清單中移除，不會變更該電腦的設定。",
+        "invalidName": "請只使用可列印字元（最多 128 個）。名稱不能以「pair:」開頭。",
+        "loadFailed": "無法載入已配對的電腦。",
+        "missingThisMac": "這部 Mac 已不再與此代理程式配對。重新配對或中斷連線會移除此過時項目，讓你可以重新連線。",
+        "missingThisMacLastController": "這部 Mac 已不再與此代理程式配對。重新配對或中斷連線會移除此過時項目，並清除這部 Mac 上儲存的本機設定。",
+        "name": "電腦名稱",
+        "noResponse": "代理程式未回覆有關已配對電腦的請求。",
+        "pairAnother": "配對另一台 Mac",
+        "pairAgain": "重新配對這部 Mac",
+        "rename": "重新命名",
+        "thisMac": "這台 Mac",
+        "title": "已配對的電腦"
+      },
       "actions": {
         "allowFullAccess": "允許完整存取",
         "cancel": "取消",

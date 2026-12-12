@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { foldTimelineRowContexts, genuineReplyEventId } from './timelineRowFold';
+import {
+  foldMountedTimelineRowContexts,
+  foldTimelineRowContexts,
+  genuineReplyEventId,
+} from './timelineRowFold';
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 3, 9, 0);
@@ -547,4 +551,30 @@ describe('foldTimelineRowContexts', () => {
       }
     });
   });
+});
+
+it('folds sparse mounted runs without reading rows in the gap or changing visible grouping', () => {
+  const events = Array.from({ length: 100 }, (_, index) =>
+    toEvent({
+      id: `$${index}`,
+      sender: '@maya:x',
+      type: 'm.room.message',
+      minute: index,
+    })
+  );
+  const read: number[] = [];
+  const options = {
+    getEvent: (index: number) => {
+      read.push(index);
+      return events[index];
+    },
+    isSkipped: () => false,
+    indexes: [90, 91],
+  };
+  const viewport = foldTimelineRowContexts(options);
+  const mounted = foldMountedTimelineRowContexts({ ...options, indexes: [10, 90, 91] });
+  expect(mounted.get(90)).toEqual(viewport.get(90));
+  expect(mounted.get(91)).toEqual(viewport.get(91));
+  expect(mounted.get(10)?.collapse).toBe(true);
+  expect(read).not.toContain(50);
 });

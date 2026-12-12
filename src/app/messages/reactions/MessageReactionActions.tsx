@@ -1,23 +1,33 @@
-import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Icon, IconButton, Icons } from 'folds';
+import classNames from 'classnames';
+import type { ReactionRelations } from '../../matrix/protocol/reactionAnnotations';
 import { MenuEntry } from '../../ui/MenuEntry';
+import { IconTooltip } from '../../ui/IconTooltip';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRelevantImagePacks } from '../../emoji/useImagePacks';
 import { AuthenticatedImage } from '../../avatars/AuthenticatedImage';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { ImageUsage } from '../../emoji/custom/types';
-import { type RecentEmoji, useRecentEmoji } from '../../emoji/useRecentEmoji';
+import { useRecentEmoji } from '../../emoji/useRecentEmoji';
+import { type RecentEmoji, withQuickReactionDefaults } from '../../emoji/recent-emoji-list';
+import { useEmojiData } from '../../emoji/emojiData';
+import { emojiSkinToneAtom } from '../../emoji/emojiSkinTone';
+import { ownReactionKey } from './reactionToggle';
+import { useRelationsUpdates } from './useRelationsUpdates';
 import { ReactionsDialog } from './ReactionViewer';
 import * as css from '../styles.css';
 
-const QUICK_REACTION_COUNT = 4;
+const MENU_QUICK_REACTION_COUNT = 4;
+const TOOLBAR_QUICK_REACTION_COUNT = 3;
+const MIN_QUICK_REACTION_WIDTH = 420;
 
-/** Called with the reaction key (Unicode emoji or mxc URL) and a custom emoji's shortcode. */
-export type ReactionHandler = (key: string, shortcode?: string) => void;
+/** Toggles a reaction by its exact key. Free-text picks opt out of recording usage. */
+export type ReactionHandler = (key: string, shortcode?: string, recordUsage?: boolean) => void;
 
 type QuickReactionProps = {
   label: string;
@@ -43,19 +53,124 @@ function QuickReaction({ label, onSelect, children }: QuickReactionProps) {
   );
 }
 
-const isCustomEmoji = (emoji: RecentEmoji): emoji is Extract<RecentEmoji, { url: string }> =>
-  typeof (emoji as { url?: unknown }).url === 'string';
+function QuickReactionItems({
+  items,
+  onReaction,
+  toolbar,
+  relations,
+}: {
+  items: RecentEmoji[];
+  onReaction: ReactionHandler;
+  toolbar?: boolean;
+  relations?: ReactionRelations;
+}) {
+  const client = useMatrixClient();
+  const authenticatedMedia = useMediaAuthentication();
+  const emojiData = useEmojiData();
+  return items.map((emoji) => {
+    const custom = 'url' in emoji;
+    const key = custom ? emoji.url : emoji.unicode;
+    const label = custom
+      ? emoji.shortcode
+      : (('label' in emoji ? emoji.label : emojiData?.getEmojiByUnicode(key)?.label) ?? key);
+    const activeKey = toolbar ? ownReactionKey(relations, key, client.getUserId()) : undefined;
+    const onSelect = () => onReaction(activeKey ?? key, custom ? emoji.shortcode : undefined);
+    // Use original media: Tuwunel's default thumbnails flatten animated emoji.
+    const glyph = custom ? (
+      <AuthenticatedImage
+        client={client}
+        src={mxcUrlToHttp(client, key, authenticatedMedia) ?? key}
+        loading="lazy"
+        alt={label}
+        className={css.MessageQuickReactionImage}
+      />
+    ) : (
+      <span aria-hidden="true" className={css.MessageQuickReactionGlyph}>
+        {key}
+      </span>
+    );
+    return toolbar ? (
+      <IconTooltip key={key} position="Top" label={label}>
+        {(tooltipRef) => (
+          <IconButton
+            ref={tooltipRef}
+            className={classNames(css.MessageToolbarButton, css.MessageToolbarQuickReaction)}
+            variant="SurfaceVariant"
+            fill="None"
+            aria-label={label}
+            aria-pressed={!!activeKey}
+            onClick={onSelect}
+          >
+            {glyph}
+          </IconButton>
+        )}
+      </IconTooltip>
+    ) : (
+      <QuickReaction key={key} label={label} onSelect={onSelect}>
+        {glyph}
+      </QuickReaction>
+    );
+  });
+}
 
-const unicodeEmojiName = (emoji: RecentEmoji): string => {
-  const { label, shortcode, unicode } = emoji as {
-    label?: string;
-    shortcode?: string;
-    unicode?: string;
-  };
-  return label ?? shortcode ?? unicode ?? '';
-};
+/** The hover pill keeps its original reaction choices until it closes. */
+export function MessageToolbarQuickReactions({
+  rowRef,
+  imagePackRooms,
+  relations,
+  onReaction,
+  trailingSeparator,
+}: {
+  rowRef: RefObject<HTMLElement | null>;
+  imagePackRooms: Room[];
+  relations?: ReactionRelations;
+  onReaction: ReactionHandler;
+  trailingSeparator?: boolean;
+}) {
+  const client = useMatrixClient();
+  const packs = useRelevantImagePacks(ImageUsage.Emoticon, imagePackRooms);
+  const ranked = useRecentEmoji(client, TOOLBAR_QUICK_REACTION_COUNT, packs);
+  const tone = useAtomValue(emojiSkinToneAtom);
+  const [items] = useState(() => withQuickReactionDefaults(ranked, tone));
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(false);
+  useRelationsUpdates(relations);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const strip = stripRef.current;
+    const toolbar = strip?.closest('[data-message-toolbar]')?.parentElement;
+    if (!row || !strip || !toolbar) return undefined;
+    const measure = () => {
+      const rowWidth = row.getBoundingClientRect().width;
+      if (rowWidth < MIN_QUICK_REACTION_WIDTH) {
+        setFits(false);
+        return;
+      }
+      // Lay out the full pill for measurement, then restore visibility before paint.
+      const hidden = strip.hidden;
+      strip.hidden = false;
+      const width = toolbar.getBoundingClientRect().width;
+      const inset = parseFloat(getComputedStyle(toolbar).insetInlineEnd) || 0;
+      strip.hidden = hidden;
+      setFits(width + inset <= rowWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    // Optional controls and Page Zoom can resize the pill while the row keeps its width.
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [rowRef]);
+  return (
+    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
+      <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
+      {trailingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
+    </div>
+  );
+}
 
-/** The user's most used emoji, Unicode and custom, as one-tap reactions. */
+/** The message menu's four frecency-ranked emoji, Unicode and custom. */
 export function MessageQuickReactions({
   imagePackRooms,
   onReaction,
@@ -69,10 +184,8 @@ export function MessageQuickReactions({
 }) {
   const { t } = useTranslation();
   const client = useMatrixClient();
-  // Custom emoji load through authenticated media when the server supports it.
-  const authenticatedMedia = useMediaAuthentication();
   const packs = useRelevantImagePacks(ImageUsage.Emoticon, imagePackRooms);
-  const recent = useRecentEmoji(client, QUICK_REACTION_COUNT, packs);
+  const recent = useRecentEmoji(client, MENU_QUICK_REACTION_COUNT, packs);
 
   if (recent.length === 0) {
     if (!onAddReaction) return null;
@@ -87,36 +200,7 @@ export function MessageQuickReactions({
 
   return (
     <Box alignItems="Center" justifyContent="Center" gap="100">
-      {recent.map((emoji) => {
-        if (isCustomEmoji(emoji)) {
-          const src = mxcUrlToHttp(client, emoji.url, authenticatedMedia) ?? emoji.url;
-          return (
-            <QuickReaction
-              key={emoji.url}
-              label={emoji.shortcode}
-              onSelect={() => onReaction(emoji.url, emoji.shortcode)}
-            >
-              <AuthenticatedImage
-                client={client}
-                src={src}
-                alt={emoji.shortcode}
-                style={{ width: '1.25rem', height: '1.25rem', objectFit: 'contain' }}
-              />
-            </QuickReaction>
-          );
-        }
-        return (
-          <QuickReaction
-            key={emoji.unicode}
-            label={unicodeEmojiName(emoji)}
-            onSelect={() => onReaction(emoji.unicode)}
-          >
-            <Text as="span" size="T400">
-              {emoji.unicode}
-            </Text>
-          </QuickReaction>
-        );
-      })}
+      <QuickReactionItems items={recent} onReaction={onReaction} />
       {onAddReaction && (
         <QuickReaction
           label={t('mindroomUi.messages.mindroomMessage.addReaction')}

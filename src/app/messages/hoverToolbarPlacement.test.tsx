@@ -61,6 +61,7 @@ const unmountRow = () => {
 afterEach(() => {
   unmountRow();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /**
@@ -77,9 +78,22 @@ const renderRow = (
   senderRight?: number,
   codeActionsAt?: number,
   actionsAttribute = 'data-code-block-actions',
-  options: { rowHeight?: number; toolbar?: [number, number]; card?: Rect; cardBelow?: boolean } = {}
+  options: {
+    rowHeight?: number;
+    toolbar?: [number, number];
+    card?: Rect;
+    cardBelow?: boolean;
+    reactionHeight?: number;
+  } = {}
 ) => {
-  const { rowHeight = 80, toolbar: [offset, height] = [-30, 36], card, cardBelow } = options;
+  const {
+    rowHeight = 80,
+    toolbar: [offset, height] = [-30, 36],
+    card,
+    cardBelow,
+    reactionHeight,
+  } = options;
+  const rowRect = { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 };
   unmountRow();
   const seen: Array<number | undefined> = [];
   function Row() {
@@ -93,7 +107,22 @@ const renderRow = (
         <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: '' }} data-testid="overlay" />
         {!cardBelow && canvas}
         <div ref={rowRef} data-testid="row">
-          <div ref={toolbarRef} data-testid="toolbar" />
+          <div
+            ref={toolbarRef}
+            data-testid="toolbar"
+            style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
+          >
+            {reactionHeight !== undefined && (
+              <button
+                type="button"
+                onClick={() => {
+                  rowRect.bottom += reactionHeight;
+                }}
+              >
+                👍
+              </button>
+            )}
+          </div>
           {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
           {codeActionsAt !== undefined && (
             <div {...{ [actionsAttribute]: '' }} data-testid="code" />
@@ -107,8 +136,7 @@ const renderRow = (
   const rects: Record<string, Rect> = {
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
-    row: { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 },
-    toolbar: { top: rowTop + offset, bottom: rowTop + offset + height, left: 850, right: 1000 },
+    row: rowRect,
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
@@ -116,6 +144,10 @@ const renderRow = (
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(
     this: HTMLElement
   ) {
+    if (this.dataset.testid === 'toolbar') {
+      const top = rowTop + Number.parseFloat(this.style.insetBlockStart);
+      return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
+    }
     return rectOf(rects[this.dataset.testid ?? ''] ?? { top: 0, bottom: 0, left: 0, right: 0 });
   });
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
@@ -183,7 +215,7 @@ describe('useToolbarClearance', () => {
     expect(renderRow(140, 900, 1000, 46, 'data-file-actions')).toBe(-2);
   });
 
-  it('places the toolbar again when the sender line changes size', () => {
+  it('rechecks clearance on changes to row, toolbar or sender line size', () => {
     const observed: Element[] = [];
     vi.stubGlobal(
       'ResizeObserver',
@@ -196,9 +228,9 @@ describe('useToolbarClearance', () => {
       }
     );
     renderRow(140, 900, 1000);
-    vi.unstubAllGlobals();
     expect(observed.map((element) => (element as HTMLElement).dataset.testid)).toEqual([
       'row',
+      'toolbar',
       'sender',
     ]);
   });
@@ -220,6 +252,46 @@ describe('useToolbarClearance', () => {
   it('refuses to float a short narrow headered row above its sender line onto the canvas', () => {
     expect(nearCanvas(-10, { rowHeight: 60 }, 1000)).toBe(-32);
     expect(nearCanvas(-10, { rowHeight: 60, card }, 1000)).toBe(34);
+  });
+
+  it('keeps a quick reaction in place when its first chip grows a short headered row', () => {
+    let resize: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(schedule: () => void) {
+          resize = schedule;
+        }
+
+        observe() {}
+
+        disconnect() {}
+      }
+    );
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+      frames.push(callback)
+    );
+    const cardAbove = { ...card, bottom: 340 };
+    expect(nearCanvas(-10, { rowHeight: 60, reactionHeight: 32, card: cardAbove }, 1000)).toBe(-32);
+    const row = document.querySelector<HTMLElement>('[data-testid="row"]')!;
+    const toolbar = row.querySelector<HTMLElement>('[data-testid="toolbar"]')!;
+    expect(toolbar.style.insetBlockStart).toBe('-32px');
+    act(() => {
+      toolbar.querySelector('button')!.click();
+      resize?.();
+      frames.shift()?.(0);
+    });
+    expect(row.getBoundingClientRect().height).toBe(92);
+    expect(toolbar.style.insetBlockStart).toBe('-32px');
+
+    // An expanded canvas in the preceding row now blocks the above-sender position.
+    cardAbove.bottom = 388;
+    act(() => {
+      row.parentElement!.dispatchEvent(new Event('scroll'));
+      frames.shift()?.(0);
+    });
+    expect(toolbar.style.insetBlockStart).toBe('34px');
   });
 
   it('ignores cards that do not reach the toolbar or belong to a later row', () => {
@@ -381,10 +453,24 @@ describe('headered and collapsed compact toolbar placement', () => {
     expect(toolbarOffset(-26, -24, 120, 32, [], sender)).toBe(34);
   });
 
+  const codeActions = [{ top: 9, bottom: 33 }];
+  const placeWithCode = (rowHeight: number, covered = -54, currentOffset?: number) =>
+    toolbarOffset(-14, covered, rowHeight, 32, [], undefined, codeActions, currentOffset);
+
   it('clears code block actions on a collapsed follow-up row (usual = -14) even mid-thread', () => {
-    // Tall collapsed code block: moves 8 px below the code actions at 9..33.
-    expect(toolbarOffset(-14, -54, 400, 32, [], undefined, [{ top: 9, bottom: 33 }])).toBe(41);
-    // Short 1-line collapsed code block where below would overflow: steps above when clear.
-    expect(toolbarOffset(-14, -54, 68, 32, [], undefined, [{ top: 9, bottom: 33 }])).toBe(-31);
+    // Below when it fits, above when below would overflow.
+    expect(placeWithCode(400)).toBe(41);
+    expect(placeWithCode(68)).toBe(-31);
+  });
+
+  it('keeps the open toolbar above code actions when a reaction chip grows a collapsed row', () => {
+    const above = placeWithCode(68);
+    expect(placeWithCode(100)).toBe(41);
+    expect(placeWithCode(100, -54, above)).toBe(-31);
+  });
+
+  it('moves the open toolbar below code actions if the sticky header blocks the spot above', () => {
+    const above = placeWithCode(68);
+    expect(placeWithCode(100, -28, above)).toBe(41);
   });
 });

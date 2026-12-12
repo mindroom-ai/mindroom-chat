@@ -170,6 +170,7 @@
       "next": "Autres aperçus de liens"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Fréquemment utilisés",
       "addCustomEmojiName": "Nom",
       "cancel": "Annuler",
       "skinTone": "Teint",
@@ -1146,6 +1147,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Ce Mac s’ajoute aux ordinateurs déjà associés. Ils restent connectés.",
+        "changedRetry": "Le jumelage a changé. Consultez la liste des ordinateurs jumelés et réessayez.",
+        "cleanupUnconfirmed": "L’accès à ce Mac a été révoqué, mais l’agent n’a pas confirmé son retrait de la liste des ordinateurs associés.",
+        "empty": "Aucun ordinateur associé dans la liste.",
+        "forget": "Oublier",
+        "forgetHint": "Oublier un ordinateur le retire de la liste de cet agent sans modifier ses réglages.",
+        "invalidName": "Utilisez uniquement des caractères imprimables (128 au maximum). Les noms ne peuvent pas commencer par « pair: ».",
+        "loadFailed": "Impossible de charger les ordinateurs associés.",
+        "missingThisMac": "Ce Mac n’est plus jumelé à cet agent. Le jumeler à nouveau ou le déconnecter supprime cette entrée obsolète pour vous permettre de vous reconnecter.",
+        "missingThisMacLastController": "Ce Mac n’est plus jumelé à cet agent. Le jumeler à nouveau ou le déconnecter supprime cette entrée obsolète et efface les réglages locaux enregistrés sur ce Mac.",
+        "name": "Nom de l’ordinateur",
+        "noResponse": "L’agent n’a pas répondu au sujet des ordinateurs associés.",
+        "pairAnother": "Associer un autre Mac",
+        "pairAgain": "Jumeler à nouveau ce Mac",
+        "rename": "Renommer",
+        "thisMac": "Ce Mac",
+        "title": "Ordinateurs associés"
+      },
       "actions": {
         "allowFullAccess": "Autoriser l'accès complet",
         "cancel": "Annuler",

@@ -160,6 +160,7 @@
       "next": "更多链接预览"
     },
     "emojiBoard": {
+      "frequentlyUsed": "常用表情",
       "addCustomEmojiName": "名称",
       "cancel": "取消",
       "skinTone": "肤色",
@@ -1106,6 +1107,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "配对这台 Mac 会将它添加到现有配对列表中。其他电脑将保持连接。",
+        "changedRetry": "配对已更改。请查看已配对的电脑列表，然后重试。",
+        "cleanupUnconfirmed": "对此 Mac 的访问权限已撤销，但代理未确认将其从已配对列表中移除。",
+        "empty": "列表中没有已配对的电脑。",
+        "forget": "忘记",
+        "forgetHint": "忘记电脑会将它从此智能体的配对列表中移除，不会更改该电脑上的设置。",
+        "invalidName": "只能使用可打印字符（最多 128 个）。名称不能以“pair:”开头。",
+        "loadFailed": "无法加载已配对的计算机。",
+        "missingThisMac": "这台 Mac 已不再与此智能体配对。重新配对或断开连接会移除此过时条目，以便你重新连接。",
+        "missingThisMacLastController": "这台 Mac 已不再与此智能体配对。重新配对或断开连接会移除此过时条目，并清除这台 Mac 上保存的本地设置。",
+        "name": "电脑名称",
+        "noResponse": "代理未回复有关已配对计算机的请求。",
+        "pairAnother": "配对另一台 Mac",
+        "pairAgain": "重新配对这台 Mac",
+        "rename": "重命名",
+        "thisMac": "这台 Mac",
+        "title": "已配对的电脑"
+      },
       "actions": {
         "allowFullAccess": "允许完全访问",
         "cancel": "取消",

@@ -21,6 +21,8 @@ import {
   type Virtualizer,
 } from '@tanstack/react-virtual';
 import { threadScrollRange } from './threadScrollRange';
+import { useTimelineSelectionRange } from './timelineSelection';
+import type { ItemRange } from './useVirtualPaginator';
 import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 import {
   createBatchedMeasurementRef,
@@ -77,6 +79,8 @@ export type TimelineScrollLedgerControllerOptions = {
   opensAtLatest?: boolean;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
+  /** Skip leading controls when pinning a text selection. */
+  minSelectableIndex?: number;
   /** Stable leading items before prepended content (`anchorTo: 'end'`). */
   anchorSkipLeading?: number;
   /** Whether older history can still prepend above item 0 (keeps clamped negative holds). */
@@ -105,6 +109,7 @@ export type TimelineScrollLedgerController = {
   unrenderedInRowReport: () => boolean;
   /** Whether the ledger owns releasing a held ResizeObserver commit. */
   rowReportHoldActive: () => boolean;
+  getPinnedSelectionRange: () => ItemRange | undefined;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
 };
@@ -143,6 +148,7 @@ export const useTimelineScrollLedgerController = ({
   threadId,
   opensAtLatest = false,
   pinThreadLeadingItem = false,
+  minSelectableIndex = pinThreadLeadingItem ? 1 : 0,
   anchorSkipLeading = 0,
   canLoadOlder = false,
   automaticFill,
@@ -318,18 +324,30 @@ export const useTimelineScrollLedgerController = ({
     },
     [reflow, renderRowMoveBeforePaint]
   );
+  const { mergeRange, getPinnedSelectionRange } = useTimelineSelectionRange({
+    innerRef: virtualInnerRef,
+    getScrollElement,
+    viewKey,
+    count: itemCount,
+    getItemKey,
+    minSelectableIndex,
+    canLoadOlder,
+  });
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
+  const threadSizeVersion = threadId ? sizeVersion : 0;
+  const threadResizeTick = threadId ? viewportResizeTick : 0;
   const rangeExtractor = useCallback(
     (range: Range): number[] => {
-      void sizeVersion;
-      void getItemKey;
-      void viewportResizeTick;
-      return virtualizerRef.current
-        ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem)
-        : defaultRangeExtractor(range);
+      void threadSizeVersion;
+      void threadResizeTick;
+      const base =
+        threadId && virtualizerRef.current
+          ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem)
+          : defaultRangeExtractor(range);
+      return mergeRange(base, range);
     },
-    [getItemKey, pinThreadLeadingItem, sizeVersion, viewportResizeTick]
+    [mergeRange, pinThreadLeadingItem, threadId, threadResizeTick, threadSizeVersion]
   );
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
@@ -353,7 +371,7 @@ export const useTimelineScrollLedgerController = ({
     ...(anchorToEnd
       ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
       : {}),
-    ...(threadId ? { rangeExtractor } : {}),
+    rangeExtractor,
     ...(opensAtLatest && itemCount > 0
       ? {
           // Core calls this from getScrollOffset, after setOptions, and reuses its measurements.
@@ -663,6 +681,7 @@ export const useTimelineScrollLedgerController = ({
     unrenderedRewrap,
     unrenderedInRowReport,
     rowReportHoldActive,
+    getPinnedSelectionRange,
     virtualInnerRef,
     virtualizer,
     readMeasurementCorrectionPx,

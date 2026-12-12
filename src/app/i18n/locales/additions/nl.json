@@ -165,6 +165,7 @@
       "next": "Meer linkvoorvertoningen"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Veelgebruikt",
       "addCustomEmojiName": "Naam",
       "cancel": "Annuleren",
       "skinTone": "Huidskleur",
@@ -1126,6 +1127,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Deze Mac wordt toegevoegd aan de bestaande gekoppelde computers. Die blijven verbonden.",
+        "changedRetry": "De koppeling is gewijzigd. Controleer de lijst met gekoppelde computers en probeer het opnieuw.",
+        "cleanupUnconfirmed": "Toegang tot deze Mac is ingetrokken, maar de agent heeft niet bevestigd dat deze uit de lijst met gekoppelde computers is verwijderd.",
+        "empty": "Geen gekoppelde computers in de lijst.",
+        "forget": "Vergeten",
+        "forgetHint": "Een computer vergeten verwijdert deze uit de lijst van deze agent zonder de instellingen op die computer te wijzigen.",
+        "invalidName": "Gebruik alleen afdrukbare tekens (maximaal 128). Namen mogen niet beginnen met ‘pair:’.",
+        "loadFailed": "Gekoppelde computers konden niet worden geladen.",
+        "missingThisMac": "Deze Mac is niet meer aan deze agent gekoppeld. Door opnieuw te koppelen of los te koppelen, verwijder je deze verouderde vermelding zodat je opnieuw verbinding kunt maken.",
+        "missingThisMacLastController": "Deze Mac is niet meer aan deze agent gekoppeld. Door opnieuw te koppelen of los te koppelen, verwijder je deze verouderde vermelding en wis je de lokale instellingen die op deze Mac zijn opgeslagen.",
+        "name": "Computernaam",
+        "noResponse": "De agent heeft niet geantwoord over de gekoppelde computers.",
+        "pairAnother": "Een andere Mac koppelen",
+        "pairAgain": "Deze Mac opnieuw koppelen",
+        "rename": "Naam wijzigen",
+        "thisMac": "Deze Mac",
+        "title": "Gekoppelde computers"
+      },
       "actions": {
         "allowFullAccess": "Volledige toegang toestaan",
         "cancel": "Annuleren",

@@ -6,9 +6,9 @@ import { glassFloating, glassSurface } from '../../../ui/styles/Glass.css';
 // Emoji and sticker picker: a content column (search, groups, preview) beside a group rail.
 //
 // Sizes: an emoji cell is 2.75rem (44 px), the smallest comfortable touch target, as the voice
-// player's controls use. Eight cells and S200 padding on both sides make the content 23rem; the
-// rail holds folds IconButton size 300 (2rem) with S200 on both sides, 3rem. The board is
-// 26rem square, which fits the search field, six rows with their group label, and the preview.
+// player's controls use. The content column is nominally 23rem wide. The 3rem rail holds a
+// folds IconButton size 300 (2rem) with S200 on both sides. The board is 26rem square,
+// which fits the search field, six rows with their group label, and the preview.
 const CELL = 2.75;
 const RAIL_WIDTH = `${2 + 2 * 0.5}rem`;
 const BOARD_SIZE = `${8 * CELL + 2 * 0.5 + 3}rem`;
@@ -97,7 +97,8 @@ export const EmojiGroupLabel = style({
   opacity: config.opacity.P500,
 });
 
-// Cells wrap eight to a row; stickers take bigger cells in the same flow.
+// At full board width, borders and the scroll area leave room for seven emoji per row.
+// Stickers take bigger cells in the same flow.
 export const EmojiGroupContent = style({
   display: 'flex',
   flexWrap: 'wrap',

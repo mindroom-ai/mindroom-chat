@@ -170,6 +170,7 @@
       "next": "Más vistas previas de enlaces"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Usados con frecuencia",
       "addCustomEmojiName": "Nombre",
       "cancel": "Cancelar",
       "skinTone": "Tono de piel",
@@ -1146,6 +1147,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Al vincular este Mac, se añade a los ordenadores ya vinculados. Estos seguirán conectados.",
+        "changedRetry": "El emparejamiento ha cambiado. Revisa la lista de ordenadores emparejados e inténtalo de nuevo.",
+        "cleanupUnconfirmed": "Se ha revocado el acceso a este Mac, pero el agente no ha confirmado que lo haya eliminado de su lista de ordenadores vinculados.",
+        "empty": "No hay ordenadores vinculados en la lista.",
+        "forget": "Olvidar",
+        "forgetHint": "Al olvidar un ordenador, se elimina de la lista de este agente sin cambiar la configuración de ese ordenador.",
+        "invalidName": "Usa solo caracteres imprimibles (hasta 128). Los nombres no pueden empezar con «pair:».",
+        "loadFailed": "No se pudieron cargar los ordenadores emparejados.",
+        "missingThisMac": "Este Mac ya no está emparejado con este agente. Al volver a emparejarlo o desconectarlo, se elimina esta entrada obsoleta para que puedas volver a conectarlo.",
+        "missingThisMacLastController": "Este Mac ya no está emparejado con este agente. Al volver a emparejarlo o desconectarlo, se elimina esta entrada obsoleta y se borran los ajustes locales guardados en este Mac.",
+        "name": "Nombre del ordenador",
+        "noResponse": "El agente no ha respondido sobre los ordenadores emparejados.",
+        "pairAnother": "Vincular otro Mac",
+        "pairAgain": "Volver a emparejar este Mac",
+        "rename": "Cambiar nombre",
+        "thisMac": "Este Mac",
+        "title": "Ordenadores vinculados"
+      },
       "actions": {
         "allowFullAccess": "Permitir acceso completo",
         "cancel": "Cancelar",

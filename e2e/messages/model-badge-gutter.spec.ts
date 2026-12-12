@@ -253,9 +253,11 @@ const checkDesktop = async (page: Page, data: Seed, engine: string, testInfo: Te
   let reached = false;
   // WebKit on macOS moves Tab only between fields and lists unless Option is held, as Safari does.
   const macWebKit = process.platform === 'darwin' && engine === 'webkit';
-  // The row's toolbar comes first inside a thread: Reply details, Copy Text, Add Reaction, Reply,
-  // More Options (Reply in Thread is hidden inside threads).
-  for (let press = 0; press < 7 && !reached; press += 1) {
+  // Tab crosses the visible toolbar buttons, including any quick reactions, before the badge.
+  const toolbar = row.locator('[data-message-toolbar]');
+  await expect(toolbar.getByRole('button', { name: 'More Options' })).toBeVisible();
+  const maxPresses = (await toolbar.getByRole('button').count()) + 2;
+  for (let press = 0; press < maxPresses && !reached; press += 1) {
     // eslint-disable-next-line no-await-in-loop
     await page.keyboard.press(macWebKit ? 'Alt+Tab' : 'Tab');
     // eslint-disable-next-line no-await-in-loop

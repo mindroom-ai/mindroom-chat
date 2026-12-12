@@ -165,6 +165,7 @@
       "next": "Diğer bağlantı önizlemeleri"
     },
     "emojiBoard": {
+      "frequentlyUsed": "Sık kullanılanlar",
       "addCustomEmojiName": "Ad",
       "cancel": "İptal",
       "skinTone": "Ten rengi",
@@ -1126,6 +1127,25 @@
       }
     },
     "desktopAccess": {
+      "computers": {
+        "addNote": "Bu Mac, önceden eşleştirilmiş bilgisayarlara eklenir. Diğerlerinin bağlantısı kesilmez.",
+        "changedRetry": "Eşleştirme değişti. Eşleştirilmiş bilgisayarların listesini kontrol edip tekrar deneyin.",
+        "cleanupUnconfirmed": "Bu Mac’e erişim kaldırıldı, ancak aracı bu Mac’in eşleştirilmiş bilgisayarlar listesinden çıkarıldığını doğrulamadı.",
+        "empty": "Listede eşleştirilmiş bilgisayar yok.",
+        "forget": "Unut",
+        "forgetHint": "Bir bilgisayarı unutmak, o bilgisayarın ayarlarını değiştirmeden onu bu ajanın eşleştirme listesinden kaldırır.",
+        "invalidName": "Yalnızca yazdırılabilir karakterler kullanın (en fazla 128). Adlar “pair:” ile başlayamaz.",
+        "loadFailed": "Eşleştirilmiş bilgisayarlar yüklenemedi.",
+        "missingThisMac": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yeniden eşleştirmek veya bağlantıyı kesmek bu eski kaydı kaldırır, böylece tekrar bağlanabilirsiniz.",
+        "missingThisMacLastController": "Bu Mac artık bu ajanla eşleştirilmiş değil. Yeniden eşleştirmek veya bağlantıyı kesmek bu eski kaydı kaldırır ve bu Mac’te kayıtlı yerel ayarları siler.",
+        "name": "Bilgisayar adı",
+        "noResponse": "Ajan, eşleştirilmiş bilgisayarlar hakkında yanıt vermedi.",
+        "pairAnother": "Başka bir Mac eşleştir",
+        "pairAgain": "Bu Mac’i yeniden eşleştir",
+        "rename": "Yeniden adlandır",
+        "thisMac": "Bu Mac",
+        "title": "Eşleştirilmiş bilgisayarlar"
+      },
       "actions": {
         "allowFullAccess": "Tam Erişime İzin Ver",
         "cancel": "İptal",
