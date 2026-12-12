@@ -995,6 +995,64 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
   }
 );
 
+it('recaptures encrypted wire-only participation for offline filters', async () => {
+  const warm = setup();
+  const room = warm.roomById.get(ORCHARD)!;
+  enableEncryption(room);
+  const event = decrypted(root());
+  const survivor = decrypted(reply('$survivor', 300, 'Use the clay pot'));
+  const bundle = (participated: boolean) => ({
+    'm.relations': {
+      'm.thread': { count: 2, latest_event: survivor.event, current_user_participated: participated },
+    },
+  });
+  event.setUnsigned(bundle(true));
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, survivor.event]);
+  await room.addLiveEvents([event, survivor], { addToState: false, fromCache: true });
+
+  const coldRoom = setup().roomById.get(ORCHARD)!;
+  enableEncryption(coldRoom);
+  const cachedRoot = new MatrixEvent((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))!);
+  cachedRoot['setClearData']({ clearEvent: { type: event.getType(), content: event.getContent() } });
+  expect(cachedRoot.getContent().body).toBe('Plant the lavender');
+  expect(cachedRoot.getWireContent()).toMatchObject({ ciphertext: 'opaque' });
+  expect(cachedRoot.getUnsigned()).toMatchObject(bundle(true));
+  const readOffline = checkpointModel.createCheckpointRoomReader(coldRoom, ME);
+  const view = render(warm.page(false));
+  for (const participated of [true, false, true]) {
+    room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(participated) }]);
+    act(() => warm.invalidate(ORCHARD));
+    view.rerender(warm.page(false, [liveEntry(room)]));
+    // eslint-disable-next-line no-await-in-loop
+    await waitFor(async () => {
+      expect(warm.entry(ORCHARD)?.isForUser).toBe(participated);
+      const fact = (await savedRow())!;
+      expect(fact).toMatchObject({ replyCount: 2, replyId: '$survivor' });
+      expect(fact.ownReplyId).toBeUndefined();
+      expect(JSON.stringify(fact)).not.toMatch(/Plant the lavender|Use the clay pot|presentation/);
+      const entry = readOffline(fact, undefined, { root: cachedRoot }).entry!;
+      expect(entry.rootPreviewText).toBe('Plant the lavender');
+      expect(entry).toMatchObject({ isInvolved: false, isForUser: participated });
+      for (const filter of [
+        { forMe: true },
+        { people: [ME] },
+        { fromTerms: [{ state: 'include' as const, value: 'me' }] },
+      ]) {
+        expect(filterAndSortMultiRoomThreads({
+          entries: [entry],
+          roomsById: new Map([[ORCHARD, { name: coldRoom.name, room: coldRoom }]]),
+          allowedRoomIds: new Set([ORCHARD]),
+          filterState: { ...createDefaultThreadFilterState(), ...filter },
+          viewerUserId: ME,
+          hasMindroomAgents: false,
+          snoozeNow: Date.now(),
+        }).orderedKeys).toEqual(participated ? [entry.key] : []);
+      }
+      expect(coldRoom.getThread('$root')).toBeFalsy();
+    });
+  }
+});
+
 it.each(['wire timestamp', 'legacy undated pointer'] as const)(
   'reopens saved encrypted search after a readable reply replaces a missing-key %s',
   async (mode) => {
