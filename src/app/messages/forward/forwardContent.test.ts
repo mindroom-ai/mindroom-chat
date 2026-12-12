@@ -56,8 +56,23 @@ const threadRelation = {
   'm.in_reply_to': { event_id: '$root' },
 };
 
+it.each(['LF', 'CRLF'])('strips an attributable plain-text reply fallback with %s', (ending) => {
+  const newline = ending === 'CRLF' ? '\r\n' : '\n';
+  const body = ['> <@alice:example.org> Quoted message', '> Second line', '', 'My reply'].join(
+    newline
+  );
+  const source = get({
+    content: { msgtype: 'm.text', body, 'm.relates_to': threadRelation },
+  })!;
+  expect(buildForwardContent(source, plain)).toEqual({
+    msgtype: 'm.text',
+    body: 'My reply',
+    'm.mentions': {},
+  });
+});
+
 it.each([false, true])('preserves authored thread quotations (formatted: %s)', (formatted) => {
-  const body = '> Proposed deadline\n\nI agree';
+  const body = '> Proposed deadline\r\n\r\nI agree';
   const html = '<blockquote>Proposed deadline</blockquote><p>I agree</p>';
   const formatting = formatted ? { format: 'org.matrix.custom.html', formatted_body: html } : {};
   const source = get({
@@ -105,6 +120,56 @@ it('strips internal reasoning and tool markers from both text and HTML', () => {
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
     body: 'Here is the result.',
+    'm.mentions': {},
+  });
+});
+
+it.each([false, true])(
+  'strips tool rows but keeps wrench emoji in prose (formatted: %s)',
+  (formatted) => {
+    const source = get({
+      content: {
+        msgtype: 'm.text',
+        body: 'Try this fix 🔧.\n\n🔧 `read_file` [1] ⏳\n\nHere is the result.',
+        ...(formatted && {
+          format: 'org.matrix.custom.html',
+          formatted_body:
+            '<p>Try this fix 🔧.</p><p>🔧 <code>read_file</code> [1] ⏳</p><p>Here is the result.</p>',
+        }),
+      },
+    })!;
+    expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
+      msgtype: 'm.text',
+      body: 'Try this fix 🔧.\n\nHere is the result.',
+      'm.mentions': {},
+    });
+  }
+);
+
+it.each([
+  ['🔧 `read_file` [1]\n\nAnswer', '<p>Different text</p>'],
+  ['Answer', '<p>🔧 <code>read_file</code> [1]</p><p>Answer</p>'],
+  ['🔧 `read_file` [1]\n\nAnswer', '<p>🔧 <code>other</code> [1]</p><p>Answer</p>'],
+])('blocks a forward when tool markers cannot be matched between body and HTML', (body, html) => {
+  const source = get({
+    content: { msgtype: 'm.text', body, format: 'org.matrix.custom.html', formatted_body: html },
+  })!;
+  expect(() => buildForwardContent(source, { ...plain, toolRows: true })).toThrow(
+    'unresolvedToolRows'
+  );
+});
+
+it('keeps ordinary formatted prose containing a wrench', () => {
+  const body = 'Try this fix 🔧.';
+  const formatted_body = '<p>Try this <b>fix</b> 🔧.</p>';
+  const source = get({
+    content: { msgtype: 'm.text', body, format: 'org.matrix.custom.html', formatted_body },
+  })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
+    msgtype: 'm.text',
+    body,
+    format: 'org.matrix.custom.html',
+    formatted_body,
     'm.mentions': {},
   });
 });

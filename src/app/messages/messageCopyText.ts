@@ -1,5 +1,6 @@
 import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import {
+  MINDROOM_TOOL_REF_HTML_REG_G,
   MINDROOM_TOOL_REF_ICON,
   formatMessageTextBodyAsHtml,
   parseToolRefText,
@@ -89,6 +90,29 @@ export type ToolMarkerScan = {
   toolRefs: Array<ToolRefParseResult | undefined>;
 };
 
+const matchToolMarkerLines = (
+  body: string,
+  toolBlocks: ToolRefParseResult[]
+): ToolMarkerScan | undefined => {
+  const lines = splitLines(body);
+  const toolRefs = lines.map((line) => parseToolRefText(line));
+  const markers = toolRefs.filter((toolRef): toolRef is ToolRefParseResult => !!toolRef);
+  const displayed = new Map(toolBlocks.map((toolBlock) => [toolBlock.index, toolBlock]));
+  if (
+    displayed.size !== toolBlocks.length ||
+    markers.length !== toolBlocks.length ||
+    new Set(markers.map(({ index }) => index)).size !== markers.length ||
+    // The pending ⏳ must be part of the block too, not left behind as text.
+    markers.some(
+      ({ index, toolName, pending }) =>
+        displayed.get(index)?.toolName !== toolName || displayed.get(index)?.pending !== pending
+    )
+  ) {
+    return undefined;
+  }
+  return { lines, toolRefs };
+};
+
 /**
  * Find the body's tool-marker lines, but only when they provably are exactly
  * the tool blocks the renderer displays. Every 🔧 in the rendered text must sit
@@ -119,31 +143,34 @@ export const scanToolMarkerLines = (
 
   const { toolBlocks, iconCount, toolBlockIconCount } = getRenderedToolRefs(html);
   if (toolBlocks.length === 0 || iconCount !== toolBlockIconCount) return undefined;
-  const displayed = new Map(toolBlocks.map((toolBlock) => [toolBlock.index, toolBlock]));
-  if (displayed.size !== toolBlocks.length) return undefined;
-
-  const lines = splitLines(body);
-  const toolRefs = lines.map((line) =>
-    line.includes(MINDROOM_TOOL_REF_ICON) ? parseToolRefText(line) : undefined
-  );
-  const markers = toolRefs.filter((toolRef): toolRef is ToolRefParseResult => !!toolRef);
-  const markerIconCount = lines.reduce(
-    (count, line, index) => (toolRefs[index] ? count + countToolRefIcons(line) : count),
+  const scan = matchToolMarkerLines(body, toolBlocks);
+  if (!scan) return undefined;
+  const markerIconCount = scan.lines.reduce(
+    (count, line, index) => (scan.toolRefs[index] ? count + countToolRefIcons(line) : count),
     0
   );
+  return countToolRefIcons(body) === markerIconCount ? scan : undefined;
+};
+
+/** Forward drops the old HTML after a match, so unrelated wrench icons need not count. */
+export const scanForwardToolMarkerLines = (
+  body: string,
+  formattedBody: string | undefined
+): ToolMarkerScan | 'ambiguous' | undefined => {
+  if (!formattedBody && !body.includes(MINDROOM_TOOL_REF_ICON)) return undefined;
+  const rawHtml = formattedBody ?? formatMessageTextBodyAsHtml(body);
+  const html = rawHtml ? sanitizeCustomHtml(rawHtml) : '';
+  const { toolBlocks } = getRenderedToolRefs(html);
+  if (toolBlocks.length) return matchToolMarkerLines(body, toolBlocks) ?? 'ambiguous';
+
+  // A marker in either representation that the scanner could not match is not safe to forward.
   if (
-    markers.length !== toolBlocks.length ||
-    new Set(markers.map(({ index }) => index)).size !== markers.length ||
-    // The pending ⏳ must be part of the block too, not left behind as text.
-    markers.some(
-      ({ index, toolName, pending }) =>
-        displayed.get(index)?.toolName !== toolName || displayed.get(index)?.pending !== pending
-    ) ||
-    countToolRefIcons(body) !== markerIconCount
+    html.search(MINDROOM_TOOL_REF_HTML_REG_G) !== -1 ||
+    splitLines(body).some((line) => parseToolRefText(line))
   ) {
-    return undefined;
+    return 'ambiguous';
   }
-  return { lines, toolRefs };
+  return undefined;
 };
 
 type ToolMarkerLineVisitor = (toolRef: ToolRefParseResult) => string[];

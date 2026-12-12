@@ -25,6 +25,7 @@ export const forwardStrings = {
   mediaTooLarge: 'This attachment exceeds the forwarding size limit.',
   invalidMedia: 'This attachment could not be forwarded.',
   noShareableText: 'This message has no text that can be forwarded.',
+  unresolvedToolRows: 'This message contains tool details that could not be removed safely.',
   invalidSource: 'This message is no longer available to forward.',
   invalidTarget: 'This destination is no longer available. Choose another destination.',
   inactive: 'The active account changed. Open Forward again to continue.',

@@ -10,7 +10,7 @@ import {
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { sanitizeComposedHtml } from '../../rich-text/sanitize';
-import { scanToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
+import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 import type { forwardStrings } from './strings';
 
 const TEXT = ['m.text', 'm.notice', 'm.emote'] as const;
@@ -88,14 +88,16 @@ const escapeNote = (note: string): string =>
 
 function stripReply(content: Record<string, unknown>): string {
   const body = text(content.body);
-  const trimmed = trimReplyFromBody(body);
+  // The shared helper expects LF. Keep the original line endings when there is no fallback.
+  const normalized = body.startsWith('> <') ? body.replaceAll('\r\n', '\n') : body;
+  const trimmed = trimReplyFromBody(normalized);
+  if (trimmed !== normalized) return trimmed;
   // An m.in_reply_to alone does not identify a fallback: ordinary thread messages have one.
   if (
-    trimmed !== body ||
     content.format !== 'org.matrix.custom.html' ||
     !/^\s*<mx-reply(?:\s[^>]*)?>[\s\S]*?<\/mx-reply>/i.test(text(content.formatted_body))
   )
-    return trimmed;
+    return body;
   // Some clients omit the sender in the plain-text reply fallback.
   return body.replace(/^(?:> [^\n]*\r?\n)+\r?\n/, '');
 }
@@ -160,7 +162,8 @@ export function buildForwardContent(
       body = stripBlockTags(body);
       html = stripBlockTags(html);
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
-      const markers = scanToolMarkerLines(body, html || undefined, true, toolRows);
+      const markers = scanForwardToolMarkerLines(body, html || undefined);
+      if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
       if (markers) {
         body = stripToolMarkerLines(markers);
         // The old HTML still has tool marker elements and must not be used with rewritten text.
