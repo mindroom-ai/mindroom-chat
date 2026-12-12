@@ -61,6 +61,7 @@ function HtmlAttachmentFrame({
       ref={frameRef}
       className={css.Frame}
       title={title}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The focus trap needs this tab stop to reach the controls inside the frame.
       tabIndex={0}
       sandbox={CANVAS_WRAPPER_SANDBOX}
       allow={CANVAS_PERMISSIONS}
