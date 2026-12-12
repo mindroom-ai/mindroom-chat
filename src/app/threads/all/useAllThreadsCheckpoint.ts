@@ -29,13 +29,14 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
+import { getCompactThreadRootPreviewInfo } from '../../event-store/threads/compactThreadRootData';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCounts';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -325,11 +326,34 @@ export function useAllThreadsCheckpoint({
     const stopSeen = onSeenThreadRootsChange(refreshRoom);
     const stopEdits = onSyncedEdit((client, edit, targetId) => {
       const roomId = edit.getRoomId();
-      if (mx !== client || !roomId) return;
+      if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
       const held = visit.rooms.get(roomId);
       const row = held?.read().get(targetId);
       if (!held || !row?.local?.root || row.fact.indexed) return;
-      currentProjections.current.get(held.room)?.rows.delete(row.fact);
+      const { root } = row.local;
+      const { room } = held;
+      const { fact } = row;
+      const rootEdit = { eventId: edit.getId() ?? '', ts: edit.getTs() };
+      if (
+        fact.presentation &&
+        rootEdit.eventId &&
+        Number.isFinite(rootEdit.ts) &&
+        !room.hasEncryptionStateEvent() &&
+        ![root, edit].some((e) => e.getRoomId() !== roomId || e.isEncrypted() || e.isRedacted()) &&
+        !isKnownRedactedEventId(room, rootEdit.eventId) &&
+        compareReplacementRevision(rootEdit, fact.rootEdit) > 0
+      ) {
+        const preview = getCompactThreadRootPreviewInfo(root, { eventId: targetId, room });
+        if (preview?.editedEvent === edit && root.getSender() === edit.getSender()) {
+          row.fact = {
+            ...fact,
+            rootEdit,
+            presentation: { ...fact.presentation, root: preview.previewText },
+          };
+          visit.dirty.add(roomId);
+        }
+      }
+      currentProjections.current.get(room)?.rows.delete(fact);
       refreshWindow();
     });
     const onReceipt = (event: MatrixEvent, room: Room) => {
