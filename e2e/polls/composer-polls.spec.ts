@@ -103,13 +103,15 @@ test('undisclosed results stay out of the DOM until the author closes the poll',
   await expect(card.getByText('Results hidden until poll ends.').first()).toBeVisible();
   await expect(card.locator('[aria-hidden="true"]')).toHaveCount(0);
   await expect(card.getByText(/\b0 votes?\b/)).toHaveCount(0);
-  await card.getByRole('checkbox').filter({ hasText: 'Pottery' }).click();
-  await card.getByRole('checkbox').filter({ hasText: 'Printmaking' }).click();
-  await card.getByRole('checkbox', { name: 'Pottery' }).click();
-  await expect(card.getByRole('checkbox', { name: 'Pottery' })).toHaveAttribute(
-    'aria-checked',
-    'false'
-  );
+  const pottery = card.getByRole('checkbox', { name: 'Pottery' });
+  const printmaking = card.getByRole('checkbox', { name: 'Printmaking' });
+  await pottery.click();
+  await expect(pottery).toHaveAttribute('aria-checked', 'true');
+  await printmaking.click();
+  await expect(printmaking).toHaveAttribute('aria-checked', 'true');
+  await pottery.click();
+  await expect(pottery).toHaveAttribute('aria-checked', 'false');
+  await expect(pottery).toBeEnabled();
   await expect(card.getByText(/\b1 vote\b/)).toHaveCount(0);
   await card.getByRole('button', { name: 'Close poll' }).click();
   await expect(
@@ -118,7 +120,8 @@ test('undisclosed results stay out of the DOM until the author closes the poll',
   const confirmation = page.getByRole('dialog', { name: 'Close this poll?' });
   await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await confirmation.getByRole('button', { name: 'Close poll', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
   await expect(card.getByText('Poll closed')).toBeVisible();
   await expect(card.getByText('1 vote').first()).toBeVisible();
-  await expect(card.getByRole('checkbox').filter({ hasText: 'Pottery' })).toBeDisabled();
+  await expect(pottery).toBeDisabled();
 });

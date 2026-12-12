@@ -42,7 +42,10 @@ export const fillPollEditor = async (page: Page, question: string, answers: stri
 export const submitPollEditor = async (page: Page, question: string, timeout = 15_000) => {
   await editor(page).getByRole('button', { name: 'Create poll', exact: true }).click();
   const poll = page.locator('[data-poll-card]').filter({ hasText: question });
+  await expect(editor(page)).toHaveCount(0, { timeout });
   await expect(poll).toBeVisible({ timeout });
+  await pollEventId(poll);
+  await expect(poll.locator('[role="radio"], [role="checkbox"]').first()).toBeEnabled({ timeout });
   return poll;
 };
 

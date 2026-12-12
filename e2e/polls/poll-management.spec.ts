@@ -42,6 +42,7 @@ test('an author can edit before voting, and only authorized members can close', 
   await expect(page.getByRole('form', { name: 'Edit poll' })).toBeVisible();
   await page.getByLabel('Answer 2', { exact: true }).fill('Evening');
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.getByRole('form', { name: 'Edit poll' })).toHaveCount(0);
   await expect(poll.getByText('Edited')).toBeVisible();
   await expect(poll.getByText('Evening')).toBeVisible();
   await page.reload();
