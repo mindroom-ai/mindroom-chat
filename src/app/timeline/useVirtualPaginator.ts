@@ -80,9 +80,14 @@ type VirtualPaginatorOptions = PaginatorDom &
     externalBackwardScrollRestore?: boolean;
   };
 
-type ScrollApi = { scrollToElement: ScrollToElement; scrollToItem: ScrollToItem };
+export type PaginatorRowScroll = {
+  scrollToElement: ScrollToElement;
+  scrollToItem: ScrollToItem;
+  /** Drops any deferred jump or element alignment from the previous scroll. */
+  cancelScroll: () => void;
+};
 
-type VirtualPaginator = ScrollApi & {
+type VirtualPaginator = PaginatorRowScroll & {
   /** Indices of the items in the current window, in order. */
   getItems: () => number[];
   /** Paginates again towards a sentinel that is still in view. */
@@ -149,7 +154,11 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
   const previousRangeRef = useRef(range);
   const anchorsRef = useRef<{ back?: HTMLElement; front?: HTMLElement }>({});
   const getScrollElement = useCallback(() => optionsRef.current.getScrollElement(), []);
-  const scrollToElement = useElementScroll(getScrollElement);
+  const { scrollToElement, cancelCorrection } = useElementScroll(getScrollElement);
+  const cancelScroll = useCallback(() => {
+    pendingScrollRef.current = undefined;
+    cancelCorrection();
+  }, [cancelCorrection]);
 
   /** The first item at least partly inside the scroll view, by content offsets. */
   const findVisibleIndex = useCallback((itemRange: ItemRange): number | undefined => {
@@ -524,6 +533,7 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
       getItems,
       scrollToElement,
       scrollToItem,
+      cancelScroll,
       retryPagination,
       observeBackAnchor,
       observeFrontAnchor,
@@ -532,6 +542,7 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
       getItems,
       scrollToElement,
       scrollToItem,
+      cancelScroll,
       retryPagination,
       observeBackAnchor,
       observeFrontAnchor,
