@@ -716,6 +716,12 @@
       "failed": "チャットを開始できませんでした。もう一度試してください。"
     },
     "homeNav": {
+      "dmsTab": "DM",
+      "lists": "ホームの一覧",
+      "filterDms": "ダイレクトメッセージを絞り込む",
+      "filterAgents": "エージェントを絞り込む",
+      "noPeople": "連絡先はまだありません。",
+      "chatBridges": "チャットブリッジ",
       "options": "ホームのオプション",
       "addRooms": "ルームを追加",
       "directMessages": "ダイレクトメッセージ",
@@ -728,6 +734,8 @@
       "options": "ダイレクトメッセージのオプション"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}} のルームを表示・非表示",
+      "allThreadsIn": "{{name}} のすべてのスレッド",
       "options": "スペースのオプション",
       "subspaceUnread": "{{name}}、未読メッセージあり",
       "backToParent": "{{name}} に戻る",
@@ -2825,6 +2833,16 @@
       "resolved": "解決済み"
     },
     "live": {
+      "title": "進行中のスレッド",
+      "resize": "進行中のスレッドの表示サイズを変更",
+      "groupHint": "進行中のスレッドを状態でグループ化",
+      "empty": "ここには進行中のスレッドがありません。",
+      "emptyForMe": "ここにはあなたに関連する進行中のスレッドがありません。",
+      "counts": "対応待ち {{needsYou}} 件 · 作業中 {{working}} 件",
+      "outsideTitle": "他の場所で対応待ち",
+      "outsideSpace": "{{spaceName}} の外",
+      "outsideEmpty": "他の場所に対応待ちのスレッドはありません。",
+      "outside_other": "他の場所で {{count}} 件が対応待ち",
       "tools": "ツール",
       "toolsRunning_other": "{{count}} 件実行中",
       "toolsRunningNamed_other": "{{count}} 件実行中: {{names}}",

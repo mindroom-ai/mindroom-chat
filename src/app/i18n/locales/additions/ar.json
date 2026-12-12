@@ -796,6 +796,12 @@
       "failed": "تعذر بدء الدردشة. حاول مرة أخرى."
     },
     "homeNav": {
+      "dmsTab": "المباشرة",
+      "lists": "قوائم الرئيسية",
+      "filterDms": "تصفية الرسائل المباشرة",
+      "filterAgents": "تصفية الوكلاء",
+      "noPeople": "لا توجد جهات اتصال بعد.",
+      "chatBridges": "جسور الدردشة",
       "options": "خيارات الرئيسية",
       "addRooms": "إضافة غرف",
       "directMessages": "الرسائل المباشرة",
@@ -808,6 +814,8 @@
       "options": "خيارات الرسائل المباشرة"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
+      "allThreadsIn": "كل المواضيع في ⁨{{name}}⁩",
       "options": "خيارات المساحة",
       "subspaceUnread": "⁨{{name}}⁩، رسائل غير مقروءة",
       "backToParent": "العودة إلى ⁨{{name}}⁩",
@@ -3355,6 +3363,21 @@
       "resolved": "محلولة"
     },
     "live": {
+      "title": "المواضيع النشطة",
+      "resize": "تغيير حجم المواضيع النشطة",
+      "groupHint": "تجميع المواضيع النشطة حسب الحالة",
+      "empty": "لا توجد مواضيع نشطة هنا.",
+      "emptyForMe": "لا توجد مواضيع نشطة تخصّك هنا.",
+      "counts": "تحتاج إليك: ⁨{{needsYou}}⁩ · قيد العمل: ⁨{{working}}⁩",
+      "outsideTitle": "تحتاج إليك في أماكن أخرى",
+      "outsideSpace": "خارج ⁨{{spaceName}}⁩",
+      "outsideEmpty": "لا توجد مواضيع تحتاج إليك في أماكن أخرى.",
+      "outside_zero": "تحتاج إليك في أماكن أخرى: ⁨{{count}}⁩",
+      "outside_one": "تحتاج إليك في أماكن أخرى: ⁨{{count}}⁩",
+      "outside_two": "تحتاج إليك في أماكن أخرى: ⁨{{count}}⁩",
+      "outside_few": "تحتاج إليك في أماكن أخرى: ⁨{{count}}⁩",
+      "outside_many": "تحتاج إليك في أماكن أخرى: ⁨{{count}}⁩",
+      "outside_other": "تحتاج إليك في أماكن أخرى: ⁨{{count}}⁩",
       "tools": "الأدوات",
       "toolsRunning_zero": "⁨{{count}}⁩ قيد التشغيل",
       "toolsRunning_one": "⁨{{count}}⁩ قيد التشغيل",

@@ -716,6 +716,12 @@
       "failed": "채팅을 시작하지 못했습니다. 다시 시도하세요."
     },
     "homeNav": {
+      "dmsTab": "DM",
+      "lists": "홈 목록",
+      "filterDms": "다이렉트 메시지 필터링",
+      "filterAgents": "에이전트 필터링",
+      "noPeople": "아직 연락처가 없습니다.",
+      "chatBridges": "채팅 브리지",
       "options": "홈 옵션",
       "addRooms": "방 추가",
       "directMessages": "다이렉트 메시지",
@@ -728,6 +734,8 @@
       "options": "다이렉트 메시지 옵션"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}}의 방 펼치기 또는 접기",
+      "allThreadsIn": "{{name}}의 모든 스레드",
       "options": "스페이스 옵션",
       "subspaceUnread": "{{name}}, 읽지 않은 메시지",
       "backToParent": "{{name}}(으)로 돌아가기",
@@ -2825,6 +2833,16 @@
       "resolved": "해결됨"
     },
     "live": {
+      "title": "활성 스레드",
+      "resize": "활성 스레드 크기 조절",
+      "groupHint": "활성 스레드를 상태별로 그룹화",
+      "empty": "여기에 활성 스레드가 없습니다.",
+      "emptyForMe": "여기에 나와 관련된 활성 스레드가 없습니다.",
+      "counts": "응답 필요 {{needsYou}}개 · 작업 중 {{working}}개",
+      "outsideTitle": "다른 곳에서 응답 필요",
+      "outsideSpace": "{{spaceName}} 외부",
+      "outsideEmpty": "다른 곳에 응답이 필요한 스레드가 없습니다.",
+      "outside_other": "다른 곳에서 {{count}}개 응답 필요",
       "tools": "도구",
       "toolsRunning_other": "{{count}}개 실행 중",
       "toolsRunningNamed_other": "{{count}}개 실행 중: {{names}}",

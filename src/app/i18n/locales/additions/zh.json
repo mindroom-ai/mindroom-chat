@@ -716,6 +716,12 @@
       "failed": "无法开始聊天，请重试。"
     },
     "homeNav": {
+      "dmsTab": "私聊",
+      "lists": "主页列表",
+      "filterDms": "筛选私聊",
+      "filterAgents": "筛选智能体",
+      "noPeople": "还没有联系人。",
+      "chatBridges": "聊天桥接",
       "options": "首页选项",
       "addRooms": "添加房间",
       "directMessages": "私信",
@@ -728,6 +734,8 @@
       "options": "私信选项"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
+      "allThreadsIn": "{{name}} 中的所有话题",
       "options": "空间选项",
       "subspaceUnread": "{{name}}，有未读消息",
       "backToParent": "返回 {{name}}",
@@ -2825,6 +2833,16 @@
       "resolved": "已解决"
     },
     "live": {
+      "title": "活跃话题",
+      "resize": "调整活跃话题面板大小",
+      "groupHint": "按状态对活跃话题分组",
+      "empty": "这里没有活跃话题。",
+      "emptyForMe": "这里没有与你相关的活跃话题。",
+      "counts": "{{needsYou}} 个待你处理 · {{working}} 个进行中",
+      "outsideTitle": "其他位置待你处理",
+      "outsideSpace": "{{spaceName}} 之外",
+      "outsideEmpty": "其他位置没有待你处理的话题。",
+      "outside_other": "其他位置有 {{count}} 个待你处理",
       "tools": "工具",
       "toolsRunning_other": "{{count}} 个运行中",
       "toolsRunningNamed_other": "{{count}} 个运行中：{{names}}",

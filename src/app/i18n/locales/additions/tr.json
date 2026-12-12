@@ -732,6 +732,12 @@
       "failed": "Sohbet başlatılamadı. Tekrar deneyin."
     },
     "homeNav": {
+      "dmsTab": "DM’ler",
+      "lists": "Ana sayfa listeleri",
+      "filterDms": "Doğrudan mesajları filtrele",
+      "filterAgents": "Aracıları filtrele",
+      "noPeople": "Henüz kişi yok.",
+      "chatBridges": "Sohbet köprüleri",
       "options": "Ana sayfa seçenekleri",
       "addRooms": "Oda ekle",
       "directMessages": "Doğrudan mesajlar",
@@ -744,6 +750,8 @@
       "options": "Doğrudan mesaj seçenekleri"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
+      "allThreadsIn": "{{name}} içindeki tüm ileti dizileri",
       "options": "Alan seçenekleri",
       "subspaceUnread": "{{name}}, okunmamış mesajlar",
       "backToParent": "{{name}} alanına dön",
@@ -2931,6 +2939,17 @@
       "resolved": "Çözülenler"
     },
     "live": {
+      "title": "Etkin ileti dizileri",
+      "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",
+      "groupHint": "Etkin ileti dizilerini duruma göre grupla",
+      "empty": "Burada etkin ileti dizisi yok.",
+      "emptyForMe": "Burada sizinle ilgili etkin ileti dizisi yok.",
+      "counts": "Sizi bekleyen: {{needsYou}} · Sürüyor: {{working}}",
+      "outsideTitle": "Başka yerlerde sizi bekleyenler",
+      "outsideSpace": "{{spaceName}} dışında",
+      "outsideEmpty": "Başka yerlerde sizi bekleyen ileti dizisi yok.",
+      "outside_one": "Başka yerlerde sizi bekleyen: {{count}}",
+      "outside_other": "Başka yerlerde sizi bekleyen: {{count}}",
       "tools": "Araçlar",
       "toolsRunning_one": "{{count}} çalışıyor",
       "toolsRunning_other": "{{count}} çalışıyor",

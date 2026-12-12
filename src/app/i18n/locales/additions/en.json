@@ -732,6 +732,12 @@
       "failed": "Could not start the chat. Try again."
     },
     "homeNav": {
+      "dmsTab": "DMs",
+      "lists": "Home lists",
+      "filterDms": "Filter direct messages",
+      "filterAgents": "Filter agents",
+      "noPeople": "No contacts yet.",
+      "chatBridges": "Chat bridges",
       "options": "Home Options",
       "addRooms": "Add rooms",
       "directMessages": "Direct messages",
@@ -744,6 +750,8 @@
       "options": "Direct Messages Options"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Toggle rooms in {{name}}",
+      "allThreadsIn": "All threads in {{name}}",
       "options": "Space Options",
       "subspaceUnread": "{{name}}, unread messages",
       "backToParent": "Back to {{name}}",
@@ -2931,6 +2939,17 @@
       "resolved": "Resolved"
     },
     "live": {
+      "title": "Live threads",
+      "resize": "Resize Live threads",
+      "groupHint": "Group live threads by status",
+      "empty": "No live threads here.",
+      "emptyForMe": "No live threads for you here.",
+      "counts": "{{needsYou}} need you · {{working}} working",
+      "outsideTitle": "Needs you elsewhere",
+      "outsideSpace": "Outside {{spaceName}}",
+      "outsideEmpty": "No threads need you elsewhere.",
+      "outside_one": "{{count}} needs you elsewhere",
+      "outside_other": "{{count}} need you elsewhere",
       "tools": "Tools",
       "toolsRunning_one": "{{count}} running",
       "toolsRunning_other": "{{count}} running",

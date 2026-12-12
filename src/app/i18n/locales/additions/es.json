@@ -748,6 +748,12 @@
       "failed": "No se pudo iniciar el chat. Inténtalo de nuevo."
     },
     "homeNav": {
+      "dmsTab": "Directos",
+      "lists": "Listas de inicio",
+      "filterDms": "Filtrar mensajes directos",
+      "filterAgents": "Filtrar agentes",
+      "noPeople": "Aún no hay contactos.",
+      "chatBridges": "Puentes de chat",
       "options": "Opciones de Inicio",
       "addRooms": "Añadir salas",
       "directMessages": "Mensajes directos",
@@ -760,6 +766,8 @@
       "options": "Opciones de mensajes directos"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Mostrar u ocultar las salas de {{name}}",
+      "allThreadsIn": "Todos los hilos de {{name}}",
       "options": "Opciones del espacio",
       "subspaceUnread": "{{name}}, mensajes sin leer",
       "backToParent": "Volver a {{name}}",
@@ -3037,6 +3045,18 @@
       "resolved": "Resueltos"
     },
     "live": {
+      "title": "Hilos activos",
+      "resize": "Cambiar el tamaño de Hilos activos",
+      "groupHint": "Agrupar los hilos activos por estado",
+      "empty": "Aquí no hay hilos activos.",
+      "emptyForMe": "Aquí no hay hilos activos para ti.",
+      "counts": "Te necesitan: {{needsYou}} · En curso: {{working}}",
+      "outsideTitle": "Te necesitan en otros lugares",
+      "outsideSpace": "Fuera de {{spaceName}}",
+      "outsideEmpty": "Ningún hilo te necesita en otros lugares.",
+      "outside_one": "Te necesita en otro lugar: {{count}}",
+      "outside_many": "Te necesitan en otros lugares: {{count}}",
+      "outside_other": "Te necesitan en otros lugares: {{count}}",
       "tools": "Herramientas",
       "toolsRunning_one": "{{count}} en ejecución",
       "toolsRunning_many": "{{count}} en ejecución",

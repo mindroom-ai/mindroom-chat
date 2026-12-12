@@ -716,6 +716,12 @@
       "failed": "Obrolan tidak dapat dimulai. Coba lagi."
     },
     "homeNav": {
+      "dmsTab": "DM",
+      "lists": "Daftar Beranda",
+      "filterDms": "Filter pesan langsung",
+      "filterAgents": "Filter agen",
+      "noPeople": "Belum ada kontak.",
+      "chatBridges": "Jembatan obrolan",
       "options": "Opsi Beranda",
       "addRooms": "Tambah ruang",
       "directMessages": "Pesan langsung",
@@ -728,6 +734,8 @@
       "options": "Opsi pesan langsung"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
+      "allThreadsIn": "Semua utas di {{name}}",
       "options": "Opsi space",
       "subspaceUnread": "{{name}}, pesan belum dibaca",
       "backToParent": "Kembali ke {{name}}",
@@ -2825,6 +2833,16 @@
       "resolved": "Selesai"
     },
     "live": {
+      "title": "Utas aktif",
+      "resize": "Ubah ukuran panel utas aktif",
+      "groupHint": "Kelompokkan utas aktif menurut status",
+      "empty": "Tidak ada utas aktif di sini.",
+      "emptyForMe": "Tidak ada utas aktif untuk Anda di sini.",
+      "counts": "Butuh Anda: {{needsYou}} · Dikerjakan: {{working}}",
+      "outsideTitle": "Membutuhkan Anda di tempat lain",
+      "outsideSpace": "Di luar {{spaceName}}",
+      "outsideEmpty": "Tidak ada utas yang membutuhkan Anda di tempat lain.",
+      "outside_other": "{{count}} membutuhkan Anda di tempat lain",
       "tools": "Alat",
       "toolsRunning_other": "{{count}} berjalan",
       "toolsRunningNamed_other": "{{count}} berjalan: {{names}}",

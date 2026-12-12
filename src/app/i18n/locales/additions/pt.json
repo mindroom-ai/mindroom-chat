@@ -748,6 +748,12 @@
       "failed": "Não foi possível iniciar a conversa. Tente novamente."
     },
     "homeNav": {
+      "dmsTab": "Diretas",
+      "lists": "Listas do início",
+      "filterDms": "Filtrar mensagens diretas",
+      "filterAgents": "Filtrar agentes",
+      "noPeople": "Ainda não há contatos.",
+      "chatBridges": "Pontes de chat",
       "options": "Opções do Início",
       "addRooms": "Adicionar salas",
       "directMessages": "Mensagens diretas",
@@ -760,6 +766,8 @@
       "options": "Opções das mensagens diretas"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Mostrar ou ocultar as salas de {{name}}",
+      "allThreadsIn": "Todos os tópicos em {{name}}",
       "options": "Opções do espaço",
       "subspaceUnread": "{{name}}, mensagens não lidas",
       "backToParent": "Voltar para {{name}}",
@@ -3037,6 +3045,18 @@
       "resolved": "Resolvidos"
     },
     "live": {
+      "title": "Tópicos ativos",
+      "resize": "Redimensionar tópicos ativos",
+      "groupHint": "Agrupar tópicos ativos por estado",
+      "empty": "Não há tópicos ativos aqui.",
+      "emptyForMe": "Não há tópicos ativos para você aqui.",
+      "counts": "Precisam de você: {{needsYou}} · Em andamento: {{working}}",
+      "outsideTitle": "Precisam de você em outros lugares",
+      "outsideSpace": "Fora de {{spaceName}}",
+      "outsideEmpty": "Nenhum tópico precisa de você em outros lugares.",
+      "outside_one": "Precisa de você em outro lugar: {{count}}",
+      "outside_many": "Precisam de você em outros lugares: {{count}}",
+      "outside_other": "Precisam de você em outros lugares: {{count}}",
       "tools": "Ferramentas",
       "toolsRunning_one": "{{count}} em execução",
       "toolsRunning_many": "{{count}} em execução",

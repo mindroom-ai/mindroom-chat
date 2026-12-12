@@ -732,6 +732,12 @@
       "failed": "De chat kon niet worden gestart. Probeer het opnieuw."
     },
     "homeNav": {
+      "dmsTab": "Direct",
+      "lists": "Startlijsten",
+      "filterDms": "Privéberichten filteren",
+      "filterAgents": "Agenten filteren",
+      "noPeople": "Nog geen contacten.",
+      "chatBridges": "Chatbruggen",
       "options": "Opties voor Home",
       "addRooms": "Kamers toevoegen",
       "directMessages": "Directe berichten",
@@ -744,6 +750,8 @@
       "options": "Opties voor directe berichten"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Kamers in {{name}} tonen of verbergen",
+      "allThreadsIn": "Alle threads in {{name}}",
       "options": "Opties voor space",
       "subspaceUnread": "{{name}}, ongelezen berichten",
       "backToParent": "Terug naar {{name}}",
@@ -2931,6 +2939,17 @@
       "resolved": "Opgelost"
     },
     "live": {
+      "title": "Actieve threads",
+      "resize": "Grootte van actieve threads aanpassen",
+      "groupHint": "Actieve threads groeperen op status",
+      "empty": "Hier zijn geen actieve threads.",
+      "emptyForMe": "Hier zijn geen actieve threads voor jou.",
+      "counts": "{{needsYou}} hebben je nodig · {{working}} bezig",
+      "outsideTitle": "Elders nodig",
+      "outsideSpace": "Buiten {{spaceName}}",
+      "outsideEmpty": "Elders heeft geen thread je nodig.",
+      "outside_one": "Je bent elders {{count}}× nodig",
+      "outside_other": "Je bent elders {{count}}× nodig",
       "tools": "Gereedschappen",
       "toolsRunning_one": "{{count}} actief",
       "toolsRunning_other": "{{count}} actief",

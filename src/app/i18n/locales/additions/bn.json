@@ -732,6 +732,12 @@
       "failed": "চ্যাট শুরু করা যায়নি। আবার চেষ্টা করুন।"
     },
     "homeNav": {
+      "dmsTab": "ডিএম",
+      "lists": "হোমের তালিকা",
+      "filterDms": "সরাসরি বার্তা ফিল্টার করুন",
+      "filterAgents": "এজেন্ট ফিল্টার করুন",
+      "noPeople": "এখনও কোনো পরিচিতি নেই।",
+      "chatBridges": "চ্যাট ব্রিজ",
       "options": "হোম বিকল্প",
       "addRooms": "রুম যোগ করুন",
       "directMessages": "সরাসরি বার্তা",
@@ -744,6 +750,8 @@
       "options": "সরাসরি বার্তার বিকল্প"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "{{name}}-এর রুম দেখান বা লুকান",
+      "allThreadsIn": "{{name}}-এর সব থ্রেড",
       "options": "স্পেস বিকল্প",
       "subspaceUnread": "{{name}}, অপঠিত বার্তা",
       "backToParent": "{{name}}-এ ফিরে যান",
@@ -2931,6 +2939,17 @@
       "resolved": "সমাধান করা"
     },
     "live": {
+      "title": "সক্রিয় থ্রেড",
+      "resize": "সক্রিয় থ্রেড প্যানেলের আকার বদলান",
+      "groupHint": "অবস্থা অনুযায়ী সক্রিয় থ্রেড সাজান",
+      "empty": "এখানে সক্রিয় থ্রেড নেই।",
+      "emptyForMe": "এখানে আপনার জন্য সক্রিয় থ্রেড নেই।",
+      "counts": "আপনাকে দরকার: {{needsYou}} · চলছে: {{working}}",
+      "outsideTitle": "অন্যত্র আপনাকে দরকার",
+      "outsideSpace": "{{spaceName}}-এর বাইরে",
+      "outsideEmpty": "অন্যত্র কোনো থ্রেডে আপনাকে দরকার নেই।",
+      "outside_one": "অন্যত্র {{count}}টিতে আপনাকে দরকার",
+      "outside_other": "অন্যত্র {{count}}টিতে আপনাকে দরকার",
       "tools": "টুল",
       "toolsRunning_one": "{{count}}টি চলছে",
       "toolsRunning_other": "{{count}}টি চলছে",

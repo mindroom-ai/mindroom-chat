@@ -732,6 +732,12 @@
       "failed": "Der Chat konnte nicht gestartet werden. Versuche es erneut."
     },
     "homeNav": {
+      "dmsTab": "Direkt",
+      "lists": "Startlisten",
+      "filterDms": "Direktnachrichten filtern",
+      "filterAgents": "Agenten filtern",
+      "noPeople": "Noch keine Kontakte.",
+      "chatBridges": "Chat-Brücken",
       "options": "Optionen für die Startseite",
       "addRooms": "Räume hinzufügen",
       "directMessages": "Direktnachrichten",
@@ -744,6 +750,8 @@
       "options": "Optionen für Direktnachrichten"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Räume in {{name}} ein- oder ausblenden",
+      "allThreadsIn": "Alle Threads in {{name}}",
       "options": "Space-Optionen",
       "subspaceUnread": "{{name}}, ungelesene Nachrichten",
       "backToParent": "Zurück zu {{name}}",
@@ -2931,6 +2939,17 @@
       "resolved": "Gelöst"
     },
     "live": {
+      "title": "Aktive Threads",
+      "resize": "Größe der aktiven Threads ändern",
+      "groupHint": "Aktive Threads nach Status gruppieren",
+      "empty": "Hier gibt es keine aktiven Threads.",
+      "emptyForMe": "Hier gibt es keine aktiven Threads für dich.",
+      "counts": "{{needsYou}} brauchen dich · {{working}} in Arbeit",
+      "outsideTitle": "Anderswo gefragt",
+      "outsideSpace": "Außerhalb von {{spaceName}}",
+      "outsideEmpty": "Anderswo braucht dich kein Thread.",
+      "outside_one": "{{count}} wartet anderswo auf dich",
+      "outside_other": "{{count}} warten anderswo auf dich",
       "tools": "Werkzeuge",
       "toolsRunning_one": "{{count}} läuft",
       "toolsRunning_other": "{{count}} laufen",

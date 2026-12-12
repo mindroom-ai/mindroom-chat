@@ -764,6 +764,12 @@
       "failed": "Не удалось начать чат. Повторите попытку."
     },
     "homeNav": {
+      "dmsTab": "Личные",
+      "lists": "Списки на главной",
+      "filterDms": "Фильтр личных сообщений",
+      "filterAgents": "Фильтр агентов",
+      "noPeople": "Пока нет контактов.",
+      "chatBridges": "Чат-мосты",
       "options": "Параметры главной",
       "addRooms": "Добавить комнаты",
       "directMessages": "Личные сообщения",
@@ -776,6 +782,8 @@
       "options": "Параметры личных сообщений"
     },
     "spaceNav": {
+      "toggleSpaceRooms": "Показать или скрыть комнаты в {{name}}",
+      "allThreadsIn": "Все ветки в {{name}}",
       "options": "Параметры пространства",
       "subspaceUnread": "{{name}}, непрочитанные сообщения",
       "backToParent": "Назад в {{name}}",
@@ -3143,6 +3151,19 @@
       "resolved": "Решённые"
     },
     "live": {
+      "title": "Активные ветки",
+      "resize": "Изменить размер панели активных веток",
+      "groupHint": "Сгруппировать активные ветки по статусу",
+      "empty": "Здесь нет активных веток.",
+      "emptyForMe": "Здесь нет активных веток для вас.",
+      "counts": "Ждут вас: {{needsYou}} · В работе: {{working}}",
+      "outsideTitle": "Ждут вас в других местах",
+      "outsideSpace": "Вне {{spaceName}}",
+      "outsideEmpty": "В других местах вас не ждёт ни одна ветка.",
+      "outside_one": "Ждут вас в других местах: {{count}}",
+      "outside_few": "Ждут вас в других местах: {{count}}",
+      "outside_many": "Ждут вас в других местах: {{count}}",
+      "outside_other": "Ждут вас в других местах: {{count}}",
       "tools": "Инструменты",
       "toolsRunning_one": "{{count}} выполняется",
       "toolsRunning_few": "{{count}} выполняются",
