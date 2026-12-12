@@ -21,13 +21,13 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
-import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 
 // Bidirectional controls (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C) change the
 // order text shows in without showing themselves: a room named `Payroll <U+202E>sevihcra<U+202C>`
