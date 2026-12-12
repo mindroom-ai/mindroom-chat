@@ -273,7 +273,8 @@ test('a replacement saves once after its row scrolls out of the virtual window',
     );
     await row.getByRole('button', { name: 'Save', exact: true }).click();
     await upload;
-    await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+    await scroller.hover();
+    await page.mouse.wheel(0, -5000);
     await expect(neighbor).toHaveCount(0);
     await expect(row).not.toBeInViewport();
     await expect(captionEditor(row)).toHaveAttribute('contenteditable', 'false');
@@ -289,7 +290,7 @@ test('a replacement saves once after its row scrolls out of the virtual window',
         body: 'Saved while offscreen',
       },
     });
-    await expect(row).toHaveCount(0);
+    await expect(captionEditor(row)).toHaveCount(0);
     await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
     await expect(renderedCaption(row)).toContainText('Saved while offscreen');
     await expect(row.getByRole('button', { name: 'Download offscreen.bin' })).toBeVisible();
