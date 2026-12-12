@@ -1,4 +1,4 @@
-import { noteAllThreadsEventRemoval, removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
+import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import type { IEvent } from 'matrix-js-sdk';
 import { countCacheProbe } from '../cacheProbe';
 import { notifyThreadCacheChanged } from '../threadCacheChanges';
@@ -307,6 +307,7 @@ const collectRedactedIdsWithoutMarker = async (
  */
 const runScrubRedactedRelationsTxn = async (
   db: IDBDatabase,
+  sessionId: string,
   roomId: string,
   redactedEventIds: ReadonlySet<string>,
   tombstones: ReadonlyMap<string, Partial<IEvent>>
@@ -334,7 +335,7 @@ const runScrubRedactedRelationsTxn = async (
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
 
-    removeAllThreadsFactsForEvents(metaStore, roomId, redactedEventIds);
+    removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds);
     redactedEventIds.forEach((eventId) => {
       const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
       metaStore.put({
@@ -1041,7 +1042,6 @@ const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
 // Queue one delete batch per session on enqueueCacheWrite, with one transaction per room.
 const enqueueRoomDelete = (sessionId: string, roomId: string, entry: RoomDelete): void => {
-  noteAllThreadsEventRemoval(sessionId, roomId);
   let rooms = pendingRoomDeletes.get(sessionId);
   if (!rooms) {
     const pending = new Map<string, QueuedRoomDelete[]>();
@@ -1097,6 +1097,7 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
         // eslint-disable-next-line no-await-in-loop
         scopes = await runRoomDeleteBatchTxn(
           db,
+          sessionId,
           roomId,
           scopedKeys,
           Array.from(eventIds),
@@ -1112,6 +1113,7 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
 
 const runRoomDeleteBatchTxn = (
   db: IDBDatabase,
+  sessionId: string,
   roomId: string,
   scopedKeys: Set<string>,
   byEventIds: string[],
@@ -1119,7 +1121,12 @@ const runRoomDeleteBatchTxn = (
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
-    removeAllThreadsFactsForEvents(transaction.objectStore(META_STORE), roomId, affectedIds);
+    removeAllThreadsFactsForEvents(
+      transaction.objectStore(META_STORE),
+      sessionId,
+      roomId,
+      affectedIds
+    );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
     const ledger = createLedgerTracker(roomId);
@@ -1636,9 +1643,9 @@ const saveCacheScopes = async (
         [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
       );
       if (scrub.size) {
-        noteAllThreadsEventRemoval(sessionId, roomId);
         await runScrubRedactedRelationsTxn(
           db,
+          sessionId,
           roomId,
           scrub,
           collectRedactedTombstones(liveEvidence)

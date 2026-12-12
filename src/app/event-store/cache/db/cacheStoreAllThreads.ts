@@ -232,11 +232,6 @@ export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () =>
   };
 };
 const mutationKey = (sessionId: string, roomId: string) => JSON.stringify([sessionId, roomId]);
-export const noteAllThreadsEventRemoval = (sessionId: string, roomId: string) => {
-  const key = mutationKey(sessionId, roomId);
-  mutations.set(key, (mutations.get(key) ?? 0) + 1);
-  subscribers.get(sessionId)?.forEach((notify) => notify());
-};
 export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) => {
   const key = mutationKey(sessionId, roomId);
   return {
@@ -253,10 +248,16 @@ export const isAllThreadsWriteLeaseCurrent = (
 /** Part of the existing event removal transaction, including removal of bundled relations. */
 export const removeAllThreadsFactsForEvents = (
   meta: IDBObjectStore,
+  sessionId: string,
   roomId: string,
   ids: ReadonlySet<string>
 ) => {
   if (!ids.size) return;
+  // Revoke at the transaction boundary. A write that already made it to IDB is scrubbed here;
+  // a new reader under a fresh lease is ordered after this transaction.
+  const mutation = mutationKey(sessionId, roomId);
+  mutations.set(mutation, (mutations.get(mutation) ?? 0) + 1);
+  subscribers.get(sessionId)?.forEach((notify) => notify());
   const key = buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE);
   const get = meta.get(key);
   get.onsuccess = () => {

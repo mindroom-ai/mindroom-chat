@@ -69,6 +69,10 @@ type RoomSnapshot = {
   saved?: string;
 };
 
+const needsCheckpointRead = (room: Room, snapshot: RoomSnapshot | undefined) =>
+  snapshot?.room !== room ||
+  (isCacheStoreWriteLeaseCurrent(snapshot.lease) && !isAllThreadsWriteLeaseCurrent(snapshot.lease));
+
 const createCheckpointVisit = (sessionId: string | undefined) => ({
   rooms: new Map<string, RoomSnapshot>(),
   placement: undefined as { coldPosition: boolean; priority: readonly string[] } | undefined,
@@ -110,7 +114,7 @@ export function useAllThreadsCheckpoint({
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const needsRead =
     !!sessionId &&
-    [...roomById.values()].some((room) => visit.rooms.get(room.roomId)?.room !== room);
+    [...roomById.values()].some((room) => needsCheckpointRead(room, visit.rooms.get(room.roomId)));
   const ready = !needsRead || !!visit.placement;
   const userId = mx.getSafeUserId();
   const current = useLatestRef({ roomById, paused, ready });
@@ -137,7 +141,7 @@ export function useAllThreadsCheckpoint({
     )
       return undefined;
     const leases = [...roomById.values()]
-      .filter((room) => visit.rooms.get(room.roomId)?.room !== room)
+      .filter((room) => needsCheckpointRead(room, visit.rooms.get(room.roomId)))
       .map((room) => [room, captureAllThreadsWriteLease(sessionId, room.roomId)] as const);
     const reading = new Map(leases.map(([room]) => [room.roomId, room]));
     let cancelled = false;
@@ -158,7 +162,7 @@ export function useAllThreadsCheckpoint({
         mx,
         sessionId,
         reading,
-        window?.anchors ?? [],
+        (visit.viewport ?? window ?? location)?.anchors ?? [],
         stored
       );
       if (cancelled) return;
@@ -202,7 +206,7 @@ export function useAllThreadsCheckpoint({
       .then(() => {
         if (cancelled) return;
         leases.forEach(([room, lease]) => {
-          if (visit.rooms.get(room.roomId)?.room !== room)
+          if (needsCheckpointRead(room, visit.rooms.get(room.roomId)))
             visit.rooms.set(room.roomId, { room, lease, facts: new Map(), events: new Map() });
         });
         visit.placement ??= { coldPosition: false, priority: NO_PRIORITY };
@@ -211,7 +215,7 @@ export function useAllThreadsCheckpoint({
     return () => {
       cancelled = true;
     };
-  }, [mx, needsRead, paused, roomById, scopeKey, scrollMemory, sessionId, visit]);
+  }, [mx, needsRead, paused, revoked, roomById, scopeKey, scrollMemory, sessionId, visit]);
 
   // The live index stays live-only. Reconcile once before the ordinary filters and workflow reader.
   const merged = useMemo(() => {
@@ -363,6 +367,8 @@ export function useAllThreadsCheckpoint({
     () => () => {
       clearTimeout(visit.pendingFacts);
       clearTimeout(visit.pendingLocation);
+      // Back samples the same position again. A canceled write must not dedupe that sample.
+      if (visit.pendingLocation !== undefined) visit.viewport = undefined;
       visit.pendingFacts = undefined;
       visit.pendingLocation = undefined;
     },

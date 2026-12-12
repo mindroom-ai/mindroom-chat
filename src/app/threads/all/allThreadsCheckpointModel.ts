@@ -26,6 +26,7 @@ import {
 } from '../../event-store/threads/compactThreadRootData';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
+import { collectThreadPeopleIds } from '../../event-store/threads/threadPeopleFilter';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { getThreadResolutionStatus } from '../../event-store/threads/threadRecord';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
@@ -62,7 +63,7 @@ export function checkpointFact(
     id,
     indexed,
     activity: entry.lastActivityTs,
-    replyId: p.replySource?.eventId ?? (!p.latestReplyPreviewText ? cached?.replyId : undefined),
+    replyId: p.replySource?.eventId,
     titleId: p.summaryInfo?.eventId,
   };
   if (room.hasEncryptionStateEvent() || root?.isEncrypted() || p.replySource?.encrypted) {
@@ -71,6 +72,7 @@ export function checkpointFact(
     const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
     return {
       ...pointer,
+      replyId: pointer.replyId ?? (!p.latestReplyPreviewText ? cached?.replyId : undefined),
       senderId,
       rootTs: root?.getTs() ?? cached?.rootTs,
       unread: senderId ? entry.isUnread : undefined,
@@ -106,6 +108,9 @@ export function checkpointFact(
   };
 }
 
+const sameIds = (a: readonly string[] = [], b: readonly string[] = []) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
+
 /** Read tags, pins, schedules and agent state from their current owners even without a root. */
 export const createCheckpointRoomReader = (
   room: Room,
@@ -129,8 +134,8 @@ export const createCheckpointRoomReader = (
     const restoredRoot = restored?.root;
     const knownRoot = preferCheckpointEvent(root, restoredRoot);
     const thread = room.getThread(id);
-    const authoritativeCount =
-      isServerListedThreadRoot(room, id) || hasLoadedEveryThreadReply(thread);
+    const completeReplies = hasLoadedEveryThreadReply(thread);
+    const authoritativeCount = isServerListedThreadRoot(room, id) || completeReplies;
     if (
       removed?.has(id) ||
       knownRoot?.isRedacted() ||
@@ -173,12 +178,18 @@ export const createCheckpointRoomReader = (
         : undefined;
     const localPresentation = reconstructed?.threadRecord.presentation;
     const livePresentation = live?.threadRecord.presentation;
+    const s = live?.threadRecord.status;
+    const countDecreased = authoritativeCount && !!s && s.replyCount < (cached?.replyCount ?? 0);
+    // A lower count can replace the latest reply, but a newer edit of the same reply still wins.
+    const replacedReply =
+      countDecreased &&
+      livePresentation?.replySource?.eventId !== localPresentation?.replySource?.eventId;
     const p =
+      !replacedReply &&
       (localPresentation?.latestReplyTs ?? -Infinity) >
       (livePresentation?.latestReplyTs ?? -Infinity)
         ? localPresentation
         : (livePresentation ?? localPresentation);
-    const s = live?.threadRecord.status;
     const rootSenderId = knownRoot?.getSender() ?? cached?.rootSender ?? fact.senderId;
     // A pointer with no attributable sender/read state must not pass the ignore/Unread filters.
     if (!cached && (!rootSenderId || (fact.unread === undefined && !live && !reconstructed)))
@@ -188,7 +199,6 @@ export const createCheckpointRoomReader = (
       p.latestReplyTs >= (cached?.latestTs ?? fact.unreadReplyTs ?? 0) &&
       (p.replySource?.eventId !== fact.replyId ||
         compareReplacementRevision(p.replySource?.edit, cached?.replyEdit) >= 0);
-    const countDecreased = authoritativeCount && !!s && s.replyCount < (cached?.replyCount ?? 0);
     const definitiveReply = countDecreased || sameOrNewerReply;
     const definitiveRoot =
       !!live &&
@@ -216,12 +226,11 @@ export const createCheckpointRoomReader = (
     const lastSenderId = definitiveReply
       ? p?.lastSenderId
       : (cached?.latestSender ?? p?.lastSenderId);
-    const lastSenderDisplayName =
-      p?.lastSenderId === lastSenderId && p?.lastSenderDisplayName
-        ? p.lastSenderDisplayName
-        : cached?.latestSender === lastSenderId
-          ? cached?.senderName
-          : undefined;
+    const lastSenderDisplayName = lastSenderId
+      ? (getMemberDisplayName(room, lastSenderId) ??
+        (cached?.latestSender === lastSenderId ? cached.senderName : undefined) ??
+        lastSenderId)
+      : undefined;
     const liveTags = current.tagSnapshot?.content ?? { tags: {} };
     const tagContent = withPendingThreadTags(room.roomId, id, liveTags);
     const state = getThreadResolutionStatus({
@@ -253,7 +262,7 @@ export const createCheckpointRoomReader = (
       definitiveRoot &&
       (!fact.indexed ||
         (definitiveReply && p === livePresentation) ||
-        (authoritativeCount && hasLoadedEveryThreadReply(thread)));
+        completeReplies);
     const isUnread =
       (liveRead || (s?.isUnread && (live?.lastActivityTs ?? 0) > fact.activity)
         ? s?.isUnread
@@ -267,6 +276,31 @@ export const createCheckpointRoomReader = (
       countDecreased && live
         ? live.lastActivityTs
         : Math.max(live?.lastActivityTs ?? 0, fact.activity);
+    // The latest event is not a census. Only full history can supersede known participants.
+    const retainParticipants = !completeReplies;
+    const isInvolved = !!(
+      live?.isInvolved ||
+      reconstructed?.isInvolved ||
+      (retainParticipants && cached?.involved)
+    );
+    const isForUser = !!(
+      live?.isForUser ||
+      reconstructed?.isForUser ||
+      (retainParticipants && cached?.forUser)
+    );
+    const peopleIds = collectThreadPeopleIds(rootSenderId, [
+      ...(livePresentation?.peopleIds ?? []),
+      ...(localPresentation?.peopleIds ?? []),
+      ...((retainParticipants && cached?.people) || []),
+    ]);
+    const participantIds = collectThreadPeopleIds(undefined, [
+      ...(p?.participantIds ?? []),
+      ...((retainParticipants && cached?.participants) || []),
+    ]).slice(0, 3);
+    const replyParticipantIds = collectThreadPeopleIds(undefined, [
+      ...(p?.replyParticipantIds ?? []),
+      ...((retainParticipants && cached?.repliers) || []),
+    ]).slice(0, 3);
     const entry: CrossRoomThreadIndexEntry = {
       roomId: room.roomId,
       roomName: room.name,
@@ -283,12 +317,8 @@ export const createCheckpointRoomReader = (
       resolvedTs: state.isResolved ? current.tagSnapshot?.resolvedTs : undefined,
       hasAttention:
         !state.isResolved && (isUnread || isStreaming || scheduled.scheduledTaskCount > 0),
-      isInvolved:
-        definitiveReply && live
-          ? live.isInvolved
-          : ((live?.isInvolved || cached?.involved) ?? false),
-      isForUser:
-        definitiveReply && live ? live.isForUser : ((live?.isForUser || cached?.forUser) ?? false),
+      isInvolved,
+      isForUser,
       summaryText: summaryText ?? rootPreviewText ?? '',
       rootPreviewText: rootPreviewText ?? '',
       searchableText: '',
@@ -340,15 +370,9 @@ export const createCheckpointRoomReader = (
               : Math.max(p?.messageCount ?? 0, cached?.messageCount ?? 0),
           lastSenderId,
           lastSenderDisplayName,
-          participantIds:
-            definitiveReply && p
-              ? p.participantIds
-              : (cached?.participants ?? p?.participantIds ?? []),
-          replyParticipantIds:
-            definitiveReply && p
-              ? p.replyParticipantIds
-              : (cached?.repliers ?? p?.replyParticipantIds ?? []),
-          peopleIds: definitiveReply && p ? p.peopleIds : (cached?.people ?? p?.peopleIds),
+          participantIds,
+          replyParticipantIds,
+          peopleIds,
         },
       },
     };
@@ -373,7 +397,12 @@ export const createCheckpointRoomReader = (
         (!restored?.waiting?.length ||
           restored.waiting.every((event) => room.findEventById(event.getId() ?? ''))) &&
         live.lastActivityTs === activity &&
-        live.isUnread === isUnread,
+        live.isUnread === isUnread &&
+        live.isInvolved === isInvolved &&
+        live.isForUser === isForUser &&
+        sameIds(livePresentation?.peopleIds, peopleIds) &&
+        sameIds(livePresentation?.participantIds, participantIds) &&
+        sameIds(livePresentation?.replyParticipantIds, replyParticipantIds),
     };
   };
 };

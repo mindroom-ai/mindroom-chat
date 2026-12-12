@@ -1,6 +1,7 @@
 import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
+import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
 import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -19,6 +20,29 @@ const root = () =>
   });
 const setup = () =>
   new Room(ROOM, createClient({ baseUrl: 'https://example.org', userId: ME }), ME);
+const reply = (id: string, ts: number, body: string) =>
+  new MatrixEvent({
+    ...root().event,
+    event_id: id,
+    origin_server_ts: ts,
+    content: {
+      msgtype: 'm.text',
+      body,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+const listRoot = (room: Room, event: MatrixEvent, latestReply?: MatrixEvent) => {
+  const list = new EventTimelineSet(room);
+  list.addLiveEvent(event, { addToState: false });
+  room.threadsTimelineSets.push(list);
+  return buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: event,
+    currentUserId: ME,
+    localPreviews: { reply: latestReply },
+  })!;
+};
 const saved: AllThreadsFact = {
   id: '$root',
   indexed: true,
@@ -78,16 +102,7 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
 it('takes a server-listed decrease and replaces a promoted standalone under the same key', () => {
   const room = setup();
   const event = root();
-  const list = new EventTimelineSet(room);
-  list.addLiveEvent(event, { addToState: false });
-  const sets: EventTimelineSet[] = room.threadsTimelineSets;
-  sets.push(list);
-  const live = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
+  const live = listRoot(room, event);
   live.threadRecord.status.replyCount = 1;
   live.threadRecord.presentation.messageCount = 1;
   live.lastActivityTs = 200;
@@ -111,6 +126,88 @@ it('takes a server-listed decrease and replaces a promoted standalone under the 
   );
   expect(standalone.entry?.key).toBe(lower.entry?.key);
   expect(standalone.entry?.threadRecord.status.replyCount).toBe(1);
+});
+
+it('takes the surviving server preview instead of a detached reply after a count decrease', () => {
+  const room = setup();
+  const event = root();
+  const survivor = reply('$survivor', 200, 'Use the clay pot');
+  const live = listRoot(room, event, survivor);
+  live.threadRecord.status.replyCount = 1;
+  const detached = reply('$reply', 300, 'Use the wooden planter');
+  const read = createCheckpointRoomReader(room, ME);
+  const merged = read(saved, live, { root: event, reply: detached }).entry!;
+  expect(merged.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
+  expect(checkpointFact(room, merged, true, saved)).toMatchObject({
+    replyId: '$survivor',
+    presentation: { replyCount: 1, preview: 'Use the clay pot' },
+  });
+  const empty = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: event,
+    currentUserId: ME,
+  })!;
+  const afterLastReply = read(saved, empty, { root: event, reply: detached }).entry!;
+  expect(checkpointFact(room, afterLastReply, true, saved).replyId).toBeUndefined();
+});
+
+it('keeps known People and For Me results when the server only rediscovers the latest reply', () => {
+  const room = setup();
+  const event = root();
+  const live = listRoot(room, event, reply('$reply', 302, 'Use the wooden planter'));
+  live.threadRecord.status.replyCount = 4;
+  expect(matchesThreadPeopleFilter(live.threadRecord, [ME])).toBe(false);
+  const merged = createCheckpointRoomReader(room, ME)(saved, live, undefined);
+  expect(merged.retire).toBe(false);
+  expect(matchesThreadPeopleFilter(merged.entry!.threadRecord, [ME])).toBe(true);
+  expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });
+});
+
+it('keeps the saved name until a member profile supplies a current one', () => {
+  const room = setup();
+  const restored = { root: root(), reply: reply('$reply', 302, 'Use the wooden planter') };
+  const read = () => createCheckpointRoomReader(room, ME)(saved, undefined, restored).entry!;
+  expect(checkpointFact(room, read(), true).presentation?.senderName).toBe('Garden Writer');
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      type: 'm.room.member',
+      state_key: WRITER,
+      content: { membership: 'join', displayname: 'Garden Planner' },
+    }),
+  ]);
+  expect(checkpointFact(room, read(), true).presentation?.senderName).toBe('Garden Planner');
+});
+
+it('matches For Me from a locally decrypted root by the viewer without a live entry', () => {
+  const room = setup();
+  const event = root();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...event.event,
+      event_id: '$encryption',
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const encrypted = new MatrixEvent({
+    ...event.event,
+    sender: ME,
+    type: 'm.room.encrypted',
+    content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+  });
+  encrypted['setClearData']({
+    clearEvent: { type: event.getType(), content: event.getContent() },
+  });
+  const merged = createCheckpointRoomReader(room, ME)(
+    { id: '$root', activity: 100, indexed: false, senderId: ME },
+    undefined,
+    { root: encrypted }
+  );
+  expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });
+  expect(checkpointFact(room, merged.entry!, false)).not.toHaveProperty('presentation');
 });
 
 it('projects current room tags including an explicit clear, then honors removal', () => {
