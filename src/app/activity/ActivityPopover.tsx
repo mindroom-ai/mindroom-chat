@@ -1,9 +1,11 @@
+import { useCallback, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { Scroll, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { stopPropagation } from '../lib/keyboard';
 import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
+import { DialogOpenerContext } from '../ui/ModalLayer';
 import { ActivityList } from './ActivityList';
 
 type ActivityPopoverProps = {
@@ -18,6 +20,11 @@ type ActivityPopoverProps = {
 /** Activity over the current page, beside the rail's bell: glance, answer, open a thread. */
 export function ActivityPopover({ anchor, onClose, onExpand, onNavigate }: ActivityPopoverProps) {
   const { t } = useTranslation();
+  const [dialogs, setDialogs] = useState(0);
+  const pauseTrap = useCallback(() => {
+    setDialogs((count) => count + 1);
+    return () => setDialogs((count) => count - 1);
+  }, []);
   const onAnchor = (target: EventTarget | null) =>
     target instanceof Node && anchor.contains(target);
   return (
@@ -31,6 +38,7 @@ export function ActivityPopover({ anchor, onClose, onExpand, onNavigate }: Activ
       offset={8}
       content={
         <FocusTrap
+          paused={dialogs > 0}
           focusTrapOptions={{
             initialFocus: false,
             returnFocusOnDeactivate: false,
@@ -53,12 +61,14 @@ export function ActivityPopover({ anchor, onClose, onExpand, onNavigate }: Activ
             }}
           >
             <Scroll size="300" hideTrack visibility="Hover">
-              <ActivityList
-                variant="popover"
-                onExpand={onExpand}
-                onNavigate={onNavigate}
-                onClose={onClose}
-              />
+              <DialogOpenerContext value={pauseTrap}>
+                <ActivityList
+                  variant="popover"
+                  onExpand={onExpand}
+                  onNavigate={onNavigate}
+                  onClose={onClose}
+                />
+              </DialogOpenerContext>
             </Scroll>
           </Menu>
         </FocusTrap>

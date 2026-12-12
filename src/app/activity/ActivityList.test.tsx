@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ComponentProps } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState, type ComponentProps } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -15,10 +16,13 @@ import type { ThreadSignals } from '../threads/cross-room/threadSignals';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import type { RegisteredPlugin } from '../plugins/registry';
+import { matrixRoute, reminder } from '../messages/reminders/__tests__/fixtures';
+import { useRemindersTransports } from '../messages/reminders/useRemindersTransport';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { activityRowsAtom, activityShowAutomationsAtom } from './activityState';
 import { ActivityList } from './ActivityList';
+import { ActivityPopover } from './ActivityPopover';
 import { standInForListMotion } from '../ui/__tests__/listMotionStandIn';
 import * as css from './ActivityList.css';
 
@@ -53,6 +57,10 @@ const mocks = vi.hoisted(() => ({
       findEventById?: (eventId: string) => unknown;
     }
   >(),
+}));
+
+vi.mock('../messages/reminders/useRemindersTransport', () => ({
+  useRemindersTransports: vi.fn().mockReturnValue([]),
 }));
 
 vi.mock('../agent-audit/useAgentAudit', () => ({
@@ -1535,6 +1543,130 @@ describe('ActivityList', () => {
       expect(motion.left()).toEqual([]);
     } finally {
       motion.restore();
+    }
+  });
+});
+
+describe('Activity reminders', () => {
+  function setup(origin?: string) {
+    const client = new QueryClient();
+    const { route, send } = matrixRoute(origin, origin);
+    vi.mocked(useRemindersTransports).mockReturnValue([route]);
+    send.mockImplementation(async (path) =>
+      path.endsWith('?limit=1')
+        ? new Response(null, { status: 200 })
+        : Response.json({ items: [reminder], next_cursor: null })
+    );
+    return { client, send };
+  }
+
+  it('shares Pending data with the badge, hides read controls, and falls back to All if support drops', async () => {
+    mocks.auditAvailable = true;
+    const { client, send } = setup();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActivityList variant="page" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending' }));
+    expect(await screen.findByText('Follow up')).toBeTruthy();
+    const auditLink = screen.getByRole('link', { name: 'Agent actions' });
+    expect(auditLink.getAttribute('href')).toBe('/audit/');
+    expect(screen.getByRole('tablist').contains(auditLink)).toBe(false);
+    expect(screen.queryByRole('switch', { name: 'Unread' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+    expect(send.mock.calls.map(([path]) => path)).toEqual([
+      '/api/reminders?limit=1',
+      '/api/reminders?status=pending&limit=100',
+    ]);
+    const probe = client
+      .getQueryCache()
+      .getAll()
+      .find(({ queryKey }) => queryKey.at(-1) === 'probe');
+    if (!probe) throw new Error('Expected the availability probe');
+    send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await act(() => client.invalidateQueries({ queryKey: probe.queryKey, exact: true }));
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'All' }).getAttribute('aria-selected')).toBe('true')
+    );
+    expect(screen.queryByRole('tab', { name: /^Reminders/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark all read' })).toBeTruthy();
+  });
+
+  it('keeps the Reminders tab and status filter when the same origin gains a hybrid route', async () => {
+    const origin = 'https://api.example.org';
+    const { client, send } = setup(origin);
+    const hybrid = matrixRoute(`hybrid:${origin}|room:!room:example.org`, origin);
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActivityList variant="page" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view());
+    fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending' }));
+    send.mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+    await screen.findByText('No delivered reminders.');
+
+    vi.mocked(useRemindersTransports).mockReturnValue([hybrid.route]);
+    rerender(view());
+    expect(screen.getByRole('tab', { name: 'Reminders, 1 pending', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delivered', pressed: true })).toBeTruthy();
+    expect(screen.getByText('No delivered reminders.')).toBeTruthy();
+    expect(hybrid.send).not.toHaveBeenCalled();
+  });
+
+  it('opens a top-layer edit dialog over the popover and Escape only dismisses the edit', async () => {
+    const { client } = setup();
+    const anchor = document.createElement('button');
+    const onClose = vi.fn();
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getClientRects')
+      .mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    function Popover() {
+      const [open, setOpen] = useState(true);
+      return (
+        open && (
+          <ActivityPopover
+            anchor={anchor}
+            onClose={() => {
+              onClose();
+              setOpen(false);
+            }}
+            onExpand={vi.fn()}
+            onNavigate={vi.fn()}
+          />
+        )
+      );
+    }
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <Popover />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      const dialog = screen.getByRole('dialog', { name: 'Edit reminder' });
+      expect(dialog.closest('[data-react-aria-top-layer]')).toBeTruthy();
+      const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+        name: 'Note (optional)',
+      });
+      note.focus();
+      expect(document.activeElement).toBe(note);
+      fireEvent.keyDown(note, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Edit reminder' })).toBeNull();
+      expect(screen.getByRole('dialog', { name: 'Activity' })).toBeTruthy();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      rects.mockRestore();
     }
   });
 });
