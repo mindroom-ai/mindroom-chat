@@ -679,30 +679,39 @@ describe('desktopOlmTransport', () => {
     expect(env.sent.map(({ payload }) => payload.agent_name)).toEqual(['general_ab12', 'general']);
   });
 
-  it('sends disconnect_request.v1 and resolves verified disconnect_confirmed.v1', async () => {
-    const env = createMockMatrix([AGENT_DEVICE]);
-    env.onSent((packet) => {
-      if (packet.eventType !== DESKTOP_DISCONNECT_REQUEST_EVENT) return;
-      const nonce = packet.payload.nonce as string;
-      env.emitToDevice({
-        message: {
-          type: DESKTOP_DISCONNECT_CONFIRMED_EVENT,
-          sender: AGENT_USER,
-          content: { v: 1, nonce, agent_name: 'general', ok: true },
-        },
-        encryptionInfo: {
-          sender: AGENT_USER,
-          senderDevice: AGENT_DEVICE.deviceId,
-          senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
-          senderVerified: false,
-        },
+  it.each([true, false])(
+    'does not infer legacy from a verified v1 disconnect reply (ok: %s)',
+    async (ok) => {
+      const env = createMockMatrix([AGENT_DEVICE]);
+      const outcome = ok ? { ok } : { ok, error: 'Use disconnect_request.v2' };
+      expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+      env.onSent((packet) => {
+        if (packet.eventType !== DESKTOP_DISCONNECT_REQUEST_EVENT) return;
+        const nonce = packet.payload.nonce as string;
+        env.emitToDevice({
+          message: {
+            type: DESKTOP_DISCONNECT_CONFIRMED_EVENT,
+            sender: AGENT_USER,
+            content: { v: 1, nonce, agent_name: 'general', ...outcome },
+          },
+          encryptionInfo: {
+            sender: AGENT_USER,
+            senderDevice: AGENT_DEVICE.deviceId,
+            senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+            senderVerified: false,
+          },
+        });
       });
-    });
 
-    const result = await disconnectAgentPairing(env.mx, AGENT_USER, 'general', undefined, 500);
-    expect(result).toMatchObject({ ok: true, agent_name: 'general' });
-    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('legacy');
-  });
+      const result = await disconnectAgentPairing(env.mx, AGENT_USER, 'general', undefined, 500);
+      expect(result).toMatchObject({ ...outcome, agent_name: 'general' });
+      expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+      await expect(
+        listAgentPairedComputers(env.mx, AGENT_USER, 'general', undefined, 30)
+      ).rejects.toThrow('Timed out waiting for a reply.');
+      expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+    }
+  );
 
   it('refuses sendEncryptedToSingleDevice for unsigned, key-mismatched, or plaintext targets', async () => {
     const env = createMockMatrix([AGENT_DEVICE, UNSIGNED_AGENT_DEVICE]);

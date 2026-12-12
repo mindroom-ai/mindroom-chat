@@ -379,7 +379,6 @@ export const disconnectAgentPairing = async (
     signal,
     timeoutMs,
   });
-  rememberComputerCapability(mx, agentUserId, 'legacy');
   return reply;
 };
 
