@@ -50,6 +50,29 @@ it.each(['readable', 'without its key'] as const)(
   }
 );
 
+it('clears an opaque unread reply that decrypts into a title, including after restart', () => {
+  const room = setup();
+  enableEncryption(room);
+  const event = decrypted(new MatrixEvent({ ...root().event, sender: ME }));
+  const title = reply('$title', 300, 'Planters', {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': { version: 1, summary: 'Planters' },
+  });
+  const opaque = new MatrixEvent(decrypted(title).event);
+  const live = listRoot(room, event, opaque, 4);
+  expect(live.isUnread).toBe(true);
+  const fact = captureLive(room, live);
+  opaque['setClearData']({ clearEvent: { type: title.getType(), content: title.getContent() } });
+  const refreshed = liveEntry(room, event);
+  expect(refreshed.isUnread).toBe(false);
+  expect(refreshed.threadRecord.presentation.summaryInfo?.eventId).toBe('$title');
+  const projection = createCheckpointRoomReader(room, ME)(fact, refreshed);
+  expect.soft(projection.entry?.isUnread).toBe(false);
+  const cold = setup();
+  enableEncryption(cold);
+  expect(createCheckpointRoomReader(cold, ME)(projection.next!.fact).entry?.isUnread).toBe(false);
+});
+
 it('keeps the selected encrypted title when a weaker title replays before or outside the window', () => {
   const title = (id: string, ts: number, body: string) =>
     decrypted(
