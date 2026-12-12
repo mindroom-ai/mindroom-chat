@@ -202,6 +202,33 @@ describe('Message toolbar on a phone', () => {
     expect(screen.getByText('Remove from Saved')).toBeTruthy();
   });
 
+  it('keeps Forward open after dismissing the phone menu and restores its opener on close', async () => {
+    allowMenuFocus();
+    const text = await renderMessage();
+    await press(text, 'touch', row());
+    const opener = screen.getByRole('button', { name: 'More Options' });
+    await press(opener, 'touch', opener);
+    fireEvent.click(screen.getByText('Forward', { exact: true }));
+    const dialog = screen.getByRole('dialog', { name: 'Forward message' });
+    expect(within(dialog).getByText('plain reply')).toBeTruthy();
+    expect(screen.queryByText('Save for later')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it.each([
+    { event_id: '~local' },
+    { unsigned: { redacted_because: {} } },
+    { content: { msgtype: 'm.location', body: 'Location' } },
+  ])('does not offer Forward for %j', async (fields) => {
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, undefined, fields);
+    await press(text, 'touch', row());
+    fireEvent.click(screen.getByRole('button', { name: 'More Options' }));
+    expect(screen.queryByText('Forward', { exact: true })).toBeNull();
+    if (!('content' in fields)) expect(screen.queryByText('Save for later')).toBeNull();
+  });
+
   it.each([MessageLayout.Modern, MessageLayout.Bubble, MessageLayout.Compact])(
     'keeps embedded messages focusable without timeline chrome (layout=%s)',
     async (messageLayout) => {

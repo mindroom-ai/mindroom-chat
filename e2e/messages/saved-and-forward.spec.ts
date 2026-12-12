@@ -1,0 +1,253 @@
+import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  joinRoom,
+  matrixFetch,
+  sendRoomMessage,
+  sendThreadInRoom,
+  setDirectAccountData,
+} from '../helpers/matrix';
+import { openMessageMenu } from '../helpers/messageMenu';
+
+const PASSWORD = 'saved-forward-test-password';
+const TOP_LEVEL = 'Keep the packing list.';
+const REPLY = 'The crane arrives on Friday.';
+const targetThreadBody = 'Destination project thread';
+const savedAccountType = 'io.mindroom.saved_messages';
+const encode = encodeURIComponent;
+const pathFor = (room: string, thread?: string, event?: string) =>
+  `/home/${encode(room)}${event ? `/${encode(event)}` : ''}${thread ? `?threadId=${encode(thread)}` : ''}`;
+const rowFor = (page: Page, event: string) => page.locator(`[data-message-id="${event}"]`).first();
+
+async function fixture(page: Page, run: string, withDestinations = false) {
+  const suffix = `${run}_${Date.now().toString(36)}`;
+  const viewer = await registerDisposableUser(`sf_viewer_${suffix}`, PASSWORD);
+  const peer = await registerDisposableUser(`sf_peer_${suffix}`, PASSWORD);
+  const room = await createRoom(HOMESERVER, viewer.accessToken, {
+    name: 'Private dispatch',
+    invite: [peer.userId],
+  });
+  await joinRoom(HOMESERVER, peer.accessToken, room);
+  const root = await sendRoomMessage(HOMESERVER, peer.accessToken, room, {
+    msgtype: 'm.text',
+    body: 'Dispatch schedule',
+  });
+  const reply = await sendRoomMessage(HOMESERVER, peer.accessToken, room, {
+    msgtype: 'm.text',
+    body: `> <${peer.userId}> Private dispatch schedule\n\n${REPLY}`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<mx-reply><blockquote>Private dispatch schedule</blockquote></mx-reply><p>${REPLY}</p>`,
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: root,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: root },
+    },
+    'm.mentions': { user_ids: [peer.userId] },
+    'io.mindroom.test_marker': { room_id: room },
+  });
+  const top = await sendRoomMessage(HOMESERVER, peer.accessToken, room, {
+    msgtype: 'm.text',
+    body: TOP_LEVEL,
+  });
+  const targets = withDestinations
+    ? await (async () => {
+        const target = await createRoom(HOMESERVER, viewer.accessToken, {
+          name: 'Warehouse projects',
+          invite: [peer.userId],
+        });
+        const direct = await createRoom(HOMESERVER, viewer.accessToken, {
+          name: 'Dispatch colleague',
+          invite: [peer.userId],
+        });
+        await Promise.all([
+          joinRoom(HOMESERVER, peer.accessToken, target),
+          joinRoom(HOMESERVER, peer.accessToken, direct),
+        ]);
+        await setDirectAccountData(
+          HOMESERVER,
+          viewer.accessToken,
+          viewer.userId,
+          peer.userId,
+          direct
+        );
+        const thread = await sendThreadInRoom(HOMESERVER, peer.accessToken, target, {
+          rootBody: targetThreadBody,
+          replyBody: 'Destination existing reply',
+        });
+        return { target, direct, thread };
+      })()
+    : undefined;
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: viewer.username,
+    password: PASSWORD,
+  });
+  await page.evaluate(
+    (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic')),
+    room
+  );
+  return { viewer, peer, room, root, reply, top, targets };
+}
+
+test.use({ viewport: { width: 1280, height: 850 } });
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+});
+
+test('saves privately, opens exact messages and threads from Activity, and removes with one click', async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { viewer, room, root, reply, top } = await fixture(page, 'saved');
+  const rail = page.getByRole('navigation', { name: 'Main', exact: true });
+  const bell = rail.getByRole('button', { name: /^Activity(?:,|$)/ });
+  const save = async (id: string, body: string) => {
+    const row = rowFor(page, id);
+    await expect(row.getByText(body, { exact: true })).toBeVisible({ timeout: 30_000 });
+    const height = (await row.boundingBox())?.height;
+    await openMessageMenu(page, row, body, false);
+    const saved = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PUT' &&
+        res.url().endsWith(`/account_data/${savedAccountType}`) &&
+        res.ok()
+    );
+    await page.getByText('Save for later', { exact: true }).click();
+    await saved;
+    await expect(row.getByRole('img', { name: 'Saved for later' })).toBeVisible();
+    expect((await row.boundingBox())?.height).toBe(height);
+  };
+  await page.goto(pathFor(room));
+  await expect(bell).toBeVisible();
+  const before = await bell.getAttribute('aria-label');
+  await save(top, TOP_LEVEL);
+  await expect(bell).toHaveAttribute('aria-label', before!);
+  await page.goto(pathFor(room, root, reply));
+  await save(reply, REPLY);
+  const accountPath = `/user/${encode(viewer.userId)}/account_data/${savedAccountType}`;
+  const savedData = () =>
+    matrixFetch<unknown>(HOMESERVER, accountPath, { accessToken: viewer.accessToken });
+  expect(await savedData()).toEqual({
+    version: 1,
+    items: [
+      { room_id: room, event_id: reply, thread_root_id: root, saved_at: expect.any(Number) },
+      { room_id: room, event_id: top, saved_at: expect.any(Number) },
+    ],
+  });
+
+  await bell.click();
+  const popover = page.getByRole('dialog', { name: 'Activity', exact: true });
+  await popover.getByRole('tab', { name: 'Saved', exact: true }).click();
+  await expect(popover.getByRole('tab', { name: 'Saved' })).toHaveText('Saved');
+  await expect(popover.getByRole('switch', { name: 'Unread' })).toBeHidden();
+  await expect(popover.getByRole('button', { name: 'Mark all read' })).toBeHidden();
+  await popover.getByRole('button', { name: new RegExp(TOP_LEVEL) }).click();
+  await expect(popover).toBeHidden();
+  await expect(page).toHaveURL(
+    new RegExp(`/activity/[^/]+/${encode(top).replaceAll('.', '\\.')}/?$`)
+  );
+  await expect(rowFor(page, top)).toBeVisible();
+
+  const list = page.getByRole('navigation', { name: 'Activity', exact: true });
+  await list.getByRole('tab', { name: 'All', exact: true }).click();
+  await list.getByRole('button', { name: 'Mark all read', exact: true }).click();
+  await list.getByRole('tab', { name: 'Saved', exact: true }).click();
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+  await list.getByRole('button', { name: new RegExp(REPLY) }).click();
+  await expect
+    .poll(() => {
+      const url = new URL(page.url());
+      return [
+        decodeURIComponent(url.pathname.split('/').filter(Boolean).at(-1) ?? ''),
+        url.searchParams.get('threadId'),
+      ];
+    })
+    .toEqual([reply, root]);
+  await expect(rowFor(page, reply)).toBeVisible();
+  await list
+    .getByRole('listitem')
+    .filter({ hasText: REPLY })
+    .getByRole('button', { name: 'Remove', exact: true })
+    .click();
+  await expect(rowFor(page, reply).getByRole('img', { name: 'Saved for later' })).toBeHidden();
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await expect
+    .poll(savedData)
+    .toEqual({
+      version: 1,
+      items: [{ room_id: room, event_id: top, saved_at: expect.any(Number) }],
+    });
+});
+
+test('forwards one clean event to a room, a DM, and a destination thread', async ({ page }) => {
+  test.setTimeout(150_000);
+  const { room, root, reply, peer, targets } = await fixture(page, 'forward', true);
+  const { target, direct, thread } = targets!;
+  await page.goto(pathFor(target, thread.rootId, thread.replyId));
+  await expect(rowFor(page, thread.replyId)).toBeVisible({ timeout: 30_000 });
+  await page.goto(pathFor(room, root, reply));
+  const message = rowFor(page, reply);
+  await expect(message).toContainText(REPLY, { timeout: 30_000 });
+  const forward = async (
+    destination: string,
+    name: RegExp,
+    group: string,
+    threadId?: string,
+    note?: string
+  ) => {
+    await openMessageMenu(page, message, REPLY, false);
+    await page.getByText('Forward', { exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Forward message' });
+    await expect(dialog).toBeVisible();
+    await expect(page.getByRole('menu')).toBeHidden();
+    await dialog.getByRole('button', { name, exact: false }).click();
+    await expect(
+      dialog.getByRole('region', { name: group }).getByRole('button', { name })
+    ).toHaveAttribute('aria-pressed', 'true');
+    const picker = dialog.getByRole('combobox', { name: 'Send to' });
+    await expect(picker).toHaveValue('');
+    if (threadId) await picker.selectOption(threadId);
+    if (note) await dialog.getByRole('textbox', { name: 'Add a note (optional)' }).fill(note);
+    const received = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PUT' &&
+        decodeURIComponent(new URL(res.url()).pathname).includes(
+          `/rooms/${destination}/send/m.room.message/`
+        ) &&
+        res.ok()
+    );
+    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+    const { event_id: eventId } = (await (await received).json()) as { event_id: string };
+    await expect(dialog).toBeHidden();
+    const { content } = await matrixFetch<{ content: unknown }>(
+      HOMESERVER,
+      `/rooms/${encode(destination)}/event/${encode(eventId)}`,
+      { accessToken: peer.accessToken }
+    );
+    expect(content).toEqual({
+      msgtype: 'm.text',
+      body: note ? `${note}\n\n> ${REPLY}` : REPLY,
+      format: 'org.matrix.custom.html',
+      formatted_body: `${note ? '<p>Delivery &amp; dispatch</p><hr>' : ''}<p>${REPLY}</p>`,
+      'm.mentions': {},
+      ...(threadId && {
+        'm.relates_to': {
+          rel_type: 'm.thread',
+          event_id: threadId,
+          is_falling_back: true,
+          'm.in_reply_to': { event_id: threadId },
+        },
+      }),
+    });
+  };
+  await forward(target, /Warehouse projects/, 'Rooms', undefined, 'Delivery & dispatch');
+  await forward(direct, /Dispatch colleague/, 'Direct messages');
+  await forward(target, /Warehouse projects/, 'Rooms', thread.rootId);
+});

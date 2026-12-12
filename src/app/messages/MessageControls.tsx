@@ -19,6 +19,7 @@ import { hasRenderableAiRunDetails } from './agent-run/aiRunDisplay';
 import { ReplyDetails } from './reply/ReplyDetails';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { RunStatsIcon } from './RunStatsIcon';
+import { forwardStrings } from './forward/strings';
 import * as css from './MessageControls.css';
 
 /** What a message hands to its header and menu so both open the same reply details. */
@@ -241,6 +242,19 @@ export function DownloadOriginalMenuItem({
       onSelect={() => {
         void handleClick();
       }}
+    />
+  );
+}
+
+/** Opens the row-owned forward dialog, including on the phone's More Options menu. */
+export function MessageForwardItem({ onOpen }: { onOpen: () => void }) {
+  return (
+    <MenuEntry
+      label={forwardStrings.action}
+      icon={Icons.ArrowRight}
+      directional
+      aria-haspopup="dialog"
+      onSelect={onOpen}
     />
   );
 }

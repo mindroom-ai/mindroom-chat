@@ -1,0 +1,148 @@
+import { MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
+import { forwardMedia } from './forwardMedia';
+import { sendForward } from './sendForward';
+
+vi.mock('./forwardMedia', () => ({ forwardMedia: vi.fn() }));
+afterEach(() => vi.resetAllMocks());
+
+function setup(
+  event = makeUiEvent(
+    {},
+    { content: { msgtype: 'm.notice', body: 'Source text', 'm.mentions': { room: true } } }
+  )
+) {
+  const { mx, room: source } = makeUiRoom();
+  vi.spyOn(mx, 'isLoggedIn').mockReturnValue(true);
+  const destination = new Room('!destination:example.org', mx, viewerId);
+  const membership = vi.spyOn(destination, 'getMyMembership').mockReturnValue('join');
+  vi.spyOn(source, 'getMyMembership').mockReturnValue('join');
+  vi.spyOn(mx, 'getRoom').mockImplementation((id) =>
+    id === source.roomId ? source : id === destination.roomId ? destination : null
+  );
+  const root = new MatrixEvent({ event_id: '$targetRoot', room_id: destination.roomId });
+  vi.spyOn(destination, 'getThread').mockImplementation((id) =>
+    id === '$targetRoot' ? ({ rootEvent: root } as Thread) : null
+  );
+  const sourceEncrypted = vi.spyOn(source, 'hasEncryptionStateEvent').mockReturnValue(false);
+  const targetEncrypted = vi.spyOn(destination, 'hasEncryptionStateEvent').mockReturnValue(false);
+  const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$forwarded' });
+  const txn = vi.spyOn(mx, 'makeTxnId').mockReturnValue('forward-txn');
+  const args = { sourceEvent: event, targetRoomId: destination.roomId, getActiveClient: () => mx };
+  const reject = (state: 'm.room.power_levels' | 'm.room.tombstone') =>
+    destination.currentState.setStateEvents([
+      new MatrixEvent({
+        type: state,
+        state_key: '',
+        room_id: destination.roomId,
+        content: { events_default: 50, replacement_room: source.roomId },
+      }),
+    ]);
+  return {
+    mx,
+    source,
+    destination,
+    sourceEncrypted,
+    targetEncrypted,
+    membership,
+    send,
+    txn,
+    args,
+    reject,
+  };
+}
+
+it('sends one clean event, adding only the explicit destination-thread relation, and guards double submits', async () => {
+  const { mx, destination, send, txn, args } = setup();
+  let finish!: (result: { event_id: string }) => void;
+  send.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  const options = { ...args, targetThreadRootId: '$targetRoot', note: 'Note' };
+  const attempt = sendForward(mx, options);
+  await expect(sendForward(mx, options)).rejects.toThrow('busy');
+  finish({ event_id: '$forwarded' });
+  await expect(attempt).resolves.toBe('$forwarded');
+  expect(txn).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    destination.roomId,
+    '$targetRoot',
+    {
+      msgtype: 'm.notice',
+      body: 'Note\n\n> Source text',
+      'm.mentions': {},
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: '$targetRoot',
+        is_falling_back: true,
+        'm.in_reply_to': { event_id: '$targetRoot' },
+      },
+    },
+    'forward-txn'
+  );
+});
+
+it('rejects expired accounts, room departures, missing threads, and encrypted-room text', async () => {
+  const { mx, args, send, sourceEncrypted, membership, targetEncrypted } = setup();
+  await expect(sendForward(mx, { ...args, getActiveClient: () => undefined })).rejects.toThrow(
+    'inactive'
+  );
+  vi.mocked(mx.isLoggedIn).mockReturnValueOnce(false);
+  await expect(sendForward(mx, args)).rejects.toThrow('inactive');
+  await expect(sendForward(mx, { ...args, targetThreadRootId: '$removed' })).rejects.toThrow(
+    'invalidTarget'
+  );
+  membership.mockReturnValueOnce('leave');
+  await expect(sendForward(mx, args)).rejects.toThrow('invalidTarget');
+  sourceEncrypted.mockReturnValue(true);
+  targetEncrypted.mockReturnValue(true);
+  await expect(sendForward(mx, args)).rejects.toThrow('encryptedText');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['m.room.power_levels', 'm.room.tombstone'] as const)(
+  'rechecks %s before sending',
+  async (type) => {
+    const { mx, args, send, reject } = setup();
+    reject(type);
+    await expect(sendForward(mx, args)).rejects.toThrow('invalidTarget');
+    expect(send).not.toHaveBeenCalled();
+  }
+);
+
+it('checks redaction of the live event copy, not just the dialog snapshot', async () => {
+  const { mx, source, args, send } = setup();
+  const deleted = makeUiEvent({}, { unsigned: { redacted_because: {} } });
+  vi.spyOn(source, 'findEventById').mockReturnValue(deleted);
+  await expect(sendForward(mx, args)).rejects.toThrow('invalidSource');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('revalidates the room encryption after asynchronous media preparation', async () => {
+  const event = makeUiEvent(
+    {},
+    { content: { msgtype: 'm.image', body: 'Picture', url: 'mxc://example.org/file' } }
+  );
+  const { mx, args, send, sourceEncrypted, targetEncrypted } = setup(event);
+  sourceEncrypted.mockReturnValue(true);
+  await expect(sendForward(mx, args)).rejects.toThrow('encrypted_to_plaintext');
+  expect(forwardMedia).not.toHaveBeenCalled();
+  targetEncrypted.mockReturnValue(true);
+  vi.mocked(forwardMedia).mockImplementation(async () => {
+    targetEncrypted.mockReturnValue(false);
+    return {
+      file: {
+        url: 'mxc://example.org/forward',
+        v: 'v2',
+        key: { alg: 'A256CTR', kty: 'oct', k: 'unrelated', key_ops: ['encrypt', 'decrypt'] },
+        iv: 'iv',
+        hashes: { sha256: 'hash' },
+      },
+    };
+  });
+  await expect(sendForward(mx, args)).rejects.toThrow('encrypted_to_plaintext');
+  expect(send).not.toHaveBeenCalled();
+});

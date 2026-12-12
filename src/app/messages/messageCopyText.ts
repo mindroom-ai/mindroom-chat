@@ -267,3 +267,20 @@ export const getMessageCopyTexts = (
   const text = stripToolMarkerLines(scan);
   return text ? { text, textWithToolCalls } : { text: textWithToolCalls };
 };
+
+export const resolveMessageCopyTexts = (
+  content: Record<string, unknown>,
+  originalContent: Record<string, unknown>,
+  resolvedContent: Record<string, unknown> | undefined,
+  toolRows: boolean
+) => {
+  const source = getMessageCopyTextSource(content, originalContent, resolvedContent);
+  if (!source) return undefined;
+  const scan = scanToolMarkerLines(
+    source.body,
+    source.formattedBody,
+    source.plainBodyFallback,
+    toolRows
+  );
+  return getMessageCopyTexts(source, scan);
+};

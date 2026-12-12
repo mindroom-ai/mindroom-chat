@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { Room, type Thread } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
+import { ForwardMessageDialog } from './ForwardMessageDialog';
+import { sendForward } from './sendForward';
+
+vi.mock('../../matrix/state/archivedRooms', async () => {
+  const { atom } = await import('jotai');
+  return { navigationRoomsAtom: atom(['!plain', '!encrypted']) };
+});
+vi.mock('../../matrix/state/mDirectList', async () => {
+  const { atom } = await import('jotai');
+  return { mDirectAtom: atom(new Set(['!encrypted'])) };
+});
+vi.mock('./sendForward', () => ({ sendForward: vi.fn() }));
+vi.unmock('../../ui/glass/GlassPrimitives');
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.mocked(sendForward).mockReset();
+});
+
+function setup(encrypted = false) {
+  const { mx, room } = makeUiRoom();
+  vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(encrypted);
+  const targets = ['!plain', '!encrypted'].map((id, index) => {
+    const target = new Room(id, mx, viewerId);
+    target.name = index === 0 ? 'Plain room' : 'Secure chat';
+    vi.spyOn(target, 'getMyMembership').mockReturnValue('join');
+    vi.spyOn(target, 'hasEncryptionStateEvent').mockReturnValue(index === 1);
+    return target;
+  });
+  vi.spyOn(targets[1]!, 'getThreads').mockReturnValue([
+    {
+      id: '$root',
+      rootEvent: makeUiEvent(),
+      liveTimeline: { getEvents: () => [] },
+    } as unknown as Thread,
+  ]);
+  vi.spyOn(mx, 'getRoom').mockImplementation((id) => targets.find((r) => r.roomId === id) ?? null);
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
+  const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Forward me' } });
+  const onClose = vi.fn();
+  render(
+    <MatrixClientProvider value={mx}>
+      <ForwardMessageDialog event={event} room={room} onClose={onClose} />
+    </MatrixClientProvider>
+  );
+  return { mx, event, onClose };
+}
+
+it('explains why encrypted text cannot be sent even after selecting an encrypted room', () => {
+  setup(true);
+  expect(screen.getByText(/Text from encrypted rooms cannot be forwarded/)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Plain room' }).disabled).toBe(true);
+  expect(screen.getByText(/only go to an encrypted room/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+  expect(send.disabled).toBe(true);
+  fireEvent.click(send);
+  expect(sendForward).not.toHaveBeenCalled();
+});
+
+it('filters destinations, offers room timeline by default, and presents errors without closing', async () => {
+  const { mx, event, onClose } = setup();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'secure' } });
+  expect(screen.queryByRole('button', { name: 'Plain room' })).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole('region', { name: 'Direct messages' })).getByRole('button', {
+      name: 'Secure chat',
+    })
+  );
+  const thread = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Send to' });
+  expect(thread.value).toBe('');
+  fireEvent.change(thread, { target: { value: '$root' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Add a note (optional)' }), {
+    target: { value: 'note' },
+  });
+  let fail!: (error: Error) => void;
+  vi.mocked(sendForward).mockReturnValue(
+    new Promise<string>((_resolve, reject) => {
+      fail = reject;
+    })
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sending…' }).disabled).toBe(true);
+  expect(sendForward).toHaveBeenCalledWith(
+    mx,
+    expect.objectContaining({
+      sourceEvent: event,
+      targetRoomId: '!encrypted',
+      targetThreadRootId: '$root',
+      note: 'note',
+    })
+  );
+  await act(async () => fail(new Error('offline')));
+  expect(screen.getByRole('alert').textContent).toBe('Could not forward this message. Try again.');
+  expect(onClose).not.toHaveBeenCalled();
+});

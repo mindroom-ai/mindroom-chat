@@ -1,0 +1,305 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useAtomValue } from 'jotai';
+import { Avatar, Box, Button, Icon, Icons, Input, Text } from 'folds';
+import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import classNames from 'classnames';
+import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
+import { UserAvatar } from '../../avatars/UserAvatar';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
+import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
+import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
+import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
+import { mDirectAtom } from '../../matrix/state/mDirectList';
+import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
+import * as chrome from '../../ui/DialogChrome.css';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { Header } from '../../ui/glass/GlassPrimitives';
+import { Modal500 } from '../../ui/Modal500';
+import { useLongTextResolvedContent } from '../content/useResolvedMessageContent';
+import {
+  buildForwardContent,
+  ForwardError,
+  getForwardSource,
+  isEncryptedForwardSource,
+} from './forwardContent';
+import { getForwardTargets, getForwardThreads, type ForwardTarget } from './forwardTargets';
+import { sendForward } from './sendForward';
+import { forwardStrings as strings } from './strings';
+import * as css from './ForwardMessageDialog.css';
+
+function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boolean }) {
+  const mx = useMatrixClient();
+  const { room, dm } = target;
+  const fallback = () => <RoomIcon joinRule={room.getJoinRule()} />;
+  return (
+    <Avatar size="300" radii={dm ? 'Pill' : '300'}>
+      {dm ? (
+        <UserAvatar
+          userId={getDirectPartnerId(room) ?? room.roomId}
+          src={getDirectRoomAvatarUrl(mx, room, 64, useAuth)}
+          alt=""
+          renderFallback={fallback}
+        />
+      ) : (
+        <RoomAvatar
+          roomId={room.roomId}
+          src={getRoomAvatarUrl(mx, room, 64, useAuth)}
+          alt=""
+          renderFallback={fallback}
+        />
+      )}
+    </Avatar>
+  );
+}
+
+export function ForwardMessageDialog({
+  room,
+  event,
+  opener,
+  onClose,
+}: {
+  room: Room;
+  event: MatrixEvent;
+  opener?: HTMLElement;
+  onClose: () => void;
+}) {
+  const mx = useMatrixClient();
+  const active = useLatestRef(mx);
+  const roomIds = useAtomValue(navigationRoomsAtom);
+  const dmIds = useAtomValue(mDirectAtom);
+  const mediaConfig = useMediaConfig();
+  const useAuth = useMediaAuthentication();
+  const [query, setQuery] = useState('');
+  const [roomId, setRoomId] = useState<string>();
+  const [threadId, setThreadId] = useState('');
+  const [note, setNote] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+  const attempt = useRef<AbortController>(undefined);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    searchRef.current?.focus({ preventScroll: true });
+    return () => attempt.current?.abort();
+  }, [mx]);
+
+  const currentEvent = room.findEventById(event.getId() ?? '') ?? event;
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRevision((value) => value + 1);
+    currentEvent.on(MatrixEventEvent.Replaced, refresh);
+    currentEvent.on(MatrixEventEvent.BeforeRedaction, refresh);
+    currentEvent.on(MatrixEventEvent.Decrypted, refresh);
+    return () => {
+      currentEvent.removeListener(MatrixEventEvent.Replaced, refresh);
+      currentEvent.removeListener(MatrixEventEvent.BeforeRedaction, refresh);
+      currentEvent.removeListener(MatrixEventEvent.Decrypted, refresh);
+    };
+  }, [currentEvent]);
+  const source = useMemo(() => {
+    void revision;
+    return getForwardSource(room, currentEvent);
+  }, [room, currentEvent, revision]);
+  const sourceEncrypted = isEncryptedForwardSource(room, event, source);
+  const longEnvelope = source?.kind === 'text' && source.longText ? source.content : undefined;
+  const longText = useMemo(() => longEnvelope && getLongTextSource(longEnvelope), [longEnvelope]);
+  const resolved = useLongTextResolvedContent(longText, !sourceEncrypted);
+  const hydrated = longText && getCachedLongTextContent(longText, mx);
+  const toolRows = isTrustedMindroomAgent(event.getSender(), mx.getUserId(), room);
+  let warning: string | undefined;
+  let preview = source?.content.body;
+  try {
+    if (!source) throw new ForwardError('invalidSource');
+    if (!sourceEncrypted && longText && !resolved && !hydrated)
+      throw new ForwardError('longTextLoading');
+    preview = buildForwardContent(source, { sourceEncrypted, hydrated, toolRows }).body;
+    if (note.trim()) buildForwardContent(source, { sourceEncrypted, hydrated, toolRows, note });
+  } catch (problem) {
+    warning = problem instanceof ForwardError ? strings[problem.code] : strings.failed;
+  }
+
+  const targets = getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, '');
+  const filtered = query.trim()
+    ? getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query)
+    : targets;
+  const selected = targets.find((target) => target.room.roomId === roomId);
+  const threads = selected && getForwardThreads(selected.room);
+  const unavailableThread = !!threadId && !threads?.some(({ id }) => id === threadId);
+  const send = async () => {
+    if (attempt.current || warning || !selected || selected.blockedReason || unavailableThread)
+      return;
+    const controller = new AbortController();
+    attempt.current = controller;
+    setSending(true);
+    setError(undefined);
+    try {
+      await sendForward(mx, {
+        sourceEvent: event,
+        targetRoomId: selected.room.roomId,
+        targetThreadRootId: threadId || undefined,
+        note,
+        uploadLimit: mediaConfig['m.upload.size'],
+        getActiveClient: () => active.current,
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) onClose();
+    } catch (problem) {
+      if (!controller.signal.aborted)
+        setError(problem instanceof ForwardError ? strings[problem.code] : strings.failed);
+    } finally {
+      attempt.current = undefined;
+      if (!controller.signal.aborted) setSending(false);
+    }
+  };
+
+  return (
+    <Modal500 requestClose={onClose} opener={opener} closeDisabled={sending} narrow>
+      <Header size="500" className={chrome.SheetTitleBar}>
+        <Box grow="Yes">
+          <Text as="h2" size="H4" data-dialog-title="">
+            {strings.title}
+          </Text>
+        </Box>
+        <DialogCloseButton label={strings.close} disabled={sending} onClick={onClose} />
+      </Header>
+      <div className={css.Fields}>
+        <Text
+          size="T200"
+          priority="300"
+          aria-label={strings.preview}
+          className={css.Preview}
+          {...ownDirectionLine}
+        >
+          {typeof preview === 'string' && revealDirectionControls(preview)}
+        </Text>
+        {warning && (
+          <Text size="T200" role="status" className={css.Warning}>
+            {warning}
+          </Text>
+        )}
+        <Input
+          ref={searchRef}
+          type="search"
+          className={chrome.InsetField}
+          size="400"
+          aria-label={strings.search}
+          placeholder={strings.search}
+          value={query}
+          disabled={sending}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      <SheetScrollArea className={css.Scroll}>
+        {filtered.length === 0 && <Text size="T200">{strings.empty}</Text>}
+        {[false, true].map((dm) => {
+          const group = filtered.filter((target) => target.dm === dm);
+          if (!group.length) return null;
+          return (
+            <section key={String(dm)} aria-label={dm ? strings.directs : strings.rooms}>
+              <Text as="h3" size="L400" className={chrome.SheetSectionLabel}>
+                {dm ? strings.directs : strings.rooms}
+              </Text>
+              {group.map((target) => {
+                const id = target.room.roomId;
+                const chosen = id === roomId;
+                return (
+                  <div
+                    key={id}
+                    className={classNames(chrome.SheetRow, css.Row, chosen && css.Selected)}
+                  >
+                    <TargetAvatar target={target} useAuth={useAuth} />
+                    <Box direction="Column" className={css.TargetText}>
+                      <Text as="span" size="T300" truncate {...ownDirectionLine}>
+                        {revealDirectionControls(target.name)}
+                      </Text>
+                      {target.blockedReason && (
+                        <Text as="span" size="T200" className={css.Warning}>
+                          {strings[target.blockedReason]}
+                        </Text>
+                      )}
+                    </Box>
+                    {target.encrypted && (
+                      <Icon size="100" src={Icons.Lock} role="img" aria-label={strings.encrypted} />
+                    )}
+                    <Button
+                      size="300"
+                      variant={chosen ? 'Primary' : 'Secondary'}
+                      fill="Soft"
+                      className={classNames(
+                        chrome.SheetRowAction,
+                        !chosen && chrome.SheetRowActionIdle
+                      )}
+                      aria-label={revealDirectionControls(target.name)}
+                      aria-pressed={chosen}
+                      disabled={sending || !!target.blockedReason}
+                      onClick={() => {
+                        setRoomId(id);
+                        setThreadId('');
+                        setError(undefined);
+                      }}
+                    >
+                      <Text size="B300">{dm ? strings.dm : strings.room}</Text>
+                    </Button>
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
+      </SheetScrollArea>
+      <div className={chrome.SheetFooter}>
+        <Box direction="Column" gap="200">
+          {selected && (
+            <select
+              className={css.Thread}
+              aria-label={strings.thread}
+              value={threadId}
+              disabled={sending}
+              onChange={(e) => setThreadId(e.target.value)}
+            >
+              <option value="">{strings.timeline}</option>
+              {unavailableThread && (
+                <option value={threadId} disabled>
+                  {strings.invalidTarget}
+                </option>
+              )}
+              {threads?.map(({ id, title }) => (
+                <option value={id} key={id}>
+                  {title ? revealDirectionControls(title) : strings.untitledThread}
+                </option>
+              ))}
+            </select>
+          )}
+          <Input
+            size="400"
+            className={chrome.InsetField}
+            dir="auto"
+            aria-label={strings.note}
+            placeholder={strings.note}
+            value={note}
+            disabled={sending}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          {error && (
+            <Text size="T200" role="alert" className={css.Warning}>
+              {error}
+            </Text>
+          )}
+          <Button
+            type="button"
+            variant="Primary"
+            disabled={
+              sending || !!warning || !selected || !!selected.blockedReason || unavailableThread
+            }
+            onClick={() => void send()}
+          >
+            <Text size="B300">{sending ? strings.sending : strings.send}</Text>
+          </Button>
+        </Box>
+      </div>
+    </Modal500>
+  );
+}

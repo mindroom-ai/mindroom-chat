@@ -1,0 +1,78 @@
+import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getThreadSummaryInfo, isUndecrypted } from '../../matrix/protocol/threadSummary';
+import { canSendMessageInRoom, getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { isJoinedRoom } from '../../navigation/routeVisibility';
+
+export const isForwardTarget = (room: Room | null, userId: string): room is Room =>
+  !!room && isJoinedRoom(room) && !room.isSpaceRoom() && canSendMessageInRoom(room, userId);
+
+export type ForwardTarget = {
+  room: Room;
+  name: string;
+  dm: boolean;
+  encrypted: boolean;
+  blockedReason?: 'encrypted_to_plaintext';
+};
+
+export function getForwardTargets(
+  mx: MatrixClient,
+  roomIds: readonly string[],
+  dmIds: ReadonlySet<string>,
+  sourceEncrypted: boolean,
+  query: string
+): ForwardTarget[] {
+  const userId = mx.getSafeUserId();
+  const search = query.trim().toLowerCase();
+  return roomIds
+    .flatMap((id): ForwardTarget[] => {
+      const room = mx.getRoom(id);
+      if (!isForwardTarget(room, userId)) return [];
+      const name = room.name || id;
+      if (
+        ![name, room.getCanonicalAlias() ?? ''].some((value) =>
+          value.toLowerCase().includes(search)
+        )
+      )
+        return [];
+      const encrypted = room.hasEncryptionStateEvent();
+      return [
+        {
+          room,
+          name,
+          dm: dmIds.has(id),
+          encrypted,
+          blockedReason: sourceEncrypted && !encrypted ? 'encrypted_to_plaintext' : undefined,
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        b.room.getLastActiveTimestamp() - a.room.getLastActiveTimestamp() ||
+        a.name.localeCompare(b.name)
+    );
+}
+
+export function getForwardThreads(room: Room) {
+  return room
+    .getThreads()
+    .flatMap((thread) => {
+      if (!isConfirmedMatrixEventId(thread.id) || thread.rootEvent?.isRedacted()) return [];
+      const root = thread.rootEvent;
+      const content =
+        root && !isUndecrypted(root)
+          ? getLatestMessageContent(root, getEditedEvent(thread.id, root, thread.timelineSet))
+          : undefined;
+      return [
+        {
+          id: thread.id,
+          title:
+            (content && getThreadSummaryInfo(content)?.summaryText) ??
+            getThreadMessagePreviewText(content),
+          ts: Math.max(root?.getTs() ?? 0, thread.liveTimeline.getEvents().at(-1)?.getTs() ?? 0),
+        },
+      ];
+    })
+    .sort((a, b) => b.ts - a.ts);
+}
