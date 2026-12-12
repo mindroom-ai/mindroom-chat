@@ -35,6 +35,7 @@ export const filesText = {
   download: 'Download',
   downloading: 'Downloading…',
   downloadFailed: 'Could not download this version.',
+  downloadNamedFailed: (name: string) => `Could not download ${name}.`,
   previewFailed: 'Could not preview this version.',
   binary: 'No inline preview is available for this version.',
   rendered: 'Rendered',
@@ -50,6 +51,7 @@ export const filesText = {
   uploadConflict:
     'A file or folder already uses this name. Choose a different name or replace the existing file with a new version.',
   replace: 'Replace as new version',
+  uploadRenameOnly: 'The existing entry cannot be replaced as a file. Choose a different name.',
   suggested: (name: string) => `Suggested name: ${name}`,
   stale: 'This entry changed. Reload before making another change.',
   reload: 'Reload room files',

@@ -11,6 +11,7 @@ import { Header, Panel } from '../../ui/panels/SidePanel.css';
 import type { RoomFilesApi } from './api';
 import { FileTabs } from './controls';
 import { FileBrowser } from './FileBrowser';
+import { FileDownloadsProvider } from './FileDownload';
 import { FileUploader } from './FileUploader';
 import { RoomFilePreview } from './RoomFilePreview';
 import { filesText as s } from './strings';
@@ -48,7 +49,7 @@ function RoomFilesAccess({
   const { api, state, refresh, revision } = useRoomFiles(mx, room);
   if (state.kind === 'ready' && api) {
     return (
-      <RoomFilesContents
+      <FileDownloadsProvider
         key={JSON.stringify([
           room.roomId,
           mx.getUserId(),
@@ -57,12 +58,16 @@ function RoomFilesAccess({
           state.status.can_moderate,
         ])}
         api={api}
-        status={state.status}
-        room={room}
-        panelRef={panelRef}
-        refresh={refresh}
-        revision={revision}
-      />
+      >
+        <RoomFilesContents
+          api={api}
+          status={state.status}
+          room={room}
+          panelRef={panelRef}
+          refresh={refresh}
+          revision={revision}
+        />
+      </FileDownloadsProvider>
     );
   }
   return (

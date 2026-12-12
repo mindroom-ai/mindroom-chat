@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileBrowser } from './FileBrowser';
+import { FileDownloadsProvider } from './FileDownload';
 import { deferred, entry, status, testApi } from './fixtures.test.shared';
 import { RoomFilesError } from './types';
 import { useFolderPath, useRoomFilesMutations } from './useRoomFiles';
@@ -19,16 +20,18 @@ function Browser({ revision, canWrite = false }: { revision: number; canWrite?: 
   const path = useFolderPath();
   const changes = useRoomFilesMutations(api, vi.fn());
   return (
-    <FileBrowser
-      api={api}
-      status={{ ...status, can_write: canWrite }}
-      path={path}
-      changes={changes}
-      revision={revision}
-      onUploadVersion={vi.fn()}
-      onPreview={vi.fn()}
-      onVersions={vi.fn()}
-    />
+    <FileDownloadsProvider api={api}>
+      <FileBrowser
+        api={api}
+        status={{ ...status, can_write: canWrite }}
+        path={path}
+        changes={changes}
+        revision={revision}
+        onUploadVersion={vi.fn()}
+        onPreview={vi.fn()}
+        onVersions={vi.fn()}
+      />
+    </FileDownloadsProvider>
   );
 }
 afterEach(() => {

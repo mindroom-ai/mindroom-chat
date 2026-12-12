@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Text } from 'folds';
 import { saveFile } from '../../native/nativeFileSave';
 import { Chip } from '../../ui/glass/GlassPrimitives';
@@ -8,54 +8,87 @@ import type { VersionInfo } from './types';
 import * as css from './RoomFiles.css';
 
 type DownloadSource = {
-  api: RoomFilesApi;
   id: string;
   name: string;
   version: VersionInfo;
   blob?: Blob;
 };
 
-export function useFileDownload({ api, id, name, version, blob }: DownloadSource) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const active = useRef<AbortController | null>(null);
-  const { version_number, size_bytes } = version;
+const downloadKey = ({ id, version }: DownloadSource) =>
+  JSON.stringify([id, version.version_number]);
+
+function useFileDownloads(api: RoomFilesApi) {
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [failure, setFailure] = useState<{ key: string; name: string }>();
+  const active = useRef(new Map<string, AbortController>());
   useLayoutEffect(
     () => () => {
-      active.current?.abort();
-      active.current = null;
+      active.current.forEach((controller) => controller.abort());
+      active.current.clear();
     },
-    [api, id, version_number]
+    [api]
   );
 
-  const download = async () => {
-    if (active.current) return;
+  const start = async (source: DownloadSource) => {
+    const { id, name, version, blob } = source;
+    const key = downloadKey(source);
+    if (active.current.has(key)) return;
     const controller = new AbortController();
-    active.current = controller;
-    setBusy(true);
-    setFailed(false);
+    active.current.set(key, controller);
+    setBusy(new Set(active.current.keys()));
+    setFailure(undefined);
     try {
       const bytes =
-        blob ?? (await api.fetchBytes(id, version_number, size_bytes, controller.signal));
+        blob ??
+        (await api.fetchBytes(id, version.version_number, version.size_bytes, controller.signal));
       if (!controller.signal.aborted)
         await saveFile(bytes.slice(0, bytes.size, DOWNLOAD_TYPE), name, DOWNLOAD_TYPE);
     } catch {
-      if (!controller.signal.aborted) setFailed(true);
+      if (!controller.signal.aborted) setFailure({ key, name });
     } finally {
-      if (active.current === controller) {
-        active.current = null;
-        setBusy(false);
+      if (active.current.get(key) === controller) {
+        active.current.delete(key);
+        setBusy(new Set(active.current.keys()));
       }
     }
   };
-  return { busy, failed, download };
+  return { busy, failure, start };
+}
+
+type FileDownloads = ReturnType<typeof useFileDownloads>;
+const FileDownloadsContext = createContext<FileDownloads | undefined>(undefined);
+
+/** List rows can disappear during refresh. Their transfers belong to the panel's access scope. */
+export function FileDownloadsProvider({ api, children }: { api: RoomFilesApi; children: ReactNode }) {
+  const downloads = useFileDownloads(api);
+  return (
+    <FileDownloadsContext value={downloads}>
+      {downloads.failure && (
+        <Text role="alert" size="T300" className={css.notice}>
+          {s.downloadNamedFailed(downloads.failure.name)}
+        </Text>
+      )}
+      {children}
+    </FileDownloadsContext>
+  );
+}
+
+// A preview still owns its download so changing the preview version aborts the old request.
+export function useFileDownload({ api, ...source }: DownloadSource & { api: RoomFilesApi }) {
+  const { busy, failure, start } = useFileDownloads(api);
+  const key = downloadKey(source);
+  return { busy: busy.has(key), failed: failure?.key === key, download: () => start(source) };
 }
 
 export function FileDownloadAction({
   busy,
   failed,
   download,
-}: ReturnType<typeof useFileDownload>) {
+}: {
+  busy: boolean;
+  failed?: boolean;
+  download: () => Promise<void>;
+}) {
   return (
     <div className={css.row}>
       <Chip type="button" disabled={busy} onClick={() => void download()}>
@@ -71,6 +104,12 @@ export function FileDownloadAction({
 }
 
 export function FileDownload(props: DownloadSource) {
-  const state = useFileDownload(props);
-  return <FileDownloadAction {...state} />;
+  const downloads = useContext(FileDownloadsContext);
+  if (!downloads) throw new Error('FileDownload requires a FileDownloadsProvider');
+  return (
+    <FileDownloadAction
+      busy={downloads.busy.has(downloadKey(props))}
+      download={() => downloads.start(props)}
+    />
+  );
 }

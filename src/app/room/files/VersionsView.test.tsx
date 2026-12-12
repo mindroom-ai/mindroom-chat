@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { FileDownloadsProvider } from './FileDownload';
 import { deferred, entry, testApi, version } from './fixtures.test.shared';
 import { useRoomFilesMutations } from './useRoomFiles';
 import { VersionsView } from './VersionsView';
@@ -28,16 +29,18 @@ it('previews the selected immutable revision and restores it as a new current ve
     const [revision, setRevision] = useState(0);
     const changes = useRoomFilesMutations(api, () => setRevision((value) => value + 1));
     return (
-      <VersionsView
-        api={api}
-        room={room}
-        entry={selected}
-        canWrite
-        revision={revision}
-        changes={changes}
-        onBack={vi.fn()}
-        onPreview={onPreview}
-      />
+      <FileDownloadsProvider api={api}>
+        <VersionsView
+          api={api}
+          room={room}
+          entry={selected}
+          canWrite
+          revision={revision}
+          changes={changes}
+          onBack={vi.fn()}
+          onPreview={onPreview}
+        />
+      </FileDownloadsProvider>
     );
   }
   render(<Harness />);

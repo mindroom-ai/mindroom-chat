@@ -104,7 +104,6 @@ export function FileBrowser({
                     </Chip>
                     <FileDownload
                       key={version.version_number}
-                      api={api}
                       id={entry.entry_id}
                       name={entry.name}
                       version={version}

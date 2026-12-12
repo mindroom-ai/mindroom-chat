@@ -113,7 +113,7 @@ export function VersionsView({
                 <Chip type="button" onClick={() => onPreview(current ?? entry, version)}>
                   {s.preview}
                 </Chip>
-                <FileDownload api={api} id={id} name={name} version={version} />
+                <FileDownload id={id} name={name} version={version} />
                 {canWrite && !isCurrent && (
                   <Chip
                     type="button"

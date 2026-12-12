@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { saveFile } from '../../native/nativeFileSave';
 import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
+import { DOWNLOAD_TYPE } from './api';
 import { ACTOR, ORIGIN, ROOM_ID, deferred, entry, status, version } from './fixtures.test.shared';
 import { RoomFilesPanel } from './RoomFilesPanel';
 
@@ -20,6 +22,10 @@ vi.mock('../../lib/hooks/useFilePicker', () => ({
   useFilePicker: (select: (files: File[]) => void, multiple?: boolean) => () => {
     if (multiple) picker.mockImplementation(select);
   },
+}));
+vi.mock('../../native/nativeFileSave', async (original) => ({
+  ...(await original<typeof import('../../native/nativeFileSave')>()),
+  saveFile: vi.fn(),
 }));
 vi.mock('../../ui/RoomDialogOverlay', () => ({
   RoomDialogOverlay: ({ children }: { children: ReactNode }) => children,
@@ -47,6 +53,8 @@ afterEach(() => {
   cleanup();
   request.mockReset();
   picker.mockReset();
+  vi.mocked(saveFile).mockClear();
+  vi.unstubAllGlobals();
 });
 
 it('renders neither tabs nor write controls when live Matrix encryption is present', () => {
@@ -77,6 +85,50 @@ it('retries availability without showing file controls until it settles', async 
   expect(await screen.findByRole('tab', { name: 'Files' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Create folder' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
+});
+
+it('finishes an immutable version download while an unrelated upload refreshes the list', async () => {
+  const bytes = deferred<Response>();
+  const list = deferred<{ entries: (typeof entry)[]; next_cursor: null }>();
+  const entries = vi
+    .fn<() => typeof list.promise>()
+    .mockResolvedValueOnce({ entries: [entry], next_cursor: null })
+    .mockReturnValue(list.promise);
+  const fetchRaw = vi.fn<typeof fetch>().mockReturnValue(bytes.promise);
+  vi.stubGlobal('fetch', fetchRaw);
+  request.mockImplementation((path: string) => {
+    if (path.endsWith('/status')) return Promise.resolve(status);
+    if (path.endsWith('/raw-ticket'))
+      return Promise.resolve({ ticket: 'fixture-ticket', expires_at: 0 });
+    if (path.includes('/upload?')) return Promise.resolve(entry);
+    return entries();
+  });
+  render(view(false));
+  fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+  await waitFor(() => expect(fetchRaw).toHaveBeenCalledTimes(1));
+  expect(request).toHaveBeenCalledWith(
+    expect.stringContaining(`/entries/${entry.entry_id}/raw-ticket`),
+    expect.objectContaining({ body: JSON.stringify({ version_number: version.version_number }) })
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  await act(async () => {
+    picker([new File(['one'], 'unrelated.txt')]);
+  });
+  expect(entries).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(entry.name)).toBeNull();
+  expect(fetchRaw.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+
+  await act(async () => {
+    bytes.resolve(new Response('hello'));
+    await bytes.promise;
+  });
+  await waitFor(() =>
+    expect(saveFile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: DOWNLOAD_TYPE }),
+      entry.name,
+      DOWNLOAD_TYPE
+    )
+  );
 });
 
 it('keeps uploads across Preview, Versions and Trash and aborts on exit', async () => {

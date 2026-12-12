@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
-import { useRef } from 'react';
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useRef, type ReactNode } from 'react';
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileUploader } from './FileUploader';
 import { deferred, entry, testApi } from './fixtures.test.shared';
@@ -12,6 +21,14 @@ vi.mock('../../lib/hooks/useFilePicker', () => ({
   useFilePicker: (select: (files: File[]) => void, multiple?: boolean) => () => {
     if (multiple) picker.mockImplementation(select);
   },
+}));
+vi.mock('../../ui/RoomDialogOverlay', () => ({
+  RoomDialogOverlay: ({ children }: { children: ReactNode }) => children,
+  RoomDialogFrame: ({ children, title }: { children: ReactNode; title: string }) => (
+    <div role="dialog" aria-label={title}>
+      {children}
+    </div>
+  ),
 }));
 
 afterEach(() => {
@@ -102,6 +119,39 @@ it('rejects additional drops visibly while busy or blocked by a stale etag', asy
   expect(screen.queryByRole('button', { name: 'Cancel upload of first.txt' })).toBeNull();
   drop('third.txt', false);
   expect(api.upload).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the original file available to rename when the conflicting entry is a folder', async () => {
+  const api = testApi();
+  api.upload.mockRejectedValueOnce(
+    new RoomFilesError(409, 'name_conflict', undefined, { suggested_name: 'notes (1).txt' })
+  );
+  api.getEntry.mockResolvedValue({ ...entry, entry_id: 'folder', path: 'Drafts', kind: 'folder' });
+  api.resolve.mockResolvedValue({ ...entry, kind: 'folder', parent_id: 'folder' });
+  render(<Harness api={api} refresh={vi.fn()} />);
+  const file = new File(['hello'], 'notes.txt');
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  act(() => picker([file]));
+
+  const dialog = () => screen.findByRole('dialog', { name: 'Upload files' });
+  fireEvent.click(within(await dialog()).getByRole('button', { name: 'Replace as new version' }));
+  const recovery = within(await dialog());
+  expect(recovery.getByRole('button', { name: 'Replace as new version' })).toHaveProperty(
+    'disabled',
+    true
+  );
+  expect(api.resolve).toHaveBeenCalledExactlyOnceWith('Drafts/notes.txt', expect.any(AbortSignal));
+  expect(api.uploadVersion).not.toHaveBeenCalled();
+  expect(recovery.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'notes (1).txt');
+  fireEvent.click(recovery.getByRole('button', { name: 'Rename' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api.upload).toHaveBeenCalledTimes(2);
+  expect(api.upload).toHaveBeenLastCalledWith(
+    file,
+    'notes (1).txt',
+    'folder',
+    expect.any(AbortSignal)
+  );
 });
 
 it.each([

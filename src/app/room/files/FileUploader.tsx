@@ -17,7 +17,12 @@ import * as css from './RoomFiles.css';
 
 type Target = { parent: string | null };
 type Upload = { file: File; target: Target; name: string; entry?: EntryInfo };
-type Conflict = { upload: Upload; error: RoomFilesError };
+type Conflict = {
+  upload: Upload;
+  error: RoomFilesError;
+  replaceDisabled?: boolean;
+  attemptError?: RoomFilesError;
+};
 
 export function FileUploader({
   api,
@@ -50,9 +55,10 @@ export function FileUploader({
   useLayoutEffect(() => () => batch.current?.abort(), []);
 
   const run = useCallback(
-    async (uploads: Upload[], replace = false) => {
+    async (uploads: Upload[], retry?: { conflict: Conflict; replace: boolean }) => {
       const { changes: currentChanges } = latest.current;
       if (!alive() || batch.current || !latest.current.enabled || currentChanges.disabled) return;
+      const replace = retry?.replace === true;
       const controller = new AbortController();
       batch.current = controller;
       setWorking(true);
@@ -85,7 +91,7 @@ export function FileUploader({
                 existing.kind !== 'file' ||
                 (replace && existing.parent_id !== destination.parent)
               ) {
-                throw new RoomFilesError(409, 'not_a_file', s.uploadConflict);
+                throw new RoomFilesError(409, 'not_a_file');
               }
               await currentApi.uploadVersion(existing.entry_id, existing.etag, file, signal);
             } else await currentApi.upload(file, name, destination.parent, signal);
@@ -93,6 +99,9 @@ export function FileUploader({
           controller.signal.removeEventListener('abort', abort);
           if (controller.signal.aborted) return;
           setActive(undefined);
+          if (result.kind === 'done' && retry) {
+            setConflicts((items) => items.filter((item) => item !== retry.conflict));
+          }
           if (result.kind === 'failed') {
             if (result.error.code === 'stale_etag' || roomFilesAccessDenial(result.error)) break;
             if (
@@ -101,7 +110,32 @@ export function FileUploader({
               !entry &&
               !replace
             ) {
-              setConflicts((items) => [...items, { upload, error: result.error }]);
+              const next = { upload, error: result.error };
+              setConflicts((items) =>
+                retry
+                  ? items.map((item) =>
+                      item === retry.conflict
+                        ? {
+                            ...next,
+                            replaceDisabled: item.upload.name === name && item.replaceDisabled,
+                          }
+                        : item
+                    )
+                  : [...items, next]
+              );
+            } else if (retry) {
+              const cannotReplace = replace && result.error.code === 'not_a_file';
+              setConflicts((items) =>
+                items.map((item) =>
+                  item === retry.conflict
+                    ? {
+                        ...item,
+                        replaceDisabled: item.replaceDisabled || cannotReplace,
+                        attemptError: cannotReplace ? undefined : result.error,
+                      }
+                    : item
+                )
+              );
             } else setError(result.error);
           }
         }
@@ -190,10 +224,7 @@ export function FileUploader({
           key={conflict.upload.name}
           conflict={conflict}
           onClose={dismiss}
-          onChoose={(name, replace) => {
-            dismiss();
-            void run([{ ...conflict.upload, name }], replace);
-          }}
+          onChoose={(name, replace) => void run([{ ...conflict.upload, name }], { conflict, replace })}
         />
       )}
     </div>
@@ -231,7 +262,8 @@ function UploadConflict({
   const [name, setName] = useState(suggested ?? conflict.upload.name);
   return (
     <FileDialog title={s.upload} onClose={onClose}>
-      <Text size="T300">{s.uploadConflict}</Text>
+      <Text size="T300">{conflict.replaceDisabled ? s.uploadRenameOnly : s.uploadConflict}</Text>
+      <ChangeError error={conflict.attemptError} />
       {suggested && <Text size="T300">{s.suggested(suggested)}</Text>}
       <form
         className={css.stack}
@@ -246,6 +278,7 @@ function UploadConflict({
       <Button
         type="button"
         variant="Secondary"
+        disabled={conflict.replaceDisabled}
         onClick={() => onChoose(conflict.upload.name, true)}
       >
         {s.replace}
