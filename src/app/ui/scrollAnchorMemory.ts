@@ -3,12 +3,6 @@ import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from '
 const SCROLL_ANCHOR_ATTRIBUTE = 'data-scroll-anchor';
 const SCROLL_ANCHOR_SELECTOR = `[${SCROLL_ANCHOR_ATTRIBUTE}]`;
 
-const trace = (what: string, view: HTMLElement, details: object) => {
-  if (!view.hasAttribute('data-space-threads-list')) return;
-  const { width, height, top } = view.getBoundingClientRect();
-  (window as unknown as { reopenWrites?: unknown[] }).reopenWrites?.push({ what, time: performance.now(), width, height, top, scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, details, layout: [...view.querySelectorAll<HTMLElement>('[data-scroll-anchor], [data-compact-spacer]')].map((row) => { const rect = row.getBoundingClientRect(); return [row.dataset.scrollAnchor ?? row.dataset.compactSpacer, Math.round(rect.top - top), Math.round(rect.height)]; }) });
-};
-
 type ScrollAnchor = {
   key: string;
   /** The row's top relative to the viewport's top when the list was left. */
@@ -217,7 +211,6 @@ export function useScrollAnchorMemory({
         stopFollowing();
         return;
       }
-      trace('restore', view, { placement, snapshot });
       view.scrollTop = placement.scrollTop;
       state.placedRows = placement.rows;
       state.rowOrder = rowOrder;
@@ -269,9 +262,7 @@ export function useScrollAnchorMemory({
       const rect = view?.getBoundingClientRect();
       const hidden = typeof rect?.height === 'number' && rect.height <= 0;
       if (view && readyRef.current && !hidden) {
-        const snapshot = captureScrollAnchors(view, getRowId);
-        trace('save', view, { snapshot });
-        memory.set(memoryKey, snapshot);
+        memory.set(memoryKey, captureScrollAnchors(view, getRowId));
       }
       // Reset restore and placement progress so subsequent `<Activity>` reveals (which preserve
       // refs and progress state) re-read the saved anchors and track rows shifted while hidden.
