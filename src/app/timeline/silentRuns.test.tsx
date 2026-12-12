@@ -63,7 +63,11 @@ import {
   type MembershipFoldView,
   type RoomRowProjection,
 } from './membershipFolds';
-import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
+import {
+  renderTimelineTiles,
+  roomTimelineRowSizing,
+  threadTimelineRowSizing,
+} from './roomTimelineRows';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
@@ -700,15 +704,13 @@ describe('silent scheduled audits', () => {
       );
       const projection = projectRoomRows(rows, entries, view);
       const thread = surface === 'thread';
-      const sizing = timelineRowSizing(
-        thread
-          ? { threadId: ROOT, threadEvents: rows, silentRuns: view, compactLayout: false }
-          : {
-              roomRowsRef: { current: rows },
-              membershipFoldsRef: { current: view },
-              compactLayout: false,
-            }
-      );
+      const sizing = thread
+        ? threadTimelineRowSizing({ threadEvents: rows, silentRuns: view, compactLayout: false })
+        : roomTimelineRowSizing({
+            roomRowsRef: { current: rows },
+            membershipFoldsRef: { current: view },
+            compactLayout: false,
+          });
       expect(sizing.estimateSize(1)).toBe(26.5);
       const tiles = renderTimelineTiles({
         virtualItems: rows.map((event, index) => ({
@@ -790,7 +792,7 @@ describe('silent scheduled audits', () => {
         '$tuesday-audit',
         '$tuesday-message',
       ]);
-      const { estimateSize } = timelineRowSizing({
+      const { estimateSize } = roomTimelineRowSizing({
         compactLayout: false,
         roomRowsRef: { current: projection.rows },
         activeRangeRef: { current: { start, end: projection.rows.length } },
@@ -820,12 +822,19 @@ describe('silent scheduled audits', () => {
           () => false,
           planSilentRunFolds(rows, () => false)
         );
-        return timelineRowSizing({
-          compactLayout: false,
-          ...(surface === 'thread'
-            ? { threadId: ROOT, threadEvents: rows, silentRuns: view }
-            : { roomRowsRef: { current: rows }, membershipFoldsRef: { current: view } }),
-        }).estimateSize(1);
+        return (
+          surface === 'thread'
+            ? threadTimelineRowSizing({
+                compactLayout: false,
+                threadEvents: rows,
+                silentRuns: view,
+              })
+            : roomTimelineRowSizing({
+                compactLayout: false,
+                roomRowsRef: { current: rows },
+                membershipFoldsRef: { current: view },
+              })
+        ).estimateSize(1);
       };
       const sameDay = estimate(12);
       expect(sameDay).toBe(26.5);

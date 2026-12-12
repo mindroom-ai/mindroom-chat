@@ -3,8 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
-import { useTurnBreakRowMeasurements } from './useThreadTurnFolds';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds, type ThreadTurnFold } from './threadTurnFolds';
+import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 
 // The row that draws a turn's break measured 600 px with its long reply; folded off screen, it
 // must take its estimate again rather than keep that height.
@@ -12,6 +12,7 @@ import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds, type ThreadTurnFold } from '
 const events = ['$q', '$a1', '$a2', '$a3'].map((id) => ({ getId: () => id }) as MatrixEvent);
 const fold: ThreadTurnFold = { key: '$q', hiddenIds: ['$a1', '$a2'], count: 2 };
 const estimate = (index: number) => (index === 1 ? 42 : 30);
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const setup = (mountedKeys: string[], detachedKeys: string[] = []) => {
   const virtualizer = {
@@ -24,21 +25,34 @@ const setup = (mountedKeys: string[], detachedKeys: string[] = []) => {
     ]),
     resizeItem: vi.fn(),
   } as unknown as Virtualizer<HTMLDivElement, Element>;
-  function Probe({ open }: { open?: boolean }) {
+  function Probe({
+    open,
+    hiddenIds = EMPTY_IDS,
+  }: {
+    open?: boolean;
+    hiddenIds?: ReadonlySet<string>;
+  }) {
     const view =
       open === undefined ? EMPTY_TURN_FOLD_VIEW : viewThreadTurnFolds([fold], () => open);
-    useTurnBreakRowMeasurements(virtualizer, events, view, estimate);
+    useTimelineRowMeasurementResets({
+      virtualizer,
+      events,
+      estimate,
+      hiddenIds,
+      turnBreaks: view.breaks,
+    });
     return null;
   }
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(<Probe />);
   });
-  const render = (open?: boolean) => act(() => renderer.update(<Probe open={open} />));
+  const render = (open?: boolean, hiddenIds: ReadonlySet<string> = EMPTY_IDS) =>
+    act(() => renderer.update(<Probe open={open} hiddenIds={hiddenIds} />));
   return { resizeItem: vi.mocked(virtualizer.resizeItem), render };
 };
 
-describe('useTurnBreakRowMeasurements', () => {
+describe('useTimelineRowMeasurementResets', () => {
   it('gives an unmounted break row its estimate whenever its turn folds, opens or unfolds', () => {
     const { resizeItem, render } = setup([]);
     render(false);
@@ -62,5 +76,16 @@ describe('useTurnBreakRowMeasurements', () => {
     const { resizeItem, render } = setup([], ['$a1']);
     render(false);
     expect(resizeItem.mock.calls).toEqual([[1, 42]]);
+  });
+
+  it('resizes hidden rows to 0 and restores their estimate when revealed', () => {
+    const { resizeItem, render } = setup(['$a2']);
+    render(undefined, new Set(['$a2']));
+    expect(resizeItem.mock.calls).toEqual([[2, 0]]);
+    render(undefined, EMPTY_IDS);
+    expect(resizeItem.mock.calls).toEqual([
+      [2, 0],
+      [2, 30],
+    ]);
   });
 });

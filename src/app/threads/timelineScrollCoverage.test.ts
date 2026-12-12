@@ -7,10 +7,8 @@ import {
   type VirtualizerOptions,
 } from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from '../timeline/timelineScrollLedgerController';
+import { useTimelineScrollLedgerController } from '../timeline/timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from '../timeline/virtualizerPort';
 import { appendMeasuredRow, scrollGeometry } from '../timeline/test-utils/virtualizerScrollFixture';
 import {
   createThreadScrollProjector,

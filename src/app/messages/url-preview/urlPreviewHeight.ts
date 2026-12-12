@@ -1,4 +1,5 @@
 import type { IPreviewUrlResponse } from 'matrix-js-sdk';
+import { countWrappedLines } from '../../lib/textWrap';
 import { normalizePreview, type PreviewPost } from './normalizePreview';
 
 // UrlPreview and SocialPostCard use Folds S100/200/300 spacings and B300/T200/T300 text.
@@ -6,9 +7,9 @@ const PREVIEW = { gap: 4, margin: 8, paddingX: 24, paddingY: 16, border: 2, mini
 const TEXT = { B300: [16, 6], T200: [18, 7], T300: [20, 7] } as const;
 const previewTextPx = (text: string, width: number, size: keyof typeof TEXT, clamp = Infinity) => {
   const [linePx, charPx] = TEXT[size];
-  const wrap = Math.max(1, Math.floor(width / charPx));
-  const lines = text.split('\n').reduce((n, line) => n + Math.ceil(line.trim().length / wrap), 0);
-  return Math.min(clamp, lines) * linePx;
+  return (
+    countWrappedLines(text, Math.floor(width / charPx), { trim: true, maxLines: clamp }) * linePx
+  );
 };
 const stackPx = (gap: number, ...items: number[]) =>
   items.filter((px) => px > 0).reduce((total, px, i) => total + px + (i ? gap : 0), 0);
@@ -30,9 +31,8 @@ const postBodyPx = (post: PreviewPost, host: string, inner: number, compact: boo
   const body = compactQuote
     ? `${compactQuote.author.handle ? `@${compactQuote.author.handle}` : compactQuote.author.name}: ${compactQuote.text}`
     : text;
-  const wrap = Math.max(1, Math.floor(inner / TEXT.T300[1]));
   const bodyLines = body
-    ? body.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / wrap)), 0)
+    ? countWrappedLines(body, Math.floor(inner / TEXT.T300[1]), { maxLines: compact ? 3 : 8 })
     : 0;
   const long = text.length > 380 || text.split('\n', 9).length > 8;
   let quotePx = 0;
@@ -53,7 +53,7 @@ const postBodyPx = (post: PreviewPost, host: string, inner: number, compact: boo
   return stackPx(
     compact ? PREVIEW.gap : PREVIEW.margin,
     compact ? 34 : 36,
-    Math.min(compact ? 3 : 8, bodyLines) * TEXT.T300[0],
+    bodyLines * TEXT.T300[0],
     !compact && long ? 28 : 0,
     compact ? 0 : postMediaPx(media, inner),
     quotePx,
