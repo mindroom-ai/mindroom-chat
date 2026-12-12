@@ -301,7 +301,14 @@ export function useAllThreadsCheckpoint({
     }, CHECKPOINT_INTERVAL_MS);
   }, [current, latest, merged, mx, paused, ready, sessionId, visit]);
 
-  useEffect(() => () => clearTimeout(visit.pendingFacts), [visit]);
+  useEffect(
+    () => () => {
+      clearTimeout(visit.pendingFacts);
+      // Activity disconnects effects but keeps the visit: allow the next reveal to write again.
+      visit.pendingFacts = undefined;
+    },
+    [visit]
+  );
 
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot) => {

@@ -83,6 +83,27 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+const readCheckpointRow = (page: Page, key: string) =>
+  page.evaluate(async (metaKey) => {
+    const { name } =
+      (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
+    if (!name) return undefined;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(name);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        const read = db.transaction('meta').objectStore('meta').get(metaKey);
+        read.onsuccess = () => resolve(read.result as unknown);
+        read.onerror = () => reject(read.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, key);
+
 test.use({
   viewport: { width: 390, height: 844 },
   isMobile: true,
@@ -174,28 +195,7 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   expect(warm.keys.length).toBeGreaterThan(1);
   expect(warm.scrollTop).toBeGreaterThan(2000);
   await shot(page, 'warm');
-  const savedPosition = await page.evaluate(async () => {
-    const { name } =
-      (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
-    if (!name) return undefined;
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(name);
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    try {
-      return await new Promise<unknown>((resolve, reject) => {
-        const read = db
-          .transaction('meta')
-          .objectStore('meta')
-          .get('__allThreadsLocation|__allThreads');
-        read.onsuccess = () => resolve(read.result as unknown);
-        read.onerror = () => reject(read.error);
-      });
-    } finally {
-      db.close();
-    }
-  });
+  const savedPosition = await readCheckpointRow(page, '__allThreadsLocation|__allThreads');
   await test
     .info()
     .attach('saved-position', {
@@ -252,7 +252,8 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
           requestAnimationFrame(() => requestAnimationFrame(() => done()))
         )
     );
-    const returned = (await readFrames(cold)).at(-1)!;
+    const beforeRefresh = await readFrames(cold);
+    const returned = beforeRefresh.at(-1)!;
     await test
       .info()
       .attach('offline-return', {
@@ -274,13 +275,15 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
         contentType: 'application/json',
       });
     expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
-    expect(frames.at(-1)?.keys).toEqual(returned.keys);
+    expect(frames.slice(beforeRefresh.length - 1).map(({ keys }) => keys)).toEqual(
+      frames.slice(beforeRefresh.length - 1).map(() => returned.keys)
+    );
     expect(frames.at(-1)?.sections).toEqual(returned.sections);
     expect(Math.abs(frames.at(-1)!.offset - returned.offset)).toBeLessThanOrEqual(2);
     await shot(cold, 'unchanged-refresh');
     await tag(fixtures.get(target)!.roomId, target, 'resolved');
     await expect(cold.locator(`${LIST} [data-compact-section="done"]`)).toHaveText(/Done · 5/);
-    await send(rooms[0]!, 'New orchard notebook for tomorrow');
+    const standalone = await send(rooms[0]!, 'New orchard notebook for tomorrow');
     await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL + 1));
     await cold.locator(LIST).evaluate((view) => {
       view.scrollTop = 0;
@@ -288,6 +291,9 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     await expect(
       cold.getByText('New orchard notebook for tomorrow', { exact: true })
     ).toBeVisible();
+    await expect
+      .poll(async () => JSON.stringify(await readCheckpointRow(cold, `${rooms[0]!}|__allThreads`)))
+      .toContain(standalone);
     await shot(cold, 'changed-refresh');
   } finally {
     release();
