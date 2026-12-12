@@ -475,7 +475,18 @@ const createMessageEvent = (
     sender: messageSender,
     origin_server_ts: 1,
     content,
-    unsigned: redacted ? { redacted_because: {} } : undefined,
+    unsigned: redacted
+      ? {
+          redacted_because: {
+            type: 'm.room.redaction',
+            room_id: '!room:example.org',
+            sender: messageSender,
+            event_id: '$redaction',
+            origin_server_ts: 2,
+            content: { redacts: eventId },
+          },
+        }
+      : undefined,
   });
 
 const createRoom = () =>
