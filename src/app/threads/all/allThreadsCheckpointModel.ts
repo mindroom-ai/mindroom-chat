@@ -95,11 +95,15 @@ export const replyEvidence = (
   const decreased =
     exactCount !== undefined && exactCount < (fact?.replyCount ?? (fact?.replyId ? 1 : 0));
   const partial = !complete && exactCount !== 0;
-  const participated = summary?.serverParticipated ??
+  const participated =
+    summary?.serverParticipated ??
     (!decreased && typeof point === 'object' && point.viewerParticipated);
   return {
     exactCount,
-    through: through && { ...through, viewerParticipated: partial && participated ? true as const : undefined },
+    through: through && {
+      ...through,
+      viewerParticipated: partial && participated ? (true as const) : undefined,
+    },
     observation: summary?.observation,
     replyId,
     fallbackReply,
@@ -171,8 +175,8 @@ const threadBundleForCheckpoint = (
   // Only confirmed evidence can authorize participation, not a partially merged root bundle.
   const bundle = wire ?? cached;
   return {
-    bundle: exactCount === 0 ? undefined : {
-      ...(isRecord(bundle) && bundle),
+    bundle: {
+      ...(exactCount !== 0 && isRecord(bundle) && bundle),
       current_user_participated: through?.viewerParticipated,
     },
     through: ts,

@@ -1003,7 +1003,11 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
   const survivor = decrypted(reply('$survivor', 300, 'Use the clay pot'));
   const bundle = (participated: boolean) => ({
     'm.relations': {
-      'm.thread': { count: 2, latest_event: survivor.event, current_user_participated: participated },
+      'm.thread': {
+        count: 2,
+        latest_event: survivor.event,
+        current_user_participated: participated,
+      },
     },
   });
   event.setUnsigned(bundle(true));
@@ -1013,14 +1017,18 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
   const coldRoom = setup().roomById.get(ORCHARD)!;
   enableEncryption(coldRoom);
   const cachedRoot = new MatrixEvent((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))!);
-  cachedRoot['setClearData']({ clearEvent: { type: event.getType(), content: event.getContent() } });
+  cachedRoot['setClearData']({
+    clearEvent: { type: event.getType(), content: event.getContent() },
+  });
   expect(cachedRoot.getContent().body).toBe('Plant the lavender');
   expect(cachedRoot.getWireContent()).toMatchObject({ ciphertext: 'opaque' });
   expect(cachedRoot.getUnsigned()).toMatchObject(bundle(true));
   const readOffline = checkpointModel.createCheckpointRoomReader(coldRoom, ME);
   const view = render(warm.page(false));
   for (const participated of [true, false, true]) {
-    room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(participated) }]);
+    room.processListedThreadRoots([event], true, [
+      { ...event.event, unsigned: bundle(participated) },
+    ]);
     act(() => warm.invalidate(ORCHARD));
     view.rerender(warm.page(false, [liveEntry(room)]));
     // eslint-disable-next-line no-await-in-loop
@@ -1043,21 +1051,25 @@ it('recaptures encrypted wire-only participation for offline filters', async () 
         { people: [ME] },
         { fromTerms: [{ state: 'include' as const, value: 'me' }] },
       ]) {
-        expect(filterAndSortMultiRoomThreads({
-          entries: [entry],
-          roomsById: new Map([[ORCHARD, { name: coldRoom.name, room: coldRoom }]]),
-          allowedRoomIds: new Set([ORCHARD]),
-          filterState: { ...createDefaultThreadFilterState(), ...filter },
-          viewerUserId: ME,
-          hasMindroomAgents: false,
-          snoozeNow: Date.now(),
-        }).orderedKeys).toEqual(participated ? [entry.key] : []);
+        expect(
+          filterAndSortMultiRoomThreads({
+            entries: [entry],
+            roomsById: new Map([[ORCHARD, { name: coldRoom.name, room: coldRoom }]]),
+            allowedRoomIds: new Set([ORCHARD]),
+            filterState: { ...createDefaultThreadFilterState(), ...filter },
+            viewerUserId: ME,
+            hasMindroomAgents: false,
+            snoozeNow: Date.now(),
+          }).orderedKeys
+        ).toEqual(participated ? [entry.key] : []);
       }
       expect(coldRoom.getThread('$root')).toBeFalsy();
     });
   }
   coldRoom.redactedBundledEdits.add('$survivor');
-  expect(readOffline((await savedRow())!, undefined, { root: cachedRoot }).entry?.isForUser).toBe(false);
+  expect(readOffline((await savedRow())!, undefined, { root: cachedRoot }).entry?.isForUser).toBe(
+    false
+  );
 });
 
 it.each(['wire timestamp', 'legacy undated pointer'] as const)(

@@ -121,9 +121,11 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       ? {
           ts: point.ts,
           ...(isEventId(point.eventId) && { eventId: point.eventId }),
-          ...(point.viewerParticipated === true && isNonnegative(replyCount) && replyCount > 0 && {
-            viewerParticipated: true as const,
-          }),
+          ...(point.viewerParticipated === true &&
+            isNonnegative(replyCount) &&
+            replyCount > 0 && {
+              viewerParticipated: true as const,
+            }),
         }
       : point === true;
   const pointer: AllThreadsPointer = {
@@ -285,7 +287,8 @@ export const scrubAllThreadsFact = (
   const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
   if (gone(fact.ownReplyId)) {
     delete next.ownReplyId;
-    if (counted?.viewerParticipated) next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
+    if (counted?.viewerParticipated)
+      next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
   }
   const countedGone = !!counted && gone(counted.eventId);
   if (countedGone && fact.replyCount !== undefined) {

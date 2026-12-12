@@ -198,7 +198,11 @@ describe('All threads checkpoint', () => {
       await save(ORCHARD, row);
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([row]);
       await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$mine']);
-      const retained = { ...row, ownReplyId: undefined, confirmedCount: { ts: 50, eventId: '$preview' } };
+      const retained = {
+        ...row,
+        ownReplyId: undefined,
+        confirmedCount: { ts: 50, eventId: '$preview' },
+      };
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([retained]);
       await save(ORCHARD, row);
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([retained]);

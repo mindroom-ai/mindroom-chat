@@ -107,9 +107,9 @@ it.each(['own reply', 'mention'] as const)(
     expect(offscreen.isForUser).toBe(kind === 'own reply');
     const cachedRoot = decrypted(root());
     cachedRoot.setUnsigned({
-        'm.relations': {
-          'm.thread': { count: 4, latest_event: detached.event, current_user_participated: true },
-        },
+      'm.relations': {
+        'm.thread': { count: 4, latest_event: detached.event, current_user_participated: true },
+      },
     });
     expect(read(saved, undefined, { root: cachedRoot }).entry?.isForUser).toBe(
       kind === 'own reply'
