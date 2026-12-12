@@ -17,7 +17,10 @@ import {
   resolveThreadInvolvement,
   withDetachedReply,
 } from '../../event-store/threads/threadInvolvement';
-import { getBundledThreadPreviews, type ThreadBundleEvidence } from '../../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  type ThreadBundleEvidence,
+} from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';

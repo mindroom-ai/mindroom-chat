@@ -16,7 +16,7 @@ import {
   getThreadSummaryEventInfo,
   pickLatestThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { getThreadSummaryReplyThrough } from '../../matrix/client/unopenedThreadEdits';
+import { getThreadSummaryReply, getThreadSummaryReplyThrough } from '../../matrix/client/unopenedThreadEdits';
 import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
 import { scrubAllThreadsLocalEvents, type AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
 import { scrubAllThreadsFact, type AllThreadsFact } from '../../event-store/cache/eventRepository';
@@ -81,7 +81,8 @@ export const replyEvidence = (
   const exactCount = confirmed?.length ?? summary?.count;
   const through = confirmed ? latestThreadReplyPoint(confirmed) : summary?.through;
   const serverReply = summary?.serverReply;
-  const fallbackReply = serverReply ?? threadReplyPoint(getThreadSummaryReplyThrough(thread, through?.ts));
+  const fallbackReply =
+    serverReply ?? threadReplyPoint(getThreadSummaryReplyThrough(thread, through?.ts));
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
     serverReply?.eventId ||
@@ -230,7 +231,7 @@ const plaintextParticipation = (
     isUserInvolvedInThread({ thread: undefined, userId, visibleReplies: [event] })
   );
   if (!involvedReply && !evidence.complete) {
-    const summary = selection ? selection.sdkReply : getThreadSummaryReplyThrough(thread);
+    const summary = selection ? selection.sdkReply : getThreadSummaryReply(thread);
     const bundle = getBundledThreadPreviews(room, heldRoot, selection).reply;
     if (summary && isVisibleThreadReplyEvent(summary, room)) visible.push(summary);
     if (bundle) visible.push(bundle);
@@ -317,7 +318,9 @@ export function checkpointFact(
       senderId === room.myUserId || exactCount === 0
         ? undefined
         : (getPreferredVisibleThreadReplyEvents(thread).findLast(ownReply)?.getId() ??
-          (!complete ? ownReply(selected ? selected.sdkReply : getThreadSummaryReplyThrough(thread)) : undefined) ??
+          (!complete
+            ? ownReply(selected ? selected.sdkReply : getThreadSummaryReply(thread))
+            : undefined) ??
           ownReply(local?.reply) ??
           (evidence.keepOwnReply ? cached?.ownReplyId : undefined));
     const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
@@ -417,7 +420,9 @@ export const createCheckpointRoomReader = (
     const current = live?.threadRecord.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
-    const summaryReply = threadBundle ? threadBundle.sdkReply : getThreadSummaryReplyThrough(thread);
+    const summaryReply = threadBundle
+      ? threadBundle.sdkReply
+      : getThreadSummaryReply(thread);
     const liveReply =
       cachedReply &&
       (thread?.findEventById(cachedReply.getId()!) ??

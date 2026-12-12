@@ -159,8 +159,14 @@ export function useAllThreadsCheckpoint({
     () => sessionId && getAllThreadsRevision(sessionId)
   );
 
+  // Cold placement and warm filter changes share one cancellable cache read.
   useEffect(() => {
-    if (!sessionId || paused || !visit.locationLease || !isCacheStoreWriteLeaseCurrent(visit.locationLease))
+    if (
+      !sessionId ||
+      paused ||
+      !visit.locationLease ||
+      !isCacheStoreWriteLeaseCurrent(visit.locationLease)
+    )
       return undefined;
     const reading = new Map(
       [...roomById].filter(([id, room]) => visit.rooms.get(id)?.room !== room)
@@ -187,9 +193,12 @@ export function useAllThreadsCheckpoint({
         sessionId,
         searchRoomIds?.size ? roomById : reading,
         window?.anchors ?? [],
-        (id) => reading.has(id) ? facts?.get(id) ?? [] : searchRoomIds?.has(id)
-          ? Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact)
-          : [],
+        (id) =>
+          reading.has(id)
+            ? (facts?.get(id) ?? [])
+            : searchRoomIds?.has(id)
+              ? Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact)
+              : [],
         { includeOffscreenSignals: reading.size > 0, searchRoomIds, signal }
       );
       return { facts, window, events, warmPosition };

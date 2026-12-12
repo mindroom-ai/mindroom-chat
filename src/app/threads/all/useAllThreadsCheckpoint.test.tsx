@@ -128,20 +128,30 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     invalidate = onListed;
     projected = entries;
     reportViewport = onViewport;
-    const signalsOf = (entry: CrossRoomThreadIndexEntry) => getThreadSignalsReader(mx).read(
-      roomById.get(entry.roomId)!, entry, ME, Date.now(), roots?.get(entry.key)
-    );
-    const matched = freeText || checkWaiting
-      ? filterAndSortMultiRoomThreads({
-          entries,
-          roomsById: new Map([...roomById].map(([id, room]) => [id, { name: room.name, room }])),
-          allowedRoomIds: new Set([ORCHARD]),
-          filterState: { ...createDefaultThreadFilterState(), freeText, ...(checkWaiting && { waiting: 'include' }) },
-          signalsOf,
-          hasMindroomAgents: false,
-          snoozeNow: Date.now(),
-        }).orderedKeys
-      : [];
+    const signalsOf = (entry: CrossRoomThreadIndexEntry) =>
+      getThreadSignalsReader(mx).read(
+        roomById.get(entry.roomId)!,
+        entry,
+        ME,
+        Date.now(),
+        roots?.get(entry.key)
+      );
+    const matched =
+      freeText || checkWaiting
+        ? filterAndSortMultiRoomThreads({
+            entries,
+            roomsById: new Map([...roomById].map(([id, room]) => [id, { name: room.name, room }])),
+            allowedRoomIds: new Set([ORCHARD]),
+            filterState: {
+              ...createDefaultThreadFilterState(),
+              freeText,
+              ...(checkWaiting && { waiting: 'include' }),
+            },
+            signalsOf,
+            hasMindroomAgents: false,
+            snoozeNow: Date.now(),
+          }).orderedKeys
+        : [];
     const contents = ready
       ? (freeText ? matched.join(',') : entries.map(({ summaryText }) => summaryText).join(',')) ||
         'empty'
@@ -389,8 +399,8 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
-it.each(['before', 'at', 'before on saved sync'] as const)(
-  'subtracts a redacted sync reply %s the retained count boundary',
+it.each(['before', 'at', 'saved sync'] as const)(
+  'subtracts a redacted sync reply against a retained count (%s)',
   async (position) => {
     const warm = setup();
     const room = warm.roomById.get(ORCHARD)!;
@@ -405,28 +415,41 @@ it.each(['before', 'at', 'before on saved sync'] as const)(
       });
       const a = reply('$a', 200, 'First new reply');
       const b = reply('$b', 300, 'Second new reply');
-      const savedSync = position === 'before on saved sync';
+      const savedSync = position === 'saved sync';
       if (savedSync) {
-        await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [{
-          ...fact('$root', 'Plant the lavender'), indexed: true, replyCount: 52,
-          confirmedCount: { eventId: '$b', ts: 300 }, replyId: '$b', replyTs: 300,
-        }]);
+        await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+          {
+            ...fact('$root', 'Plant the lavender'),
+            indexed: true,
+            replyCount: 52,
+            confirmedCount: { eventId: '$b', ts: 300 },
+            replyId: '$b',
+            replyTs: 300,
+          },
+        ]);
         await room.addLiveEvents([event, lastListed, a, b], { addToState: false, fromCache: true });
       } else room.processListedThreadRoots([event], true, [event.event]);
       const thread = room.getThread('$root')!;
-      if (savedSync) expect(thread.serverThreadSummary).toBeUndefined();
+      if (savedSync) {
+        expect(thread.serverThreadSummary).toBeUndefined();
+        thread
+          .getUnfilteredTimelineSet()
+          .getLiveTimeline()
+          .setPaginationToken('older', Direction.Backward);
+      }
       const view = render(warm.page(false, [liveEntry(room)]));
       const card = await screen.findByText('Plant the lavender');
       expect(card.dataset.badge).toBe(savedSync ? '52' : '50');
-      if (!savedSync) for (const [event, count] of [
-        [a, 51],
-        [b, 52],
-      ] as const) {
-        // eslint-disable-next-line no-await-in-loop
-        await room.addLiveEvents([event], { addToState: false });
-        view.rerender(warm.page(false, [liveEntry(room)]));
-        expect(card.dataset.badge).toBe(String(count));
-      }
+      if (!savedSync)
+        for (const [event, count] of [
+          [a, 51],
+          [b, 52],
+        ] as const) {
+          // eslint-disable-next-line no-await-in-loop
+          await room.addLiveEvents([event], { addToState: false });
+          view.rerender(warm.page(false, [liveEntry(room)]));
+          expect(card.dataset.badge).toBe(String(count));
+        }
       await waitFor(async () => expect((await savedRow())?.replyCount).toBe(52));
       const target = position === 'at' ? b : a;
       await room.addLiveEvents(
@@ -789,11 +812,17 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
   const room = warm.roomById.get(ORCHARD)!;
   const now = Date.now();
   const event = new MatrixEvent({ ...root().event, sender: ME, origin_server_ts: now - 3000 });
-  const removed = new MatrixEvent({ ...reply('$removed', now - 1000, 'Which tray?', {
-    'io.mindroom.interactive': {
-      creator_agent: 'code', question_text: 'Which tray?', options: { '1': 'wood', '🪵': 'wood' }, source_event_id: '$root',
-    },
-  }).event, sender: '@mindroom_code:example.org' });
+  const removed = new MatrixEvent({
+    ...reply('$removed', now - 1000, 'Which tray?', {
+      'io.mindroom.interactive': {
+        creator_agent: 'code',
+        question_text: 'Which tray?',
+        options: { '1': 'wood', '🪵': 'wood' },
+        source_event_id: '$root',
+      },
+    }).event,
+    sender: '@mindroom_code:example.org',
+  });
   const survivor = reply('$survivor', now - 2000, 'Use the clay pot');
   const bundle = (count: number, latest: MatrixEvent) => ({
     'm.relations': {

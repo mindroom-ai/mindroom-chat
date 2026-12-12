@@ -25,7 +25,11 @@ import {
   type ThreadSignals,
 } from './threadSignals';
 
-type Cached = { key: string; signals: ThreadSignals; bundle?: LocalThreadSignalEvents['threadBundle'] };
+type Cached = {
+  key: string;
+  signals: ThreadSignals;
+  bundle?: LocalThreadSignalEvents['threadBundle'];
+};
 
 export type ThreadSignalsReader = {
   /** The thread's signals, read again only when something they depend on changed. */

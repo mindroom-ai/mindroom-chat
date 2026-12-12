@@ -28,7 +28,10 @@ export const collectThreadPeopleIds = (
  * aggregation on the root carries `current_user_participated`, worked out for the requesting user.
  * The aggregation names no other writer but the newest reply's sender.
  */
-export const currentUserTookPart = (rootEvent: MatrixEvent | undefined, selected?: ThreadBundleEvidence): boolean => {
+export const currentUserTookPart = (
+  rootEvent: MatrixEvent | undefined,
+  selected?: ThreadBundleEvidence
+): boolean => {
   const thread = (selected ? selected.bundle : getRootThreadBundle(rootEvent)) as
     { current_user_participated?: unknown } | undefined;
   return thread?.current_user_participated === true;

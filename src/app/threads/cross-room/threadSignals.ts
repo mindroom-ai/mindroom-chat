@@ -8,7 +8,10 @@ import {
   getThreadPreviewLocalization,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
-import { getBundledThreadPreviews, type ThreadBundleEvidence } from '../../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  type ThreadBundleEvidence,
+} from '../../event-store/threads/threadBundledPreviews';
 import {
   collectThreadReceiptEdits,
   getFinishingEdit,
@@ -241,7 +244,9 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
   };
 };
 
-export type LocalThreadSignalEvents = Pick<AllThreadsLocalEvents, 'root' | 'reply' | 'waiting'> & { threadBundle?: ThreadBundleEvidence };
+export type LocalThreadSignalEvents = Pick<AllThreadsLocalEvents, 'root' | 'reply' | 'waiting'> & {
+  threadBundle?: ThreadBundleEvidence;
+};
 
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
