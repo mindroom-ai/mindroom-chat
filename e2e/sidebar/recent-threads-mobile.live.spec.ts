@@ -608,7 +608,9 @@ test.describe('persistent thread navigation', () => {
             storedFilters.map(([key]) => key)
           )
         ).toEqual(storedFilters.map(([, value]) => JSON.stringify(value)));
-        await page.getByRole('link', { name: `All threads in ${SPACE_NAME}`, exact: true }).click();
+        await main
+          .getByRole('button', { name: `All threads in ${SPACE_NAME}`, exact: true })
+          .click();
         await expect(page).not.toHaveURL(/needsYouOutside/);
         await expect(main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)).toBeAttached();
         await expect(main.locator(`[data-thread-root-id="${fixtures[1]!.rootId}"]`)).toHaveCount(0);

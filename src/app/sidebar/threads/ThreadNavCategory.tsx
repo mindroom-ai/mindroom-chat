@@ -132,6 +132,7 @@ export function ThreadNavCategory({
   const [preferences, updatePreferences] = useAtom(makeThreadSidebarPreferencesAtom(userId));
   const { layout, involvedOnly, pinnedThreadKeys } = preferences;
   const grouped = layout === 'sections';
+  const memoryKey = JSON.stringify([spaceId, grouped, involvedOnly]);
   const pinned = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
   const { totals, flat, sections } = useMemo(
     () => buildLiveThreadDockRows(scoped, pinnedThreadKeys),
@@ -207,8 +208,9 @@ export function ThreadNavCategory({
         </>
       ) : (
         <LiveThreadList
+          key={memoryKey}
           userId={userId}
-          memoryKey={JSON.stringify([spaceId, grouped, involvedOnly])}
+          memoryKey={memoryKey}
           headingId={headingId}
           listId={listId}
           ready={flat.length > 0}
