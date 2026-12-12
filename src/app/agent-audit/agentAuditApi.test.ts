@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cancelled, MindroomServerError } from '../lib/mindroomRequestError';
-import type { MindroomFetch, MindroomRequestInit } from '../lib/mindroomHttp';
+import {
+  STATUS_READ_TIMEOUTS,
+  type MindroomFetch,
+  type MindroomRequestInit,
+} from '../lib/mindroomHttp';
 import {
   buildAgentActionsPath,
   fetchAgentActionDetail,
@@ -9,6 +13,7 @@ import {
   isAgentActionListResponse,
 } from './agentAuditApi';
 import { action, detail, page, roomId } from './agentAudit.test.shared';
+import { auditStrings } from './strings';
 
 const params = (path: string) => new URL(path, 'https://audit.example.test').searchParams;
 const transport = (response: () => Response | Promise<Response>) => {
@@ -25,6 +30,10 @@ const transport = (response: () => Response | Promise<Response>) => {
   };
   return { send, withResponse, consumed };
 };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('audit query encoding', () => {
   it('encodes filters and opaque cursors, trimming and omitting blanks', () => {
@@ -104,6 +113,18 @@ describe('audit responses', () => {
     );
   });
 
+  it.each(['', '.', '..'])('does not request detail for an invalid action ID (%j)', async (id) => {
+    const route = transport(() => Response.json(detail));
+    await expect(fetchAgentActionDetail(route, id)).resolves.toEqual({
+      ok: false,
+      kind: 'invalid_query',
+      source: 'client',
+      status: 422,
+      message: auditStrings.invalidQuery,
+    });
+    expect(route.send).not.toHaveBeenCalled();
+  });
+
   it('guards envelopes, row enums, nullable fields and detail metadata', () => {
     const list = { items: [action], has_more: true, next_cursor: 'cursor' };
     expect(isAgentActionListResponse(list)).toBe(true);
@@ -122,6 +143,17 @@ describe('audit responses', () => {
     expect(isAgentActionDetail(action)).toBe(false);
     expect(isAgentActionDetail({ ...detail, metadata: [] })).toBe(false);
     expect(isAgentActionDetail({ ...detail, duration_ms: '12' })).toBe(false);
+  });
+
+  it.each(['.', '..'])('rejects dot-segment action IDs (%j) in list and detail', (actionId) => {
+    expect(
+      isAgentActionListResponse({
+        items: [{ ...action, action_id: actionId }],
+        has_more: false,
+        next_cursor: null,
+      })
+    ).toBe(false);
+    expect(isAgentActionDetail({ ...detail, action_id: actionId })).toBe(false);
   });
 
   it('returns a failure rather than surfacing invalid success bodies', async () => {
@@ -162,6 +194,44 @@ describe('audit responses', () => {
       ]);
     }
   );
+
+  it.each([
+    [400, 'list', 'bad_cursor', auditStrings.badCursor],
+    [400, 'detail', 'bad_cursor', auditStrings.badCursor],
+    [404, 'list', 'unsupported', auditStrings.unsupported],
+    [404, 'detail', 'not_found', auditStrings.notFound],
+  ] as const)(
+    'keeps HTTP %i from the %s endpoint when the refusal body times out',
+    async (status, endpoint, kind, message) => {
+      vi.useFakeTimers();
+      const response = new Response(new ReadableStream(), { status });
+      const route = { send: () => Promise.resolve(response) };
+      const result =
+        endpoint === 'list'
+          ? fetchAgentActions(route, {})
+          : fetchAgentActionDetail(route, action.action_id);
+      await vi.advanceTimersByTimeAsync(STATUS_READ_TIMEOUTS.directTimeoutMs);
+      await expect(result).resolves.toEqual({
+        ok: false,
+        status,
+        source: 'endpoint',
+        kind,
+        message,
+      });
+    }
+  );
+
+  it('propagates caller cancellation while reading an endpoint refusal', async () => {
+    vi.useFakeTimers();
+    const response = new Response(new ReadableStream(), { status: 404 });
+    const route = { send: () => Promise.resolve(response) };
+    const controller = new AbortController();
+    const result = fetchAgentActionDetail(route, action.action_id, controller.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(response.bodyUsed).toBe(true);
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  });
 
   it.each([
     [404, 'unsupported'],

@@ -26,11 +26,14 @@ export const useAgentAuditOrigin = () => {
   const userId = mx.getUserId();
   const { urls, pending, unavailable } = useComputerApiUrls();
   const origins = [...new Set(urls.filter(isDirectOriginEligible))];
-  const scope = JSON.stringify([userId, origins]);
-  const [selection, setSelection] = useState({ scope, mx, origin: origins[0] });
-  const current = selection.scope === scope && selection.mx === mx;
-  if (!current) setSelection({ scope, mx, origin: origins[0] });
-  const selectedOrigin = current ? selection.origin : origins[0];
+  const [selection, setSelection] = useState({ userId, mx, origin: origins[0] });
+  const sameSession = selection.mx === mx && selection.userId === userId;
+  const selectedOrigin =
+    sameSession && selection.origin !== undefined && origins.includes(selection.origin)
+      ? selection.origin
+      : origins[0];
+  if (!sameSession || selection.origin !== selectedOrigin)
+    setSelection({ userId, mx, origin: selectedOrigin });
   const status: AuditOriginStatus = selectedOrigin
     ? 'ready'
     : pending
@@ -47,7 +50,7 @@ export const useAgentAuditOrigin = () => {
   }, [mx, selectedOrigin]);
   useEffect(() => transport && onClientClose(mx, () => transport.dispose()), [mx, transport]);
   const selectOrigin = (origin: string) => {
-    if (origins.includes(origin)) setSelection({ scope, mx, origin });
+    if (origins.includes(origin)) setSelection({ userId, mx, origin });
   };
   return { status, origins, selectedOrigin, selectOrigin, transport, userId };
 };

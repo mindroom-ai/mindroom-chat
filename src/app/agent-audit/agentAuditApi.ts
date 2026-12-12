@@ -22,10 +22,12 @@ const AGENT_ACTIONS_PATH = '/api/audit/agent-actions';
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === 'string';
 
+const isValidActionId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value !== '.' && value !== '..';
+
 const isAgentAction = (raw: unknown): raw is AgentAction =>
   isRecord(raw) &&
-  typeof raw.action_id === 'string' &&
-  raw.action_id.length > 0 &&
+  isValidActionId(raw.action_id) &&
   typeof raw.timestamp === 'string' &&
   Number.isFinite(Date.parse(raw.timestamp)) &&
   typeof raw.agent_name === 'string' &&
@@ -157,6 +159,7 @@ const fetchAudit = async <T>(
   guard: (value: unknown) => value is T,
   signal?: AbortSignal
 ): Promise<AgentAuditResult<T>> => {
+  let observedRefusalStatus: number | undefined;
   try {
     if (signal?.aborted) throw cancelled();
     return await readMindroomResponse<AgentAuditResult<T>>(
@@ -166,6 +169,7 @@ const fetchAudit = async <T>(
       async (response) => {
         // Endpoint refusals are data, not transport failures or evidence that direct HTTP is down.
         if (!response.ok) {
+          observedRefusalStatus = response.status;
           const kind = endpointFailureKind(response.status, endpoint);
           const { message } = await readMindroomRefusal(response, failureText[kind]);
           return { ok: false, kind, source: 'endpoint', status: response.status, message };
@@ -188,6 +192,16 @@ const fetchAudit = async <T>(
   } catch (error) {
     if (isMindroomAbort(error)) throw error;
     if (signal?.aborted) throw cancelled();
+    if (observedRefusalStatus !== undefined) {
+      const kind = endpointFailureKind(observedRefusalStatus, endpoint);
+      return {
+        ok: false,
+        kind,
+        source: 'endpoint',
+        status: observedRefusalStatus,
+        message: failureText[kind],
+      };
+    }
     const status = error instanceof MindroomServerError ? error.status : 0;
     return {
       ok: false,
@@ -222,18 +236,28 @@ export const fetchAgentActions = async (
   return fetchAudit(transport, path, 'list', isAgentActionListResponse, signal);
 };
 
-export const fetchAgentActionDetail = (
+export const fetchAgentActionDetail = async (
   transport: MindroomFetch,
   actionId: string,
   signal?: AbortSignal
-): Promise<AgentAuditResult<AgentActionDetail>> =>
-  fetchAudit(
+): Promise<AgentAuditResult<AgentActionDetail>> => {
+  if (!isValidActionId(actionId)) {
+    return {
+      ok: false,
+      kind: 'invalid_query',
+      source: 'client',
+      status: 422,
+      message: auditStrings.invalidQuery,
+    };
+  }
+  return fetchAudit(
     transport,
     `${AGENT_ACTIONS_PATH}/${encodeURIComponent(actionId)}`,
     'detail',
     isAgentActionDetail,
     signal
   );
+};
 
 export class AgentAuditError extends Error {
   constructor(readonly failure: AuditFailure) {

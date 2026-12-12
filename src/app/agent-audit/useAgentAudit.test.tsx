@@ -73,18 +73,25 @@ describe('audit origin selection', () => {
     });
   });
 
-  it('changes transport on selection and resets selection when discovery changes', () => {
-    mocks.urls = { urls: [originA, originB], pending: false, unavailable: false };
+  it('preserves a selected origin until discovery removes it', () => {
+    const originC = 'https://third.example.test';
+    const originD = 'https://fourth.example.test';
+    mocks.urls = { urls: [originA, originB, originC], pending: false, unavailable: false };
     const { result, rerender } = renderHook(useAgentAuditOrigin, { wrapper: wrapOrigin() });
-    expect(result.current.origins).toEqual([originA, originB]);
     act(() => result.current.selectOrigin(originB));
     expect(result.current.transport?.key).toBe(originB);
-    mocks.urls = { ...mocks.urls, urls: [originA] };
+    mocks.urls = { ...mocks.urls, urls: [originC, originA, originB] };
     rerender();
-    expect(result.current.transport?.key).toBe(originA);
-    mocks.urls = { ...mocks.urls, urls: [originA, originB] };
+    expect(result.current.selectedOrigin).toBe(originB);
+    mocks.urls = { ...mocks.urls, urls: [originC, originA, originB, originD] };
     rerender();
-    expect(result.current.selectedOrigin).toBe(originA);
+    expect(result.current.selectedOrigin).toBe(originB);
+    mocks.urls = { ...mocks.urls, urls: [originC, originA, originD] };
+    rerender();
+    expect(result.current.transport?.key).toBe(originC);
+    mocks.urls = { ...mocks.urls, urls: [originB, originC, originA, originD] };
+    rerender();
+    expect(result.current.selectedOrigin).toBe(originC);
   });
 
   it('keeps sibling direct reads working when the browser blocks audit CORS', async () => {
