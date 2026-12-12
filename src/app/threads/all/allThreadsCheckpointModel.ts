@@ -16,7 +16,10 @@ import {
   getThreadSummaryEventInfo,
   pickLatestThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { getThreadSummaryReply, getThreadSummaryReplyThrough } from '../../matrix/client/unopenedThreadEdits';
+import {
+  getThreadSummaryReply,
+  getThreadSummaryReplyThrough,
+} from '../../matrix/client/unopenedThreadEdits';
 import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
 import { scrubAllThreadsLocalEvents, type AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
 import { scrubAllThreadsFact, type AllThreadsFact } from '../../event-store/cache/eventRepository';
