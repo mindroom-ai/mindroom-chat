@@ -186,9 +186,7 @@ const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
         `[data-message-id=${JSON.stringify(element.getAttribute('data-message-id'))}]`
       );
       const answer = inner.querySelector(`[data-message-id=${JSON.stringify(answerId)}]`);
-      const folded = [...inner.querySelectorAll('button[aria-expanded="false"]')].some(
-        (button) => button.textContent?.trim() === '3 earlier messages'
-      );
+      const folded = !!inner.querySelector('[data-turn-break] button[aria-expanded="false"]');
       return {
         folded,
         y: reader && reader.getBoundingClientRect().top - scrollTop,

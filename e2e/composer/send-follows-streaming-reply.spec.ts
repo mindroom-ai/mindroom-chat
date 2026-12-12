@@ -24,8 +24,8 @@ import { WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 test.use({
   viewport: { width: 2000, height: 1100 },
-  launchOptions: async ({ browserName }, use) =>
-    use(
+  launchOptions: async ({ browserName }, provide) =>
+    provide(
       browserName === 'webkit'
         ? { executablePath: WEBKIT_EXECUTABLE, args: [] }
         : CHROMIUM_WITH_SCROLLBARS

@@ -20,7 +20,6 @@ import {
   type VirtualItem,
   type Virtualizer,
 } from '@tanstack/react-virtual';
-import { planThreadHistoryAnchor } from './threadHistoryAnchorPlan';
 import { threadScrollRange } from './threadScrollRange';
 import { useTimelineSelectionRange } from './timelineSelection';
 import type { ItemRange } from './useVirtualPaginator';
@@ -31,6 +30,7 @@ import {
   measureMountedRows,
 } from './batchedMeasurementRef';
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
+import { planThreadHistoryAnchor } from './threadHistoryAnchorPlan';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';

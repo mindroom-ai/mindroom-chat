@@ -272,10 +272,14 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     const reportTile = async (key: string, height: number) => {
       const target = getTile(key);
       const report = resizeReports.get(target)!;
-      const entry = {
+      const size = [{ inlineSize: 390, blockSize: height }];
+      const entry: ResizeObserverEntry = {
         target,
-        borderBoxSize: [{ inlineSize: 390, blockSize: height }],
-      } as ResizeObserverEntry;
+        borderBoxSize: size,
+        contentBoxSize: size,
+        contentRect: makeRect(0, height),
+        devicePixelContentBoxSize: size,
+      };
       report([entry], new ResizeObserver(report));
       await Promise.resolve();
       render();

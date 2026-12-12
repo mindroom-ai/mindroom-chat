@@ -106,8 +106,13 @@ export const runThreadOpenSdkBootstrap = async ({
 
   let threadModel = room.getThread(threadId);
   const root = getThreadRootCandidate(room, threadId, threadModel ?? null);
+  const noKnownRootReplies = () =>
+    !!root && hasNoKnownReplies(room, threadModel, root) && !missingKnownReplies();
   const knownEmptyRoot = () =>
-    root && getKnownThreadReplyCount(root) === 0 && hasNoKnownReplies(room, threadModel, root);
+    !!root && getKnownThreadReplyCount(root) === 0 && noKnownRootReplies();
+  // A saved detached root can open offline on its own. Without an explicit zero count it
+  // still needs server discovery, but a failed lookup does not make that saved root an error.
+  const usableDetachedRoot = () => !!room.getKnownEvent?.(threadId) && noKnownRootReplies();
   const newRoot =
     !threadModel &&
     !missingKnownReplies() &&
@@ -115,8 +120,9 @@ export const runThreadOpenSdkBootstrap = async ({
       ? root
       : undefined;
   if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
-  if (newRoot || knownEmptyRoot()) {
-    onBootstrap(knownEmptyRoot() ? { kind: 'root-ready', empty: true } : { kind: 'root-ready' });
+  const empty = knownEmptyRoot();
+  if (newRoot || empty || usableDetachedRoot()) {
+    onBootstrap(empty ? { kind: 'root-ready', empty: true } : { kind: 'root-ready' });
     logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
     });
@@ -235,7 +241,7 @@ export const runThreadOpenSdkBootstrap = async ({
       });
       // A newly created standalone model has no SDK history to preserve. Its existing
       // relations fallback can still deliver the page, even if it is the last one.
-      if (!newRoot && !knownEmptyRoot()) {
+      if (!newRoot && !knownEmptyRoot() && !usableDetachedRoot()) {
         onBootstrap({ kind: 'load-error' });
         return false;
       }
@@ -255,7 +261,7 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (relErr || (firstPageFailed && !relData?.chunk)) {
-      if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
+      if (!knownEmptyRoot() && !usableDetachedRoot()) onBootstrap({ kind: 'load-error' });
       return false;
     }
     if (relData?.chunk) {
