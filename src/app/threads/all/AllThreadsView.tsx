@@ -131,11 +131,10 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         totalRoomCount={rooms.length}
       />
 
-      <div className={css.ThreadListHost}>
+      <div key={scopeKey} className={css.ThreadListHost}>
         {!outsideView && (rooms.length > 0 || scopeActive) && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
-              key={scopeKey}
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}

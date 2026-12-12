@@ -11,6 +11,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectCompactCardCount } from '../helpers/compactCards';
 import { measureHitAreas } from '../helpers/hitAreas';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
@@ -809,6 +810,7 @@ test.describe('persistent thread navigation', () => {
         await expect(outsideLink).toBeInViewport();
         await outsideLink.click();
         await expect(page).toHaveURL(/\/threads\/?\?needsYouOutside=1/);
+        const outsideUrl = page.url();
         const main = page.getByRole('main');
         await expect(main.getByRole('heading', { name: 'Needs you elsewhere' })).toBeVisible();
         for (const fixture of fixtures.slice(1)) {
@@ -821,12 +823,46 @@ test.describe('persistent thread navigation', () => {
             storedFilters.map(([key]) => key)
           )
         ).toEqual(storedFilters.map(([, value]) => JSON.stringify(value)));
-        await main
-          .getByRole('button', { name: `All threads in ${SPACE_NAME}`, exact: true })
-          .click();
+        const allThreads = main.getByRole('button', {
+          name: `All threads in ${SPACE_NAME}`,
+          exact: true,
+        });
+        await allThreads.click();
         await expect(page).not.toHaveURL(/needsYouOutside/);
         await expect(main.locator(`[data-thread-root-id="${fixtures[0]!.rootId}"]`)).toBeAttached();
         await expect(main.locator(`[data-thread-root-id="${fixtures[1]!.rootId}"]`)).toHaveCount(0);
+
+        // Reuse the same rooms with a long inside List and just one outside thread.
+        await Promise.all(
+          fixtures
+            .slice(1, -1)
+            .map(({ roomId }) => addRoomToSpace(homeserver, session.accessToken, spaceId, roomId))
+        );
+        const list = main.locator('[data-space-threads-list]');
+        const insideCount = threadCount - 1;
+        const position = () =>
+          list.evaluate((el) => ({
+            scrollTop: el.scrollTop,
+            bottomGap: el.scrollHeight - el.clientHeight - Math.round(el.scrollTop),
+            moving: el
+              .getAnimations({ subtree: true })
+              .some((play) => play.playState === 'running'),
+          }));
+        const atBottom = { bottomGap: 0, moving: false };
+        await expectCompactCardCount(list, insideCount);
+        await list.press('End');
+        await expect.poll(position).toMatchObject(atBottom);
+        const { scrollTop } = await position();
+        expect(scrollTop, 'Space List overflows before leaving').toBeGreaterThan(0);
+
+        await dock(page).getByRole('link', { name: 'Needs you elsewhere 1', exact: true }).click();
+        await expect(page).toHaveURL(outsideUrl);
+        await expectCompactCardCount(list, 1);
+        await allThreads.click();
+        await expectCompactCardCount(list, insideCount);
+        await expect
+          .poll(position, { message: `Space List restores the settled bottom (${scrollTop}px)` })
+          .toMatchObject(atBottom);
         await liveToggle.click();
       }
 
