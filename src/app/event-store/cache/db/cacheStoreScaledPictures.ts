@@ -4,6 +4,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
 } from './cacheStoreDb';
+import { noteEvictionAttachmentMutation } from './cacheEvictionProof';
 import { adjustAttachmentBytesSummary } from './cacheStoreAttachmentBytes';
 import {
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
@@ -124,6 +125,7 @@ export const putCachedScaledPicture = async (
       );
     }
     await done;
+    if (owned) noteEvictionAttachmentMutation(db);
     return owned;
   } catch (error) {
     if (isCacheStoreWriteLeaseCurrent(writeLease)) reportCacheWriteError('attachment.save', error);

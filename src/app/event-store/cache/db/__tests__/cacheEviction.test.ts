@@ -9,6 +9,7 @@ import {
   ATTACHMENTS_STORE,
   ATTACHMENT_BYTES_SUMMARY_KEY,
   EVICTION_PROTECTED_VERDICT_TTL_MS,
+  EVICTION_RECENT_OPEN_WINDOW_MS,
   type CachedAttachmentBytesSummaryRecord,
   type CachedAttachmentRecord,
 } from '../cacheStoreSchema';
@@ -387,6 +388,20 @@ it('admits under-budget work without reading raw blobs, references or protection
 const evictionTraces = (trace: { mock: { calls: unknown[][] } }) =>
   trace.mock.calls.filter(([name]) => name === 'storage.cache.eviction');
 
+it('plans protected-only pressure without a media write when the summary is valid', async () => {
+  await save('protected', 'room-recent');
+  await store.noteRoomOpened(session, 'room-recent');
+  await store.runCacheEvictionIfOverBudget(session); // Persist the summary under budget.
+  store.__setCacheStoreByteBudgetForTests(1000);
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    bytesBefore: 2000,
+    bytesAfter: 2000,
+    underPressure: true,
+  });
+  expect(transaction.mock.calls.filter(([, mode]) => mode === 'readwrite')).toEqual([]);
+});
+
 it('caches a no-op protected-pressure verdict without touching IndexedDB or dropping on no-op updates', async () => {
   await saveText('room-focused', 1);
   await save('optional', 'room-cold');
@@ -420,7 +435,10 @@ it('caches a no-op protected-pressure verdict without touching IndexedDB or drop
 
 it.each<[string, (advanceNow: (ms: number) => void) => Promise<void> | void]>([
   ['focus changes', () => store.setEvictionProtectedRoomIds([])],
-  ['downloading rooms change', () => store.setEvictionDownloadingRoomIds(session, ['room-other'])],
+  [
+    'volatile download protection is dropped',
+    () => store.setEvictionDownloadingRoomIds(session, []),
+  ],
   ['room pin changes', () => store.setRoomAttachmentPinned(session, 'room-pinned', false)],
   [
     'room cache is cleared',
@@ -429,14 +447,16 @@ it.each<[string, (advanceNow: (ms: number) => void) => Promise<void> | void]>([
     },
   ],
   ['verdict TTL expires', (advanceNow) => advanceNow(1)],
-  ['budget changes', () => store.__setCacheStoreByteBudgetForTests(2)],
+  ['budget is lowered', () => store.__setCacheStoreByteBudgetForTests(0.5)],
 ])('reruns eviction after %s', async (_reason, trigger) => {
   let now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   await saveText('room-focused', 1);
   await saveText('room-pinned', 2);
+  await saveText('room-downloading', 3);
   await store.runCacheEvictionIfOverBudget(session);
   await store.setRoomAttachmentPinned(session, 'room-pinned', true);
+  store.setEvictionDownloadingRoomIds(session, ['room-downloading']);
   store.setEvictionProtectedRoomIds(['room-focused']);
   store.__setCacheStoreByteBudgetForTests(1);
   const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
@@ -469,6 +489,111 @@ it('evicts once protection is lifted after a cached verdict', async () => {
     evictedRoomIds: ['room-focused'],
   });
   expect(await hasText('room-focused')).toBe(false);
+});
+
+it('expires a proof when its recent-open protection expires, even before the verdict TTL', async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now - EVICTION_RECENT_OPEN_WINDOW_MS + 1);
+  await save('recent', 'room-recent');
+  await store.noteRoomOpened(session, 'room-recent');
+  clock.mockReturnValue(now);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+  clock.mockReturnValue(now + 1);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    evictedMxcUris: ['mxc://test/recent'],
+    underPressure: false,
+  });
+});
+
+it('keeps a proof on added download protection and overlapping focus loss, but not on the last release', async () => {
+  await save('focused', 'room-focused');
+  store.setEvictionProtectedRoomIds(['room-focused']);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  await store.runCacheEvictionIfOverBudget(session);
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+  store.setEvictionDownloadingRoomIds(session, ['room-focused', 'room-unrelated']);
+  store.setEvictionProtectedRoomIds([]);
+  store.setEvictionDownloadingRoomIds(session, ['room-focused']);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+  expect(transaction).not.toHaveBeenCalled();
+  store.setEvictionDownloadingRoomIds(session, []);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    evictedMxcUris: ['mxc://test/focused'],
+    underPressure: false,
+  });
+});
+
+it('reclaims a new cold optional attachment despite a previous protected-pressure proof', async () => {
+  await save('protected', 'room-pinned');
+  await store.setRoomAttachmentPinned(session, 'room-pinned', true);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  await store.runCacheEvictionIfOverBudget(session);
+  await save('cold', 'room-cold');
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    evictedMxcUris: ['mxc://test/cold'],
+    underPressure: true,
+  });
+});
+
+it('rechecks a proof after a same-count scaled picture replacement', async () => {
+  const mxcUri = 'mxc://test/scaled';
+  const owner = { roomId: 'room-pinned', eventId: '$picture', revisionTs: 1 };
+  await saveAttachmentOwner(session, owner.roomId, owner.eventId, 1, [
+    { mxcUri, essential: false },
+  ]);
+  const put = (size: number) =>
+    putCachedScaledPicture(
+      session,
+      {
+        mxcUri,
+        bytes: new ArrayBuffer(size),
+        mimeType: 'image/jpeg',
+      },
+      owner
+    );
+  expect(await put(2000)).toBe(true);
+  await store.setRoomAttachmentPinned(session, owner.roomId, true);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+  expect(await put(20)).toBe(true);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: false });
+});
+
+it('reclaims shared media after its protected owner is pruned with no change in media bytes', async () => {
+  await saveAttachmentOwner(session, 'room-pinned', '$picture', 1, [
+    { mxcUri: 'mxc://test/shared', essential: false },
+  ]);
+  await save('shared', 'room-cold');
+  await store.setRoomAttachmentPinned(session, 'room-pinned', true);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+  await saveAttachmentOwner(session, 'room-pinned', '$picture', 2, [], undefined, {
+    redacted: true,
+  });
+  expect((await store.readSessionCachedByteBreakdown(session))?.mediaBytes).toBe(2000);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    evictedMxcUris: ['mxc://test/shared'],
+    underPressure: false,
+  });
+});
+
+it('invalidates a proof on session revocation and does not reuse it after database deletion', async () => {
+  await save('protected', 'room-pinned');
+  await store.setRoomAttachmentPinned(session, 'room-pinned', true);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  const db = await store.openCacheStore(session);
+  await store.runCacheEvictionIfOverBudget(session);
+  store.revokeCacheStoreWrites(session);
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ underPressure: true });
+  expect(transaction).toHaveBeenCalled();
+  await store.deleteCacheStoreDb(session);
+  expect(await store.openCacheStore(session)).not.toBe(db);
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+    bytesBefore: 0,
+    underPressure: false,
+  });
 });
 
 it('does not cache pressure that is not caused by protected bytes', async () => {
@@ -976,10 +1101,14 @@ it('self-heals drifted summary bytes when reclaimOptionalMedia runs without evic
 
   store.setEvictionProtectedRoomIds(['room-focused']);
   store.__setCacheStoreByteBudgetForTests(1000);
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
     evictedMxcUris: [],
     underPressure: true,
   });
+  expect(
+    transaction.mock.calls.filter(([, mode]) => mode === 'readwrite').map(([stores]) => stores)
+  ).toEqual([ATTACHMENTS_STORE]);
 
   store.__setCacheStoreByteBudgetForTests(3000);
   const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');

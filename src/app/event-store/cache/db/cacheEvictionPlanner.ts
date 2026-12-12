@@ -1,0 +1,294 @@
+import {
+  getAttachmentRevision,
+  isRoomInUse,
+  noteEvictionAttachmentMutation,
+} from './cacheEvictionProof';
+import {
+  adjustAttachmentBytesSummary,
+  repairAttachmentBytesSummary,
+} from './cacheStoreAttachmentBytes';
+import {
+  readStoreRows,
+  requestResult,
+  scanIndexKeyPages,
+  transactionComplete,
+  yieldMacrotask,
+} from './cacheStorePages';
+import { attachmentOwnerUri, isScaledPictureKey } from './cacheStoreScaledPictures';
+import {
+  ATTACHMENT_BYTES_SUMMARY_KEY,
+  ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
+  ATTACHMENTS_STORE,
+  ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
+  ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
+  ATTACHMENT_REFERENCES_STORE,
+  EVICTION_RECENT_OPEN_WINDOW_MS,
+  META_STORE,
+  ROOM_LEDGER_STORE,
+  type CachedAttachmentBytesSummaryRecord,
+  type CachedAttachmentRecord,
+  type CachedAttachmentReferenceRecord,
+  type CachedMetaRecord,
+  type CachedRoomLedgerRecord,
+} from './cacheStoreSchema';
+
+const MEDIA_STORES = [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE];
+const EVICTION_BATCH_SIZE = 16;
+type Candidate = Pick<CachedAttachmentRecord, 'mxcUri' | 'lastAccessedAt' | 'byteLength'>;
+export const roomMetaRange = (roomId: string): IDBKeyRange =>
+  IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`);
+const recencyExpiry = (openedAt: number): number => openedAt + EVICTION_RECENT_OPEN_WINDOW_MS;
+
+/** Re-read durable protection inside the transaction that can delete the data. */
+export const readRoomProtection = async (txn: IDBTransaction, roomId: string): Promise<boolean> => {
+  const [ledger, meta] = await Promise.all([
+    requestResult<CachedRoomLedgerRecord | undefined>(
+      txn.objectStore(ROOM_LEDGER_STORE).get(roomId)
+    ),
+    requestResult<CachedMetaRecord[]>(txn.objectStore(META_STORE).getAll(roomMetaRange(roomId))),
+  ]);
+  return (
+    ledger?.pinned === true || meta.some((row) => recencyExpiry(row.lastOpenedTs ?? 0) > Date.now())
+  );
+};
+
+/** Plan against bounded readonly snapshots. Every candidate is advisory until rechecked. */
+export const planEviction = async (
+  sessionId: string,
+  db: IDBDatabase,
+  volatileOnlyRoomIds: Set<string>
+) => {
+  const revision = getAttachmentRevision(db);
+  const ledger = await readStoreRows<CachedRoomLedgerRecord>(
+    db,
+    ROOM_LEDGER_STORE,
+    (row) => row.roomId
+  );
+  const lastOpened = new Map<string, number>();
+  const meta = await readStoreRows<CachedMetaRecord>(db, META_STORE, (row) => row.metaKey);
+  for (const { roomId, lastOpenedTs = 0 } of meta) {
+    if (lastOpenedTs > (lastOpened.get(roomId) ?? 0)) lastOpened.set(roomId, lastOpenedTs);
+  }
+  const now = Date.now();
+  const durable = new Set(ledger.filter(({ pinned }) => pinned).map(({ roomId }) => roomId));
+  let earliestExpiry = Infinity;
+  for (const [roomId, ts] of lastOpened) {
+    if (durable.has(roomId) || recencyExpiry(ts) <= now) continue;
+    durable.add(roomId);
+    earliestExpiry = Math.min(earliestExpiry, recencyExpiry(ts));
+  }
+
+  let durableProtectedBytes = 0;
+  let totalProtectedBytes = 0;
+  const protect = (roomIds: readonly string[], bytes: number): boolean => {
+    if (roomIds.some((id) => durable.has(id))) {
+      durableProtectedBytes += bytes;
+      totalProtectedBytes += bytes;
+      return true;
+    }
+    const active = roomIds.filter((id) => isRoomInUse(sessionId, id));
+    if (!active.length) return false;
+    active.forEach((id) => volatileOnlyRoomIds.add(id));
+    totalProtectedBytes += bytes;
+    return true;
+  };
+  let textBytes = 0;
+  for (const { roomId, approxBytes } of ledger) {
+    textBytes += approxBytes;
+    if (approxBytes > 0) protect([roomId], approxBytes);
+  }
+
+  const candidates: Candidate[] = [];
+  const totals = { totalBytes: 0, count: 0 };
+  let persisted: CachedAttachmentBytesSummaryRecord | undefined;
+  await scanIndexKeyPages(
+    db,
+    MEDIA_STORES,
+    ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
+    async (txn, page) => {
+      const blobs = txn.objectStore(ATTACHMENTS_STORE);
+      const refs = txn
+        .objectStore(ATTACHMENT_REFERENCES_STORE)
+        .index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX);
+      const summary =
+        totals.count === 0
+          ? requestResult<CachedAttachmentBytesSummaryRecord | undefined>(
+              blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)
+            )
+          : Promise.resolve(persisted);
+      const owners = new Map(
+        [...new Set(page.map(({ primaryKey }) => attachmentOwnerUri(primaryKey as string)))].map(
+          (uri) => [uri, requestResult<CachedAttachmentReferenceRecord[]>(refs.getAll(uri))]
+        )
+      );
+      const [, planned] = await Promise.all([
+        summary.then((record) => {
+          persisted = record;
+        }),
+        Promise.all(
+          page.map(async ({ key, primaryKey }) => {
+            const mxcUri = primaryKey as string;
+            const [lastAccessedAt, byteLength] = key as [number, number];
+            totals.totalBytes += byteLength;
+            totals.count += 1;
+            const rows = await owners.get(attachmentOwnerUri(mxcUri))!;
+            if (
+              protect(
+                rows.map(({ roomId }) => roomId),
+                byteLength
+              ) ||
+              rows.some(({ essential }) => essential)
+            )
+              return undefined;
+            // Unowned essential bodies have no reference that could screen them out.
+            if (
+              !rows.length &&
+              (await requestResult<CachedAttachmentRecord | undefined>(blobs.get(mxcUri)))
+                ?.essential
+            )
+              return undefined;
+            return { mxcUri, lastAccessedAt, byteLength };
+          })
+        ),
+      ]);
+      for (const candidate of planned) if (candidate) candidates.push(candidate);
+    }
+  );
+  if (persisted?.totalBytes !== totals.totalBytes || persisted.count !== totals.count) {
+    // An empty store needs no summary, and a no-op plan needs no write unless the summary drifted.
+    if (persisted || totals.count) await repairAttachmentBytesSummary(db, totals, revision);
+  }
+  return {
+    candidates,
+    revision,
+    bytes: textBytes + totals.totalBytes,
+    ledger,
+    lastOpened,
+    durable,
+    earliestExpiry,
+    durableProtectedBytes,
+    totalProtectedBytes,
+  };
+};
+
+type Plan = Awaited<ReturnType<typeof planEviction>>;
+
+export const readRoomEvictionOrder = async (
+  sessionId: string,
+  db: IDBDatabase,
+  plan: Plan
+): Promise<string[]> => {
+  const activity = new Map(plan.ledger.map((row) => [row.roomId, row.lastActivityTs]));
+  const ids = new Set(activity.keys());
+  // A room whose last event was deleted can still own attachments, even without a ledger row.
+  await scanIndexKeyPages(
+    db,
+    [ATTACHMENT_REFERENCES_STORE],
+    ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
+    (_txn, page) => {
+      for (const { key } of page) ids.add(key as string);
+    },
+    true
+  );
+  return [...ids]
+    .filter((id) => !plan.durable.has(id) && !isRoomInUse(sessionId, id))
+    .sort(
+      (a, b) =>
+        (plan.lastOpened.get(a) ?? 0) - (plan.lastOpened.get(b) ?? 0) ||
+        (activity.get(a) ?? 0) - (activity.get(b) ?? 0)
+    );
+};
+
+/** Short commits recheck current blobs and owners, including the owners of scaled copies. */
+export const reclaimOptionalMedia = async (
+  sessionId: string,
+  db: IDBDatabase,
+  plan: Plan,
+  target: number
+) => {
+  let bytesAfter = plan.bytes;
+  const evictedMxcUris: string[] = [];
+  let replan = false;
+  let revision = plan.revision;
+  for (
+    let offset = 0;
+    offset < plan.candidates.length && bytesAfter > target;
+    offset += EVICTION_BATCH_SIZE
+  ) {
+    // A same-size replacement can share the indexed timestamp. Don't use the old plan for it.
+    if (getAttachmentRevision(db) !== revision) break;
+    const txn = db.transaction([...MEDIA_STORES, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
+    const done = transactionComplete(txn);
+    const blobs = txn.objectStore(ATTACHMENTS_STORE);
+    const refs = txn.objectStore(ATTACHMENT_REFERENCES_STORE);
+    const byAttachment = refs.index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX);
+    const protectedRooms = new Map<string, Promise<boolean>>();
+    const durableProtection = (roomId: string) => {
+      let protection = protectedRooms.get(roomId);
+      if (!protection) {
+        protection = readRoomProtection(txn, roomId);
+        protectedRooms.set(roomId, protection);
+      }
+      return protection;
+    };
+    const write = async () => {
+      let freed = 0;
+      let count = 0;
+      for (const { mxcUri, lastAccessedAt, byteLength } of plan.candidates.slice(
+        offset,
+        offset + EVICTION_BATCH_SIZE
+      )) {
+        if (bytesAfter - freed <= target || getAttachmentRevision(db) !== revision) break;
+        // eslint-disable-next-line no-await-in-loop
+        const [cached, owners] = await Promise.all([
+          requestResult<CachedAttachmentRecord | undefined>(blobs.get(mxcUri)),
+          requestResult<CachedAttachmentReferenceRecord[]>(
+            byAttachment.getAll(attachmentOwnerUri(mxcUri))
+          ),
+        ]);
+        if (!cached || cached.essential || owners.some((row) => row.essential)) continue;
+        if (cached.lastAccessedAt !== lastAccessedAt || cached.byteLength !== byteLength) {
+          replan = true;
+          continue;
+        }
+        const roomIds = [...new Set(owners.map((row) => row.roomId))];
+        // eslint-disable-next-line no-await-in-loop
+        const durable = (await Promise.all(roomIds.map(durableProtection))).some(Boolean);
+        if (durable || roomIds.some((id) => isRoomInUse(sessionId, id))) {
+          replan = true;
+          continue;
+        }
+        if (getAttachmentRevision(db) !== revision) break;
+        blobs.delete(mxcUri);
+        if (!isScaledPictureKey(mxcUri))
+          owners.forEach((row) => refs.put({ ...row, byteLength: 0, status: 'missing' }));
+        freed += cached.byteLength;
+        count += 1;
+        evictedMxcUris.push(mxcUri);
+      }
+      adjustAttachmentBytesSummary(blobs, -freed, -count);
+      return freed;
+    };
+    const guardedWrite = write().catch((error: unknown) => {
+      try {
+        txn.abort();
+      } catch {
+        /* A failed request may already have aborted it. */
+      }
+      throw error;
+    });
+    // eslint-disable-next-line no-await-in-loop
+    const [, freed] = await Promise.all([done, guardedWrite]);
+    bytesAfter -= freed;
+    if (freed > 0) {
+      const unchanged = getAttachmentRevision(db) === revision;
+      noteEvictionAttachmentMutation(db, false);
+      if (unchanged) revision = getAttachmentRevision(db);
+    }
+    if (offset + EVICTION_BATCH_SIZE < plan.candidates.length && bytesAfter > target) {
+      // eslint-disable-next-line no-await-in-loop
+      await yieldMacrotask();
+    }
+  }
+  return { bytesAfter, evictedMxcUris, replan };
+};

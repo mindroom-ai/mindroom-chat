@@ -1,5 +1,12 @@
 import { getSessionScopedStorageKey } from '../../../matrix/session/sessions';
 import {
+  forgetEvictionConnection,
+  invalidateEvictionProof,
+  registerEvictionConnection,
+  revokeAllEvictionSessions,
+  revokeEvictionSession,
+} from './cacheEvictionProof';
+import {
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_STORE,
@@ -187,9 +194,11 @@ export const openCacheStore = (
         return;
       }
 
+      registerEvictionConnection(sessionId, db);
       const stopTracing = traceCacheTransactions(db);
       stopTracingByConnection.set(db, stopTracing);
       const invalidateConnection = (versionChange: boolean) => {
+        forgetEvictionConnection(db);
         stopTracing();
         traceCacheStoreClose(versionChange);
         if (dbPromiseByName.get(dbName) === dbPromise) dbPromiseByName.delete(dbName);
@@ -241,8 +250,11 @@ export const deleteCacheStoreDb = async (sessionId: string): Promise<void> => {
   const dbName = getCacheStoreDbName(sessionId);
   const currentDb = await dbPromiseByName.get(dbName)?.catch(() => undefined);
   // Closing it here fires no close event, so its trace stops here too.
-  if (currentDb) stopTracingByConnection.get(currentDb)?.();
-  currentDb?.close();
+  if (currentDb) {
+    stopTracingByConnection.get(currentDb)?.();
+    forgetEvictionConnection(currentDb);
+    currentDb.close();
+  }
   dbPromiseByName.delete(dbName);
   await deleteIndexedDb(dbName);
 };
@@ -296,18 +308,26 @@ export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): bool
     (writeGenerationByRoom.get(roomLeaseKey(lease.sessionId, lease.roomId)) ?? 0) ===
       lease.roomGeneration);
 
-export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
+/** An eviction pass already accounts for the room it clears; don't dirty its own plan. */
+export const revokeRoomCacheStoreWritesForEviction = (sessionId: string, roomId: string): void => {
   const key = roomLeaseKey(sessionId, roomId);
   writeGenerationByRoom.set(key, (writeGenerationByRoom.get(key) ?? 0) + 1);
   revocationListeners.get(sessionId)?.forEach((listener) => listener(roomId));
 };
 
+export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
+  invalidateEvictionProof(sessionId);
+  revokeRoomCacheStoreWritesForEviction(sessionId, roomId);
+};
+
 export const revokeCacheStoreWrites = (sessionId: string): void => {
+  revokeEvictionSession(sessionId);
   writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
   revocationListeners.get(sessionId)?.forEach((listener) => listener());
 };
 
 export const revokeAllCacheStoreWrites = (): void => {
+  revokeAllEvictionSessions();
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
   });

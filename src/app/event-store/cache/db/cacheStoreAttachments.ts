@@ -29,9 +29,13 @@ import {
   type CachedAttachmentRecord,
   type CachedAttachmentReferenceRecord,
 } from './cacheStoreSchema';
-import { invalidateEvictionVerdict, noteEvictionBytesFreed } from './cacheEviction';
+import {
+  invalidateEvictionProof,
+  noteEvictionAttachmentMutation,
+  noteEvictionBytesFreed,
+} from './cacheEvictionProof';
 import { adjustAttachmentBytesSummary } from './cacheStoreAttachmentBytes';
-import { deleteScaledPictures } from './cacheStoreScaledPictures';
+import { deleteScaledPictures, scaledPictureKey } from './cacheStoreScaledPictures';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
 
 export type CachedAttachmentMetadata = Omit<CachedAttachmentRecord, 'bytes'> & {
@@ -165,7 +169,7 @@ const putAttachmentTransaction = async (
       ) as Promise<CachedAttachmentReferenceRecord[]>,
     ]);
     if (options.signal?.aborted) throw abortError();
-    if (
+    const written =
       !options.eventId ||
       references.some(
         (row) =>
@@ -174,8 +178,8 @@ const putAttachmentTransaction = async (
           row.revisionTs === options.revisionTs &&
           (row.revisionId ?? '') === (options.revisionId ?? '') &&
           !row.redacted
-      )
-    ) {
+      );
+    if (written) {
       const now = Date.now();
       const record: CachedAttachmentRecord = {
         mxcUri: input.mxcUri,
@@ -233,6 +237,7 @@ const putAttachmentTransaction = async (
       );
     }
     await done;
+    if (written) noteEvictionAttachmentMutation(db);
   } catch (error) {
     abortTransaction();
     await done.catch(() => undefined);
@@ -304,12 +309,16 @@ export const getCachedAttachmentMetadata = async (
 };
 
 /** Drop unshared bytes and keep shared-byte retention derived from validated owners. */
-const pruneAttachmentBytes = async (transaction: IDBTransaction, mxcUris: Iterable<string>) => {
+const pruneAttachmentBytes = async (
+  transaction: IDBTransaction,
+  mxcUris: Iterable<string>,
+  removedUris = new Set(mxcUris)
+) => {
   const refs = transaction.objectStore(ATTACHMENT_REFERENCES_STORE);
   const blobs = transaction.objectStore(ATTACHMENTS_STORE);
   const unowned: string[] = [];
   let freedBytes = 0;
-  let becameOptional = false;
+  let eligibilityChanged = false;
   for (const mxcUri of new Set(mxcUris)) {
     if (!mxcUri) continue;
     const cached = (await requestResult(blobs.get(mxcUri))) as CachedAttachmentRecord | undefined;
@@ -317,6 +326,11 @@ const pruneAttachmentBytes = async (transaction: IDBTransaction, mxcUris: Iterab
       refs.index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX).getAll(mxcUri)
     )) as CachedAttachmentReferenceRecord[];
     if (!remaining.length) unowned.push(mxcUri);
+    if (remaining.length && removedUris.has(mxcUri)) {
+      // A scaled copy can lose a protected owner even without the original blob.
+      eligibilityChanged ||=
+        !!cached || (await requestResult(blobs.count(scaledPictureKey(mxcUri)))) > 0;
+    }
     if (!cached) continue;
     const essential = remaining.some((row) => row.essential && row.status === 'cached');
     if (!remaining.length) {
@@ -325,17 +339,21 @@ const pruneAttachmentBytes = async (transaction: IDBTransaction, mxcUris: Iterab
       adjustAttachmentBytesSummary(blobs, -cached.byteLength, -1, mxcUri);
     } else if (cached.essential !== essential) {
       blobs.put({ ...cached, essential });
-      if (!essential) becameOptional = true;
+      if (!essential) eligibilityChanged = true;
     }
   }
   // A picture's scaled copy goes with its last reference, saved bytes or not.
   freedBytes += await deleteScaledPictures(blobs, unowned);
-  if (becameOptional) {
-    transaction.addEventListener('complete', () => invalidateEvictionVerdict(), { once: true });
-  } else if (freedBytes > 0) {
-    transaction.addEventListener('complete', () => noteEvictionBytesFreed(freedBytes), {
-      once: true,
-    });
+  if (eligibilityChanged || freedBytes > 0) {
+    // Run before the writer’s oncomplete can release a caller to consult its proof.
+    transaction.addEventListener(
+      'complete',
+      () => {
+        noteEvictionAttachmentMutation(transaction.db, eligibilityChanged);
+        if (!eligibilityChanged) noteEvictionBytesFreed(transaction.db, freedBytes);
+      },
+      { capture: true, once: true }
+    );
   }
 };
 
@@ -466,7 +484,8 @@ export const replaceCachedAttachmentReferences = async (
   }
   await pruneAttachmentBytes(
     transaction,
-    [...removed, ...entries].map((row) => row.mxcUri)
+    [...removed, ...entries].map((row) => row.mxcUri),
+    new Set(removed.map((row) => row.mxcUri))
   );
 };
 
@@ -563,8 +582,10 @@ export const setRoomAttachmentPinned = async (
     const transaction = db.transaction(ROOM_LEDGER_STORE, 'readwrite');
     const ledger = transaction.objectStore(ROOM_LEDGER_STORE);
     const request = ledger.get(roomId);
+    let changed = false;
     request.onsuccess = () => {
       const previous = request.result as CachedRoomLedgerRecord | undefined;
+      changed = (previous?.pinned ?? false) !== pinned;
       ledger.put({
         ...previous,
         roomId,
@@ -575,7 +596,7 @@ export const setRoomAttachmentPinned = async (
       });
     };
     transaction.oncomplete = () => {
-      invalidateEvictionVerdict(sessionId);
+      if (changed) invalidateEvictionProof(sessionId);
       resolve();
     };
     transaction.onerror = () => reject(transaction.error);

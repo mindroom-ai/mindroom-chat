@@ -17,6 +17,8 @@ import {
 } from '../../../matrix/eventRevision';
 import { getCachedPaginationToken, mergeCachedPaginationTokens } from '../eventCacheTokenUtils';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
+import { holdEvictionOpenStamp } from './cacheEvictionProof';
+import { yieldMacrotask } from './cacheStorePages';
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -780,10 +782,6 @@ const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>):
 
 export const PAGE_SIZE = 32;
 const THREAD_ROOT_CURSOR_PAGE_SIZE = 8;
-export const yieldMacrotask = (): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
 
 /** Resolve events without knowing their thread. Duplicate scope copies use the
  * same revision/tombstone merge as normal persistence, never scope precedence. */
@@ -1987,7 +1985,7 @@ export const deleteThreadEventsFromCache = (
 type OpenStamp = { roomId: string; scope: string; openedTs: number; lease: CacheStoreWriteLease };
 const pendingOpenStamps = new Map<
   string,
-  { entries: Map<string, OpenStamp>; committed: Promise<void> }
+  { entries: Map<string, OpenStamp>; holds: Map<string, () => void>; committed: Promise<void> }
 >();
 
 const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp>) => {
@@ -2024,14 +2022,21 @@ const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly st
   let pending = pendingOpenStamps.get(sessionId);
   if (!pending) {
     const entries = new Map<string, OpenStamp>();
-    const committed = enqueueCacheWrite(sessionId, () => {
+    const holds = new Map<string, () => void>();
+    const committed = enqueueCacheWrite(sessionId, async () => {
       pendingOpenStamps.delete(sessionId);
-      return drainOpenStamps(sessionId, entries);
+      try {
+        await drainOpenStamps(sessionId, entries);
+      } finally {
+        holds.forEach((release) => release());
+      }
     });
-    pending = { entries, committed };
+    pending = { entries, holds, committed };
     pendingOpenStamps.set(sessionId, pending);
   }
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  if (!pending.holds.has(roomId))
+    pending.holds.set(roomId, holdEvictionOpenStamp(sessionId, roomId));
   const openedTs = Date.now();
   for (const scope of scopes) {
     const key = buildMetaKey(roomId, scope);

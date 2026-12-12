@@ -1,0 +1,176 @@
+import type { EvictionResult } from './cacheEviction';
+import { getCacheStoreByteBudget } from './cacheStoreSchema';
+
+type Protection = {
+  durableProtectedBytes: number;
+  totalProtectedBytes: number;
+  volatileOnlyRoomIds: Set<string>;
+};
+type Proof = Protection & {
+  db: IDBDatabase;
+  revision: number;
+  budget: number;
+  expiresAt: number;
+  result: EvictionResult;
+};
+type Session = {
+  db?: IDBDatabase;
+  revision: number;
+  attachmentRevision: number;
+  proof?: Proof;
+  planning?: Set<string>;
+  downloading: Set<string>;
+  pendingOpens: Map<string, number>;
+};
+const sessions = new Map<string, Session>();
+const connectionSessions = new WeakMap<IDBDatabase, Session>();
+const sessionFor = (id: string): Session => {
+  let session = sessions.get(id);
+  if (!session) {
+    session = {
+      revision: 0,
+      attachmentRevision: 0,
+      downloading: new Set(),
+      pendingOpens: new Map(),
+    };
+    sessions.set(id, session);
+  }
+  return session;
+};
+const invalidate = (session: Session): void => {
+  session.revision += 1;
+  delete session.proof;
+};
+export const invalidateEvictionProof = (sessionId: string): void =>
+  invalidate(sessionFor(sessionId));
+const revoke = (session: Session): void => {
+  session.attachmentRevision += 1;
+  invalidate(session);
+};
+export const revokeEvictionSession = (sessionId: string): void => revoke(sessionFor(sessionId));
+export const revokeAllEvictionSessions = (): void => sessions.forEach(revoke);
+
+export const registerEvictionConnection = (sessionId: string, db: IDBDatabase): void => {
+  const session = sessionFor(sessionId);
+  session.db = db;
+  connectionSessions.set(db, session);
+  invalidate(session);
+};
+export const forgetEvictionConnection = (db: IDBDatabase): void => {
+  const session = connectionSessions.get(db);
+  if (!session || session.db !== db) return;
+  delete session.db;
+  invalidate(session);
+};
+const currentSession = (db: IDBDatabase): Session | undefined => {
+  const session = connectionSessions.get(db);
+  return session?.db === db ? session : undefined;
+};
+export const getAttachmentRevision = (db: IDBDatabase): number | undefined =>
+  currentSession(db)?.attachmentRevision;
+
+export const noteEvictionAttachmentMutation = (db: IDBDatabase, external = true): void => {
+  const session = currentSession(db);
+  if (!session) return;
+  session.attachmentRevision += 1;
+  if (external) invalidate(session);
+};
+
+/** Subtract a conservative upper bound on protected bytes lost, for this connection only. */
+export const noteEvictionBytesFreed = (db: IDBDatabase | undefined, freedBytes: number): void => {
+  const session = db && currentSession(db);
+  if (!session || !(freedBytes > 0)) return;
+  session.revision += 1;
+  const { proof } = session;
+  if (!proof) return;
+  proof.durableProtectedBytes = Math.max(0, proof.durableProtectedBytes - freedBytes);
+  proof.totalProtectedBytes -= freedBytes;
+  if (proof.totalProtectedBytes <= proof.budget) delete session.proof;
+  else proof.revision = session.revision;
+};
+
+export const getEvictionProof = (sessionId: string): EvictionResult | undefined => {
+  const session = sessions.get(sessionId);
+  const proof = session?.proof;
+  if (!proof) return undefined;
+  if (
+    proof.db === session.db &&
+    proof.revision === session.revision &&
+    proof.budget === getCacheStoreByteBudget() &&
+    Date.now() < proof.expiresAt
+  )
+    return proof.result;
+  delete session.proof;
+  return undefined;
+};
+
+export const beginEvictionProof = (sessionId: string, db: IDBDatabase) => {
+  const session = sessionFor(sessionId);
+  const { revision } = session;
+  const volatileOnlyRoomIds = new Set<string>();
+  session.planning = volatileOnlyRoomIds;
+  const current = () => session.db === db && session.revision === revision;
+  return {
+    current,
+    volatileOnlyRoomIds,
+    install: (data: Omit<Proof, 'db' | 'revision' | 'volatileOnlyRoomIds'>) => {
+      if (current() && Date.now() < data.expiresAt)
+        session.proof = { ...data, db, revision, volatileOnlyRoomIds };
+    },
+    finish: () => {
+      delete session.planning;
+    },
+  };
+};
+
+let focused = new Set<string>();
+const inUse = (session: Session, roomId: string): boolean =>
+  focused.has(roomId) || session.downloading.has(roomId) || session.pendingOpens.has(roomId);
+export const isRoomInUse = (sessionId: string, roomId: string): boolean =>
+  inUse(sessionFor(sessionId), roomId);
+const dropVolatileProtection = (session: Session, roomId: string): void => {
+  if (
+    !inUse(session, roomId) &&
+    (session.planning?.has(roomId) || session.proof?.volatileOnlyRoomIds.has(roomId))
+  )
+    invalidate(session);
+};
+export const setEvictionProtectedRoomIds = (roomIds: readonly string[]): void => {
+  const previous = focused;
+  focused = new Set(roomIds);
+  for (const roomId of previous)
+    if (!focused.has(roomId))
+      sessions.forEach((session) => dropVolatileProtection(session, roomId));
+};
+export const getEvictionProtectedRoomIds = (): string[] => [...focused];
+export const setEvictionDownloadingRoomIds = (
+  sessionId: string,
+  roomIds: readonly string[]
+): void => {
+  const session = sessionFor(sessionId);
+  const previous = session.downloading;
+  session.downloading = new Set(roomIds);
+  for (const roomId of previous) dropVolatileProtection(session, roomId);
+};
+
+/** Queued stamps protect immediately, but are not durable until committed to meta. */
+export const holdEvictionOpenStamp = (sessionId: string, roomId: string): (() => void) => {
+  const session = sessionFor(sessionId);
+  const holds = session.pendingOpens;
+  holds.set(roomId, (holds.get(roomId) ?? 0) + 1);
+  return () => {
+    const count = (holds.get(roomId) ?? 1) - 1;
+    if (count) holds.set(roomId, count);
+    else holds.delete(roomId);
+    dropVolatileProtection(session, roomId);
+  };
+};
+
+export const resetEvictionProofsForTests = (): void => {
+  for (const session of sessions.values()) {
+    revoke(session);
+    delete session.db;
+  }
+  sessions.clear();
+  focused.clear();
+};

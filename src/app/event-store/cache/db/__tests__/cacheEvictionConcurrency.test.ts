@@ -1,0 +1,269 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as deepTrace from '../../../../diagnostics/deepTrace';
+import * as store from '../index';
+import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ROOM_SCOPE } from '../cacheStoreSchema';
+
+const { ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE } = store;
+
+const session = 'eviction-concurrency';
+const attachment = (id: string, size = 2000) => ({
+  mxcUri: `mxc://test/${id}`,
+  bytes: new ArrayBuffer(size),
+  mimeType: 'image/png',
+});
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  store.resetCacheStoreForTesting();
+  store.__resetEvictionForTests();
+});
+afterEach(() => {
+  store.__setCacheStoreByteBudgetForTests(undefined);
+  vi.restoreAllMocks();
+});
+
+const saveThread = (roomId: string, eventId: string, ts: number) =>
+  store.saveThreadEventsToCacheCommitted(
+    session,
+    roomId,
+    '$root',
+    [{ event_id: eventId, type: 'm.room.message', origin_server_ts: ts, content: {} }],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    'partial',
+    undefined,
+    [{ roomId, eventId, revisionTs: ts, attachments: [] }]
+  );
+
+it('reuses one pressure proof through ten recent-room focus transitions alongside thread IO', async () => {
+  const rooms = ['room-a', 'room-b'];
+  await Promise.all(
+    rooms.map(async (roomId) => {
+      await store.putCachedAttachment(session, attachment(roomId), { roomId });
+      await store.noteRoomOpened(session, roomId);
+    })
+  );
+  await store.runCacheEvictionIfOverBudget(session);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+  for (let i = 0; i < 10; i += 1) {
+    const roomId = rooms[i % rooms.length]!;
+    const eventId = `$reply-${i}`;
+    const ts = i + 1;
+    store.setEvictionProtectedRoomIds([]);
+    store.setEvictionProtectedRoomIds([roomId]);
+    const eviction = store.runCacheEvictionIfOverBudget(session);
+    const stamp = store.noteRoomOpened(session, roomId, '$root');
+    const save = saveThread(roomId, eventId, ts);
+    const read = store.loadLatestCachedThreadEvents(session, roomId, '$root', 10);
+    // eslint-disable-next-line no-await-in-loop
+    const [pressure, , committed] = await Promise.all([eviction, stamp, save, read]);
+    expect(committed).toBe(true);
+    expect(pressure).toMatchObject({ underPressure: true, evictedMxcUris: [] });
+  }
+
+  const readwrites = transaction.mock.calls.flatMap(([names, mode]) =>
+    mode === 'readwrite' && Array.isArray(names) ? [names] : []
+  );
+  expect(readwrites.filter((names) => names.length === 6)).toHaveLength(10);
+  expect.soft(readwrites.filter((names) => names.length === 4)).toHaveLength(0);
+  expect
+    .soft(trace.mock.calls.filter(([name]) => name === 'storage.cache.eviction'))
+    .toHaveLength(1);
+});
+
+const afterFirstMediaPage = (after: () => void) => {
+  const original = IDBIndex.prototype.openKeyCursor;
+  let attached = false;
+  return vi.spyOn(IDBIndex.prototype, 'openKeyCursor').mockImplementation(function cursor(
+    this: IDBIndex,
+    ...args: Parameters<IDBIndex['openKeyCursor']>
+  ) {
+    const txn = this.objectStore.transaction;
+    if (
+      !attached &&
+      this.name === ATTACHMENTS_BY_ACCESS_BYTES_INDEX &&
+      txn.mode === 'readonly' &&
+      txn.objectStoreNames.contains(ATTACHMENT_REFERENCES_STORE)
+    ) {
+      attached = true;
+      txn.addEventListener('complete', after, { once: true });
+    }
+    return original.apply(this, args);
+  });
+};
+
+it('pages legacy seeding and media planning across equal index keys, allowing thread IO and bounded deletes', async () => {
+  const db = (await store.openCacheStore(session))!;
+  await new Promise<void>((resolve, reject) => {
+    const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+    for (let i = 0; i < 520; i += 1) {
+      txn.objectStore(ATTACHMENTS_STORE).put({
+        ...attachment(`a-${String(i).padStart(3, '0')}`, 10),
+        byteLength: 10,
+        essential: false,
+        storedAt: 1,
+        lastAccessedAt: 1,
+      } satisfies store.CachedAttachmentRecord);
+    }
+    txn.oncomplete = () => resolve();
+    txn.onabort = () => reject(txn.error);
+  });
+  const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');
+  expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 5200 });
+  expect(
+    keyCursor.mock.contexts.filter(
+      (index) => (index as IDBIndex).name === ATTACHMENTS_BY_ACCESS_BYTES_INDEX
+    )
+  ).toHaveLength(3);
+  keyCursor.mockRestore();
+
+  let threadIO: Promise<unknown> | undefined;
+  let threadCommitted = false;
+  const mediaCursor = afterFirstMediaPage(() => {
+    threadIO = saveThread('thread-room', '$reply', 1).then(async (saved) => {
+      threadCommitted = saved;
+      return (await store.loadLatestCachedThreadEvents(session, 'thread-room', '$root', 10)).events;
+    });
+  });
+  const deletesPerCommit = new Map<IDBTransaction, number>();
+  const originalDelete = IDBObjectStore.prototype.delete;
+  vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function remove(
+    this: IDBObjectStore,
+    key: IDBValidKey | IDBKeyRange
+  ) {
+    if (this.name === ATTACHMENTS_STORE) {
+      expect(threadCommitted).toBe(true);
+      deletesPerCommit.set(this.transaction, (deletesPerCommit.get(this.transaction) ?? 0) + 1);
+    }
+    return originalDelete.call(this, key);
+  });
+  store.__setCacheStoreByteBudgetForTests(5000);
+  const result = await store.runCacheEvictionIfOverBudget(session);
+  expect(
+    mediaCursor.mock.contexts.filter(
+      (index) => (index as IDBIndex).name === ATTACHMENTS_BY_ACCESS_BYTES_INDEX
+    )
+  ).toHaveLength(3);
+  expect(await threadIO).toEqual([expect.objectContaining({ event_id: '$reply' })]);
+  expect(result.evictedMxcUris).toEqual(
+    Array.from({ length: 70 }, (_, i) => attachment(`a-${String(i).padStart(3, '0')}`).mxcUri)
+  );
+  expect([...deletesPerCommit.values()]).toEqual([16, 16, 16, 16, 6]);
+});
+
+it.each(['essential', 'protected owner', 'focused', 'pinned', 'opened'] as const)(
+  'rechecks media that becomes %s after the readonly plan',
+  async (protection) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const old = attachment('old');
+    await store.putCachedAttachment(session, old, { roomId: 'room-old' });
+    clock.mockReturnValue(now + 1);
+    await store.putCachedAttachment(session, attachment('new'), { roomId: 'room-new' });
+    await store.setRoomAttachmentPinned(session, 'room-other', true);
+    await store.runCacheEvictionIfOverBudget(session);
+    const db = (await store.openCacheStore(session))!;
+    let changed = false;
+    afterFirstMediaPage(() => {
+      changed = true;
+      if (protection === 'focused') {
+        store.setEvictionProtectedRoomIds(['room-old']);
+        return;
+      }
+      // Model a second tab: these writes do not update this tab's proof revision.
+      const txn = db.transaction(
+        [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE],
+        'readwrite'
+      );
+      if (protection === 'essential') {
+        txn.objectStore(ATTACHMENTS_STORE).put({
+          ...old,
+          byteLength: 2000,
+          essential: true,
+          storedAt: now,
+          lastAccessedAt: now,
+        } satisfies store.CachedAttachmentRecord);
+      } else if (protection === 'protected owner') {
+        txn.objectStore(ATTACHMENT_REFERENCES_STORE).put({
+          referenceKey: 'new-owner',
+          mxcUri: old.mxcUri,
+          roomId: 'room-other',
+          byteLength: 2000,
+          essential: false,
+          status: 'cached',
+          updatedAt: 1,
+        } satisfies store.CachedAttachmentReferenceRecord);
+      } else if (protection === 'pinned') {
+        txn.objectStore(ROOM_LEDGER_STORE).put({
+          roomId: 'room-old',
+          pinned: true,
+          approxBytes: 0,
+          eventCount: 0,
+          lastActivityTs: 0,
+        } satisfies store.CachedRoomLedgerRecord);
+      } else {
+        txn.objectStore(META_STORE).put({
+          metaKey: store.buildMetaKey('room-old', ROOM_SCOPE),
+          roomId: 'room-old',
+          scope: ROOM_SCOPE,
+          lastOpenedTs: Date.now(),
+          updatedAt: Date.now(),
+        } satisfies store.CachedMetaRecord);
+      }
+    });
+    store.__setCacheStoreByteBudgetForTests(3000);
+    const result = await store.runCacheEvictionIfOverBudget(session);
+    expect(changed).toBe(true);
+    expect(result).toMatchObject({
+      evictedMxcUris: ['mxc://test/new'],
+      evictedRoomIds: [],
+      underPressure: false,
+    });
+    expect(await store.loadCachedAttachment(session, old.mxcUri)).toBeDefined();
+  }
+);
+
+it('coalesces a proof invalidated during planning into one follow-up for all callers', async () => {
+  await store.putCachedAttachment(session, attachment('volatile'), { roomId: 'room-volatile' });
+  await store.runCacheEvictionIfOverBudget(session);
+  store.setEvictionProtectedRoomIds(['room-volatile']);
+  store.__setCacheStoreByteBudgetForTests(1000);
+  const trace = vi.spyOn(deepTrace, 'recordDeepTraceEvent');
+  let overlapping: Promise<unknown> | undefined;
+  // Flip protection after the planner has already classified the page, but before it can
+  // install the proof. A stale proof would hide the newly evictable blob for ten minutes.
+  const original = IDBIndex.prototype.getAll;
+  vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(function getAll(
+    this: IDBIndex,
+    ...args: Parameters<IDBIndex['getAll']>
+  ) {
+    const req = original.apply(this, args);
+    if (
+      this.objectStore.name === ATTACHMENT_REFERENCES_STORE &&
+      this.objectStore.transaction.mode === 'readonly'
+    ) {
+      this.objectStore.transaction.addEventListener(
+        'complete',
+        () => {
+          if (overlapping) return;
+          store.setEvictionProtectedRoomIds([]);
+          overlapping = store.runCacheEvictionIfOverBudget(session);
+        },
+        { once: true }
+      );
+    }
+    return req;
+  });
+  const result = await store.runCacheEvictionIfOverBudget(session);
+  expect(await overlapping).toBe(result);
+  expect(result).toMatchObject({ evictedMxcUris: ['mxc://test/volatile'], underPressure: false });
+  expect(trace.mock.calls.filter(([name]) => name === 'storage.cache.eviction')).toHaveLength(2);
+});
