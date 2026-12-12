@@ -1,3 +1,5 @@
+import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
+import type { AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
 import type { ComponentProps } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
@@ -21,7 +23,7 @@ import type {
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
@@ -89,6 +91,9 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
+  cachedRoots?: ReadonlyMap<string, AllThreadsLocalEvents>;
+  checkpointRestored?: boolean;
+  onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;
@@ -122,6 +127,9 @@ export function AllThreadsList({
   scrollMemory,
   scrollMemoryKey,
   isSettled,
+  cachedRoots,
+  checkpointRestored,
+  onViewport,
   filterScopeKey = '',
   ignoredFilter,
   onOpenThread,
@@ -130,6 +138,7 @@ export function AllThreadsList({
 }: AllThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const unreachable = useHomeserverUnreachable(mx) && appWide;
   const store = useStore();
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
@@ -206,22 +215,17 @@ export function AllThreadsList({
     const entry = entryByKey.get(id);
     return !!entry && roomsById.has(entry.roomId);
   };
-  const notice = (
-    <>
-      {showLoading && <AllThreadsNotice message={t('spaceThreads.loading')} loading />}
-      {emptyKey && (
-        <AllThreadsNotice
-          message={t(
-            appWide && emptyKey === 'no-rooms'
-              ? 'allThreads.empty.noRooms'
-              : appWide && emptyKey === 'no-threads'
-                ? 'threadsPage.noThreads'
-                : EMPTY_MESSAGE_KEYS[emptyKey]
-          )}
-          emptyKey={emptyKey}
-        />
-      )}
-    </>
+  const emptyMessage =
+    emptyKey &&
+    (appWide && emptyKey === 'no-rooms'
+      ? 'allThreads.empty.noRooms'
+      : appWide && emptyKey === 'no-threads'
+        ? 'threadsPage.noThreads'
+        : EMPTY_MESSAGE_KEYS[emptyKey]);
+  const notice = showLoading ? (
+    <AllThreadsNotice message={t('spaceThreads.loading')} loading />
+  ) : (
+    emptyMessage && <AllThreadsNotice message={t(emptyMessage)} emptyKey={emptyKey} />
   );
 
   return (
@@ -256,7 +260,9 @@ export function AllThreadsList({
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
       memory={scrollMemory}
-      indexPending={!isSettled}
+      indexPending={!isSettled && !checkpointRestored}
+      unreachable={unreachable}
+      onViewport={onViewport}
       pinError={pinError}
       passive={passive}
       notice={notice}
@@ -272,6 +278,7 @@ export function AllThreadsList({
           <AllThreadCardRow
             key={entry.key}
             entry={entry}
+            cachedRoot={cachedRoots?.get(entry.key)?.root}
             freeText={freeText}
             ignoredFilter={ignoredFilter}
             roomItem={roomItem}

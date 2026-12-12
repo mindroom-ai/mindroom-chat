@@ -1,11 +1,4 @@
-import {
-  MatrixEvent,
-  Room,
-  RoomEvent,
-  type IEvent,
-  type RoomEventHandlerMap,
-  type Thread,
-} from 'matrix-js-sdk';
+import { Room, RoomEvent, type RoomEventHandlerMap, type Thread } from 'matrix-js-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelRoomThreadListUpdate,
@@ -28,15 +21,17 @@ import { useSyncEngine } from '../../event-store/engine/engineContext';
 import {
   createPreferLiveEventMapper,
   loadCachedThreadRootsForRoom,
-  serializeThreadCacheEvents,
 } from '../../event-store/cache/eventRepository';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import {
   keepHeldThreadSummaries,
   readOnlyEventMapper,
 } from '../../event-store/sdk/readOnlyEventMapper';
-import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
-import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
+import {
+  getRootRevision,
+  getSavedRootRevisions,
+  persistThreadListRoot,
+} from './threadRootPersistence';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 
 /**
@@ -82,48 +77,6 @@ let lastWarmThreadList: {
   threads: Thread[];
 } | null = null;
 const EMPTY_UNREADS: ReadonlyMap<string, boolean> = new Map();
-const savedRootRevisions = new WeakMap<
-  Room,
-  { isCurrent: () => boolean; revisions: Map<string, number> }
->();
-
-/** Root revisions saved under the room's cache write lease; a cleared room cache starts over. */
-const getSavedRootRevisions = (room: Room, isCurrent: () => boolean): Map<string, number> => {
-  const saved = savedRootRevisions.get(room);
-  if (saved?.isCurrent()) return saved.revisions;
-  const revisions = new Map<string, number>();
-  savedRootRevisions.set(room, { isCurrent, revisions });
-  return revisions;
-};
-
-/** 53-bit string hash (cyrb53): the page keeps a number per root, not its JSON. */
-const hashRevision = (value: string): number => {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < value.length; i += 1) {
-    const char = value.charCodeAt(i);
-    h1 = Math.imul(h1 ^ char, 2654435761);
-    h2 = Math.imul(h2 ^ char, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
-};
-
-const getRootRevision = (room: Room, rootEvent: MatrixEvent): number => {
-  const edit = rootEvent.replacingEvent();
-  return hashRevision(
-    JSON.stringify([
-      // Encrypted events serialize as their ciphertext; decrypting one is a new revision.
-      rootEvent.getType(),
-      rootEvent.isDecryptionFailure(),
-      edit?.getType(),
-      edit?.isDecryptionFailure(),
-      serializeThreadCacheEvents(room, [], rootEvent, { clone: false }),
-    ])
-  );
-};
-
 /**
  * The room's threads, unread first and then by activity, and their unread marks.
  * `overviewChanges` and `overviewRefreshCounter` are the room's (`useThreadOverviewRefreshCounter`):
@@ -230,24 +183,6 @@ export const useRoomThreadList = (
         room,
         createPreferLiveEventMapper(room, mx.getEventMapper())
       );
-      const saveRoot = (threadId: string, rootEvent: MatrixEvent) => {
-        // Later pages can update the same SDK object, including its edits.
-        const revision = getRootRevision(room, rootEvent);
-        if (saved.get(threadId) === revision) return;
-        saved.set(threadId, revision);
-        // Keep the listed reply as an edit target when sync did not include its original event.
-        // One bundled reply does not prove the thread's history or tail was downloaded.
-        const latest = getSummaryLatestEvent(rootEvent.event);
-        const reply =
-          latest && (!latest.room_id || latest.room_id === room.roomId)
-            ? mapper({ ...latest, room_id: room.roomId } as IEvent)
-            : undefined;
-        const replies =
-          reply && isVisibleThreadReplyEvent(reply, room) && reply.threadRootId === threadId
-            ? [reply]
-            : [];
-        persist.persistThreadEventCache(threadId, replies, rootEvent);
-      };
       // A page checks the roots this load has not checked yet, not every listed root again; once a
       // list of several pages ends, every root is checked once more for changes made
       // meanwhile, such as a root a later page listed again.
@@ -264,7 +199,7 @@ export const useRoomThreadList = (
             const decryption = rootEvent.isBeingDecrypted() && rootEvent.getDecryptionPromise();
             // Once handed to decryption, finish this root even if the overview goes away.
             // The cache write lease still protects it from a cleared room or signed-out session.
-            const save = () => saveRoot(id, rootEvent);
+            const save = () => persistThreadListRoot(room, persist, id, rootEvent, mapper, saved);
             if (!decryption) {
               save();
               return;

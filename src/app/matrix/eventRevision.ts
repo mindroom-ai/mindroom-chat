@@ -1,5 +1,6 @@
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
+import { isUnreadableYet } from './decryptionWaits';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -476,7 +477,7 @@ const mergeRedactedRawEvent = (
   };
 };
 
-const getReplacementRevision = (
+export const getReplacementRevision = (
   targetSender: string | undefined,
   replacement: Partial<IEvent> | undefined
 ): ReplacementRevision | undefined => {
@@ -494,7 +495,7 @@ const getReplacementRevision = (
   return { eventId, ts };
 };
 
-const compareReplacementRevision = (
+export const compareReplacementRevision = (
   candidate: ReplacementRevision | undefined,
   current: ReplacementRevision | undefined
 ): number => {
@@ -627,14 +628,14 @@ export const mergeRawEventRevisions = (
   return withMergedRelations(incoming, current, incoming, replacement, relationSnapshotMode);
 };
 
-/**
- * Map a raw event without ever triggering the SDK mapper's reuse branch:
- * that branch permanently sets the mapper instance's `preventReEmit` flag,
- * which would strip Decrypted/Replaced/BeforeRedaction re-emitters from
- * every FRESH event the same mapper maps afterwards in the pass. Settled
- * in-room instances are reused directly; only genuinely fresh raws go
- * through the mapper (keeping its re-emitter registration).
- */
+export const supersedesLiveEvent = (local: MatrixEvent, live?: MatrixEvent) =>
+  !live ||
+  (!live.isRedacted() &&
+    (isUnreadableYet(live) ||
+      compareEventRevisions(describeMatrixEventRevision(local), describeMatrixEventRevision(live)) >
+        0));
+
+/** Reuse a settled in-room instance without invoking the SDK mapper's reuse path. */
 export const mapEventDetached = (
   room: Room,
   mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,

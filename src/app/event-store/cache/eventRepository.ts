@@ -7,7 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import {
-  deleteThreadEventsFromCache as deleteThreadEventsFromCacheToStorage,
+  compactThreadEventsInCache,
   getRoomCursorAnchor,
   getThreadCursorAnchor as getCachedThreadCursorAnchor,
   loadCachedRoomEventsBefore as loadCachedRoomEventsBeforeFromCache,
@@ -72,17 +72,31 @@ import {
   type RelationSnapshotMode,
 } from '../../matrix/eventRevision';
 
-// ISSUE-207 P2.3: the write-boundary now lives inside cacheStore save
-// entry points (single choke point). eventRepository is a serialization
-// seam only — it does NOT wrap the save with its own health gate or
-// catch. Callers still import from here and see the same return shape.
+// The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
+export { PAGE_SIZE } from './db/cacheStoreEvents';
+export { yieldMacrotask } from './db/cacheStorePages';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
 export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db/cacheStoreDb';
 
 export {
+  ALL_THREADS_LOCATION_ROOM,
+  THREAD_CATALOGUE_LIMIT,
+  scrubAllThreadsFact,
+  captureAllThreadsWriteLease,
+  getAllThreadsRevision,
+  subscribeAllThreadsInvalidation,
+  loadAllThreadsCheckpoint,
+  saveAllThreadsFacts,
+  saveAllThreadsLocation,
+  type AllThreadsFact,
+  type AllThreadsLocation,
+} from './db/cacheStoreAllThreads';
+
+export {
   deleteRoomEventsFromCache,
   getRoomCursorAnchor,
+  loadCachedEventsAcrossRoomScopes,
   loadCachedRoomEvent,
   loadCachedRoomEventsBefore,
   loadCachedRoomPaginationToken,
@@ -170,9 +184,9 @@ type LoadCachedThreadSnapshotOptions = {
   /**
    * ISSUE-207 P1.4: injected so tests can observe/override the lazy cleanup
    * of legacy standalone m.replace records. Defaults to the storage-backed
-   * delete API.
+   * compactor.
    */
-  deleteEvents?: typeof deleteThreadEventsFromCacheToStorage;
+  deleteEvents?: typeof compactThreadEventsInCache;
 };
 
 export type CachedThreadSnapshot = CachedThreadEventPage & {
@@ -322,7 +336,7 @@ export const loadCachedThreadSnapshot = async ({
   // partial vitest mocks that reject unlisted exports).
   const legacyReplaceIds = collectLegacyStandaloneReplaceIds(cachedThreadEvents);
   if (legacyReplaceIds.length > 0) {
-    const resolvedDeleteEvents = deleteEvents ?? deleteThreadEventsFromCacheToStorage;
+    const resolvedDeleteEvents = deleteEvents ?? compactThreadEventsInCache;
     resolvedDeleteEvents(sessionId, roomId, threadId, legacyReplaceIds).catch(() => undefined);
   }
 

@@ -144,12 +144,12 @@ export const isReplyUnread = (
   return readUpToTs === undefined || (finish ?? reply).getTs() > readUpToTs || readUpToReply;
 };
 
-/** A thread is unread when its latest reply activity is unread, excluding title notices. */
-export const getThreadUnread = (
+/** The reply that makes the thread unread, excluding title notices. */
+export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup
-): boolean => {
+): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
   for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
@@ -159,8 +159,14 @@ export const getThreadUnread = (
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
-  return !!latest && isReplyUnread(thread, userId, latest, undefined, lookup);
+  return latest && isReplyUnread(thread, userId, latest, undefined, lookup) ? latest : undefined;
 };
+
+export const getThreadUnread = (
+  thread: Thread,
+  userId: string,
+  lookup?: RoomReceiptLookup
+): boolean => !!getUnreadThreadReply(thread, userId, lookup);
 
 export const sortThreadsByActivity = (
   threads: Thread[],
@@ -263,7 +269,7 @@ const waitBeforePage = async (load: RoomThreadListLoad) => {
   load.pageWait = undefined;
 };
 
-const reportProgress = (load: RoomThreadListLoad) => {
+const reportToConsumers = (load: RoomThreadListLoad) => {
   load.consumers.forEach((listener) => {
     if (!listener) return;
     try {
@@ -309,10 +315,20 @@ export const roomThreadListIsComplete = (room: Room): boolean => {
 export const roomThreadListIsListed = (room: Room): boolean =>
   listedRooms.has(room) && roomThreadListIsComplete(room);
 
+/** SDK list membership includes roots discovered in sync; it does not prove server coverage. */
+export const getThreadListRoot = (room: Room, id: string) =>
+  room.threadsTimelineSets?.[0]?.findEventById(id);
+
+export const hasCompleteServerThreadList = (room: Room) =>
+  Thread.hasServerSideListSupport &&
+  !!getAllThreadsLiveTimeline(room) &&
+  roomThreadListIsListed(room);
+
 const loadRoomThreadsOnce = async (
   room: Room,
   load: RoomThreadListLoad,
-  retry: ThreadListRetry
+  retry: ThreadListRetry,
+  resume: boolean
 ): Promise<void> => {
   const shouldContinue = () => load.consumers.size > 0;
   try {
@@ -321,7 +337,7 @@ const loadRoomThreadsOnce = async (
     if (!shouldContinue() || signal?.aborted) return;
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
-    for (;;) {
+    while (!resume || !listedRooms.has(room)) {
       try {
         await room.fetchRoomThreads();
         break;
@@ -335,7 +351,7 @@ const loadRoomThreadsOnce = async (
       }
     }
     listedRooms.add(room);
-    reportProgress(load);
+    reportToConsumers(load);
 
     if (!Thread.hasServerSideListSupport) return;
 
@@ -358,7 +374,7 @@ const loadRoomThreadsOnce = async (
           hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
             backwards: true,
           });
-          reportProgress(load);
+          reportToConsumers(load);
         } finally {
           load.paging = false;
         }
@@ -381,7 +397,8 @@ const loadRoomThreadsOnce = async (
 export const loadRoomThreads = (
   room: Room,
   onProgress?: () => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  { resume = false }: { resume?: boolean } = {}
 ): Promise<void> => {
   if (signal?.aborted) return Promise.resolve();
 
@@ -391,7 +408,7 @@ export const loadRoomThreads = (
     const retry = createThreadListRetry(room, () => consumers.size > 0);
     const activeLoad: RoomThreadListLoad = {
       consumers,
-      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry)),
+      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry, resume)),
       wake: retry.wake,
       paging: false,
       updates: new Set(),
@@ -402,7 +419,6 @@ export const loadRoomThreads = (
 
   const consumerId = Symbol('room-thread-list-consumer');
   load.consumers.set(consumerId, onProgress);
-  load.wake();
   const removeConsumer = () => {
     load.consumers.delete(consumerId);
     if (load.consumers.size === 0) {
@@ -411,6 +427,7 @@ export const loadRoomThreads = (
     }
   };
   signal?.addEventListener('abort', removeConsumer, { once: true });
+  load.wake();
 
   return load.promise.finally(() => {
     signal?.removeEventListener('abort', removeConsumer);

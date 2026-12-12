@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
@@ -82,6 +82,7 @@ type CompactThreadListShellProps = {
   filterBarShown?: boolean;
   unreachable?: boolean;
   indexPending?: boolean;
+  onViewport?: ReportScrollViewport;
   scrollbarClassName?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -354,6 +355,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
+          onViewport={props.onViewport}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}
@@ -371,8 +373,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
-          indexPending={props.indexPending}
-          unreachable={props.unreachable}
+          indexPending={loading}
+          onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
           folded={folded}
           sectionCounts={sectionCounts}

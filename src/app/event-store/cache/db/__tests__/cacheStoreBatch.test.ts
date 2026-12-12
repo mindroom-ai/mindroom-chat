@@ -309,7 +309,9 @@ describe('room delete batching', () => {
       deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
       deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
     ]);
-    expect(transactions.mock.calls).toEqual([[[EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite']]);
+    expect(transactions.mock.calls).toEqual([
+      [[EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite'],
+    ]);
     expect(
       gets.mock.contexts.filter((store) => (store as IDBObjectStore).name === ROOM_LEDGER_STORE)
     ).toHaveLength(1);

@@ -21,6 +21,10 @@ without deep tracing. Add a mark's `atMs` to `timeOrigin` for epoch milliseconds
 [`readStartupTimeline` documentation](../src/app/lib/startupTimeline.ts) for navigation timing
 and the meaning of individual marks.
 
+### Reopening All threads
+
+Global All threads merges a room-scoped checkpoint from the session event cache with the live thread index before running its ordinary filters and grouping. The checkpoint is not part of the shared index or proof of downloaded history. It stores bounded presentation facts for unencrypted rooms and event pointers for encrypted rooms. Current membership, visibility, tags, trust, redactions, and the room cache's write fences still apply. The saved scroll anchor names events rather than storing card markup. Local event reads cover visible cards, offscreen pending workflow signals, and committed search in encrypted rooms. Shared thread-list loading fetches the visible rooms' recent pages before older pages.
+
 ## Layout
 
 The code is grouped by feature: one folder per domain, which holds the screens, hooks, state and helpers of one concept. A file goes where someone looking for that concept would look first.

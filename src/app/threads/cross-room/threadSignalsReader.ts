@@ -19,9 +19,17 @@ import { onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
-import { readThreadSignals, type ThreadSignals } from './threadSignals';
+import {
+  readThreadSignals,
+  type LocalThreadSignalEvents,
+  type ThreadSignals,
+} from './threadSignals';
 
-type Cached = { key: string; signals: ThreadSignals };
+type Cached = {
+  key: string;
+  signals: ThreadSignals;
+  bundle?: LocalThreadSignalEvents['threadBundle'];
+};
 
 export type ThreadSignalsReader = {
   /** The thread's signals, read again only when something they depend on changed. */
@@ -29,7 +37,8 @@ export type ThreadSignalsReader = {
     room: Room,
     entry: CrossRoomThreadIndexEntry,
     userId: string,
-    now: number
+    now: number,
+    local?: LocalThreadSignalEvents
   ) => ThreadSignals;
   /** Forgets every thread whose index key `keep` does not hold. */
   prune: (keep: ReadonlySet<string>) => void;
@@ -48,7 +57,24 @@ export const createThreadSignalsReader = (
 ): ThreadSignalsReader => {
   const cache = new Map<string, Cached>();
   return {
-    read: (room, entry, userId, now) => {
+    read: (room, entry, userId, now, local) => {
+      const bundle = entry.threadBundle;
+      const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
+      const readSignals = () => {
+        const read = readThreadSignals(
+          room,
+          entry.threadRootId,
+          userId,
+          now,
+          resolvedTs,
+          (local || bundle) && { ...local, threadBundle: bundle, repliesRead: !entry.isUnread }
+        );
+        // A question asks whoever the agent talks with, not a viewer outside the thread.
+        const { pendingQuestion: _theirs, ...others } = read;
+        return entry.isInvolved ? read : others;
+      };
+      // Detached All threads events belong to this visit, never the shared signals cache.
+      if (local) return readSignals();
       const events = room.getThread(entry.threadRootId)?.events ?? [];
       const key = [
         entry.generation,
@@ -69,14 +95,10 @@ export const createThreadSignalsReader = (
       const previous = cache.get(entry.key);
       const waitsUntil = previous?.signals.waitsUntil;
       const lapsed = waitsUntil !== undefined && now >= waitsUntil;
-      if (previous && previous.key === key && !lapsed) return previous.signals;
-      const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
-      const read = readThreadSignals(room, entry.threadRootId, userId, now, resolvedTs);
-      // An agent asks whoever it talks with: in a thread the user takes no part in, not them.
-      // Stale cleanup still protects questions asked of anyone.
-      const { pendingQuestion: _theirs, ...others } = read;
-      const signals = entry.isInvolved ? read : others;
-      cache.set(entry.key, { key, signals });
+      if (previous && previous.key === key && previous.bundle === bundle && !lapsed)
+        return previous.signals;
+      const signals = readSignals();
+      cache.set(entry.key, { key, signals, bundle });
       return signals;
     },
     prune: (keep) => {

@@ -249,3 +249,13 @@ export const contextReceiptReadTs = (
       lookup
     )
   );
+
+/** The thread may be absent from saved sync even though its receipts are present. */
+export const checkpointThreadReadTs = (
+  room: Room,
+  userId: string,
+  rootId: string,
+  unthreadedReadTs: number | undefined,
+  lookup: RoomReceiptLookup
+): number | undefined =>
+  maxOf(unthreadedReadTs, seenReceiptReadTs(room, userId, room, rootId, lookup));

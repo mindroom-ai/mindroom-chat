@@ -5,6 +5,7 @@ import type {
   StatusCounts,
   ThreadFilterKey,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { THREAD_CATALOGUE_LIMIT } from '../../event-store/cache/eventRepository';
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
@@ -26,6 +27,7 @@ export function ThreadInfoPopover({
   tagCounts,
   threadCount,
   totalThreadCount,
+  countPending,
   staleCleanup,
 }: {
   statusCounts?: StatusCounts;
@@ -33,17 +35,28 @@ export function ThreadInfoPopover({
   tagCounts?: Record<string, number>;
   threadCount: number;
   totalThreadCount: number;
+  /** Global catalogue; keep its count slot the same width before and after restore. */
+  countPending?: boolean | undefined;
   staleCleanup?: StaleCleanupAction | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const digits = (count: number) => localDigits(String(count), i18n.language);
   const tagEntries = tagCounts ? Object.entries(tagCounts).sort((a, b) => b[1] - a[1]) : [];
   const isFiltered = threadCount !== totalThreadCount;
+  const loading = t('sharedUi.threadsView.loadingThreads');
+  const reserve =
+    countPending === undefined
+      ? totalThreadCount
+      : Math.max(totalThreadCount, THREAD_CATALOGUE_LIMIT);
 
   return (
     <ToolbarPopover
       name="info"
-      label={`${t('thread.stats.aria')}: ${t('thread.stats.threadCount', { count: threadCount })}`}
+      label={
+        countPending
+          ? loading
+          : `${t('thread.stats.aria')}: ${t('thread.stats.threadCount', { count: threadCount })}`
+      }
       className={css.InfoPopover}
       buttonData={{ 'data-thread-count': 'true' }}
       trigger={
@@ -58,76 +71,80 @@ export function ThreadInfoPopover({
             as="span"
             size="T200"
             className={css.CompactCountValue}
-            data-reserve={digits(totalThreadCount)}
+            data-reserve={digits(reserve)}
           >
-            {digits(threadCount)}
+            {countPending ? '…' : digits(threadCount)}
           </Text>
         </>
       }
     >
-      {(close, getTrigger) => (
-        <>
-          <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
-            {isFiltered
-              ? t('thread.stats.showing', { shown: threadCount, total: totalThreadCount })
-              : t('thread.stats.threadCount', { count: totalThreadCount })}
-          </Text>
-          {statusCounts &&
-            (Object.keys(STATUS_LABEL_KEYS) as ThreadFilterKey[]).map((key) => (
-              <div key={key} className={css.InfoStatRow}>
-                <Text size="T200">{t(STATUS_LABEL_KEYS[key])}</Text>
-                <Text size="T200">{digits(statusCounts[key])}</Text>
-              </div>
-            ))}
-          {ignoredCount > 0 && (
-            <div className={css.InfoStatRow}>
-              <Text size="T200">{t('threadFilters.ignored')}</Text>
-              <Text size="T200">{digits(ignoredCount)}</Text>
-            </div>
-          )}
-          {tagEntries.length > 0 && (
-            <>
-              <div className={css.InfoSectionDivider} />
-              <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(2) }}>
-                {t('thread.stats.tags')}
-              </Text>
-              {tagEntries.map(([tag, count]) => (
-                <div key={tag} className={css.InfoStatRow}>
-                  <Text size="T200">{tag}</Text>
-                  <Text size="T200">{digits(count)}</Text>
+      {(close, getTrigger) =>
+        countPending ? (
+          <Text size="T200">{loading}</Text>
+        ) : (
+          <>
+            <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
+              {isFiltered
+                ? t('thread.stats.showing', { shown: threadCount, total: totalThreadCount })
+                : t('thread.stats.threadCount', { count: totalThreadCount })}
+            </Text>
+            {statusCounts &&
+              (Object.keys(STATUS_LABEL_KEYS) as ThreadFilterKey[]).map((key) => (
+                <div key={key} className={css.InfoStatRow}>
+                  <Text size="T200">{t(STATUS_LABEL_KEYS[key])}</Text>
+                  <Text size="T200">{digits(statusCounts[key])}</Text>
                 </div>
               ))}
-            </>
-          )}
-          {staleCleanup && (
-            <>
-              <div className={css.InfoSectionDivider} />
-              <button
-                type="button"
-                className={css.InfoCleanupAction}
-                data-stale-cleanup-trigger="info-popover"
-                // Keep focus inside the popover until click, including on Safari.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => {
-                  close();
-                  staleCleanup.onOpen(getTrigger() ?? event.currentTarget);
-                }}
-              >
-                <Box as="span" alignItems="Center" gap="100">
-                  <IconCheck
-                    style={iconSizeStyle(14)}
-                    stroke={1.8}
-                    className={css.CleanUpIcon}
-                    aria-hidden="true"
-                  />
-                  <Text size="T200">{t('staleThreads.cleanUp')}</Text>
-                </Box>
-                <Text size="T200">{digits(staleCleanup.count)}</Text>
-              </button>
-            </>
-          )}
-        </>
-      )}
+            {ignoredCount > 0 && (
+              <div className={css.InfoStatRow}>
+                <Text size="T200">{t('threadFilters.ignored')}</Text>
+                <Text size="T200">{digits(ignoredCount)}</Text>
+              </div>
+            )}
+            {tagEntries.length > 0 && (
+              <>
+                <div className={css.InfoSectionDivider} />
+                <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(2) }}>
+                  {t('thread.stats.tags')}
+                </Text>
+                {tagEntries.map(([tag, count]) => (
+                  <div key={tag} className={css.InfoStatRow}>
+                    <Text size="T200">{tag}</Text>
+                    <Text size="T200">{digits(count)}</Text>
+                  </div>
+                ))}
+              </>
+            )}
+            {staleCleanup && (
+              <>
+                <div className={css.InfoSectionDivider} />
+                <button
+                  type="button"
+                  className={css.InfoCleanupAction}
+                  data-stale-cleanup-trigger="info-popover"
+                  // Keep focus inside the popover until click, including on Safari.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    close();
+                    staleCleanup.onOpen(getTrigger() ?? event.currentTarget);
+                  }}
+                >
+                  <Box as="span" alignItems="Center" gap="100">
+                    <IconCheck
+                      style={iconSizeStyle(14)}
+                      stroke={1.8}
+                      className={css.CleanUpIcon}
+                      aria-hidden="true"
+                    />
+                    <Text size="T200">{t('staleThreads.cleanUp')}</Text>
+                  </Box>
+                  <Text size="T200">{digits(staleCleanup.count)}</Text>
+                </button>
+              </>
+            )}
+          </>
+        )
+      }
     </ToolbarPopover>
   );
 }

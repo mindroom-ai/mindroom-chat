@@ -1,3 +1,4 @@
+import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -17,16 +18,15 @@ import { getEffectiveThreadRootActivityTs } from './threadRouteUtils';
 import {
   getThreadPrimarySummaryText,
   resolveThreadPresentationSnapshot,
+  type ThreadPreviewEvidence,
 } from './threadPresentation';
 import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
   getPreferredVisibleThreadReplyEvents,
   getThreadParticipantSenderId,
-  getThreadReplyEventsForRoot,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
-  hasLoadedEveryThreadReply,
 } from './threadUtils';
 import { EMPTY_THREAD_SCHEDULED_STATUS, type ThreadScheduledStatus } from './threadScheduledStatus';
 import {
@@ -55,7 +55,8 @@ type ThreadResolutionLike = {
 type BuildThreadRecordOptions = {
   room: Room;
   threadRootId: string;
-  threadRootEvent?: MatrixEvent;
+  threadRootEvent?: MatrixEvent | null;
+  evidence?: ThreadCardEvidence;
   /** Reuse the bundle if the caller already read it. */
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   summaryInfo?: ThreadSummaryInfo;
@@ -76,6 +77,18 @@ type BuildThreadRecordOptions = {
   isStreaming?: boolean;
   cacheCoverage?: ThreadCacheCoverage;
   absoluteIndex?: number;
+};
+
+export type ThreadCardEvidence = {
+  preview?: ThreadPreviewEvidence;
+  rootSender?: string;
+  indexed?: boolean;
+  replyCount?: number;
+  exactReplyCount?: number;
+  people?: readonly string[];
+  participants?: readonly string[];
+  unread?: boolean;
+  activity?: number;
 };
 
 export type ThreadRecordBuildStats = NonNullable<RoomReceiptLookup['stats']> & {
@@ -384,6 +397,18 @@ const getThreadResolverUserId = (
   return typeof userId === 'string' && userId.trim().length > 0 ? userId.trim() : undefined;
 };
 
+const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
+  const isResolved = resolution?.isResolved ?? false;
+  const snooze = parseThreadSnooze(resolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined);
+  return {
+    isResolved,
+    resolvedByUserId: isResolved ? getThreadResolverUserId(resolution) : undefined,
+    tags: getThreadStatusTags(resolution),
+    snoozedUntilTs: snooze?.untilTs,
+    snoozedAtTs: snooze?.setAtTs,
+  };
+};
+
 const buildDefaultThreadCacheCoverage = (
   thread: ReturnType<Room['getThread']>,
   expectedReplyCount: number | undefined
@@ -427,6 +452,7 @@ export const buildThreadRecord = ({
   fallbackParticipantIds,
   threadResolution,
   currentUserId,
+  evidence,
   scheduledStatus = EMPTY_THREAD_SCHEDULED_STATUS,
   isStreaming: providedIsStreaming,
   cacheCoverage,
@@ -442,7 +468,9 @@ export const buildThreadRecord = ({
   // change in place between updates through edits, decryption and redaction.
   const visibleReplyEvents = getPreferredVisibleThreadReplyEvents(thread);
   const resolvedThreadRootEvent =
-    threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId);
+    threadRootEvent === null
+      ? undefined
+      : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
     : false;
@@ -457,8 +485,25 @@ export const buildThreadRecord = ({
     serverCounted || (fallbackReplyCount === undefined && fallbackMessageCount === undefined)
       ? undefined
       : Math.max(fallbackReplyCount ?? 0, fallbackMessageCount ?? 0);
+  let pendingReplyEvents: MatrixEvent[];
+  if (context) {
+    if (context.pendingByThread === undefined) {
+      context.pendingByThread = getPendingThreadEventsByThread(room) ?? null;
+    }
+    pendingReplyEvents = context.pendingByThread?.get(threadRootId) ?? EMPTY_PENDING_EVENTS;
+  } else {
+    pendingReplyEvents = getPendingThreadEvents(room, threadRootId);
+  }
   let recordReplyCount: number | undefined;
-  if (serverCounted) {
+  if (evidence?.exactReplyCount !== undefined) {
+    // Chronological rooms keep pending thread replies outside the SDK's thread timeline.
+    recordReplyCount =
+      evidence.exactReplyCount +
+      Math.max(
+        pendingThreadReplyCount(thread),
+        pendingReplyEvents.filter(isPendingLocalEchoEvent).length
+      );
+  } else if (serverCounted) {
     const serverReplyCount = getVisibleThreadMessageCount(thread, undefined, visibleReplyEvents);
     recordReplyCount = serverReplyCount > 0 || zeroReplyThreadRoot ? serverReplyCount : undefined;
   } else {
@@ -472,7 +517,10 @@ export const buildThreadRecord = ({
           )
         : undefined) ?? resolvedFallbackReplyCount;
   }
+  if (evidence?.replyCount !== undefined && evidence.exactReplyCount === undefined)
+    recordReplyCount = Math.max(recordReplyCount ?? 0, evidence.replyCount);
   const isKnownThreadRoot =
+    evidence?.indexed === true ||
     (typeof recordReplyCount === 'number' && (recordReplyCount > 0 || zeroReplyThreadRoot)) ||
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
@@ -500,13 +548,16 @@ export const buildThreadRecord = ({
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
+    exactMessageCount: evidence?.exactReplyCount === undefined ? undefined : recordReplyCount,
+    minimumMessageCount: evidence?.replyCount,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
+    evidence: evidence?.preview,
   });
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
-  const rootSenderId = resolvedThreadRootEvent?.getSender();
+  const rootSenderId = resolvedThreadRootEvent?.getSender() ?? evidence?.rootSender;
   const participantIds = collectThreadPeopleIds(undefined, [
     presentation.lastSenderId,
     ...getVisibleThreadParticipantIds(
@@ -516,6 +567,7 @@ export const buildThreadRecord = ({
       visibleReplyEvents
     ),
     ...(fallbackParticipantIds ?? []),
+    ...(evidence?.participants ?? []),
     rootSenderId,
   ]).slice(0, THREAD_PARTICIPANT_LIMIT);
   const resolvedScheduledTaskCount = scheduledStatus.scheduledTaskCount;
@@ -523,11 +575,13 @@ export const buildThreadRecord = ({
     resolvedScheduledTaskCount > 0 ? scheduledStatus.nextScheduledTs : undefined;
   const resolvedCronDescription =
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
-  const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId) ?? 0;
+  const liveLastActivityTs =
+    getThreadLastActivityTs(room, threadRootId, evidence?.preview?.threadBundle) ?? 0;
   const lastActivityTs =
     Math.max(
       liveLastActivityTs,
       fallbackLastActivityTs ?? 0,
+      evidence?.activity ?? 0,
       getEffectiveThreadRootActivityTs(resolvedThreadRootEvent)
     ) || undefined;
   // An unread root counts toward the room's unread badge, so its thread is unread too.
@@ -556,20 +610,7 @@ export const buildThreadRecord = ({
       );
     }
   }
-  const isResolved = threadResolution?.isResolved ?? false;
-  const snooze = parseThreadSnooze(
-    threadResolution?.tags?.[SNOOZED_TAG] as TagMetadata | undefined
-  );
   const isStreaming = providedIsStreaming ?? getThreadStreamingState(room, threadRootId);
-  let pendingReplyEvents: MatrixEvent[];
-  if (context) {
-    if (context.pendingByThread === undefined) {
-      context.pendingByThread = getPendingThreadEventsByThread(room) ?? null;
-    }
-    pendingReplyEvents = context.pendingByThread?.get(threadRootId) ?? EMPTY_PENDING_EVENTS;
-  } else {
-    pendingReplyEvents = getPendingThreadEvents(room, threadRootId);
-  }
   const hasPendingSend = getThreadPendingSend(
     resolvedThreadRootEvent,
     visibleReplyEvents,
@@ -580,18 +621,14 @@ export const buildThreadRecord = ({
     visibleReplyEvents,
     pendingReplyEvents
   );
-  // The server counts title notices as participation. Once history is complete, check every
-  // direct reply, including non-visible contributions such as tool approval responses.
   const currentUserParticipated =
     !!currentUserId &&
-    (hasLoadedEveryThreadReply(thread)
-      ? getThreadReplyEventsForRoot(thread?.events ?? [], threadRootId).some(
-          (event) =>
-            !event.isRedacted?.() &&
-            !event.isRedaction?.() &&
-            getThreadParticipantSenderId(event) === currentUserId
-        )
-      : currentUserTookPart(resolvedThreadRootEvent));
+    currentUserTookPart(
+      currentUserId,
+      thread,
+      resolvedThreadRootEvent,
+      evidence?.preview?.threadBundle
+    );
 
   return {
     roomId: room.roomId,
@@ -616,14 +653,14 @@ export const buildThreadRecord = ({
         ...(fallbackParticipantIds ?? []),
         presentation.lastSenderId,
         currentUserParticipated ? currentUserId : undefined,
+        ...(evidence?.people ?? []),
       ]),
     },
     status: {
       isKnownThreadRoot,
       replyCount: recordReplyCount ?? 0,
-      isResolved,
-      resolvedByUserId: isResolved ? getThreadResolverUserId(threadResolution) : undefined,
-      isUnread,
+      ...getThreadResolutionStatus(threadResolution),
+      isUnread: evidence?.unread ?? isUnread,
       isStreaming,
       hasPendingSend,
       hasFailedSend,
@@ -631,9 +668,6 @@ export const buildThreadRecord = ({
       nextScheduledTs: resolvedNextScheduledTs,
       cronDescription: resolvedCronDescription,
       lastActivityTs,
-      tags: getThreadStatusTags(threadResolution),
-      snoozedUntilTs: snooze?.untilTs,
-      snoozedAtTs: snooze?.setAtTs,
     },
     cache: cacheCoverage ?? buildDefaultThreadCacheCoverage(thread, recordReplyCount),
     absoluteIndex: absoluteIndex ?? 0,

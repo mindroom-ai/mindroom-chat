@@ -18,6 +18,7 @@ import {
 import { getCachedPaginationToken, mergeCachedPaginationTokens } from '../eventCacheTokenUtils';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { holdEvictionOpenStamp } from './cacheEvictionProof';
+import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { yieldMacrotask } from './cacheStorePages';
 import {
   openCacheStore,
@@ -29,6 +30,7 @@ import { createLedgerTracker, type LedgerTracker } from './cacheStoreLedger';
 import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap';
 import {
   applyRoomOfflineProgressPatch,
+  loadKnownRedactedRelationEventIds,
   OFFLINE_SCOPE,
   type RoomOfflineProgressPatch,
 } from './cacheStoreMeta';
@@ -48,7 +50,6 @@ import {
   EVENTS_STORE,
   ATTACHMENTS_STORE,
   ATTACHMENT_REFERENCES_STORE,
-  buildRedactedRelationMetaKey,
   MAX_EVENT_ID,
   MAX_EVENT_TS,
   META_STORE,
@@ -176,45 +177,6 @@ const collectRedactionMarkerCandidateIds = (rawEvents: readonly Partial<IEvent>[
   return eventIds;
 };
 
-const loadKnownRedactedRelationEventIds = (
-  metaStore: IDBObjectStore,
-  roomId: string,
-  candidates: ReadonlySet<string>,
-  current: ReadonlySet<string>,
-  onReady: (eventIds: Set<string>) => void,
-  onError: (error: DOMException | null) => void
-): void => {
-  if (candidates.size === 0) {
-    onReady(new Set(current));
-    return;
-  }
-  const knownEventIds = new Set(current);
-  const unresolvedEventIds = Array.from(candidates).filter(
-    (eventId) => !knownEventIds.has(eventId)
-  );
-  if (unresolvedEventIds.length === 0) {
-    onReady(knownEventIds);
-    return;
-  }
-
-  let pending = unresolvedEventIds.length;
-  let failed = false;
-  unresolvedEventIds.forEach((eventId) => {
-    const request = metaStore.get(buildRedactedRelationMetaKey(roomId, eventId));
-    request.onsuccess = () => {
-      if (failed) return;
-      if (request.result) knownEventIds.add(eventId);
-      pending -= 1;
-      if (pending === 0) onReady(knownEventIds);
-    };
-    request.onerror = () => {
-      if (failed) return;
-      failed = true;
-      onError(request.error);
-    };
-  });
-};
-
 const collectRedactedTombstones = (
   rawEvents: readonly Partial<IEvent>[]
 ): Map<string, Partial<IEvent>> => {
@@ -285,13 +247,7 @@ const collectRedactedIdsWithoutMarker = async (
       roomId,
       redactedEventIds,
       new Set<string>(),
-      (markedEventIds) => {
-        const unmarkedIds = new Set<string>();
-        redactedEventIds.forEach((eventId) => {
-          if (!markedEventIds.has(eventId)) unmarkedIds.add(eventId);
-        });
-        resolve(unmarkedIds);
-      },
+      (marked) => resolve(new Set([...redactedEventIds].filter((id) => !marked.has(id)))),
       reject
     );
     transaction.onerror = () => reject(transaction.error);
@@ -308,6 +264,7 @@ const collectRedactedIdsWithoutMarker = async (
  */
 const runScrubRedactedRelationsTxn = async (
   db: IDBDatabase,
+  sessionId: string,
   roomId: string,
   redactedEventIds: ReadonlySet<string>,
   tombstones: ReadonlyMap<string, Partial<IEvent>>,
@@ -334,6 +291,7 @@ const runScrubRedactedRelationsTxn = async (
     const ledger = createLedgerTracker(roomId);
 
     const markRedactions = () => {
+      removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds);
       void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
         abortTransaction(transaction)
       );
@@ -1038,7 +996,8 @@ const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise
 };
 
 type RoomDelete =
-  { keys: string[]; settle: () => void } | { eventId: string; settle: (scopes: string[]) => void };
+  | { keys: string[]; removedIds?: string[]; settle: () => void }
+  | { eventId: string; settle: (scopes: string[]) => void };
 type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
@@ -1086,12 +1045,25 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
       if (db && live.length) {
         const scopedKeys = new Set<string>();
         const eventIds = new Set<string>();
+        const removedIds = new Set<string>();
         for (const entry of live) {
-          if ('eventId' in entry) eventIds.add(entry.eventId);
-          else entry.keys.forEach((key) => scopedKeys.add(key));
+          if ('eventId' in entry) {
+            eventIds.add(entry.eventId);
+            removedIds.add(entry.eventId);
+          } else {
+            entry.keys.forEach((key) => scopedKeys.add(key));
+            entry.removedIds?.forEach((id) => removedIds.add(id));
+          }
         }
         // eslint-disable-next-line no-await-in-loop
-        scopes = await runRoomDeleteBatchTxn(db, roomId, scopedKeys, Array.from(eventIds));
+        scopes = await runRoomDeleteBatchTxn(
+          db,
+          sessionId,
+          roomId,
+          scopedKeys,
+          eventIds,
+          removedIds
+        );
       }
     } catch {
       // Best-effort redaction cleanup: settle waiters and keep draining other rooms.
@@ -1102,12 +1074,20 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
 
 const runRoomDeleteBatchTxn = (
   db: IDBDatabase,
+  sessionId: string,
   roomId: string,
   scopedKeys: Set<string>,
-  byEventIds: string[]
+  byEventIds: ReadonlySet<string>,
+  removedIds: ReadonlySet<string>
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
-    const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+    const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
+    removeAllThreadsFactsForEvents(
+      transaction.objectStore(META_STORE),
+      sessionId,
+      roomId,
+      removedIds
+    );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
     const ledger = createLedgerTracker(roomId);
@@ -1133,7 +1113,7 @@ const runRoomDeleteBatchTxn = (
     };
     ledger.readBaseline(ledgerStore, eventStore, () => {
       // Find thread scopes before scoped deletes can remove their attribution evidence.
-      let pendingCursors = byEventIds.length;
+      let pendingCursors = byEventIds.size;
       if (!pendingCursors) deleteScopedKeys();
       byEventIds.forEach((eventId) => {
         const scopes = new Set<string>();
@@ -1168,18 +1148,25 @@ const deleteScopedEventsFromCache = (
   sessionId: string,
   roomId: string,
   scope: string,
-  eventIds: string[]
+  eventIds: string[],
+  reason: 'remove' | 'compact'
 ): Promise<void> => {
   if (eventIds.length === 0) return Promise.resolve();
   const keys = eventIds.map((id) => buildEventCacheKey(roomId, scope, id));
-  return new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { keys, settle }));
+  return new Promise((settle) =>
+    enqueueRoomDelete(sessionId, roomId, {
+      keys,
+      removedIds: reason === 'remove' ? eventIds : undefined,
+      settle,
+    })
+  );
 };
 
 export const deleteRoomEventsFromCache = (
   sessionId: string,
   roomId: string,
   eventIds: string[]
-): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, ROOM_SCOPE, eventIds);
+): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, ROOM_SCOPE, eventIds, 'remove');
 
 // --- Thread API ---
 
@@ -1621,14 +1608,16 @@ const saveCacheScopes = async (
       const scrub = new Set(
         [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
       );
-      if (scrub.size)
+      if (scrub.size) {
         await runScrubRedactedRelationsTxn(
           db,
+          sessionId,
           roomId,
           scrub,
           collectRedactedTombstones(liveEvidence),
           current
         );
+      }
     }
     if (!writable()) return false;
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
@@ -1996,13 +1985,21 @@ const runSaveRoomAndThreadBatchTxn = (
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
 
-/** Best-effort compatibility API used by fire-and-forget cleanup paths. */
+/** Best-effort removal of confirmed obsolete Matrix events in this thread scope. */
 export const deleteThreadEventsFromCache = (
   sessionId: string,
   roomId: string,
   threadId: string,
   eventIds: string[]
-): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds);
+): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds, 'remove');
+
+/** Drop redundant rows, not Matrix events: their targets already carry the bundled edits. */
+export const compactThreadEventsInCache = (
+  sessionId: string,
+  roomId: string,
+  threadId: string,
+  eventIds: string[]
+): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds, 'compact');
 
 type OpenStamp = { roomId: string; scope: string; openedTs: number; lease: CacheStoreWriteLease };
 const pendingOpenStamps = new Map<

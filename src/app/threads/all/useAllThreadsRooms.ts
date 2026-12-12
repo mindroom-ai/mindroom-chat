@@ -36,7 +36,6 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
-import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
   buildRoomCatalog,
@@ -86,7 +85,6 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     [conversationRooms]
   );
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
-  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
   const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
@@ -280,7 +278,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
         schedule();
       }
       if (!latest.current.roomById.has(id)) return;
-      if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
+      if (ROOT_STATE_TYPES.has(type)) {
+        metadataDirty = true;
+        dirtyRoom(id);
+      }
       if (isAgentTrustStateEvent(type)) {
         dirtyRoom(id);
         if (latest.current.directIds.has(id)) changedDirects.add(id);
@@ -312,6 +313,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       const { roomById } = latest.current;
       if (!roomById.has(roomId)) return;
       dirtyRoomIds.delete(roomId);
+      bumpMetaVersion((version) => version + 1);
       refreshStandalone(roomById, [roomId], myUserId);
     });
     return () => {
@@ -356,7 +358,6 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     visibleIds,
     parents,
     hasMindroomAgents,
-    threadListsSettled,
     metaVersion,
     standalone,
   };

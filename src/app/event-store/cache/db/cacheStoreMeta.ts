@@ -1,12 +1,4 @@
-/**
- * Shared helpers for read-modify-write cycles on the `meta` object store.
- * The discontinuity marker and the thread reconciliation continuation
- * both drive the same pattern: open the DB, run a `META_STORE` txn,
- * fetch the (roomId, scope) row, mutate it, `put` it back, and resolve
- * (or throw) when the transaction completes. Centralizing that wiring
- * removes ~60 lines of hand-repeated boilerplate and gives every caller
- * a single error surface with an "unavailable" substring.
- */
+/** Transaction helpers for shared cache metadata, including durable redaction markers. */
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
@@ -16,10 +8,33 @@ import {
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
+  buildRedactedRelationMetaKey,
   META_STORE,
   type CachedMetaRecord,
   type RoomOfflineProgress,
 } from './cacheStoreSchema';
+
+export const loadKnownRedactedRelationEventIds = (
+  metaStore: IDBObjectStore,
+  roomId: string,
+  candidates: ReadonlySet<string>,
+  current: ReadonlySet<string>,
+  onReady: (eventIds: Set<string>) => void,
+  onError: (error: DOMException | null) => void
+): void => {
+  const known = new Set(current);
+  const unresolved = [...candidates].filter((id) => !known.has(id));
+  let pending = unresolved.length;
+  if (!pending) onReady(known);
+  for (const id of unresolved) {
+    const request = metaStore.get(buildRedactedRelationMetaKey(roomId, id));
+    request.onsuccess = () => {
+      if (request.result) known.add(id);
+      if (--pending === 0) onReady(known);
+    };
+    request.onerror = () => onError(request.error);
+  }
+};
 
 const CACHE_STORE_UNAVAILABLE_MESSAGE = 'Cache store meta storage is unavailable.';
 
@@ -97,7 +112,8 @@ export const readMetaRecord = async (
 export const readMetaRecords = async (
   sessionId: string,
   roomIds: readonly string[],
-  scope: string
+  scope: string,
+  visit?: (roomId: string, row: CachedMetaRecord, store: IDBObjectStore) => void
 ): Promise<Map<string, CachedMetaRecord>> => {
   const uniqueRoomIds = [...new Set(roomIds)];
   if (uniqueRoomIds.length === 0) return new Map();
@@ -112,7 +128,9 @@ export const readMetaRecords = async (
       const request = store.get(buildMetaKey(roomId, scope));
       request.onsuccess = () => {
         const record = request.result as CachedMetaRecord | undefined;
-        if (record) records.set(roomId, record);
+        if (!record) return;
+        records.set(roomId, record);
+        visit?.(roomId, record, store);
       };
       request.onerror = () => reject(request.error);
     }

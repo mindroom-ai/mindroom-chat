@@ -2,6 +2,7 @@
 import {
   ClientEvent,
   RoomEvent,
+  RoomStateEvent,
   MatrixEventEvent,
   RelationType,
   KnownMembership,
@@ -13,8 +14,11 @@ import type {
   MatrixEvent,
   Room,
   RoomEventHandlerMap,
+  RoomState,
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
+import { StateEvent } from '../../matrix/types/room';
+import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -222,15 +226,14 @@ export const createSyncEngine = ({
   };
 
   const handleMembership: RoomEventHandlerMap[RoomEvent.MyMembership] = (
-    _room,
+    room,
     current,
     previous
   ) => {
-    if (
-      liveMode &&
-      matchesEnum(current, KnownMembership.Join) !== matchesEnum(previous, KnownMembership.Join)
-    )
-      offline.recheck();
+    const wasJoined = matchesEnum(previous, KnownMembership.Join);
+    const isJoined = matchesEnum(current, KnownMembership.Join);
+    if (wasJoined && !isJoined) void discardAllThreadsRoom(sessionId, room.roomId);
+    if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
 
   /** Confirmed events already saved from a timeline, so their echo is not saved again. */
@@ -288,6 +291,12 @@ export const createSyncEngine = ({
     if (!room || !eventId || findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
+  };
+
+  const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
+    if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
+      void scrubAllThreadsPlaintext(sessionId, state.roomId);
+    }
   };
 
   const handleDecrypted = (event: MatrixEvent) => {
@@ -398,6 +407,7 @@ export const createSyncEngine = ({
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
+    mx.on(RoomStateEvent.Events, handleEncryptionState);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
     mx.on(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
     mx.on(MatrixEventEvent.Decrypted, handleDecrypted);
@@ -440,6 +450,7 @@ export const createSyncEngine = ({
       mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
+      mx.removeListener(RoomStateEvent.Events, handleEncryptionState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);
@@ -494,6 +505,7 @@ export const createSyncEngine = ({
     sessionId,
     start,
     stop,
+    isStarted: () => started,
     isLiveMode: () => liveMode,
     persist: effectivePersist,
     scheduler: effectiveScheduler,

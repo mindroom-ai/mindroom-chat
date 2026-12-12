@@ -3,6 +3,7 @@ import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../../lib/isRecord';
+import { currentUserTookPart } from './threadPeopleFilter';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -19,7 +20,7 @@ import {
 import { getThreadReplyCount } from './threadRecord';
 import { roomThreadListIsListed } from './roomThreadList';
 
-const eventDirectlyMentionsUser = (event: MatrixEvent | undefined, userId: string): boolean => {
+export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
   if (!isRecord(content)) return false;
@@ -69,10 +70,10 @@ export const isUserInvolvedInThread = ({
 }: ThreadInvolvementInput): boolean => {
   if (!userId) return false;
   if (rootEvent?.getSender?.() === userId) return true;
-  if (eventDirectlyMentionsUser(rootEvent, userId)) return true;
+  if (directlyMentions(rootEvent, userId)) return true;
 
   return (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
-    (event) => event.getSender?.() === userId || eventDirectlyMentionsUser(event, userId)
+    (event) => event.getSender?.() === userId || directlyMentions(event, userId)
   );
 };
 
@@ -108,7 +109,8 @@ export const hasAgentPostForUser = ({
 
   const rootId = rootEvent?.getId() ?? thread?.id;
   const bundled = (bundledPreviews ?? (room && getBundledThreadPreviews(room, rootEvent)))?.reply;
-  return [getThreadSummaryReply(thread), bundled].some((event) => {
+  const source = bundledPreviews?.source;
+  return [source ? source.sdkReply : getThreadSummaryReply(thread), bundled].some((event) => {
     const id = event?.getId();
     return (
       !!event &&
@@ -129,18 +131,24 @@ export const resolveThreadInvolvement = ({
   userId,
   thread = room.getThread(threadRootId),
   fallbackRootEvent,
-  rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
+  rootEvent: selectedRoot = thread?.rootEvent ??
+    room.findEventById(threadRootId) ??
+    fallbackRootEvent,
+  rootSenderId,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
-}: Omit<ThreadInvolvementInput, 'thread'> & {
+}: Omit<ThreadInvolvementInput, 'thread' | 'rootEvent'> & {
   thread?: Thread | null;
+  rootEvent?: MatrixEvent | null;
   room: Room;
   threadRootId: string;
   fallbackRootEvent?: MatrixEvent;
+  rootSenderId?: string;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   replyCount?: number;
 }) => {
+  const rootEvent = selectedRoot ?? undefined;
   const liveReplyCount =
     replyCount ??
     (thread && roomThreadListIsListed(room)
@@ -151,14 +159,19 @@ export const resolveThreadInvolvement = ({
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
   const input = { room, rootEvent, thread, userId, visibleReplies, bundledPreviews };
-  const isInvolved = pendingOwnFirstReplyTs !== undefined || isUserInvolvedInThread(input);
+  const isInvolved =
+    (!!userId && rootSenderId === userId) ||
+    pendingOwnFirstReplyTs !== undefined ||
+    isUserInvolvedInThread(input);
   // After redacting your only reply, the SDK may still count you until it rereads the root.
   const isForUser =
     isInvolved ||
     hasAgentPostForUser(input) ||
     (!!userId &&
-      thread?.hasCurrentUserParticipated === true &&
-      thread.client?.getUserId?.() === userId);
+      (bundledPreviews?.source
+        ? room.myUserId === userId &&
+          currentUserTookPart(userId, thread, rootEvent, bundledPreviews.source)
+        : thread?.hasCurrentUserParticipated === true && thread.client?.getUserId?.() === userId));
   return { isInvolved, isForUser, pendingOwnFirstReplyTs };
 };
 
@@ -182,3 +195,6 @@ export const createThreadForMeMatcher = (
     return isForUser;
   };
 };
+
+export const withDetachedReply = (replies: MatrixEvent[], detached?: MatrixEvent) =>
+  detached ? [...replies.filter((event) => event.getId() !== detached.getId()), detached] : replies;

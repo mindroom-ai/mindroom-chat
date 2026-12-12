@@ -1876,6 +1876,7 @@ const harnessSyncEngine: SyncEngine = {
   sessionId: HARNESS_TEST_SESSION_ID,
   start: () => undefined,
   stop: () => undefined,
+  isStarted: () => true,
   isLiveMode: () => true,
   persist: createEnginePersistFacade({ sessionId: HARNESS_TEST_SESSION_ID }),
   // ISSUE-207 P4.1: harness gets a real (empty) scheduler so consumers

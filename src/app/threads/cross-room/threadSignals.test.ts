@@ -170,6 +170,26 @@ describe('readThreadSignals', () => {
     });
   });
 
+  it('restores an offscreen unanswered question without masking a live answer or expiration', async () => {
+    const { room, thread } = await setup(ME, []);
+    const pending = question('$pending', NOW - 1000);
+    const local = { waiting: [pending] };
+    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    expect(readThreadSignals(room, ROOT, ME, NOW, undefined, local).pendingQuestion?.eventId).toBe(
+      '$pending'
+    );
+    expect(
+      readThreadSignals(room, ROOT, ME, NOW + QUESTION_WAITS_MS, undefined, local).pendingQuestion
+    ).toBeUndefined();
+    thread.addEvents([event({ id: '$answer', ts: NOW, sender: ME })], false);
+    await vi.waitFor(() =>
+      expect(thread.events.some((event) => event.getId() === '$answer')).toBe(true)
+    );
+    expect(
+      readThreadSignals(room, ROOT, ME, NOW, undefined, local).pendingQuestion
+    ).toBeUndefined();
+  });
+
   it('lets the room, thread and replies be collected while their signals are kept', async () => {
     setFlagsFromString('--expose_gc');
     const gc = runInNewContext('gc') as () => void;

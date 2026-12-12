@@ -62,6 +62,7 @@ export type RoomThreadOverviewProps = {
   view?: ThreadFilterView;
   threadCount: number;
   totalThreadCount: number;
+  countPending?: boolean | undefined;
   statusCounts?: StatusCounts;
   ignoredCount?: number;
   tagCounts?: Record<string, number>;
@@ -166,6 +167,7 @@ export function RoomThreadOverview({
   searchResetKey = 0,
   threadCount,
   totalThreadCount,
+  countPending,
   statusCounts,
   ignoredCount = 0,
   tagCounts,
@@ -287,10 +289,10 @@ export function RoomThreadOverview({
   const spokenFilterKey = useRef(filterKey);
   const [spokenSummary, setSpokenSummary] = useState('');
   useEffect(() => {
-    if (spokenFilterKey.current === filterKey) return;
+    if (countPending || spokenFilterKey.current === filterKey) return;
     spokenFilterKey.current = filterKey;
     setSpokenSummary(liveSummary);
-  }, [filterKey, liveSummary]);
+  }, [countPending, filterKey, liveSummary]);
   useEffect(() => {
     if (!spokenSummary) return undefined;
     const timer = setTimeout(() => setSpokenSummary(''), SPOKEN_SUMMARY_MS);
@@ -298,9 +300,9 @@ export function RoomThreadOverview({
   }, [spokenSummary]);
   const liveRegion = (
     <>
-      <div style={VISUALLY_HIDDEN}>{liveSummary}</div>
+      <div style={VISUALLY_HIDDEN}>{!countPending && liveSummary}</div>
       <div aria-live="polite" aria-atomic="true" style={VISUALLY_HIDDEN}>
-        {spokenSummary}
+        {!countPending && spokenSummary}
       </div>
     </>
   );
@@ -389,6 +391,7 @@ export function RoomThreadOverview({
           tagCounts={tagCounts}
           threadCount={threadCount}
           totalThreadCount={totalThreadCount}
+          countPending={countPending}
           staleCleanup={cleanup}
         />
         {onSelectLayout && (

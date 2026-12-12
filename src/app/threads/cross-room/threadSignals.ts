@@ -8,7 +8,10 @@ import {
   getThreadPreviewLocalization,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import {
+  getBundledThreadPreviews,
+  type ThreadBundleEvidence,
+} from '../../event-store/threads/threadBundledPreviews';
 import {
   collectThreadReceiptEdits,
   getFinishingEdit,
@@ -16,7 +19,8 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { isKnownRedactedEventId, supersedesLiveEvent } from '../../matrix/eventRevision';
+import type { AllThreadsLocalEvents } from '../all/allThreadsRoomSnapshot';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
   getAiRunInfo,
@@ -240,19 +244,47 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
   };
 };
 
+export type LocalThreadSignalEvents = Pick<AllThreadsLocalEvents, 'root' | 'reply' | 'waiting'> & {
+  threadBundle?: ThreadBundleEvidence;
+};
+
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
-const threadEvents = (room: Room, rootId: string) => {
+const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
-  const root = thread?.rootEvent ?? room.findEventById(rootId);
+  const liveRoot = thread?.rootEvent ?? room.findEventById(rootId);
+  const newerLocal = (event: MatrixEvent, live: MatrixEvent | undefined) => {
+    const id = event.getId();
+    return (
+      !!id &&
+      !isKnownRedactedEventId(room, id) &&
+      !event.isRedacted() &&
+      (!room.hasEncryptionStateEvent() || event.isEncrypted()) &&
+      supersedesLiveEvent(event, live)
+    );
+  };
+  const root = local?.root && newerLocal(local.root, liveRoot) ? local.root : liveRoot;
+  const selected = local?.threadBundle;
   const bundled =
     thread && hasLoadedFirstThreadPage(thread)
       ? undefined
-      : getBundledThreadPreviews(room, root).reply;
-  for (const reply of [thread?.replyToEvent, bundled]) {
+      : getBundledThreadPreviews(room, root, selected).reply;
+  for (const reply of [selected ? selected.sdkReply : thread?.replyToEvent, bundled]) {
     const id = reply?.getId();
     if (!reply || !id || all.some((event) => event.getId() === id)) continue;
     if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
+  }
+  for (const event of [...(local?.waiting ?? []), local?.reply]) {
+    if (!event || event.threadRootId !== rootId) continue;
+    const id = event.getId();
+    const at = all.findIndex((candidate) => candidate.getId() === id);
+    const live = (id ? room.findEventById(id) : undefined) ?? all[at];
+    if (newerLocal(event, live)) {
+      if (at === -1) all.push(event);
+      else all[at] = event;
+    } else if (live && !live.isRedacted() && at === -1) {
+      all.push(live);
+    }
   }
   all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
@@ -319,9 +351,10 @@ export const readThreadSignals = (
   rootId: string,
   userId: string,
   now = Date.now(),
-  resolvedTs?: number
+  resolvedTs?: number,
+  local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
-  const { thread, all, root, replies } = threadEvents(room, rootId);
+  const { thread, all, root, replies } = threadEvents(room, rootId, local);
   const isAgent = (senderId: string | undefined) => isTrustedMindroomAgent(senderId, userId, room);
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
@@ -346,7 +379,9 @@ export const readThreadSignals = (
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
   const isUnread = ({ event }: Shown) =>
-    thread ? isReplyUnread(thread, userId, event, readState) : event.getSender() !== userId;
+    thread
+      ? isReplyUnread(thread, userId, event, readState)
+      : local?.repliesRead !== true && event.getSender() !== userId;
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {
@@ -420,7 +455,9 @@ export const readThreadSignals = (
     // The message it answers, or the router's relay of it, names whom the agent asks.
     // The first turn of a thread answers its root, which the thread's events need not hold.
     const sourceId = questionSourceId(newestAgentReply);
-    const source = [...all, ...(root ? [root] : [])].find((event) => event.getId() === sourceId);
+    const source =
+      [...all, ...(root ? [root] : [])].find((event) => event.getId() === sourceId) ??
+      (local && sourceId ? room.findEventById(sourceId) : undefined);
     const asker = source?.getContent()[ORIGINAL_SENDER_KEY] ?? source?.getSender();
     const askedSomeoneElse = typeof asker === 'string' && asker !== userId && !isAgent(asker);
     if (askedSomeoneElse || now - askedAt >= QUESTION_WAITS_MS) {

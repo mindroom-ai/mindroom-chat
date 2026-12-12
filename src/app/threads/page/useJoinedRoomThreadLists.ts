@@ -15,6 +15,7 @@ import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigati
 /** Rooms whose lists load at the same time; the rest wait their turn. */
 const PARALLEL_ROOMS = 3;
 const BACKGROUND_ROOM_GAP_MS = 500;
+const NO_PRIORITY_ROOMS: readonly string[] = [];
 const shouldPauseBackgroundListing = () =>
   (typeof document !== 'undefined' && document.hidden) || isNavigationMotionActive();
 
@@ -38,7 +39,9 @@ export const useJoinedRoomThreadLists = (
   allPages = false,
   roomIds?: readonly string[],
   enabled = true,
-  mode: 'foreground' | 'background' = 'foreground'
+  mode: 'foreground' | 'background' | 'all-threads' = 'foreground',
+  priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
+  onListed?: (room: Room) => void
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -56,21 +59,29 @@ export const useJoinedRoomThreadLists = (
     if (listedRef.current?.client !== mx) listedRef.current = { client: mx, rooms: new Set() };
     const listed = listedRef.current.rooms;
     const background = mode === 'background';
+    const breadthFirst = allPages && mode === 'all-threads';
     const needsList = (room: Room) =>
       !listed.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
     const waiting = targetRooms.filter(needsList);
     if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
     if (waiting.length === 0) return undefined;
     const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
-    waiting.sort((a, b) => lastActive.get(b)! - lastActive.get(a)!);
+    const priority = new Map(priorityRoomIds.map((id, rank) => [id, rank]));
+    const rank = (room: Room) => priority.get(room.roomId) ?? Infinity;
+    waiting.sort((a, b) => rank(a) - rank(b) || lastActive.get(b)! - lastActive.get(a)!);
 
     const visit = new AbortController();
     const listNext = async (): Promise<void> => {
       if (background && shouldPauseBackgroundListing()) {
         await waitForInteractionIdle(visit.signal, shouldPauseBackgroundListing);
       }
-      let room = waiting.shift();
-      while (room && !needsList(room)) room = waiting.shift();
+      const next = () => {
+        if (!breadthFirst) return waiting.shift();
+        const i = waiting.findIndex(roomThreadListHasFirstPage);
+        return i < 0 ? undefined : waiting.splice(i, 1)[0];
+      };
+      let room = next();
+      while (room && !needsList(room)) room = next();
       if (!room || visit.signal.aborted) return;
       // Without `allPages`, only the first page: this consumer leaves once it arrives, and the
       // room view, when it is open too, keeps paging through the rest.
@@ -78,7 +89,13 @@ export const useJoinedRoomThreadLists = (
       const leave = () => page.abort();
       visit.signal.addEventListener('abort', leave, { once: true });
       try {
-        await loadRoomThreads(room, allPages ? undefined : leave, page.signal);
+        await loadRoomThreads(
+          room,
+          allPages ? undefined : leave,
+          page.signal,
+          breadthFirst ? { resume: true } : undefined
+        );
+        if (!visit.signal.aborted && roomThreadListIsListed(room)) onListed?.(room);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -90,19 +107,51 @@ export const useJoinedRoomThreadLists = (
       }
       if (waiting.length > 0 && !visit.signal.aborted) await listNext();
     };
-    const lanes = Array.from({ length: background ? 1 : PARALLEL_ROOMS }, listNext);
+    const run = async () => {
+      let lane = listNext;
+      if (breadthFirst) {
+        const firstPages = waiting.filter((room) => !roomThreadListHasFirstPage(room));
+        const firstNext = async (): Promise<void> => {
+          const room = firstPages.shift();
+          if (visit.signal.aborted) return;
+          // A retry keeps its lane and its original backoff. Once all first pages have a lane,
+          // the free lanes can go deeper in healthy rooms without joining or waking that retry.
+          if (!room) return listNext();
+          const page = new AbortController();
+          const abort = () => page.abort();
+          visit.signal.addEventListener('abort', abort, { once: true });
+          try {
+            // Leave at first progress without waiting for a single-room subscriber's deep load.
+            await Promise.race([
+              new Promise<void>((resolve) =>
+                page.signal.addEventListener('abort', () => resolve(), { once: true })
+              ),
+              loadRoomThreads(room, abort, page.signal),
+            ]);
+          } catch {
+            // A failed first page does not prevent the other rooms from getting their turn.
+          } finally {
+            visit.signal.removeEventListener('abort', abort);
+          }
+          if (!roomThreadListHasFirstPage(room) && !visit.signal.aborted) listed.add(room.roomId);
+          await firstNext();
+        };
+        lane = firstNext;
+      }
+      await Promise.all(Array.from({ length: background ? 1 : PARALLEL_ROOMS }, lane));
+    };
     if (allPages) {
       // A refused list can finish without being listed. Settle this visit without changing
       // shared list readiness or retry behavior for other callers.
-      void Promise.all(lanes).then(() => {
+      void run().then(() => {
         if (!visit.signal.aborted) setFinishedRooms(targetRooms);
       });
-    }
+    } else void run();
 
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode]);
+  }, [mx, targetRooms, allPages, enabled, mode, priorityRoomIds, onListed]);
 
   return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

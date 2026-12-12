@@ -47,6 +47,27 @@ const makeRoom = (tokens: Array<string | null>) => {
   };
 };
 
+const deferredPagination = () => {
+  let token: string | null = 'page-1';
+  const { room, paginateEventTimeline } = makeRoom([]);
+  let resolve!: (value: boolean) => void;
+  const promise = new Promise<boolean>((done) => {
+    resolve = done;
+  });
+  room.threadsTimelineSets[0]!.getLiveTimeline().getPaginationToken.mockImplementation(() => token);
+  paginateEventTimeline.mockReturnValueOnce(promise).mockImplementationOnce(async () => {
+    token = null;
+    return false;
+  });
+  return {
+    room,
+    release: () => {
+      token = 'page-2';
+      resolve(true);
+    },
+  };
+};
+
 afterEach(() => {
   Thread.hasServerSideListSupport = 0;
   vi.restoreAllMocks();
@@ -299,42 +320,13 @@ describe('loadRoomThreads', () => {
   it('continues pagination while an unsignaled shared caller remains interested', async () => {
     setServerSideListSupport(true);
     const firstController = new AbortController();
-    let releaseFirstPage: ((hasMore: boolean) => void) | undefined;
-    let paginationToken: string | null = 'page-1';
-    const liveTimeline = {
-      getPaginationToken: vi.fn(() => paginationToken),
-    };
-    const room = {
-      client: {
-        paginateEventTimeline: vi
-          .fn<() => Promise<boolean>>()
-          .mockImplementationOnce(
-            () =>
-              new Promise<boolean>((resolve) => {
-                releaseFirstPage = resolve;
-              })
-          )
-          .mockImplementationOnce(async () => {
-            paginationToken = null;
-            return false;
-          }),
-        supportsThreads: vi.fn(() => true),
-      },
-      fetchRoomThreads: vi.fn(async () => undefined),
-      threadsTimelineSets: [
-        {
-          getLiveTimeline: () => liveTimeline,
-        },
-      ],
-    };
-
+    const { room, release } = deferredPagination();
     const firstLoad = loadRoomThreads(room as never, undefined, firstController.signal);
     const secondLoad = loadRoomThreads(room as never);
     await vi.waitFor(() => expect(room.client.paginateEventTimeline).toHaveBeenCalledOnce());
 
     firstController.abort();
-    paginationToken = 'page-2';
-    releaseFirstPage?.(true);
+    release();
     await Promise.all([firstLoad, secondLoad]);
 
     expect(room.client.paginateEventTimeline).toHaveBeenCalledTimes(2);
@@ -343,42 +335,13 @@ describe('loadRoomThreads', () => {
   it('reattaches a returning caller while an abandoned page is still pending', async () => {
     setServerSideListSupport(true);
     const controller = new AbortController();
-    let releaseFirstPage: ((hasMore: boolean) => void) | undefined;
-    let paginationToken: string | null = 'page-1';
-    const liveTimeline = {
-      getPaginationToken: vi.fn(() => paginationToken),
-    };
-    const room = {
-      client: {
-        paginateEventTimeline: vi
-          .fn<() => Promise<boolean>>()
-          .mockImplementationOnce(
-            () =>
-              new Promise<boolean>((resolve) => {
-                releaseFirstPage = resolve;
-              })
-          )
-          .mockImplementationOnce(async () => {
-            paginationToken = null;
-            return false;
-          }),
-        supportsThreads: vi.fn(() => true),
-      },
-      fetchRoomThreads: vi.fn(async () => undefined),
-      threadsTimelineSets: [
-        {
-          getLiveTimeline: () => liveTimeline,
-        },
-      ],
-    };
-
+    const { room, release } = deferredPagination();
     const abandonedLoad = loadRoomThreads(room as never, undefined, controller.signal);
     await vi.waitFor(() => expect(room.client.paginateEventTimeline).toHaveBeenCalledOnce());
 
     controller.abort();
     const resumedLoad = loadRoomThreads(room as never);
-    paginationToken = 'page-2';
-    releaseFirstPage?.(true);
+    release();
     await Promise.all([abandonedLoad, resumedLoad]);
 
     expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
@@ -388,47 +351,33 @@ describe('loadRoomThreads', () => {
   it('resumes the remaining pages when a caller returns after cancellation settles', async () => {
     setServerSideListSupport(true);
     const controller = new AbortController();
-    let releaseFirstPage: ((hasMore: boolean) => void) | undefined;
-    let paginationToken: string | null = 'page-1';
-    const liveTimeline = {
-      getPaginationToken: vi.fn(() => paginationToken),
-    };
-    const room = {
-      client: {
-        paginateEventTimeline: vi
-          .fn<() => Promise<boolean>>()
-          .mockImplementationOnce(
-            () =>
-              new Promise<boolean>((resolve) => {
-                releaseFirstPage = resolve;
-              })
-          )
-          .mockImplementationOnce(async () => {
-            paginationToken = null;
-            return false;
-          }),
-        supportsThreads: vi.fn(() => true),
-      },
-      fetchRoomThreads: vi.fn(async () => undefined),
-      threadsTimelineSets: [
-        {
-          getLiveTimeline: () => liveTimeline,
-        },
-      ],
-    };
-
+    const { room, release } = deferredPagination();
     const abandonedLoad = loadRoomThreads(room as never, undefined, controller.signal);
     await vi.waitFor(() => expect(room.client.paginateEventTimeline).toHaveBeenCalledOnce());
 
     controller.abort();
-    paginationToken = 'page-2';
-    releaseFirstPage?.(true);
+    release();
     await abandonedLoad;
 
     await loadRoomThreads(room as never);
 
     expect(room.fetchRoomThreads).toHaveBeenCalledTimes(2);
     expect(room.client.paginateEventTimeline).toHaveBeenCalledTimes(2);
+  });
+
+  it('continues a breadth-first load from the existing server cursor without fetching page one again', async () => {
+    setServerSideListSupport(true);
+    const first = new AbortController();
+    const { room, paginateEventTimeline } = makeRoom(['page-2']);
+    const liveTimeline = room.threadsTimelineSets[0]!.getLiveTimeline();
+    paginateEventTimeline.mockResolvedValue(false);
+    await loadRoomThreads(room as never, () => first.abort(), first.signal);
+    expect(paginateEventTimeline).not.toHaveBeenCalled();
+    await loadRoomThreads(room as never, undefined, undefined, { resume: true });
+    expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
+    expect(paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(liveTimeline, {
+      backwards: true,
+    });
   });
 
   it('starts a fresh load before the previous success is observable to callers', async () => {

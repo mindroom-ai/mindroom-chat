@@ -24,22 +24,35 @@ type CachedBundledEvent = {
 // redaction, room encryption, and viewer-scoped folding are still checked live on every read.
 const bundledEventCache = new WeakMap<object, CachedBundledEvent>();
 
+export const getRootThreadBundle = (root?: MatrixEvent) => {
+  const relations: unknown = root?.getUnsigned?.()?.['m.relations'];
+  return object(relations) ? relations['m.thread'] : undefined;
+};
+
+/** Detached summaries must not outlive a lower, confirmed reply boundary. */
+export type ThreadBundleEvidence = {
+  bundle: unknown;
+  through?: number;
+  sdkReply?: MatrixEvent;
+};
+
 /** Detached presentation events: reading a bundle must not load a thread or advance receipts. */
 export const getBundledThreadPreviews = (
   room: Room,
-  root: MatrixEvent | undefined
+  root: MatrixEvent | undefined,
+  evidence?: ThreadBundleEvidence
 ): {
   title?: MatrixEvent;
   reply?: MatrixEvent;
+  source?: ThreadBundleEvidence;
   /** The bundle's own latest thread event and its revision time: when the server sorted it. */
   latest?: { id: string; ts: number };
 } => {
   if (!root || root.getType?.() === 'm.room.encrypted' || room.hasEncryptionStateEvent?.())
-    return {};
+    return { source: evidence };
   const rootId = root.getId();
-  const relations: unknown = root.getUnsigned?.()?.['m.relations'];
-  const bundle = object(relations) ? relations['m.thread'] : undefined;
-  if (!rootId || !object(bundle)) return {};
+  const bundle = evidence ? evidence.bundle : getRootThreadBundle(root);
+  if (!rootId || !object(bundle)) return { source: evidence };
 
   const read = (key: string, title: boolean): MatrixEvent | undefined => {
     const raw = bundle[key];
@@ -63,7 +76,8 @@ export const getBundledThreadPreviews = (
       raw.content.msgtype === 'm.notice' && !!raw.content['io.mindroom.thread_summary'];
     if (marked !== title) return undefined;
     const known = room.getThread(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted()) return undefined;
+    if (known?.isRedacted() || (evidence && isKnownRedactedEventId(room, raw.event_id)))
+      return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
     const rawRelations =
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
@@ -142,8 +156,9 @@ export const getBundledThreadPreviews = (
       ? Math.max(latest.origin_server_ts, typeof editTs === 'number' ? editTs : -Infinity)
       : undefined;
   return {
+    source: evidence,
     title: read('io.mindroom.title', true),
-    reply: read('io.mindroom.latest_reply', false),
+    reply: read('io.mindroom.latest_reply', false) ?? (evidence && read('latest_event', false)),
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined
       ? { latest: { id: latest.event_id, ts: latestTs } }
       : {}),

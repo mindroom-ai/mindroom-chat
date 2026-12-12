@@ -1,3 +1,4 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +28,7 @@ import { ownDirectionLine } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
+import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
 
 type AllThreadCardRowProps = Pick<
   CompactThreadCardRowProps,
@@ -42,6 +44,7 @@ type AllThreadCardRowProps = Pick<
   | 'onOpenMenu'
 > & {
   entry: CrossRoomThreadIndexEntry;
+  cachedRoot?: MatrixEvent;
   roomItem: SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>;
   onRoomMounted?: (roomId: string) => () => void;
   showRoomBadge: boolean;
@@ -56,6 +59,7 @@ type AllThreadCardRowProps = Pick<
 
 export const AllThreadCardRow = memo(function AllThreadCardRow({
   entry,
+  cachedRoot,
   ignoredFilter,
   freeText,
   roomItem,
@@ -121,7 +125,10 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
             },
           }
         : threadRecord;
-    const rootEvent = getThreadRootCandidate(room, entry.threadRootId);
+    const liveRoot = getThreadRootCandidate(room, entry.threadRootId);
+    const localRoot =
+      !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined;
+    const rootEvent = preferCheckpointEvent(liveRoot, localRoot);
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,
@@ -151,6 +158,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     };
   }, [
     entry.threadRootId,
+    cachedRoot,
     trustVersion,
     i18n.language,
     metaVersion,

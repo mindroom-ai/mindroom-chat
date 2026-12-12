@@ -8,7 +8,12 @@ import { defined } from '../../../test/utils/defined';
 import { registerNavigationMotion } from '../../navigation/motionState';
 import { useJoinedRoomThreadLists } from './useJoinedRoomThreadLists';
 
-type Load = { roomId: string; onProgress?: () => void; signal?: AbortSignal; finish: () => void };
+type Load = {
+  roomId: string;
+  onProgress?: () => void;
+  signal?: AbortSignal;
+  finish: () => void;
+};
 const { loads, listedRooms, firstPages } = vi.hoisted(() => ({
   loads: [] as Load[],
   listedRooms: new Set<string>(),
@@ -53,12 +58,14 @@ function Probe({
   allPages = false,
   explicitRoomIds,
   mode,
+  priority,
 }: {
   allPages?: boolean;
   explicitRoomIds?: readonly string[];
-  mode?: 'foreground' | 'background';
+  mode?: 'foreground' | 'background' | 'all-threads';
+  priority?: readonly string[];
 }) {
-  answers.push(useJoinedRoomThreadLists(allPages, explicitRoomIds, true, mode));
+  answers.push(useJoinedRoomThreadLists(allPages, explicitRoomIds, true, mode, priority));
   return null;
 }
 
@@ -91,23 +98,32 @@ const mount = (
   roomIds: string[],
   allPages = false,
   explicitRoomIds?: readonly string[],
-  mode?: 'foreground' | 'background'
+  mode?: 'foreground' | 'background' | 'all-threads',
+  priority?: readonly string[]
 ) => {
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
   act(() =>
     root.render(
       <Provider store={store}>
-        <Probe allPages={allPages} explicitRoomIds={explicitRoomIds} mode={mode} />
+        <Probe
+          allPages={allPages}
+          explicitRoomIds={explicitRoomIds}
+          mode={mode}
+          priority={priority}
+        />
       </Provider>
     )
   );
 };
 
 /** The room's first page arrives (the consumer leaves) and its load ends. */
-const firstPage = async (load: Load) => {
+const firstPage = async (...loads: Load[]) => {
   await act(async () => {
-    load.onProgress?.();
-    load.finish();
+    for (const load of loads) {
+      firstPages.add(load.roomId);
+      load.onProgress?.();
+      load.finish();
+    }
   });
 };
 
@@ -248,4 +264,36 @@ it('cancels the background pacing timer when the feature unmounts', async () => 
   root = createRoot(host);
   expect(vi.getTimerCount()).toBe(0);
   expect(loads).toHaveLength(1);
+});
+
+it('gives the saved viewport and every first page a turn before going deeper', async () => {
+  mount(['!a', '!b', '!c', '!d'], true, undefined, 'all-threads', ['!d']);
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b']);
+  const activeRoom = loads[0]!;
+  // Its single-room subscriber continues paging, so the shared promise isn't resolved yet.
+  await act(async () => {
+    firstPages.add('!d');
+    activeRoom.onProgress?.();
+  });
+  expect(activeRoom.signal?.aborted).toBe(true);
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b', '!c']);
+  await firstPage(...loads.slice(1));
+  expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b']);
+  expect(loads.slice(4).every(({ signal }) => !signal?.aborted)).toBe(true);
+  activeRoom.finish();
+});
+
+it('continues healthy rooms while a first page still occupies its own lane', async () => {
+  mount(['!a', '!b', '!c', '!d'], true, undefined, 'all-threads');
+  const retrying = defined(loads[0], 'the retrying room');
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!a', '!b', '!c']);
+  await firstPage(defined(loads[1], 'first page b'));
+  expect(loads.at(-1)?.roomId).toBe('!d');
+  await firstPage(...loads.slice(2, 4));
+  expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!b', '!c']);
+  expect(retrying.signal?.aborted).toBe(false);
+  await firstPage(defined(loads[4], 'one healthy depth load'));
+  expect(loads.at(-1)?.roomId).toBe('!d');
+  await firstPage(retrying);
+  expect(loads.at(-1)?.roomId).toBe('!a');
 });

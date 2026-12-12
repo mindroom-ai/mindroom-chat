@@ -4,14 +4,9 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const {
-  loadCachedThreadSummariesMock,
-  saveCachedThreadSummaryMock,
-  getCompactThreadRootBodyPreviewTextMock,
-} = vi.hoisted(() => ({
+const { loadCachedThreadSummariesMock, saveCachedThreadSummaryMock } = vi.hoisted(() => ({
   loadCachedThreadSummariesMock: vi.fn(),
   saveCachedThreadSummaryMock: vi.fn(async () => undefined),
-  getCompactThreadRootBodyPreviewTextMock: vi.fn(),
 }));
 
 // ISSUE-207 P2.3: threadSummaryState imports summary APIs directly from
@@ -26,18 +21,6 @@ vi.mock('../event-store/cache/db', async (importOriginal) => {
     saveCachedThreadSummary: saveCachedThreadSummaryMock,
   };
 });
-
-vi.mock('../event-store/threads/compactThreadRootData', () => ({
-  getCompactThreadRootBodyPreviewText: getCompactThreadRootBodyPreviewTextMock,
-  isZeroReplyStandaloneThreadRootEvent: () => false,
-  pickPreferredThreadRootPreviewText: ({
-    preferredPreviewText,
-    fallbackPreviewText,
-  }: {
-    preferredPreviewText?: string;
-    fallbackPreviewText?: string;
-  }) => preferredPreviewText ?? fallbackPreviewText,
-}));
 
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: () => ({ sessionId: 'session-1' }),
@@ -108,8 +91,6 @@ describe('useRecentThreadViewModel', () => {
 
   beforeEach(() => {
     loadCachedThreadSummariesMock.mockReset();
-    getCompactThreadRootBodyPreviewTextMock.mockReset();
-    getCompactThreadRootBodyPreviewTextMock.mockReturnValue(undefined);
     clearRecentThreadViewModelSharedState();
   });
 
@@ -173,7 +154,6 @@ describe('useRecentThreadViewModel', () => {
 
   it('uses root previews through the shared ThreadRecord path when no summary is available', async () => {
     loadCachedThreadSummariesMock.mockResolvedValue(new Map());
-    getCompactThreadRootBodyPreviewTextMock.mockReturnValue('Root preview');
 
     const room = new MockRoom();
     room.findEventById.mockReturnValue(

@@ -96,6 +96,7 @@ export const TightTriggerIcon = style({
 // so changing filters does not shift the controls after it. Generated content stays out of the count's
 // text and accessible name.
 export const CompactCountValue = style({
+  fontVariantNumeric: 'tabular-nums',
   selectors: {
     '&::after': {
       content: 'attr(data-reserve)',
