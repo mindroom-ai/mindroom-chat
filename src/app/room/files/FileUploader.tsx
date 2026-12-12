@@ -66,7 +66,7 @@ export function FileUploader({
       setError(undefined);
       setMessages([]);
       try {
-        for (const upload of uploads) {
+        for (const [index, upload] of uploads.entries()) {
           const { file, name, parent: destination, entry } = upload;
           const { api: currentApi, maxBytes: limit } = latest.current;
           if (controller.signal.aborted || !latest.current.enabled) break;
@@ -100,7 +100,11 @@ export function FileUploader({
           if (retry && (result.kind === 'done' || result.kind === 'uncertain')) {
             setConflicts((items) => items.filter((item) => item !== retry.conflict));
           }
-          if (result.kind === 'uncertain') break;
+          if (result.kind === 'uncertain') {
+            const skipped = uploads.length - index - 1;
+            if (skipped > 0) setMessages((items) => [...items, s.uploadsSkipped(skipped)]);
+            break;
+          }
           if (result.kind === 'failed') {
             if (result.error.code === 'write_forbidden') setConflicts([]);
             if (isPanelNoticeError(result.error) || roomFilesAccessDenial(result.error)) break;

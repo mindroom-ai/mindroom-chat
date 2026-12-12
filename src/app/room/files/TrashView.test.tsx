@@ -49,16 +49,19 @@ it('lets a read-only actor purge an owned trash entry only after confirming its 
   );
 });
 
-it('keeps a non-permission purge error visible after reloading the trash list', async () => {
+it('shows a purge error on its row and falls back to the list when that row disappears', async () => {
   const api = testApi();
   const message = 'This entry has already been removed.';
   api.purge.mockRejectedValueOnce(new RoomFilesError(404, 'entry_not_found', message));
   const { reload } = view(api, false);
-  fireEvent.click(await screen.findByRole('button', { name: 'Permanently delete' }));
+  const row = within(await screen.findByRole('listitem'));
+  fireEvent.click(row.getByRole('button', { name: 'Permanently delete' }));
   const dialog = within(screen.getByRole('dialog'));
   await act(async () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Permanently delete' }));
   });
+  expect(row.getByRole('alert').textContent).toBe(message);
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
 
   api.trash.mockResolvedValueOnce({ entries: [], next_cursor: null });
   await act(async () => reload());

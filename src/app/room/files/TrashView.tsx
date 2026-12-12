@@ -26,7 +26,7 @@ type Recovery = { kind: 'conflict' | 'parent'; options: RestoreOptions; suggeste
 
 export function TrashView(props: TrashProps) {
   const { api, revision, status } = props;
-  const [error, setError] = useState<RoomFilesError>();
+  const [error, setError] = useState<{ entryId: string; error: RoomFilesError }>();
   const load = useCallback(
     async (cursor: string | null, signal: AbortSignal) => {
       const { entries, next_cursor } = await api.trash(cursor, signal);
@@ -35,14 +35,24 @@ export function TrashView(props: TrashProps) {
     [api]
   );
   const page = useCursorPage(load, revision);
+  const rowMounted =
+    error !== undefined && page.items.some((item) => item.entry_id === error.entryId);
   return (
     <>
       <Text size="T300">{s.retention(status.trash_retention_days)}</Text>
       {!page.busy && !page.error && !page.items.length && <Text size="T300">{s.emptyTrash}</Text>}
-      <ChangeError error={error} />
+      {error && !rowMounted && <ChangeError error={error.error} />}
       <ul className={css.list}>
         {page.items.map((entry) => (
-          <TrashRow key={entry.entry_id} entry={entry} setError={setError} {...props} />
+          <TrashRow
+            key={entry.entry_id}
+            entry={entry}
+            rowError={error?.entryId === entry.entry_id ? error.error : undefined}
+            setError={(failure) =>
+              setError(failure ? { entryId: entry.entry_id, error: failure } : undefined)
+            }
+            {...props}
+          />
         ))}
       </ul>
       <PageMore {...page} />
@@ -57,9 +67,11 @@ function TrashRow({
   status,
   revision,
   changes,
+  rowError,
   setError,
 }: TrashProps & {
   entry: TrashedEntryInfo;
+  rowError: RoomFilesError | undefined;
   setError: (error: RoomFilesError | undefined) => void;
 }) {
   const [recovery, setRecovery] = useState<Recovery>();
@@ -136,6 +148,7 @@ function TrashRow({
           </Chip>
         )}
       </div>
+      <ChangeError error={rowError} />
       {canRestore && recovery?.kind === 'conflict' && (
         <RestoreConflict
           key={initialName}

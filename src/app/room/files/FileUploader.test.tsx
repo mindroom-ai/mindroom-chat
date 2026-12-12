@@ -196,7 +196,37 @@ it('does not reopen the conflict after cancelling a replacement with an uncertai
   expect(refresh).toHaveBeenCalledTimes(1);
 });
 
-it('stops a two-file batch and keeps the notice when the first upload outcome is uncertain', async () => {
+it.each([
+  [1, undefined],
+  [3, '2 remaining files were not uploaded.'],
+] as const)(
+  'reports skipped files only when cancelling leaves files in a %i-file batch',
+  async (count, skippedMessage) => {
+    const api = testApi();
+    api.upload.mockImplementationOnce((_file, _name, _parent, signal) => rejectOnAbort(signal));
+    render(<Harness api={api} refresh={vi.fn()} />);
+    const first = new File(['one'], 'first.txt');
+    const rest = Array.from(
+      { length: count - 1 },
+      (_, index) => new File(['more'], `next-${index}.txt`)
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+    act(() => picker([first, ...rest]));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel upload of first.txt' }));
+
+    expect(await screen.findByText(filesText.uncertain)).toBeTruthy();
+    expect(api.upload).toHaveBeenCalledExactlyOnceWith(
+      first,
+      first.name,
+      'folder',
+      expect.any(AbortSignal)
+    );
+    if (skippedMessage) expect(screen.getByText(skippedMessage)).toBeTruthy();
+    else expect(screen.queryByText(/remaining files?/)).toBeNull();
+  }
+);
+
+it('reports the skipped file and keeps the notice when the first upload outcome is uncertain', async () => {
   const api = testApi();
   api.upload.mockRejectedValueOnce(new RoomFilesError(0)).mockResolvedValueOnce(entry);
   render(<Harness api={api} refresh={vi.fn()} />);
@@ -215,6 +245,7 @@ it('stops a two-file batch and keeps the notice when the first upload outcome is
     expect.any(AbortSignal)
   );
   expect(screen.getByText(filesText.uncertain)).toBeTruthy();
+  expect(screen.getByText('1 remaining file was not uploaded.')).toBeTruthy();
 });
 
 it.each([

@@ -45,9 +45,12 @@ export const filesText = {
   upload: 'Upload files',
   uploadVersion: 'Upload new version',
   drop: 'Drop files to upload',
-  dropBlocked: 'Files were not added. Wait for the current change or reload if prompted, then try again.',
+  dropBlocked:
+    'Files were not added. Wait for the current change or reload if prompted, then try again.',
   uploading: (name: string) => `Uploading ${name}…`,
   cancelUpload: (name: string) => `Cancel upload of ${name}`,
+  uploadsSkipped: (count: number) =>
+    `${count} remaining ${count === 1 ? 'file was' : 'files were'} not uploaded.`,
   tooLarge: (name: string, max: string) => `${name} exceeds the ${max} per-file limit.`,
   uploadConflict:
     'A file or folder already uses this name. Choose a different name or replace the existing file with a new version.',
