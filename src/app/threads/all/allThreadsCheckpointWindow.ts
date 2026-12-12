@@ -1,4 +1,6 @@
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { PAGE_SIZE, yieldMacrotask } from '../../event-store/cache/db/cacheStoreEvents';
+import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
   captureCacheStoreWriteLease,
@@ -77,7 +79,11 @@ export const readCheckpointWindow = async (
   rooms: ReadonlyMap<string, Room>,
   anchors: AllThreadsLocation['anchors'],
   facts: (roomId: string) => Iterable<AllThreadsFact>,
-  includeOffscreenSignals = true
+  {
+    includeOffscreenSignals = true,
+    searchRoomIds,
+    signal,
+  }: { includeOffscreenSignals?: boolean; searchRoomIds?: ReadonlySet<string>; signal?: AbortSignal } = {}
 ): Promise<Map<string, CheckpointEvents>> => {
   const restored = new Map<string, CheckpointEvents>();
   const visible = new Map<string, Set<string>>();
@@ -86,14 +92,8 @@ export const readCheckpointWindow = async (
     ids.add(rootId);
     visible.set(roomId, ids);
   }
-  await Promise.all(
-    [...rooms].map(async ([roomId, room]) => {
-      const window = visible.get(roomId) ?? new Set<string>();
-      if (!window.size && !includeOffscreenSignals) return;
-      const rows = Array.from(facts(roomId)).filter(
-        ({ id, waitingIds }) => window.has(id) || (includeOffscreenSignals && waitingIds?.length)
-      );
-      if (!rows.length) return;
+  const read = async (roomId: string, room: Room, rows: AllThreadsFact[], previews: (id: string) => boolean) => {
+      if (signal?.aborted || !rows.length) return;
       const lease = captureCacheStoreWriteLease(sessionId, roomId);
       const batch = await loadCachedEventsAcrossRoomScopes(
         sessionId,
@@ -101,10 +101,10 @@ export const readCheckpointWindow = async (
         rows.flatMap(({ id, replyId, titleId, waitingIds }) => [
           id,
           ...(waitingIds ?? []),
-          ...(window.has(id) ? [replyId, titleId].filter((id): id is string => !!id) : []),
+          ...(previews(id) ? [replyId, titleId].filter((id): id is string => !!id) : []),
         ])
       );
-      if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+      if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
       const encrypted = room.hasEncryptionStateEvent();
       const events = new Map<string, MatrixEvent>();
       const valid = [...batch].flatMap(([id, raw]) =>
@@ -127,7 +127,7 @@ export const readCheckpointWindow = async (
           if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
         })
       );
-      if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+      if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
       for (const { id, replyId, titleId, waitingIds } of rows) {
         if (isKnownRedactedEventId(room, id)) continue;
         const root = events.get(id);
@@ -136,8 +136,8 @@ export const readCheckpointWindow = async (
           const event = events.get(pointer);
           return event?.threadRootId === id ? event : undefined;
         };
-        const reply = window.has(id) ? related(replyId) : undefined;
-        const title = window.has(id) ? related(titleId) : undefined;
+        const reply = previews(id) ? related(replyId) : undefined;
+        const title = previews(id) ? related(titleId) : undefined;
         const waiting = (waitingIds ?? []).flatMap((pointer) => {
           const event = related(pointer);
           return event &&
@@ -154,7 +154,31 @@ export const readCheckpointWindow = async (
             waiting,
           });
       }
-    })
-  );
+  };
+  await Promise.all([...rooms].map(([roomId, room]) => {
+    const window = visible.get(roomId);
+    if (!window?.size && !includeOffscreenSignals) return;
+    const previews = (id: string) => window?.has(id) ?? false;
+    return read(roomId, room, [...facts(roomId)].filter(
+      ({ id, waitingIds }) => previews(id) || !!(includeOffscreenSignals && waitingIds?.length)), previews);
+  }));
+  // A committed search needs evidence beyond the viewport before its first filtered frame.
+  // Use the cache reader's batch size and yield between batches; the matcher remains unchanged.
+  if (searchRoomIds?.size && signal && mx.getCrypto()) {
+    for (const roomId of searchRoomIds) {
+      const room = rooms.get(roomId);
+      if (!room?.hasEncryptionStateEvent()) continue;
+      const rows = [...facts(roomId)].filter(({ id }) => !visible.get(roomId)?.has(id));
+      for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
+        // eslint-disable-next-line no-await-in-loop
+        await yieldMacrotask();
+        // eslint-disable-next-line no-await-in-loop
+        await waitForInteractionIdle(signal);
+        if (signal.aborted) return restored;
+        // eslint-disable-next-line no-await-in-loop
+        await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true);
+      }
+    }
+  }
   return restored;
 };

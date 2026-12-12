@@ -315,8 +315,8 @@ export const roomThreadListIsComplete = (room: Room): boolean => {
 export const roomThreadListIsListed = (room: Room): boolean =>
   listedRooms.has(room) && roomThreadListIsComplete(room);
 
-/** Only the server's list, not threads discovered in sync, local history, or a failed listing. */
-export const getServerListedThreadRoot = (room: Room, id: string) =>
+/** SDK list membership includes roots discovered in sync; it does not prove server coverage. */
+export const getThreadListRoot = (room: Room, id: string) =>
   room.threadsTimelineSets?.[0]?.findEventById(id);
 
 export const hasCompleteServerThreadList = (room: Room) =>

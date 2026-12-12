@@ -35,8 +35,8 @@ const isReplyOf = (thread: Thread, event: MatrixEvent): boolean =>
   event.getId() !== thread.id && event.isRelation(THREAD_RELATION_TYPE.name);
 
 /** How many replies the thread holds that came after the summary's latest reply. */
-const countRepliesAfterSummary = (thread: Thread, summary: ThreadSummary): number => {
-  const sent = thread.events.filter((event) => isReplyOf(thread, event) && event.status === null);
+export const countRepliesAfterSummary = (thread: Thread, summary: ThreadSummary): number => {
+  const sent = thread.events.filter((event) => isReplyOf(thread, event) && !event.isRedacted() && event.status === null);
   const latestIndex = sent.findIndex((event) => event.getId() === summary.latest_event.event_id);
   if (latestIndex !== -1) return sent.length - latestIndex - 1;
   // The latest reply is not held (a sync gap moved it out of the live timeline): go by time.

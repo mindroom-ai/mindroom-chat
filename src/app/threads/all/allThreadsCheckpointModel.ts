@@ -1,5 +1,4 @@
 import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { isRecord } from '../../lib/isRecord';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
@@ -31,7 +30,7 @@ import {
   isUserInvolvedInThread,
 } from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { countRepliesAfterSummary } from '../../matrix/client/threadReplyCounts';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import {
   getPreferredVisibleThreadReplyEvents,
@@ -42,7 +41,7 @@ import {
 } from '../../event-store/threads/threadUtils';
 import {
   getUnreadThreadReply,
-  getServerListedThreadRoot,
+  getThreadListRoot,
   hasCompleteServerThreadList,
 } from '../../event-store/threads/roomThreadList';
 import {
@@ -54,23 +53,21 @@ import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/th
 
 const replyEvidence = (room: Room, id: string, live?: CrossRoomThreadIndexEntry) => {
   const thread = room.getThread(id);
-  const listed = getServerListedThreadRoot(room, id);
+  const listed = getThreadListRoot(room, id);
   const complete = hasLoadedEveryThreadReply(thread);
+  const summary = thread?.listedThreadSummary;
+  const wireLatest = summary?.latest_event?.event_id;
+  const count = summary?.count;
   const exactCount = complete
     ? getVisibleThreadMessageCount(thread)
-    : listed
-      ? (live?.threadRecord.status.replyCount ?? getKnownThreadReplyCount(listed))
+    : typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+      ? count + (thread && wireLatest && summary ? countRepliesAfterSummary(thread, summary) : 0)
       : undefined;
-  // Even without keys, the wire summary can identify a replacement. The displayed preview
-  // may instead be a surviving conversation reply when the latest event was a title notice.
-  const relations: unknown = listed?.getUnsigned()?.['m.relations'];
-  const bundle = isRecord(relations) && relations['m.thread'];
-  const latest = isRecord(bundle) && bundle.latest_event;
-  const wireLatest = isRecord(latest) && latest.event_id;
+  // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
-    live?.threadRecord.presentation.replySource?.eventId ??
-    getThreadSummaryReply(thread)?.getId() ??
-    (typeof wireLatest === 'string' ? wireLatest : undefined);
+    (!complete && wireLatest) ||
+    live?.threadRecord.presentation.replySource?.eventId ||
+    getThreadSummaryReply(thread)?.getId();
   return { exactCount, replyId, complete, listed };
 };
 
@@ -191,7 +188,7 @@ export function checkpointFact(
   local?: CheckpointEvents
 ): AllThreadsFact {
   const id = entry.threadRootId;
-  const root = getThreadRootCandidate(room, id) ?? getServerListedThreadRoot(room, id);
+  const root = getThreadRootCandidate(room, id) ?? getThreadListRoot(room, id);
   const { presentation: p, status } = entry.threadRecord;
   const thread = room.getThread(id);
   const encrypted =
@@ -203,12 +200,30 @@ export function checkpointFact(
   // If the signal reader cannot run, retain only waiting pointers not displaced by the listing.
   const cachedWaiting = !local && !thread ? cached?.waitingIds : undefined;
   const evidence = replyEvidence(room, id, entry);
+  const { complete, exactCount, replyId } = evidence;
+  const replyCount = exactCount ?? Math.max(previousCount(cached) ?? 0, status.replyCount);
+  const displaced = replyWasReplaced(cached, exactCount, replyId) || (complete && cached?.replyId !== replyId);
+  const saved = cached?.presentation;
+  const keepReply = !displaced &&
+    (!p.replySource ||
+      (p.latestReplyTs ?? 0) < (saved?.latestTs ?? 0) ||
+      (p.replySource.eventId === cached?.replyId &&
+        compareReplacementRevision(p.replySource.edit, saved?.replyEdit) < 0));
+  const keepRoot = !!saved && (!root || isUnreadableYet(root) ||
+    compareReplacementRevision(p.rootEdit, saved.rootEdit) < 0);
+  const title = pickLatestThreadSummaryInfo(p.summaryInfo, saved?.title);
+  const activity = countDecreased(cached, exactCount)
+    ? entry.lastActivityTs
+    : Math.max(entry.lastActivityTs, cached?.activity ?? 0);
+  const unread = entry.isUnread ||
+    ((!root || isUnreadableYet(root) || (indexed && !complete && keepReply)) &&
+      (saved?.unread ?? cached?.unread ?? false));
   const pointer = {
     id,
     indexed,
-    activity: entry.lastActivityTs,
-    replyId: p.replySource?.eventId,
-    titleId: p.summaryInfo?.eventId,
+    activity,
+    replyId: exactCount === 0 ? undefined : ((keepReply ? cached?.replyId : undefined) ?? p.replySource?.eventId),
+    titleId: title?.eventId,
     waitingIds:
       evidence.exactCount !== 0
         ? cachedWaiting?.filter(
@@ -219,9 +234,8 @@ export function checkpointFact(
         : undefined,
   };
   if (encrypted) {
-    const senderId = entry.rootSenderId;
-    const { exactCount, replyId, complete } = evidence;
-    const keepPointer = !replyWasReplaced(cached, exactCount, replyId);
+    const senderId = entry.rootSenderId ?? cached?.senderId;
+    const keepPointer = !displaced;
     const editIds = [
       p.rootEdit?.eventId,
       p.replySource?.edit?.eventId,
@@ -240,47 +254,43 @@ export function checkpointFact(
     const unreadReply = thread && getUnreadThreadReply(thread, room.myUserId);
     return {
       ...pointer,
-      replyId: pointer.replyId ?? replyId ?? (keepPointer ? cached?.replyId : undefined),
+      replyId: exactCount === 0 ? undefined : (pointer.replyId ?? replyId),
       ownReplyId,
       titleId: pointer.titleId ?? cached?.titleId,
       editIds: editIds.length ? editIds : cached?.editIds,
       replyCount:
-        root || !indexed || cached?.replyCount !== undefined ? status.replyCount : undefined,
+        root || !indexed || cached?.replyCount !== undefined ? replyCount : undefined,
       senderId,
-      rootTs: entry.rootTs,
-      unread: senderId ? entry.isUnread : undefined,
-      unreadReplyTs: entry.isUnread
+      rootTs: entry.rootTs ?? cached?.rootTs,
+      unread: senderId ? unread : undefined,
+      unreadReplyTs: unread
         ? ((unreadReply &&
             getThreadReplyActivityTs(unreadReply, getFinishingEdit(unreadReply, thread))) ??
           (keepPointer ? cached?.unreadReplyTs : undefined))
         : undefined,
     };
   }
-  const latestSender = p.lastSenderId;
-  const currentSenderName = latestSender ? getMemberDisplayName(room, latestSender) : undefined;
-  const cachedSender = cached?.presentation;
-  const retainedSenderName =
-    p.lastSenderDisplayName === latestSender && cachedSender?.latestSender === latestSender
-      ? cachedSender?.senderName
-      : undefined;
+  const latestSender = keepReply && saved?.preview ? saved.latestSender : p.lastSenderId;
+  const mayRetainPeople = !complete && exactCount !== 0 && !countDecreased(cached, exactCount);
   return {
     ...pointer,
     presentation: {
-      rootTs: entry.rootTs,
-      rootSender: entry.rootSenderId,
-      replyCount: status.replyCount,
-      unread: entry.isUnread,
+      rootTs: entry.rootTs ?? saved?.rootTs,
+      rootSender: entry.rootSenderId ?? saved?.rootSender,
+      replyCount,
+      unread,
       ...plaintextParticipation(room, root, evidence, cached, local, id),
-      latestTs: p.latestReplyTs,
+      latestTs: keepReply ? (saved?.latestTs ?? p.latestReplyTs) : p.latestReplyTs,
       latestSender,
-      people: p.peopleIds ?? [],
-      participants: p.participantIds,
-      title: p.summaryInfo,
-      root: p.rootPreviewText,
-      preview: p.replySource ? p.latestReplyPreviewText : undefined,
-      senderName: currentSenderName ?? retainedSenderName ?? p.lastSenderDisplayName,
-      rootEdit: p.rootEdit,
-      replyEdit: p.replySource?.edit,
+      people: [...new Set([...(p.peopleIds ?? []), ...(mayRetainPeople ? (saved?.people ?? []) : [])])],
+      participants: [...new Set([...p.participantIds, ...(mayRetainPeople ? (saved?.participants ?? []) : [])])].slice(0, 3),
+      title,
+      root: keepRoot ? saved?.root : p.rootPreviewText,
+      preview: exactCount === 0 ? undefined : ((keepReply ? saved?.preview : undefined) ?? (p.replySource ? p.latestReplyPreviewText : undefined)),
+      senderName: (latestSender ? getMemberDisplayName(room, latestSender) : undefined) ??
+        (latestSender === saved?.latestSender ? saved?.senderName : undefined) ?? p.lastSenderDisplayName,
+      rootEdit: keepRoot ? saved?.rootEdit : p.rootEdit,
+      replyEdit: exactCount === 0 ? undefined : ((keepReply ? saved?.replyEdit : undefined) ?? p.replySource?.edit),
     },
   };
 }
@@ -301,7 +311,7 @@ export const createCheckpointRoomReader = (
     live: CrossRoomThreadIndexEntry | undefined,
     restored: CheckpointEvents | undefined,
     removed?: ReadonlySet<string>
-  ): { entry?: CrossRoomThreadIndexEntry; local?: CheckpointEvents; retire: boolean } => {
+  ): { entry?: CrossRoomThreadIndexEntry; local?: CheckpointEvents; removed?: true } => {
     const id = fact.id;
     const evidence = replyEvidence(room, id, live);
     const { listed, complete, exactCount, replyId } = evidence;
@@ -314,7 +324,7 @@ export const createCheckpointRoomReader = (
     const localRoot = permitted(restored?.root);
     const root = preferCheckpointEvent(liveRoot, localRoot);
     const gone = (id: string) => removed?.has(id) === true || isKnownRedactedEventId(room, id);
-    if (gone(id) || root?.isRedacted() || isNestedThreadReplyEvent(root)) return { retire: true };
+    if (gone(id) || root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };
     if (
       allThreadsFactReferences(fact, gone) ||
       (!live &&
@@ -324,14 +334,14 @@ export const createCheckpointRoomReader = (
             !isUnreadableYet(root) &&
             !isZeroReplyStandaloneThreadRootEvent(root, undefined, room)))
     )
-      return { entry: live, retire: true };
+      return { entry: live, removed: true };
 
     const saved = encrypted ? undefined : fact.presentation;
     const rootSender =
       root?.getSender() ?? live?.rootSenderId ?? saved?.rootSender ?? fact.senderId;
     const rootTs = root?.getTs() ?? live?.rootTs ?? saved?.rootTs ?? fact.rootTs;
     if (!saved && (!rootSender || (fact.unread === undefined && !live && !root)))
-      return { retire: false };
+      return { entry: live };
 
     const current = live?.threadRecord.presentation;
     const superseded =
@@ -444,30 +454,7 @@ export const createCheckpointRoomReader = (
         },
       },
     })!;
-    // Identical current presentation is a handoff only when current coverage also accounts
-    // for the saved row. A partial reply and a missing profile do not constitute that proof.
-    const p = entry.threadRecord.presentation;
-    const retire =
-      !!live &&
-      liveRead &&
-      (exactCount !== undefined || !fact.indexed) &&
-      !local?.waiting?.some((event) => !room.findEventById(event.getId()!)) &&
-      entry.lastActivityTs === live.lastActivityTs &&
-      entry.isUnread === live.isUnread &&
-      entry.isInvolved === live.isInvolved &&
-      entry.isForUser === live.isForUser &&
-      current?.summaryText === p.summaryText &&
-      current?.rootPreviewText === p.rootPreviewText &&
-      current?.lastSenderDisplayName === p.lastSenderDisplayName &&
-      current?.latestReplyPreviewText === p.latestReplyPreviewText &&
-      (['peopleIds', 'participantIds'] as const).every(
-        (key) => p[key]?.join('\0') === current?.[key]?.join('\0')
-      );
     // Signals cache also serves live-only consumers; don't alias a live generation.
-    return {
-      entry: retire ? live : { ...entry, generation: -(live?.generation ?? 0) - 1 },
-      local: retire ? undefined : local,
-      retire,
-    };
+    return { entry: { ...entry, generation: -(live?.generation ?? 0) - 1 }, local };
   };
 };

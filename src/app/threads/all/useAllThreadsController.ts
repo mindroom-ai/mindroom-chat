@@ -175,6 +175,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     scopeKey,
     roomsVersion: metaVersion,
     memberVersion: threadMembers.loadedMembersVersion,
+    searchRoomIds: filterState.freeText.trim() ? allowedRoomIds : undefined,
   });
   const threadListsSettled = useJoinedRoomThreadLists(
     true,

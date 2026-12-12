@@ -62,6 +62,7 @@ const listRoot = (
     latestReply.setThread(thread);
     thread.addEvents([latestReply], false);
   }
+  room.processListedThreadRoots([event], true, [event.event]);
   const list = new EventTimelineSet(room);
   list.addLiveEvent(event, { addToState: false });
   const sets: EventTimelineSet[] = room.threadsTimelineSets;
@@ -100,7 +101,6 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
   const room = setup();
   const read = createCheckpointRoomReader(room, ME);
   const cached = read(saved, undefined, undefined);
-  expect(cached.retire).toBe(false);
   expect(cached.entry).toMatchObject({
     rootSenderId: WRITER,
     isUnread: true,
@@ -155,6 +155,30 @@ it.each([false, true])(
     }
   }
 );
+
+it.each([false, true])('uses the actual /threads wire bundle, not stale mapped unsigned (%s)', async (withBundle) => {
+  const previous = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const room = setup();
+    const stale = root();
+    const survivor = reply('$survivor', 200, 'Use the clay pot');
+    const unsigned = { 'm.relations': { 'm.thread': { count: 1, latest_event: survivor.event } } };
+    stale.setUnsigned(unsigned);
+    await room.addLiveEvents([stale, survivor], { addToState: false, fromCache: true });
+    await room.createThreadsTimelineSets();
+    vi.mocked(room.client.http.authedRequest).mockResolvedValueOnce({ chunk: [
+      { ...root().event, unsigned: withBundle ? unsigned : {} },
+    ] });
+    await room.fetchRoomThreads();
+    const live = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: ME });
+    const entry = createCheckpointRoomReader(room, ME)(saved, live, undefined).entry!;
+    expect(entry.threadRecord.status.replyCount).toBe(withBundle ? 1 : 4);
+    expect(entry.threadRecord.presentation.latestReplyPreviewText).toBe(withBundle ? 'Use the clay pot' : 'Use the wooden planter');
+  } finally {
+    Thread.hasServerSideListSupport = previous;
+  }
+});
 
 it('takes a server-listed decrease and replaces a promoted standalone under the same key', () => {
   const room = setup();
@@ -336,7 +360,6 @@ it('keeps known People and For Me when the server only rediscovers the latest re
   own.event.sender = ME;
   const fromWarm = checkpointFact(warm, listRoot(warm, root(), own, 4), true);
   const merged = createCheckpointRoomReader(room, ME)(fromWarm, live, undefined);
-  expect(merged.retire).toBe(false);
   expect(matchesThreadPeopleFilter(merged.entry!.threadRecord, [ME])).toBe(true);
   expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });
 });
@@ -407,7 +430,7 @@ it('projects current room tags including an explicit clear, then honors removal'
   expect(createCheckpointRoomReader(room, ME)(saved, undefined, undefined).entry?.tags).toEqual([]);
   expect(
     createCheckpointRoomReader(room, ME)(saved, undefined, undefined, new Set(['$root']))
-  ).toEqual({ retire: true });
+  ).toEqual({ removed: true });
 });
 
 it('does not reconstruct earlier plaintext in a room that is now encrypted', () => {
@@ -493,7 +516,7 @@ it('names the earlier reply and its edit when a newer title notice is not the pr
     cold(fact, undefined, undefined).entry?.threadRecord.presentation.latestReplyPreviewText
   ).toBe('Use two trays');
   for (const id of ['$reply', '$edit'])
-    expect(cold(fact, undefined, undefined, new Set([id]))).toEqual({ retire: true });
+    expect(cold(fact, undefined, undefined, new Set([id]))).toEqual({ removed: true });
 });
 
 it('keeps a standalone root edit until live catches up and persists the newer revision again', () => {
@@ -525,8 +548,7 @@ it('keeps a standalone root edit until live catches up and persists the newer re
   const read = createCheckpointRoomReader(room, ME);
   for (const local of [undefined, { root: edited }]) {
     const merged = read(fact, snapshot(unedited), local);
-    expect(merged.retire).toBe(false);
-    expect(merged.entry?.summaryText).toBe('Plant the rosemary');
+      expect(merged.entry?.summaryText).toBe('Plant the rosemary');
     expect(checkpointFact(room, merged.entry!, false).presentation?.rootEdit).toEqual({
       eventId: '$correction',
       ts: 200,

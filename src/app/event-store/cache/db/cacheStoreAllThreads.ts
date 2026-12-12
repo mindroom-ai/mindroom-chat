@@ -462,9 +462,9 @@ export const createAllThreadsRoomSnapshot = (
       row.local = local;
       return true;
     },
-    save(facts: readonly AllThreadsFact[], canWrite: () => boolean) {
+    save(canWrite: () => boolean) {
       if (!current() || !roomId || !canWrite()) return;
-      const valid = facts.filter((fact) => !dependsOn(fact, fence.removed));
+      const valid = Array.from(read().values(), ({ fact }) => fact);
       const value = JSON.stringify(valid);
       if (saved === value) return;
       saved = value;

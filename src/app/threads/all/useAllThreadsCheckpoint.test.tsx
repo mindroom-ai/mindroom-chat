@@ -58,6 +58,7 @@ const setup = (paused = false, freeText = '') => {
   const scrollMemory: ScrollAnchorMemory = new Map();
   const noEntries = [] as const;
   const indexed = new Map();
+  const searchRoomIds = freeText.trim() ? new Set([ORCHARD]) : undefined;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot) => void) | undefined;
   const frames: string[] = [];
   const List = ({ live }: { live: readonly CrossRoomThreadIndexEntry[] }) => {
@@ -71,7 +72,7 @@ const setup = (paused = false, freeText = '') => {
       scrollMemory,
       scopeKey: 'all',
       roomsVersion: 0,
-      searchRoomIds: freeText.trim() ? new Set([ORCHARD]) : undefined,
+      searchRoomIds,
     });
     reportViewport = onViewport;
     const matched = freeText
@@ -241,7 +242,7 @@ it.each(['visible', 'parked'] as const)(
     rerender(page(false, [live]));
     await waitFor(async () => {
       const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
-      expect(facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$path', '$gate']);
+      expect(facts.get(ORCHARD)?.map(({ id }) => id).sort()).toEqual(['$gate', '$path']);
     });
   }
 );
@@ -306,7 +307,8 @@ it('drops a deleted checkpoint question from workflow and the next save after li
     },
   });
   root.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: survivor.event } } });
-  const thread = room.createThread('$root', root, [], false);
+  room.processListedThreadRoots([root], true, [root.event]);
+  const thread = room.getThread('$root')!;
   root.setThread(thread);
   survivor.setThread(thread);
   thread.addEvents([survivor], false);
