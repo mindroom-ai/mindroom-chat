@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  getOrdinaryRooms,
-  isOrdinaryRoom,
-  mergeHomeSearchRoomSources,
-} from './useHomeRooms';
+import { getOrdinaryRooms, isOrdinaryRoom, mergeHomeSearchRoomSources } from './useHomeRooms';
 
 /** A room whose m.room.create event has the given `type`. */
 const roomOfType = (type: string) =>

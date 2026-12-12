@@ -79,11 +79,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const canEditSpace = useSpaceEditPermissions(joinedSpaceSet, joinedRoomSet);
 
   const allVisibleHomeRooms = useMemo(
-    () =>
-      sortRoomIdsByName(
-        client,
-        getOrdinaryRooms(client, visibleRoomIds, directRoomIds)
-      ),
+    () => sortRoomIdsByName(client, getOrdinaryRooms(client, visibleRoomIds, directRoomIds)),
     [client, visibleRoomIds, directRoomIds]
   );
 
@@ -249,9 +245,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     const ordinary: typeof sectionTree = [];
     const bridges: typeof sectionTree = [];
     sectionTree.forEach((node) => {
-      (hasSpaceBridgeInfo(joinedSpaces.get(node.section.spaceId)) ? bridges : ordinary).push(
-        node
-      );
+      (hasSpaceBridgeInfo(joinedSpaces.get(node.section.spaceId)) ? bridges : ordinary).push(node);
     });
     return [
       { id: SPACES_CATEGORY, nodes: ordinary, kind: 'spaces' as const },
@@ -287,9 +281,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
                   {
                     closed,
                     listedRoomIds:
-                      selectedRoomId && roomIds.includes(selectedRoomId)
-                        ? [selectedRoomId]
-                        : [],
+                      selectedRoomId && roomIds.includes(selectedRoomId) ? [selectedRoomId] : [],
                     shownRoomIds: roomIds,
                   },
                 ]

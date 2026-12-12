@@ -86,7 +86,7 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: (() => {
-    const mx = { getSafeUserId: () => account.userId, getRoom: () => ({}) };
+    const mx = { getSafeUserId: () => account.userId, getRoom: (roomId: string) => ({ roomId }) };
     return () => mx;
   })(),
 }));

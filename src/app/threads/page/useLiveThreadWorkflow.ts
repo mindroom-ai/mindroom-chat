@@ -37,15 +37,10 @@ export function useLiveThreadWorkflow(
   const ignored = useAtomValue(effectiveIgnoredThreadsAtom);
   const direct = useAtomValue(mDirectAtom);
   const parents = useAtomValue(roomToParentsAtom);
-  const { involvedOnly, pinnedThreadKeys } = useAtomValue(
-    makeThreadSidebarPreferencesAtom(userId)
-  );
+  const { involvedOnly, pinnedThreadKeys } = useAtomValue(makeThreadSidebarPreferencesAtom(userId));
   const pins = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
   const visibleRoomIds = useMemo(
-    () =>
-      new Set(
-        enabled ? roomIds.filter((id) => isLiveThreadRoom(mx.getRoom(id), direct)) : []
-      ),
+    () => new Set(enabled ? roomIds.filter((id) => isLiveThreadRoom(mx.getRoom(id), direct)) : []),
     [direct, enabled, mx, roomIds]
   );
   const ignoredUserIds = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);

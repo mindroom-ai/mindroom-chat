@@ -336,9 +336,7 @@ describe('useHomeRoomSections', () => {
     const { state } = mount(client, store);
     const { canMoveRoom } = state.sections;
 
-    expect(state.sections.sections.find(({ spaceId }) => spaceId === '!empty')?.isEmpty).toBe(
-      true
-    );
+    expect(state.sections.sections.find(({ spaceId }) => spaceId === '!empty')?.isEmpty).toBe(true);
     expect(canMoveRoom(HOME_ROOM_LIST, '!empty', '!loose')).toBe(false);
     expect(canMoveRoom(HOME_ROOM_LIST, '!readOnly', '!loose')).toBe(false);
     expect(canMoveRoom('!readOnly', HOME_ROOM_LIST, '!guest')).toBe(false);

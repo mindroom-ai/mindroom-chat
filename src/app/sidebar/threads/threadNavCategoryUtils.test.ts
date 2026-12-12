@@ -269,16 +269,9 @@ describe('the Live threads dock projection', () => {
       ['nested', new Set(['focus'])],
       ['inside', new Set(['nested', 'other'])],
     ]);
-    const candidate = (
-      key: string,
-      roomId: string,
-      lastActivityTs: number,
-      isStreaming = false
-    ) => makeSectionEntry({ key, roomId, lastActivityTs, isStreaming });
-    const inside = [
-      candidate('working', 'inside', 500, true),
-      candidate('idle', 'inside', 100),
-    ];
+    const candidate = (key: string, roomId: string, lastActivityTs: number, isStreaming = false) =>
+      makeSectionEntry({ key, roomId, lastActivityTs, isStreaming });
+    const inside = [candidate('working', 'inside', 500, true), candidate('idle', 'inside', 100)];
     const outside = Array.from({ length: MAX_SIDEBAR_THREADS + 5 }, (_, index) =>
       candidate(`outside-${index}`, 'outside', 900 + index)
     );
@@ -294,11 +287,9 @@ describe('the Live threads dock projection', () => {
     const rows = buildLiveThreadDockRows(result.scoped, [], 2);
     expect(rows.totals).toEqual({ idle: 1, working: 1 });
     expect(rows.flat.map(({ key }) => key)).toEqual(['working', 'idle']);
-    expect(rows.sections.map(({ id, entries }) => [id, entries.map(({ key }) => key)])).toEqual(
-      [
-        ['idle', ['idle']],
-        ['working', ['working']],
-      ]
-    );
+    expect(rows.sections.map(({ id, entries }) => [id, entries.map(({ key }) => key)])).toEqual([
+      ['idle', ['idle']],
+      ['working', ['working']],
+    ]);
   });
 });

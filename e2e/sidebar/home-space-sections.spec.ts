@@ -159,9 +159,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect
     .poll(() => homeSectionLabels(page), { timeout: 30_000 })
     .toEqual(['Rooms', 'Work', 'Garden Club']);
-  await expect
-    .poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 })
-    .toEqual([personalNotes]);
+  await expect.poll(() => navRowOrder(page, 'Home'), { timeout: 30_000 }).toEqual([personalNotes]);
 
   // Name focuses the space without opening its fold, and the focused header can add a rail shortcut.
   const rail = page.getByRole('group', { name: 'Spaces' });
@@ -225,12 +223,8 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).hover();
   await homeNav(page).getByRole('button', { name: 'Work options' }).click();
   await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
-  await expect(
-    page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
-  ).toBeVisible();
-  await expect(
-    page.getByRole('menuitem', { name: 'Space overview', exact: true })
-  ).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
 
   const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
   await showTimesToggle.click();
@@ -252,15 +246,12 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // Sub-space menu DOES show Match space (Recent), Pin to Sidebar, and Space overview.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Design Team' }).hover();
   await homeNav(page).getByRole('button', { name: 'Design Team options' }).click();
-  await expect(
-    page.getByRole('menuitemradio', { name: 'Match space (Recent)' })
-  ).toHaveAttribute('aria-checked', 'true');
-  await expect(
-    page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
-  ).toBeVisible();
-  await expect(
-    page.getByRole('menuitem', { name: 'Space overview', exact: true })
-  ).toBeVisible();
+  await expect(page.getByRole('menuitemradio', { name: 'Match space (Recent)' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  );
+  await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // 6. Move Personal Notes into Garden Club: zero unspaced rooms keeps an empty drop target and hides Home Sort, never shows No Rooms.

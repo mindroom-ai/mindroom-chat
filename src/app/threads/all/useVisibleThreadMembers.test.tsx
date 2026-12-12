@@ -23,20 +23,22 @@ function Card({ onRoomMounted, roomId }: CardProps & { roomId: string }) {
 
 it('keeps hydration to rendered cards when leaving the space People facet for the outside view', () => {
   const mx = {} as MatrixClient;
-  const catalog = (...ids: string[]) => ids.map((roomId) => ({ room: { roomId } }) as ThreadRoomItem);
+  const catalog = (...ids: string[]) =>
+    ids.map((roomId) => ({ room: { roomId } }) as ThreadRoomItem);
   const scopeRooms = catalog(roomA);
   const outsideRoom = '!outside:example.org';
   const unrelatedRoom = '!unloaded:example.org';
   const allRooms = catalog(roomA, outsideRoom, unrelatedRoom);
   const { result, rerender } = renderHook(
-    ({ outsideView }) => useVisibleThreadMembers({
-      mx,
-      rooms: outsideView ? allRooms : scopeRooms,
-      activeRoomIds: outsideView ? [roomA, outsideRoom, unrelatedRoom] : [roomA],
-      paused: false,
-      hydrateForSearch: false,
-      hydrateForPeople: !outsideView,
-    }),
+    ({ outsideView }) =>
+      useVisibleThreadMembers({
+        mx,
+        rooms: outsideView ? allRooms : scopeRooms,
+        activeRoomIds: outsideView ? [roomA, outsideRoom, unrelatedRoom] : [roomA],
+        paused: false,
+        hydrateForSearch: false,
+        hydrateForPeople: !outsideView,
+      }),
     { initialProps: { outsideView: false } }
   );
   act(() => result.current.hydratePeopleRooms());
@@ -44,7 +46,9 @@ it('keeps hydration to rendered cards when leaving the space People facet for th
 
   vi.mocked(useLoadedRoomMembers).mockClear();
   rerender({ outsideView: true });
-  act(() => { result.current.onRoomMounted(outsideRoom); });
+  act(() => {
+    result.current.onRoomMounted(outsideRoom);
+  });
   expect(useLoadedRoomMembers).toHaveBeenLastCalledWith(mx, [outsideRoom]);
   for (const [, ids] of vi.mocked(useLoadedRoomMembers).mock.calls) {
     expect(ids).not.toContain(unrelatedRoom);

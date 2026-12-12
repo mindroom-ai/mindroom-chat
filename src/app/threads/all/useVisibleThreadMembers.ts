@@ -60,7 +60,15 @@ export const useVisibleThreadMembers = ({
     return hydrateForPeople && peopleOpened
       ? [...mountedRoomIds, ...memberLookupRooms.map((room) => room.roomId)]
       : mountedRoomIds;
-  }, [activeRoomIds, hydrateForPeople, hydrateForSearch, memberLookupRooms, mountedRoomIds, paused, peopleOpened]);
+  }, [
+    activeRoomIds,
+    hydrateForPeople,
+    hydrateForSearch,
+    memberLookupRooms,
+    mountedRoomIds,
+    paused,
+    peopleOpened,
+  ]);
   const loadedMembersVersion = useLoadedRoomMembers(mx, ids);
   return { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted };
 };
