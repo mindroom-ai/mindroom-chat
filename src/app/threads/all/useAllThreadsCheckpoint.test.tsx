@@ -4,6 +4,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import {
   createClient,
   Direction,
+  EventStatus,
   EventTimelineSet,
   KnownMembership,
   MatrixEvent,
@@ -141,6 +142,7 @@ const setup = (paused = false, freeText = '') => {
         data-tags={entries.flatMap(({ tags }) => tags).join(',')}
         data-badge={entries[0]?.threadRecord.presentation.messageCount}
         data-preview={entries[0]?.threadRecord.presentation.latestReplyPreviewText}
+        data-unread={entries[0]?.isUnread}
       >
         {contents}
       </output>
@@ -462,7 +464,7 @@ it.each(['new', 'restored'] as const)(
   }
 );
 
-it.each(['unrelated listing', 'cold reopen'] as const)(
+it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
   'keeps a confirmed 4→1 badge after %s',
   async (after) => {
     const { page, roomById, invalidate } = setup();
@@ -492,10 +494,109 @@ it.each(['unrelated listing', 'cold reopen'] as const)(
     );
     if (after === 'unrelated listing') act(invalidate);
     else {
+      await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+      await saveRoomEventsToCache(SESSION, ORCHARD, [
+        { ...event.event, unsigned: bundle(4) },
+        survivor.event,
+      ]);
+      await saveRoomEventsToCache(SESSION, ORCHARD, [{ ...event.event, unsigned: bundle(1) }]);
+      const cachedRoot = (await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))!;
+      expect(cachedRoot.unsigned).toMatchObject(bundle(4));
       unmount();
-      render(setup().page(false));
+      const cold = setup();
+      const reopened = render(cold.page(false));
+      expect((await screen.findByText('Planters')).dataset).toMatchObject({
+        badge: '1',
+        localRoots: '1',
+      });
+
+      const coldRoom = cold.roomById.get(ORCHARD)!;
+      await coldRoom.addLiveEvents(
+        [cachedRoot, title.event, survivor.event].map((raw) => new MatrixEvent(raw)),
+        { addToState: false, fromCache: true }
+      );
+      const showLive = () => reopened.rerender(cold.page(false, [liveEntry(coldRoom)]));
+      showLive();
+      expect(screen.getByText('Planters').dataset.badge).toBe('1');
+      await coldRoom.addLiveEvents([reply('$new', 400, 'Move to the window')], { addToState: false });
+      showLive();
+      expect(screen.getByText('Planters').dataset.badge).toBe('2');
+      await waitFor(async () => {
+        const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
+        expect(row?.replyCount).toBe(2);
+      });
+      const pending = reply('~water', 500, 'Water the pot');
+      pending.setStatus(EventStatus.SENDING);
+      pending.setTxnId('water');
+      act(() => coldRoom.addPendingEvent(pending, 'water'));
+      showLive();
+      expect(screen.getByText('Planters').dataset.badge).toBe('3');
+      act(() => coldRoom.updatePendingEvent(pending, EventStatus.CANCELLED));
+      showLive();
+      expect(screen.getByText('Planters').dataset.badge).toBe('2');
+      return;
     }
     expect((await screen.findByText('Planters')).dataset.badge).toBe('1');
+  }
+);
+
+it.each(['wire timestamp', 'legacy undated pointer'] as const)(
+  'reopens saved encrypted search after a readable reply replaces a missing-key %s',
+  async (mode) => {
+    const event = decrypted(root());
+    const opaque = new MatrixEvent(decrypted(reply('$opaque', 300, 'Use the wooden box')).event);
+    const newer = reply('$newer', 400, 'Set out the garden trays');
+    const wire = decrypted(newer).event;
+    const loadFact = async () =>
+      (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
+    const start = (search = '') => {
+      const client = setup(false, search);
+      enableEncryption(client.roomById.get(ORCHARD)!);
+      vi.spyOn(client.mx, 'getCrypto').mockReturnValue(
+        {} as NonNullable<ReturnType<typeof client.mx.getCrypto>>
+      );
+      vi.spyOn(client.mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
+        if (e.getId() === newer.getId()) {
+          e['setClearData']({ clearEvent: { type: newer.getType(), content: newer.getContent() } });
+        }
+      });
+      return client;
+    };
+    const warm = start();
+    const warmRoom = warm.roomById.get(ORCHARD)!;
+    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: opaque.event } } });
+    warmRoom.processListedThreadRoots([event], true, [event.event]);
+    const warmPage = render(warm.page(false, [liveEntry(warmRoom, event)]));
+    await waitFor(async () => expect(await loadFact()).toMatchObject({ replyId: '$opaque' }));
+    const missing = (await loadFact())!;
+    if (mode === 'wire timestamp') expect(missing.replyTs).toBe(300);
+    warmPage.unmount();
+    if (mode === 'legacy undated pointer')
+      await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+        { ...missing, replyTs: undefined },
+      ]);
+    await saveRoomEventsToCache(SESSION, ORCHARD, [opaque.event, wire]);
+
+    const next = start();
+    const room = next.roomById.get(ORCHARD)!;
+    await room.addLiveEvents([decrypted(root()), decrypted(newer)], { addToState: false });
+    room.getThread('$root')!.getUnfilteredTimelineSet().getLiveTimeline()
+      .setPaginationToken('limited', Direction.Backward);
+    const nextPage = render(next.page(false, [liveEntry(room)]));
+    await waitFor(() => expect(screen.getByRole('status').dataset).toMatchObject({
+      preview: 'Set out the garden trays',
+      unread: 'true',
+    }));
+    await waitFor(async () => expect(await loadFact()).toMatchObject({ replyId: '$newer', replyTs: 400 }));
+    expect(JSON.stringify(await loadFact())).not.toMatch(/garden trays|wooden box|presentation/i);
+    nextPage.unmount();
+
+    render(start('garden trays').page(false));
+    await waitFor(() => expect(screen.getByRole('status').dataset).toMatchObject({
+      count: '1',
+      preview: 'Set out the garden trays',
+      unread: 'true',
+    }));
   }
 );
 
