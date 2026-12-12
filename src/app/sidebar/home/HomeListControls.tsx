@@ -35,9 +35,7 @@ export function HomeListTabs({
     });
     return atom((get) => {
       const unreads = get(navigationRoomToUnreadAtom);
-      return hiddenRoomIds.map((ids) =>
-        getCollapsedSectionUnread(true, ids, undefined, unreads)
-      );
+      return hiddenRoomIds.map((ids) => getCollapsedSectionUnread(true, ids, undefined, unreads));
     });
   }, [active, roomIds, visibleFilteredRoomIds]);
   const unreads = useAtomValue(unreadAtom);
