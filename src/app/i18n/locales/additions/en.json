@@ -1220,6 +1220,7 @@
         "statusRuntimeMissing": "Runtime missing"
       },
       "consent": {
+        "sharedDisclosure": "An external operator runs this shared agent. Allow access only if you trust the operator.",
         "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.",
         "reconnectDescription": "This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.",
         "reconnectHeading": "Reconnect required for Full Access",

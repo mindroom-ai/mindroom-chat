@@ -528,7 +528,7 @@ describe('ThisMacSettingsPage', () => {
     }
   );
 
-  it.each(['unlinked installation', 'wrong requester'] as const)(
+  it.each(['unlinked installation', 'removed desktop share', 'wrong requester'] as const)(
     'blocks Resume without issuing a grant: %s',
     async (problem) => {
       const paused = makeSnapshot({
@@ -540,10 +540,16 @@ describe('ThisMacSettingsPage', () => {
       });
       paused.status!.bridge.state = 'observe_only';
       const [target, other] = paused.status!.config.controllers;
-      if (problem === 'unlinked installation') {
-        target!.user_id = '@mindroom_code_ab12cd34:example.org';
+      const wrongRequester = problem === 'wrong requester';
+      if (!wrongRequester) {
+        const shared = problem === 'removed desktop share';
+        if (!shared) target!.user_id = '@mindroom_code_ab12cd34:example.org';
         provision.mockResolvedValueOnce(
-          Response.json({ connections: [{ namespace: 'ab12cd34' }] })
+          Response.json(
+            shared
+              ? { connections: [], desktop_pairing_grants: [target!.user_id] }
+              : { connections: [{ namespace: 'ab12cd34' }] }
+          )
         );
         await expect(requireOwnedAgent(mocks.mx, target!.user_id)).resolves.toMatchObject({
           owned: true,
@@ -565,9 +571,9 @@ describe('ThisMacSettingsPage', () => {
       );
 
       fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
-      const message = problem === 'unlinked installation' ? /does not belong/ : /signed-in account/;
+      const message = wrongRequester ? /signed-in account/ : /does not belong/;
       await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(message));
-      expect(provision).toHaveBeenCalledTimes(problem === 'unlinked installation' ? 4 : 0);
+      expect(provision).toHaveBeenCalledTimes(wrongRequester ? 0 : 4);
       expect(access.updateLimits).not.toHaveBeenCalled();
       expect(store.get(desktopAccessModalAtom)).toBeNull();
     }

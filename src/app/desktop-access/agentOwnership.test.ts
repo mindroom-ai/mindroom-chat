@@ -94,6 +94,49 @@ afterEach(() => {
 const force = { forceRefresh: true };
 
 describe('desktop agent ownership', () => {
+  it('discovers only exact, valid desktop pairing grants without a linked installation', async () => {
+    const granted = '@mindroom_lark_studio:mindroom.chat';
+    const invalid = [
+      '@mindroom_Lark:mindroom.chat',
+      '@Mindroom_lark:mindroom.chat',
+      '@mindroom_lark*:mindroom.chat',
+      '@mindroom_lark:other.example',
+      '@mindroom_router:mindroom.chat',
+      `@mindroom_${'a'.repeat(129)}:mindroom.chat`,
+      'mindroom_lark:mindroom.chat',
+    ];
+    const sibling = '@mindroom_lark_studio_ab12cd34:mindroom.chat';
+    listing = () =>
+      Response.json({ connections: [], desktop_pairing_grants: [granted, ...invalid, 3] });
+    const candidates = [granted, sibling, ...invalid].map((userId) => ({ userId }));
+    const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
+    await waitFor(() => expect(result.current.kind).toBe('ready'));
+    expect([...result.current.owned!.keys()]).toEqual([granted]);
+    const eligibility = await requireOwnedAgent(hosted, granted);
+    expect(eligibility).toMatchObject({ source: 'shared', agentName: 'lark_studio' });
+    const binding = ownedAgentNameBinding(eligibility);
+    expect(isValidAgentNameForUserId('lark_studio', granted, binding)).toBe(true);
+    expect(isValidAgentNameForUserId('Lark_studio', granted, binding)).toBe(false);
+    expect(isValidAgentNameForUserId('lark', granted, binding)).toBe(false);
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes a revoked desktop pairing grant and does not accept a malformed replacement', async () => {
+    const granted = '@mindroom_lark:mindroom.chat';
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: [granted] });
+    const { result } = renderHook(() => useAgentOwnership(hosted, [{ userId: granted }]));
+    await waitFor(() => expect(result.current.owned?.has(granted)).toBe(true));
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: granted });
+    await expect(requireOwnedAgent(hosted, granted, force)).rejects.toThrow(/does not belong/);
+    expect(result.current.owned?.has(granted)).toBe(true);
+    listing = () => connections();
+    await expect(requireOwnedAgent(client('mindroom.chat', 'bob'), granted)).rejects.toThrow(
+      /does not belong/
+    );
+    act(() => notifyLocalMindroomConnectionsChanged(hosted.getUserId()!));
+    await waitFor(() => expect(result.current.owned?.has(granted)).toBe(false));
+  });
+
   it('matches only the viewer’s active namespaces and rejects non-agents before HTTP', async () => {
     for (const invalid of [
       '@human:mindroom.chat',

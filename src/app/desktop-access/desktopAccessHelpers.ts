@@ -124,7 +124,7 @@ export const resolveMemberDisplayName = (
 };
 
 /**
- * Resolves joined local, verified hosted, and previously paired agents on the viewer's server.
+ * Resolves joined local, verified hosted or shared, and previously paired agents on the viewer's server.
  * A local namespaced router is hidden when a sibling agent shares its suffix.
  */
 export const resolveRoomAgents = (
@@ -139,18 +139,18 @@ export const resolveRoomAgents = (
   } = {}
 ): RoomMindroomAgent[] => {
   const seen = new Set<string>();
-  const candidates: Array<RoomMindroomAgent & { localpart: string; verifiedHosted: boolean }> = [];
+  const candidates: Array<RoomMindroomAgent & { localpart: string; hasVerifiedName: boolean }> = [];
   for (const member of roomDesktopAgentCandidates(members, viewerUserId)) {
     const { userId } = member;
     if (seen.has(userId)) continue;
-    const hostedName = owned?.get(userId)?.agentName;
+    const verifiedName = owned?.get(userId)?.agentName;
     const local = isLocalDesktopAgentCandidate(userId, viewerUserId);
     const paired = !local && findPairedController(snapshot ?? null, userId, viewerUserId);
-    if (!local && !hostedName && !paired) continue;
+    if (!local && !verifiedName && !paired) continue;
     seen.add(userId);
     const localpart = local ? (getMxIdLocalPart(userId) ?? '').toLowerCase() : '';
     const agentName =
-      hostedName ??
+      verifiedName ??
       (paired ? paired.allowed_agent_names[0] : undefined) ??
       extractAgentName(userId);
     candidates.push({
@@ -158,14 +158,14 @@ export const resolveRoomAgents = (
       agentName,
       displayName: resolveMemberDisplayName(member, agentName),
       localpart,
-      verifiedHosted: hostedName !== undefined,
+      hasVerifiedName: verifiedName !== undefined,
     });
   }
 
   const agents: RoomMindroomAgent[] = [];
   for (const candidate of candidates) {
     const ns = NAMESPACED_ROUTER_RE.exec(candidate.localpart)?.[1];
-    if (ns && !candidate.verifiedHosted) {
+    if (ns && !candidate.hasVerifiedName) {
       const suffix = `_${ns.toLowerCase()}`;
       const hasSiblingAgent = candidates.some(
         (other) =>
