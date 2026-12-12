@@ -1332,18 +1332,27 @@ export function Message({
                 <span aria-hidden="true" className={css.MessageToolbarSeparator} />
               </>
             )}
-            {controls && (
-              <>
-                <ToolbarAction
-                  label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
-                  icon={RunStatsIcon}
-                  expanded={controls.open}
-                  hasPopup="dialog"
-                  buttonClassName={css.MessageToolbarRunStatsButton}
-                  onClick={openAiRun}
+            {canSendReaction &&
+              confirmed &&
+              onReactionToggle &&
+              toolbarVisible &&
+              canHover() &&
+              !isCoarsePointer() && (
+                <MessageToolbarQuickReactions
+                  rowRef={baseRef}
+                  imagePackRooms={imagePackRooms}
+                  relations={relations}
+                  onReaction={onReactionToggle}
+                  trailingSeparator
                 />
-                <span aria-hidden="true" className={css.MessageToolbarSeparator} />
-              </>
+              )}
+            {canSendReaction && confirmed && onReactionToggle && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessage.addReaction')}
+                icon={Icons.SmilePlus}
+                pressed={!!emojiAnchor}
+                onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
+              />
             )}
             {canCopyText && (
               <MessageToolbarCopyButton
@@ -1352,25 +1361,6 @@ export function Message({
                 longTextSource={longTextSource}
                 toolRows={toolRows}
               />
-            )}
-            {canSendReaction && confirmed && onReactionToggle && (
-              <>
-                {toolbarVisible && canHover() && !isCoarsePointer() && (
-                  <MessageToolbarQuickReactions
-                    rowRef={baseRef}
-                    imagePackRooms={imagePackRooms}
-                    relations={relations}
-                    onReaction={onReactionToggle}
-                    leadingSeparator={canCopyText}
-                  />
-                )}
-                <ToolbarAction
-                  label={t('mindroomUi.messages.mindroomMessage.addReaction')}
-                  icon={Icons.SmilePlus}
-                  pressed={!!emojiAnchor}
-                  onClick={(evt: MouseEvent<HTMLButtonElement>) => setEmojiAnchor(getAnchor(evt))}
-                />
-              </>
             )}
             {confirmed && onReplyClick && (
               <ToolbarAction
@@ -1393,6 +1383,16 @@ export function Message({
                 label={t('mindroomUi.messages.mindroomMessage.editMessage')}
                 icon={Icons.Pencil}
                 onClick={startEdit}
+              />
+            )}
+            {controls && (
+              <ToolbarAction
+                label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
+                icon={RunStatsIcon}
+                expanded={controls.open}
+                hasPopup="dialog"
+                buttonClassName={css.MessageToolbarRunStatsButton}
+                onClick={openAiRun}
               />
             )}
             <ToolbarAction

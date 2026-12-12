@@ -265,16 +265,27 @@ describe('Message toolbar on a phone', () => {
       );
       act(() => row().focus());
       const pill = row().querySelector<HTMLElement>('[data-message-toolbar]')!;
-      const toolbar = within(pill);
-      expect(pill.querySelector('time')).not.toBeNull();
-      expect(toolbar.getByRole('button', { name: 'Reply details' })).toBeTruthy();
-      expect(toolbar.getByRole('button', { name: 'Copy Text' })).toBeTruthy();
-      expect(toolbar.getByRole('button', { name: 'Add Reaction' })).toBeTruthy();
-      const visibleSeparators = [...pill.querySelectorAll(`.${MessageToolbarSeparator}`)].filter(
-        (separator) => !separator.closest('[hidden]')
-      );
-      expect(visibleSeparators).toHaveLength(visible ? 3 : 2);
-      expect(toolbar.getAllByRole('button')).toHaveLength(visible ? 8 : 5);
+      const strip = pill.querySelector<HTMLElement>(`.${MessageToolbarQuickReactionStrip}`)!;
+      expect(strip.hidden).toBe(!visible);
+      expect(strip.lastElementChild?.classList.contains(MessageToolbarSeparator)).toBe(true);
+
+      const order = [...pill.querySelectorAll(`time, button, .${MessageToolbarSeparator}`)]
+        .filter((element) => !element.closest('[hidden]'))
+        .map((element) => {
+          if (element.tagName === 'TIME') return 'Time';
+          if (element.classList.contains(MessageToolbarSeparator)) return 'divider';
+          return strip.contains(element) ? element.textContent : element.getAttribute('aria-label');
+        });
+      expect(order).toEqual([
+        'Time',
+        'divider',
+        ...(visible ? ['👍', '❤️', '😂', 'divider'] : []),
+        'Add Reaction',
+        'Copy Text',
+        'Reply',
+        'Reply details',
+        'More Options',
+      ]);
     }
   );
 

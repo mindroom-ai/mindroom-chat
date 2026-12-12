@@ -237,9 +237,19 @@ test.describe('message hover toolbar', () => {
     await expect(reaction).toBeVisible();
     const plain = await toolbarGeometry(plainRow);
     expectBalanced(plain);
-    expect(plain.buttons[0]?.label).toBe('Copy Text');
+    expect(
+      plain.buttons.map((button) => (button.inkOffset ? button.label : 'quick reaction'))
+    ).toEqual([
+      'quick reaction',
+      'quick reaction',
+      'quick reaction',
+      'Add Reaction',
+      'Copy Text',
+      'Reply',
+      'Edit Message',
+      'More Options',
+    ]);
     expect(plain.dividerCount).toBe(1);
-    expect(plain.buttons.filter((button) => !button.inkOffset)).toHaveLength(3);
     expect(plain.pill.right).toBeCloseTo(plain.row.right - ROW_INSET_END, 1);
     expect(plain.row.top - plain.pill.top).toBeCloseTo(14, 1);
     // The buttons have no tile of their own while the pointer rests on the message.
@@ -265,6 +275,8 @@ test.describe('message hover toolbar', () => {
 
     // Keyboard focus shows the ring and the same tint.
     await reaction.focus();
+    await page.keyboard.press('Tab');
+    await expect(plainRow.getByRole('button', { name: 'Copy Text', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     const reply = plainRow.getByRole('button', { name: 'Reply', exact: true });
     await expect(reply).toBeFocused();

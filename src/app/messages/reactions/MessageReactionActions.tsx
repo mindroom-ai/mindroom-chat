@@ -16,7 +16,7 @@ import { useRecentEmoji } from '../../emoji/useRecentEmoji';
 import { type RecentEmoji, withQuickReactionDefaults } from '../../emoji/recent-emoji-list';
 import { useEmojiData } from '../../emoji/emojiData';
 import { emojiSkinToneAtom } from '../../emoji/emojiSkinTone';
-import { ownReactionId } from './reactionToggle';
+import { ownReactionKey } from './reactionToggle';
 import { useRelationsUpdates } from './useRelationsUpdates';
 import { ReactionsDialog } from './ReactionViewer';
 import * as css from '../styles.css';
@@ -72,11 +72,13 @@ function QuickReactionItems({
     const label = custom
       ? emoji.shortcode
       : (('label' in emoji ? emoji.label : emojiData?.getEmojiByUnicode(key)?.label) ?? key);
-    const onSelect = () => onReaction(key, custom ? emoji.shortcode : undefined);
+    const activeKey = toolbar ? ownReactionKey(relations, key, client.getUserId()) : undefined;
+    const onSelect = () => onReaction(activeKey ?? key, custom ? emoji.shortcode : undefined);
     const glyph = custom ? (
       <AuthenticatedImage
         client={client}
-        src={mxcUrlToHttp(client, key, authenticatedMedia) ?? key}
+        src={mxcUrlToHttp(client, key, authenticatedMedia, 64, 64, 'scale') ?? key}
+        loading="lazy"
         alt={label}
         className={css.MessageQuickReactionImage}
       />
@@ -94,7 +96,7 @@ function QuickReactionItems({
             variant="SurfaceVariant"
             fill="None"
             aria-label={label}
-            aria-pressed={!!ownReactionId(relations, key, client.getUserId())}
+            aria-pressed={!!activeKey}
             onClick={onSelect}
           >
             {glyph}
@@ -115,13 +117,13 @@ export function MessageToolbarQuickReactions({
   imagePackRooms,
   relations,
   onReaction,
-  leadingSeparator,
+  trailingSeparator,
 }: {
   rowRef: RefObject<HTMLElement | null>;
   imagePackRooms: Room[];
   relations?: Relations;
   onReaction: ReactionHandler;
-  leadingSeparator?: boolean;
+  trailingSeparator?: boolean;
 }) {
   const client = useMatrixClient();
   const packs = useRelevantImagePacks(ImageUsage.Emoticon, imagePackRooms);
@@ -160,8 +162,8 @@ export function MessageToolbarQuickReactions({
   }, [rowRef]);
   return (
     <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
-      {leadingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
       <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
+      {trailingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
     </div>
   );
 }

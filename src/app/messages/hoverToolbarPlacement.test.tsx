@@ -450,10 +450,24 @@ describe('headered and collapsed compact toolbar placement', () => {
     expect(toolbarOffset(-26, -24, 120, 32, [], sender)).toBe(34);
   });
 
+  const codeActions = [{ top: 9, bottom: 33 }];
+  const placeWithCode = (rowHeight: number, covered = -54, currentOffset?: number) =>
+    toolbarOffset(-14, covered, rowHeight, 32, [], undefined, codeActions, currentOffset);
+
   it('clears code block actions on a collapsed follow-up row (usual = -14) even mid-thread', () => {
-    // Tall collapsed code block: moves 8 px below the code actions at 9..33.
-    expect(toolbarOffset(-14, -54, 400, 32, [], undefined, [{ top: 9, bottom: 33 }])).toBe(41);
-    // Short 1-line collapsed code block where below would overflow: steps above when clear.
-    expect(toolbarOffset(-14, -54, 68, 32, [], undefined, [{ top: 9, bottom: 33 }])).toBe(-31);
+    // Below when it fits, above when below would overflow.
+    expect(placeWithCode(400)).toBe(41);
+    expect(placeWithCode(68)).toBe(-31);
+  });
+
+  it('keeps the open toolbar above code actions when a reaction chip grows a collapsed row', () => {
+    const above = placeWithCode(68);
+    expect(placeWithCode(100)).toBe(41);
+    expect(placeWithCode(100, -54, above)).toBe(-31);
+  });
+
+  it('moves the open toolbar below code actions if the sticky header blocks the spot above', () => {
+    const above = placeWithCode(68);
+    expect(placeWithCode(100, -28, above)).toBe(41);
   });
 });

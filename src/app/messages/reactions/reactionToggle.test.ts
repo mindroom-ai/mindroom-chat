@@ -5,14 +5,47 @@ import {
   PendingEventOrdering,
   RelationType,
   Room,
+  type Relations,
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
 import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotations';
-import { toggleReaction } from './reactionToggle';
+import { ownReactionKey, toggleReaction } from './reactionToggle';
 
 const ME = '@alice:example.org';
 const ROOM_ID = '!room:example.org';
+
+describe('ownReactionKey', () => {
+  const own = new MatrixEvent({ sender: ME });
+  const annotations = (...entries: [key: string, event?: MatrixEvent][]) =>
+    ({
+      getSortedAnnotationsByKey: () => entries.map(([key, event = own]) => [key, new Set([event])]),
+    }) as unknown as Relations;
+
+  it.each([
+    ['❤️', '❤'],
+    ['❤', '❤️'],
+  ])('finds the exact annotation for %s when the user reacted with %s', (key, existing) => {
+    expect(ownReactionKey(annotations([existing]), key, ME)).toBe(existing);
+    expect(ownReactionKey(annotations([existing], [key]), key, ME)).toBe(key);
+  });
+
+  it('ignores redacted reactions and other users when looking for an exact match', () => {
+    const other = new MatrixEvent({ sender: '@bob:example.org' });
+    const redacted = new MatrixEvent({ sender: ME });
+    vi.spyOn(redacted, 'isRedacted').mockReturnValue(true);
+    expect(ownReactionKey(annotations(['❤️', other], ['❤']), '❤️', ME)).toBe('❤');
+    expect(ownReactionKey(annotations(['❤️', redacted], ['❤', other]), '❤️', ME)).toBeUndefined();
+  });
+
+  it.each([
+    ['👍🏻', '👍🏽'],
+    ['mxc://example.org/parrot', 'mxc://example.org/parrot\uFE0F'],
+  ])('keeps %s distinct from %s', (key, existing) => {
+    expect(ownReactionKey(annotations([existing]), key, ME)).toBeUndefined();
+    expect(ownReactionKey(annotations([key]), key, ME)).toBe(key);
+  });
+});
 
 /** A client whose homeserver answers every send with `status`, and a room it knows. */
 const setup = async (status: number) => {

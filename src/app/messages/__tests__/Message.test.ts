@@ -730,7 +730,7 @@ describe('Message local-echo actions', () => {
     expect(getButtonByIcon(renderer, 'ReplyArrow')).toBeDefined();
     expect(getButtonByIcon(renderer, 'ThreadPlus')).toBeDefined();
     expect(getButtonByIcon(renderer, 'SmilePlus')).toBeDefined();
-    // The hover toolbar's icons name themselves, as the menu items do, with Copy Text first.
+    // The hover toolbar's icons name themselves, as the menu items do.
     expect(getButtonByIcon(renderer, 'CopyIconSrc')!.props['aria-label']).toBe('Copy Text');
     expect(getButtonByIcon(renderer, 'SmilePlus')!.props['aria-label']).toBe('Add Reaction');
     expect(getButtonByIcon(renderer, 'ReplyArrow')!.props['aria-label']).toBe('Reply');
@@ -1519,8 +1519,8 @@ describe('Grouped message menu & Reply in Thread gating', () => {
   });
 });
 
-describe('Message hover toolbar copy and RunStatsIcon order', () => {
-  it('places quick reactions between Copy and Add Reaction, with a divider after Copy', async () => {
+describe('Message hover toolbar actions', () => {
+  it('starts with quick reactions and their divider, without a divider at Reply details', async () => {
     messageWidth = 500;
     recentEmojiMocks.recent = [
       { unicode: '👍', label: 'thumbs up' },
@@ -1540,16 +1540,15 @@ describe('Message hover toolbar copy and RunStatsIcon order', () => {
       )
       .map((node) => (node.type === 'span' ? 'divider' : node.props['aria-label']));
     expect(labelsAndSeparators).toEqual([
-      'Reply details',
-      'divider',
-      'Copy Text',
-      'divider',
       'thumbs up',
       'face with tears of joy',
       'red heart',
+      'divider',
       'Add Reaction',
+      'Copy Text',
       'Reply',
       'Reply in Thread',
+      'Reply details',
       'More Options',
     ]);
   });

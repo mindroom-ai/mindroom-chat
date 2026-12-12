@@ -12,7 +12,8 @@ const mx = vi.hoisted(() => ({
   getUserId: () => '@alice:example.org',
   getHomeserverUrl: () => 'https://example.org',
   mxcUrlToHttp: vi.fn(
-    () => 'https://example.org/_matrix/client/v1/media/download/example.org/parrot'
+    () =>
+      'https://example.org/_matrix/client/v1/media/thumbnail/example.org/parrot?width=64&height=64&method=scale'
   ),
   on: vi.fn(),
   off: vi.fn(),
@@ -36,6 +37,13 @@ vi.mock('./ReactionViewer', () => ({ ReactionsDialog: () => null }));
 
 let renderer: ReactTestRenderer | undefined;
 
+const parrotMxc = 'mxc://example.org/parrot';
+const parrotPack = new ImagePack(
+  '@alice:example.org',
+  { images: { 'party-parrot': { url: parrotMxc } } },
+  undefined
+);
+
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
@@ -43,25 +51,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('offers a recent custom emoji as its image and reacts with its mxc URL', async () => {
+it('shows a lazy thumbnail for a recent custom emoji and reacts with its mxc URL', async () => {
   mx.getAccountData.mockReturnValue(
     new MatrixEvent({
       type: 'io.element.recent_emoji',
       content: {
         recent_emoji: [
-          ['mxc://example.org/parrot', 2],
+          [parrotMxc, 2],
           ['😀', 1],
         ],
       },
     })
   );
-  imagePacks.useRelevantImagePacks.mockReturnValue([
-    new ImagePack(
-      '@alice:example.org',
-      { images: { 'party-parrot': { url: 'mxc://example.org/parrot' } } },
-      undefined
-    ),
-  ]);
+  imagePacks.useRelevantImagePacks.mockReturnValue([parrotPack]);
   const rooms = [{ roomId: '!room:example.org' }] as unknown as Room[];
   const onReaction = vi.fn();
 
@@ -75,15 +77,16 @@ it('offers a recent custom emoji as its image and reacts with its mxc URL', asyn
   expect(renderer!.root.findAllByProps({ label: 'party-parrot' })).not.toHaveLength(0);
   const image = custom!.findByType('img');
   expect(image.props.alt).toBe('party-parrot');
+  expect(image.props.loading).toBe('lazy');
   expect(image.props.src).toBe(
-    'https://example.org/_matrix/client/v1/media/download/example.org/parrot'
+    'https://example.org/_matrix/client/v1/media/thumbnail/example.org/parrot?width=64&height=64&method=scale'
   );
-  // The authenticated media URL.
+  // Request an authenticated thumbnail, not an authenticated full-size download.
   expect(mx.mxcUrlToHttp).toHaveBeenCalledWith(
-    'mxc://example.org/parrot',
-    undefined,
-    undefined,
-    undefined,
+    parrotMxc,
+    64,
+    64,
+    'scale',
     undefined,
     undefined,
     true
@@ -92,7 +95,7 @@ it('offers a recent custom emoji as its image and reacts with its mxc URL', asyn
 
   await act(() => custom!.props.onClick());
 
-  expect(onReaction).toHaveBeenCalledWith('mxc://example.org/parrot', 'party-parrot');
+  expect(onReaction).toHaveBeenCalledWith(parrotMxc, 'party-parrot');
 });
 
 it('appends an Add Reaction button to the quick-reaction strip when onAddReaction is provided', async () => {
@@ -160,6 +163,51 @@ it('falls back to a MenuEntry when recent emojis are empty and onAddReaction is 
   await act(() => buttons[0]!.props.onClick());
   expect(onAddReaction).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { key: '❤️', existing: '❤', pressed: true },
+  { key: '❤', existing: '❤️', pressed: true },
+  { key: '👍🏻', existing: '👍🏽', pressed: false },
+  { key: parrotMxc, existing: `${parrotMxc}\uFE0F`, pressed: false },
+])(
+  'uses the matching annotation when clicking $key with an existing $existing',
+  async ({ key, existing, pressed }) => {
+    mx.getAccountData.mockReturnValue(
+      new MatrixEvent({ type: 'io.element.recent_emoji', content: { recent_emoji: [[key, 5]] } })
+    );
+    imagePacks.useRelevantImagePacks.mockReturnValue([parrotPack]);
+    const own = new MatrixEvent({ event_id: '$own', sender: mx.getUserId() });
+    const relations = {
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      getSortedAnnotationsByKey: () => [[existing, new Set([own])]],
+    } as unknown as Relations;
+    const onReaction = vi.fn();
+    const rowRef = { current: { getBoundingClientRect: () => ({ width: 500 }) } as HTMLElement };
+    const toolbar = { getBoundingClientRect: () => ({ width: 280 }) };
+    const strip = { hidden: true, closest: () => ({ parentElement: toolbar }) };
+    vi.stubGlobal('getComputedStyle', () => ({ insetInlineEnd: '16px' }));
+    await act(async () => {
+      renderer = create(
+        <MessageToolbarQuickReactions
+          rowRef={rowRef}
+          imagePackRooms={[]}
+          relations={relations}
+          onReaction={onReaction}
+        />,
+        { createNodeMock: ({ type }) => (type === 'div' ? strip : null) }
+      );
+    });
+
+    const button = renderer!.root.findAllByType('button')[0]!;
+    expect(button.props['aria-pressed']).toBe(pressed);
+    await act(() => button.props.onClick());
+    expect(onReaction).toHaveBeenCalledExactlyOnceWith(
+      pressed ? existing : key,
+      key === parrotMxc ? 'party-parrot' : undefined
+    );
+  }
+);
 
 it('freezes quick reaction keys while open, tracks own reactions and hides the whole strip when narrow', async () => {
   const history = (key: string) =>

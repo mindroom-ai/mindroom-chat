@@ -142,12 +142,18 @@ export const toolbarOffset = (
       .filter((at) => at > top)
       .sort((a, b) => a - b)
       .find((at) => at + height <= rowHeight - ROW_END_GAP_PX && clearAt(at));
-    if (below !== undefined) {
+    const above =
+      Math.min(...blockingActions.map((actions) => actions.top)) - CONTROL_GAP_PX - height;
+    // Keep the open toolbar above the actions if a new reaction chip makes room below.
+    if (
+      (below === undefined || currentOffset === Math.round(above)) &&
+      !movedDown &&
+      above >= covered &&
+      clearAt(above)
+    ) {
+      top = above;
+    } else if (below !== undefined) {
       top = below;
-    } else if (!movedDown) {
-      const above =
-        Math.min(...blockingActions.map((actions) => actions.top)) - CONTROL_GAP_PX - height;
-      if (above >= covered && clearAt(above)) top = above;
     }
   }
   // When the tight sender line reaches horizontally under the toolbar (narrow viewport or long
