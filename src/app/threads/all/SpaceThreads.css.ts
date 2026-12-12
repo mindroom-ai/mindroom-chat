@@ -116,6 +116,7 @@ export const RoomBadge = style([
 ]);
 
 export const ComposerDock = style({
+  position: 'relative',
   flexShrink: 0,
   display: 'flex',
   flexDirection: 'column',
@@ -125,6 +126,13 @@ export const ComposerDock = style({
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   backgroundColor: color.Surface.Container,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+});
+
+// Float above the whole dock so the target bar stays tappable without moving the editor.
+export const ComposerAiEditAnchor = style({
+  position: 'absolute',
+  insetBlockStart: 0,
+  insetInline: config.space.S400,
 });
 
 // A zero-height anchor over the list, immediately above the in-flow composer.
