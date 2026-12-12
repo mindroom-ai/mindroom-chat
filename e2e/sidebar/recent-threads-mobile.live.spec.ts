@@ -510,6 +510,30 @@ test.describe('persistent thread navigation', () => {
         await expect(outsideSpaces).toHaveAttribute('aria-expanded', 'true');
         await expect(spaces).toHaveAttribute('aria-expanded', 'true');
         await expectHeaderHitAreas();
+
+        await page.setViewportSize({ width: 390, height: 340 });
+        const agents = home.getByRole('tab', { name: /^Agents/ });
+        await expect
+          .poll(() =>
+            agents.evaluate((tab) => {
+              const scroller = tab.closest('[data-page-scroll-header]')!.parentElement!;
+              const action = scroller.querySelector('[data-home-room-action="new-space"]')!;
+              const centerY = (element: Element) => {
+                const { top, height } = element.getBoundingClientRect();
+                return top + height / 2;
+              };
+              scroller.scrollTop += centerY(action) - centerY(tab);
+              const { left, width, top, bottom } = action.getBoundingClientRect();
+              const x = left + width / 2;
+              const y = centerY(tab);
+              const tabBox = tab.getBoundingClientRect();
+              return {
+                overlaps: y >= top && y < bottom && x >= tabBox.left && x < tabBox.right,
+                tabOwnsTap: tab.contains(document.elementFromPoint(x, y)),
+              };
+            })
+          )
+          .toEqual({ overlaps: true, tabOwnsTap: true });
       });
     });
   });

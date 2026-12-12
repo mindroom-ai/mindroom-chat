@@ -150,6 +150,7 @@ export const PeopleInput = style([
 ]);
 
 export const ListPanel = style({
+  isolation: 'isolate',
   display: 'flex',
   flexDirection: 'column',
   flex: '1 1 auto',
