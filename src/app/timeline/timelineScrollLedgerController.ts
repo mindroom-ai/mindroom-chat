@@ -144,32 +144,6 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
   internal.notify?.(false);
 };
 
-const clampExternalHoldAtTrueStart = (
-  virtualizer: Virtualizer<HTMLDivElement, Element>,
-  offset: number,
-  canLoadOlder: boolean
-): boolean => {
-  if (canLoadOlder || offset < 0) return false;
-  const internal = asInternals(virtualizer);
-  const hold = internal?._holdOffset ?? 0;
-  if (
-    !internal?._externalScrollHold ||
-    hold >= 0 ||
-    offset + hold >= 0 ||
-    internal._hasPlatformHold?.() ||
-    internal.scrollState?.phase === 'smooth'
-  )
-    return false;
-
-  // There is no older content to fill this gap. Keep the representable correction without
-  // writing scrollTop, which would interrupt the native drag.
-  internal._holdOffset = offset > 0 ? -offset : 0;
-  if (offset === 0) internal._externalScrollHold = false;
-  internal._clampedAdjustment = null;
-  virtualizer.scrollOffset = 0;
-  return true;
-};
-
 /**
  * Owns the timeline virtualizer, its resize-observer rewrap coordination,
  * status-bar tap handling, and newest-first Threads-view row anchoring.
@@ -204,8 +178,6 @@ export const useTimelineScrollLedgerController = ({
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
   const flushScrolledRowsRef = useRef<() => void>(undefined);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
-  const canLoadOlderRef = useRef(canLoadOlder);
-  canLoadOlderRef.current = canLoadOlder;
   const { reflow, plan, commit } = useWidthReflowAnchor({
     getScrollElement,
     virtualInnerRef,
@@ -434,11 +406,6 @@ export const useTimelineScrollLedgerController = ({
       : {}),
     rangeExtractor,
     onExternalScroll(offset, moving, timeMs, direction) {
-      const clampedAtStart = clampExternalHoldAtTrueStart(
-        virtualizerRef.current,
-        offset,
-        canLoadOlderRef.current
-      );
       const tx = rowReportRef.current;
       tx.measureScrolledRows = moving && (tx.held || tx.activePass > 0);
       const admitRows = tx.measureScrolledRows && !tx.windowMoved;
@@ -451,7 +418,7 @@ export const useTimelineScrollLedgerController = ({
             virtualizerRef.current.scrollRect?.height ?? 0
           )
         : false;
-      return clampedAtStart || admitRows || projectionChanged;
+      return admitRows || projectionChanged;
     },
     onChange: (_instance, sync) => {
       const tx = rowReportRef.current;
@@ -516,19 +483,15 @@ export const useTimelineScrollLedgerController = ({
     // Drop a clamped negative hold once at rest at the true start of the list (no older page left).
     const internal = asInternals(virtualizer);
     const { scrollElement } = virtualizer;
-    if (!scrollElement) return;
-    const { scrollTop } = scrollElement;
     if (
       !canLoadOlder &&
-      scrollTop <= 0 &&
+      scrollElement &&
+      scrollElement.scrollTop <= 0 &&
       (internal?._holdOffset ?? 0) < 0 &&
       internal?._canWriteScroll?.() !== false &&
       internal?.scrollState?.phase !== 'smooth'
-    ) {
+    )
       clearVirtualizerHoldOffset(virtualizer);
-    } else if (clampExternalHoldAtTrueStart(virtualizer, scrollTop, canLoadOlder)) {
-      internal?.notify?.(false);
-    }
   });
   const anchorRoomLedgerAt = useCallback((scrollTop: number) => {
     const view = roomLedgerViewRef.current;

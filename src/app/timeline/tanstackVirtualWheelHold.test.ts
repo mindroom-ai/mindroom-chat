@@ -213,47 +213,93 @@ describe('TanStack virtual-core wheel holds', () => {
     expect(v).toHaveProperty('_holdOffset', -660); // The consumer can now clear or prepend into it.
   });
 
-  it.each(['before', 'after'] as const)(
-    'releases a Chromium measurement hold armed %s reaching the top while upward wheels continue',
-    (measure) => {
+  it.each(['start', 'end'] as const)(
+    'caps a Chromium cold shrink at the top without writing scrollTop (anchor: %s)',
+    (anchorTo) => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM_UA);
-      const { el, v, onChange, scrollTo } = mountVirtualizer('end', 7_000, () => 100, true, 100);
-      const upwardWheel = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      const { el, v, onChange, scrollTo } = mountVirtualizer(anchorTo, 7_000, () => 100, true, 100);
       scroll(el); // Initial write readback.
       vi.advanceTimersByTime(150);
-      upwardWheel();
+      wheel(el);
       el.scrollTop = 6_800;
       scroll(el);
-      if (measure === 'before') {
-        for (let i = 0; i < 60; i += 1) v.resizeItem(i, 89);
-      }
+      for (let i = 0; i < 60; i += 1) v.resizeItem(i, 89);
+      expect(v).toHaveProperty('_holdOffset', -660);
+      expect(v).toHaveProperty('_wheelTimer', null);
 
+      el.scrollTop = 400;
+      scroll(el);
+      expect(v).toHaveProperty('_holdOffset', -400);
+      vi.advanceTimersToNextFrame();
+      wheel(el);
+      vi.advanceTimersToNextFrame();
+      expect(v).toHaveProperty('_holdOffset', -400); // The native scroll still owns the offset.
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      onChange.mockClear();
       el.scrollTop = 0;
       scroll(el);
-      upwardWheel();
-      if (measure === 'after') {
-        // The timeline can classify a row above its readable fold even at physical scrollTop 0.
-        v.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.index === 0;
-        v.resizeItem(0, 89);
-      }
-      const hold = measure === 'before' ? -660 : -11;
-      expect(v).toHaveProperty('_wheelTimer', null);
-      expect(v).toHaveProperty('_externalScrollHold', true);
-      expect(v).toHaveProperty('_holdOffset', hold);
-      onChange.mockClear();
-
-      vi.advanceTimersToNextFrame();
-      expect(asInternals(v)?._canWriteScroll?.()).toBe(false);
-      expect(onChange).not.toHaveBeenCalled();
-      upwardWheel();
-      vi.advanceTimersToNextFrame();
-      expect(asInternals(v)?._canWriteScroll?.()).toBe(true);
+      expect(v).toHaveProperty('_holdOffset', 0);
+      expect(v).toHaveProperty('_externalScrollHold', false);
       expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
+
+      // A header inset can put another cold row above the readable fold even at physical top.
+      v.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.index === 60;
+      v.resizeItem(60, 89);
+      expect(v.itemSizeCache.get(60)).toBe(89);
+      expect(v).toHaveProperty('_holdOffset', 0);
+      expect(asInternals(v)?._canWriteScroll?.()).toBe(true);
       expect(scrollTo).not.toHaveBeenCalled();
-      expect(el.scrollTop).toBe(0);
-      expect(v).toHaveProperty('_holdOffset', hold); // The consumer can now clear or prepend into it.
     }
   );
+
+  it('releases a positive Chromium hold after two top-edge frames while upward wheels continue', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(CHROMIUM_UA);
+    const { el, v, onChange, scrollTo } = mountVirtualizer('end', 1_000, () => 100, true);
+    const upwardWheel = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    scroll(el); // Initial write readback.
+    vi.advanceTimersByTime(150);
+    upwardWheel();
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 300);
+    expect(v).toHaveProperty('_holdOffset', 200);
+    expect(v).toHaveProperty('_wheelTimer', null);
+
+    el.scrollTop = 0;
+    scroll(el);
+    upwardWheel();
+    onChange.mockClear();
+    vi.advanceTimersToNextFrame();
+    expect(asInternals(v)?._canWriteScroll?.()).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    upwardWheel();
+    vi.advanceTimersToNextFrame();
+    expect(asInternals(v)?._canWriteScroll?.()).toBe(true);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
+    expect(el.scrollTop).toBe(200);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(v).toHaveProperty('_holdOffset', 0);
+  });
+
+  it('hands an outstanding external adjustment to the WebKit wheel timer', () => {
+    const { el, v, scrollTo } = mountVirtualizer('end', 1_000, () => 100, true);
+    scroll(el);
+    vi.advanceTimersByTime(150);
+    el.scrollTop = 800;
+    scroll(el);
+    v.resizeItem(0, 160);
+    expect(v).toHaveProperty('_externalScrollHold', true);
+
+    vi.advanceTimersByTime(20);
+    wheel(el);
+    expect(v).toHaveProperty('_externalScrollHold', false);
+    expect(v).toHaveProperty('_holdOffset', 60);
+    vi.advanceTimersByTime(149);
+    expect(scrollTo).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(el.scrollTop).toBe(860);
+  });
 
   it('flushes the wheel hold before writing an explicit scroll command', () => {
     const { el, v, scrollTo } = mountVirtualizer();

@@ -247,8 +247,9 @@ export async function recordRide(input: {
   // busy burst, the next step catches up to the wall clock (not a simulated compositor).
   const flick = async (distance: number, busy: boolean) => {
     let last = await nextFrame();
+    const deadline = last + 15_000;
     let driven = 0;
-    for (let i = 0; driven < distance && i < 260; i += 1) {
+    for (let i = 0; driven < distance && last < deadline; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       const now = await nextFrame();
       const step = Math.min(distance - driven, speed * Math.min(140, now - last));
@@ -465,9 +466,8 @@ export async function recordRide(input: {
     census();
   }
   const heights = [...messageHeights.values()];
-  const measurements = v.measurementsCache;
   let virtualRowlessEvents = 0;
-  for (const { key: itemKey, size } of measurements) {
+  for (const { key: itemKey, size } of v.measurementsCache) {
     if (typeof itemKey === 'string' && rowless.has(itemKey) && size === 0) {
       virtualRowlessEvents += 1;
     }

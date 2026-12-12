@@ -354,34 +354,52 @@ it('reports the virtual distance from the end when end anchoring on resize is di
   expect(v.isAtEnd()).toBe(false);
 });
 
-it.each(['before scrolling', 'between edge frames'] as const)(
-  'notifies when a stationary touch started %s releases a negative hold clamped at the top',
-  (touchStart) => {
-    const { element, v, move, writes, onChange } = mount();
-    if (touchStart === 'before scrolling') element.dispatchEvent(new Event('touchstart'));
-    move(800);
-    v.resizeItem(0, 25);
-    move(0);
-    if (touchStart === 'between edge frames') {
-      vi.advanceTimersToNextFrame();
-      element.dispatchEvent(new Event('touchstart')); // No further offset report before frame two.
-    }
-    vi.advanceTimersByTime(150);
-    expect(v.isScrolling).toBe(false);
-    expect(v).toHaveProperty('_externalScrollHold', true);
-    expect(readVirtualizerHoldOffset(v)).toBe(-75);
-    expect(writes()).toEqual([]);
-    onChange.mockClear();
+it('notifies on each negative clamp step even while touch keeps the range at zero', () => {
+  const { element, v, move, writes, onChange } = mount();
+  element.dispatchEvent(new Event('touchstart'));
+  move(800);
+  v.resizeItem(0, 25);
+  expect(readVirtualizerHoldOffset(v)).toBe(-75);
 
-    window.dispatchEvent(new Event('touchend'));
-    vi.advanceTimersByTime(150);
-    expect(v.isScrolling).toBe(false);
-    expect(v).toHaveProperty('_externalScrollHold', false);
-    expect(readVirtualizerHoldOffset(v)).toBe(-75); // The list decides whether older rows can prepend.
-    expect(writes()).toEqual([]);
+  move(40);
+  const range = v.range;
+  expect(v.scrollOffset).toBe(0);
+  expect(readVirtualizerHoldOffset(v)).toBe(-40);
+  for (const top of [20, 0]) {
+    onChange.mockClear();
+    move(top);
+    expect(v.scrollOffset).toBe(0);
+    expect(v.range).toEqual(range);
+    expect(readVirtualizerHoldOffset(v)).toBe(top === 0 ? 0 : -top);
     expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
   }
-);
+  expect(v).toHaveProperty('_externalScrollHold', false);
+  expect(writes()).toEqual([]);
+  window.dispatchEvent(new Event('touchend'));
+  vi.advanceTimersByTime(150);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([]);
+});
+
+it('keeps a positive top-edge hold when touch starts between the release frames', () => {
+  const { element, v, move, writes } = mount();
+  move(800);
+  v.resizeItem(0, 160);
+  move(0);
+  vi.advanceTimersToNextFrame();
+  element.dispatchEvent(new Event('touchstart')); // No further offset report before frame two.
+  vi.advanceTimersByTime(150);
+  expect(v.isScrolling).toBe(false);
+  expect(v).toHaveProperty('_externalScrollHold', true);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
+
+  window.dispatchEvent(new Event('touchend'));
+  vi.advanceTimersByTime(150);
+  expect(v).toHaveProperty('_externalScrollHold', false);
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([60]);
+});
 
 it.each(['idle', 'explicit scroll', 'new view'] as const)(
   'holds a cold adjustment without holding cached adjustments, and retires it at %s',

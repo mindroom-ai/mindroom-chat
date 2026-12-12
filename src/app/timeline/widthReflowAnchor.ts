@@ -61,8 +61,6 @@ type VirtualizerInternals = {
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
   _externalScrollHold?: boolean;
-  _hasPlatformHold?: () => boolean;
-  _clampedAdjustment?: unknown;
   _canWriteScroll?: () => boolean;
   _liveClassificationOffset?: () => number | null;
   applyScrollAdjustment?: (delta: number) => boolean;

@@ -260,9 +260,19 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
       sizes: [25],
       offset: 0,
       older: true,
-      held: -75,
-      released: -75,
+      held: 0,
+      released: 0,
       settledTop: 0,
+    },
+    {
+      name: 'paginated top after 40 cold shrinks, followed by a 50-row prepend',
+      sizes: Array<number>(40).fill(80),
+      offset: 0,
+      older: true,
+      held: 0,
+      released: 0,
+      settledTop: 0,
+      prependCount: 50,
     },
     {
       name: 'mid-thread',
@@ -275,7 +285,7 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
     },
   ])(
     'handles Android touch measurement holds: $name',
-    async ({ sizes, offset, older, held, released, settledTop }) => {
+    async ({ sizes, offset, older, held, released, settledTop, prependCount }) => {
       vi.useFakeTimers({
         toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
       });
@@ -286,19 +296,26 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         );
       const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux armv8l');
       _resetIOSDetectionForTests();
-      const { element, writes, scrollTo } = scrollGeometry(() => 10_000, 600);
+      let keys = Array.from({ length: 100 }, (_, index) => index);
+      let measuredCorrection = 0;
+      const { element, writes, scrollTo } = scrollGeometry(
+        () => keys.length * 100 + measuredCorrection,
+        600
+      );
       let instance: Virtualizer<HTMLDivElement, Element>;
       let measureElement: (node: Element | null) => void;
       let rowZeroTop: number | undefined;
       const getScrollElement = () => element;
-      const getItemKey = (index: number) => index;
       const estimateSize = () => 100;
-      const Harness = () => {
+      const leading = prependCount ? 1 : 0;
+      const Harness = ({ rows }: { rows: number[] }) => {
+        const getItemKey = React.useCallback((index: number) => rows[index]!, [rows]);
         const controller = useTimelineScrollLedgerController({
           estimateSize,
           getItemKey,
           getScrollElement,
-          itemCount: 100,
+          itemCount: rows.length,
+          anchorSkipLeading: leading,
           roomId: '!room:example.org',
           threadId: '$thread',
           canLoadOlder: older,
@@ -313,23 +330,38 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         element.scrollTop = top;
         element.dispatchEvent(new Event('scroll'));
       };
+      const expectCovered = () => {
+        let coveredThrough = element.scrollTop;
+        const bottom = coveredThrough + element.clientHeight;
+        for (const { start, end } of instance!.getVirtualItems()) {
+          if (end <= coveredThrough) continue;
+          expect(start).toBeLessThanOrEqual(coveredThrough);
+          coveredThrough = end;
+          if (coveredThrough >= bottom) break;
+        }
+        expect(coveredThrough).toBeGreaterThanOrEqual(bottom);
+      };
       let renderer: ReturnType<typeof create> | undefined;
       try {
         act(() => {
-          renderer = create(React.createElement(Harness));
+          renderer = create(React.createElement(Harness, { rows: keys }));
         });
         act(() => {
           move(6000); // Initial write readback.
           vi.advanceTimersByTime(150);
         });
         scrollTo.mockClear();
+        const approach = prependCount ? 4800 : 800;
         await act(async () => {
           element.dispatchEvent(new Event('touchstart'));
-          move(800);
-          sizes.forEach((size, index) => measureElement!(appendMeasuredRow(element, index, size)));
+          move(approach);
+          sizes.forEach((size, index) =>
+            measureElement!(appendMeasuredRow(element, leading + index, size))
+          );
           await Promise.resolve(); // The controller batches cold rows mounted during a scroll.
         });
         const coldHold = sizes.reduce((sum, size) => sum + size - 100, 0);
+        measuredCorrection = coldHold;
         expect(readVirtualizerHoldOffset(instance!)).toBe(coldHold);
         expect(instance!).toHaveProperty('_externalScrollHold', true);
         expect(writes()).toEqual([]);
@@ -337,12 +369,13 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         const sameRange = offset <= 20 && sizes.length === 1 && !older;
         if (sameRange) act(() => move(80)); // The layout offset is 5, in the same range as 0.
         const before = instance!.range;
-        if (offset !== 800) act(() => move(offset));
+        if (offset !== approach) act(() => move(offset));
         if (sameRange) expect(instance!.range).toEqual(before);
         expect(readVirtualizerHoldOffset(instance!)).toBe(held);
         expect(instance!.scrollOffset).toBe(offset + held);
         expect(rowZeroTop).toBeCloseTo(-offset - held);
         expect(writes()).toEqual([]);
+        if (prependCount) expectCovered();
 
         act(() => {
           vi.advanceTimersByTime(150);
@@ -360,6 +393,21 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         expect(element.scrollTop).toBe(settledTop);
         expect(rowZeroTop).toBeCloseTo(-settledTop - released);
         expect(writes()).toEqual(offset === settledTop ? [] : [settledTop]);
+
+        if (prependCount) {
+          expectCovered();
+          const firstMessageTop = () =>
+            instance!.getVirtualItems().find(({ key }) => key === 1)!.start - element.scrollTop;
+          const readerTop = firstMessageTop();
+          expect(readerTop).toBe(100);
+          // Leave the leading control (key 0) in place; the first real message must anchor.
+          keys = [0, ...Array.from({ length: prependCount }, (_, i) => -(i + 1)), ...keys.slice(1)];
+          act(() => renderer!.update(React.createElement(Harness, { rows: keys })));
+          expect(readVirtualizerHoldOffset(instance!)).toBe(0);
+          expect(element.scrollTop).toBe(5_000);
+          expect(firstMessageTop()).toBe(readerTop);
+          expectCovered();
+        }
       } finally {
         act(() => renderer?.unmount());
         element.remove();
