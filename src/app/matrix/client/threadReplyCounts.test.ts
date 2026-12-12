@@ -481,14 +481,26 @@ it('reconciles lists without a latest event and excludes redacted and pending re
   const pending = new MatrixEvent(reply(3));
   redacted.makeRedacted(new MatrixEvent(redaction(2, 104)), room);
   pending.status = EventStatus.SENDING;
-  vi.spyOn(thread, 'events', 'get').mockReturnValue([root, one, redacted, pending]);
+  const events = vi.spyOn(thread, 'events', 'get').mockReturnValue([root, one, redacted, pending]);
   Object.assign(thread, { listedThreadSummary: { count: 0 }, pendingReplyCount: 1 });
   const retained = reconcileThreadReplyCount(thread);
   expect(retained?.count).toBe(1);
   const sameListing = thread.listedThreadSummary;
   expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
-  vi.spyOn(thread, 'events', 'get').mockReturnValueOnce([root]);
+  events.mockReturnValueOnce([root]);
   expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
+  const title = new MatrixEvent(
+    message('$title', 105, {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Seedlings' },
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    })
+  );
+  events.mockReturnValueOnce([root, one, title]);
+  expect(reconcileThreadReplyCount(thread, retained, sameListing)).toMatchObject({
+    count: 2,
+    through: { eventId: '$title', ts: 105 },
+  });
   expect(
     buildThreadRecord({ room, threadRootId: rootId, evidence: { exactReplyCount: 1 } })
   ).toMatchObject({
