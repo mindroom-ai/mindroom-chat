@@ -40,6 +40,7 @@ import {
   useRoomSidePanel,
 } from '../plugins/sidePanels';
 import { type PanelFrame, usePanelFrame } from '../ui/panels/panelFrameContext';
+import { AttachmentDockContext, describeAttachment } from '../messages/viewers/attachmentDock';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { makeUiEvent } from '../ui-actions/testUtils';
@@ -104,6 +105,7 @@ const { mx, room, state } = vi.hoisted(() => {
     room: {
       roomId: '!room:example.org',
       name: 'Planning Room',
+      getMyMembership: () => 'join',
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       findEventById: (eventId: string) =>
@@ -145,6 +147,7 @@ vi.mock('./RoomView', async () => {
     },
   };
 });
+vi.mock('../messages/viewers/AttachmentViewer', () => ({ AttachmentViewer: () => null }));
 vi.mock('../members/MembersDrawer', () => ({ MembersDrawer: () => <aside /> }));
 vi.mock('../members/useMembersDrawer', async () => {
   const { atom, useAtom } = await vi.importActual<typeof import('jotai')>('jotai');
@@ -426,13 +429,17 @@ const shown = () => PANELS.filter((panel) => screen.queryByTestId(TEST_IDS[panel
 
 const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
   const { Room } = await import('./Room');
+  let screenSize = size;
   const { rerender } = await act(async () =>
     render(<Room />, {
-      wrapper: ({ children }) => <ScreenSizeProvider value={size}>{children}</ScreenSizeProvider>,
+      wrapper: ({ children }) => (
+        <ScreenSizeProvider value={screenSize}>{children}</ScreenSizeProvider>
+      ),
     })
   );
   /** Shows a room or thread in the same place, as a link does. */
-  return async (roomId: string, threadId = state.threadId) => {
+  return async (roomId: string, threadId = state.threadId, nextSize = screenSize) => {
+    screenSize = nextSize;
     state.roomId = roomId;
     state.threadId = threadId;
     await act(async () => rerender(<Room />));
@@ -994,6 +1001,86 @@ describe('the side panels of a room', () => {
       deviceId: 'ROOMTEST',
       accessToken: 'room-test',
     });
+
+  function attachmentControls() {
+    let dock: React.ContextType<typeof AttachmentDockContext>;
+    const existing = state.inView;
+    function ReadDock() {
+      dock = useContext(AttachmentDockContext);
+      return existing;
+    }
+    state.inView = <ReadDock />;
+    return () => dock;
+  }
+  const attachment = (roomId: string) =>
+    describeAttachment(
+      {
+        url: 'mxc://example.org/fixture',
+        mimeType: 'text/plain',
+        owner: { roomId, eventId: '$fixture', revisionTs: 0 },
+      },
+      'text',
+      'fixture.txt'
+    );
+  const attachments = () => screen.queryByTestId('resizable-attachments-panel');
+
+  it('keeps attachment tabs behind the call and transcript and shows them again when both close', async () => {
+    const getDock = attachmentControls();
+    await renderRoom();
+    await act(async () => getDock()?.dock(attachment(room.roomId)));
+    const tabId = screen.getByRole('tab', { name: 'fixture.txt' }).id;
+    await open('call');
+    expect(shown()).toEqual(['call']);
+    expect(attachments()).toBeNull();
+    await open('transcript');
+    expect(shown()).toEqual(['transcript']);
+    await act(async () => closeTranscriptPanel(store, room.roomId));
+    expect(shown()).toEqual(['call']);
+    await act(async () => store.set(callPanelRoomAtom, undefined));
+    expect(screen.getByRole('tab', { name: 'fixture.txt' }).id).toBe(tabId);
+  });
+
+  it('arbitrates with a remembered plugin and rejects foreign or stale docks before changing panels', async () => {
+    signIn();
+    withCards();
+    const getDock = attachmentControls();
+    await renderRoom();
+    await act(async () => controls.board?.open('remembered'));
+    cleanup();
+    const showRoom = await renderRoom();
+    expect(board()).not.toBeNull();
+    const stale = getDock();
+    await act(async () => stale?.dock(attachment('!foreign:example.org')));
+    expect(board()).not.toBeNull();
+    expect(attachments()).toBeNull();
+
+    await act(async () => stale?.dock(attachment(room.roomId)));
+    expect(attachments()).not.toBeNull();
+    expect(board()).toBeNull();
+    const other = '!other:example.org';
+    await showRoom(other);
+    expect(attachments()).toBeNull();
+    await act(async () => controls.board?.open('next room'));
+    await act(async () => stale?.dock(attachment(room.roomId)));
+    expect(board()).not.toBeNull();
+    await showRoom(room.roomId);
+    expect(board()).toBeNull();
+    expect(attachments()).toBeNull();
+  });
+
+  it('removes the docking affordance and clears the panel when the room becomes mobile', async () => {
+    const getDock = attachmentControls();
+    const showRoom = await renderRoom();
+    const desktopDock = getDock();
+    await act(async () => desktopDock?.dock(attachment(room.roomId)));
+    expect(attachments()).not.toBeNull();
+    await showRoom(room.roomId, state.threadId, ScreenSize.Mobile);
+    expect(getDock()).toBeUndefined();
+    expect(attachments()).toBeNull();
+    await act(async () => desktopDock?.dock(attachment(room.roomId)));
+    await showRoom(room.roomId, state.threadId, ScreenSize.Desktop);
+    expect(attachments()).toBeNull();
+  });
 
   it("opens a plugin's panel from the plugin's code with a request, which each open replaces", async () => {
     withCards();

@@ -262,6 +262,13 @@
       "escaped": "A prévia de HTML tentou sair do ambiente isolado e foi interrompida."
     },
     "attachmentViewer": {
+      "attachments": "Anexos",
+      "dock": "Abrir no painel lateral",
+      "popOut": "Abrir em uma janela de diálogo",
+      "closeTab": "Fechar {{name}}",
+      "closeAll": "Fechar todos os anexos",
+      "resize": "Redimensionar o painel de anexos",
+      "retryLoad": "Tentar carregar novamente",
       "viewMode": "Modo de visualização",
       "rendered": "Formatado",
       "raw": "Texto original",

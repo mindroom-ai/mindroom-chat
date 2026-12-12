@@ -152,6 +152,13 @@ vi.mock('folds', () => ({
 vi.mock('../../composer/RoomInputExtensions', () => ({
   confirmedVoiceThreadId: (_room: unknown, threadId?: string) => threadId,
 }));
+// The attachment UI uses the real folds components in Room.sidePanels and its own tests.
+vi.mock('../AttachmentSidePanel', () => ({ AttachmentSidePanel: () => null }));
+vi.mock('../../messages/viewers/AttachmentViewer', () => ({ AttachmentViewer: () => null }));
+vi.mock('../../messages/content/FileContent', () => ({
+  DockAttachmentButton: () => null,
+  ViewerOverlay: () => null,
+}));
 vi.mock('../SecondThreadPanel', () => ({ SecondThreadPanel: () => null }));
 vi.mock('../SecondThreadDropZone', () => ({ SecondThreadDropZone: () => null }));
 vi.mock('../MessageLinkCards', () => ({
