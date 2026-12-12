@@ -22,7 +22,11 @@ import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
 import { getActivityInvitesPath, getActivityRoomPath, withSearchParam } from '../routes/pathUtils';
 import type { MindroomTransport } from '../computer/mindroomTransport';
-import { useRemindersAvailability, useRemindersList } from '../messages/reminders/useReminders';
+import {
+  reminderRouteKey,
+  useRemindersAvailability,
+  useRemindersList,
+} from '../messages/reminders/useReminders';
 import { useRemindersTransport } from '../messages/reminders/useRemindersTransport';
 import { useListMotion } from '../ui/listMotion';
 import {
@@ -279,7 +283,7 @@ function ActivityListContent({
         pendingRemindersCount={pendingRemindersCount}
       />
       {activeView === 'reminders' && route ? (
-        <RemindersList key={route.key} route={route} onNavigate={onNavigate} />
+        <RemindersList key={reminderRouteKey(route)} route={route} onNavigate={onNavigate} />
       ) : activeView === 'saved' ? (
         <SavedList onNavigate={onNavigate} />
       ) : (

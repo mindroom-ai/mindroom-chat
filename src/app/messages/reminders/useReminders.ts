@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { useContext, useEffect } from 'react';
 import {
   QueryClient,
   QueryClientContext,
@@ -34,6 +34,7 @@ const clientScope = (mx: MatrixClient) => {
   return scope;
 };
 const clientKey = (mx: MatrixClient) => ['reminders', clientScope(mx)] as const;
+export const reminderRouteKey = (route: MindroomTransport) => route.directOrigin ?? route.key;
 
 // A disabled observer can still be created without an app provider. Never fetch into this cache.
 const fallbackClient = new QueryClient();
@@ -41,7 +42,10 @@ const useReminderQueryContext = (route?: MindroomTransport) => {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
   const enabled = client !== fallbackClient && !isClientClosed(mx) && !!route;
-  const key = enabled ? [...clientKey(mx), route.key] : ['reminders-disabled'];
+  const key = enabled ? [...clientKey(mx), reminderRouteKey(route)] : ['reminders-disabled'];
+  useEffect(() => {
+    if (enabled) clientLifetime(mx, client);
+  }, [mx, client, enabled]);
   return { mx, client, key, route: enabled ? route : undefined };
 };
 
@@ -97,7 +101,7 @@ export function useRemindersAvailability(transport?: MindroomTransport) {
     },
     client
   );
-  return route && !query.isError ? query.data : undefined;
+  return route ? query.data : undefined;
 }
 
 const selectReminders = ({ pages }: { pages: ReminderListResponse[] }) => {
@@ -166,10 +170,12 @@ function useReminderMutation<T, V>(
         route
           ? duringClient(mx, client, (signal) => operation(route, input, signal))
           : Promise.reject(new ReminderApiError('unavailable')),
-      onSettled: () =>
-        route && !isClientClosed(mx)
-          ? client.invalidateQueries({ queryKey: [...key, 'list'] })
-          : undefined,
+      onSettled: async () => {
+        if (!route || isClientClosed(mx)) return;
+        const filters = { queryKey: [...key, 'list'] };
+        await client.cancelQueries(filters);
+        await client.invalidateQueries(filters);
+      },
     },
     client
   );

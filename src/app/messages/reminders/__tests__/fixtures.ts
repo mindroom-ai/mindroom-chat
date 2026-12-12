@@ -12,8 +12,8 @@ export const reminder: ReminderPublic = {
   status: 'pending',
 };
 
-export function matrixRoute(key = 'matrix-peer:room') {
+export function matrixRoute(key = 'matrix-peer:room', directOrigin?: string) {
   const send =
     vi.fn<(path: string, init?: Parameters<MindroomTransport['send']>[1]) => Promise<Response>>();
-  return { route: new MindroomTransport(key, undefined, undefined, { send }), send };
+  return { route: new MindroomTransport(key, directOrigin, undefined, { send }), send };
 }

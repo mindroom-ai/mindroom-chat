@@ -147,3 +147,19 @@ it.each([
     expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'DELETE', 'GET']);
   }
 );
+
+it('clears cancellation feedback when switching status filters', async () => {
+  const { send, mount } = setup();
+  send
+    .mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }));
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel reminder' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/already being delivered/);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+  await screen.findByText('No delivered reminders.');
+  expect(screen.queryByRole('alert')).toBeNull();
+});

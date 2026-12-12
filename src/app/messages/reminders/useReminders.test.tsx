@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -66,6 +67,7 @@ it('rechecks a 503 at 30 seconds, then stops polling on success', async () => {
     status: 'error',
     error: { kind: 'unavailable' },
   });
+  expect(result.current).toBeUndefined();
   expect(send).toHaveBeenCalledTimes(1);
   await act(() => vi.advanceTimersByTimeAsync(10));
   expect(result.current).toBe('available');
@@ -90,6 +92,29 @@ it('rechecks an errored probe when the menu reopens after a server outage', asyn
   await act(() => vi.advanceTimersByTimeAsync(10));
   expect(reopened.result.current).toBe('available');
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps confirmed availability on a background 503 but not a subsequent 404', async () => {
+  vi.useFakeTimers();
+  const { route, send, wrapper, client } = fixture();
+  send
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const { result } = renderHook(() => useRemindersAvailability(route), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(result.current).toBe('available');
+
+  const recheck = () =>
+    act(async () => {
+      await client.invalidateQueries({ queryKey: ['reminders'] });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  await recheck();
+  expect(client.getQueryCache().getAll()[0]?.state.status).toBe('error');
+  expect(result.current).toBe('available');
+  await recheck();
+  expect(result.current).toBe('unsupported');
 });
 
 it('aborts in-flight probes and lists on close, removes cached route queries and leaves shared transport alone', async () => {
@@ -123,6 +148,24 @@ it('aborts in-flight probes and lists on close, removes cached route queries and
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('removes initial probes and lists that paused offline before dispatch when the client closes', () => {
+  onlineManager.setOnline(false);
+  const { mx, route, send, wrapper, client } = fixture();
+  renderHook(
+    () => ({ probe: useRemindersAvailability(route), list: useRemindersList(route, 'pending') }),
+    { wrapper }
+  );
+  const filters = { queryKey: ['reminders'] };
+  const fetchStatuses = client
+    .getQueryCache()
+    .findAll(filters)
+    .map(({ state }) => state.fetchStatus);
+  expect(fetchStatuses).toEqual(['paused', 'paused']);
+  expect(send).not.toHaveBeenCalled();
+  act(() => markClientClosed(mx));
+  expect(client.getQueryCache().findAll(filters)).toEqual([]);
+});
+
 it('keeps all reminder hooks safe without a QueryClientProvider', async () => {
   const { route, send, wrapper } = fixture(false);
   const { result } = renderHook(
@@ -150,6 +193,65 @@ it('keeps all reminder hooks safe without a QueryClientProvider', async () => {
     });
   });
   expect(send).not.toHaveBeenCalled();
+});
+
+it('shares cached availability and list invalidation between direct and hybrid routes to one origin', async () => {
+  const { wrapper } = fixture();
+  const origin = 'https://api.example.org';
+  const direct = matrixRoute(origin, origin);
+  const hybrid = matrixRoute(`hybrid:${origin}|room:!room:example.org`, origin);
+  direct.send
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json(reminder));
+  hybrid.send.mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }));
+  const { result, rerender } = renderHook(
+    (route) => ({
+      probe: useRemindersAvailability(route),
+      list: useRemindersList(route, 'pending'),
+      create: useCreateReminder(direct.route),
+    }),
+    { wrapper, initialProps: direct.route }
+  );
+  await waitFor(() =>
+    expect(result.current).toMatchObject({ probe: 'available', list: { items: [] } })
+  );
+  rerender(hybrid.route);
+  expect(result.current).toMatchObject({ probe: 'available', list: { items: [] } });
+  expect(hybrid.send).not.toHaveBeenCalled();
+
+  const { room_id, event_id, due_at } = reminder;
+  await act(async () => {
+    await result.current.create.mutation.mutateAsync({ room_id, event_id, due_at });
+  });
+  await waitFor(() => expect(result.current.list.items).toEqual([reminder]));
+  expect(hybrid.send.mock.calls.map(([path]) => path)).toEqual([
+    '/api/reminders?status=pending&limit=100',
+  ]);
+});
+
+it('cancels an in-flight initial list and fetches a new list when a write settles', async () => {
+  const { route, send, wrapper } = fixture();
+  send
+    .mockImplementationOnce(
+      (_path, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        })
+    )
+    .mockResolvedValueOnce(Response.json(reminder))
+    .mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }));
+  const { result } = renderHook(
+    () => ({ list: useRemindersList(route, 'pending'), create: useCreateReminder(route) }),
+    { wrapper }
+  );
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const { room_id, event_id, due_at } = reminder;
+  act(() => result.current.create.mutation.mutate({ room_id, event_id, due_at }));
+  await waitFor(() => expect(result.current.list.items).toEqual([reminder]));
+  expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'POST', 'GET']);
 });
 
 it.each([

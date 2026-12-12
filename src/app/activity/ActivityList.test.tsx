@@ -1500,9 +1500,9 @@ describe('ActivityList', () => {
 });
 
 describe('Activity reminders', () => {
-  function setup() {
+  function setup(origin?: string) {
     const client = new QueryClient();
-    const { route, send } = matrixRoute();
+    const { route, send } = matrixRoute(origin, origin);
     vi.mocked(useRemindersTransport).mockReturnValue(route);
     send.mockImplementation(async (path) =>
       path.endsWith('?limit=1')
@@ -1541,6 +1541,31 @@ describe('Activity reminders', () => {
     );
     expect(screen.queryByRole('tab', { name: /^Reminders/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Mark all read' })).toBeTruthy();
+  });
+
+  it('keeps the Reminders tab and status filter when the same origin gains a hybrid route', async () => {
+    const origin = 'https://api.example.org';
+    const { client, send } = setup(origin);
+    const hybrid = matrixRoute(`hybrid:${origin}|room:!room:example.org`, origin);
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ActivityList variant="page" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view());
+    fireEvent.click(await screen.findByRole('tab', { name: 'Reminders, 1 pending' }));
+    send.mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+    await screen.findByText('No delivered reminders.');
+
+    vi.mocked(useRemindersTransport).mockReturnValue(hybrid.route);
+    rerender(view());
+    expect(screen.getByRole('tab', { name: 'Reminders, 1 pending', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delivered', pressed: true })).toBeTruthy();
+    expect(screen.getByText('No delivered reminders.')).toBeTruthy();
+    expect(hybrid.send).not.toHaveBeenCalled();
   });
 
   it('opens a top-layer edit dialog over the popover and Escape only dismisses the edit', async () => {

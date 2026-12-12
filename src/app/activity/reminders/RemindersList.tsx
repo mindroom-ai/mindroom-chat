@@ -50,7 +50,10 @@ export function RemindersList({
             aria-pressed={status === id}
             radii="Pill"
             variant={status === id ? 'Primary' : 'Background'}
-            onClick={() => setStatus(id)}
+            onClick={() => {
+              setStatus(id);
+              setCancelError(undefined);
+            }}
           >
             <Text size="T200">{strings.statuses[id]}</Text>
           </Chip>

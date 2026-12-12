@@ -119,6 +119,7 @@ it.each([403, 404, 405])(
 
 it.each([
   [404, 'not_found', 'not_found', 'not_found'],
+  [405, 'unavailable', 'unavailable', 'unavailable'],
   [409, 'quota', 'conflict', 'conflict'],
   [403, 'forbidden', 'forbidden', 'forbidden'],
   [422, 'invalid', 'invalid', 'invalid'],
