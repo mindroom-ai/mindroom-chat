@@ -251,8 +251,6 @@ export function checkpointFact(
   const hasReplies = exactCount !== 0;
   const title = p.summaryInfo;
   const reply = presentationReply(p);
-  // The SDK can still use a removed latest reply as the count's time boundary.
-  const countPoint = through && !isKnownRedactedEventId(room, through.eventId) ? through : true;
   const pointer: AllThreadsFact = {
     id,
     indexed,
@@ -261,7 +259,7 @@ export function checkpointFact(
     titleId: title?.eventId,
     titleTs: title?.eventTs,
     titleEditId: title?.replacingEventId,
-    confirmedCount: exactCount !== undefined ? countPoint : undefined,
+    confirmedCount: exactCount !== undefined ? (through ?? true) : undefined,
     replyCount: exactCount ?? status.replyCount,
     senderId: displayed.rootSenderId ?? cached?.senderId,
     rootTs: displayed.rootTs ?? cached?.rootTs,

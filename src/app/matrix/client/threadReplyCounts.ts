@@ -10,6 +10,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { isKnownRedactedEventId } from '../eventRevision';
 import { watchRoomThreads } from '../watchRoomThreads';
 
 // Saved sync, limited sync and cache hydration can replay replies the root bundle already
@@ -45,13 +46,14 @@ const countRepliesAfterSummary = (sent: MatrixEvent[], summary: ThreadSummary): 
 export const pendingThreadReplyCount = (thread: Thread | null | undefined) =>
   (thread as unknown as ThreadReplyCounter | undefined | null)?.pendingReplyCount ?? 0;
 
-export type ThreadReplyPoint = { eventId: string; ts: number };
-type ConfirmedReplies = { count: number; through?: ThreadReplyPoint };
-export const threadReplyPoint = (event?: MatrixEvent): ThreadReplyPoint | undefined => {
+/** A confirmed count covers this time even when its last reply was removed. */
+export type ThreadReplyBoundary = { ts: number; eventId?: string };
+type ConfirmedReplies = { count: number; through?: ThreadReplyBoundary };
+export const threadReplyPoint = (event?: MatrixEvent) => {
   const eventId = event?.getId();
   return event && eventId ? { eventId, ts: event.getTs() } : undefined;
 };
-export const latestThreadReplyPoint = (events: MatrixEvent[], through?: ThreadReplyPoint) =>
+export const latestThreadReplyPoint = (events: MatrixEvent[], through?: ThreadReplyBoundary) =>
   events.reduce(
     (last, event) => (event.getTs() >= (last?.ts ?? -Infinity) ? threadReplyPoint(event) : last),
     through
@@ -66,23 +68,29 @@ export const reconcileThreadReplyCount = (
   const server = thread?.serverThreadSummary;
   if (!server && !retained) return undefined;
   const latest = server?.latest_event;
-  const serverReply =
-    latest?.event_id && Number.isFinite(latest.origin_server_ts)
-      ? { eventId: latest.event_id, ts: latest.origin_server_ts }
+  // Redaction adjusts the server count before this read. Keep its date, not the removed source.
+  const serverBoundary =
+    thread && latest?.event_id && Number.isFinite(latest.origin_server_ts)
+      ? {
+          ts: latest.origin_server_ts,
+          eventId: isKnownRedactedEventId(thread.room, latest.event_id)
+            ? undefined
+            : latest.event_id,
+        }
       : undefined;
   const sent = thread ? confirmedReplies(thread) : [];
   const summary =
     server &&
     Number.isSafeInteger(server.count) &&
     server.count >= 0 &&
-    (serverReply || server.count === 0 || !sent.length)
-      ? { count: server.count, through: serverReply }
+    (serverBoundary || server.count === 0 || !sent.length)
+      ? { count: server.count, through: serverBoundary }
       : undefined;
   // Replaying a shorter timeline under the same summary cannot undo replies already counted.
   const base = (server !== previousSummary ? summary : undefined) ?? retained ?? summary;
   if (!base) return undefined;
   const { through } = base;
-  const at = through ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
+  const at = through?.eventId ? sent.findIndex((event) => event.getId() === through.eventId) : -1;
   const newer = through
     ? sent.filter(
         (event, i) =>
@@ -94,7 +102,7 @@ export const reconcileThreadReplyCount = (
   return {
     count: base.count + newer.length,
     through: latestThreadReplyPoint(newer, through),
-    serverReply,
+    serverReply: serverBoundary?.eventId ? serverBoundary : undefined,
   };
 };
 

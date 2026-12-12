@@ -376,6 +376,8 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   render(setup().page(false));
   expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('1');
   expect(screen.getByRole('status').dataset.preview).toBeUndefined();
+  const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+  expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
 it.each(['with the same server summary', 'after restart from cache'] as const)(

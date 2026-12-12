@@ -1,6 +1,6 @@
 import type { ColumnViewport } from '../../../ui/scrollAnchorMemory';
 import type { ReplacementRevision } from '../../../matrix/eventRevision';
-import type { ThreadReplyPoint } from '../../../matrix/client/threadReplyCounts';
+import type { ThreadReplyBoundary } from '../../../matrix/client/threadReplyCounts';
 import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
 import { isRecord } from '../../../lib/isRecord';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
@@ -41,8 +41,8 @@ type AllThreadsPointer = {
   replyEdit?: ReplacementRevision;
   titleEditId?: string;
   replyCount?: number;
-  /** Latest counted wire reply, or true when the confirmed count is undated. */
-  confirmedCount?: ThreadReplyPoint | true;
+  /** Confirmed count boundary, or true when the count is undated. */
+  confirmedCount?: ThreadReplyBoundary | true;
   /** Wire sender and read facts only, never decrypted presentation. */
   senderId?: string;
   rootTs?: number;
@@ -115,7 +115,11 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
   const waitingIds = eventIds(raw.waitingIds, 2);
   const rootEdit = datedEvent(raw.rootEdit);
   const replyEdit = datedEvent(raw.replyEdit);
-  const confirmedCount = raw.confirmedCount === true ? true : datedEvent(raw.confirmedCount);
+  const point = raw.confirmedCount;
+  const confirmedCount =
+    isRecord(point) && isNonnegative(point.ts)
+      ? { ts: point.ts, ...(isEventId(point.eventId) && { eventId: point.eventId }) }
+      : point === true;
   const pointer: AllThreadsPointer = {
     id,
     indexed,
@@ -274,9 +278,9 @@ export const scrubAllThreadsFact = (
   }
   if (gone(fact.ownReplyId)) delete next.ownReplyId;
   const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
-  const countedGone = gone(counted?.eventId);
+  const countedGone = !!counted && gone(counted.eventId);
   if (countedGone && fact.replyCount !== undefined) {
-    next.confirmedCount = true;
+    next.confirmedCount = { ts: counted.ts };
     next.replyCount = Math.max(0, fact.replyCount - 1);
   }
   if (
