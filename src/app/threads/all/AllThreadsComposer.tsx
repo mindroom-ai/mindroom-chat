@@ -402,7 +402,6 @@ export function AllThreadsComposer({
 
   return renderDock(
     <>
-      <div ref={aiEditAnchor} className={css.ComposerAiEditAnchor} hidden={!!pane.selected} />
       <div className={css.ComposerTargetBar}>
         {detachedEntry || pending ? (
           <Text as="span" size="T200" truncate {...ownDirectionLine}>
@@ -443,6 +442,7 @@ export function AllThreadsComposer({
       </div>
       {pane.selected && <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />}
       <div hidden={!!pane.selected}>
+        <div ref={aiEditAnchor} className={css.ComposerAiEditAnchor} />
         <RoomInput
           pendingThread={pane}
           editor={editor}
