@@ -179,6 +179,7 @@ async function mount({
             />
           </Profiler>
         )}
+        {phoneLayout && <ComposerAiEdit ai={ai} phone floating />}
         <div>
           <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
             <ComposerAiEdit ai={ai} phone={phoneLayout} />
@@ -358,16 +359,21 @@ it.each(['direct', 'matrix'] as const)(
 );
 
 it('fixes a phone selection, diffs it, retries the original, and undoes losslessly', async () => {
-  const { content, select, editable } = await mount();
+  const { content, select, editable, editor } = await mount();
   const editorFrame = editable.parentElement!.parentElement!;
   expect(find('Fix')).toBeUndefined();
   await select(2, 7);
-  const pill = host.querySelector('[aria-label="Selection"]');
-  expect(pill?.parentElement).toBe(editorFrame.parentElement);
+  const selection = editor.selection;
+  const anchor = host.querySelector('[aria-label="Selection"]')?.parentElement;
+  expect(anchor).toBe(editorFrame.parentElement);
   expect(
     find('Fix')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   ).toBe(false);
-  send.mockResolvedValueOnce(answer('clean')).mockResolvedValueOnce(answer('clear'));
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  send.mockReturnValueOnce(pending).mockResolvedValueOnce(answer('clear'));
   await click('Fix');
   expect(body()).toMatchObject({
     mode: 'fix',
@@ -375,6 +381,15 @@ it('fixes a phone selection, diffs it, retries the original, and undoes lossless
     context_before: 'A ',
     context_after: ' sentence.',
   });
+  expect(content()).toBe('A rough sentence.');
+  expect(editor.selection).toEqual(selection);
+  expect(window.getSelection()?.toString()).toBe('rough');
+  const status = host.querySelector('[role="status"]');
+  expect(status?.textContent).toBe('Rewriting…');
+  const pendingGroup = find('Cancel')?.closest('[role="group"]');
+  expect(pendingGroup?.contains(status)).toBe(true);
+  expect(pendingGroup?.parentElement).toBe(anchor);
+  await act(async () => resolve(answer('clean')));
   expect(content()).toBe('A clean sentence.');
   expect(host.textContent).toContain('Fix applied to selection');
   expect(find('Keep')?.closest('[role="group"]')?.parentElement).toBe(editorFrame);

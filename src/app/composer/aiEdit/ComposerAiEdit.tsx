@@ -345,7 +345,15 @@ function Review({
   );
 }
 
-export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
+export function ComposerAiEdit({
+  ai,
+  phone,
+  floating = false,
+}: {
+  ai: AiEdit;
+  phone: boolean;
+  floating?: boolean;
+}) {
   const { t } = useTranslation();
   const prompt = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -355,6 +363,9 @@ export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
   }, []);
   const { panel } = ai;
   if (!panel) return null;
+  // Keep status out of the editor's flow while a phone selection can still be live.
+  const floats = phone && 'fromSelectionPill' in panel && panel.fromSelectionPill;
+  if (floating !== floats) return null;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
@@ -364,7 +375,11 @@ export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
     // This group handles Escape from its focused children; the group itself is not a tab stop.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
-      className={classNames(css.Docked, phone && css.Phone, panel.kind === 'prompt' && css.Prompt)}
+      className={classNames(
+        floats ? css.PhoneSelection : css.Docked,
+        phone && css.Phone,
+        panel.kind === 'prompt' && css.Prompt
+      )}
       role="group"
       aria-label={t('composer.aiEdit.actions.custom')}
       onKeyDown={(event) => {

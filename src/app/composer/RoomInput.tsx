@@ -1375,6 +1375,7 @@ export function RoomInput({
           phone={phone}
         />
       )}
+      {phone && <ComposerAiEdit ai={aiEdit} phone floating />}
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
