@@ -222,10 +222,7 @@ const expectRecentListAtRest = async (page: Page) => {
 test('Recently Opened keeps its rows in place across thread opens', async ({ page }) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
   const runTag = Date.now().toString(36);
-  const session = await registerDisposableUser(
-    `recent_scroll_${runTag}`,
-    'sidebar-scroll-spec'
-  );
+  const session = await registerDisposableUser(`recent_scroll_${runTag}`, 'sidebar-scroll-spec');
   const roomId = await createPrivateRoom(homeserver, session.accessToken, {
     name: `Recent scroll ${runTag}`,
     isDirect: true,
