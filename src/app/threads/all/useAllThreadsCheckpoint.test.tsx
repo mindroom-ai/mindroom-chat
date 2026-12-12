@@ -13,7 +13,7 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { Activity, useLayoutEffect } from 'react';
+import { Activity, useLayoutEffect, type PropsWithChildren } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -35,7 +35,7 @@ import {
   reply,
   root,
 } from './test-utils/checkpointFixtures';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
@@ -65,6 +65,9 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
+import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { MINDROOM_THREAD_TAGS_EVENT, RESOLVED_TAG } from '../../event-store/threads/threadTags';
+import { StateEvent } from '../../matrix/types/room';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import * as windowReader from './allThreadsCheckpointWindow';
 import * as checkpointModel from './allThreadsCheckpointModel';
@@ -211,6 +214,21 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     reportViewport: (s: ScrollAnchorSnapshot, departing?: boolean) =>
       reportViewport?.(s, departing),
   };
+};
+
+const controllerWrapper = ({ mx, store }: ReturnType<typeof setup>) => {
+  const queryClient = new QueryClient();
+  return ({ children }: PropsWithChildren) => (
+    <Provider store={store}>
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ClientConfigProvider value={{}}>
+            <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+          </ClientConfigProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    </Provider>
+  );
 };
 
 const fact = (id: string, text: string) => ({
@@ -1587,7 +1605,8 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
 it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
   'uses available keys for offscreen encrypted participation (%s)',
   async (mode) => {
-    const { mx, store, roomById } = setup();
+    const client = setup();
+    const { mx, store, roomById } = client;
     const room = roomById.get(ORCHARD)!;
     enableEncryption(room);
     // Keep refresh waiting for the network; this test observes the ordinary offline controller.
@@ -1637,19 +1656,7 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
         </output>
       );
     };
-    const view = render(
-      <Provider store={store}>
-        <MemoryRouter>
-          <QueryClientProvider client={new QueryClient()}>
-            <ClientConfigProvider value={{}}>
-              <MatrixClientProvider value={mx}>
-                <Results />
-              </MatrixClientProvider>
-            </ClientConfigProvider>
-          </QueryClientProvider>
-        </MemoryRouter>
-      </Provider>
-    );
+    const view = render(<Results />, { wrapper: controllerWrapper(client) });
     try {
       const status = screen.getByRole('status');
       await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
@@ -1677,6 +1684,53 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
     }
   }
 );
+
+it('removes a checkpoint-only thread from Resolved when pinned before it is listed', async () => {
+  const client = setup();
+  const { mx, store, roomById } = client;
+  const room = roomById.get(ORCHARD)!;
+  vi.spyOn(room, 'fetchRoomThreads').mockImplementation(() => new Promise(() => {}));
+  const state = (type: string, key: string, id: string, content: Record<string, unknown>) => {
+    const event = new MatrixEvent({
+      ...root().event,
+      type,
+      state_key: key,
+      event_id: id,
+      sender: ME,
+      content,
+    });
+    room.currentState.setStateEvents([event]);
+    mx.emit(RoomStateEvent.Events, event, room.currentState, null);
+  };
+  state(StateEvent.RoomPowerLevels, '', '$powers', { users: { [ME]: 100 } });
+  state(MINDROOM_THREAD_TAGS_EVENT, JSON.stringify(['$root', RESOLVED_TAG]), '$tag', {
+    set_by: ME,
+    set_at: new Date().toISOString(),
+  });
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$root', 'Orchard bench'), indexed: true },
+  ]);
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  store.set(filter, { ...createDefaultThreadFilterState(), resolved: 'include' });
+  vi.spyOn(mx, 'getStateEvent').mockResolvedValue({ pinned: [] });
+  vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$pins' });
+  const { result, unmount } = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: controllerWrapper(client),
+  });
+  try {
+    const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+    await waitFor(() => expect(result.current.result.orderedKeys).toEqual([key]));
+    expect(room.getThread('$root')).toBeFalsy();
+    await act(() => setRoomEventPinned(mx, room, '$root', true));
+    expect(result.current.pinnedKeys).toEqual([key]);
+    expect.soft(result.current.result.orderedKeys).toEqual([]);
+    act(() => state(StateEvent.RoomPinnedEvents, '', '$pins', { pinned: ['$root'] }));
+    expect(result.current.result.orderedKeys).toEqual([]);
+  } finally {
+    unmount();
+    store.set(filter, null);
+  }
+});
 
 it('saves during continuous updates and flushes only the dirty latest frame on departure', async () => {
   const { page, roomById } = setup();
