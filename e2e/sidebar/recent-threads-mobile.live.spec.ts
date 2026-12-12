@@ -465,7 +465,7 @@ test.describe('persistent thread navigation', () => {
             )
         );
         await expect(page.getByTestId('thread-nav-list')).toHaveText(
-          'Hier gibt es keine aktiven Threads.'
+          'Hier gibt es keine aktiven Threads für dich.'
         );
         await expect(liveResizeHandle(page)).toHaveCount(0);
         await dock(page).getByRole('link', { name: 'Anderswo gefragt 1', exact: true }).click({
