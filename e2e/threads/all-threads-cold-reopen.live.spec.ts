@@ -137,6 +137,23 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   expect(warm.keys.length).toBeGreaterThan(1);
   expect(warm.scrollTop).toBeGreaterThan(2000);
   await shot(page, 'warm');
+  const savedPosition = await page.evaluate(async () => {
+    const { name } = (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
+    if (!name) return undefined;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(name);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        const read = db.transaction('meta').objectStore('meta').get('__allThreadsLocation|__allThreads');
+        read.onsuccess = () => resolve(read.result as unknown);
+        read.onerror = () => reject(read.error);
+      });
+    } finally { db.close(); }
+  });
+  await test.info().attach('saved-position', { body: JSON.stringify(savedPosition ?? null), contentType: 'application/json' });
   await page.close();
 
   let release!: () => void;
