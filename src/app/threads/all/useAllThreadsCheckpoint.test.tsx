@@ -1536,14 +1536,61 @@ it.each(['plain', 'in the shared index'])(
   }
 );
 
+it('keeps the saved-sync root but clears its only reply after an empty complete listing', async () => {
+  const cold = setup();
+  const room = cold.roomById.get(ORCHARD)!;
+  const live = liveBench(room);
+  const row = fact(live.threadRootId, 'Orchard bench');
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...row,
+      indexed: true,
+      replyCount: 1,
+      replyId: '$deleted-while-away',
+      replyTs: 20,
+      confirmedCount: { eventId: '$deleted-while-away', ts: 20 },
+      presentation: { ...row.presentation, preview: 'Old reply' },
+    },
+  ]);
+  const previous = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const list = new EventTimelineSet(room);
+    const sets: EventTimelineSet[] = room.threadsTimelineSets;
+    sets.push(list);
+    const view = render(cold.page(false, [live]));
+    const status = await screen.findByText('Orchard bench');
+    expect(status.dataset.preview).toBe('Old reply');
+    expect(room.getThread(live.threadRootId)).toBeFalsy();
+    list.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+    await loadRoomThreads(room);
+    expect(roomThreadListIsListed(room)).toBe(true);
+    act(() => cold.invalidate(ORCHARD));
+    expect.soft(cold.entry(ORCHARD)?.threadRecord.status.replyCount).toBe(0);
+    expect.soft(status.dataset.preview).not.toBe('Old reply');
+    await waitFor(async () =>
+      expect(await savedRow()).toMatchObject({ id: live.threadRootId, indexed: false, replyCount: 0 })
+    );
+    expect((await savedRow())?.replyId).toBeUndefined();
+    view.unmount();
+    render(setup().page(false));
+    expect((await screen.findByText('Orchard bench')).dataset.preview).not.toBe('Old reply');
+  } finally {
+    Thread.hasServerSideListSupport = previous;
+  }
+});
+
 it.each([
   ['hydrated', true],
   ['hydrated', false],
   ['offscreen before restore', true],
   ['offscreen after restore', true],
+  ['offscreen after restore', true, true],
+  ['hydrated', false, true],
 ] as const)(
-  'retains a newer synced edit for a standalone (%s, mentions viewer: %s)',
-  async (mode, mentions) => {
+  'retains a newer synced root edit (%s, mentions viewer: %s, indexed: %s)',
+  async (mode, mentions, indexed = false) => {
     const { mx, page, roomById, entry, reportViewport } = setup(false, 'Harvest the plums');
     const room = roomById.get(ORCHARD)!;
     const rootId = '$detached-edit-root';
@@ -1576,10 +1623,13 @@ it.each([
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       {
         ...saved,
+        indexed,
+        ...(indexed && { replyCount: 1, replyId: '$held-reply' }),
         senderId,
         presentation: {
           ...saved.presentation,
           involved: !mentions,
+          ...(indexed && { preview: 'Kept reply' }),
           people: [senderId],
           participants: [senderId],
         },
@@ -1628,7 +1678,12 @@ it.each([
       await waitFor(async () =>
         expect(await savedRow()).toMatchObject({
           rootEdit: { eventId: '$new-edit', ts: 300 },
-          presentation: { root: 'Harvest the plums', involved: mentions },
+          ...(indexed && { indexed, replyCount: 1, replyId: '$held-reply' }),
+          presentation: {
+            root: 'Harvest the plums',
+            involved: mentions,
+            ...(indexed && { preview: 'Kept reply' }),
+          },
         })
       );
       view.unmount();
@@ -1653,7 +1708,7 @@ it.each([
             .soft(projection.entry)
             .toMatchObject({ rootSenderId: senderId, isForUser: mentions });
           expect
-            .soft(checkpointModel.checkpointFact(coldRoom, staleLive, false, retained, projection))
+            .soft(checkpointModel.checkpointFact(coldRoom, staleLive, indexed, retained, projection))
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
           sdkRoot.makeReplaced(edit('$sdk-edit', 400, 'Harvest the apples', !mentions));
           const correctedLive = liveEntry(coldRoom, sdkRoot);
