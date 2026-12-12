@@ -2,6 +2,7 @@ import { EventType, type Room } from 'matrix-js-sdk';
 import { getClientConfig } from '../../../config/useClientConfig';
 import { getMxIdLocalPart } from '../../../lib/matrixIds';
 import { formatCallDuration, formatCallOffset } from '../../../lib/time';
+import { testMatrixTo } from '../../../matrix/matrix-to';
 import type { CallTranscript } from '../../../matrix/protocol/callTranscript';
 import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
 import {
@@ -22,14 +23,15 @@ export type ExcerptContent = {
   'm.mentions': Record<string, never>;
 };
 
-// Match standalone Matrix tokens, including those wrapped in Markdown underscores.
+// Matrix localparts can contain punctuation such as parentheses. The server name, not
+// punctuation in the localpart, bounds a standalone identifier.
 const MATRIX_ID =
-  /(?<![\p{L}\p{N}.%+@-])[@!#][^:\s<>()[\]{}"'`,;!?@#]{1,255}:(?:\[[\da-f:.]+\]|[a-z\d-]+(?:\.[a-z\d-]+)*)(?::\d+)?/giu;
+  /(?<![\p{L}\p{N}.%+@-])[@!#][^:\s]{1,255}:(?:\[[\da-f:.]+\]|[a-z\d-]+(?:\.[a-z\d-]+)*)(?::\d+)?/giu;
 const OPAQUE_ROOM_ID = /(?<![\p{L}\p{N}.%+@-])![A-Za-z0-9_-]{43}(?![A-Za-z0-9-])/gu;
 const MATRIX_LINK =
-  /(?<![\p{L}\p{N}.@-])(?:(?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#]|[\s<>()[\]{}"']|$)|matrix:(?:u|user|r|room|roomid)\/)[^\s<>()[\]{}"']*/giu;
-const WEB_LINK = /https?:\/\/[^\s<>(){}"'`]+/giu;
-const ADDRESS_TOKEN = /(?<![\p{L}\p{N}.%+@-])(?:[@!#]|%40|%21|%23)[^\s<>()[\]{}"'`,;!?@#]+/giu;
+  /(?<![\p{L}\p{N}.@-])(?:(?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#]|[\s<>()[\]{}"']|$)|matrix:(?:u|user|r|room|roomid)\/)[^\s<>"`]*/giu;
+const WEB_LINK = /https?:\/\/[^\s<>"`]+/giu;
+const ADDRESS_TOKEN = /(?<![\p{L}\p{N}.%+@-])(?:[@!#]|%40|%21|%23)[^\s<>"`]+/giu;
 
 const EMAIL =
   /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}]+(?:[._%+-][\p{L}\p{N}]+)*@[a-zA-Z\d-]+(?:\.[a-zA-Z\d-]+)+/u;
@@ -67,7 +69,10 @@ const addressRedactor = (room: Room) => {
       // Redact the whole URL, including thread/event IDs and routing parameters. Classify
       // decoded path segments so both Copy Link and section/space routes are covered.
       .replace(WEB_LINK, (link) =>
-        link.split(/[/?]/).slice(3).some(isMatrixAddress) ? replacement : link
+        testMatrixTo(link, { allowExtraParams: true }) ||
+        link.split(/[/?]/).slice(3).some(isMatrixAddress)
+          ? replacement
+          : link
       )
       .replace(MATRIX_LINK, replacement)
       .replace(ADDRESS_TOKEN, (token) =>

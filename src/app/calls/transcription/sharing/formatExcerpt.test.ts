@@ -97,6 +97,23 @@ describe('excerpt formatting', () => {
     }
   });
 
+  it('redacts parenthesized aliases both in speech and in copied room links', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
+    const alias = '#design(review):example.org';
+    const copyLink = getMatrixToRoom(alias, ['example.org']);
+    expect(copyLink).toContain('/%23design(review):example.org');
+    const text = 'See #notes(review):example.org or ask work_call+notes@example.org.';
+    const result = formatExcerpt(
+      room,
+      { ...transcript, turns: [{ sender: ME, text }] },
+      { ...draft, note: `See (${copyLink}).` }
+    );
+    for (const value of [result.body, result.formatted_body]) {
+      expect(value).not.toMatch(/design|notes\(review\)|via=|%23/);
+      expect(value).toContain('work_call+notes@example.org');
+    }
+  });
+
   it('keeps the speaker and speech in a DM whose display name is generated from the member', () => {
     const room = makeRoom(makeClient(), SOURCE);
     addSpeaker(room, AGENT, 'Helper');
