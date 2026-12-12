@@ -1982,7 +1982,10 @@ const runSaveRoomAndThreadBatchTxn = (
     // A key read gets us into the active transaction before even the attachment epoch is put.
     const start = metaStore.getKey(buildMetaKey(roomId, ROOM_SCOPE));
     start.onsuccess = () => {
-      if ((chunk && !hasCurrentLease(chunk)) || threadSaves.some((save) => !hasCurrentLease(save))) {
+      if (
+        (chunk && !hasCurrentLease(chunk)) ||
+        threadSaves.some((save) => !hasCurrentLease(save))
+      ) {
         abortTransaction(transaction);
         return;
       }

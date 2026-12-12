@@ -188,12 +188,13 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
     evictedRoomIds: [roomId],
   });
-  expect((await saved)?.slice(0, 2)).toEqual([false, 'revoked']);
-  expect(
-    (await store.loadLatestCachedThreadEvents(session, roomId, '$root', 10)).events
-  ).toEqual([]);
+  const staleWrites = await saved;
+  expect(staleWrites?.[0]).toBe(false);
+  const thread = await store.loadLatestCachedThreadEvents(session, roomId, '$root', 10);
+  expect(thread.events).toEqual([]);
+  expect(staleWrites?.[1]).toBe('revoked');
   expect(await store.loadCachedAttachment(session, pendingAttachment.mxcUri)).toBeUndefined();
-  expect(await store.loadCachedThreadSummaries(session, roomId)).toHaveProperty('size', 0);
+  expect((await store.loadCachedThreadSummaries(session, roomId)).size).toBe(0);
   expect(await saveThread(roomId, '$fresh', 3)).toBe(true);
 });
 
