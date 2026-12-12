@@ -91,6 +91,9 @@ export const Label = style({
   textAlign: 'center',
 });
 
+const inlineBadgeMaxWidth = toRem(120);
+export const inlineBadgeGap = `calc(${config.space.S200} + 1px)`;
+
 /** In the reading header, the model takes one line directly under the sender. */
 export const InlineBadge = style([
   Badge,
@@ -98,13 +101,15 @@ export const InlineBadge = style([
     gridArea: '2 / 1',
     justifySelf: 'start',
     alignSelf: 'stretch',
-    maxInlineSize: `min(100%, ${toRem(120)})`,
+    maxInlineSize: `min(100%, ${inlineBadgeMaxWidth})`,
     selectors: { '&&': { minBlockSize: 0, justifyContent: 'start', alignItems: 'start' } },
     '@media': {
       '(pointer: coarse)': {
-        // Use the empty reading row gap (layout.css.ts), never the message body.
-        marginBlockEnd: `calc(-1 * ${config.space.S200})`,
-        paddingBlockEnd: config.space.S200,
+        // Share the sender's track without stretching the model label itself.
+        justifySelf: 'stretch',
+        inlineSize: 'auto',
+        maxInlineSize: '100%',
+        paddingBlockEnd: inlineBadgeGap,
       },
     },
   },
@@ -112,5 +117,10 @@ export const InlineBadge = style([
 
 export const InlineLabel = style([
   Label,
-  { display: 'block', maxInlineSize: '100%', whiteSpace: 'nowrap', textOverflow: 'ellipsis' },
+  {
+    display: 'block',
+    maxInlineSize: inlineBadgeMaxWidth,
+    whiteSpace: 'nowrap',
+    textOverflow: 'ellipsis',
+  },
 ]);

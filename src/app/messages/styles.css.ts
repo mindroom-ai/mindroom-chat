@@ -3,7 +3,8 @@ import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
-import { InlineBadge } from './agent-run/ModelBadge.css';
+import { InlineBadge, inlineBadgeGap } from './agent-run/ModelBadge.css';
+import { ReadingLayout } from './layout/layout.css';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -45,7 +46,23 @@ export const ReadingSenderLine = style({
       gridTemplateRows: 'auto auto',
     },
   },
-  '@media': { '(pointer: coarse)': { minBlockSize: senderTargetPx } },
+  '@media': {
+    '(pointer: coarse)': {
+      minBlockSize: senderTargetPx,
+      selectors: {
+        [`&&:has(> ${InlineBadge})`]: {
+          gridTemplateColumns: `minmax(${senderTargetPx}px, auto) minmax(0, max-content)`,
+          justifyContent: 'space-between',
+          // The header owns the gap up to the body, including when the toolbar measures it.
+          minBlockSize: `calc(${senderTargetPx}px + ${inlineBadgeGap})`,
+          marginBlockEnd: `calc(-1 * ${inlineBadgeGap})`,
+        },
+      },
+    },
+  },
+});
+globalStyle(`${ReadingLayout}:has(${ReadingSenderLine} > ${InlineBadge})`, {
+  '@media': { '(pointer: coarse)': { rowGap: inlineBadgeGap } },
 });
 globalStyle(`${ReadingSenderLine} > [data-find-searchable="sender"]`, {
   gridArea: '1 / 1 / -1',
@@ -60,6 +77,7 @@ globalStyle(`${ReadingSenderLine}:has(> ${InlineBadge}) > [data-find-searchable=
   gridRowEnd: 'span 1',
   alignItems: 'end',
   minBlockSize: 0,
+  '@media': { '(pointer: coarse)': { justifySelf: 'stretch' } },
 });
 
 /** Let the single time control take one or both rows of the reading header. */
