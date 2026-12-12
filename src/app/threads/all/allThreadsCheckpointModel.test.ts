@@ -45,7 +45,8 @@ it('takes a server-listed decrease and replaces a promoted standalone under the 
   const event = root();
   const list = new EventTimelineSet(room);
   list.addLiveEvent(event, { addToState: false });
-  room.threadsTimelineSets.push(list);
+  const sets: EventTimelineSet[] = room.threadsTimelineSets;
+  sets.push(list);
   const live = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', threadRootEvent: event, currentUserId: ME })!;
   live.threadRecord.status.replyCount = 1;
   live.threadRecord.presentation.messageCount = 1;
