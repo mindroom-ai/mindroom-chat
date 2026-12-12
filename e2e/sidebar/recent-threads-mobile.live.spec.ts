@@ -682,6 +682,28 @@ test.describe('persistent thread navigation', () => {
           )
           .toBeCloseTo(expectedExpandedHeight, 0);
       }
+      if (viewport.label === 'desktop') {
+        await test.step('zooming out does not advertise a height below the saved minimum', async () => {
+          await page.evaluate(() => {
+            const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+            localStorage.setItem('settings', JSON.stringify({ ...settings, pageZoom: 75 }));
+          });
+          await page.goto('/home/');
+          await expect
+            .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
+            .toBe('12px');
+          await liveToggle.click();
+          const handle = liveResizeHandle(page);
+          const minimum = String(MIN_RECENTLY_OPENED_PANEL_HEIGHT);
+          await expect(handle).toHaveAttribute('aria-valuemin', minimum);
+          await handle.press('Home');
+          await expect(handle).toHaveAttribute('aria-valuenow', minimum);
+          const key = getRecentlyOpenedPanelHeightStoreKey(session.userId);
+          await expect
+            .poll(() => page.evaluate((id) => localStorage.getItem(id), key))
+            .toBe(minimum);
+        });
+      }
       await expectNoUnexpectedBrowserDiagnostics(
         diagnostics,
         `issue073-persistent-thread-navigation-${viewport.label}`

@@ -18,6 +18,7 @@ import {
   MIN_RECENTLY_OPENED_PANEL_HEIGHT,
   RECENTLY_OPENED_PANEL_RESERVED_HEIGHT,
   makeRecentlyOpenedPanelHeightAtom,
+  normalizeRecentlyOpenedPanelHeight,
 } from '../../preferences/recentlyOpenedPanelHeight';
 import * as css from './threadNav.css';
 
@@ -56,10 +57,10 @@ const getPanelBounds = (panel?: HTMLElement | null, chrome?: HTMLElement | null)
       : RECENTLY_OPENED_PANEL_RESERVED_HEIGHT;
   // At high Page Zoom the dock's controls take more of its saved height. Leave space for both
   // lists even when the room header must scroll away instead of keeping its full sticky inset.
-  const rootFontSize = chrome
-    ? parseFloat(getComputedStyle(document.documentElement).fontSize)
-    : 16;
-  const preferredMin = Math.round(MIN_RECENTLY_OPENED_PANEL_HEIGHT * ((rootFontSize || 16) / 16));
+  const zoom = chrome ? parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 : 1;
+  const preferredMin = normalizeRecentlyOpenedPanelHeight(
+    MIN_RECENTLY_OPENED_PANEL_HEIGHT * (zoom || 1)
+  );
   const minHeight = chrome
     ? Math.max(0, Math.min(preferredMin, Math.floor(availableHeight - MIN_NAV_LIST_HEIGHT)))
     : MIN_RECENTLY_OPENED_PANEL_HEIGHT;
