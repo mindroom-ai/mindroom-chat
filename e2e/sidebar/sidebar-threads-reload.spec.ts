@@ -207,6 +207,7 @@ test('startup finds Live and resolved threads without opening their room', async
   await expect(roomPin).toBeVisible();
   await expect(sidebarUnpin).toBeVisible();
   await sidebarUnpin.click();
-  await expect(menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
+  await expect(sidebarUnpin).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toHaveCount(0);
   await expect(roomPin).toBeVisible();
 });
