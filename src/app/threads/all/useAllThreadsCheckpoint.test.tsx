@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Activity, useLayoutEffect } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -23,6 +23,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import * as windowReader from './allThreadsCheckpointWindow';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 
@@ -39,6 +40,8 @@ const ME = '@grower:example.org';
 
 const setup = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
   const roomById = new Map([ORCHARD, GARDEN].map((id) => [id, new Room(id, mx, ME)]));
   roomById.forEach((room) => mx.store.storeRoom(room));
   const scrollMemory: ScrollAnchorMemory = new Map();
@@ -65,7 +68,21 @@ const setup = () => {
     useLayoutEffect(() => {
       frames.push(contents);
     });
-    return <output data-local-roots={roots?.size ?? 0}>{contents}</output>;
+    const waiting = entries.flatMap((entry) => {
+      const { pendingQuestion } = getThreadSignalsReader(mx).read(
+        roomById.get(entry.roomId)!,
+        entry,
+        ME,
+        Date.now(),
+        roots?.get(entry.key)
+      );
+      return pendingQuestion ? [pendingQuestion.eventId] : [];
+    });
+    return (
+      <output data-local-roots={roots?.size ?? 0} data-waiting={waiting.join(',')}>
+        {contents}
+      </output>
+    );
   };
   const page = (threadOpen: boolean, live: readonly CrossRoomThreadIndexEntry[] = noEntries) => (
     <>
@@ -205,6 +222,88 @@ it.each(['visible', 'parked'] as const)(
     });
   }
 );
+
+it('drops a deleted checkpoint question from workflow and the next save after listing', async () => {
+  const now = Date.now();
+  const root = new MatrixEvent({
+    event_id: '$root',
+    room_id: ORCHARD,
+    origin_server_ts: now - 3000,
+    sender: ME,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Orchard bench' },
+  });
+  const question = {
+    ...root.event,
+    event_id: '$question',
+    origin_server_ts: now - 1000,
+    sender: '@mindroom_code:example.org',
+    content: {
+      msgtype: 'm.text',
+      body: 'Which tray?',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      'io.mindroom.interactive': {
+        creator_agent: 'code',
+        question_text: 'Which tray?',
+        options: { '1': 'wood', '🪵': 'wood' },
+        source_event_id: '$root',
+      },
+    },
+  };
+  await saveRoomEventsToCache(SESSION, ORCHARD, [root.event, question]);
+  const row = fact('$root', 'Orchard bench');
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...row,
+      indexed: true,
+      activity: question.origin_server_ts,
+      replyId: '$question',
+      waitingIds: ['$question'],
+      presentation: { ...row.presentation, replyCount: 4, preview: question.content.body },
+    },
+  ]);
+  await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
+    scrollTop: 0,
+    anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
+  });
+  const { page, roomById } = setup();
+  const { rerender } = render(page(false));
+  expect((await screen.findByText('Orchard bench')).dataset.waiting).toBe('$question');
+
+  const room = roomById.get(ORCHARD)!;
+  const survivor = new MatrixEvent({
+    ...question,
+    event_id: '$survivor',
+    sender: '@gardener:example.org',
+    origin_server_ts: now - 2000,
+    content: {
+      msgtype: 'm.text',
+      body: 'Use the clay pot',
+      'm.relates_to': question.content['m.relates_to'],
+    },
+  });
+  root.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: survivor.event } } });
+  const thread = room.createThread('$root', root, [], false);
+  root.setThread(thread);
+  survivor.setThread(thread);
+  thread.addEvents([survivor], false);
+  const list = new EventTimelineSet(room);
+  list.addLiveEvent(root, { addToState: false });
+  room.threadsTimelineSets.push(list);
+  const live = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: root,
+    currentUserId: ME,
+  })!;
+  rerender(page(false, [live]));
+  expect(screen.getByRole('status').dataset).toMatchObject({ waiting: '', localRoots: '0' });
+  await waitFor(async () => {
+    const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+    expect(facts.get(ORCHARD)?.[0]).toMatchObject({ replyId: '$survivor' });
+    expect(facts.get(ORCHARD)?.[0]?.waitingIds).toBeUndefined();
+  });
+});
 
 it('keeps the last viewport across a quick tap, Back without scrolling, and cold reopen', async () => {
   await save(ORCHARD, 'Orchard bench');

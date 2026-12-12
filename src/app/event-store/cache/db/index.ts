@@ -73,6 +73,7 @@ export {
 } from './cacheStoreNormalize';
 
 export {
+  compactThreadEventsInCache,
   deleteRoomEventsFromCache,
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,

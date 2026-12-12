@@ -1035,7 +1035,7 @@ const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise
 };
 
 type RoomDelete =
-  | { keys: string[]; ids: string[]; settle: () => void }
+  | { keys: string[]; removedIds?: string[]; settle: () => void }
   | { eventId: string; settle: (scopes: string[]) => void };
 type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
@@ -1084,14 +1084,14 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
       if (db && live.length) {
         const scopedKeys = new Set<string>();
         const eventIds = new Set<string>();
-        const affectedIds = new Set<string>();
+        const removedIds = new Set<string>();
         for (const entry of live) {
           if ('eventId' in entry) {
             eventIds.add(entry.eventId);
-            affectedIds.add(entry.eventId);
+            removedIds.add(entry.eventId);
           } else {
             entry.keys.forEach((key) => scopedKeys.add(key));
-            entry.ids.forEach((id) => affectedIds.add(id));
+            entry.removedIds?.forEach((id) => removedIds.add(id));
           }
         }
         // eslint-disable-next-line no-await-in-loop
@@ -1101,7 +1101,7 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
           roomId,
           scopedKeys,
           Array.from(eventIds),
-          affectedIds
+          removedIds
         );
       }
     } catch {
@@ -1117,7 +1117,7 @@ const runRoomDeleteBatchTxn = (
   roomId: string,
   scopedKeys: Set<string>,
   byEventIds: string[],
-  affectedIds: ReadonlySet<string>
+  removedIds: ReadonlySet<string>
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
@@ -1125,7 +1125,7 @@ const runRoomDeleteBatchTxn = (
       transaction.objectStore(META_STORE),
       sessionId,
       roomId,
-      affectedIds
+      removedIds
     );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
@@ -1187,12 +1187,17 @@ const deleteScopedEventsFromCache = (
   sessionId: string,
   roomId: string,
   scope: string,
-  eventIds: string[]
+  eventIds: string[],
+  reason: 'remove' | 'compact'
 ): Promise<void> => {
   if (eventIds.length === 0) return Promise.resolve();
   const keys = eventIds.map((id) => buildEventCacheKey(roomId, scope, id));
   return new Promise((settle) =>
-    enqueueRoomDelete(sessionId, roomId, { keys, ids: eventIds, settle })
+    enqueueRoomDelete(sessionId, roomId, {
+      keys,
+      removedIds: reason === 'remove' ? eventIds : undefined,
+      settle,
+    })
   );
 };
 
@@ -1200,7 +1205,7 @@ export const deleteRoomEventsFromCache = (
   sessionId: string,
   roomId: string,
   eventIds: string[]
-): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, ROOM_SCOPE, eventIds);
+): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, ROOM_SCOPE, eventIds, 'remove');
 
 // --- Thread API ---
 
@@ -2005,13 +2010,21 @@ const runSaveRoomAndThreadBatchTxn = (
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
 
-/** Best-effort compatibility API used by fire-and-forget cleanup paths. */
+/** Best-effort removal of confirmed obsolete Matrix events in this thread scope. */
 export const deleteThreadEventsFromCache = (
   sessionId: string,
   roomId: string,
   threadId: string,
   eventIds: string[]
-): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds);
+): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds, 'remove');
+
+/** Drop redundant rows, not Matrix events: their targets already carry the bundled edits. */
+export const compactThreadEventsInCache = (
+  sessionId: string,
+  roomId: string,
+  threadId: string,
+  eventIds: string[]
+): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds, 'compact');
 
 type OpenStamp = { roomId: string; scope: string; openedTs: number; lease: CacheStoreWriteLease };
 const pendingOpenStamps = new Map<

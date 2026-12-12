@@ -23,6 +23,8 @@ export type AllThreadsPointer = {
   indexed: boolean;
   activity: number;
   replyId?: string;
+  /** A confirmed encrypted reply with the session viewer as its wire sender. */
+  ownReplyId?: string;
   titleId?: string;
   waitingIds?: string[];
   editIds?: string[];
@@ -110,6 +112,7 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     indexed,
     activity,
     ...(isEventId(raw.replyId) && { replyId: raw.replyId }),
+    ...(isEventId(raw.ownReplyId) && raw.ownReplyId !== id && { ownReplyId: raw.ownReplyId }),
     ...(isEventId(raw.titleId) && { titleId: raw.titleId }),
     ...(waitingIds.length > 0 && { waitingIds }),
     ...(editIds.length > 0 && { editIds }),
@@ -208,11 +211,12 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
 };
 
 export const allThreadsFactReferences = (
-  { id, replyId, titleId, waitingIds, editIds, presentation }: AllThreadsFact,
+  { id, replyId, ownReplyId, titleId, waitingIds, editIds, presentation }: AllThreadsFact,
   has: (eventId: string) => boolean
 ) =>
   has(id) ||
   (!!replyId && has(replyId)) ||
+  (!!ownReplyId && has(ownReplyId)) ||
   (!!titleId && has(titleId)) ||
   waitingIds?.some(has) === true ||
   editIds?.some(has) === true ||

@@ -21,6 +21,7 @@ const root = () =>
 const setup = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
   const room = new Room(ROOM, mx, ME, { timelineSupport: true });
   mx.store.storeRoom(room);
   return room;
@@ -221,6 +222,56 @@ it.each(['readable', 'without its key'] as const)(
     const next = checkpointFact(room, merged.entry!, true, saved);
     expect(next.replyId).toBe('$survivor');
     expect(next).not.toHaveProperty('presentation');
+  }
+);
+
+it.each(['own reply', 'mention'] as const)(
+  'reopens an encrypted thread by another user in For Me from a decrypted %s',
+  (kind) => {
+    const event = decrypted(root());
+    const raw = reply('$reply', 300, 'Plant them together').event;
+    const detached = decrypted(
+      new MatrixEvent(
+        kind === 'own reply'
+          ? { ...raw, sender: ME }
+          : { ...raw, content: { ...raw.content, 'm.mentions': { user_ids: [ME] } } }
+      )
+    );
+    const warm = setup();
+    enableEncryption(warm);
+    const live = listRoot(warm, event, detached);
+    expect(live.isForUser).toBe(true);
+    const saved = checkpointFact(warm, live, true);
+    expect(saved).not.toHaveProperty('presentation');
+    expect(JSON.stringify(saved)).not.toContain('Plant them together');
+
+    const cold = setup();
+    enableEncryption(cold);
+    const read = createCheckpointRoomReader(cold, ME);
+    // Even without participation evidence on disk, the decrypted reply should count.
+    const previewOnly = { ...saved, ownReplyId: undefined };
+    expect(read(previewOnly, undefined, { root: event, reply: detached }).entry).toMatchObject({
+      isInvolved: true,
+      isForUser: true,
+    });
+    const offscreen = read(saved, undefined, undefined).entry!;
+    expect(offscreen.isForUser).toBe(kind === 'own reply');
+    expect(checkpointFact(cold, offscreen, true, saved)).toMatchObject({
+      ownReplyId: kind === 'own reply' ? '$reply' : undefined,
+    });
+    // Re-listing the same reply in a summary isn't the same as loading it in the timeline.
+    const thread = cold.createThread('$root', decrypted(root()), [], false);
+    thread.replyToEvent = detached;
+    expect(read(previewOnly, undefined, { root: event, reply: detached }).entry?.isForUser).toBe(
+      true
+    );
+
+    const refreshed = setup();
+    enableEncryption(refreshed);
+    const empty = listRoot(refreshed, decrypted(root()));
+    expect(
+      createCheckpointRoomReader(refreshed, ME)(saved, empty, undefined).entry?.isForUser
+    ).toBe(false);
   }
 );
 

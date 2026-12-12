@@ -213,9 +213,9 @@ export function useAllThreadsCheckpoint({
       const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
       scheduleDeadline = Math.min(scheduleDeadline, nextExpiryTs ?? Infinity);
       const read = createCheckpointRoomReader(room, userId, statusMap);
-      rows.forEach(({ fact, local }, id) => {
+      rows.forEach(({ fact, local: restoredEvents }, id) => {
         const key = getCrossRoomThreadIndexKey(roomId, id);
-        const { entry, retire } = read(fact, entries.get(key), local);
+        const { entry, local, retire } = read(fact, entries.get(key), restoredEvents);
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (retire) retired.push([snapshot, id]);
@@ -284,18 +284,19 @@ export function useAllThreadsCheckpoint({
         if (!value || !entry.threadRootId.startsWith('$')) continue;
         const { room, snapshot } = value;
         const cached = snapshot.read().get(entry.threadRootId)?.fact;
+        const local = frame.roots?.get(entry.key);
         const fact = checkpointFact(
           room,
           entry,
           frame.indexed.has(entry.key) || cached?.indexed === true,
-          cached
+          cached,
+          local
         );
-        const local = frame.roots?.get(entry.key);
         if (local || room.getThread(fact.id)) {
           const signals = getThreadSignalsReader(mx).read(room, entry, userId, now, local);
           const pending = [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId];
           if (pending.some(Boolean)) fact.waitingIds = pending.filter((id): id is string => !!id);
-        } else if (cached?.waitingIds) fact.waitingIds = cached.waitingIds;
+        }
         if (!allThreadsFactReferences(fact, (id) => isKnownRedactedEventId(room, id)))
           add(room.roomId, fact);
       }

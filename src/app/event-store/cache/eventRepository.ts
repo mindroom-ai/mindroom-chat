@@ -7,7 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import {
-  deleteThreadEventsFromCache as deleteThreadEventsFromCacheToStorage,
+  compactThreadEventsInCache,
   getRoomCursorAnchor,
   getThreadCursorAnchor as getCachedThreadCursorAnchor,
   loadCachedRoomEventsBefore as loadCachedRoomEventsBeforeFromCache,
@@ -188,9 +188,9 @@ type LoadCachedThreadSnapshotOptions = {
   /**
    * ISSUE-207 P1.4: injected so tests can observe/override the lazy cleanup
    * of legacy standalone m.replace records. Defaults to the storage-backed
-   * delete API.
+   * compactor.
    */
-  deleteEvents?: typeof deleteThreadEventsFromCacheToStorage;
+  deleteEvents?: typeof compactThreadEventsInCache;
 };
 
 export type CachedThreadSnapshot = CachedThreadEventPage & {
@@ -340,7 +340,7 @@ export const loadCachedThreadSnapshot = async ({
   // partial vitest mocks that reject unlisted exports).
   const legacyReplaceIds = collectLegacyStandaloneReplaceIds(cachedThreadEvents);
   if (legacyReplaceIds.length > 0) {
-    const resolvedDeleteEvents = deleteEvents ?? deleteThreadEventsFromCacheToStorage;
+    const resolvedDeleteEvents = deleteEvents ?? compactThreadEventsInCache;
     resolvedDeleteEvents(sessionId, roomId, threadId, legacyReplaceIds).catch(() => undefined);
   }
 

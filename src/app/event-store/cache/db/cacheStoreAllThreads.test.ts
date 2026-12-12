@@ -18,10 +18,16 @@ import {
   revokeCacheStoreWrites,
 } from './cacheStoreDb';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
-import { deleteRoomEventsFromCache, saveRoomEventsToCache } from './cacheStoreEvents';
+import {
+  deleteRoomEventsFromCache,
+  loadCachedThreadEvent,
+  saveRoomEventsToCache,
+  saveThreadEventsToCache,
+} from './cacheStoreEvents';
 import { readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import { buildMetaKey } from './cacheStoreSchema';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
+import { loadCachedThreadSnapshot } from '../eventRepository';
 
 vi.mock('./cacheStoreLegacyWipe', () => ({ performLegacyDbWipe: vi.fn(async () => undefined) }));
 
@@ -148,6 +154,72 @@ describe('All threads checkpoint', () => {
     expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
     await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench']);
     expect((await load(ORCHARD)).facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$path']);
+  });
+
+  it('fences a removed encrypted participation pointer even when it is not the preview', async () => {
+    const row = {
+      id: '$gate',
+      indexed: true,
+      activity: 50,
+      ownReplyId: '$mine',
+      replyId: '$preview',
+    };
+    const stop = registerEncryptedRoomCheck(SESSION, (id) => id === ORCHARD);
+    try {
+      await save(ORCHARD, row);
+      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([row]);
+      await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$mine']);
+      expect((await load(ORCHARD)).facts.has(ORCHARD)).toBe(false);
+      await save(ORCHARD, row);
+      expect((await load(ORCHARD)).facts.has(ORCHARD)).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it('keeps a checkpoint when opening cached history compacts a duplicate edit', async () => {
+    const row = fact();
+    const reply = {
+      event_id: '$reply',
+      room_id: ORCHARD,
+      type: 'm.room.message',
+      sender: '@reader:example.org',
+      origin_server_ts: 40,
+      content: {
+        msgtype: 'm.text',
+        body: 'Paint the gate',
+        'm.relates_to': { rel_type: 'm.thread', event_id: row.id },
+      },
+    };
+    const edit = {
+      ...reply,
+      event_id: '$edit',
+      origin_server_ts: 50,
+      content: {
+        msgtype: 'm.text',
+        body: '* Paint the gate green',
+        'm.new_content': { msgtype: 'm.text', body: 'Paint the gate green' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      },
+    };
+    const target = { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } };
+    await saveThreadEventsToCache(SESSION, ORCHARD, row.id, [target, edit]);
+    await save(ORCHARD, row);
+    const snapshot = await loadCachedThreadSnapshot({
+      sessionId: SESSION,
+      roomId: ORCHARD,
+      threadId: row.id,
+      limit: 20,
+      maxPages: 1,
+    });
+    expect(snapshot?.events.map((event) => event.event_id)).toEqual(['$reply', '$edit']);
+    await vi.waitFor(async () => {
+      expect(await loadCachedThreadEvent(SESSION, ORCHARD, row.id, '$edit')).toBeUndefined();
+    });
+    expect(await loadCachedThreadEvent(SESSION, ORCHARD, row.id, '$reply')).toMatchObject(target);
+    expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([row]);
+    await save(ORCHARD, { ...row, activity: 60 });
+    expect((await load(ORCHARD)).facts.get(ORCHARD)?.[0]?.activity).toBe(60);
   });
 
   it('writes only pointers to encrypted rooms and scrubs a plaintext checkpoint on transition', async () => {
