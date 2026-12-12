@@ -213,6 +213,12 @@ export const ActionButton = style([
       '(hover: none)': {
         opacity: 0.75,
       },
+      '(pointer: coarse)': {
+        selectors: {
+          // The first space header paints over the end of New Space's hit layer.
+          '&[data-home-room-action="new-space"]': { zIndex: 1 },
+        },
+      },
     },
   },
 ]);
