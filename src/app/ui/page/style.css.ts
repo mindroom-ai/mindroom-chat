@@ -120,6 +120,8 @@ export const PageHeroSection = style([
   { padding: `${config.space.S700} 0`, ...centeredColumn(toRem(360)) },
 ]);
 
+export const PageNavScroll = style({ containerType: 'size' });
+
 // PageScroll: the frame is the scrollbar's positioning box. The viewport inside it stays
 // unpositioned, so the track, which sits in the viewport for its accessibility tree, does not
 // scroll with the content.
@@ -162,3 +164,14 @@ export const PageScrollbar = style({
   bottom: toRem(4),
   zIndex: 2,
 });
+
+globalStyle(`${PageNavScroll}.${PageScroll}`, {
+  vars: { [SCROLL_HEADER_HEIGHT_PROPERTY]: 'inherit' },
+});
+// Give at least one touch row a clear path when the navigation viewport is shorter than its chrome.
+const navStickyHeight = `clamp(0px, calc(100cqh - ${toRem(44)}), ${scrollHeaderHeight})`;
+globalStyle(`${PageNavScroll} > ${PageScrollViewport}`, { scrollPaddingTop: navStickyHeight });
+globalStyle(`${PageNavScroll} > ${PageScrollViewport} > ${PageScrollHeader}`, {
+  insetBlockStart: `calc(${navStickyHeight} - ${scrollHeaderHeight})`,
+});
+globalStyle(`${PageNavScroll} ${PageNavTrack}`, { top: `calc(${navStickyHeight} + ${toRem(4)})` });

@@ -90,6 +90,7 @@ test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_
 let person: DisposableUser;
 let cuttingRoomId: string;
 let agentDmId: string;
+let humanDmThreadKey: string;
 
 test.beforeAll(async () => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
@@ -126,10 +127,11 @@ test.beforeAll(async () => {
     invite: [peer.userId],
   });
   await joinRoom(HOMESERVER, peer.accessToken, dmId);
-  await sendThreadInRoom(HOMESERVER, peer.accessToken, dmId, {
+  const { rootId: humanDmRootId } = await sendThreadInRoom(HOMESERVER, peer.accessToken, dmId, {
     rootBody: HUMAN_DM,
     replyBody: 'I have a striped template to share.',
   });
+  humanDmThreadKey = `${dmId}\u0000${humanDmRootId}`;
 
   agentDmId = await createPrivateRoom(HOMESERVER, token, {
     name: 'Paper Helper',
@@ -193,6 +195,21 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   const roomBadges = list(page).locator('[data-space-thread-room-badge]');
   await expect(roomBadges.getByText('DM · Paper Pal', { exact: true })).toBeVisible();
   await expect(roomBadges.getByText('Agent · Paper Helper', { exact: true })).toBeVisible();
+  // Both kinds of DM are discoverable here, but neither can consume a personal Live dock pin.
+  const options = page.getByRole('menu', { name: 'Thread options' });
+  const expectNoDockPin = async (title: string) => {
+    await list(page)
+      .getByRole('button', { name: `Open thread: ${title}` })
+      .click({ button: 'right' });
+    await expect(options).toBeVisible();
+    await expect(
+      options.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(options).toBeHidden();
+  };
+  await expectNoDockPin(HUMAN_DM);
+  await expectNoDockPin(AGENT_DM);
   if (process.env.CAPTURE_SHOTS === '1') {
     await page.screenshot({ path: testInfo.outputPath('all-threads.png') });
   }
@@ -230,6 +247,31 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   await home.click();
   await expect(homeNav).toBeVisible();
   await expect(page).toHaveURL(/\/home\/$/);
+});
+
+test('All threads can remove a saved DM sidebar pin without offering to add it again', async ({
+  page,
+}) => {
+  const key = `threadSidebarPreferences:${person.userId}`;
+  await page.evaluate(
+    ({ key, pin }) => localStorage.setItem(key, JSON.stringify({ v: 1, pinnedThreadKeys: [pin] })),
+    { key, pin: humanDmThreadKey }
+  );
+  await page.goto('/threads/');
+  await list(page)
+    .getByRole('button', { name: `Open thread: ${HUMAN_DM}` })
+    .click({ button: 'right' });
+  const options = page.getByRole('menu', { name: 'Thread options' });
+  const unpin = options.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
+  await expect(unpin).toBeVisible();
+  await unpin.click();
+  await expect(unpin).toHaveCount(0);
+  await expect(options.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toHaveCount(
+    0
+  );
+  await expect
+    .poll(() => page.evaluate((id) => localStorage.getItem(id), key))
+    .toContain('"pinnedThreadKeys":[]');
 });
 
 test.describe('on phones', () => {

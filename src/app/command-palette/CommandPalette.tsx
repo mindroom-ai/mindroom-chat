@@ -207,12 +207,13 @@ const buildStartChatSection = (
 const getSectionRecentVisits = (
   section: CommandPaletteLocalSection,
   searchText: string,
+  tab: CommandPaletteTab,
   t: TFunction
 ): CommandPaletteListSection['recentVisits'] => {
   if (searchText.length > 0 || (section.id !== 'threads' && section.id !== 'rooms')) {
     return undefined;
   }
-  const count = countLeadingRecentVisits(section.items);
+  const count = countLeadingRecentVisits(section.items, tab !== 'all');
   if (count === 0) return undefined;
   return {
     count,
@@ -347,7 +348,7 @@ export function CommandPalette({
           const peopleSection = buildPeopleSection(section, people, source, tab, searchText, t);
           return peopleSection ? [peopleSection] : [];
         }
-        const recentVisits = getSectionRecentVisits(section, searchText, t);
+        const recentVisits = getSectionRecentVisits(section, searchText, tab, t);
         return [
           {
             ...section,

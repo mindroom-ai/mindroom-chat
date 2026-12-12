@@ -1,15 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import { expectFloatingNavHeader } from '../helpers/glassVisual';
 import { expectInsetScrollbar } from '../helpers/insetScrollbar';
 import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
-  loginToMatrix,
   matrixFetch,
-  setAccountData,
 } from '../helpers/matrix';
 
 // Directory results are local fixtures; the service worker must not bypass routing.
@@ -20,31 +23,10 @@ for (const [themeId, width] of [
   ['silver-theme', 390],
 ] as const) {
   test(`Lobby and Explore headers overlay content in ${themeId}`, async ({ page }, testInfo) => {
-    test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
-    const homeserver = getHomeserver();
-    test.skip(
-      !['localhost', '127.0.0.1', '[::1]'].includes(new URL(homeserver).hostname),
-      'Local fixture only'
-    );
-    const credentials = getPrimaryCredentials();
-    const session = await loginToMatrix(homeserver, credentials.username, credentials.password);
-    const savedSettings = await matrixFetch<Record<string, unknown>>(
-      homeserver,
-      `/user/${encodeURIComponent(session.userId)}/account_data/io.mindroom.settings`,
-      { accessToken: session.accessToken }
-    ).catch((error: Error) => {
-      if (error.message.startsWith('Matrix API 404')) return {};
-      throw error;
-    });
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+    const session = await registerDisposableUser(`glass_${width}_${randomUUID()}`, 'glass-spec');
     const createdRooms: string[] = [];
     try {
-      await setAccountData(
-        homeserver,
-        session.accessToken,
-        session.userId,
-        'io.mindroom.settings',
-        { ...savedSettings }
-      );
       const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
         name: 'MindRoom',
         topic: 'Rooms for creative work and shared ideas',
@@ -109,7 +91,7 @@ for (const [themeId, width] of [
           })
         );
       }, themeId);
-      await loginWithPassword(page, { homeserver, ...credentials });
+      await loginWithPassword(page, { homeserver, ...session });
       // The navigation lists the space's rooms too (a phone's drawer even while it slides away),
       // so the page's rooms are looked up in the main landmark.
       const main = page.getByRole('main');
@@ -175,7 +157,10 @@ for (const [themeId, width] of [
         await page.screenshot({ path: testInfo.outputPath(`${name}-scrolled.png`) });
       };
 
-      await page.getByRole('button', { name: /^MindRoom(,|$)/ }).click({ timeout: 15000 });
+      await page
+        .getByRole('navigation', { name: 'Home', exact: true })
+        .getByRole('button', { name: 'MindRoom', exact: true })
+        .click({ timeout: 15000 });
       await page
         .getByRole('link', { name: 'Space overview', exact: true })
         .click({ timeout: 15000 });
@@ -239,15 +224,8 @@ for (const [themeId, width] of [
         await expect(scroll).toHaveCSS('scroll-padding-block-start', '0px');
       }
     } finally {
-      const results = await Promise.allSettled([
-        setAccountData(
-          homeserver,
-          session.accessToken,
-          session.userId,
-          'io.mindroom.settings',
-          savedSettings
-        ),
-        ...createdRooms.map(async (roomId) => {
+      const results = await Promise.allSettled(
+        createdRooms.map(async (roomId) => {
           await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/leave`, {
             method: 'POST',
             accessToken: session.accessToken,
@@ -258,8 +236,8 @@ for (const [themeId, width] of [
             accessToken: session.accessToken,
             body: '{}',
           });
-        }),
-      ]);
+        })
+      );
       expect
         .soft(
           results.filter((result) => result.status === 'rejected'),

@@ -2,6 +2,10 @@ import { useThreadListFind } from '../overview/useThreadListFind';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
+import { useLocation } from 'react-router-dom';
+import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
+import { getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
+import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
 import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
@@ -26,6 +30,20 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
   const passive = usePassivePeek();
   const paused = usePanePaused();
+  const location = useLocation();
+  // The phone keeps this same list behind a thread opened from it. While parked, use its
+  // recorded origin rather than reading the open thread's search parameters.
+  const exitPath = passive
+    ? getRoomThreadExitTargetFromHistoryState({ usr: location.state })?.exitPath
+    : undefined;
+  const threadsLocation = exitPath ? historyPageOf(exitPath) : location;
+  const needsYouOutside =
+    scope.kind === 'space' &&
+    isSpaceThreadsPage(threadsLocation) &&
+    getSpaceThreadsSearchParams(new URLSearchParams(threadsLocation.search)).needsYouOutside
+      ? scope.space.roomId
+      : undefined;
+  const outsideView = needsYouOutside !== undefined;
   const {
     threadMembers,
     scopeKey,
@@ -64,11 +82,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
-  } = useAllThreadsController(scope);
+  } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
   const find = useThreadListFind({
     containerRef: pageRef,
-    enabled: !paused && (rooms.length > 0 || scopeActive),
+    enabled: !paused && !outsideView && (rooms.length > 0 || scopeActive),
     scopeKey,
     flushSearch,
   });
@@ -92,7 +110,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           labelOf,
           panel: (
             <ScopeRoomFilter
-              appWide={scope.kind === 'all'}
+              appWide={outsideView || scope.kind === 'all'}
               groups={scopeGroups}
               labelOf={labelOf}
               rules={scopeRules}
@@ -108,12 +126,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
       <AllThreadsHeader
         scope={scope}
+        needsYouOutside={needsYouOutside}
         activeRoomCount={activeRoomIds.length}
         totalRoomCount={rooms.length}
       />
 
       <div className={css.ThreadListHost}>
-        {(rooms.length > 0 || scopeActive) && (
+        {!outsideView && (rooms.length > 0 || scopeActive) && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
               key={scopeKey}
@@ -190,7 +209,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           </div>
         )}
 
-        {allIgnored && (
+        {!outsideView && allIgnored && (
           <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
             <Text size="T200">{t('allThreads.allIgnored')}</Text>
             <button
@@ -225,20 +244,22 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
           pinnedKeys={pinnedKeys}
-          showRoomBadge={scope.kind === 'all' || activeRoomIds.length > 1}
+          showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}
           snoozeNow={snoozeNow}
           metaVersion={metaVersion}
           loadedMembersVersion={loadedMembersVersion}
           onRoomMounted={onRoomMounted}
-          appWide={scope.kind === 'all'}
+          appWide={outsideView || scope.kind === 'all'}
           showLoading={showLoading}
-          emptyKey={emptyKey}
+          emptyKey={
+            outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey
+          }
           scrollMemory={scrollMemory}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
         />
 
-        {(rooms.length > 0 || scopeActive || hasDraft) && (
+        {!outsideView && (rooms.length > 0 || scopeActive || hasDraft) && (
           <>
             {!passive && (
               <div className={css.ComposerNoticeAnchor}>

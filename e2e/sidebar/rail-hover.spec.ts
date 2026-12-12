@@ -123,7 +123,7 @@ const createRailSpaces = async ({ userId, accessToken }: Account) => {
 };
 
 /** `count` spaces, enough to make the rail's top part scroll. Returns their IDs in order. */
-const createManySpaces = async ({ accessToken }: Account, count: number) => {
+const createManySpaces = async ({ accessToken, userId }: Account, count: number) => {
   const ids: string[] = [];
   for (let start = 0; start < count; start += 5) {
     const batch = Array.from({ length: Math.min(5, count - start) }, (_, offset) =>
@@ -134,6 +134,9 @@ const createManySpaces = async ({ accessToken }: Account, count: number) => {
     );
     ids.push(...(await Promise.all(batch)));
   }
+  await setAccountData(HOMESERVER, accessToken, userId, 'io.mindroom.spaces', {
+    sidebar: ids,
+  });
   return ids;
 };
 

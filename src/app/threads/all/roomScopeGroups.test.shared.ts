@@ -58,7 +58,7 @@ export const scopeFixture = (spaceId?: string) => {
   const groups = buildRoomScopeGroups({
     mx,
     spaceId,
-    railSpaceIds: ['!tech', '!writing'],
+    orderedSpaceIds: ['!tech', '!writing'],
     visibleRoomIds: [...byId.keys()],
     parents,
     rooms,

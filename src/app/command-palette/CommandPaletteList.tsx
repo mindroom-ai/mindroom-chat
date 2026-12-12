@@ -8,6 +8,12 @@ import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
 import { useRelativeTime } from '../i18n/useRelativeTime';
+import {
+  ensureThreadSummaryStateLoaded,
+  isThreadSummaryStateLoaded,
+} from '../event-store/threads/threadSummaryState';
+import { useActiveSession } from '../matrix/session/useSessionStore';
+import { useInitializeShownThread } from '../threads/useInitializeShownThread';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
 import type { TextRange } from '../lib/fuzzyMatch';
@@ -17,6 +23,7 @@ import type {
   CommandPaletteMessageItem,
   CommandPaletteSectionId,
   CommandPaletteStartChatItem,
+  CommandPaletteThreadItem,
   CommandPaletteUserItem,
 } from './commandPaletteTypes';
 import * as css from './CommandPalette.css';
@@ -316,6 +323,18 @@ function ActionRowEnd({ item }: { item: CommandPaletteActionItem }) {
 
 const NO_MARKS: CommandPaletteMarks = {};
 
+/** Only a rendered fallback hydrates titles or warms its thread. */
+function ShownThreadTitle({ item, title }: { item: CommandPaletteThreadItem; title: ReactNode }) {
+  const { roomId, threadId } = item;
+  const sessionId = useActiveSession()?.sessionId;
+  const shown = useInitializeShownThread(roomId, threadId);
+  useEffect(() => {
+    if (sessionId && !isThreadSummaryStateLoaded(sessionId, roomId))
+      void ensureThreadSummaryStateLoaded(sessionId, roomId);
+  }, [roomId, sessionId]);
+  return <span ref={shown}>{title}</span>;
+}
+
 function ItemText({
   item,
   marks = NO_MARKS,
@@ -336,15 +355,23 @@ function ItemText({
     );
   }
   const description = getItemDescription(item, t);
+  const title = markField(getItemTitle(item, t), getTitleField(item, marks));
   return (
     <span className={css.RowText}>
       <span className={css.RowHeading}>
         <span
           className={css.RowTitle}
+          data-palette-title
           {...ownDirectionLine}
           lang={item.kind === 'action' ? item.lang : undefined}
         >
-          {markField(getItemTitle(item, t), getTitleField(item, marks))}
+          {item.kind === 'thread' &&
+          item.isFallbackSummary &&
+          item.recentVisitRank !== undefined ? (
+            <ShownThreadTitle item={item} title={title} />
+          ) : (
+            title
+          )}
         </span>
         {item.kind === 'action' && item.tag && <span className={css.Tag}>{item.tag}</span>}
         {item.kind === 'space' && <span className={css.Tag}>{t('commandPalette.space')}</span>}
@@ -435,6 +462,8 @@ export function CommandPaletteList({
                   className={css.Row}
                   data-item-id={item.id}
                   data-kind={item.kind}
+                  data-thread-room={item.kind === 'thread' ? item.roomId : undefined}
+                  data-thread-root={item.kind === 'thread' ? item.threadId : undefined}
                   data-selected={isSelected}
                   data-resolved={item.kind === 'thread' && item.isResolved ? 'true' : undefined}
                   onPointerMove={(event) => {

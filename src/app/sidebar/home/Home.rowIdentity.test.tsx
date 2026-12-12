@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import React, { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
@@ -15,6 +16,7 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { Home } from './Home';
+import { HomeListTabs, HomePeopleFilter } from './HomeListControls';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import type { HomeAgent } from './homeAgents';
 
@@ -31,13 +33,27 @@ const { passthrough, subRooms, virtualizerKeys, directs, homeAgents } = vi.hoist
 
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
+  useLocation: () => ({ key: 'test' }),
   useNavigate: () => vi.fn(),
 }));
 vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
 vi.mock('../../ui/glass/GlassPrimitives', () => ({ Menu: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
   PageNav: passthrough,
-  PageNavContent: passthrough,
+  PageNavContent: ({
+    header,
+    children,
+    scrollRef,
+  }: {
+    scrollRef?: React.Ref<HTMLDivElement>;
+    header: React.ReactNode;
+    children: React.ReactNode;
+  }) => (
+    <div ref={scrollRef} data-page-nav-content>
+      {header}
+      {children}
+    </div>
+  ),
   PageNavHeader: passthrough,
 }));
 vi.mock('../../ui/nav/NavItem', () => ({
@@ -87,25 +103,25 @@ vi.mock('../room-nav/SortableRoomList', () => ({
     );
   },
 }));
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () =>
-    directs.client ?? {
-      getRoom: (roomId: string) => ({
-        roomId,
-        name: roomId.slice(1),
-        isSpaceRoom: () => false,
-        getMyMembership: () => 'join',
-        getCanonicalAlias: () => null,
-        getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
-      }),
-      getSafeUserId: () => '@alice:example.org',
-      // No room order saved: the list is A to Z.
-      getAccountData: () => undefined,
-      on: () => undefined,
-      off: () => undefined,
-      removeListener: () => undefined,
-    },
-}));
+vi.mock('../../matrix/hooks/useMatrixClient', () => {
+  const defaultClient = {
+    getRoom: (roomId: string) => ({
+      roomId,
+      name: roomId.slice(1),
+      isSpaceRoom: () => false,
+      getMyMembership: () => 'join',
+      getCanonicalAlias: () => null,
+      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => undefined }) }),
+    }),
+    getSafeUserId: () => '@alice:example.org',
+    // No room order saved: the list is A to Z.
+    getAccountData: () => undefined,
+    on: () => undefined,
+    off: () => undefined,
+    removeListener: () => undefined,
+  };
+  return { useMatrixClient: () => directs.client ?? defaultClient };
+});
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
 vi.mock('../../routes/useHomeSelected', () => ({
   useHomeCreateSelected: () => false,
@@ -116,6 +132,7 @@ vi.mock('../../routes/useNavToActivePathMapper', () => ({
 }));
 vi.mock('../../ui/nav/navScrollMemory', () => ({
   makeNavScrollMemoryKey: () => 'home',
+  useNavScrollPosition: () => undefined,
   // Every row is on screen.
   useNavVirtualizer: (
     _key: string,
@@ -145,13 +162,10 @@ vi.mock('../../ui/nav/useClosedNavCategories', async () => {
   );
   return { useClosedNavCategoriesAtom: () => closed };
 });
-vi.mock('../../matrix/state/archivedRooms', async () => {
-  const { atom } = await import('jotai');
-  return {
-    useVisibleRooms: (roomIds: string[]) => roomIds,
-    navigationRoomsAtom: atom<string[]>([]),
-  };
-});
+vi.mock('../../matrix/state/archivedRooms', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/state/archivedRooms')>()),
+  useVisibleRooms: (roomIds: string[]) => roomIds,
+}));
 vi.mock('../direct/useDirectRooms', () => ({
   useDirectRooms: () => directs.rooms,
   useDirectRoomIds: () => [],
@@ -165,20 +179,17 @@ vi.mock('./HomeDirectAndAgentSections', () => ({
   HomeDirectSection: ({ visibleRooms }: { visibleRooms: Room[] }) => (
     <div data-direct-rooms={visibleRooms.map(({ roomId }) => roomId)} />
   ),
-  HomeAgentsSection: ({ agentDmRoomIds }: { agentDmRoomIds: string[] }) => (
-    <div data-agent-rooms={agentDmRoomIds} />
+  HomeAgentsSection: ({ visibleAgents }: { visibleAgents: Array<{ dmRoom?: Room }> }) => (
+    <div
+      data-agent-rooms={visibleAgents.flatMap(({ dmRoom }) => (dmRoom ? [dmRoom.roomId] : []))}
+    />
   ),
 }));
 vi.mock('../../settings/railButtons', () => ({
   useOfferedRailButtons: () => ({ createSpace: true }),
   useRailButtons: () => ({ direct: true }),
 }));
-vi.mock('../threads/ThreadNavCategory', () => ({
-  ThreadNavCategory: () => null,
-}));
-vi.mock('../threads/RecentlyOpenedNavCategory', () => ({
-  RecentlyOpenedNavCategory: () => null,
-}));
+vi.mock('../threads/LiveThreadsDock', () => ({ LiveThreadsDock: () => null }));
 vi.mock('../../notifications/MarkRoomsReadMenuItem', () => ({
   MarkRoomsReadMenuItem: () => null,
 }));
@@ -201,6 +212,14 @@ const makeStore = (roomIds: string[]) => {
   return store;
 };
 
+const createHome = (element: React.ReactElement) =>
+  create(element, {
+    createNodeMock: (node) =>
+      (node.props as { 'data-page-nav-content'?: boolean })['data-page-nav-content']
+        ? document.createElement('div')
+        : null,
+  });
+
 describe('Home room rows', () => {
   let renderer: ReactTestRenderer | undefined;
 
@@ -213,7 +232,7 @@ describe('Home room rows', () => {
   it('keep their state with their room when a room joins above them', () => {
     const store = makeStore(['!bees', '!compost']);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -234,7 +253,7 @@ describe('Home room rows', () => {
   it('measure rows by room, whose height grows with the sub-rooms under them', () => {
     const store = makeStore(['!bees', '!compost']);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -247,7 +266,7 @@ describe('Home room rows', () => {
   it('frame the hash of the rows under a room, not of the rows on their own', () => {
     const store = makeStore(['!bees']);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -257,6 +276,36 @@ describe('Home room rows', () => {
     expect(rows(renderer!).map((row) => row.subRoom)).toEqual([undefined]);
     const under = subRooms.renderRoom?.({ roomId: '!bees-hives' });
     expect(React.isValidElement<{ subRoom?: boolean }>(under) && under.props.subRoom).toBe(true);
+  });
+
+  it('keeps browsing in memory for the same client only', () => {
+    const store = makeStore([]);
+    const panel = (shown: boolean) => <Provider store={store}>{shown && <Home />}</Provider>;
+    const selectAgents = () => {
+      renderer!.root.findByType(HomeListTabs).props.onSelect('agents');
+    };
+    try {
+      directs.client = createClient({ baseUrl: 'https://example.org', userId: '@first:test' });
+      act(() => {
+        renderer = createHome(panel(true));
+      });
+      act(selectAgents);
+      act(() => {
+        renderer!.root.findByType(HomePeopleFilter).props.onChange('planning');
+      });
+      act(() => renderer!.update(panel(false)));
+      act(() => renderer!.update(panel(true)));
+      expect(renderer!.root.findByType(HomeListTabs).props.active).toBe('agents');
+      expect(renderer!.root.findByType(HomePeopleFilter).props.value).toBe('planning');
+
+      directs.client = createClient({ baseUrl: 'https://example.org', userId: '@second:test' });
+      act(() => renderer!.update(panel(true)));
+      expect(renderer!.root.findByType(HomeListTabs).props.active).toBe('rooms');
+      act(selectAgents);
+      expect(renderer!.root.findByType(HomePeopleFilter).props.value).toBe('');
+    } finally {
+      directs.client = undefined;
+    }
   });
 });
 
@@ -297,7 +346,7 @@ describe('Home direct sections', () => {
     directs.client = client;
     const store = makeStore([]);
     act(() => {
-      renderer = create(
+      renderer = createHome(
         <Provider store={store}>
           <Home />
         </Provider>
@@ -306,10 +355,15 @@ describe('Home direct sections', () => {
     return { client, room };
   };
 
-  const inSection = (attr: 'data-direct-rooms' | 'data-agent-rooms'): unknown =>
-    renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]?.props[
-      attr
-    ];
+  const inSection = (attr: 'data-direct-rooms' | 'data-agent-rooms'): unknown => {
+    const tabId = attr === 'data-direct-rooms' ? 'dms' : 'agents';
+    const tab = renderer!.root.findByProps({ 'data-home-tab': tabId });
+    act(() => {
+      tab.props.onClick();
+    });
+    return renderer!.root.findAll((node) => typeof node.type === 'string' && attr in node.props)[0]
+      ?.props[attr];
+  };
 
   afterEach(() => {
     act(() => renderer?.unmount());
@@ -321,7 +375,7 @@ describe('Home direct sections', () => {
   it('moves a 1:1 custom-agent DM from Direct to Agents after discovery', () => {
     const { client } = mount();
     expect(inSection('data-direct-rooms')).toEqual([roomId]);
-    expect(inSection('data-agent-rooms')).toBeUndefined();
+    expect(inSection('data-agent-rooms')).toEqual([]);
 
     act(() => publishKnownMindroomAgents(client, new Set([custom])));
     expect(inSection('data-direct-rooms')).toEqual([]);
@@ -353,7 +407,7 @@ describe('Home direct sections', () => {
         client.emit(RoomEvent.Redaction, redaction, room);
       });
       expect(inSection('data-direct-rooms')).toEqual([roomId]);
-      expect(inSection('data-agent-rooms')).toBeUndefined();
+      expect(inSection('data-agent-rooms')).toEqual([]);
     }
   );
 });

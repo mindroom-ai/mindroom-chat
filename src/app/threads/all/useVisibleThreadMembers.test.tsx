@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useEffect, useLayoutEffect, useReducer, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useLoadedRoomMembers } from '../../matrix/hooks/useLoadedRoomMembers';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
+import type { ThreadRoomItem } from './roomCatalog';
 
 vi.mock('../../matrix/hooks/useLoadedRoomMembers', () => ({
   useLoadedRoomMembers: vi.fn(() => 0),
@@ -19,6 +20,40 @@ function Card({ onRoomMounted, roomId }: CardProps & { roomId: string }) {
   useEffect(() => onRoomMounted(roomId), [onRoomMounted, roomId]);
   return null;
 }
+
+it('keeps hydration to rendered cards when leaving the space People facet for the outside view', () => {
+  const mx = {} as MatrixClient;
+  const catalog = (...ids: string[]) =>
+    ids.map((roomId) => ({ room: { roomId } }) as ThreadRoomItem);
+  const scopeRooms = catalog(roomA);
+  const outsideRoom = '!outside:example.org';
+  const unrelatedRoom = '!unloaded:example.org';
+  const allRooms = catalog(roomA, outsideRoom, unrelatedRoom);
+  const { result, rerender } = renderHook(
+    ({ outsideView }) =>
+      useVisibleThreadMembers({
+        mx,
+        rooms: outsideView ? allRooms : scopeRooms,
+        activeRoomIds: outsideView ? [roomA, outsideRoom, unrelatedRoom] : [roomA],
+        paused: false,
+        hydrateForSearch: false,
+        hydrateForPeople: !outsideView,
+      }),
+    { initialProps: { outsideView: false } }
+  );
+  act(() => result.current.hydratePeopleRooms());
+  expect(useLoadedRoomMembers).toHaveBeenLastCalledWith(mx, [roomA]);
+
+  vi.mocked(useLoadedRoomMembers).mockClear();
+  rerender({ outsideView: true });
+  act(() => {
+    result.current.onRoomMounted(outsideRoom);
+  });
+  expect(useLoadedRoomMembers).toHaveBeenLastCalledWith(mx, [outsideRoom]);
+  for (const [, ids] of vi.mocked(useLoadedRoomMembers).mock.calls) {
+    expect(ids).not.toContain(unrelatedRoom);
+  }
+});
 
 it.each([false, true])(
   'tracks the rooms with mounted cards without commits for duplicate cards (StrictMode: %s)',
@@ -64,6 +99,7 @@ it.each([false, true])(
         activeRoomIds: [],
         paused: false,
         hydrateForSearch: false,
+        hydrateForPeople: true,
       });
       useLayoutEffect(() => {
         commits.push(vi.mocked(useLoadedRoomMembers).mock.lastCall![1]);

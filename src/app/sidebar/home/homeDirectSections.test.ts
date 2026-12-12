@@ -1,23 +1,9 @@
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
-import { createStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { homeExpandedDirectSectionsStorageKey } from '../../preferences/accountStorageKeys';
-import type { RoomToUnread } from '../../matrix/types/room';
-import {
-  clearExpandedHomeDirectSectionsStore,
-  getExpandedHomeDirectSectionsAtom,
-} from '../../ui/nav/homeExpandedDirectSections';
+import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
 import type { HomeAgent } from './homeAgents';
-import {
-  getHiddenSectionUnread,
-  getOneToOneAgentPartnerId,
-  HOME_AGENTS_CATEGORY_ID,
-  HOME_DIRECT_CATEGORY_ID,
-  selectRenderedAgents,
-  selectRenderedDirectRooms,
-  splitHomeDirectSections,
-} from './homeDirectSections';
+import { splitHomeDirectSections } from './homeDirectSections';
 
 const ME = '@maya:example.org';
 const LIAM = '@liam:example.org';
@@ -112,16 +98,6 @@ describe('homeDirectSections', () => {
   afterEach(() => {
     setKnownMindroomAgents(ME, new Set());
     vi.unstubAllGlobals();
-    clearExpandedHomeDirectSectionsStore(ME);
-    clearExpandedHomeDirectSectionsStore(LIAM);
-    clearExpandedHomeDirectSectionsStore(NORA);
-  });
-
-  it('places Direct messages and Agents category IDs in the mindroom namespace', () => {
-    expect(HOME_DIRECT_CATEGORY_ID).toBe('mindroom|home-direct');
-    expect(HOME_AGENTS_CATEGORY_ID).toBe('mindroom|home-agents');
-    expect(HOME_DIRECT_CATEGORY_ID.startsWith('home|')).toBe(false);
-    expect(HOME_AGENTS_CATEGORY_ID.startsWith('home|')).toBe(false);
   });
 
   it('classifies 1:1 agent DMs separately from human 1:1 DMs, group DMs (even with agents), and self-DMs', () => {
@@ -425,110 +401,6 @@ describe('homeDirectSections', () => {
     ]);
   });
 
-  it('derives rendered direct rooms and agents consistently across collapsed and expanded states', () => {
-    const rooms = [
-      makeRoom({ roomId: '!dm-1:example.org', joined: 2, partnerId: LIAM }),
-      makeRoom({ roomId: '!dm-2:example.org', joined: 2, partnerId: NORA }),
-    ];
-    expect(selectRenderedDirectRooms(rooms, undefined, true, false)).toEqual([]);
-    expect(selectRenderedDirectRooms(rooms, '!dm-2:example.org', true, false)).toEqual([rooms[1]]);
-    expect(selectRenderedDirectRooms(rooms, undefined, false, false)).toEqual(rooms);
-
-    const agents = [
-      { userId: DEV_AGENT, name: 'DevAgent', dmRoom: rooms[0], lastActivityTs: 2 },
-      { userId: RESEARCHER, name: 'Researcher', dmRoom: rooms[1], lastActivityTs: 1 },
-    ];
-    expect(selectRenderedAgents(agents, undefined, true)).toEqual([]);
-    expect(selectRenderedAgents(agents, '!dm-2:example.org', true)).toEqual([agents[1]]);
-    expect(selectRenderedAgents(agents, undefined, false)).toEqual(agents);
-  });
-
-  it('caps Direct messages at 5 + selected when > 6 and expands all when requested', () => {
-    const six = Array.from({ length: 6 }, (_, i) =>
-      makeRoom({ roomId: `!dm-${i + 1}:example.org`, joined: 2, partnerId: `@u${i}:example.org` })
-    );
-    expect(selectRenderedDirectRooms(six, undefined, false, false)).toEqual(six);
-
-    const eight = [
-      ...six,
-      makeRoom({ roomId: '!dm-7:example.org', joined: 2, partnerId: '@u7:example.org' }),
-      makeRoom({ roomId: '!dm-8:example.org', joined: 2, partnerId: '@u8:example.org' }),
-    ];
-
-    expect(selectRenderedDirectRooms(eight, undefined, false, false).map((r) => r.roomId)).toEqual([
-      '!dm-1:example.org',
-      '!dm-2:example.org',
-      '!dm-3:example.org',
-      '!dm-4:example.org',
-      '!dm-5:example.org',
-    ]);
-
-    // Selected room past index 5 stays visible under the compact cap.
-    expect(
-      selectRenderedDirectRooms(eight, '!dm-8:example.org', false, false).map((r) => r.roomId)
-    ).toEqual([
-      '!dm-1:example.org',
-      '!dm-2:example.org',
-      '!dm-3:example.org',
-      '!dm-4:example.org',
-      '!dm-5:example.org',
-      '!dm-8:example.org',
-    ]);
-
-    // Selected room within the first 5 is not duplicated.
-    expect(selectRenderedDirectRooms(eight, '!dm-3:example.org', false, false)).toHaveLength(5);
-
-    // Expanded shows every room.
-    expect(selectRenderedDirectRooms(eight, '!dm-8:example.org', false, true)).toHaveLength(8);
-  });
-
-  it('caps Agents at 5 + selected when > 6, expands all when requested, and shows only selected when closed', () => {
-    const makeAgent = (index: number, withDm = true) => ({
-      userId: `@mindroom_a${index}:example.org`,
-      name: `Agent ${index}`,
-      dmRoom: withDm
-        ? makeRoom({
-            roomId: `!dm-agent-${index}:example.org`,
-            joined: 2,
-            partnerId: `@mindroom_a${index}:example.org`,
-          })
-        : undefined,
-      lastActivityTs: 100 - index,
-    });
-
-    const six = Array.from({ length: 6 }, (_, i) => makeAgent(i + 1));
-    expect(selectRenderedAgents(six, undefined, false, false)).toEqual(six);
-
-    const eight = [...six, makeAgent(7, false), makeAgent(8, true)];
-    expect(selectRenderedAgents(eight, undefined, false, false).map((a) => a.userId)).toEqual([
-      '@mindroom_a1:example.org',
-      '@mindroom_a2:example.org',
-      '@mindroom_a3:example.org',
-      '@mindroom_a4:example.org',
-      '@mindroom_a5:example.org',
-    ]);
-
-    // Selected agent past the cap stays visible; selected within first 5 is not duplicated.
-    expect(
-      selectRenderedAgents(eight, '!dm-agent-8:example.org', false, false).map((a) => a.userId)
-    ).toEqual([
-      '@mindroom_a1:example.org',
-      '@mindroom_a2:example.org',
-      '@mindroom_a3:example.org',
-      '@mindroom_a4:example.org',
-      '@mindroom_a5:example.org',
-      '@mindroom_a8:example.org',
-    ]);
-    expect(selectRenderedAgents(eight, '!dm-agent-3:example.org', false, false)).toHaveLength(5);
-
-    // Expanded shows every agent; closed overrides expanded and shows only the selected agent.
-    expect(selectRenderedAgents(eight, '!dm-agent-8:example.org', false, true)).toHaveLength(8);
-    expect(
-      selectRenderedAgents(eight, '!dm-agent-8:example.org', true, true).map((a) => a.userId)
-    ).toEqual(['@mindroom_a8:example.org']);
-    expect(selectRenderedAgents(eight, undefined, true, true)).toEqual([]);
-  });
-
   it('ranks live agent DMs by DM recency with activity/name/userId tie-breaks ahead of room-only agents', () => {
     const dmReads = new Map<string, number>();
     const dm = (slug: string, lastActiveTs: number) => {
@@ -578,104 +450,5 @@ describe('homeDirectSections', () => {
       tie_hi: 1,
       fast: 1,
     });
-  });
-
-  it('aggregates hidden section unreads only across hiddenRoomIds', () => {
-    const unreads: RoomToUnread = new Map([
-      ['!dm-visible:example.org', { total: 9, highlight: 2 }],
-      ['!dm-6:example.org', { total: 2, highlight: 0 }],
-      ['!dm-7:example.org', { total: 3, highlight: 1 }],
-      ['!dm-dot:example.org', { total: 0, highlight: 0 }],
-    ]);
-    expect(getHiddenSectionUnread([], unreads)).toBeUndefined();
-    expect(getHiddenSectionUnread(['!dm-clean:example.org'], unreads)).toBeUndefined();
-    expect(getHiddenSectionUnread(['!dm-6:example.org'], unreads)).toEqual({
-      total: 2,
-      highlight: false,
-    });
-    expect(getHiddenSectionUnread(['!dm-6:example.org', '!dm-7:example.org'], unreads)).toEqual({
-      total: 5,
-      highlight: true,
-    });
-    expect(getHiddenSectionUnread(['!dm-dot:example.org'], unreads)).toEqual({
-      total: 0,
-      highlight: false,
-    });
-  });
-
-  it('persists expanded direct/agent section IDs per user via user-scoped atom registry and sanitizes bad storage', () => {
-    const stored = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
-      removeItem: (key: string) => stored.delete(key),
-    });
-
-    const store = createStore();
-    const meAtom = getExpandedHomeDirectSectionsAtom(ME);
-    const liamAtom = getExpandedHomeDirectSectionsAtom(LIAM);
-    expect(getExpandedHomeDirectSectionsAtom(ME)).toBe(meAtom);
-    expect(store.get(meAtom).size).toBe(0);
-
-    store.set(meAtom, HOME_DIRECT_CATEGORY_ID);
-    store.set(meAtom, 'bogus');
-    store.set(liamAtom, HOME_AGENTS_CATEGORY_ID);
-    expect([...store.get(meAtom)]).toEqual([HOME_DIRECT_CATEGORY_ID]);
-    expect([...store.get(liamAtom)]).toEqual([HOME_AGENTS_CATEGORY_ID]);
-    expect(JSON.parse(stored.get(homeExpandedDirectSectionsStorageKey(ME)) ?? 'null')).toEqual([
-      HOME_DIRECT_CATEGORY_ID,
-    ]);
-    expect(JSON.parse(stored.get(homeExpandedDirectSectionsStorageKey(LIAM)) ?? 'null')).toEqual([
-      HOME_AGENTS_CATEGORY_ID,
-    ]);
-
-    // Toggling off the last expanded section removes the storage key cleanly.
-    store.set(meAtom, HOME_DIRECT_CATEGORY_ID);
-    expect(store.get(meAtom).size).toBe(0);
-    expect(stored.has(homeExpandedDirectSectionsStorageKey(ME))).toBe(false);
-
-    // Clearing the user store removes both localStorage and cached atom state.
-    clearExpandedHomeDirectSectionsStore(LIAM);
-    expect(stored.has(homeExpandedDirectSectionsStorageKey(LIAM))).toBe(false);
-    expect(getExpandedHomeDirectSectionsAtom(LIAM)).not.toBe(liamAtom);
-    expect(createStore().get(getExpandedHomeDirectSectionsAtom(LIAM)).size).toBe(0);
-
-    // Malformed or partially invalid storage sanitizes cleanly.
-    stored.set(homeExpandedDirectSectionsStorageKey(NORA), 'not-json');
-    expect(createStore().get(getExpandedHomeDirectSectionsAtom(NORA)).size).toBe(0);
-    clearExpandedHomeDirectSectionsStore(NORA);
-
-    stored.set(
-      homeExpandedDirectSectionsStorageKey(NORA),
-      JSON.stringify([HOME_AGENTS_CATEGORY_ID, 42, 'other'])
-    );
-    expect([...createStore().get(getExpandedHomeDirectSectionsAtom(NORA))]).toEqual([
-      HOME_AGENTS_CATEGORY_ID,
-    ]);
-
-    // Empty user ID returns an uncached in-memory atom and never writes storage.
-    const emptyA = getExpandedHomeDirectSectionsAtom('');
-    const emptyB = getExpandedHomeDirectSectionsAtom('');
-    expect(emptyA).not.toBe(emptyB);
-    expect(store.get(emptyA).size).toBe(0);
-
-    // Storage failures degrade to in-memory state without throwing.
-    clearExpandedHomeDirectSectionsStore(ME);
-    vi.stubGlobal('localStorage', {
-      getItem: () => {
-        throw new Error('blocked');
-      },
-      setItem: () => {
-        throw new Error('blocked');
-      },
-      removeItem: () => {
-        throw new Error('blocked');
-      },
-    });
-    const blockedStore = createStore();
-    const blockedMeAtom = getExpandedHomeDirectSectionsAtom(ME);
-    expect(blockedStore.get(blockedMeAtom).size).toBe(0);
-    expect(() => blockedStore.set(blockedMeAtom, HOME_DIRECT_CATEGORY_ID)).not.toThrow();
-    expect([...blockedStore.get(blockedMeAtom)]).toEqual([HOME_DIRECT_CATEGORY_ID]);
   });
 });

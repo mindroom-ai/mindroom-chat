@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withRecentVisits } from './commandPaletteRecentVisits';
 import { getCommandPaletteLocalSections, rankCommandPalettePeople } from './commandPaletteResults';
 import type {
   CommandPaletteActionItem,
@@ -115,6 +116,61 @@ describe('getCommandPaletteLocalSections', () => {
     expect(sections('zoom', 'rooms')).toEqual([]);
   });
 
+  const directHistorySource = {
+    ...SOURCE,
+    rooms: withRecentVisits(
+      [
+        room('room:!dm', 'Alice', { recentDirectRoom: true }),
+        room('room:!group', 'Alice', { recentDirectRoom: true, sortRank: 8 }),
+        room('room:!outside', 'Alice', { recentDirectRoom: true, sortRank: 7 }),
+        ...Array.from({ length: 4 }, (_, index) =>
+          room(`room:${index}`, 'Alice', { sortRank: 4 - index })
+        ),
+      ],
+      ['room:!dm'],
+      undefined
+    ),
+    getUsers: () => [
+      { ...user('alice', 'Alice', 10), existingDmRoomId: '!dm' },
+      user('second', 'Alice', 8),
+      user('third', 'Alice', 7),
+      { ...user('outside', 'Alice', 1), existingDmRoomId: '!outside' },
+      user('fourth', 'Alice'),
+    ],
+  };
+
+  it('keeps the leading room visit in empty All and fills People after deduplicating', () => {
+    const all = sections('', 'all', directHistorySource);
+    expect(all.find(([id]) => id === 'rooms')).toEqual([
+      'rooms',
+      'room:!dm',
+      'room:!group',
+      'room:!outside',
+      'room:0',
+      'room:1',
+    ]);
+    expect(all.find(([id]) => id === 'users')).toEqual(['users', 'second', 'third', 'fourth']);
+    expect(sections('', 'rooms', directHistorySource)[0]?.slice(0, 2)).toEqual([
+      'rooms',
+      'room:!dm',
+    ]);
+  });
+
+  it('keeps typed People hits in All and fills Rooms without losing unmatched DM history', () => {
+    const all = sections('alice', 'all', directHistorySource);
+    expect(all.find(([id]) => id === 'users')).toEqual(['users', 'alice', 'second', 'third']);
+    expect(all.find(([id]) => id === 'rooms')).toEqual([
+      'rooms',
+      'room:!group',
+      'room:!outside',
+      'room:0',
+      'room:1',
+      'room:2',
+    ]);
+    expect(sections('alice', 'rooms', directHistorySource)[0]).toContain('room:!dm');
+    expect(sections('alice', 'users', directHistorySource)[0]).toContain('alice');
+  });
+
   it('lists nothing local on the Messages tab', () => {
     expect(sections('dark', 'messages')).toEqual([]);
   });
@@ -163,4 +219,33 @@ describe('rankCommandPalettePeople', () => {
     const people = [user('b', 'Bea'), user('a', 'Abe')];
     expect(rank(people, '  ')).toEqual(['b', 'a']);
   });
+});
+
+describe('blank dedicated history tabs', () => {
+  it.each(['rooms', 'threads'] as const)(
+    'keeps the full remembered %s list above unrelated search items',
+    (tab) => {
+      const make = (id: string) => (tab === 'rooms' ? room(id, id) : thread(id, id));
+      const visits = Array.from({ length: 50 }, (_, index) => `visit-${index}`);
+      const offHistory = Array.from({ length: 70 }, (_, index) => ({
+        ...make(`elsewhere-${index}`),
+        sortRank: 1000 - index,
+      }));
+      const items = withRecentVisits([...offHistory, ...visits.map(make)], visits, undefined);
+      const source =
+        tab === 'rooms'
+          ? {
+              ...SOURCE,
+              rooms: items.filter((item): item is CommandPaletteRoomItem => item.kind === 'room'),
+            }
+          : {
+              ...SOURCE,
+              threads: items.filter(
+                (item): item is CommandPaletteThreadItem => item.kind === 'thread'
+              ),
+            };
+      expect(sections('', tab, source)).toEqual([[tab, ...visits]]);
+      expect(sections('elsewhere-69', tab, source)[0]?.slice(0, 2)).toEqual([tab, 'elsewhere-69']);
+    }
+  );
 });

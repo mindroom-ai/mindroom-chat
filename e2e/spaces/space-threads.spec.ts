@@ -261,26 +261,27 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.getByText('infra-ops').first()).toBeVisible({ timeout: 20_000 });
       await saveShot(page, 'before-space-lobby.png');
 
+      const threadsPage = page.locator('[data-space-threads-page]');
       // Open Space Threads from the Space sidebar.
       await page.getByRole('link', { name: 'All threads' }).click();
-      await expect(page.locator('[data-space-threads-page]')).toBeVisible({ timeout: 20_000 });
+      await expect(threadsPage).toBeVisible({ timeout: 20_000 });
 
       // All four rooms' threads, including the Platform subspace, appear with room badges.
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible({
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible({
+      await expect(threadsPage.getByText('Keyboard navigation for command menu')).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible({
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByText('Cache build artifacts across runners')).toBeVisible({
+      await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeVisible({
         timeout: 20_000,
       });
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
       await expect(page.locator('[data-space-thread-room-badge]')).toHaveCount(6);
-      const toolbar = page.locator('[data-space-threads-page] [data-room-thread-overview]');
+      const toolbar = threadsPage.locator('[data-room-thread-overview]');
       const filtersButton = toolbar.locator('[data-filters-button]');
       await expect(filtersButton).toHaveAccessibleName('Filters');
       await saveShot(page, 'after-space-threads-dark.png');
@@ -317,9 +318,9 @@ test.describe.serial('Space Threads overview', () => {
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(platformCheckbox).toBeChecked();
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
-      await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
       const excludeCI = roomsPanel.getByRole('button', {
         name: 'Exclude: ci-runners',
@@ -330,14 +331,14 @@ test.describe.serial('Space Threads overview', () => {
       await expect(filtersButton).toHaveAccessibleName('Filters 2');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
       await expect(platformCheckbox).toHaveAttribute('aria-checked', 'true');
-      await expect(page.getByText('Cache build artifacts across runners')).toBeHidden();
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 
       await excludeCI.click();
       await expect(excludeCI).toHaveAttribute('aria-pressed', 'false');
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
-      await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
+      await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeVisible();
 
       await popover.getByRole('button', { name: 'Clear', exact: true }).click();
       await expect(filtersButton).toHaveAccessibleName('Filters');
@@ -348,10 +349,10 @@ test.describe.serial('Space Threads overview', () => {
       await expect(webChip).toBeVisible();
       await closeFilterPopover(toolbar);
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
-      await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible();
-      await expect(page.getByText('Compact card spacing audit')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeHidden();
+      await expect(threadsPage.getByText('Keyboard navigation for command menu')).toBeVisible();
+      await expect(threadsPage.getByText('Compact card spacing audit')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeHidden();
       await expect(page.locator('[data-space-thread-room-badge]')).toHaveCount(0);
       await expect(page.locator('[data-space-composer="true"]')).toHaveAttribute(
         'data-space-composer-active-target',
@@ -361,13 +362,13 @@ test.describe.serial('Space Threads overview', () => {
 
       // Navigating out of All threads and back preserves the selected room.
       await page.getByRole('link', { name: 'Space overview' }).click();
-      await expect(page.locator('[data-space-threads-page]')).toBeHidden();
+      await expect(threadsPage).toBeHidden();
       await page.getByRole('link', { name: 'All threads' }).click();
-      await expect(page.locator('[data-space-threads-page]')).toBeVisible({ timeout: 20_000 });
+      await expect(threadsPage).toBeVisible({ timeout: 20_000 });
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
-      await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Keyboard navigation for command menu')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
       // Clearing Rooms restores all four rooms and room badges.
       await openFilterFacet(toolbar, 'Rooms');
@@ -375,8 +376,8 @@ test.describe.serial('Space Threads overview', () => {
       await closeFilterPopover(toolbar);
       await expect(webChip).toHaveCount(0);
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible();
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.locator('[data-space-thread-room-badge]')).toHaveCount(6);
 
       // Header space switcher lists top-level spaces and indented subspaces and navigates cleanly.
@@ -391,22 +392,24 @@ test.describe.serial('Space Threads overview', () => {
       await saveShot(page, 'after-space-threads-switcher.png');
 
       await page.locator(`[data-space-switcher-option="${workspace.platformSpaceId}"]`).click();
-      await expect(page.locator('[data-space-threads-page]')).toHaveAttribute(
+      await expect(threadsPage).toHaveAttribute(
         'data-space-threads-page',
         workspace.platformSpaceId
       );
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 rooms');
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
       await switcherTrigger.click();
       await page.locator(`[data-space-switcher-option="${workspace.designSpaceId}"]`).click();
-      await expect(page.getByText('Typography scale adjustments')).toBeVisible({ timeout: 20_000 });
+      await expect(threadsPage.getByText('Typography scale adjustments')).toBeVisible({
+        timeout: 20_000,
+      });
 
       await switcherTrigger.click();
       await page.locator(`[data-space-switcher-option="${workspace.spaceId}"]`).click();
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible({
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
 
@@ -423,10 +426,10 @@ test.describe.serial('Space Threads overview', () => {
       await saveShot(page, 'after-space-threads-people-dropdown.png');
 
       await peerOption.click();
-      await expect(page.getByText('Compact card spacing audit')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
-      await expect(page.getByText('Keyboard navigation for command menu')).toBeHidden();
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeHidden();
+      await expect(threadsPage.getByText('Compact card spacing audit')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Keyboard navigation for command menu')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeHidden();
 
       // The peer wrote only in web-client, so adding backend-api leaves no matching threads.
       await openFilterFacet(toolbar, 'Rooms');
@@ -436,9 +439,9 @@ test.describe.serial('Space Threads overview', () => {
       await popover.getByRole('button', { name: 'Clear', exact: true }).click();
       await closeFilterPopover(toolbar);
       await expect(filtersButton).toHaveAccessibleName('Filters');
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible();
-      await expect(page.getByText('Compact card spacing audit')).toBeVisible();
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible();
+      await expect(threadsPage.getByText('Compact card spacing audit')).toBeVisible();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 
       // Pick infra-ops in the bottom composer and send a new message/thread.
       await page.locator(`[data-space-composer-target="${infraRoomId}"]`).click();
@@ -456,9 +459,8 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page).toHaveURL(new RegExp(encodeURIComponent(infraRoomId)), {
         timeout: 20_000,
       });
-      await expect(page.getByText('Rotate staging TLS certificates').first()).toBeVisible({
-        timeout: 20_000,
-      });
+      const post = page.getByRole('main').getByText('Rotate staging TLS certificates').first();
+      await expect(post).toBeVisible({ timeout: 20_000 });
     } finally {
       await context.close();
     }
@@ -468,10 +470,11 @@ test.describe.serial('Space Threads overview', () => {
     const light = await openInContext(browser, DESKTOP, 'light-theme', workspace.user);
     try {
       await light.page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
-      await expect(light.page.locator('[data-space-threads-page]')).toBeVisible({
+      const threadsPage = light.page.locator('[data-space-threads-page]');
+      await expect(threadsPage).toBeVisible({
         timeout: 20_000,
       });
-      await expect(light.page.getByText('Migrate session cache to Redis cluster')).toBeVisible({
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
       await expect(light.page.locator('[data-space-thread-room-badge]')).not.toHaveCount(0);
@@ -485,10 +488,11 @@ test.describe.serial('Space Threads overview', () => {
     const phone = await openInContext(browser, PHONE, 'dark-theme', workspace.user);
     try {
       await phone.page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
-      await expect(phone.page.locator('[data-space-threads-page]')).toBeVisible({
+      const threadsPage = phone.page.locator('[data-space-threads-page]');
+      await expect(threadsPage).toBeVisible({
         timeout: 20_000,
       });
-      await expect(phone.page.getByText('Migrate session cache to Redis cluster')).toBeVisible({
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
       await expect(phone.page.locator('[data-space-composer-picker="true"]')).toBeVisible();
@@ -508,23 +512,24 @@ test.describe.serial('Space Threads overview', () => {
     const { context, page } = await openInContext(browser, viewport, 'dark-theme', workspace.user);
     try {
       await page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
-      await expect(page.locator('[data-space-threads-page]')).toBeVisible({ timeout: 20_000 });
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible({
+      const threadsPage = page.locator('[data-space-threads-page]');
+      await expect(threadsPage).toBeVisible({ timeout: 20_000 });
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
 
-      const toolbar = page.locator('[data-space-threads-page] [data-room-thread-overview]');
+      const toolbar = threadsPage.locator('[data-room-thread-overview]');
       const filtersButton = toolbar.locator('[data-filters-button]');
       const rooms = await openFilterFacet(toolbar, 'Rooms');
       await rooms.locator(`[data-subspace-option="${workspace.platformSpaceId}"]`).click();
       await closeFilterPopover(toolbar);
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
-      await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
-      const threadCard = page.getByText('Cache build artifacts across runners');
+      const threadCard = threadsPage.getByText('Cache build artifacts across runners');
       if (isPhone) await threadCard.tap();
       else await threadCard.click();
 
@@ -543,11 +548,9 @@ test.describe.serial('Space Threads overview', () => {
       if (isPhone) await backButton.tap();
       else await backButton.click();
 
-      await expect(page.locator('[data-space-threads-page]')).toHaveAttribute(
-        'data-space-threads-page',
-        workspace.spaceId,
-        { timeout: 20_000 }
-      );
+      await expect(threadsPage).toHaveAttribute('data-space-threads-page', workspace.spaceId, {
+        timeout: 20_000,
+      });
       await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
       await expect(
         page.locator(
@@ -556,10 +559,10 @@ test.describe.serial('Space Threads overview', () => {
       ).toHaveCount(0, { timeout: 10_000 });
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
-      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
-      await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
-      await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
-      await expect(page.getByText('Keyboard navigation for command menu')).toBeHidden();
+      await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+      await expect(threadsPage.getByText('Cache build artifacts across runners')).toBeVisible();
+      await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
+      await expect(threadsPage.getByText('Keyboard navigation for command menu')).toBeHidden();
       await saveShot(page, shot);
     } finally {
       await context.close();

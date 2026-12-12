@@ -1,15 +1,11 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { HomeAgentsSection, HomeDirectSection } from './HomeDirectAndAgentSections';
-import {
-  selectRenderedAgents,
-  selectRenderedDirectRooms,
-  type HomeSidebarAgent,
-} from './homeDirectSections';
+import type { HomeSidebarAgent } from './homeDirectSections';
 
 const state = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -49,19 +45,31 @@ vi.mock('folds', async () => {
       Plus: 'Plus',
     },
     Spinner: () => reactModule.createElement('span', { 'data-spinner': 'true' }),
-    Text: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
-      reactModule.createElement('span', props, children),
+    Text: ({
+      as = 'span',
+      children,
+      ...props
+    }: {
+      as?: string;
+      children?: React.ReactNode;
+      [key: string]: unknown;
+    }) => reactModule.createElement(as, props, children),
+    DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
+      Other: { Shadow: '#0002' },
       Primary: { Main: '#00f' },
       Success: { Main: '#0f0' },
       Background: { Container: '#fff' },
+      Surface: { Container: '#fff', OnContainer: '#000' },
       SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
     },
     config: {
+      fontSize: { T200: '0.8125rem' },
       opacity: { P300: 0.3, P500: 0.5 },
       fontWeight: { W400: 400 },
       radii: { Pill: '999px' },
+      borderWidth: { B300: '1px', B400: '2px' },
       space: { S100: '4px', S200: '8px' },
     },
     toRem: (v: number) => `${v}rem`,
@@ -194,12 +202,8 @@ const renderDirect = (
     <Provider store={store}>
       <HomeDirectSection
         visibleRooms={[]}
-        allRoomIds={[]}
-        closed={false}
+        filtered={false}
         selectedRoomId={undefined}
-        showAll={false}
-        onToggleShowAll={vi.fn()}
-        onCategoryClick={vi.fn()}
         homeRoomPath={(id) => `/home/${id}`}
         notificationPreferences={new Map()}
         {...props}
@@ -215,13 +219,8 @@ const renderAgents = (
     <Provider store={store}>
       <HomeAgentsSection
         visibleAgents={[]}
-        totalCount={props.visibleAgents?.length ?? 0}
-        agentDmRoomIds={[]}
-        closed={false}
+        filtered={false}
         selectedRoomId={undefined}
-        showAll={false}
-        onToggleShowAll={vi.fn()}
-        onCategoryClick={vi.fn()}
         homeRoomPath={(id) => `/home/${id}`}
         notificationPreferences={new Map()}
         {...props}
@@ -238,180 +237,19 @@ afterEach(() => {
 });
 
 describe('HomeDirectSection', () => {
-  it('toggles Show all / Show less under the compact cap and wires the header + button', () => {
-    const rooms = Array.from({ length: 8 }, (_, index) => makeRoom(`!dm-${index + 1}:example.org`));
-    const allRoomIds = rooms.map((r) => r.roomId);
-    const store = makeUnreadStore();
-
-    function Wrapper() {
-      const [showAll, setShowAll] = useState(false);
-      return (
-        <Provider store={store}>
-          <HomeDirectSection
-            visibleRooms={selectRenderedDirectRooms(rooms, '!dm-8:example.org', false, showAll)}
-            allRoomIds={allRoomIds}
-            closed={false}
-            selectedRoomId="!dm-8:example.org"
-            showAll={showAll}
-            onToggleShowAll={() => setShowAll((prev) => !prev)}
-            onCategoryClick={vi.fn()}
-            homeRoomPath={(id) => `/home/${id}`}
-            notificationPreferences={new Map()}
-          />
-        </Provider>
-      );
-    }
-
-    renderTree(<Wrapper />);
-
-    const rowCount = () =>
-      renderer!.root.findAll((n) => typeof n.type === 'string' && 'data-room-row' in n.props)
-        .length;
-    const toggle = () =>
-      renderer!.root.find(
-        (n) => n.type === 'button' && n.props['data-home-dm-action'] === 'toggle-all'
-      );
-
-    expect(rowCount()).toBe(6);
-    expect(toggle().props['aria-expanded']).toBe(false);
-    expect(toggle().findByType('span').children).toEqual(['Show all (8)']);
-
-    act(() => {
-      toggle().props.onClick();
-    });
-    expect(rowCount()).toBe(8);
-    expect(toggle().props['aria-expanded']).toBe(true);
-    expect(toggle().findByType('span').children).toEqual(['Show less']);
-
-    act(() => {
-      toggle().props.onClick();
-    });
-    expect(rowCount()).toBe(6);
-    expect(toggle().props['aria-expanded']).toBe(false);
-    expect(toggle().findByType('span').children).toEqual(['Show all (8)']);
-
-    const headerPlus = renderer!.root.find(
-      (n) => n.type === 'button' && n.props['aria-label'] === 'New direct message'
-    );
-    act(() => {
-      headerPlus.props.onClick();
-    });
-    expect(state.navigate).toHaveBeenCalledWith('/direct/create/');
-  });
-
-  it('shows a quiet unread or highlight dot only while collapsed with hidden unread DMs', () => {
-    const rooms = [makeRoom('!dm-1:example.org'), makeRoom('!dm-2:example.org')];
-    const allRoomIds = rooms.map((r) => r.roomId);
-    const store = makeUnreadStore([['!dm-2:example.org', { total: 2, highlight: 1 }]]);
-
-    renderDirect(
-      { visibleRooms: [rooms[0]!], allRoomIds, closed: true, selectedRoomId: '!dm-1:example.org' },
-      store
-    );
-    const unreadMarkers = renderer!.root.findAll(
-      (n) => typeof n.type === 'string' && 'data-unread' in n.props
-    );
-    expect(unreadMarkers).toHaveLength(1);
-    expect(unreadMarkers[0]!.props['data-highlight']).toBe('true');
-
-    // Selecting the only unread DM shows it as the lone visible row and clears the collapsed dot.
-    renderDirect(
-      { visibleRooms: [rooms[1]!], allRoomIds, closed: true, selectedRoomId: '!dm-2:example.org' },
-      store
-    );
+  it('keeps New direct message reachable when a filter matches none or a list is empty', () => {
+    renderDirect({ filtered: true });
+    const section = renderer!.root.findByProps({ 'data-testid': 'home-direct-section' });
+    expect(section.findByType('a').props.href).toBe('/direct/create/');
     expect(
-      renderer!.root.findAll((n) => typeof n.type === 'string' && 'data-unread' in n.props)
-    ).toHaveLength(0);
-  });
-
-  it('renders plain headers without leading icons and tracks depth/expanded attributes for spacing', () => {
-    const room = makeRoom('!dm-1:example.org');
-    renderDirect({ visibleRooms: [room], allRoomIds: [room.roomId], closed: false });
-    const dmHeaderBtn = renderer!.root.find(
-      (n) => n.type === 'button' && n.props['data-category-id'] === 'mindroom|home-direct'
-    );
-    expect(dmHeaderBtn.findAllByType('i')).toHaveLength(0);
-    expect(dmHeaderBtn.props.before).toBeUndefined();
-    const dmNode = renderer!.root.findByProps({ 'data-testid': 'home-direct-section' });
-    expect(dmNode.props['data-depth']).toBe('0');
-    expect(dmNode.props['data-expanded']).toBe('true');
-
-    renderDirect({ visibleRooms: [], allRoomIds: [room.roomId], closed: true });
+      section.findAll((node) => node.type === 'p' && node.children.includes('No results'))
+    ).toHaveLength(1);
+    renderDirect({ visibleRooms: [makeRoom('!dm:example.org')], filtered: true });
     expect(
-      renderer!.root.findByProps({ 'data-testid': 'home-direct-section' }).props['data-expanded']
-    ).toBeUndefined();
-
-    // Collapsed with a selected visible room retains expanded spacing below the row.
-    renderDirect({
-      visibleRooms: [room],
-      allRoomIds: [room.roomId],
-      closed: true,
-      selectedRoomId: room.roomId,
-    });
-    expect(
-      renderer!.root.findByProps({ 'data-testid': 'home-direct-section' }).props['data-expanded']
-    ).toBe('true');
-  });
-
-  it('shows aggregated hidden unread badge and aria-label on Show all only for hidden unread DMs', () => {
-    const rooms = Array.from({ length: 8 }, (_, index) => makeRoom(`!dm-${index + 1}:example.org`));
-    const allRoomIds = rooms.map((r) => r.roomId);
-    const store = makeUnreadStore([
-      ['!dm-1:example.org', { total: 4, highlight: 1 }],
-      ['!dm-6:example.org', { total: 2, highlight: 0 }],
-      ['!dm-7:example.org', { total: 3, highlight: 1 }],
-    ]);
-    const toggle = () =>
-      renderer!.root.find(
-        (n) => n.type === 'button' && n.props['data-home-dm-action'] === 'toggle-all'
-      );
-
-    renderDirect(
-      {
-        visibleRooms: selectRenderedDirectRooms(rooms, undefined, false, false),
-        allRoomIds,
-        showAll: false,
-      },
-      store
-    );
-    const badge = toggle().find((n) => typeof n.type === 'string' && 'data-unread' in n.props);
-    expect(badge.props['data-highlight']).toBe('true');
-    expect(badge.find((n) => n !== badge && n.type === 'span').children).toEqual(['5']);
-    expect(toggle().props['aria-label']).toBe('Show all (8), unread messages');
-
-    // Selecting !dm-7 makes it visible, leaving only !dm-6 hidden without highlight.
-    renderDirect(
-      {
-        visibleRooms: selectRenderedDirectRooms(rooms, '!dm-7:example.org', false, false),
-        allRoomIds,
-        selectedRoomId: '!dm-7:example.org',
-        showAll: false,
-      },
-      store
-    );
-    const remaining = toggle().find((n) => typeof n.type === 'string' && 'data-unread' in n.props);
-    expect(remaining.props['data-highlight']).toBeUndefined();
-    expect(remaining.find((n) => n !== remaining && n.type === 'span').children).toEqual(['2']);
-
-    // Updating an unrelated visible room does not alter the hidden badge count.
-    act(() => {
-      store.set(roomToUnreadAtom, {
-        type: 'PUT',
-        unreadInfo: { roomId: '!dm-2:example.org', total: 9, highlight: 1 },
-      });
-    });
-    expect(
-      toggle()
-        .find((n) => typeof n.type === 'string' && 'data-unread' in n.props)
-        .find((n) => n.type === 'span' && n.props.size === 'L400').children
-    ).toEqual(['2']);
-
-    // Expanding to Show less clears the hidden badge and aria-label.
-    renderDirect({ visibleRooms: rooms, allRoomIds, showAll: true }, store);
-    expect(
-      toggle().findAll((n) => typeof n.type === 'string' && 'data-unread' in n.props)
-    ).toHaveLength(0);
-    expect(toggle().props['aria-label']).toBeUndefined();
+      section.findAll(
+        (node) => node.type === 'div' && node.props['data-room-row'] === '!dm:example.org'
+      )
+    ).toHaveLength(1);
   });
 });
 
@@ -441,7 +279,6 @@ describe('HomeAgentsSection', () => {
 
     renderAgents({
       visibleAgents: agents,
-      agentDmRoomIds: [devRoom.roomId, researcherRoom.roomId],
     });
 
     const devRow = renderer!.root.find(
@@ -593,7 +430,6 @@ describe('HomeAgentsSection', () => {
     renderAgents(
       {
         visibleAgents: [{ ...pendingAgent, dmRoom: liveRoom, directRoomId: liveRoom.roomId }],
-        agentDmRoomIds: [liveRoom.roomId],
       },
       store
     );
@@ -612,142 +448,15 @@ describe('HomeAgentsSection', () => {
     expect(state.navigate).toHaveBeenCalledWith('/home/!dm-synced:example.org');
   });
 
-  it('toggles Show all / Show less under the compact cap, omits leading header icon, and tracks expanded spacing', () => {
-    const agents: HomeSidebarAgent[] = Array.from({ length: 8 }, (_, index) => {
-      const dmRoom = makeRoom(`!dm-agent-${index + 1}:example.org`);
-      return {
-        userId: `@mindroom_a${index + 1}:example.org`,
-        name: `Agent ${index + 1}`,
-        dmRoom,
-        directRoomId: dmRoom.roomId,
-        lastActivityTs: 100 - index,
-      };
-    });
-    const agentDmRoomIds = agents.map((a) => a.dmRoom!.roomId);
-    const store = makeUnreadStore();
-
-    function Wrapper({ closed = false }: { closed?: boolean }) {
-      const [showAll, setShowAll] = useState(false);
-      return (
-        <Provider store={store}>
-          <HomeAgentsSection
-            visibleAgents={selectRenderedAgents(agents, '!dm-agent-8:example.org', closed, showAll)}
-            totalCount={agents.length}
-            agentDmRoomIds={agentDmRoomIds}
-            closed={closed}
-            selectedRoomId="!dm-agent-8:example.org"
-            showAll={showAll}
-            onToggleShowAll={() => setShowAll((prev) => !prev)}
-            onCategoryClick={vi.fn()}
-            homeRoomPath={(id) => `/home/${id}`}
-            notificationPreferences={new Map()}
-          />
-        </Provider>
-      );
-    }
-
-    renderTree(<Wrapper />);
-
-    const headerBtn = renderer!.root.find(
-      (n) => n.type === 'button' && n.props['data-category-id'] === 'mindroom|home-agents'
-    );
-    expect(headerBtn.findAllByType('i')).toHaveLength(0);
-    expect(headerBtn.props.before).toBeUndefined();
-    const agentsNode = renderer!.root.findByProps({ 'data-testid': 'home-agents-section' });
-    expect(agentsNode.props['data-depth']).toBe('0');
-    expect(agentsNode.props['data-expanded']).toBe('true');
-
-    const rowCount = () =>
-      renderer!.root.findAll((n) => typeof n.type === 'string' && 'data-room-row' in n.props)
-        .length;
-    const toggle = () =>
-      renderer!.root.find(
-        (n) => n.type === 'button' && n.props['data-home-agents-action'] === 'toggle-all'
-      );
-
-    expect(rowCount()).toBe(6);
-    expect(toggle().props['aria-expanded']).toBe(false);
-    expect(toggle().findByType('span').children).toEqual(['Show all (8)']);
-
-    act(() => {
-      toggle().props.onClick();
-    });
-    expect(rowCount()).toBe(8);
-    expect(toggle().props['aria-expanded']).toBe(true);
-    expect(toggle().findByType('span').children).toEqual(['Show less']);
-
-    act(() => {
-      toggle().props.onClick();
-    });
-    expect(rowCount()).toBe(6);
-    expect(toggle().props['aria-expanded']).toBe(false);
-    expect(toggle().findByType('span').children).toEqual(['Show all (8)']);
-
-    // Collapsing hides the cap toggle; no toggle appears when totalCount <= 6.
-    renderTree(<Wrapper closed />);
+  it('renders all matching agents, including those with no DM', () => {
+    const agents: HomeSidebarAgent[] = Array.from({ length: 8 }, (_, index) => ({
+      userId: `@mindroom_a${index}:example.org`,
+      name: `Agent ${index}`,
+      lastActivityTs: 0,
+    }));
+    renderAgents({ visibleAgents: agents, filtered: true });
     expect(
-      renderer!.root.findAll(
-        (n) => n.type === 'button' && n.props['data-home-agents-action'] === 'toggle-all'
-      )
-    ).toHaveLength(0);
-
-    renderAgents({ visibleAgents: agents.slice(0, 6), totalCount: 6, closed: false });
-    expect(
-      renderer!.root.findAll(
-        (n) => n.type === 'button' && n.props['data-home-agents-action'] === 'toggle-all'
-      )
-    ).toHaveLength(0);
-    renderAgents({ visibleAgents: [], totalCount: 6, closed: true });
-    expect(
-      renderer!.root.findByProps({ 'data-testid': 'home-agents-section' }).props['data-expanded']
-    ).toBeUndefined();
-  });
-
-  it('shows hidden agent DM unread badge on Show all and clears it when the unread agent is visible or expanded', () => {
-    const agents: HomeSidebarAgent[] = Array.from({ length: 8 }, (_, index) => {
-      const dmRoom = index < 6 ? makeRoom(`!dm-agent-${index + 1}:example.org`) : undefined;
-      return {
-        userId: `@mindroom_a${index + 1}:example.org`,
-        name: `Agent ${index + 1}`,
-        dmRoom,
-        directRoomId: dmRoom?.roomId,
-        lastActivityTs: 100 - index,
-      };
-    });
-    const agentDmRoomIds = agents.flatMap((a) => (a.dmRoom ? [a.dmRoom.roomId] : []));
-    const store = makeUnreadStore([['!dm-agent-6:example.org', { total: 4, highlight: 0 }]]);
-    const toggle = () =>
-      renderer!.root.find(
-        (n) => n.type === 'button' && n.props['data-home-agents-action'] === 'toggle-all'
-      );
-
-    renderAgents(
-      {
-        visibleAgents: selectRenderedAgents(agents, undefined, false, false),
-        totalCount: agents.length,
-        agentDmRoomIds,
-        showAll: false,
-      },
-      store
-    );
-    const badge = toggle().find((n) => typeof n.type === 'string' && 'data-unread' in n.props);
-    expect(badge.find((n) => n !== badge && n.type === 'span').children).toEqual(['4']);
-    expect(toggle().props['aria-label']).toBe('Show all (8), unread messages');
-
-    // Selecting the hidden unread agent DM makes it visible so the toggle clears its badge.
-    renderAgents(
-      {
-        visibleAgents: selectRenderedAgents(agents, '!dm-agent-6:example.org', false, false),
-        totalCount: agents.length,
-        agentDmRoomIds,
-        selectedRoomId: '!dm-agent-6:example.org',
-        showAll: false,
-      },
-      store
-    );
-    expect(
-      toggle().findAll((n) => typeof n.type === 'string' && 'data-unread' in n.props)
-    ).toHaveLength(0);
-    expect(toggle().props['aria-label']).toBeUndefined();
+      renderer!.root.findAll((node) => node.type === 'button' && node.props['data-home-agent-id'])
+    ).toHaveLength(8);
   });
 });

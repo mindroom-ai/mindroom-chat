@@ -3,10 +3,11 @@ import React from 'react';
 import { act as actDom, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+import { allRoomsAtom } from '../../matrix/state/roomList';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
@@ -18,19 +19,25 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
-import { THREAD_NAV_CATEGORY_ID, ThreadNavCategory } from './ThreadNavCategory';
+import { THREAD_NAV_CATEGORY_ID } from './ThreadNavCategory';
+import { LiveThreadsDock } from './LiveThreadsDock';
+import {
+  clearRecentlyOpenedPanelHeightStore,
+  getRecentlyOpenedPanelHeightStoreKey,
+} from '../../preferences/recentlyOpenedPanelHeight';
 import {
   clearThreadSidebarPreferencesStore,
   getThreadSidebarPreferencesStoreKey,
   makeThreadSidebarPreferencesAtom,
 } from '../../threads/cross-room/threadSidebarPreferences';
 
-const { MINUTE_NOW, readSignals, roomSignals, triggers } = vi.hoisted(() => ({
+const { MINUTE_NOW, readSignals, roomSignals, triggers, account } = vi.hoisted(() => ({
   // Later than any real clock, so it wins over the time a snooze last renewed.
   MINUTE_NOW: 4_000_000_000_000,
   readSignals: vi.fn<(...args: unknown[]) => unknown>(() => undefined),
   roomSignals: new Map<string, () => void>(),
   triggers: new Map<string, readonly RoomTrigger[]>(),
+  account: { userId: '@me:example.org' },
 }));
 
 vi.mock('react-i18next', async () => {
@@ -59,6 +66,11 @@ vi.mock('folds', async (importOriginal) => ({
 vi.mock('../../ui/nav/NavItem', () => ({
   NavCategory: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
     React.createElement('section', props, children),
+  NavLink: Link,
+  NavItem: ({ children }: React.HTMLAttributes<HTMLDivElement>) =>
+    React.createElement('div', {}, children),
+  NavItemContent: ({ children }: React.HTMLAttributes<HTMLDivElement>) =>
+    React.createElement('span', {}, children),
 }));
 vi.mock('../../ui/nav/NavCategoryHeader', () => ({
   NavCategoryHeader: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
@@ -68,16 +80,20 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
   RoomNavCategoryButton: ({
     children,
     closed,
+    after: _after,
     ...props
-  }: React.ButtonHTMLAttributes<HTMLButtonElement> & { closed?: boolean }) =>
-    React.createElement('button', { ...props, 'aria-expanded': !closed }, children),
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    closed?: boolean;
+    after?: React.ReactNode;
+  }) => React.createElement('button', { ...props, 'aria-expanded': !closed }, children),
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: (() => {
-    const mx = { getSafeUserId: () => '@me:example.org', getRoom: () => ({}) };
+    const mx = { getSafeUserId: () => account.userId, getRoom: (roomId: string) => ({ roomId }) };
     return () => mx;
   })(),
 }));
+vi.mock('../../matrix/hooks/useIgnoredUsers', () => ({ useIgnoredUsers: () => [] }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
 vi.mock('./ThreadNavItem', () => ({
   ThreadNavItem: ({
@@ -102,7 +118,16 @@ vi.mock('./threadNav.css', () => ({
   HeaderControls: 'HeaderControls',
   CategoryState: 'CategoryState',
   HeaderToggle: 'HeaderToggle',
-  HeaderToggleLabel: 'HeaderToggleLabel',
+  SwitchMark: 'SwitchMark',
+  GroupToggle: 'GroupToggle',
+  GroupCount: 'GroupCount',
+  RecentlyOpenedPanel: 'RecentlyOpenedPanel',
+  RecentlyOpenedCategory: 'RecentlyOpenedCategory',
+  RecentlyOpenedList: 'RecentlyOpenedList',
+  RecentlyOpenedListViewport: 'RecentlyOpenedListViewport',
+  RecentlyOpenedResizeHandle: 'RecentlyOpenedResizeHandle',
+  RecentlyOpenedResizeGrip: 'RecentlyOpenedResizeGrip',
+  OutsideLink: 'OutsideLink',
 }));
 vi.mock('../../threads/cross-room/threadSignalsReader', () => ({
   getThreadSignalsReader: () => ({ read: readSignals }),
@@ -118,6 +143,13 @@ const noTriggers = new Map();
 vi.mock('../../lib/hooks/useMinuteClock', () => ({ useMinuteClock: () => MINUTE_NOW }));
 
 const USER_ID = '@me:example.org';
+const OTHER_ID = '@other:example.org';
+
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return React.createElement('output', { 'data-testid': 'location' }, pathname + search);
+}
+
 const makeEntry = (
   roomId: string,
   threadRootId: string,
@@ -141,15 +173,20 @@ const makeEntry = (
 const older = makeEntry('!room:example.org', '$older', MINUTE_NOW - 20);
 const newer = makeEntry('!newer-room:example.org', '$newer', MINUTE_NOW - 10);
 
-describe('ThreadNavCategory', () => {
+describe('LiveThreadsDock', () => {
   let renderer: ReactTestRenderer | undefined;
   let store: ReturnType<typeof createStore>;
 
   beforeEach(() => {
     localStorage.clear();
+    account.userId = USER_ID;
     clearThreadSidebarPreferencesStore(USER_ID);
+    clearThreadSidebarPreferencesStore(OTHER_ID);
+    clearRecentlyOpenedPanelHeightStore(USER_ID);
+    clearRecentlyOpenedPanelHeightStore(OTHER_ID);
     store = createStore();
     seedSidebarFolds(store, USER_ID);
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [older.roomId, newer.roomId] });
     store.set(crossRoomThreadIndexAtom, {
       version: 1,
       bootstrapped: true,
@@ -185,7 +222,11 @@ describe('ThreadNavCategory', () => {
         React.createElement(
           MemoryRouter,
           { initialEntries: ['/'] },
-          React.createElement(ThreadNavCategory, { spaceId })
+          React.createElement(LiveThreadsDock, {
+            spaceId,
+            chromeRef: React.createRef<HTMLElement>(),
+          }),
+          React.createElement(CurrentLocation)
         )
       )
     );
@@ -205,7 +246,7 @@ describe('ThreadNavCategory', () => {
       category
         .findByProps({ 'data-category-id': THREAD_NAV_CATEGORY_ID })
         .findAll(() => true)
-        .some((node) => node.children.includes('Threads'))
+        .some((node) => node.children.includes('Live threads'))
     ).toBe(true);
     expect(
       renderer!.root
@@ -289,14 +330,21 @@ describe('ThreadNavCategory', () => {
   });
 
   it('round-trips the stored layout with Group and lets sections fold independently', () => {
-    const resolved = makeEntry('!resolved-room:example.org', '$resolved', 30, true);
+    const resolved = makeEntry(older.roomId, '$resolved', 30, true);
+    const working = {
+      ...newer,
+      threadRecord: {
+        ...newer.threadRecord,
+        status: { ...newer.threadRecord.status, isStreaming: true },
+      },
+    };
     store.set(crossRoomThreadIndexAtom, {
       version: 2,
       bootstrapped: true,
       eventIdToThreadRoots: new Map(),
       entries: new Map([
         [older.key, older],
-        [newer.key, newer],
+        [working.key, working],
         [resolved.key, resolved],
       ]),
     });
@@ -317,22 +365,22 @@ describe('ThreadNavCategory', () => {
 
     expect(saved()).toMatchObject({ v: 1, layout: 'sections' });
     expect(group.getAttribute('aria-pressed')).toBe('true');
-    const resolvedId = makeNavCategoryId('mindroom', 'threads', 'resolved');
-    const resolvedHeading = screen.getByRole('button', { name: 'Resolved · 1' });
-    expect(screen.getByRole('button', { name: 'Idle · 2' })).toBeTruthy();
-    expect(threadKeys()).toEqual([newer.key, older.key, resolved.key]);
+    const workingId = makeNavCategoryId('mindroom', 'threads', 'working');
+    const workingHeading = screen.getByRole('button', { name: 'Working · 1' });
+    expect(screen.getByRole('button', { name: 'Needs you · 1' })).toBeTruthy();
+    expect(threadKeys()).toEqual([older.key, working.key]);
 
-    fireEvent.click(resolvedHeading);
+    fireEvent.click(workingHeading);
 
-    expect(store.get(closedCategoriesAtom)).toContain(resolvedId);
-    expect(resolvedHeading.getAttribute('aria-expanded')).toBe('false');
-    expect(threadKeys()).toEqual([newer.key, older.key]);
+    expect(store.get(closedCategoriesAtom)).toContain(workingId);
+    expect(workingHeading.getAttribute('aria-expanded')).toBe('false');
+    expect(threadKeys()).toEqual([older.key]);
 
     fireEvent.click(group);
 
     expect(saved()).toMatchObject({ v: 1, layout: 'recent' });
     expect(group.getAttribute('aria-pressed')).toBe('false');
-    expect(screen.queryByRole('button', { name: 'Idle · 2' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Needs you · 1' })).toBeNull();
     expect(threadKeys()).toEqual([newer.key, older.key]);
   });
 
@@ -354,7 +402,7 @@ describe('ThreadNavCategory', () => {
     expect(group.getAttribute('aria-pressed')).toBe(String(grouped));
     expect(screen.getByText(older.summaryText)).toBeTruthy();
     expect(screen.queryByText(newer.summaryText)).toBeNull();
-    if (grouped) expect(screen.getByRole('button', { name: 'Idle · 1' })).toBeTruthy();
+    if (grouped) expect(screen.getByRole('button', { name: 'Needs you · 1' })).toBeTruthy();
     fireEvent.click(forMe);
     expect(forMe.getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByText(newer.summaryText)).toBeTruthy();
@@ -399,18 +447,22 @@ describe('ThreadNavCategory', () => {
   });
 
   it.each([
-    ['Group', 'Group by status'],
+    ['Group', 'Group live threads by status'],
     ['For me', 'Only threads you take part in, that an agent posted for you, or that you pinned'],
-  ])('gives %s an accessible toggle name and a separate reveal label', (name, description) => {
-    render(categoryTree());
-    const toggle = screen.getByRole('button', { name, description });
-    const label = within(toggle).getByText(name, { selector: 'span' });
-    expect(label.getAttribute('aria-hidden')).toBe('true');
-    expect(label.classList.contains('HeaderToggleLabel')).toBe(true);
-    toggle.focus();
-    fireEvent.keyUp(toggle, { key: 'Tab' });
-    expect(screen.queryByRole('tooltip')).toBeNull();
-  });
+  ])(
+    'shows the %s label and provides the hint without changing its accessible name',
+    (name, description) => {
+      render(categoryTree());
+      const toggle = screen.getByRole('button', { name, description });
+      const label = within(toggle).getByText(name, { selector: 'span' });
+      expect(label.getAttribute('aria-hidden')).toBe('true');
+      expect(label.hidden).toBe(false);
+      expect(toggle.title).toBe(description);
+      toggle.focus();
+      fireEvent.keyUp(toggle, { key: 'Tab' });
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    }
+  );
 
   it('shows a distinct empty state when the default For me hides every thread', () => {
     store.set(crossRoomThreadIndexAtom, {
@@ -420,11 +472,11 @@ describe('ThreadNavCategory', () => {
     renderCategory();
 
     expect(
-      renderer!.root.findAll((node) => node.children.includes('No threads for you yet'))
+      renderer!.root.findAll((node) => node.children.includes('No live threads for you here.'))
     ).not.toHaveLength(0);
   });
 
-  it('labels scheduled threads Later with the later section id', () => {
+  it('leaves resting scheduled threads to All threads', () => {
     store.set(makeThreadSidebarPreferencesAtom(USER_ID), {
       type: 'SET_LAYOUT',
       layout: 'sections',
@@ -441,13 +493,35 @@ describe('ThreadNavCategory', () => {
       entries: new Map([[scheduled.key, scheduled]]),
     });
     renderCategory();
-    expect(renderer!.root.findByProps({ 'aria-label': 'Later' }).type).toBe('section');
+    expect(renderer!.root.findAll((node) => node.props['data-thread-key'])).toHaveLength(0);
     expect(
-      renderer!.root.findByProps({
-        'data-category-id': makeNavCategoryId('mindroom', 'threads', 'later'),
-      }).props['aria-expanded']
-    ).toBe(true);
-    expect(renderer!.root.findAllByProps({ 'aria-label': 'Snoozed' })).toHaveLength(0);
+      renderer!.root.findAllByProps({ 'data-testid': 'live-threads-resize-handle' })
+    ).toHaveLength(0);
+  });
+
+  it('stops watching a room with only resolved threads and resumes when one reopens', () => {
+    const index = store.get(crossRoomThreadIndexAtom);
+    const updateOlder = (isResolved: boolean) => {
+      const entry = makeEntry(older.roomId, older.threadRootId, older.lastActivityTs, isResolved);
+      store.set(crossRoomThreadIndexAtom, {
+        ...index,
+        entries: new Map([
+          [entry.key, entry],
+          [newer.key, newer],
+        ]),
+      });
+    };
+    render(categoryTree());
+    expect(roomSignals.has(older.roomId)).toBe(true);
+
+    actDom(() => updateOlder(true));
+    expect(screen.queryByText(older.summaryText)).toBeNull();
+    expect(roomSignals.has(older.roomId)).toBe(false);
+    expect(roomSignals.has(newer.roomId)).toBe(true);
+
+    actDom(() => updateOlder(false));
+    expect(roomSignals.has(older.roomId)).toBe(true);
+    expect(screen.getByText(older.summaryText)).toBeTruthy();
   });
 
   it('moves a triggered thread immediately on question changes and both expiries', () => {
@@ -476,7 +550,7 @@ describe('ThreadNavCategory', () => {
       layout: 'sections',
     });
     render(categoryTree());
-    expect(screen.getByRole('region', { name: 'Later' })).toBeTruthy();
+    expect(screen.queryByText(thread.summaryText)).toBeNull();
 
     const waitsUntil = start + 700;
     readSignals.mockImplementation((_room, _entry, _user, now) =>
@@ -488,16 +562,74 @@ describe('ThreadNavCategory', () => {
       roomSignals.get(thread.roomId)?.();
       vi.advanceTimersByTime(150);
     });
-    expect(screen.getByRole('region', { name: 'Idle' })).toBeTruthy();
+    expect(screen.getByText(thread.summaryText)).toBeTruthy();
     actDom(() => {
       vi.advanceTimersByTime(550);
     });
-    expect(screen.getByRole('region', { name: 'Later' })).toBeTruthy();
+    expect(screen.queryByText(thread.summaryText)).toBeNull();
     actDom(() => {
       vi.advanceTimersByTime(500);
     });
-    expect(screen.queryByRole('region', { name: 'Later' })).toBeNull();
-    expect(screen.getByRole('region', { name: 'Idle' })).toBeTruthy();
+    expect(screen.getByText(thread.summaryText)).toBeTruthy();
+  });
+
+  it('keeps the outside Needs you link visible when open or collapsed, with reactive counts', () => {
+    const focused = '!space:example.org';
+    store.set(roomToParentsAtom, {
+      type: 'INITIALIZE',
+      roomToParents: new Map([[older.roomId, new Set([focused])]]),
+    });
+    const index = store.get(crossRoomThreadIndexAtom);
+    const outside = (count: number) =>
+      Array.from({ length: count }, (_, number) =>
+        makeEntry(newer.roomId, `$outside-${number}`, MINUTE_NOW - number)
+      );
+    const update = (count: number) =>
+      store.set(crossRoomThreadIndexAtom, {
+        ...index,
+        entries: new Map([older, ...outside(count)].map((entry) => [entry.key, entry])),
+      });
+    update(60);
+    render(categoryTree(makeClosedNavCategoriesAtom(USER_ID), focused));
+    const list = screen.getByTestId('thread-nav-list');
+    expect(within(list).queryByRole('link')).toBeNull();
+    expect(screen.getByRole('link', { name: /^Needs you elsewhere\s?60$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Live threads' }));
+    expect(screen.getByText('Needs you: 1 · Working: 0')).toBeTruthy();
+    expect(screen.queryByTestId('thread-nav-list')).toBeNull();
+    actDom(() => update(1));
+    const elsewhere = screen.getByRole('link', { name: /^Needs you elsewhere\s?1$/ });
+    fireEvent.click(elsewhere);
+    expect(decodeURIComponent(screen.getByTestId('location').textContent ?? '')).toBe(
+      '/!space:example.org/threads?needsYouOutside=1'
+    );
+  });
+
+  it('resizes by keyboard per account and does not unfold on incoming activity', () => {
+    const closed = makeClosedNavCategoriesAtom(USER_ID);
+    const reopened = makeClosedNavCategoriesAtom(OTHER_ID);
+    const { rerender } = render(categoryTree(closed));
+    const handle = screen.getByRole('separator', { name: 'Resize Live threads' });
+    expect(handle.getAttribute('aria-valuenow')).toBe('320');
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    expect(localStorage.getItem(getRecentlyOpenedPanelHeightStoreKey(USER_ID))).toBe('336');
+    fireEvent.click(screen.getByRole('button', { name: 'Live threads' }));
+    const index = store.get(crossRoomThreadIndexAtom);
+    actDom(() => {
+      const newEntry = makeEntry(newer.roomId, '$incoming', MINUTE_NOW);
+      store.set(crossRoomThreadIndexAtom, {
+        ...index,
+        entries: new Map([...index.entries, [newEntry.key, newEntry]]),
+      });
+    });
+    expect(screen.queryByRole('separator')).toBeNull();
+    expect(screen.getByText('Needs you: 3 · Working: 0')).toBeTruthy();
+    account.userId = OTHER_ID;
+    actDom(() => seedSidebarFolds(store, OTHER_ID));
+    rerender(categoryTree(reopened));
+    const otherHandle = screen.getByRole('separator', { name: 'Resize Live threads' });
+    expect(otherHandle.getAttribute('aria-valuenow')).toBe('320');
+    expect(localStorage.getItem(getRecentlyOpenedPanelHeightStoreKey(OTHER_ID))).toBeNull();
   });
 
   it('reads the signals of its sections at the minute clock, as Activity does', () => {

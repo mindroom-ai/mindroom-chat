@@ -223,8 +223,8 @@ describe('useHomeRoomSections', () => {
       ['!garden', true],
     ]);
     expect(state.sections.shortcutRoomIds).toEqual(['!notes']);
-    // useHomeRooms stays unspaced-only; allVisibleHomeRooms includes space rooms (no DMs/spaces).
-    expect(state.homeRooms).toEqual(['!notes']);
+    // The rail covers all ordinary Home rooms, not only those shown in the unspaced list.
+    expect([...state.homeRooms].sort()).toEqual(['!notes', '!planning', '!plants', '!sketches']);
     expect(state.sections.allVisibleHomeRooms).toEqual([
       '!notes',
       '!plants',
@@ -312,6 +312,7 @@ describe('useHomeRoomSections', () => {
     const rooms = {
       '!work': { name: 'Work', space: true },
       '!readOnly': { name: 'Read-only', space: true, readOnly: true },
+      '!empty': { name: 'Empty read-only', space: true, readOnly: true },
       '!loose': { name: 'Notes' },
       '!shared': { name: 'Shared' },
       '!out': { name: 'Out' },
@@ -335,6 +336,8 @@ describe('useHomeRoomSections', () => {
     const { state } = mount(client, store);
     const { canMoveRoom } = state.sections;
 
+    expect(state.sections.sections.find(({ spaceId }) => spaceId === '!empty')?.isEmpty).toBe(true);
+    expect(canMoveRoom(HOME_ROOM_LIST, '!empty', '!loose')).toBe(false);
     expect(canMoveRoom(HOME_ROOM_LIST, '!readOnly', '!loose')).toBe(false);
     expect(canMoveRoom('!readOnly', HOME_ROOM_LIST, '!guest')).toBe(false);
     expect(canMoveRoom('!work', HOME_ROOM_LIST, '!shared')).toBe(false);

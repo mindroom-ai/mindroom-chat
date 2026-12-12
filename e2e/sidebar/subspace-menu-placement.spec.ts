@@ -29,6 +29,9 @@ test('keeps a phone sub-space options menu clear of the top and bottom safe area
     tourOffered: true,
   });
   const grove = await createRoom(HOMESERVER, account.accessToken, { name: 'Grove', space: true });
+  await setAccountData(HOMESERVER, account.accessToken, account.userId, 'io.mindroom.spaces', {
+    sidebar: [grove],
+  });
   const canopy = await createRoom(HOMESERVER, account.accessToken, { name: 'Canopy', space: true });
   await addRoomToSpace(HOMESERVER, account.accessToken, grove, canopy);
   const addRooms = async (spaceId: string, names: string[]) => {

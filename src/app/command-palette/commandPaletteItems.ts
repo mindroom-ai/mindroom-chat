@@ -10,6 +10,9 @@ import { useDirectUsers } from '../matrix/hooks/useDirectUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { isRoomInClassicView } from '../navigation/useRoomViewMode';
+import { useHomeSelected } from '../routes/useHomeSelected';
+import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useSelectedSpace } from '../navigation/useSelectedSpace';
 import { DarkTheme, LightTheme, ThemeKind, useTheme } from '../theme/useTheme';
@@ -30,12 +33,12 @@ import { tourAtom } from '../navigation/tourState';
 import { copyToClipboard } from '../lib/dom';
 import { getCanonicalAliasOrRoomId, getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberAvatarMxc } from '../matrix/room';
-import {
-  crossRoomThreadIndexAtom,
-  getCrossRoomThreadIndexKey,
-} from '../threads/cross-room/crossRoomThreadIndex';
-import { threadTitleText } from '../threads/cross-room/threadText';
+import { crossRoomThreadIndexAtom } from '../threads/cross-room/crossRoomThreadIndex';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
+import {
+  buildCommandPaletteThreadItems,
+  useCommandPaletteRecentThreadTitles,
+} from './commandPaletteThreadItems';
 import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
@@ -103,36 +106,6 @@ type CommandPaletteSourceOptions = {
   onLogout?: () => void;
 };
 
-const RESOLVED_THREAD_BOOST = -40;
-
-type CommandPaletteThreadRankEntry = {
-  roomId: string;
-  threadRootId: string;
-  lastActivityTs: number;
-  isUnread: boolean;
-  isResolved: boolean;
-};
-
-export const rankCommandPaletteThreads = <T extends CommandPaletteThreadRankEntry>(
-  entries: readonly T[],
-  selectedRoomId?: string,
-  selectedThreadId?: string
-): Array<{ entry: T; sortRank: number; boost: number }> =>
-  [...entries]
-    .sort(
-      (a, b) => Number(a.isResolved) - Number(b.isResolved) || b.lastActivityTs - a.lastActivityTs
-    )
-    .map((entry, index, sorted) => {
-      const isOpen = entry.roomId === selectedRoomId && entry.threadRootId === selectedThreadId;
-      return {
-        entry,
-        // The thread already open goes last, like the room already open.
-        sortRank: isOpen ? 0 : sorted.length - index,
-        boost:
-          (!isOpen && entry.isUnread ? 10 : 0) + (entry.isResolved ? RESOLVED_THREAD_BOOST : 0),
-      };
-    });
-
 const liveState = (room: Room) => room.getLiveTimeline().getState(EventTimeline.FORWARDS);
 
 const roomTopic = (room: Room): string | undefined => {
@@ -152,7 +125,10 @@ export const useCommandPaletteSource = ({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { navigateRoom, navigateSpace, navigateRoomThread } = useRoomNavigate();
+  const inHome = useHomeSelected();
+  const { navigateRoom, navigateSpace, navigateRoomThread } = useRoomNavigate({
+    keepHomeDms: inHome,
+  });
   const selectedRoomId = useSelectedRoom();
   const [searchParams] = useSearchParams();
   const selectedThreadId = selectedRoomId ? (searchParams.get('threadId') ?? undefined) : undefined;
@@ -196,9 +172,11 @@ export const useCommandPaletteSource = ({
   const rooms = useMemo<Executable<CommandPaletteRoomItem>[]>(() => {
     const items: Executable<CommandPaletteRoomItem>[] = [];
     const roomCount = orderedRoomIds.length;
+    const visited = new Set(recentRooms.map(({ roomId }) => roomId));
     orderedRoomIds.forEach((roomId, index) => {
       const room = getRoom(roomId);
-      if (!room || directRoomIds.has(roomId)) return;
+      // DMs are normally found in People. Keep a visited DM reachable by its room history too.
+      if (!room || (directRoomIds.has(roomId) && !visited.has(roomId))) return;
       const unread = roomToUnread.get(roomId);
       const space = room.isSpaceRoom();
       const parentNames = Array.from(roomToParents.get(roomId) ?? [])
@@ -207,6 +185,7 @@ export const useCommandPaletteSource = ({
       items.push({
         id: `room:${roomId}`,
         kind: space ? 'space' : 'room',
+        recentDirectRoom: directRoomIds.has(roomId),
         name: room.name,
         canonicalAlias: room.getCanonicalAlias() ?? undefined,
         topic: roomTopic(room),
@@ -222,7 +201,8 @@ export const useCommandPaletteSource = ({
           unreadTotal: unread?.total ?? 0,
           unreadHighlights: unread?.highlight ?? 0,
         }),
-        onSelect: () => (space ? navigateSpace(roomId) : navigateRoom(roomId)),
+        onSelect: () =>
+          space ? navigateSpace(roomId) : navigateRoom(roomId, undefined, revealHomeRoomOptions),
       });
     });
     return withRecentVisits(
@@ -244,43 +224,42 @@ export const useCommandPaletteSource = ({
     t,
   ]);
 
-  const threads = useMemo<Executable<CommandPaletteThreadItem>[]>(() => {
-    const threadItemId = (roomId: string, threadId: string) =>
-      `thread:${getCrossRoomThreadIndexKey(roomId, threadId)}`;
-    const visibleEntries = Array.from(threadIndex.entries.values()).filter((entry) =>
-      isRoomVisible(entry.roomId, archivedRooms)
-    );
-    return withRecentVisits(
-      rankCommandPaletteThreads(visibleEntries, selectedRoomId, selectedThreadId).map(
-        ({ entry, sortRank, boost }) => ({
-          id: `thread:${entry.key}`,
-          kind: 'thread',
-          roomId: entry.roomId,
-          threadId: entry.threadRootId,
-          summaryText: threadTitleText(entry, t),
-          isFallbackSummary: !entry.summaryText,
-          roomName: entry.roomName,
-          tags: entry.tags,
-          isResolved: entry.isResolved,
-          sortRank,
-          boost,
-          onSelect: () => navigateRoomThread(entry.roomId, entry.threadRootId),
-        })
-      ),
-      recentThreads.map((visit) => threadItemId(visit.roomId, visit.threadId)),
-      selectedRoomId && selectedThreadId
-        ? threadItemId(selectedRoomId, selectedThreadId)
-        : undefined
-    );
-  }, [
-    archivedRooms,
-    navigateRoomThread,
-    recentThreads,
-    selectedRoomId,
-    selectedThreadId,
-    t,
-    threadIndex.entries,
-  ]);
+  const threadItems = useMemo(
+    () =>
+      buildCommandPaletteThreadItems({
+        index: threadIndex.entries,
+        visits: recentThreads,
+        getRoom,
+        isVisible: (roomId) => isRoomVisible(roomId, archivedRooms),
+        onOpenThread: (roomId, threadId) =>
+          navigateRoomThread(roomId, threadId, undefined, revealHomeRoomOptions),
+        onOpenRecentThread: (roomId, threadId) => {
+          if (isRoomInClassicView(client, roomId, directRoomIds.has(roomId))) {
+            navigateRoom(roomId, threadId, revealHomeRoomOptions);
+          } else {
+            navigateRoomThread(roomId, threadId, undefined, revealHomeRoomOptions);
+          }
+        },
+        selectedRoomId,
+        selectedThreadId,
+        t,
+      }),
+    [
+      archivedRooms,
+      client,
+      directRoomIds,
+      getRoom,
+      navigateRoom,
+      navigateRoomThread,
+      recentThreads,
+      selectedRoomId,
+      selectedThreadId,
+      t,
+      threadIndex.entries,
+    ]
+  );
+
+  const threads = useCommandPaletteRecentThreadTitles(threadItems);
 
   const currentThreadId = currentRoom ? selectedThreadId : undefined;
   // The thread tag hooks and the agent call hooks need a room; without one open, no thread action
@@ -469,7 +448,7 @@ export const useCommandPaletteSource = ({
           ),
           boost: (dmRoomId ? 10 : 0) + (currentRoomMemberIds.has(userId) ? 5 : 0),
           ...(dmRoomId
-            ? { onSelect: () => navigateRoom(dmRoomId) }
+            ? { onSelect: () => navigateRoom(dmRoomId, undefined, revealHomeRoomOptions) }
             : { startChat: () => startChat(userId) }),
         };
       });

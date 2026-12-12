@@ -8,7 +8,8 @@ import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnore
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { getThreadsPath } from '../routes/pathUtils';
-import { buildSidebarThreadEntries } from '../sidebar/threads/threadNavCategoryUtils';
+import { isSnoozedAt } from '../event-store/threads/threadSnooze';
+import { compareCrossRoomThreadEntries } from '../threads/cross-room/crossRoomThreadOrder';
 import { useThreadEntryRow } from '../sidebar/threads/ThreadNavItem';
 import {
   crossRoomThreadIndexAtom,
@@ -111,7 +112,11 @@ export function HomeRecentThreads() {
   // Renewed when a snooze ends, so its thread is listed again then, as in the sidebar.
   const now = useSnoozeNow(useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible]));
   const entries = useMemo(
-    () => buildSidebarThreadEntries(visible, [], new Set(), HOME_RECENT_THREADS, now),
+    () =>
+      visible
+        .filter((entry) => !entry.isResolved && !isSnoozedAt(entry.snoozedUntilTs, now))
+        .sort(compareCrossRoomThreadEntries)
+        .slice(0, HOME_RECENT_THREADS),
     [now, visible]
   );
   if (entries.length === 0) return null;

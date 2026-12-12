@@ -182,6 +182,9 @@ test('an offline start keeps thread titles, thread participants and the space pi
   const roomName = `Offline titles ${run}`;
   const roomId = await createRoom(viewer, { name: roomName, invite: [helper.userId] });
   await addRoomToSpace(homeserver, viewer.accessToken, spaceId, roomId);
+  await setAccountData(homeserver, viewer.accessToken, viewer.userId, 'io.mindroom.spaces', {
+    sidebar: [spaceId],
+  });
   await joinRoom(homeserver, helper.accessToken, roomId);
   // A room the offline page never opens: its thread's root is older than the saved sync.
   const otherName = `Offline other ${run}`;
@@ -367,6 +370,9 @@ test.describe('with the service worker', () => {
       initial_state: [{ type: 'm.room.avatar', state_key: '', content: { url: picture } }],
     });
 
+    await setAccountData(getHomeserver(), viewer.accessToken, viewer.userId, 'io.mindroom.spaces', {
+      sidebar: [spaceId],
+    });
     await loginWithPassword(page, {
       homeserver: getHomeserver(),
       username: viewer.username,

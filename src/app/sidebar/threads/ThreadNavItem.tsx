@@ -1,8 +1,10 @@
 import classNames from 'classnames';
+import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Room } from 'matrix-js-sdk';
+import type { NavigateOptions } from 'react-router-dom';
 import { Box, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
@@ -12,8 +14,10 @@ import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/c
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { preserveHomeRoomsScrollState } from '../../routes/roomNavigateState';
 import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/threads/useThreadPinning';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
@@ -28,6 +32,7 @@ import { rowControlsShift } from '../../ui/nav/NavItem.css';
 
 type ThreadNavItemProps = {
   entry: CrossRoomThreadIndexEntry;
+  section: LiveThreadWorkflowRow['section'];
   /** Pinned to the top of this user's sidebar list (not a room pin). */
   pinned: boolean;
   onTogglePin: () => void;
@@ -38,7 +43,7 @@ type ThreadNavItemProps = {
  * What a row of one thread shows and does, in the sidebar and on Home: its room, its card's model,
  * its age, and opening it, as the room's view mode opens a thread.
  */
-export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
+export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, options?: NavigateOptions) => {
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
@@ -63,8 +68,8 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
     [entry.threadRecord, i18n.language, mx, room, t, useAuthentication]
   );
   const open = () => {
-    if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId);
-    else navigateRoomThreadDirect(entry.roomId, entry.threadRootId);
+    if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId, options);
+    else navigateRoomThreadDirect(entry.roomId, entry.threadRootId, undefined, options);
   };
   return { room, viewModel, relativeTime, shownRef, open };
 };
@@ -75,10 +80,12 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
  * pin it in the sidebar and resolve it.
  */
 export const ThreadNavItem = memo(
-  ({ entry, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
+  ({ entry, section, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
-    const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry);
+    const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry, {
+      state: preserveHomeRoomsScrollState,
+    });
     const [pinHovered, setPinHovered] = useState(false);
     const engine = useSyncEngine();
 
@@ -96,6 +103,7 @@ export const ThreadNavItem = memo(
     return (
       <ThreadNavItemRow
         entry={entry}
+        section={section}
         room={room}
         title={viewModel?.displayTitleText ?? entry.summaryText}
         streaming={viewModel?.isStreaming === true}
@@ -123,10 +131,9 @@ export const ThreadNavItem = memo(
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-const rowWeightStyle = { fontWeight: 'inherit' } as const;
-
 type RowProps = {
   entry: CrossRoomThreadIndexEntry;
+  section: LiveThreadWorkflowRow['section'];
   room: Room;
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
@@ -148,6 +155,7 @@ type RowProps = {
 
 function ThreadNavItemRow({
   entry,
+  section,
   room,
   title,
   streaming,
@@ -170,6 +178,8 @@ function ThreadNavItemRow({
   // A thread pinned in the room is kept there on purpose, so the sidebar offers no Resolve for it.
   const roomPinned = roomPinnedIds.includes(entry.threadRootId);
   const pinLabel = pinned ? t('threadNav.unpin') : t('threadNav.pin');
+  const working = section === 'working';
+  const StatusIcon = working ? IconActivity : IconAlertCircle;
 
   const details = (
     <Box direction="Column" gap="200">
@@ -230,6 +240,7 @@ function ThreadNavItemRow({
         <NavItem
           ref={triggerRef}
           className={css.Entry}
+          data-scroll-anchor={entry.key}
           variant="Background"
           radii="400"
           highlight={entry.isUnread}
@@ -240,6 +251,7 @@ function ThreadNavItemRow({
             onClick={onOpen}
             aria-label={[
               t('thread.aria.openThread', { title }),
+              t(working ? 'thread.workflow.working' : 'thread.workflow.needsYou'),
               streaming && t('thread.aria.agentStreaming'),
               triggerLabel,
               revealDirectionControls(entry.roomName),
@@ -248,23 +260,28 @@ function ThreadNavItemRow({
               .filter(Boolean)
               .join('. ')}
           >
-            <NavItemContent as="span">
-              <Box as="span" alignItems="Center" gap="200" style={{ minWidth: 0 }}>
+            <NavItemContent as="span" className={css.EntryContent}>
+              <span className={css.EntryStatusSlot} aria-hidden>
+                <StatusIcon
+                  className={css.EntryStatus}
+                  data-working={working || undefined}
+                  size="1em"
+                  stroke={1.8}
+                />
+                {streaming && <ThreadStreamingDot aria-hidden="true" />}
+              </span>
+              <Box as="span" alignItems="Center" gap="100" grow="Yes" style={{ minWidth: 0 }}>
                 <Text
                   as="span"
                   size="T300"
-                  priority={entry.isUnread ? '500' : '300'}
+                  priority={entry.isUnread || selected ? '500' : '300'}
                   truncate
                   {...ownDirectionLine}
                   className={css.EntrySummary}
-                  // The text size sets its own weight; the title takes the row's instead (medium, bold
-                  // when unread), like a room's name.
-                  style={rowWeightStyle}
                   ref={shownRef}
                 >
                   {title}
                 </Text>
-                {streaming && <ThreadStreamingDot aria-hidden="true" />}
                 {triggerLabel && (
                   <span title={triggerLabel} aria-hidden="true" data-thread-triggers="true">
                     <Icon size="50" src={TriggersIcon} />

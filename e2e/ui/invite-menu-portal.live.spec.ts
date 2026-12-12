@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
   joinRoom,
-  loginToMatrix,
   matrixFetch,
+  setAccountData,
 } from '../helpers/matrix';
 
 /**
@@ -17,7 +21,6 @@ import {
  * ranking surfaces the intended agent for its short name.
  */
 
-const hasCredentials = !!process.env.E2E_USERNAME;
 const SHOT_DIR = 'ui-audit/issue217';
 const AGENT_SHORT_NAMES = [
   'mind',
@@ -158,12 +161,16 @@ async function verifyInviteDirectorySheet(page: Page, surface: string, mindUserI
 }
 
 test.describe('Invite directory sheet surfaces', () => {
-  test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test('opens cleanly and ranks matches on each invite surface', async ({ page }) => {
-    const homeserver = getHomeserver();
-    const { username, password } = getPrimaryCredentials();
-    const viewer = await loginToMatrix(homeserver, username, password);
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+    const viewer = await registerDisposableUser(
+      `invite_portal_${Date.now().toString(36)}`,
+      'invite-portal-spec'
+    );
     const fixture = await seedPortalFixture(homeserver, viewer);
+    await setAccountData(homeserver, viewer.accessToken, viewer.userId, 'io.mindroom.spaces', {
+      sidebar: [fixture.spaceId],
+    });
 
     await page.route('**/user_directory/search', (route) =>
       route.continue({
@@ -171,7 +178,7 @@ test.describe('Invite directory sheet surfaces', () => {
       })
     );
 
-    await loginWithPassword(page, { homeserver, username, password });
+    await loginWithPassword(page, { homeserver, ...viewer });
 
     const roomLink = page.locator(`a[href^="/home/"]:has-text("${fixture.roomName}")`).first();
     await expect(roomLink).toBeVisible({ timeout: 30_000 });
@@ -184,7 +191,8 @@ test.describe('Invite directory sheet surfaces', () => {
 
     await test.step('members drawer invite entry', async () => {
       await roomLink.click();
-      const drawerInvite = page.locator('[aria-label="Invite people"]');
+      await page.getByRole('button', { name: 'Show Members', exact: true }).click();
+      const drawerInvite = page.getByRole('button', { name: 'Invite people', exact: true });
       await expect(drawerInvite).toBeVisible({ timeout: 30_000 });
       await drawerInvite.click();
       await verifyInviteDirectorySheet(page, 'members-drawer', fixture.mindUserId);
@@ -208,9 +216,8 @@ test.describe('Invite directory sheet surfaces', () => {
     await test.step('space page panel menu', async () => {
       const spaceTab = page.locator(`button[data-id="${fixture.spaceId}"]`).first();
       await spaceTab.click();
-      const panelHeader = page.locator(`header:has-text("${fixture.spaceName}")`).last();
-      await expect(panelHeader).toBeVisible({ timeout: 30_000 });
-      await panelHeader.locator('button').last().click();
+      const panel = page.getByRole('navigation', { name: fixture.spaceName, exact: true });
+      await panel.getByRole('button', { name: 'Space Options', exact: true }).click();
       await page.getByText('Invite', { exact: true }).first().click();
       await verifyInviteDirectorySheet(page, 'space-page-menu', fixture.mindUserId);
     });

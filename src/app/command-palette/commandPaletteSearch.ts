@@ -21,6 +21,7 @@ type SearchableCommandPaletteItem = {
   id: string;
   boost?: number;
   sortRank?: number;
+  recentVisitRank?: number;
 };
 
 /** One field a list is searched by. */
@@ -69,6 +70,8 @@ type MatchCommandPaletteSectionOptions<T extends SearchableCommandPaletteItem> =
    * it is the order.
    */
   ordered?: boolean;
+  /** On an empty dedicated tab, show every remembered visit ahead of unvisited rows. */
+  historyFirst?: boolean;
 };
 
 const userName = ({ isAgent, localpart }: CommandPaletteUserItem): string =>
@@ -307,6 +310,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   query,
   config,
   ordered = false,
+  historyFirst = false,
 }: MatchCommandPaletteSectionOptions<T>): CommandPaletteMatch<T>[] => {
   const words = typedWords(query, config.word);
   const unmarked = (item: T): CommandPaletteMatch<T> => ({ item, score: 0, marks: {} });
@@ -316,6 +320,10 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
     return [...items]
       .sort(
         (left, right) =>
+          (historyFirst
+            ? (left.recentVisitRank ?? Number.MAX_SAFE_INTEGER) -
+              (right.recentVisitRank ?? Number.MAX_SAFE_INTEGER)
+            : 0) ||
           (right.sortRank ?? 0) - (left.sortRank ?? 0) ||
           (right.boost ?? 0) - (left.boost ?? 0) ||
           compareId(left.id, right.id)

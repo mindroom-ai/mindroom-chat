@@ -22,6 +22,7 @@ import {
   matrixFetch,
   sendRoomMessage,
   sendStateEvent,
+  setAccountData,
 } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { showResolvedThreads } from '../helpers/threadOverview';
@@ -191,6 +192,13 @@ const seed = async (stack: AgentStack): Promise<World> => {
     `/rooms/${encodeURIComponent(stack.rooms.space)}/state/m.room.name/`,
     { accessToken: stack.tester.accessToken }
   );
+  await setAccountData(
+    stack.homeserver,
+    stack.tester.accessToken,
+    stack.tester.userId,
+    'io.mindroom.spaces',
+    { sidebar: [stack.rooms.space, plainSpace] }
+  );
   return {
     thread,
     approval,
@@ -352,7 +360,12 @@ const screens = (stack: AgentStack, seeded: World): Screen[] => {
       name: 'lobby',
       open: async (page) => {
         await go(page, `/${encodeURIComponent(seeded.plainSpace)}/lobby/`);
-        await expect(page.getByRole('button', { name: 'Add', exact: true }).first()).toBeVisible();
+        const drawer = page.getByRole('button', { name: 'Navigation', exact: true });
+        await drawer.click();
+        await expect(
+          page.getByRole('button', { name: `Add to ${seeded.plainSpaceName}`, exact: true })
+        ).toBeVisible();
+        await drawer.click();
       },
     },
     {

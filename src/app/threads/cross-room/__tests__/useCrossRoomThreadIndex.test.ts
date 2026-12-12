@@ -32,7 +32,7 @@ import {
   setPendingThreadTag,
 } from '../../tags/threadTagPending';
 import { setRoomEventPinned } from '../../../event-store/threads/threadPinning';
-import { buildSidebarThreadEntries } from '../../../sidebar/threads/threadNavCategoryUtils';
+import { partitionLiveThreadWorkflow } from '../../page/liveThreadWorkflow';
 import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
 import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../crossRoomThreadOrder';
@@ -787,6 +787,17 @@ describe('useCrossRoomThreadIndex', () => {
         renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
       });
       const entries = () => Array.from(store.get(crossRoomThreadIndexAtom).entries.values());
+      const liveRows = () => {
+        const indexed = entries();
+        return partitionLiveThreadWorkflow(
+          indexed,
+          new Map(),
+          undefined,
+          new Set(),
+          indexed[0]?.lastActivityTs ?? 0,
+          () => undefined
+        ).scoped;
+      };
       const syncPins = async (ids: string[]) => {
         await act(async () => {
           pins = new StateMatrixEvent({
@@ -802,7 +813,7 @@ describe('useCrossRoomThreadIndex', () => {
       try {
         await flushScheduledWork();
         expect(entries()[0]!.isResolved).toBe(true);
-        expect(buildSidebarThreadEntries(entries(), [])).toHaveLength(0);
+        expect(liveRows()).toHaveLength(0);
         if (source === 'sync') await syncPins(['$root']);
         else {
           await act(async () => {
@@ -813,12 +824,12 @@ describe('useCrossRoomThreadIndex', () => {
         expect(entries()[0]!.isResolved).toBe(false);
         expect(entries()[0]!.threadRecord.status.isResolved).toBe(false);
         expect(entries().filter((entry) => !entry.isResolved)).toHaveLength(1);
-        expect(buildSidebarThreadEntries(entries(), [])).toHaveLength(1);
+        expect(liveRows()).toHaveLength(1);
         await syncPins(['$root']);
         await syncPins([]);
         expect(entries()[0]!.isResolved).toBe(true);
         expect(entries().filter((entry) => !entry.isResolved)).toHaveLength(0);
-        expect(buildSidebarThreadEntries(entries(), [])).toHaveLength(0);
+        expect(liveRows()).toHaveLength(0);
       } finally {
         act(() => renderer.unmount());
       }

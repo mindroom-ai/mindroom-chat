@@ -186,6 +186,8 @@ const list = (page: Page) => page.getByTestId('resizable-page-nav');
 const roomRow = (page: Page, name: string) => list(page).getByRole('link', { name });
 const sectionButton = (page: Page, categoryId: string) =>
   list(page).locator(`[data-category-id="${categoryId}"]`);
+const sectionName = (page: Page, categoryId: string) =>
+  sectionButton(page, categoryId).locator('xpath=..').locator('button[data-space-focus]');
 const sectionContainer = (page: Page, categoryId: string) =>
   sectionButton(page, categoryId).locator('xpath=../..');
 const sectionRoomIds = (page: Page, categoryId: string) =>
@@ -252,7 +254,7 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
   await expectRooms(page, ALL_ROOMS);
 
   // An English sub-space header reads left to right in Arabic too.
-  const designText = sectionButton(page, designId).getByText(DESIGN, { exact: true });
+  const designText = sectionName(page, designId).getByText(DESIGN, { exact: true });
   expect(await designText.evaluate((element) => getComputedStyle(element).direction)).toBe('ltr');
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/subspace-sections-${engine}-${language ?? 'en'}.png` });
@@ -261,11 +263,11 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
   // Collapsing Research Group hides its rooms and shows the unread dot; Design Team has no unread.
   await sectionButton(page, researchId).click();
   await expect(sectionButton(page, researchId)).toHaveAttribute('aria-expanded', 'false');
-  await expect(sectionButton(page, researchId).locator('[data-unread]')).toHaveCount(1);
-  await expect(sectionButton(page, researchId)).toHaveAttribute('aria-label', new RegExp(RESEARCH));
+  await expect(sectionName(page, researchId).locator('[data-unread]')).toHaveCount(1);
+  await expect(sectionName(page, researchId)).toHaveAttribute('aria-label', new RegExp(RESEARCH));
   await sectionButton(page, designId).click();
   await expect(sectionButton(page, designId)).toHaveAttribute('aria-expanded', 'false');
-  await expect(sectionButton(page, designId).locator('[data-unread]')).toHaveCount(0);
+  await expect(sectionName(page, designId).locator('[data-unread]')).toHaveCount(0);
   await expectRooms(page, PARENT_ROOMS);
   if (SHOTS) {
     await page.screenshot({
@@ -277,7 +279,7 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
   await page.reload();
   await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
   await expect(sectionButton(page, researchId)).toHaveAttribute('aria-expanded', 'false');
-  await expect(sectionButton(page, researchId).locator('[data-unread]')).toHaveCount(1);
+  await expect(sectionName(page, researchId).locator('[data-unread]')).toHaveCount(1);
   await expect(sectionButton(page, designId)).toHaveAttribute('aria-expanded', 'false');
   await expectRooms(page, PARENT_ROOMS);
 

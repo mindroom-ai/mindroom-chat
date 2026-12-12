@@ -1,13 +1,15 @@
-import { useLayoutEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { sortRoomIdsByName } from '../../lib/nameOrder';
+import { EventTimeline, type Room } from 'matrix-js-sdk';
+import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useVisibleRooms } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { isOrdinaryRoom } from '../../matrix/state/useHomeRooms';
-import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
+import { getOrdinaryRooms } from '../../matrix/state/useHomeRooms';
+import { useOrderedSidebarSpaces } from '../../navigation/sidebarSpaces';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
@@ -27,10 +29,37 @@ import {
   useSpaceRoomDragMove,
 } from '../space/spaceSectionHelpers';
 import { getHomeSpaceSections } from '../../spaces/spaceRoomSections';
-import { buildSpaceSectionTree, collectShortcutRoomIds } from '../../spaces/spaceSectionTree';
+import {
+  buildSpaceSectionTree,
+  collectShortcutRoomIds,
+  type ShortcutRoomEntry,
+} from '../../spaces/spaceSectionTree';
+
+const BRIDGE_INFO_TYPES = ['m.bridge', 'uk.half-shot.bridge'];
+const SPACES_CATEGORY = makeNavCategoryId('home', 'spaces');
+const BRIDGES_CATEGORY = makeNavCategoryId('home', 'bridges');
+
+/** Standard/legacy bridge-info state on a space, not its display name, alias or members. */
+const hasSpaceBridgeInfo = (space: Room | undefined) => {
+  const state = space?.getLiveTimeline().getState(EventTimeline.FORWARDS);
+  return BRIDGE_INFO_TYPES.some((type) =>
+    state?.getStateEvents(type)?.some((event) => {
+      const { protocol, bridgebot } = event.getContent<{
+        protocol?: { id?: unknown };
+        bridgebot?: unknown;
+      }>();
+      return (
+        typeof protocol?.id === 'string' &&
+        protocol.id.trim().length > 0 &&
+        typeof bridgebot === 'string' &&
+        /^@[^:]+:.+/.test(bridgebot)
+      );
+    })
+  );
+};
 
 /**
- * Derives Home's unspaced Rooms list and rail-ordered Space sections from one `useRoomOrders`
+ * Derives Home's unspaced Rooms list and ordered Space sections from one `useRoomOrders`
  * subscription and one `useRoomActivityListener`.
  */
 export function useHomeRoomSections(selectedRoomId: string | undefined) {
@@ -40,7 +69,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const directRoomIds = useAtomValue(mDirectAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);
   const chatRooms = useAtomValue(chatRoomParentsAtom);
-  const { railSpaceIds, joinedSpaces } = useShownSidebarItems();
+  const { orderedSpaceIds, joinedSpaces } = useOrderedSidebarSpaces();
 
   const [closedCategories, setClosedCategories] = useAtom(useClosedNavCategoriesAtom());
   const onCategoryClick = useCategoryHandler(setClosedCategories, (id) => closedCategories.has(id));
@@ -50,11 +79,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const canEditSpace = useSpaceEditPermissions(joinedSpaceSet, joinedRoomSet);
 
   const allVisibleHomeRooms = useMemo(
-    () =>
-      sortRoomIdsByName(
-        client,
-        visibleRoomIds.filter((roomId) => isOrdinaryRoom(client, roomId, directRoomIds))
-      ),
+    () => sortRoomIdsByName(client, getOrdinaryRooms(client, visibleRoomIds, directRoomIds)),
     [client, visibleRoomIds, directRoomIds]
   );
 
@@ -62,25 +87,23 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     () =>
       getHomeSpaceSections(
         client,
-        railSpaceIds,
+        orderedSpaceIds,
         joinedRoomIds,
         visibleRoomIds,
         allVisibleHomeRooms,
         directRoomIds,
         roomToParents,
-        chatRooms,
-        canEditSpace
+        chatRooms
       ),
     [
       client,
-      railSpaceIds,
+      orderedSpaceIds,
       joinedRoomIds,
       visibleRoomIds,
       allVisibleHomeRooms,
       directRoomIds,
       roomToParents,
       chatRooms,
-      canEditSpace,
     ]
   );
 
@@ -202,6 +225,46 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   );
   useRoomActivityListener(trackedSections, bumpActivity);
 
+  const [bridgeVersion, bumpBridgeVersion] = useReducer((count: number) => count + 1, 0);
+  useStateEventCallback(
+    client,
+    useCallback(
+      (event) => {
+        if (!BRIDGE_INFO_TYPES.includes(event.getType())) return;
+        const roomId = event.getRoomId();
+        if (roomId && joinedSpaces.has(roomId)) {
+          bumpBridgeVersion();
+        }
+      },
+      [joinedSpaces]
+    )
+  );
+
+  const spaceGroups = useMemo(() => {
+    void bridgeVersion;
+    const ordinary: typeof sectionTree = [];
+    const bridges: typeof sectionTree = [];
+    sectionTree.forEach((node) => {
+      (hasSpaceBridgeInfo(joinedSpaces.get(node.section.spaceId)) ? bridges : ordinary).push(node);
+    });
+    return [
+      { id: SPACES_CATEGORY, nodes: ordinary, kind: 'spaces' as const },
+      { id: BRIDGES_CATEGORY, nodes: bridges, kind: 'bridges' as const },
+    ].flatMap(({ id, nodes, kind }) => {
+      if (kind === 'bridges' && nodes.length === 0) return [];
+      const closed = closedCategories.has(id);
+      return [
+        {
+          id,
+          closed,
+          kind,
+          roomIds: [...new Set(nodes.flatMap((node) => node.subtreeShownRoomIds))],
+          nodes,
+        },
+      ];
+    });
+  }, [bridgeVersion, sectionTree, joinedSpaces, closedCategories]);
+
   const shortcutRoomIds = useMemo(
     () =>
       collectShortcutRoomIds(
@@ -211,23 +274,27 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
             listedRoomIds: unspacedList.listedRoomIds,
             shownRoomIds: unspacedList.shownRoomIds,
           },
-          ...sectionTree,
+          ...spaceGroups.flatMap<ShortcutRoomEntry>(({ closed, nodes, roomIds }) =>
+            !closed
+              ? nodes
+              : [
+                  {
+                    closed,
+                    listedRoomIds:
+                      selectedRoomId && roomIds.includes(selectedRoomId) ? [selectedRoomId] : [],
+                    shownRoomIds: roomIds,
+                  },
+                ]
+          ),
         ],
         selectedRoomId
       ),
-    [
-      roomsClosed,
-      unspacedList.listedRoomIds,
-      unspacedList.shownRoomIds,
-      sectionTree,
-      selectedRoomId,
-    ]
+    [roomsClosed, unspacedList, spaceGroups, selectedRoomId]
   );
 
   return {
     allVisibleHomeRooms,
     unspaced: unspacedByName,
-    closedCategories,
     roomsCategoryId,
     roomsClosed,
     unspacedShownRoomIds: unspacedList.shownRoomIds,
@@ -236,6 +303,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     roomOrder,
     sections,
     sectionTree,
+    spaceGroups,
     shortcutRoomIds,
     onCategoryClick,
     onReorder: roomOrders.save,

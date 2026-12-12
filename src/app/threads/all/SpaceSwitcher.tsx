@@ -20,7 +20,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import { SpaceAvatar } from '../../avatars/SpaceAvatar';
 import { THREADS_PATH } from '../../routes/paths';
 import type { AllThreadsScope } from './roomCatalog';
-import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
+import { useOrderedSidebarSpaces } from '../../navigation/sidebarSpaces';
 import { getOrderedSpaceEntries } from '../../navigation/spaceRoomSections';
 import * as css from './SpaceThreads.css';
 
@@ -58,7 +58,7 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
   const authenticated = useMediaAuthentication();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);
-  const { railSpaceIds, joinedSpaces } = useShownSidebarItems();
+  const { orderedSpaceIds, joinedSpaces } = useOrderedSidebarSpaces();
   const [anchor, setAnchor] = useState<RectCords>();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -93,7 +93,9 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
         variant="Surface"
         fill={checked ? 'Soft' : 'None'}
         style={
-          indent > 0 ? { paddingInlineStart: `calc(${config.space.S200} + ${indent}px)` } : undefined
+          indent > 0
+            ? { paddingInlineStart: `calc(${config.space.S200} + ${indent}px)` }
+            : undefined
         }
         before={
           room ? (
@@ -161,7 +163,7 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
               <div className={css.SpaceSwitcherScroll}>
                 {radioRow()}
                 {/* Read while open so renamed (sub)spaces have fresh names and order. */}
-                {getOrderedSpaceEntries(mx, railSpaceIds, joinedRoomIds, roomToParents).map(
+                {getOrderedSpaceEntries(mx, orderedSpaceIds, joinedRoomIds, roomToParents).map(
                   ({ spaceId, depth }) => radioRow(spaceId, depth)
                 )}
               </div>

@@ -24,8 +24,7 @@ import {
   pinSpaceToSidebar,
   unpinSpaceFromSidebar,
   useSavedSidebarItems,
-  useTopLevelSpaceIds,
-} from './sidebarSpaces';
+} from '../navigation/sidebarSpaces';
 
 const AddExistingModal = lazy(() =>
   import('./AddExistingModal').then((module) => ({ default: module.AddExistingModal }))
@@ -188,26 +187,34 @@ export function SpaceAddMenuEntries({
   );
 }
 
-/** Pin/Unpin sidebar toggle for a sub-space; mounts only while its menu is open. */
-function PinToggleMenuEntry({ spaceId, onClose }: { spaceId: string; onClose: () => void }) {
+/** Pin or unpin a space independently of its membership or its position in Home. */
+export function SpaceRailShortcutMenuEntry({
+  spaceId,
+  onClose,
+  unpinOnly = false,
+}: {
+  spaceId: string;
+  onClose: () => void;
+  unpinOnly?: boolean;
+}) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const savedItems = useSavedSidebarItems();
-  const topLevelSpaces = useTopLevelSpaceIds();
-  const pinned = isSpaceInSidebar(savedItems, spaceId);
+  const pinned = unpinOnly || isSpaceInSidebar(savedItems, spaceId);
+  const label = pinned
+    ? unpinOnly
+      ? t('sharedUi.spaceTabs.unpin')
+      : t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')
+    : t('featureUi.lobby.hierarchyItemMenu.pinToSidebar');
 
   return (
     <MenuEntry
-      label={
-        pinned
-          ? t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')
-          : t('featureUi.lobby.hierarchyItemMenu.pinToSidebar')
-      }
+      label={label}
       icon={Icons.Pin}
       onSelect={() => {
         onClose();
         if (pinned) void unpinSpaceFromSidebar(client, spaceId);
-        else void pinSpaceToSidebar(client, spaceId, topLevelSpaces);
+        else void pinSpaceToSidebar(client, spaceId);
       }}
     />
   );
@@ -226,8 +233,8 @@ export type SpaceMenuGroupsProps = {
   showOverview?: boolean;
   /**
    * Optional sidebar pin action in the main group:
-   * - `'toggle'` shows Pin to Sidebar / Unpin from Sidebar (sub-space sections)
-   * - `'unpin'` shows Unpin (a pinned sub-space tab on the left rail)
+   * - `'toggle'` shows Pin to Sidebar / Unpin from Sidebar (space lists and headers)
+   * - `'unpin'` shows Unpin (the space already has a shortcut on the icon rail)
    */
   pinMode?: 'toggle' | 'unpin';
   /** When set, includes `Remove from {{parentName}}` targeting the immediate parent space. */
@@ -315,15 +322,11 @@ export function SpaceMenuGroups({
             openSpaceSettings(space.roomId);
           }}
         />
-        {pinMode === 'toggle' && <PinToggleMenuEntry spaceId={space.roomId} onClose={onClose} />}
-        {pinMode === 'unpin' && (
-          <MenuEntry
-            label={t('sharedUi.spaceTabs.unpin')}
-            icon={Icons.Pin}
-            onSelect={() => {
-              onClose();
-              void unpinSpaceFromSidebar(client, space.roomId);
-            }}
+        {pinMode && (
+          <SpaceRailShortcutMenuEntry
+            spaceId={space.roomId}
+            onClose={onClose}
+            unpinOnly={pinMode === 'unpin'}
           />
         )}
       </MenuGroup>

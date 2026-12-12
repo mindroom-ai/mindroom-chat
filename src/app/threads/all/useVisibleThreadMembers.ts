@@ -12,12 +12,14 @@ export const useVisibleThreadMembers = ({
   activeRoomIds,
   paused,
   hydrateForSearch,
+  hydrateForPeople,
 }: {
   mx: MatrixClient;
   rooms: readonly ThreadRoomItem[];
   activeRoomIds: readonly string[];
   paused: boolean;
   hydrateForSearch: boolean;
+  hydrateForPeople: boolean;
 }) => {
   const countsRef = useRef<Map<string, number>>(new Map());
   const [mountedRoomIds, setMountedRoomIds] = useState<readonly string[]>(NO_ROOMS);
@@ -43,8 +45,8 @@ export const useVisibleThreadMembers = ({
       } else counts.set(id, remaining);
     };
   }, []);
-  const [hydratePeople, setHydratePeople] = useState(false);
-  const hydratePeopleRooms = useCallback(() => setHydratePeople(true), []);
+  const [peopleOpened, setPeopleOpened] = useState(false);
+  const hydratePeopleRooms = useCallback(() => setPeopleOpened(true), []);
   const memberLookupRooms = useMemo(() => {
     const active = new Set(activeRoomIds);
     return [
@@ -55,10 +57,18 @@ export const useVisibleThreadMembers = ({
   const ids = useMemo(() => {
     if (paused) return NO_ROOMS;
     if (hydrateForSearch) return activeRoomIds;
-    return hydratePeople
+    return hydrateForPeople && peopleOpened
       ? [...mountedRoomIds, ...memberLookupRooms.map((room) => room.roomId)]
       : mountedRoomIds;
-  }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRoomIds, paused]);
+  }, [
+    activeRoomIds,
+    hydrateForPeople,
+    hydrateForSearch,
+    memberLookupRooms,
+    mountedRoomIds,
+    paused,
+    peopleOpened,
+  ]);
   const loadedMembersVersion = useLoadedRoomMembers(mx, ids);
   return { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted };
 };

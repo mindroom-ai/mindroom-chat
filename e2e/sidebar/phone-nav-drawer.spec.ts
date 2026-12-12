@@ -8,6 +8,7 @@ import {
   matrixFetch,
   registerAgentAccount,
   sendRoomMessage,
+  setAccountData,
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { PHONE_SHEET_RADIUS, borderWidthsOf, cornersOf } from '../helpers/cardCorners';
@@ -90,6 +91,9 @@ const seed = async (engine: Engine, test = 'main'): Promise<Seed> => {
   const space = await createPrivateSpace(HOMESERVER, token, { name: 'Field Trips', topic: '' });
   const bus = await create('Bus Schedule');
   await addRoomToSpace(HOMESERVER, token, space, bus);
+  await setAccountData(HOMESERVER, token, reader.user_id, 'io.mindroom.spaces', {
+    sidebar: [space],
+  });
   return { username, garden, gardenRoot, harbor, space, bus };
 };
 

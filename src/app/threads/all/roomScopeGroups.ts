@@ -36,18 +36,18 @@ export type RoomScopeGroups = {
   roomIdsByRule: ReadonlyMap<ScopeRuleId, readonly string[]>;
 };
 
-/** Display order follows the rail and its DFS branches; rule membership follows the full DAG. */
+/** Display order follows the full ordered space tree; rule membership follows the full DAG. */
 export const buildRoomScopeGroups = ({
   mx,
   spaceId,
-  railSpaceIds,
+  orderedSpaceIds,
   visibleRoomIds,
   parents,
   rooms,
 }: {
   mx: MatrixClient;
   spaceId?: string;
-  railSpaceIds: readonly string[];
+  orderedSpaceIds: readonly string[];
   visibleRoomIds: readonly string[];
   parents: RoomToParents;
   rooms: readonly ThreadRoomItem[];
@@ -61,7 +61,7 @@ export const buildRoomScopeGroups = ({
   };
   const orderedSpaces = getOrderedSpaceEntries(
     mx,
-    spaceId ? [spaceId] : railSpaceIds,
+    spaceId ? [spaceId] : orderedSpaceIds,
     visibleRoomIds,
     parents
   );
@@ -96,7 +96,9 @@ export const buildRoomScopeGroups = ({
     return option;
   };
   const spaces: ScopeOption[] = attachSpaceSectionNodes(sections).map(buildSpace);
-  const groups = SCOPE_GROUP_IDS.map((id) => add<ScopeCategory>({ id, kind: 'group', children: [] }));
+  const groups = SCOPE_GROUP_IDS.map((id) =>
+    add<ScopeCategory>({ id, kind: 'group', children: [] })
+  );
   const [unspaced, directs, agents] = groups;
   const sortedRooms = [...rooms].sort((a, b) => a.name.localeCompare(b.name));
   sortedRooms.forEach((item) => {
