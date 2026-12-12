@@ -444,6 +444,7 @@ describe('thread involvement and agent attribution with SDK events', () => {
     expect(entry()).toMatchObject({
       isForUser: true,
       indexedEventIds: expect.arrayContaining(['$caption']),
+      searchableText: expect.stringContaining('manifest.txt labels.txt'),
       threadRecord: {
         presentation: { rootPreviewText: 'Review the manifest', replyParticipantIds: [] },
         status: { replyCount: 1, displayedReplyCount: 0 },

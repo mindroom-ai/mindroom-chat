@@ -1,4 +1,4 @@
-import { createRoomSubmissionCaptionLookup } from './submissionGroups';
+import { createRoomSubmissionMemberLookup, isRoomSubmissionUpload } from './submissionGroups';
 import { projectThreadSubmission } from './submissionCounts';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -73,7 +73,7 @@ type BuildThreadRecordOptions = {
   fallbackLastSenderId?: string;
   fallbackMessageCount?: number;
   cachedSubmissionEvents?: readonly MatrixEvent[];
-  roomSubmissionCaption?: MatrixEvent;
+  roomSubmissionMembers?: readonly MatrixEvent[];
   fallbackLastActivityTs?: number;
   fallbackParticipantIds?: string[];
   threadResolution?: ThreadResolutionLike;
@@ -272,7 +272,7 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   Object.is(left.fallbackLatestReplyTs, right.fallbackLatestReplyTs) &&
   Object.is(left.fallbackMessageCount, right.fallbackMessageCount) &&
   left.cachedSubmissionEvents === right.cachedSubmissionEvents &&
-  left.roomSubmissionCaption === right.roomSubmissionCaption &&
+  sameOption(left.roomSubmissionMembers, right.roomSubmissionMembers) &&
   Object.is(left.fallbackLastActivityTs, right.fallbackLastActivityTs) &&
   left.isStreaming === right.isStreaming &&
   left.bundledPreviews === right.bundledPreviews &&
@@ -430,7 +430,7 @@ export const buildThreadRecord = ({
   fallbackLastSenderId,
   fallbackMessageCount,
   cachedSubmissionEvents,
-  roomSubmissionCaption,
+  roomSubmissionMembers,
   fallbackLastActivityTs,
   fallbackParticipantIds,
   threadResolution,
@@ -497,7 +497,7 @@ export const buildThreadRecord = ({
     replyEvents: visibleReplyEvents,
     cachedReplies: cachedVisibleSubmissionEvents,
     bundledPreviews,
-    roomSubmissionCaption,
+    roomSubmissionMembers,
   });
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
@@ -524,7 +524,15 @@ export const buildThreadRecord = ({
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
   const rootSenderId = resolvedThreadRootEvent?.getSender();
-  const { rootChildIds, rootCaption, observations: observedReplies } = submission;
+  const { rootChildIds, rootCaption, rootAttachments, observations: observedReplies } = submission;
+  const attachmentNames = [
+    ...rootAttachments,
+    ...(roomSubmissionMembers?.filter(isRoomSubmissionUpload) ?? []),
+  ].flatMap((event) => {
+    const { filename, body } = event.getContent();
+    const name: unknown = typeof filename === 'string' ? filename : body;
+    return typeof name === 'string' && name ? [name] : [];
+  });
   const displayedReplies = visibleReplyEvents.filter((event) => !rootChildIds.has(event.getId()));
   // A persisted writer projection may predate submission folding. Keep the root author as
   // a participant in the whole conversation, but not as a replier without a known real reply.
@@ -637,6 +645,7 @@ export const buildThreadRecord = ({
     rootEventId: resolvedThreadRootEvent?.getId(),
     presentation: {
       ...presentation,
+      ...(attachmentNames.length && { attachmentNames }),
       primarySummaryText: getThreadPrimarySummaryText(presentation),
       recentThreadSummaryText:
         presentation.summaryText ??
@@ -709,7 +718,7 @@ export const buildThreadRecordMap = ({
   const roomSources = getRoomSources(room);
   const builtAt = reuse?.changes.count ?? 0;
   const pass = reuse?.pass;
-  const getRoomSubmissionCaption = createRoomSubmissionCaptionLookup(room);
+  const getRoomSubmissionMembers = createRoomSubmissionMemberLookup(room);
   const standing = (
     held: ThreadRecord | undefined,
     threadRootId: string,
@@ -724,8 +733,9 @@ export const buildThreadRecordMap = ({
       !heldFrom ||
       (fromBeside && pass !== undefined && heldFrom.pass !== pass) ||
       !unchangedSince(reuse.changes, threadRootId, heldFrom.builtAt) ||
-      (options.roomSubmissionCaption &&
-        !unchangedSince(reuse.changes, options.roomSubmissionCaption.getId()!, heldFrom.builtAt)) ||
+      options.roomSubmissionMembers?.some(
+        (event) => !unchangedSince(reuse.changes, event.getId()!, heldFrom.builtAt)
+      ) ||
       !sameRoomSources(heldFrom.roomSources, roomSources) ||
       heldFrom.seenOnDevice !== seenOnDevice ||
       !sameOptions(heldFrom.options, options)
@@ -757,7 +767,7 @@ export const buildThreadRecordMap = ({
           room,
           threadRootId,
           threadRootEvent,
-          roomSubmissionCaption: getRoomSubmissionCaption(
+          roomSubmissionMembers: getRoomSubmissionMembers(
             threadRootEvent ?? room.getThread(threadRootId)?.rootEvent
           ),
           summaryInfo: summaryMap?.get(threadRootId),

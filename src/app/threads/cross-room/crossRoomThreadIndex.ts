@@ -1,5 +1,5 @@
 import {
-  createRoomSubmissionCaptionLookup,
+  createRoomSubmissionMemberLookup,
   distinctSubmissionEvents,
 } from '../../event-store/threads/submissionGroups';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
@@ -271,12 +271,12 @@ export const createCrossRoomThreadEntrySnapshot = (
 ) => {
   const tags = getRoomThreadTagSnapshotMap(room);
   const activeRunThreads = roomActiveRuns(room).threads;
-  const getRoomSubmissionCaption = createRoomSubmissionCaptionLookup(room);
+  const getRoomSubmissionMembers = createRoomSubmissionMemberLookup(room);
   return (threadRootId: string) => ({
     tagSnapshot: tags.get(threadRootId) ?? null,
     scheduledStatus: getThreadScheduledStatus(schedules, threadRootId),
     activeRunThreads,
-    getRoomSubmissionCaption,
+    getRoomSubmissionMembers,
   });
 };
 
@@ -290,7 +290,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   scheduledStatus,
   activeRunThreads,
   cachedSubmissionEvents,
-  getRoomSubmissionCaption,
+  getRoomSubmissionMembers,
 }: {
   room: Room;
   threadRootId: string;
@@ -302,7 +302,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
   cachedSubmissionEvents?: readonly MatrixEvent[];
-  getRoomSubmissionCaption?: ReturnType<typeof createRoomSubmissionCaptionLookup>;
+  getRoomSubmissionMembers?: ReturnType<typeof createRoomSubmissionMemberLookup>;
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
   const resolvedRootEvent =
@@ -315,14 +315,14 @@ export const buildCrossRoomThreadIndexEntry = ({
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
   const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
-  const roomSubmissionCaption = getRoomSubmissionCaption?.(resolvedRootEvent);
+  const roomSubmissionMembers = getRoomSubmissionMembers?.(resolvedRootEvent);
   const record = buildThreadRecord({
     room,
     threadRootId,
     threadRootEvent: resolvedRootEvent,
     bundledPreviews,
     cachedSubmissionEvents,
-    roomSubmissionCaption,
+    roomSubmissionMembers,
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
@@ -352,7 +352,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     visibleReplies,
     bundledPreviews,
     cachedSubmissionEvents,
-    roomSubmissionCaption,
+    roomSubmissionMembers,
     replyCount: record.status.replyCount,
   });
   const threadRecord = {
@@ -390,7 +390,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   const rootEventId = resolvedRootEvent?.getId?.() ?? threadRecord.rootEventId;
   if (rootEventId) indexedEventIds.add(rootEventId);
   // Keep member IDs in the reverse index for invalidation and navigation, not as extra replies.
-  [...visibleReplies, rootCaption].forEach((event) => {
+  [...visibleReplies, rootCaption, ...(roomSubmissionMembers ?? [])].forEach((event) => {
     const eventId = event?.getId?.();
     if (eventId) indexedEventIds.add(eventId);
   });

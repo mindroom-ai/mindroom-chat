@@ -217,10 +217,24 @@ export const createRoomSubmissionMemberLookup = (room: Room) => {
   };
 };
 
-export const createRoomSubmissionCaptionLookup = (room: Room) => {
+export const getSubmissionCaption = (members: readonly MatrixEvent[] | undefined) =>
+  members?.find((event) => submissionMember(event)?.caption);
+
+export const getRoomSubmissionPeerAnchors = (
+  room: Room,
+  roots: ReadonlyMap<string, MatrixEvent> | undefined,
+  pinnedIds: readonly string[] = []
+) => {
+  const anchors = new Map<string, string>();
+  if (!roots?.size) return anchors;
   const membersFor = createRoomSubmissionMemberLookup(room);
-  return (root: MatrixEvent | undefined) =>
-    membersFor(root)?.find((event) => submissionMember(event)?.caption);
+  for (const [anchorId, event] of roots) {
+    for (const member of membersFor(event) ?? []) {
+      const id = member.getId()!;
+      if (roots.has(id) && !pinnedIds.includes(id)) anchors.set(id, anchorId);
+    }
+  }
+  return anchors;
 };
 
 export const getRootSubmissionGroup = (

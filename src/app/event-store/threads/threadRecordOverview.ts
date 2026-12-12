@@ -193,9 +193,30 @@ export const sortThreadRecordRootIds = (
   });
 };
 
+export const hasIndependentThreadControls = (record: ThreadRecord | undefined): boolean => {
+  const { replyCount, isIgnored, tags, scheduledTaskCount } = record?.status ?? {};
+  return !!(replyCount || isIgnored || tags?.length || scheduledTaskCount);
+};
+
+/** A peer remains reachable when its anchor is absent, or it has independent replies or controls. */
+export const foldRoomSubmissionPeerIds = (
+  ids: string[],
+  recordMap: ReadonlyMap<string, ThreadRecord>,
+  peerAnchors: ReadonlyMap<string, string> | undefined
+): string[] => {
+  if (!peerAnchors?.size) return ids;
+  const shown = new Set(ids);
+  return ids.filter((id) => {
+    const anchor = peerAnchors.get(id);
+    if (!anchor || !shown.has(anchor)) return true;
+    return hasIndependentThreadControls(recordMap.get(id));
+  });
+};
+
 export const resolveThreadRecordOverviewRootIds = ({
   threadRootIds,
   pinnedThreadRootIds = [],
+  submissionPeerAnchors,
   threadFilterState,
   searchQuery,
   displayName,
@@ -208,6 +229,7 @@ export const resolveThreadRecordOverviewRootIds = ({
 }: {
   threadRootIds: string[];
   pinnedThreadRootIds?: string[];
+  submissionPeerAnchors?: ReadonlyMap<string, string>;
   threadFilterState: ThreadFilterState;
   searchQuery: string;
   displayName?: (id: string) => string | undefined;
@@ -236,9 +258,10 @@ export const resolveThreadRecordOverviewRootIds = ({
     recordMap,
     displayName
   );
-  const pins = [...new Set(pinnedThreadRootIds)].filter((id) => matchingIds.includes(id));
+  const visibleIds = foldRoomSubmissionPeerIds(matchingIds, recordMap, submissionPeerAnchors);
+  const pins = [...new Set(pinnedThreadRootIds)].filter((id) => visibleIds.includes(id));
   const prependPins = (ids: string[]) => [...pins, ...ids.filter((id) => !pins.includes(id))];
-  const filteredIds = prependPins(matchingIds);
+  const filteredIds = prependPins(visibleIds);
   const liveOrderedIds = prependPins(
     sortThreadRecordRootIds(
       filteredIds,

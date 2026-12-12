@@ -54,6 +54,8 @@ import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
+import { createRoomSubmissionMemberLookup } from '../event-store/threads/submissionGroups';
+import { hasIndependentThreadControls } from '../event-store/threads/threadRecordOverview';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { classicRepliesForReceipt, sentBefore } from './roomTimelineClassicRows';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
@@ -122,6 +124,7 @@ export function RoomRowsTimeline({
   const {
     threadFilteredEvents: loadedRoomRows,
     threadFilteredEventEntries: loadedRoomEntries,
+    overviewTransportEvents,
     readUptoAbsoluteIndex,
     activeTimelineRange: stateRange,
     naturalHiddenThreadRootIds,
@@ -347,10 +350,42 @@ export function RoomRowsTimeline({
     fetchMissing: !showThreadRepliesInRoom,
   });
   const detachedBefore = showThreadRepliesInRoom ? sentBefore : undefined;
-  const submissionEvidence = useMemo(
-    () => projectSubmissionEvidence(loadedRoomRows, rootChildren, detachedBefore),
-    [loadedRoomRows, rootChildren, detachedBefore]
+  const { normalThreadRecordMap, pinnedEventIds } = threadIndex;
+  const hasOwnOverviewControls = useCallback(
+    (id: string) =>
+      pinnedEventIds.includes(id) || hasIndependentThreadControls(normalThreadRecordMap.get(id)),
+    [normalThreadRecordMap, pinnedEventIds]
   );
+  const submissionEvidence = useMemo(() => {
+    if (!overviewTransportEvents)
+      return projectSubmissionEvidence(loadedRoomRows, rootChildren, detachedBefore);
+    // A filtered overview can show the opening without listing each part as a root.
+    const selected = new Set(loadedRoomRows.map((event) => event.getId()));
+    const available = new Set(overviewTransportEvents.map((event) => event.getId()));
+    const membersFor = createRoomSubmissionMemberLookup(room);
+    const peers = loadedRoomRows
+      .flatMap((event) => membersFor(event) ?? [])
+      .filter((member) => {
+        const id = member.getId()!;
+        return available.has(id) && !selected.has(id) && !hasOwnOverviewControls(id);
+      });
+    const transport = projectSubmissionEvidence(
+      overviewTransportEvents,
+      rootChildren,
+      detachedBefore
+    );
+    return {
+      ...projectSubmissionEvidence(loadedRoomRows, [...rootChildren, ...peers], detachedBefore),
+      transportEvents: transport.events,
+    };
+  }, [
+    loadedRoomRows,
+    overviewTransportEvents,
+    rootChildren,
+    detachedBefore,
+    room,
+    hasOwnOverviewControls,
+  ]);
   const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
     events: submissionEvidence.events,
     // Unlike thread row content, this getter has no revision for in-place SDK changes.
@@ -503,9 +538,13 @@ export function RoomRowsTimeline({
     (event: MatrixEvent) => {
       const id = event.getId();
       if (!id || (event.threadRootId && event.threadRootId !== id)) return false;
-      return (getKnownThreadReplyCount(event) ?? 0) > 0 || hasRoomThreadReplies(id);
+      return (
+        (getKnownThreadReplyCount(event) ?? 0) > 0 ||
+        hasRoomThreadReplies(id) ||
+        (!!overviewTransportEvents && hasOwnOverviewControls(id))
+      );
     },
-    [hasRoomThreadReplies]
+    [hasRoomThreadReplies, hasOwnOverviewControls, overviewTransportEvents]
   );
   const submissionGroups = useSubmissionMessageGroups(
     useMemo(

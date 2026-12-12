@@ -104,6 +104,67 @@ describe('resolveThreadIndexSnapshot', () => {
     expect(snapshot.normalOverviewOrdering.filteredIds).toEqual(expected);
   });
 
+  it('folds only loaded overview peers with a matching anchor, leaving pins and real threads', async () => {
+    const fixture = new Room(room.roomId, room.client, userId);
+    const message = (id: string, msgtype = 'm.file', send = 'upload') =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: fixture.roomId,
+        sender: userId,
+        type: 'm.room.message',
+        origin_server_ts: Date.now(),
+        content: { msgtype, body: id, [SUBMISSION_CONTENT_KEY]: { id: send, more: true } },
+      });
+    const anchor = message('$anchor');
+    const peer = message('$peer');
+    const caption = message('$caption', 'm.text');
+    const pinned = message('$pinned');
+    const independent = message('$independent');
+    const unrelated = message('$unrelated', 'm.file', 'other-send');
+    const detached = message('$detached');
+    await fixture.addLiveEvents([anchor, peer, caption, pinned, independent, unrelated], {
+      addToState: false,
+    });
+    const events = new Map(
+      [anchor, peer, caption, pinned, independent, unrelated, detached].map((event) => [
+        event.getId()!,
+        event,
+      ])
+    );
+    const ids = [...events.keys()];
+    const records = new Map(ids.map((id) => [id, makeRecord(id)]));
+    records.get('$independent')!.status.replyCount = 1;
+    const resolve = (freeText = '', compactViewRequested = true) =>
+      resolveThreadIndexSnapshot({
+        room: fixture,
+        threadId: undefined,
+        compactViewRequested,
+        visibleThreadRootIds: ids,
+        compactThreadRootIds: ids,
+        compactThreadRootEventMap: events,
+        pinnedThreadRootIds: ['$pinned'],
+        normalThreadRecordMap: records,
+        compactThreadRecordMap: records,
+        threadFilterState: makeFilterState({ freeText }),
+        fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+        threadSortFreezeState: null,
+        threadSortControlSignature: '',
+        focusedRoomOverviewRequested: false,
+        focusedRoomOverviewRootId: undefined,
+      });
+    expect(resolve().overviewThreadRootIds).toEqual([
+      '$pinned',
+      '$anchor',
+      '$independent',
+      '$unrelated',
+      '$detached',
+    ]);
+    expect(resolve().totalThreadCount).toBe(5);
+    expect(resolve('$peer').overviewThreadRootIds).toEqual(['$peer']);
+    expect(resolve('', false).normalOverviewOrdering.filteredIds).toHaveLength(5);
+    expect(resolve('$peer', false).normalOverviewOrdering.filteredIds).toEqual(['$peer']);
+  });
+
   it('admits a root to room For Me when its available opening caption mentions me', () => {
     const rootId = '$upload';
     const sender = '@bob:example.org';

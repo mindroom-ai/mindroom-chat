@@ -32,6 +32,7 @@ import {
   computeThreadRecordStatusCounts,
   countIgnoredThreadRecords,
   getThreadRecordActivityTs,
+  foldRoomSubmissionPeerIds,
   computeThreadRecordTagCounts,
   resolveThreadRecordOverviewRootIds,
 } from '../../event-store/threads/threadRecordOverview';
@@ -41,6 +42,7 @@ import {
   type FetchedRelationOverviewUpdateOptions,
 } from './threadOverviewCacheHydration';
 import { createThreadForMeMatcher } from '../../event-store/threads/threadInvolvement';
+import { getRoomSubmissionPeerAnchors } from '../../event-store/threads/submissionGroups';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
@@ -343,12 +345,19 @@ export const resolveThreadIndexSnapshot = ({
     now,
   };
   const showCompactRoomView = compactViewRequested && compactThreadRootIds.length > 0;
+  // Outside Compact the root event map already aliases the normal room source.
+  const submissionPeerAnchors = getRoomSubmissionPeerAnchors(
+    room,
+    compactThreadRootEventMap,
+    pinnedThreadRootIds
+  );
   const threadRecordMap = showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap;
   const normalOverviewOrdering = threadId
     ? EMPTY_ORDERING
     : resolveThreadRecordOverviewRootIds({
         ...overviewOptions,
         threadRootIds: visibleThreadRootIds,
+        submissionPeerAnchors,
         recordMap: normalThreadRecordMap,
       });
 
@@ -369,6 +378,7 @@ export const resolveThreadIndexSnapshot = ({
           ...overviewOptions,
           threadRootIds: compactThreadRootIds,
           pinnedThreadRootIds,
+          submissionPeerAnchors,
           recordMap: compactThreadRecordMap,
         });
   const roomOverviewOrderActive = roomThreadFilterActive || showCompactRoomView;
@@ -382,10 +392,13 @@ export const resolveThreadIndexSnapshot = ({
       : [];
   const rootIds = showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds;
   const ignoredCount = countIgnoredThreadRecords(rootIds, threadRecordMap);
-  const countThreadRootIds =
+  const countThreadRootIds = foldRoomSubmissionPeerIds(
     ignoredCount > 0 && effectiveIgnoredFilter(threadFilterState) === 'exclude'
       ? rootIds.filter((id) => !threadRecordMap.get(id)?.status.isIgnored)
-      : rootIds;
+      : rootIds,
+    threadRecordMap,
+    submissionPeerAnchors
+  );
 
   return {
     showCompactRoomView,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { sendComposerFiles } from '../helpers/composerFiles';
+import { COMPACT_VIEW } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import { seedSettings } from '../helpers/designChoices';
 import {
@@ -10,13 +11,16 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import {
+  createDefaultThreadFilterState,
   joinRoom,
   matrixFetch,
   redactEvent,
+  registerAgentAccount,
   seedRoomOverviewState,
   sendReaction,
   sendRoomMessage,
 } from '../helpers/matrix';
+import { toggleRoomView } from '../helpers/roomViewSwitch';
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAQklEQVR4nO3OMQ0AIBAAsRfMhmWE4IJjaFIBnbXPVyYfCAkJCdUDISEhoXogJCQkVA+EhISE6oGQkJBQPRASEnrsAoyv2+L3888UAAAAAElFTkSuQmCC',
@@ -41,14 +45,15 @@ const start = async (
   seed?: (
     roomId: string,
     writer: Awaited<ReturnType<typeof registerDisposableUser>>
-  ) => Promise<void>
+  ) => Promise<void>,
+  filterState?: Parameters<typeof seedRoomOverviewState>[0]['filterState']
 ) => {
   const writer = await registerDisposableUser(`one_send_${randomUUID()}`, 'one-send-password');
   const roomId = await createRoom(HOMESERVER, writer.accessToken, { name: 'Shipment review' });
   await seed?.(roomId, writer);
   await seedSettings(page, { mediaAutoLoad: true });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...writer });
-  await seedRoomOverviewState({ page, roomId, userId: writer.userId, viewMode });
+  await seedRoomOverviewState({ page, roomId, userId: writer.userId, viewMode, filterState });
   const roomPath = `/home/${encodeURIComponent(roomId)}`;
   await page.goto(roomPath);
   await expect(editor(composer(page, 'room'))).toBeVisible({ timeout: 60_000 });
@@ -702,4 +707,97 @@ test('a Classic caption with its own thread stays reachable in the threaded room
   await expect(captionRow).toContainText(caption);
   await captionRow.locator(`button[data-thread-root-id="${captionId}"]`).click();
   await expect(page.getByTestId('thread-column').getByText(answer, { exact: true })).toBeVisible();
+});
+
+test.describe('room overviews', () => {
+  const caption = 'Photographs for the shipment';
+  const sendPhotos = (page: Page) =>
+    sendComposerFiles(
+      page,
+      composer(page, 'room'),
+      [image('first.png'), image('second.png')],
+      caption
+    );
+  const roomGroup = (page: Page) =>
+    page.locator(roomRows).locator(group).filter({ hasText: caption });
+
+  test('Last Reply orders Classic submissions, not the files within them', async ({ page }) => {
+    await start(
+      page,
+      'classic',
+      async (id, author) => {
+        const agent = await registerAgentAccount(HOMESERVER, 'shipment');
+        await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(id)}/invite`, {
+          accessToken: author.accessToken,
+          method: 'POST',
+          body: JSON.stringify({ user_id: agent.userId }),
+        });
+        await joinRoom(HOMESERVER, agent.accessToken, id);
+      },
+      createDefaultThreadFilterState()
+    );
+    await sendPhotos(page);
+    const content = roomGroup(page);
+    await expect(content.locator(files)).toHaveCount(2);
+    const rootId = await inRow(content).getAttribute('data-message-id');
+    await toggleRoomView(page);
+    await toggleRoomView(page);
+    await page.getByRole('button', { name: 'Natural', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Last Reply', exact: true })).toBeVisible();
+    await expect(page.locator('[data-thread-count]')).toHaveText('1');
+    const row = inRow(content);
+    const roomFiles = content.locator(files).locator('img[alt]');
+    await expect
+      .poll(() => roomFiles.evaluateAll((images) => images.map((img) => img.getAttribute('alt'))))
+      .toEqual(['first.png', 'second.png']);
+    await expect(row).toHaveAttribute('data-message-id', rootId!);
+    await row.hover();
+    await row.getByRole('button', { name: 'Reply in Thread', exact: true }).click();
+    const column = page.getByTestId('thread-column');
+    await expect(column.locator(group).locator(files)).toHaveCount(2);
+    expect(new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
+    await column.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Search threads', exact: true }).click();
+    const search = page.getByRole('textbox', { name: 'Search threads', exact: true });
+    await search.fill('nothing matches this');
+    await expect(row).toHaveCount(0);
+    await search.fill('second.png');
+    await expect(content.locator(files)).toHaveCount(2);
+  });
+
+  test('Compact has one card for a loaded Classic submission', async ({ page }) => {
+    await start(page, 'classic');
+    await sendPhotos(page);
+    const content = roomGroup(page);
+    await expect(content.locator(files)).toHaveCount(2);
+    const rootId = await inRow(content).getAttribute('data-message-id');
+    await toggleRoomView(page);
+    const cards = page.locator(COMPACT_VIEW).locator('button[data-thread-root-id]');
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toHaveAttribute('data-thread-root-id', rootId!);
+    await expect(cards).toContainText(caption);
+    await cards.click();
+    await expect(page.getByTestId('thread-column').locator(group).locator(files)).toHaveCount(2);
+  });
+
+  test('Search threads finds an upload by filename while keeping the caption title', async ({
+    page,
+  }) => {
+    await start(page, 'threaded');
+    await sendPhotos(page);
+    await expect(roomGroup(page).locator(files)).toHaveCount(2);
+    await toggleRoomView(page);
+    const card = page.locator(COMPACT_VIEW).locator('button[data-thread-root-id]');
+    await expect(card).toContainText(caption);
+    await page.getByRole('button', { name: 'Search threads', exact: true }).click();
+    const search = page.getByRole('textbox', { name: 'Search threads', exact: true });
+    await search.fill('nothing matches this');
+    await expect(card).toHaveCount(0);
+    await search.fill('first.png');
+    await expect(card).toContainText(caption);
+    await search.fill('nothing matches this');
+    await expect(card).toHaveCount(0);
+    await search.fill('second.png');
+    await expect(card).toContainText(caption);
+  });
 });

@@ -7,6 +7,8 @@ import { getBundledThreadPreviews } from './threadBundledPreviews';
 import {
   distinctNonRedactedSubmissionEvents,
   getRootSubmissionGroup,
+  getSubmissionCaption,
+  isRoomSubmissionUpload,
   planSubmissions,
 } from './submissionGroups';
 import {
@@ -68,6 +70,7 @@ export const getThreadSubmissionDisplay = (
   return {
     rootChildIds,
     rootCaption: group?.caption,
+    rootAttachments: group?.attachments ?? (root && isRoomSubmissionUpload(root) ? [root] : []),
     knownReduction: rootChildIds.size + foldedReplies,
     knownTitleCount: known.length - conversation.length,
     visibleLogicalReplyCount: replies.length - foldedReplies,
@@ -84,13 +87,13 @@ export const projectThreadSubmission = (
     replyEvents = getPreferredVisibleThreadReplyEvents(thread),
     cachedReplies = [],
     bundledPreviews,
-    roomSubmissionCaption,
+    roomSubmissionMembers,
   }: {
     room?: Room;
     replyEvents?: MatrixEvent[];
     cachedReplies?: readonly MatrixEvent[];
     bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
-    roomSubmissionCaption?: MatrixEvent;
+    roomSubmissionMembers?: readonly MatrixEvent[];
   } = {}
 ) => {
   const complete = hasLoadedEveryThreadReply(thread);
@@ -116,8 +119,8 @@ export const projectThreadSubmission = (
           );
         }),
       ];
-  const { knownReduction, knownTitleCount, visibleLogicalReplyCount, rootChildIds, rootCaption } =
-    getThreadSubmissionDisplay(rootEvent, observations);
+  const display = getThreadSubmissionDisplay(rootEvent, observations);
+  const { knownReduction, knownTitleCount, visibleLogicalReplyCount } = display;
   const displayedReplyCount = !knownReduction
     ? undefined
     : complete
@@ -129,8 +132,9 @@ export const projectThreadSubmission = (
             knownTitleCount
         );
   return {
-    rootChildIds,
-    rootCaption: rootCaption ?? roomSubmissionCaption,
+    rootChildIds: display.rootChildIds,
+    rootCaption: display.rootCaption ?? getSubmissionCaption(roomSubmissionMembers),
+    rootAttachments: display.rootAttachments,
     displayedReplyCount,
     observations,
   };

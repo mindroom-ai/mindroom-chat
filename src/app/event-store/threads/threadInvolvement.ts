@@ -1,5 +1,5 @@
 import { projectThreadSubmission } from './submissionCounts';
-import { createRoomSubmissionCaptionLookup, isRoomSubmissionUpload } from './submissionGroups';
+import { createRoomSubmissionMemberLookup, isRoomSubmissionUpload } from './submissionGroups';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
@@ -136,7 +136,7 @@ export const resolveThreadInvolvement = ({
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   cachedSubmissionEvents,
-  roomSubmissionCaption,
+  roomSubmissionMembers,
   replyCount,
 }: Omit<ThreadInvolvementInput, 'thread'> & {
   thread?: Thread | null;
@@ -145,7 +145,7 @@ export const resolveThreadInvolvement = ({
   fallbackRootEvent?: MatrixEvent;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   cachedSubmissionEvents?: readonly MatrixEvent[];
-  roomSubmissionCaption?: MatrixEvent;
+  roomSubmissionMembers?: readonly MatrixEvent[];
   replyCount?: number;
 }) => {
   const liveReplyCount =
@@ -166,7 +166,7 @@ export const resolveThreadInvolvement = ({
           room,
           bundledPreviews,
           cachedReplies: cachedSubmissionEvents,
-          roomSubmissionCaption,
+          roomSubmissionMembers,
         }).rootCaption
       : undefined;
   const captionId = rootCaption?.getId();
@@ -197,7 +197,7 @@ export const createThreadForMeMatcher = (
   cachedSubmissionEventsMap?: ReadonlyMap<string, readonly MatrixEvent[]>
 ) => {
   const matches = new Map<string, boolean>();
-  const getRoomSubmissionCaption = createRoomSubmissionCaptionLookup(room);
+  const getRoomSubmissionMembers = createRoomSubmissionMemberLookup(room);
   return (threadRootId: string): boolean => {
     const cached = matches.get(threadRootId);
     if (cached !== undefined) return cached;
@@ -211,7 +211,7 @@ export const createThreadForMeMatcher = (
       thread,
       rootEvent,
       cachedSubmissionEvents: cachedSubmissionEventsMap?.get(threadRootId),
-      roomSubmissionCaption: getRoomSubmissionCaption(rootEvent),
+      roomSubmissionMembers: getRoomSubmissionMembers(rootEvent),
     });
     matches.set(threadRootId, isForUser);
     return isForUser;

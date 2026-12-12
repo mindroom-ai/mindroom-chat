@@ -12,6 +12,8 @@ export type ThreadPresentationSnapshot = {
   summaryInfo: ThreadSummaryInfo | undefined;
   summaryText: string | undefined;
   rootPreviewText: string | undefined;
+  /** Proven opening attachments, for search rather than the visible title. */
+  attachmentNames?: readonly string[];
   latestReplyPreviewText: string | undefined;
   latestReplyTs?: number;
   rootPreviewLocalization?: ThreadPreviewLocalization;

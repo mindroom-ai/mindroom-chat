@@ -45,6 +45,7 @@ export const projectSubmissionEvidence = (
 
 type PlanInput = SubmissionEvidence & {
   windowEvents?: readonly MatrixEvent[];
+  transportEvents?: readonly MatrixEvent[];
   pasteAttachments: PasteAttachmentPlan;
   segment?: Parameters<typeof planSubmissions>[1];
   unavailable: (event: MatrixEvent) => boolean;
@@ -53,6 +54,7 @@ type PlanInput = SubmissionEvidence & {
 
 export const planSubmissionMessageGroups = ({
   events,
+  transportEvents = events,
   windowEvents,
   externalIds,
   pasteAttachments,
@@ -60,7 +62,7 @@ export const planSubmissionMessageGroups = ({
   unavailable,
   ownsThread,
 }: PlanInput): SubmissionMessageGroups => {
-  const groups = planSubmissions(events, segment);
+  const groups = planSubmissions(transportEvents, segment);
   if (!groups.length) return EMPTY_SUBMISSION_GROUPS;
   const windowIds = windowEvents && new Set(windowEvents.map((event) => event.getId()));
   const byAnchor = new Map<string, SubmissionMessageGroup>();
