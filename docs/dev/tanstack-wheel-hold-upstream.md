@@ -171,8 +171,9 @@ correction after anchoring the new layout, or after the reader has already wheel
 - `holdExternalScrollFirstMeasurement` accepts a boolean or predicate and holds the first size
   correction for a cold row during accepted external motion, so it cannot cancel a native smooth
   animation. The app's predicate exempts an active mouse selection drag. Platform wheel, iOS
-  gesture and overscroll holds retain ownership when already active. Cached row resizes and
-  unseen live-offset reconciliation still write normally until a hold is armed.
+  gesture and overscroll holds retain ownership when already active. At the top edge, an external
+  hold without touch contact can release after two frames even while wheel events continue. Cached
+  row resizes and unseen live-offset reconciliation still write normally until a hold is armed.
 - `shouldDeferResizeObserve` reuses the next-frame observer registration queue when the app
   commits in a microtask inside RO delivery. Cache registration and pre-paint sizing still run
   immediately. A negative `scrollEndThreshold` skips the virtual-end check during resize without

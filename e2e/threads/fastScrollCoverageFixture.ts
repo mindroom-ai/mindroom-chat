@@ -423,10 +423,12 @@ export async function recordRide(input: {
             for (const step of [110, stepPx]) {
               if (!list()?.ledger.rowReportHoldActive?.()) break;
               const cacheSizeBefore = v.itemSizeCache.size;
+              const beforeTop = scroller.scrollTop;
               scroller.scrollTop -= step;
+              const actualStep = Math.max(0, beforeTop - scroller.scrollTop);
               dispatch();
               heldScrollSteps += 1;
-              maxHeldScrollStepPx = Math.max(maxHeldScrollStepPx, step);
+              maxHeldScrollStepPx = Math.max(maxHeldScrollStepPx, actualStep);
               heldColdAdmissions += v.itemSizeCache.size - cacheSizeBefore;
               sample('row-report');
             }
