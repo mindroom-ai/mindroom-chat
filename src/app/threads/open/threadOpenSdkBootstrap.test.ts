@@ -338,10 +338,11 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(onBootstrap.mock.calls).toEqual([[{ kind: 'root-ready' }]]);
   });
 
-  it.each(['live cursor', 'initialized', 'initialized during open'] as const)(
+  it.each(['live cursor', 'detached history', 'initialized', 'initialized during open'] as const)(
     'only publishes offline root readiness without a live cursor (%s)',
     async (mode) => {
-      const hasCursor = mode === 'live cursor';
+      const hasDetachedHistory = mode === 'detached history';
+      const hasCursor = mode === 'live cursor' || hasDetachedHistory;
       const root = makeEvent('$root', {
         isThreadRoot: true,
         ts: 1,
@@ -350,9 +351,12 @@ describe('runThreadOpenSdkBootstrap', () => {
       const timeline = {
         getEvents: () => [],
         getNeighbouringTimeline: () => null,
-        getPaginationToken: (direction: Direction) =>
-          hasCursor && direction === Direction.Backward ? 'older' : null,
+        getPaginationToken: (direction: Direction) => {
+          if (direction === Direction.Backward) return hasCursor ? 'converted:older' : null;
+          return hasDetachedHistory ? 'newer' : null;
+        },
       };
+      const detached = { ...timeline, getEvents: () => [root] };
       const thread = {
         id: '$root',
         rootEvent: root,
@@ -364,7 +368,7 @@ describe('runThreadOpenSdkBootstrap', () => {
         },
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => timeline,
-          getTimelines: () => [timeline],
+          getTimelines: () => (hasDetachedHistory ? [detached, timeline] : [timeline]),
         }),
       };
       const room = makeRoom({ liveEvents: [root], threads: [thread] });
@@ -388,7 +392,9 @@ describe('runThreadOpenSdkBootstrap', () => {
           shouldScrollToLatestOnOpen: true,
         })
       ).toBe(false);
-      expect(mx.paginateEventTimeline).toHaveBeenCalledOnce();
+      expect(mx.paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(timeline, {
+        backwards: true,
+      });
       expect(mx.fetchRelations).toHaveBeenCalledTimes(hasCursor ? 0 : 1);
       expect(onBootstrap).toHaveBeenCalledExactlyOnceWith(
         hasCursor ? { kind: 'load-error', retryableCursor: true } : { kind: 'root-ready' }

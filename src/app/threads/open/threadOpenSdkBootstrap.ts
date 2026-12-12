@@ -232,13 +232,12 @@ export const runThreadOpenSdkBootstrap = async ({
   // A live /sync slice isn't a first page. Start in the SDK's existing live segment, not
   // in a new context segment, so subsequent live arrivals still extend this window.
   const live = loadedThreadTimelineSet.getLiveTimeline();
-  const first = getLinkedTimelines(live)[0];
+  const linked = getLinkedTimelines(live);
+  const first = linked[0];
   const firstPageLoaded = hasLoadedFirstThreadPage(threadModel);
   const firstPageRequested =
     !knownEmptyRoot() &&
-    (loadedThreadTimelineSet
-      .getTimelines()
-      .every((timeline) => timeline.getEvents().length === 0) ||
+    (linked.every((timeline) => timeline.getEvents().length === 0) ||
       (shouldScrollToLatestOnOpen &&
         !first?.getPaginationToken(Direction.Backward) &&
         !live.getPaginationToken(Direction.Forward) &&
