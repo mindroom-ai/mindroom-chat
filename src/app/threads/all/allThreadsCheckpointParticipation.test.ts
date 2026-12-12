@@ -92,14 +92,14 @@ it('keeps a read old reply in Quiet when reopening without an SDK thread', () =>
 
 const ownRoot = () => new MatrixEvent({ ...root().event, sender: ME });
 const text = () => reply('$text', 200, 'Water the lavender');
-const captureApproval = async (earlier: boolean) => {
+const captureApproval = async (earlier: boolean, event = ownRoot()) => {
   const warm = setup();
   const approval = new MatrixEvent({
     ...reply('$approval', 300, '').event,
     type: MINDROOM_TOOL_APPROVAL_EVENT,
     content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
   });
-  await warm.addLiveEvents([ownRoot(), ...(earlier ? [text()] : []), approval], {
+  await warm.addLiveEvents([event, ...(earlier ? [text()] : []), approval], {
     addToState: false,
     fromCache: true,
   });
@@ -162,6 +162,15 @@ it.each([false, true])(
     expect(createCheckpointRoomReader(cold, ME)(fact).entry?.isUnread).toBe(false);
   }
 );
+
+it('keeps an unread root after approval redaction, but not a badge for a read reply', async () => {
+  const fact = await captureApproval(false, root());
+  const cold = setup();
+  cold.redactedBundledEdits.add('$approval');
+  expect(createCheckpointRoomReader(cold, ME)(fact).entry?.isUnread).toBe(true);
+  readThrough(cold, 100);
+  expect(createCheckpointRoomReader(cold, ME)(fact).entry?.isUnread).toBe(false);
+});
 
 it('keeps an independently unread reply when the approval is removed from the server count', async () => {
   const fact = await captureApproval(true);
