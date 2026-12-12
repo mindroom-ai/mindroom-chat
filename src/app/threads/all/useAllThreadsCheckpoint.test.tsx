@@ -977,69 +977,74 @@ it.each(['new', 'restored'] as const)(
   }
 );
 
-it('keeps the older surviving listed preview over a stale bundled reply, live and offline', async () => {
-  const warm = setup();
-  const room = warm.roomById.get(ORCHARD)!;
-  const now = Date.now();
-  const event = new MatrixEvent({ ...root().event, sender: ME, origin_server_ts: now - 3000 });
-  const removed = new MatrixEvent({
-    ...reply('$removed', now - 1000, 'Which tray?', {
-      'io.mindroom.interactive': {
-        creator_agent: 'code',
-        question_text: 'Which tray?',
-        options: { '1': 'wood', '🪵': 'wood' },
-        source_event_id: '$root',
-      },
-    }).event,
-    sender: '@mindroom_code:example.org',
-  });
-  const survivor = reply('$survivor', now - 2000, 'Use the clay pot');
-  const bundle = (count: number, latest: MatrixEvent) => ({
-    'm.relations': {
-      'm.thread': { count, latest_event: latest.event, 'io.mindroom.latest_reply': latest.event },
-    },
-  });
-  event.setUnsigned(bundle(4, removed));
-  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, removed.event]);
-  await room.addLiveEvents([event], { addToState: false, fromCache: true });
-  const live = liveEntry(room);
-  const view = render(warm.page(false, [live]));
-  expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
-    badge: '4',
-    preview: 'Which tray?',
-  });
-  await waitFor(async () => expect((await savedRow())?.replyId).toBe('$removed'));
-  // The server is the only witness: the removed reply and its redaction never entered sync.
-  const refreshed = { ...event.event, unsigned: bundle(1, survivor) };
-  const mapped = warm.mx.getEventMapper()(refreshed);
-  room.processListedThreadRoots([mapped], true, [refreshed]);
-  view.rerender(warm.page(false, [liveEntry(room)]));
-  const assertCard = (card: HTMLElement) =>
-    expect.soft(card.dataset).toMatchObject({
-      badge: '1',
-      preview: 'Use the clay pot',
+it.each(['before', 'after'])(
+  'uses the surviving preview when listed %s first capture, live and offline',
+  async (when) => {
+    const warm = setup();
+    const room = warm.roomById.get(ORCHARD)!;
+    const now = Date.now();
+    const event = new MatrixEvent({ ...root().event, sender: ME, origin_server_ts: now - 3000 });
+    const removed = new MatrixEvent({
+      ...reply('$removed', now - 1000, 'Which tray?', {
+        'io.mindroom.interactive': {
+          creator_agent: 'code',
+          question_text: 'Which tray?',
+          options: { '1': 'wood', '🪵': 'wood' },
+          source_event_id: '$root',
+        },
+      }).event,
+      sender: '@mindroom_code:example.org',
     });
-  assertCard(screen.getByText('Plant the lavender'));
-  expect.soft(warm.entry(ORCHARD)?.lastActivityTs).toBe(survivor.getTs());
-  act(() =>
-    warm.reportViewport({
-      scrollTop: 0,
-      anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 0 }],
-    })
-  );
-  await waitFor(async () => expect((await savedRow())?.replyCount).toBe(1));
-  expect((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))?.unsigned).toMatchObject(
-    bundle(4, removed)
-  );
-  expect.soft(await savedRow()).toMatchObject({ replyId: '$survivor', activity: survivor.getTs() });
-  view.unmount();
-  const cold = setup(false, '', false, true);
-  render(cold.page(false));
-  assertCard(await screen.findByText('Plant the lavender'));
-  expect(cold.roomById.get(ORCHARD)?.getThread('$root')).toBeFalsy();
-  expect.soft(cold.entry(ORCHARD)?.lastActivityTs).toBe(survivor.getTs());
-  expect(screen.getByRole('status').dataset).toMatchObject({ waiting: '', count: '0' });
-});
+    const survivor = reply('$survivor', now - 2000, 'Use the clay pot');
+    const bundle = (count: number, latest: MatrixEvent) => ({
+      'm.relations': {
+        'm.thread': { count, latest_event: latest.event, 'io.mindroom.latest_reply': latest.event },
+      },
+    });
+    event.setUnsigned(bundle(4, removed));
+    await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, removed.event]);
+    await room.addLiveEvents([event], { addToState: false, fromCache: true });
+    const live = liveEntry(room);
+    const view = render(warm.page(false, when === 'after' ? [live] : []));
+    if (when === 'after') {
+      expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
+        badge: '4',
+        preview: 'Which tray?',
+      });
+      await waitFor(async () => expect((await savedRow())?.replyId).toBe('$removed'));
+    } else await screen.findByText('empty');
+    // The server is the only witness: the removed reply and its redaction never entered sync.
+    const refreshed = { ...event.event, unsigned: bundle(1, survivor) };
+    const mapped = warm.mx.getEventMapper()(refreshed);
+    room.processListedThreadRoots([mapped], true, [refreshed]);
+    view.rerender(warm.page(false, [when === 'after' ? liveEntry(room) : live]));
+    const assertCard = (card: HTMLElement) =>
+      expect.soft(card.dataset).toMatchObject({
+        badge: '1',
+        preview: 'Use the clay pot',
+      });
+    assertCard(screen.getByText('Plant the lavender'));
+    expect.soft(warm.entry(ORCHARD)?.lastActivityTs).toBe(survivor.getTs());
+    act(() =>
+      warm.reportViewport({
+        scrollTop: 0,
+        anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 0 }],
+      })
+    );
+    await waitFor(async () => expect((await savedRow())?.replyCount).toBe(1));
+    expect((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))?.unsigned).toMatchObject(
+      bundle(4, removed)
+    );
+    expect.soft(await savedRow()).toMatchObject({ replyId: '$survivor', activity: survivor.getTs() });
+    view.unmount();
+    const cold = setup(false, '', false, true);
+    render(cold.page(false));
+    assertCard(await screen.findByText('Plant the lavender'));
+    expect(cold.roomById.get(ORCHARD)?.getThread('$root')).toBeFalsy();
+    expect.soft(cold.entry(ORCHARD)?.lastActivityTs).toBe(survivor.getTs());
+    expect(screen.getByRole('status').dataset).toMatchObject({ waiting: '', count: '0' });
+  }
+);
 
 it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
   'keeps a confirmed 4→1 badge after %s',

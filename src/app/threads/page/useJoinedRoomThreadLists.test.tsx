@@ -283,6 +283,15 @@ it('gives the saved viewport and every first page a turn before going deeper', a
   activeRoom.finish();
 });
 
+it('prioritizes late viewport evidence without restarting in-flight discovery', async () => {
+  const ids = ['!a', '!b', '!c', '!d'];
+  mount(ids, true, undefined, 'all-threads');
+  mount(ids, true, undefined, 'all-threads', ['!c']);
+  expect(loads).toHaveLength(3);
+  await firstPage(...loads);
+  expect(loads.slice(3).map(({ roomId }) => roomId)).toEqual(['!d', '!c', '!a']);
+});
+
 it('continues healthy rooms while a first page still occupies its own lane', async () => {
   mount(['!a', '!b', '!c', '!d'], true, undefined, 'all-threads');
   const retrying = defined(loads[0], 'the retrying room');
