@@ -62,6 +62,7 @@ it.each([
   { path: 'reconcile history', count: 48, namespace: 'stable' },
   { path: 'reconcile history', count: 24, namespace: 'experimental' },
   { path: 'silent wake history', count: 24, namespace: 'stable' },
+  { path: 'room history root', count: 24, namespace: 'stable' },
 ])(
   'hydrates the SDK $path arrival batch once for $count edited replies ($namespace threads)',
   async ({ path, count, namespace }) => {
@@ -83,7 +84,9 @@ it.each([
     const root = new MatrixEvent(message(ROOT, 1));
     vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(message(ROOT, 1));
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const thread = path === 'context' ? null : createInitializedThreadForRoot(room, root);
+    const historyRoot = path === 'room history root';
+    const thread =
+      path === 'context' || historyRoot ? null : createInitializedThreadForRoot(room, root);
     const cached = Array.from({ length: count }, (_, i) => new MatrixEvent(rawReply(i)));
     const fresh = Array.from({ length: count }, (_, i) => rawReply(i, 50));
     const wakes =
@@ -153,7 +156,11 @@ it.each([
       editClones = 0;
 
       await act(async () => {
-        if (thread) {
+        if (historyRoot) {
+          expect(room.getThread(ROOT)).toBeNull();
+          room.processThreadRoots([root], false);
+          expect(append).toHaveBeenCalledExactlyOnceWith(ROOT, cached);
+        } else if (thread) {
           thread.addEventsAsHistory([...wakes, ...fresh].map(mx.getEventMapper()));
           expect(append).toHaveBeenCalledTimes(1);
           expect(notifyThreadEventsChanged).not.toHaveBeenCalled();
@@ -171,10 +178,12 @@ it.each([
             .getThreadRenderEvents(ROOT)
             .slice(1)
             .map((event) => event.getContent().body)
-        ).toEqual(cached.map((_, i) => (i === 0 ? 'new edit' : `edited ${i}`)));
+        ).toEqual(cached.map((_, i) => (!historyRoot && i === 0 ? 'new edit' : `edited ${i}`)));
       });
       expect(announced).toHaveLength(count + wakes.length);
-      expect(announced.every((event) => !cached.includes(event))).toBe(true);
+      expect(announced.filter((event) => cached.includes(event))).toHaveLength(
+        historyRoot ? count : 0
+      );
       expect(hydrate).toHaveBeenCalledTimes(1);
       expect(editClones).toBe(count);
       expect(hydrate.mock.calls.map(([{ events }]) => events.length)).toEqual([
