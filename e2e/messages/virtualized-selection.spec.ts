@@ -90,10 +90,10 @@ const hit = async (row: Locator, word: string) => {
   return point;
 };
 
-const expectWholeThread = async (page: Page) => {
+const expectWholeThread = async (page: Page, timeout?: number) => {
   const expected = Array.from({ length: REPLIES }, (_, i) => label(i + 1));
   await expect
-    .poll(async () => (await selection(page)).match(/SelectionMarker\d{3}/g))
+    .poll(async () => (await selection(page)).match(/SelectionMarker\d{3}/g), { timeout })
     .toEqual(expected);
 };
 
@@ -185,7 +185,7 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
   });
 
   for (const down of [false, true]) {
-    test(`drag ${down ? 'down' : 'up'} across the virtual window and copy the full range`, async ({
+    test(`hold at the ${down ? 'bottom' : 'top'} edge to select and copy the whole thread`, async ({
       page,
     }) => {
       const { rows, scroller } = await open(page, fixture);
@@ -220,10 +220,8 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
           )
           .toBeGreaterThan(120);
       });
-      // Jump many viewports with the button still held, then move onto the target text.
-      await scrollEnd(scroller, down);
-      const end = await hit(down ? last : first, down ? after : before);
-      await page.mouse.move(end.x, end.y, { steps: 8 });
+      // The pointer stays at the edge through multiple virtual windows and until release.
+      await expectWholeThread(page, 30_000);
       await page.mouse.up();
       await expectWholeThread(page);
       const text = await selection(page);

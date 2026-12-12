@@ -21,6 +21,7 @@ export const mergeSelectionIntoRange = (
 
 type Key = VirtualItem['key'];
 type Endpoints = { anchor: Key; focus: Key };
+type Drag = { anchor: Key; extending: boolean };
 type ResolvedEndpoint = { key: Key; tileBoundary?: { node: Node; offset: number } };
 type CommittedList = {
   inner: HTMLDivElement;
@@ -85,22 +86,17 @@ const resolveEndpoint = (
 
 const liveEndpoints = (
   list: CommittedList,
-  dragAnchor: Key | undefined,
+  selection: Selection | null,
   stabilizeBoundaries = false
 ): Endpoints | undefined => {
-  const selection = list.inner.ownerDocument.getSelection();
-  if (!selection?.rangeCount) {
-    return dragAnchor === undefined ? undefined : { anchor: dragAnchor, focus: dragAnchor };
-  }
+  if (!selection?.rangeCount) return undefined;
   const { anchorNode, focusNode, anchorOffset, focusOffset, isCollapsed } = selection;
   const bound = selection.getRangeAt(0);
   const backwards =
     !isCollapsed && bound.endContainer === anchorNode && bound.endOffset === anchorOffset;
   const nativeAnchor = resolveEndpoint(list, anchorNode, anchorOffset, backwards);
   const nativeFocus = resolveEndpoint(list, focusNode, focusOffset, !isCollapsed && !backwards);
-  const anchor = dragAnchor ?? nativeAnchor?.key;
-  const focus = nativeFocus?.key;
-  if (anchor === undefined || (focus === undefined && dragAnchor === undefined)) return undefined;
+  if (!nativeAnchor || !nativeFocus) return undefined;
 
   // A boundary on the list itself stays before siblings inserted at its child offset.
   // Move it inside the selected tile before React can insert rows there, without reversing it.
@@ -108,8 +104,6 @@ const liveEndpoints = (
     stabilizeBoundaries &&
     anchorNode &&
     focusNode &&
-    nativeAnchor &&
-    nativeFocus &&
     (nativeAnchor.tileBoundary || nativeFocus.tileBoundary)
   ) {
     selection.setBaseAndExtent(
@@ -119,7 +113,20 @@ const liveEndpoints = (
       nativeFocus.tileBoundary?.offset ?? focusOffset
     );
   }
-  return { anchor, focus: focus ?? anchor };
+  return { anchor: nativeAnchor.key, focus: nativeFocus.key };
+};
+
+const selectionPins = (
+  list: CommittedList,
+  drag: Drag | undefined,
+  stabilizeBoundaries = false
+) => {
+  const native = liveEndpoints(list, list.inner.ownerDocument.getSelection(), stabilizeBoundaries);
+  // Pointerdown precedes the browser's new caret. Keep an unrelated selection pinned as-is
+  // (a control can leave it intact), but do not bridge it to the newly pressed row.
+  const dragging = !!drag && (!native || drag.extending || native.anchor === drag.anchor);
+  const pinned = dragging ? { anchor: drag.anchor, focus: native?.focus ?? drag.anchor } : native;
+  return { pinned, dragging };
 };
 
 const resolveBounds = (
@@ -133,8 +140,34 @@ const resolveBounds = (
   return { start: Math.min(anchor, focus), end: Math.max(anchor, focus) + 1 };
 };
 
+const extendSelectionAtPoint = (
+  list: CommittedList,
+  selection: Selection,
+  x: number,
+  y: number
+) => {
+  const doc = list.inner.ownerDocument;
+  const caret = doc.caretPositionFromPoint?.(x, y);
+  const range = caret ? undefined : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset ?? 0;
+  if (
+    node &&
+    node !== list.inner &&
+    list.inner.contains(node) &&
+    resolveEndpoint(list, node) &&
+    (node !== selection.focusNode || offset !== selection.focusOffset)
+  ) {
+    selection.extend(node, offset);
+  }
+};
+
 /** The sticky header and composer put the readable edges inside the native scrollport. */
-const selectionEdgeScroll = (scroll: HTMLElement, win: Window, isSelecting: () => boolean) => {
+const selectionEdgeScroll = (
+  scroll: HTMLElement,
+  win: Window,
+  readDrag: () => { list: CommittedList; selection: Selection } | undefined
+) => {
   const edge = 24;
   let pending: number | undefined;
   let x = 0;
@@ -147,7 +180,8 @@ const selectionEdgeScroll = (scroll: HTMLElement, win: Window, isSelecting: () =
   };
   const tick = () => {
     pending = undefined;
-    if (!isSelecting()) return stop();
+    const active = readDrag();
+    if (!active) return stop();
     const rect = scroll.getBoundingClientRect();
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return stop();
     const { top, bottom } = readableScrollBounds(scroll);
@@ -158,7 +192,18 @@ const selectionEdgeScroll = (scroll: HTMLElement, win: Window, isSelecting: () =
     const next = Math.max(0, Math.min(current + delta, scroll.scrollHeight - scroll.clientHeight));
     if (!delta || next === current) return stop();
     // Do not add to any native autoscroll already moving the viewport.
-    if (previousTop === undefined || current === previousTop) scroll.scrollTop = next;
+    if (previousTop === undefined || current === previousTop) {
+      scroll.scrollTop = next;
+      if (scroll.scrollTop === current) return stop();
+      // A scrollTop write slides new text under a stationary pointer without moving its
+      // native focus. Hit-test in the readable band and extend from the browser's anchor.
+      extendSelectionAtPoint(
+        active.list,
+        active.selection,
+        x,
+        Math.max(top + 1, Math.min(y, bottom - 1))
+      );
+    }
     previousTop = scroll.scrollTop;
     pending = win.requestAnimationFrame(tick);
   };
@@ -193,14 +238,15 @@ export const useTimelineSelectionRange = ({
   );
   const indexes = useMemo(() => new Map(keys.map((key, index) => [key, index])), [keys]);
   const committed = useRef<CommittedList>(undefined);
-  const drag = useRef<Key>(undefined);
+  const drag = useRef<Drag>(undefined);
   const listener = useRef<{ scroll: HTMLDivElement; dispose: () => void }>(undefined);
   const [revision, bump] = useState(0);
   const reported = useRef<{ pinned?: Endpoints; dragging: boolean }>({ dragging: false });
   const report = useCallback(() => {
     const list = committed.current;
-    const pinned = list && liveEndpoints(list, drag.current, true);
-    const dragging = drag.current !== undefined;
+    const { pinned, dragging } = list
+      ? selectionPins(list, drag.current, true)
+      : { dragging: false };
     const prev = reported.current;
     if (
       pinned?.anchor === prev.pinned?.anchor &&
@@ -228,11 +274,15 @@ export const useTimelineSelectionRange = ({
     listener.current?.dispose();
     listener.current = undefined;
     if (!scroll || !doc || !win) return;
-    const assist = selectionEdgeScroll(
-      scroll,
-      win,
-      () => drag.current !== undefined && doc.getSelection()?.isCollapsed === false
-    );
+    const assist = selectionEdgeScroll(scroll, win, () => {
+      const list = committed.current;
+      const active = drag.current;
+      const selection = doc.getSelection();
+      if (!list || !active || !selection || selection.isCollapsed) return undefined;
+      const native = liveEndpoints(list, selection);
+      if (!native || (!active.extending && native.anchor !== active.anchor)) return undefined;
+      return { list, selection };
+    });
     let shiftCaret: { node: Node; offset: number; target: Key } | undefined;
     const begin = (event: PointerEvent) => {
       const list = committed.current;
@@ -246,12 +296,14 @@ export const useTimelineSelectionRange = ({
       if (event.target === list.inner || !list.inner.contains(event.target)) return;
       const clicked = resolveEndpoint(list, event.target)?.key;
       if (clicked === undefined) return;
-      const extending = event.shiftKey ? liveEndpoints(list, drag.current)?.anchor : undefined;
-      drag.current = extending ?? clicked;
-      const selection =
-        extending !== undefined && extending !== clicked ? doc.getSelection() : null;
+      const selection = event.shiftKey ? doc.getSelection() : null;
+      const extending = liveEndpoints(list, selection, true)?.anchor;
+      drag.current = { anchor: extending ?? clicked, extending: extending !== undefined };
       shiftCaret =
-        selection?.isCollapsed && selection.anchorNode
+        extending !== undefined &&
+        extending !== clicked &&
+        selection?.isCollapsed &&
+        selection.anchorNode
           ? { node: selection.anchorNode, offset: selection.anchorOffset, target: clicked }
           : undefined;
       report();
@@ -270,13 +322,13 @@ export const useTimelineSelectionRange = ({
       // it. Keep the browser's new caret as the focus, but restore the original native anchor.
       if (
         list &&
-        drag.current !== undefined &&
+        drag.current &&
         shiftCaret &&
         selection?.isCollapsed &&
         selection.focusNode &&
         resolveEndpoint(list, selection.focusNode, selection.focusOffset)?.key ===
           shiftCaret.target &&
-        resolveEndpoint(list, shiftCaret.node, shiftCaret.offset)?.key === drag.current
+        resolveEndpoint(list, shiftCaret.node, shiftCaret.offset)?.key === drag.current.anchor
       ) {
         selection.setBaseAndExtent(
           shiftCaret.node,
@@ -327,12 +379,12 @@ export const useTimelineSelectionRange = ({
       void revision;
       const list = committed.current;
       if (!list || list.viewKey !== viewKey) return base;
-      const pinned = resolveBounds(indexes, liveEndpoints(list, drag.current, true));
+      const { pinned, dragging } = selectionPins(list, drag.current, true);
       return mergeSelectionIntoRange(
         base,
         range,
-        pinned,
-        drag.current !== undefined,
+        resolveBounds(indexes, pinned),
+        dragging,
         minSelectableIndex
       );
     },
@@ -340,7 +392,7 @@ export const useTimelineSelectionRange = ({
   );
   const getPinnedSelectionRange = useCallback(() => {
     const list = committed.current;
-    return list && resolveBounds(list.indexes, liveEndpoints(list, drag.current));
+    return list && resolveBounds(list.indexes, selectionPins(list, drag.current).pinned);
   }, []);
   return { mergeRange, getPinnedSelectionRange };
 };

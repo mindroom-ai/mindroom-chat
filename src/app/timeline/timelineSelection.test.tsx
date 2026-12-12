@@ -182,6 +182,28 @@ it.each([false, true])(
 );
 
 it.each([false, true])(
+  'does not bridge to a distant selection on an ordinary press (collapsed: %s)',
+  (collapsed) => {
+    const { text, tile, scrollTo } = mount();
+    const previous = text('row-2');
+    act(() => {
+      selection().setBaseAndExtent(previous, 0, previous, collapsed ? 0 : 5);
+      notifySelection();
+      scrollTo(140);
+    });
+    expect(tile('row-70')).toBeNull();
+
+    // At pointerdown the browser hasn't changed its selection. A control could preserve it
+    // for the entire press; neither case should mount a bridge between the two rows.
+    act(() => pointerdown(text('row-140')));
+    expect(tile('row-70')).toBeNull();
+    expect(selection().anchorNode).toBe(previous);
+    act(() => window.dispatchEvent(new Event('pointerup')));
+    expect(selection().anchorNode).toBe(previous);
+  }
+);
+
+it.each([false, true])(
   'keeps the native text and direction when scrolling above list-level endpoints (backwards: %s)',
   (backwards) => {
     const { list, tile, scrollTo } = mount();
