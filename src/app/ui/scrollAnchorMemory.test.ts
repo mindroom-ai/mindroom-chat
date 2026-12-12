@@ -51,11 +51,15 @@ function AnchoredList({
   memoryKey,
   layout,
   ready,
+  passive,
+  progress,
 }: {
   memory: ScrollAnchorMemory;
   memoryKey: string;
   layout: { scrollRef: { current: HTMLElement }; contentRef: { current: HTMLElement } };
   ready: boolean;
+  passive?: boolean;
+  progress?: { placed: boolean; left: boolean };
 }) {
   useScrollAnchorMemory({
     memory,
@@ -63,6 +67,8 @@ function AnchoredList({
     scrollRef: layout.scrollRef,
     contentRef: layout.contentRef,
     ready,
+    passive,
+    progress,
   });
   return null;
 }
@@ -343,6 +349,43 @@ describe('useScrollAnchorMemory', () => {
     list.setReady(true);
 
     expect(layout.offsetOf('row-10')).toBe(before.get('row-10'));
+  });
+
+  it('restores the rows saved on passive departure when the same list is ready again', () => {
+    const memory: ScrollAnchorMemory = new Map();
+    const keys = rowKeys(20);
+    const layout = createLayout(keys);
+    const refs = refsOf(layout);
+    const progress = { placed: true, left: true };
+    const list = (passive: boolean, ready = true) =>
+      React.createElement(AnchoredList, {
+        memory,
+        memoryKey: 'list',
+        layout: refs,
+        ready,
+        passive,
+        progress,
+      });
+    act(() => {
+      renderer = create(list(false));
+    });
+    layout.view.scrollTop = 280;
+    const before = layout.offsetOf('row-8');
+    act(() => renderer?.update(list(true)));
+
+    layout.setRows([
+      'row-7',
+      'row-19',
+      ...keys.filter((key) => key !== 'row-7' && key !== 'row-19'),
+    ]);
+    act(() => renderer?.update(list(true)));
+    expect(layout.view.scrollTop).toBe(280);
+    act(() => renderer?.update(list(false, false)));
+    expect(layout.view.scrollTop).toBe(280);
+
+    act(() => renderer?.update(list(false)));
+    expect(layout.offsetOf('row-8')).toBe(before);
+    expect(progress).toEqual({ placed: true, left: false });
   });
 
   it('keeps the previous position when it unmounts before its rows render', () => {
