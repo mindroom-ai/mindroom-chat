@@ -4,6 +4,7 @@ import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadInd
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
@@ -88,6 +89,38 @@ it('keeps a read old reply in Quiet when reopening without an SDK thread', () =>
   expect(cold.getThread('$root')).toBeFalsy();
   expect(group(cold, entry, local)).toEqual(before);
 });
+
+it.each([false, true])(
+  'keeps an unread approval until its receipt, with earlier text: %s',
+  async (earlier) => {
+    const warm = setup();
+    const event = new MatrixEvent({ ...root().event, sender: ME });
+    const approval = new MatrixEvent({
+      ...reply('$approval', 300, '').event,
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+    });
+    const history = earlier ? [reply('$text', 200, 'Water the lavender')] : [];
+    await warm.addLiveEvents([event, ...history, approval], { addToState: false, fromCache: true });
+    const live = liveEntry(warm);
+    expect(live.isUnread).toBe(true);
+    const fact = captureLive(warm, live);
+    expect(fact.replyId).toBe(earlier ? '$text' : undefined);
+    const cold = setup();
+    const unread = (row = fact) => createCheckpointRoomReader(cold, ME)(row).entry?.isUnread;
+    if (!earlier) expect.soft(unread({ ...fact, unreadReplyTs: undefined })).toBe(true);
+    expect.soft(unread()).toBe(true);
+    const receipt = (ts: number) => cold.addReceipt(new MatrixEvent({
+      room_id: ROOM,
+      type: 'm.receipt',
+      content: { [`$read${ts}`]: { 'm.read': { [ME]: { ts } } } },
+    }));
+    receipt(200);
+    expect.soft(unread()).toBe(true);
+    receipt(300);
+    expect(unread()).toBe(false);
+  }
+);
 
 it('drops a standalone mention when a readable root edit removes it', () => {
   const room = setup();

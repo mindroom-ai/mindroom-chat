@@ -2280,7 +2280,7 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
 
-it('restores checkpoint-only cards when the same client replaces its engine', async () => {
+it.each(['replaces', 'restarts'])('restores checkpoint-only cards when the same client %s its engine', async (mode) => {
   const { mx, page, roomById, frames } = setup();
   const engine = createSyncEngine({ mx });
   const replacement = createSyncEngine({ mx });
@@ -2290,15 +2290,22 @@ it('restores checkpoint-only cards when the same client replaces its engine', as
   await saveAllThreadsFacts(lease, [fact('$older', 'Old orchard bench')]);
   engine.start();
   try {
-    const view = render(page(false));
+    let view = render(page(false));
     await screen.findByText('Old orchard bench');
     frames.length = 0;
     const live = liveBench(room);
-    act(() => {
-      replacement.start();
-      useEngine.mockReturnValue(replacement);
-      view.rerender(page(false, [live]));
-    });
+    if (mode === 'restarts') {
+      view.unmount();
+      engine.stop();
+      engine.start();
+      view = render(page(false, [live]));
+    } else {
+      act(() => {
+        replacement.start();
+        useEngine.mockReturnValue(replacement);
+        view.rerender(page(false, [live]));
+      });
+    }
     await screen.findByText('Orchard bench,Old orchard bench');
     expect(frames).not.toContain('Orchard bench');
     view.unmount();
