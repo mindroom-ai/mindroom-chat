@@ -10,6 +10,7 @@ import {
   MAX_EVENT_CONTENT_BYTES,
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
+import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { sanitizeComposedHtml } from '../../rich-text/sanitize';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 import type { forwardStrings } from './strings';
@@ -173,10 +174,19 @@ export function buildForwardContent(
   const content: ForwardContent = { msgtype: source.msgtype, body: '', 'm.mentions': {} };
   if (source.kind === 'media') {
     const body = stripReply(original, source.hasReply);
-    const filename = text(original.filename) || (caption ? body : '');
-    content.body = caption || body;
+    const existingFilename = text(original.filename);
+    const hasExistingCaption =
+      existingFilename.length > 0 && body.length > 0 && body !== existingFilename;
+    const filename = existingFilename || (caption ? body : '');
+    content.body = caption ? (hasExistingCaption ? `${caption}\n\n${body}` : caption) : body;
     if (filename) content.filename = filename;
     content.info = allowlistedMediaInfo(original.info);
+    if (
+      (source.msgtype === 'm.image' || source.msgtype === 'm.video') &&
+      original[MEDIA_SPOILER_PROPERTY] === true
+    ) {
+      content[MEDIA_SPOILER_PROPERTY] = true;
+    }
   } else {
     if (sourceEncrypted) throw new ForwardError('encryptedText');
     if (source.longText && (!hydrated || typeof hydrated.body !== 'string')) {

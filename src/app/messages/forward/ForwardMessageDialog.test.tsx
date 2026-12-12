@@ -144,6 +144,57 @@ it('lists threads as a cold destination loads and stops loading when it is left'
   expect(nextSignal?.aborted).toBe(true);
 });
 
+it('refreshes a cold encrypted destination thread title only on decryption in that room', async () => {
+  const { mx, unmount } = setup();
+  const target = mx.getRoom('!encrypted')!;
+  const getThreads = vi.spyOn(target, 'getThreads').mockReturnValue([]);
+  const listeners = () => mx.listeners(MatrixEventEvent.Decrypted);
+  const initialListeners = listeners();
+  fireEvent.click(screen.getByRole('button', { name: 'Secure chat' }));
+  const picker = within(screen.getByRole('combobox', { name: 'Send to' }));
+  expect(picker.getAllByRole('option')).toHaveLength(1);
+
+  const root = new MatrixEvent({
+    event_id: '$cold-root',
+    room_id: target.roomId,
+    type: 'm.room.encrypted',
+    content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'ciphertext' },
+  });
+  getThreads.mockReturnValue([{ id: '$cold-root', rootEvent: root } as unknown as Thread]);
+  const [, onProgress] = vi.mocked(loadRoomThreads).mock.calls[0]!;
+  act(() => onProgress?.());
+  expect(picker.getByRole('option', { name: 'Untitled thread' })).toBeTruthy();
+
+  await root.attemptDecryption({
+    decryptEvent: async () => ({
+      clearEvent: {
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Decrypted thread title' },
+      },
+    }),
+  } as never);
+  const notifyDecrypted = (decrypted: MatrixEvent) =>
+    act(async () => {
+      mx.emit(MatrixEventEvent.Decrypted, decrypted);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+  await notifyDecrypted(new MatrixEvent({ room_id: '!plain' }));
+  expect(picker.getByRole('option', { name: 'Untitled thread' })).toBeTruthy();
+  await notifyDecrypted(root);
+  expect(picker.getByRole('option', { name: 'Decrypted thread title' })).toBeTruthy();
+
+  const secureListener = listeners().find((listener) => !initialListeners.includes(listener));
+  expect(secureListener).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  expect(listeners()).not.toContain(secureListener);
+  expect(listeners()).toHaveLength(initialListeners.length + 1);
+  unmount();
+  expect(listeners()).toEqual(initialListeners);
+});
+
 it('filters destinations, offers room timeline by default, and presents errors without closing', async () => {
   const liveEvent = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Live message' } });
   const { mx, onClose } = setup(false, liveEvent);

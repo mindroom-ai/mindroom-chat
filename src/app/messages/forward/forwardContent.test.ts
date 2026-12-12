@@ -1,5 +1,6 @@
 import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import backendBodies from '../__fixtures__/backendToolMarkerBodies.json';
 import {
@@ -353,6 +354,48 @@ it('sets an MSC2530 caption while allowlisting media metadata and keeping the or
   expect(buildForwardContent(source, plain)).toMatchObject({ body: 'picture.jpg' });
   expect(buildForwardContent(source, plain)).not.toHaveProperty('filename');
 });
+
+it.each(['m.image', 'm.video'])('preserves a spoiler on %s', (msgtype) => {
+  const source = get({
+    content: { msgtype, body: 'spoiler', [MEDIA_SPOILER_PROPERTY]: true },
+  })!;
+  expect(buildForwardContent(source, plain)[MEDIA_SPOILER_PROPERTY]).toBe(true);
+});
+
+it.each([
+  ['m.image', false],
+  ['m.image', 'true'],
+  ['m.video', false],
+  ['m.video', 'true'],
+  ['m.file', true],
+  ['m.audio', true],
+])('omits the spoiler flag on %s with value %j', (msgtype, flag) => {
+  const source = get({
+    content: { msgtype, body: 'attachment', [MEDIA_SPOILER_PROPERTY]: flag },
+  })!;
+  expect(buildForwardContent(source, plain)).not.toHaveProperty(MEDIA_SPOILER_PROPERTY);
+});
+
+it('keeps the original media caption below the forwarding note', () => {
+  const source = get({
+    content: { msgtype: 'm.image', filename: 'photo.jpg', body: 'Sunset' },
+  })!;
+  expect(buildForwardContent(source, { ...plain, note: 'Check this' })).toMatchObject({
+    filename: 'photo.jpg',
+    body: 'Check this\n\nSunset',
+  });
+});
+
+it.each([{ filename: 'photo.jpg', body: 'photo.jpg' }, { body: 'photo.jpg' }])(
+  'uses only the note as the caption for uncaptioned media (%j)',
+  (original) => {
+    const source = get({ content: { msgtype: 'm.image', ...original } })!;
+    expect(buildForwardContent(source, { ...plain, note: 'Check this' })).toMatchObject({
+      filename: 'photo.jpg',
+      body: 'Check this',
+    });
+  }
+);
 
 it.each([
   { type: 'm.sticker' },

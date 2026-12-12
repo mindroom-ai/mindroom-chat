@@ -142,15 +142,29 @@ export function ForwardMessageDialog({
   const [threadRevision, setThreadRevision] = useState(0);
   useEffect(() => {
     if (!selected?.room || selected.blockedReason) return undefined;
+    const targetRoom = selected.room;
     const controller = new AbortController();
     const refresh = () => {
       if (!controller.signal.aborted) setThreadRevision((value) => value + 1);
     };
-    void loadRoomThreads(selected.room, refresh, controller.signal)
+    let decryptedBump: ReturnType<typeof setTimeout> | undefined;
+    const onDecrypted = (decryptedEvent: MatrixEvent) => {
+      if (decryptedEvent.getRoomId() !== targetRoom.roomId) return;
+      decryptedBump ??= setTimeout(() => {
+        decryptedBump = undefined;
+        refresh();
+      }, 0);
+    };
+    mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
+    void loadRoomThreads(targetRoom, refresh, controller.signal)
       .then(refresh)
       .catch(() => undefined);
-    return () => controller.abort();
-  }, [selected?.room, selected?.blockedReason]);
+    return () => {
+      controller.abort();
+      clearTimeout(decryptedBump);
+      mx.removeListener?.(MatrixEventEvent.Decrypted, onDecrypted);
+    };
+  }, [mx, selected?.room, selected?.blockedReason]);
   const threads = useMemo(() => {
     void threadRevision;
     return selected ? getForwardThreads(selected.room) : undefined;
