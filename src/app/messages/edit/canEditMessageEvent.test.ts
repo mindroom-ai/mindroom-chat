@@ -71,14 +71,30 @@ describe('edit eligibility', () => {
     ).toBe(true);
   });
 
+  it('allows a media reply in the room timeline without a relation type', () => {
+    const content = { ...media, 'm.relates_to': { 'm.in_reply_to': { event_id: '$reply' } } };
+    expect(canEditMessageEvent(client, message(content))).toBe(true);
+  });
+
   it.each([
-    { 'm.in_reply_to': { event_id: '$reply' } },
-    { rel_type: RelationType.Reference, event_id: '$reference' },
-    { rel_type: RelationType.Replace, event_id: '$media' },
-  ])('rejects other relations (%j)', (relation) => {
+    [{ rel_type: RelationType.Reference, event_id: '$reference' }],
+    [{ rel_type: RelationType.Replace, event_id: '$media' }],
+    [{ rel_type: RelationType.Annotation, event_id: '$media', key: '👍' }],
+    [{ rel_type: 'custom.relation', event_id: '$media' }],
+  ])('rejects unsupported relation types (%j)', (relation) => {
     const content = { ...media, 'm.relates_to': relation };
     expect(canEditMessageEvent(client, message(content))).toBe(false);
   });
+
+  it.each([[{ rel_type: null }], [null], [[]], ['m.thread']])(
+    'rejects malformed relations (%j)',
+    (relation) => {
+      const event = message();
+      // Exercise the eligibility check before the content guard can strip the malformed relation.
+      vi.spyOn(event, 'getOriginalContent').mockReturnValue({ ...media, 'm.relates_to': relation });
+      expect(canEditMessageEvent(client, event)).toBe(false);
+    }
+  );
 
   it('rejects other senders, redactions and unreadable targets', () => {
     expect(canEditMessageEvent(client, message(media, '@other:example.org'))).toBe(false);

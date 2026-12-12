@@ -28,6 +28,7 @@ import {
   buildMediaEditEnvelope,
   getMediaFilename,
   isImageFile,
+  readMentions,
   uploadReplacementMedia,
   type MediaCaption,
 } from './mediaEdit';
@@ -59,16 +60,6 @@ function ReplacementPreview({ file, spoiler }: { file: File; spoiler: boolean })
     </span>
   ) : null;
 }
-
-const readMentions = (mentions: unknown): MediaCaption['mentions'] =>
-  isRecord(mentions)
-    ? {
-        ...(Array.isArray(mentions.user_ids)
-          ? { user_ids: mentions.user_ids.filter((id): id is string => typeof id === 'string') }
-          : {}),
-        ...(mentions.room === true ? { room: true } : {}),
-      }
-    : undefined;
 
 const originalCaption = (content: EditableMediaContent): MediaCaption => ({
   plain: getMediaCaption(content) ?? '',
@@ -179,6 +170,7 @@ export function MediaMessageEditor({
         setStatus('saving');
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
           preserveSpoiler: revisionContent[MEDIA_SPOILER_PROPERTY] === true,
+          signal: saveHandle?.signal,
         });
         if (saveHandle ? saveHandle.signal.aborted : !mounted.current) return;
         const latestRevision = resolveEditableRevisionState(room, mEvent);
@@ -210,7 +202,7 @@ export function MediaMessageEditor({
         setStatus('saving');
         emoticons.close();
       }
-      const envelope = buildMediaEditEnvelope(mEvent, newContent);
+      const envelope = buildMediaEditEnvelope(mEvent, newContent, revisionContent);
       const txnId = client.makeTxnId();
       try {
         await client.sendMessage(

@@ -9,7 +9,11 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
 import { THREAD_FORK_KEY } from '../../matrix/protocol/threadFork';
-import { getFileMsgContent, MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import {
+  getFileMsgContent,
+  getImageMsgContent,
+  MEDIA_SPOILER_PROPERTY,
+} from '../../matrix/send/msgContent';
 import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparation';
 import type { TUploadItem } from '../../matrix/state/upload';
 import {
@@ -115,17 +119,43 @@ it('always targets the original event and rejects envelopes that exceed the UTF-
   ).toThrow(mediaEditStrings.captionTooLong);
 });
 
+it('keeps existing user and room mentions without notifying them on an attachment-only edit', () => {
+  const mentions = { user_ids: ['@ada:example.org'], room: true };
+  const previous = { ...media, body: 'For Ada and @room', 'm.mentions': mentions };
+  const target = new MatrixEvent({ event_id: '$original', content: previous });
+  const newContent = { ...previous, url: 'mxc://example.org/replacement' };
+  const envelope = buildMediaEditEnvelope(target, newContent, previous);
+
+  expect(envelope['m.new_content']).toEqual(newContent);
+  expect(envelope['m.mentions']).toEqual({});
+});
+
+it('only notifies newly mentioned users and the newly mentioned room on a caption edit', () => {
+  const ada = '@ada:example.org';
+  const ben = '@ben:example.org';
+  const previous = { ...media, body: 'For Ada', 'm.mentions': { user_ids: [ada] } };
+  const target = new MatrixEvent({ event_id: '$original', content: previous });
+  const newContent = buildCaptionOnlyMediaContent(media, previous, {
+    plain: 'For Ada, Ben and @room',
+    mentions: { user_ids: [ada, ben], room: true },
+  });
+  const envelope = buildMediaEditEnvelope(target, newContent, previous);
+
+  expect(envelope['m.new_content']).toEqual(newContent);
+  expect(envelope['m.mentions']).toEqual({ user_ids: [ben], room: true });
+});
+
 vi.mock('../../matrix/send/roomInputUploadPreparation', () => ({ createRoomUploadItems: vi.fn() }));
 vi.mock('../../matrix/send/msgContent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../matrix/send/msgContent')>();
   return {
     ...actual,
     getFileMsgContent: vi.fn(actual.getFileMsgContent),
-    getImageMsgContent: async (_client: MatrixClient, item: TUploadItem, url: string) => ({
+    getImageMsgContent: vi.fn(async (_client: MatrixClient, item: TUploadItem, url: string) => ({
       ...actual.getFileMsgContent(item, url),
       msgtype: MsgType.Image,
       [actual.MEDIA_SPOILER_PROPERTY]: item.metadata.markedAsSpoiler,
-    }),
+    })),
   };
 });
 
@@ -146,12 +176,51 @@ const setupUpload = (encrypted: boolean, type = 'application/pdf') => {
     file,
     prepared,
     uploadContent,
-    upload: () => uploadReplacementMedia(client, room, file, { preserveSpoiler: true }),
+    upload: (signal?: AbortSignal) =>
+      uploadReplacementMedia(client, room, file, { preserveSpoiler: true, signal }),
   };
 };
 
 describe('replacement upload', () => {
   afterEach(() => vi.clearAllMocks());
+
+  it('does not prepare an upload if already aborted', async () => {
+    const { upload, uploadContent } = setupUpload(false);
+    await expect(upload(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(createRoomUploadItems).not.toHaveBeenCalled();
+    expect(uploadContent).not.toHaveBeenCalled();
+  });
+
+  it('does not start uploading when aborted during preparation', async () => {
+    const { prepared, upload, uploadContent } = setupUpload(true);
+    const controller = new AbortController();
+    let finishPreparation!: (items: TUploadItem[]) => void;
+    vi.mocked(createRoomUploadItems).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishPreparation = resolve;
+      })
+    );
+
+    const result = upload(controller.signal);
+    expect(createRoomUploadItems).toHaveBeenCalledOnce();
+    controller.abort();
+    finishPreparation([{ ...prepared, metadata: { markedAsSpoiler: false } }]);
+
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(uploadContent).not.toHaveBeenCalled();
+  });
+
+  it('does not build image content after an upload is aborted', async () => {
+    const { upload, uploadContent } = setupUpload(false, 'image/png');
+    const controller = new AbortController();
+    uploadContent.mockImplementationOnce(async () => {
+      controller.abort();
+      return { content_uri: mxc };
+    });
+
+    await expect(upload(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getImageMsgContent).not.toHaveBeenCalled();
+  });
 
   it.each(['none', 'prepError', 'no encryption'])('aborts before upload on %s', async (failure) => {
     const { file, upload, uploadContent } = setupUpload(true);

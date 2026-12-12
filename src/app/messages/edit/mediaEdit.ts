@@ -39,6 +39,16 @@ export type MediaCaption = {
   preserveHtml?: boolean;
 };
 
+export const readMentions = (mentions: unknown): MediaCaption['mentions'] =>
+  isRecord(mentions)
+    ? {
+        ...(Array.isArray(mentions.user_ids)
+          ? { user_ids: mentions.user_ids.filter((id): id is string => typeof id === 'string') }
+          : {}),
+        ...(mentions.room === true ? { room: true } : {}),
+      }
+    : undefined;
+
 /** The attachment fields allowed in a replacement, not the original event's metadata. */
 const mediaFields = (latest: EditableMediaContent, filename: string): IContent => {
   const { msgtype, file, url, info } = latest;
@@ -98,13 +108,15 @@ export const uploadReplacementMedia = async (
   client: MatrixClient,
   room: Room,
   file: File,
-  { preserveSpoiler }: { preserveSpoiler: boolean }
+  { preserveSpoiler, signal }: { preserveSpoiler: boolean; signal?: AbortSignal }
 ): Promise<IContent> => {
+  signal?.throwIfAborted();
   const encrypted = room.hasEncryptionStateEvent();
   const isImage = isImageFile(file);
   const [item] = await createRoomUploadItems([file], room, () => ({
     markedAsSpoiler: isImage && preserveSpoiler,
   }));
+  signal?.throwIfAborted();
   if (!item || item.prepError) throw new MediaEditError(mediaEditStrings.preparationFailed);
   if (Boolean(item.encInfo) !== encrypted || room.hasEncryptionStateEvent() !== encrypted) {
     throw new MediaEditError(mediaEditStrings.encryptionFailed);
@@ -118,6 +130,7 @@ export const uploadReplacementMedia = async (
       onError: reject,
     }).catch(reject);
   });
+  signal?.throwIfAborted();
   if (!isMxc(mxc)) throw new MediaEditError(mediaEditStrings.invalidUpload);
   const msgtype = isImage ? MsgType.Image : MsgType.File;
   const content = isImage
@@ -130,12 +143,25 @@ export const uploadReplacementMedia = async (
   return { ...mediaFields({ ...content, msgtype }, file.name), body: file.name };
 };
 
-export const buildMediaEditEnvelope = (mEvent: MatrixEvent, newContent: IContent): IContent => {
+export const buildMediaEditEnvelope = (
+  mEvent: MatrixEvent,
+  newContent: IContent,
+  previousContent?: Record<string, unknown>
+): IContent => {
   const targetEventId = mEvent.getId();
   if (!targetEventId) throw new MediaEditError(mediaEditStrings.targetUnavailable);
+  const newMentions = readMentions(newContent['m.mentions']);
+  const previousMentions = readMentions(previousContent?.['m.mentions']);
+  const previousUsers = new Set(previousMentions?.user_ids);
+  const addedUsers = newMentions?.user_ids?.filter((id) => !previousUsers.has(id));
   const envelope = {
     ...newContent,
     body: `* ${String(newContent.body ?? '')}`,
+    // MSC3952: only newly added mentions should notify.
+    'm.mentions': {
+      ...(addedUsers?.length ? { user_ids: addedUsers } : {}),
+      ...(newMentions?.room === true && previousMentions?.room !== true ? { room: true } : {}),
+    },
     'm.new_content': newContent,
     'm.relates_to': { rel_type: RelationType.Replace, event_id: targetEventId },
   };

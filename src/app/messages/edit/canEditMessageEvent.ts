@@ -54,7 +54,8 @@ export const canEditMessageEvent = (mx: MatrixClient, mEvent: MatrixEvent): bool
   const relation: unknown = mEvent.getOriginalContent()['m.relates_to'];
   if (
     relation !== undefined &&
-    (!isRecord(relation) || relation.rel_type !== RelationType.Thread)
+    (!isRecord(relation) ||
+      (relation.rel_type !== undefined && relation.rel_type !== RelationType.Thread))
   ) {
     return false;
   }

@@ -9,6 +9,7 @@ import {
   isEventOrderedAfter,
 } from '../../matrix/room';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
+import { isEditableMediaContent } from './canEditMessageEvent';
 import { loadEditableContent } from './longEdit';
 
 export type EditableRevision = {
@@ -44,11 +45,13 @@ export const resolveEditableRevisionState = (room: Room, mEvent: MatrixEvent) =>
     (mEvent.isThreadRoot ? undefined : room.getTimelineForEvent(eventId)?.getTimelineSet()) ??
     room.getUnfilteredTimelineSet();
   const editedEvent = getEditedEvent(eventId, mEvent, timelineSet);
+  const content = getLatestMessageContent(mEvent, editedEvent);
   if (
-    hasUndecryptedNewerEdit(eventId, mEvent, timelineSet, editedEvent) ||
-    getPendingEdits(eventId, mEvent, timelineSet).some(
-      (pending) => !editedEvent || isEventOrderedAfter(pending, editedEvent)
-    )
+    (isEditableMediaContent(content) || isEditableMediaContent(mEvent.getOriginalContent())) &&
+    (hasUndecryptedNewerEdit(eventId, mEvent, timelineSet, editedEvent) ||
+      getPendingEdits(eventId, mEvent, timelineSet).some(
+        (pending) => !editedEvent || isEventOrderedAfter(pending, editedEvent)
+      ))
   ) {
     return undefined;
   }
@@ -58,10 +61,7 @@ export const resolveEditableRevisionState = (room: Room, mEvent: MatrixEvent) =>
     id: event.getId() ?? eventId,
     txnId: event.getTxnId?.() ?? event.getUnsigned?.()?.transaction_id,
   };
-  return {
-    content: getLatestMessageContent(mEvent, editedEvent),
-    revision,
-  };
+  return { content, revision };
 };
 
 /** The content the editor starts from: the latest edit or the message, with a long text whole. */

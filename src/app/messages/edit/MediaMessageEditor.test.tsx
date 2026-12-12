@@ -13,6 +13,7 @@ import {
 import type { ReactNode } from 'react';
 import { Editor, Transforms } from 'slate';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createMentionElement } from '../../editor/utils';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { MessageEditor } from './MessageEditor';
 import { uploadReplacementMedia } from './mediaEdit';
@@ -286,6 +287,61 @@ it('keeps the old filename when it is typed as a caption for a new attachment', 
   );
 });
 
+it('replaces the attachment without renotifying mentions from the latest caption', async () => {
+  const mentions = { user_ids: ['@ada:example.org'], room: true };
+  const previous = { ...original, body: 'For Ada and @room', 'm.mentions': mentions };
+  const { stage, onDone } = await setup(original, undefined, makeEdit(previous));
+  stage(file());
+  save();
+
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$thread',
+    expect.objectContaining({
+      'm.mentions': {},
+      'm.new_content': expect.objectContaining({
+        ...replacement,
+        body: previous.body,
+        'm.mentions': mentions,
+      }),
+    }),
+    'txn-edit'
+  );
+});
+
+it('only notifies new mentions when editing the latest caption', async () => {
+  const ada = '@ada:example.org';
+  const ben = '@ben:example.org';
+  const previous = { ...original, body: 'For Ada', 'm.mentions': { user_ids: [ada] } };
+  const { onDone } = await setup(original, undefined, makeEdit(previous));
+  await typeCaption('For ');
+  await act(async () => {
+    const editor = mocks.editor!;
+    Transforms.insertNodes(editor, [
+      createMentionElement(ada, 'Ada', false),
+      { text: ', ' },
+      createMentionElement(ben, 'Ben', false),
+      { text: ' and ' },
+      createMentionElement('@room', '@room', true),
+    ]);
+  });
+  save();
+
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$thread',
+    expect.objectContaining({
+      'm.mentions': { user_ids: [ben], room: true },
+      'm.new_content': expect.objectContaining({
+        'm.mentions': { user_ids: [ada, ben], room: true },
+      }),
+    }),
+    'txn-edit'
+  );
+});
+
 it('disables all actions during upload and send, then keeps the staging and caption for retry', async () => {
   const { caption, stage, onDone, paneKey } = await setup({
     ...original,
@@ -352,10 +408,13 @@ it.each([false, true])(
     vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
     stage(file());
     save();
+    const signal = vi.mocked(uploadReplacementMedia).mock.calls[0]?.[3].signal;
+    expect(signal?.aborted).toBe(false);
     expect(retainRow).toHaveBeenCalledExactlyOnceWith('$target');
     showEditor();
     expect(release).toHaveBeenCalledOnce();
     if (closed) unmount();
+    expect(signal?.aborted).toBe(closed);
     await act(async () => resolve(replacement));
     expect(mocks.client.sendMessage).toHaveBeenCalledTimes(closed ? 0 : 1);
     expect(onDone).not.toHaveBeenCalled();

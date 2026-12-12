@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
-import { EventType, MatrixEvent, MsgType, RelationType, type Room } from 'matrix-js-sdk';
-import { afterEach, expect, it, vi } from 'vitest';
-import { useEditableContent } from './useEditableContent';
+import {
+  EventType,
+  MatrixEvent,
+  MsgType,
+  RelationType,
+  type IContent,
+  type Room,
+} from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveEditableRevisionState, useEditableContent } from './useEditableContent';
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => {
   const mx = {};
@@ -13,9 +20,20 @@ afterEach(cleanup);
 
 const base = { msgtype: MsgType.Image, body: 'old.png', url: 'mxc://example.org/original' };
 const latest = { msgtype: MsgType.File, body: 'new.pdf', url: 'mxc://example.org/replacement' };
+const text = { msgtype: MsgType.Text, body: 'Edited text' };
+const longText = {
+  ...latest,
+  body: 'Edited long-text preview',
+  'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+};
 const sender = '@me:example.org';
 const roomId = '!room:example.org';
-const edit = (event_id: string, origin_server_ts: number, type = EventType.RoomMessage) =>
+const edit = (
+  event_id: string,
+  origin_server_ts: number,
+  type = EventType.RoomMessage,
+  content: IContent = latest
+) =>
   new MatrixEvent({
     event_id,
     sender,
@@ -24,10 +42,10 @@ const edit = (event_id: string, origin_server_ts: number, type = EventType.RoomM
     origin_server_ts,
     content: {
       'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
-      ...(type === EventType.RoomMessage ? { 'm.new_content': latest } : {}),
+      ...(type === EventType.RoomMessage ? { 'm.new_content': content } : {}),
     },
   });
-const target = (thread: boolean, bundled?: MatrixEvent) =>
+const target = (thread: boolean, bundled?: MatrixEvent, content: IContent = base) =>
   new MatrixEvent({
     event_id: '$target',
     sender,
@@ -35,7 +53,7 @@ const target = (thread: boolean, bundled?: MatrixEvent) =>
     type: EventType.RoomMessage,
     origin_server_ts: 1,
     content: {
-      ...base,
+      ...content,
       ...(thread ? { 'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' } } : {}),
     },
     unsigned: bundled ? { 'm.relations': { 'm.replace': bundled.event } } : {},
@@ -113,17 +131,36 @@ it('finds a server bundle even without a thread or event timeline', async () => 
   expect(room.getUnfilteredTimelineSet).toHaveBeenCalledOnce();
 });
 
-it.each(['failed', 'pending'])(
-  'does not expose a stale revision while a newer edit is %s',
-  async (kind) => {
+describe.each(['undecrypted', 'pending decryption'])('with a newer edit that is %s', (kind) => {
+  const resolve = (original: IContent, content: IContent) => {
+    const readable = edit('$readable', 2, EventType.RoomMessage, content);
     const unreadable = edit('$unreadable', 3, EventType.RoomMessageEncrypted);
-    if (kind === 'failed') vi.spyOn(unreadable, 'isDecryptionFailure').mockReturnValue(true);
-    const room = makeRoom(undefined, timelineSet(edit('$readable', 2), unreadable));
-    const event = target(false);
-    const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
-    await waitFor(() => expect(result.current).toEqual({ failed: true }));
-  }
-);
+    if (kind === 'undecrypted') vi.spyOn(unreadable, 'isDecryptionFailure').mockReturnValue(true);
+    const room = makeRoom(undefined, timelineSet(readable, unreadable));
+    return resolveEditableRevisionState(
+      room as unknown as Room,
+      target(false, undefined, original)
+    );
+  };
+
+  it.each([
+    ['text', text],
+    ['long text', longText],
+  ])('resolves the latest readable %s revision', (_, content) => {
+    expect(resolve({ ...content, body: 'Original preview' }, content)).toMatchObject({
+      content,
+      revision: { id: '$readable' },
+    });
+  });
+
+  it.each([
+    ['original and latest content', base, latest],
+    ['only the original content', base, text],
+    ['only the latest readable content', text, latest],
+  ])('does not expose a stale revision when %s is media', (_, original, content) => {
+    expect(resolve(original, content)).toBeUndefined();
+  });
+});
 
 it('does not block a readable edit because of an older undecrypted edit', async () => {
   const unreadable = edit('$unreadable', 2, EventType.RoomMessageEncrypted);
