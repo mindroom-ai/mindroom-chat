@@ -878,7 +878,11 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     const { page, roomById, invalidate, entry } = setup();
     const room = roomById.get(ORCHARD)!;
     const event = root();
-    const survivor = reply('$survivor', 300, 'Use the clay pot');
+    const gardener = '@gardener:example.org';
+    const survivor = new MatrixEvent({
+      ...reply('$survivor', 300, 'Use the clay pot').event,
+      sender: gardener,
+    });
     const title = reply('$title', 200, 'Planters', {
       msgtype: 'm.notice',
       'io.mindroom.thread_summary': { version: 1, summary: 'Planters', message_count: 4 },
@@ -888,21 +892,25 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
         'm.thread': { count, latest_event: survivor.event, current_user_participated: count > 1 },
       },
     });
-    const matching = (room: Room, entry: CrossRoomThreadIndexEntry) => [
-      { forMe: true },
-      { people: [ME] },
-      { fromTerms: [{ state: 'include' as const, value: 'me' }] },
-      { people: [survivor.getSender()!] },
-      { fromTerms: [{ state: 'include' as const, value: 'writer' }] },
-    ].map((filter) => filterAndSortMultiRoomThreads({
-      entries: [entry],
-      roomsById: new Map([[ORCHARD, { name: room.name, room }]]),
-      allowedRoomIds: new Set([ORCHARD]),
-      filterState: { ...createDefaultThreadFilterState(), ...filter },
-      viewerUserId: ME,
-      hasMindroomAgents: false,
-      snoozeNow: Date.now(),
-    }).orderedKeys.length);
+    const matching = (room: Room, entry: CrossRoomThreadIndexEntry) =>
+      [
+        { forMe: true },
+        { people: [ME] },
+        { fromTerms: [{ state: 'include' as const, value: 'me' }] },
+        { people: [gardener] },
+        { fromTerms: [{ state: 'include' as const, value: 'gardener' }] },
+      ].map(
+        (filter) =>
+          filterAndSortMultiRoomThreads({
+            entries: [entry],
+            roomsById: new Map([[ORCHARD, { name: room.name, room }]]),
+            allowedRoomIds: new Set([ORCHARD]),
+            filterState: { ...createDefaultThreadFilterState(), ...filter },
+            viewerUserId: ME,
+            hasMindroomAgents: false,
+            snoozeNow: Date.now(),
+          }).orderedKeys.length
+      );
     event.setUnsigned(bundle(4));
     await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
     expect(room.getThread('$root')?.serverThreadSummary).toBeUndefined();
@@ -920,9 +928,10 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     expect(screen.getByText('Planters').dataset.badge).toBe('1');
     expect(matching(room, entry(ORCHARD)!)).toEqual([0, 0, 0, 1, 1]);
     await waitFor(async () =>
-      expect(
-        (await savedRow())
-      ).toMatchObject({ replyCount: 1, presentation: { people: [survivor.getSender()] } })
+      expect(await savedRow()).toMatchObject({
+        replyCount: 1,
+        presentation: { people: [event.getSender(), gardener] },
+      })
     );
     if (after === 'unrelated listing') act(() => invalidate(GARDEN));
     else {

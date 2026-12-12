@@ -162,11 +162,13 @@ const threadBundleForCheckpoint = (
   // Wire is a fresh observation, not an unsigned blob merged from saved-sync and cache copies.
   // On cold reopen the confirmed checkpoint supplies the same veto without an SDK thread.
   const ts = through?.ts ?? (exactCount === 0 ? 0 : undefined);
-  const cached = ts === undefined || (latest?.origin_server_ts ?? 0) <= ts
-    ? getRootThreadBundle(root)
-    : undefined;
+  const cached =
+    ts === undefined || (latest?.origin_server_ts ?? 0) <= ts
+      ? getRootThreadBundle(root)
+      : undefined;
   // A partial merge can keep a stale true even when the latest reply ID and timestamp agree.
-  const bundle = wire ?? (isRecord(cached) ? { ...cached, current_user_participated: undefined } : undefined);
+  const bundle =
+    wire ?? (isRecord(cached) ? { ...cached, current_user_participated: undefined } : undefined);
   return {
     bundle: exactCount === 0 ? undefined : bundle,
     through: ts,
