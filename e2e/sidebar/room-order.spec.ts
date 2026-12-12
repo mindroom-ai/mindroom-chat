@@ -5,6 +5,7 @@ import {
   matrixFetch,
   sendRoomMessage,
   sendStateEvent,
+  setAccountData,
   type MatrixSession,
 } from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
@@ -243,6 +244,9 @@ test("a space's rooms and the rail's spaces move by drag and drop", async ({ pag
   const account = await registerAndLogin('space');
   const grove = await createRoom(HOMESERVER, account.accessToken, { name: 'Grove', space: true });
   const meadow = await createRoom(HOMESERVER, account.accessToken, { name: 'Meadow', space: true });
+  await setAccountData(HOMESERVER, account.accessToken, account.userId, 'io.mindroom.spaces', {
+    sidebar: [grove, meadow],
+  });
   const roomIds: string[] = [];
   for (const name of ['Dahlia', 'Elm', 'Fern']) {
     const roomId = await createRoom(HOMESERVER, account.accessToken, { name });
@@ -320,8 +324,7 @@ test('sorts by recent activity with activity times, preserves custom order, and 
   await addRoomToSpace(HOMESERVER, account.accessToken, canopy, dahlia);
 
   await signIn(page, account);
-  const rail = page.getByRole('group', { name: 'Spaces' });
-  await rail.locator(`button[data-id="${grove}"]`).click();
+  await page.locator('button[data-space-focus]', { hasText: 'Grove' }).click();
   await expect
     .poll(() => rowOrder(page, 'Grove'), { timeout: 30_000 })
     .toEqual([alder, birch, cedar, dahlia]);

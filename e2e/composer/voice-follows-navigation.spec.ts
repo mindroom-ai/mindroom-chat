@@ -102,7 +102,12 @@ const seed = async () => {
       name: `Example room ${letter}`,
     };
   };
-  return { session, a: await place('A'), b: await place('B') };
+  const a = await place('A');
+  const b = await place('B');
+  await setAccountData(HOMESERVER, token, session.userId, 'io.mindroom.spaces', {
+    sidebar: [a.spaceId, b.spaceId],
+  });
+  return { session, a, b };
 };
 
 const voiceMessages = async (token: string, roomId: string): Promise<RoomEvent[]> => {

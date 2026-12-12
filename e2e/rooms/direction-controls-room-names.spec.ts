@@ -18,6 +18,7 @@ import {
   seedRoomOverviewState,
   sendRoomMessage,
   sendStateEvent,
+  setAccountData,
   type MatrixSession,
 } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
@@ -110,6 +111,9 @@ const seed = async (engine: string): Promise<World> => {
   });
   await joinRoom(HOMESERVER, member.accessToken, roomId);
   await addRoomToSpace(HOMESERVER, reader.accessToken, spaceId, roomId);
+  await setAccountData(HOMESERVER, reader.accessToken, reader.userId, 'io.mindroom.spaces', {
+    sidebar: [spaceId],
+  });
   // Any member may join a call in the room, as in a room made for calls.
   const levelsPath = `/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels/`;
   const levels = await matrixFetch<{ events?: Record<string, number> }>(HOMESERVER, levelsPath, {
