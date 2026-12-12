@@ -351,12 +351,18 @@ describe('cached Matrix startup before server discovery', () => {
     expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(!stop);
   });
 
-  it('yields to channel tasks, falls back on a stalled port, and honors stop during a yield', async () => {
+  it.each([false, true])('delays yield fallback by one slice (post throws: %s)', async (throws) => {
     vi.useFakeTimers();
     const tasks: ReplayChannel[] = [];
     class ReplayChannel {
       port1 = { onmessage: vi.fn(), close: vi.fn() };
-      port2 = { postMessage: () => tasks.push(this), close: vi.fn() };
+      port2 = {
+        postMessage: () => {
+          tasks.push(this);
+          if (throws && tasks.length === 2) throw new Error('postMessage failed');
+        },
+        close: vi.fn(),
+      };
     }
     vi.stubGlobal('window', {});
     vi.stubGlobal('scheduler', undefined);
@@ -374,8 +380,10 @@ describe('cached Matrix startup before server discovery', () => {
     expect(tasks).toHaveLength(2);
     expect(vi.getTimerCount()).toBe(timers); // One yield timer replaces the canceled one.
 
-    // WebKit may never deliver the posted message. Run only the timer for this yield.
-    await vi.advanceTimersByTimeAsync(0);
+    // The second post either throws or never arrives. Neither resumes replay early.
+    await vi.advanceTimersByTimeAsync(11);
+    expect(f.replayed).toEqual(f.ids.slice(0, 1));
+    await vi.advanceTimersByTimeAsync(1);
     expect(f.replayed).toEqual(f.ids.slice(0, 2));
     expect(tasks).toHaveLength(3);
     for (const { port1, port2 } of tasks.slice(0, 2)) {

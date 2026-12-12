@@ -4921,7 +4921,7 @@ index 10477ca13..23871db75 100644
      this.accumulateAccountData(syncResponse);
      this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..1519df0 100644
+index 3299c62..72f6b1c 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -4972,8 +4972,8 @@ index 3299c62..1519df0 100644
 +    } catch {
 +      // The timer still yields if the channel cannot be used.
 +    }
-+    // WebKit can silently drop port messages after losing its broker.
-+    const timer = setTimeout(finish, 0);
++    // Delay the fallback to leave room for frames, but still resume if WebKit drops the port message.
++    const timer = setTimeout(finish, CACHE_REPLAY_SLICE_MS);
 +  });
 +};
 +
@@ -10007,7 +10007,7 @@ index 8870bed4a..da9b4f18d 100644
          this.accumulateAccountData(syncResponse);
          this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..d9c1215 100644
+index 6ff02fb..b778d28 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -10067,8 +10067,8 @@ index 6ff02fb..d9c1215 100644
 +        } catch {
 +            // The timer still yields if the channel cannot be used.
 +        }
-+        // WebKit can silently drop port messages after losing its broker.
-+        const timer = setTimeout(finish, 0);
++        // Delay the fallback to leave room for frames, but still resume if WebKit drops the port message.
++        const timer = setTimeout(finish, CACHE_REPLAY_SLICE_MS);
 +    });
 +};
 +
