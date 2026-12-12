@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   getEventElementById,
+  isAtLatestEdge,
   isScrollNearBottom,
   isTimelineAtLiveEnd,
   shouldAutoScrollThreadOnLiveEvent,
-  TIMELINE_BOTTOM_THRESHOLD_PX,
 } from './timelineScrollUtils';
 
 describe('isTimelineAtLiveEnd', () => {
@@ -60,27 +60,40 @@ describe('isTimelineAtLiveEnd', () => {
   });
 });
 
-describe('isScrollNearBottom', () => {
-  it('counts the view as at the bottom up to the threshold Jump to Latest shows beyond', () => {
-    expect(
-      isScrollNearBottom({
+it.each([false, true])(
+  'uses a 2px follow edge independently of UI proximity (latest at top: %s)',
+  (reverse) => {
+    for (const gap of [0, 2, 3, 30, 60, 85, 96, 97, 140]) {
+      const scroll = {
         scrollHeight: 1000,
-        scrollTop: 600 - TIMELINE_BOTTOM_THRESHOLD_PX,
+        scrollTop: reverse ? gap : 600 - gap,
         clientHeight: 400,
-      })
-    ).toBe(true);
-    expect(
-      isScrollNearBottom({
-        scrollHeight: 1000,
-        scrollTop: 599 - TIMELINE_BOTTOM_THRESHOLD_PX,
-        clientHeight: 400,
-      })
-    ).toBe(false);
-  });
+      };
+      expect(isAtLatestEdge(scroll, reverse)).toBe(gap <= 2);
+      if (!reverse) expect(isScrollNearBottom(scroll)).toBe(gap <= 96);
+    }
+  }
+);
+
+it('reads latest-edge geometry from prototype accessors, as on a real scroll element', () => {
+  class ScrollArea {
+    get scrollHeight() {
+      return 1000;
+    }
+
+    get clientHeight() {
+      return 400;
+    }
+
+    get scrollTop() {
+      return 600;
+    }
+  }
+  expect(isAtLatestEdge(new ScrollArea())).toBe(true);
 });
 
 describe('shouldAutoScrollThreadOnLiveEvent', () => {
-  it('only sticks to bottom for live thread replies when already at the latest edge', () => {
+  it('only follows thread replies when near the bottom and showing the live end', () => {
     expect(
       shouldAutoScrollThreadOnLiveEvent({
         relationType: 'm.thread',

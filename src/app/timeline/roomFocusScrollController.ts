@@ -18,6 +18,7 @@ import {
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
+import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
@@ -52,14 +53,6 @@ export type RoomTimelineFocusItem = {
   offset?: number;
 };
 
-/** The shared bottom-pin request: a producer adds 1 to `count` to ask once; `smooth` animates it. */
-export type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-  /** The count issued by the footer observer, distinct from a jump or a subsequent request. */
-  footerPinRequest?: number;
-};
-
 export type RoomFocusScrollControllerOptions = {
   /** Scroll movement owned by row measurement, including already rendered corrections. */
   readMeasurementCorrectionPx?: () => number;
@@ -82,6 +75,8 @@ export type RoomFocusScrollControllerOptions = {
   scrollRef: MutableRefObject<HTMLDivElement | null>;
   /** Runs before an explicit bottom/top pin writes scrollTop (clears held virtualizer offset). */
   onBottomPin?: () => void;
+  ownsHeldOffset?: () => boolean;
+  bottomFollow?: BottomFollowOwner;
   /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
   scrollThreadToEnd?: (smooth?: boolean) => void;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
@@ -447,6 +442,7 @@ const useRoomFocusJump = ({
 const useThreadJumpTarget = (o: Options) => {
   const {
     cancelThreadBottomSettle,
+    bottomFollow,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
@@ -461,6 +457,7 @@ const useThreadJumpTarget = (o: Options) => {
       threadTargets.discard(requestId);
       return;
     }
+    bottomFollow?.disarm();
     const index = o.threadEventIndexMapRef.current.get(eventId);
     if (index !== undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
@@ -480,6 +477,7 @@ const useThreadJumpTarget = (o: Options) => {
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
+    bottomFollow,
     cancelThreadBottomSettle,
     o.pendingThreadOpenTick,
     o.scrollRef,
@@ -538,33 +536,72 @@ const useBottomPinRequests = (o: Options) => {
   const seenCountRef = useRef(o.scrollToBottomRef.current.count);
   const guardRef = useLatestRef(o.shouldApplyThreadBottomPin);
   useLayoutEffect(() => {
-    const { count, smooth } = o.scrollToBottomRef.current;
-    if (count === seenCountRef.current) return;
-    seenCountRef.current = count;
-    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) return;
-    const scrollArea = o.scrollRef.current;
-    if (!scrollArea) return;
-    const latestAtTop = !!o.latestAtTopRef?.current;
-    // A rewrap can ask for a pin just before a later row report holds the old sizer.
-    // If measurement already pinned the true end, don't scroll into the temporary blank space.
-    if (
-      !smooth &&
-      !latestAtTop &&
-      isAtHeldListEnd(scrollArea, o.listHeightHeld, o.pendingListShrinkPx)
-    )
-      return;
-    o.onBottomPin?.();
-    if (o.scrollThreadToEnd && !latestAtTop) {
-      o.scrollThreadToEnd(smooth);
-      return;
+    const request = o.scrollToBottomRef.current;
+    const { count, smooth } = request;
+    if (count === seenCountRef.current) return undefined;
+    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) {
+      seenCountRef.current = count;
+      return undefined;
     }
-    scrollToLatestEnd(scrollArea, latestAtTop, smooth ? 'smooth' : 'instant');
-    if (smooth && !latestAtTop) {
-      finishSmoothBottomPin(
-        scrollArea,
-        () => o.scrollToBottomRef.current.count === count && guardRef.current(count)
-      );
+    const applyPin = () => {
+      seenCountRef.current = count;
+      const scrollArea = o.scrollRef.current;
+      if (!scrollArea) return;
+      const latestAtTop = !!o.latestAtTopRef?.current;
+      // A rewrap can ask for a pin just before a later row report holds the old sizer.
+      // If measurement already pinned the true end, don't scroll into the temporary blank space.
+      if (
+        !smooth &&
+        !latestAtTop &&
+        isAtHeldListEnd(scrollArea, o.listHeightHeld, o.pendingListShrinkPx)
+      )
+        return;
+      o.onBottomPin?.();
+      if (o.scrollThreadToEnd && !latestAtTop) {
+        o.scrollThreadToEnd(smooth);
+        return;
+      }
+      scrollToLatestEnd(scrollArea, latestAtTop, smooth ? 'smooth' : 'instant');
+      if (smooth && !latestAtTop) {
+        finishSmoothBottomPin(
+          scrollArea,
+          () => o.scrollToBottomRef.current.count === count && guardRef.current(count)
+        );
+      }
+    };
+
+    const isFooterPin = request.footerPinDeferred !== undefined;
+    if (isFooterPin && o.ownsHeldOffset?.()) {
+      request.footerPinDeferred = true;
+      return undefined;
     }
+    if (isFooterPin && request.footerPinDeferred) {
+      const area = o.scrollRef.current;
+      let active = true;
+      // Core clears its hold, commits synchronously, and only then writes its banked offset.
+      // Finish the footer correction after that write rather than inside the release commit.
+      queueMicrotask(() => {
+        const current = o.scrollToBottomRef.current;
+        if (
+          !active ||
+          !o.alive() ||
+          o.scrollRef.current !== area ||
+          current.count !== count ||
+          current !== request
+        )
+          return;
+        if (!o.shouldApplyThreadBottomPin(count)) {
+          seenCountRef.current = count;
+          return;
+        }
+        if (!o.ownsHeldOffset?.()) applyPin();
+      });
+      return () => {
+        active = false;
+      };
+    }
+    applyPin();
+    return undefined;
   });
 };
 
@@ -672,6 +709,10 @@ const useLiveEndAtBottom = (o: Options) => {
  */
 export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControllerInput) => {
   const options: Options = { ...DEFAULT_BRANCH_OPTIONS, ...rawOptions };
+  const { bottomFollow, focusItem } = options;
+  useLayoutEffect(() => {
+    if (focusItem?.scrollTo) bottomFollow?.disarm();
+  }, [bottomFollow, focusItem]);
   // Before paint.
   const endMarkerOpening = useUnreadMarkerOpening(options);
   useRoomFocusJump(options);

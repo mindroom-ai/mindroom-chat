@@ -3,7 +3,7 @@ import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { scheduleReconcile } from '../reconciler';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
-import type { HydratedThreadCachePage } from '../../threads/types';
+import { buildThreadCacheCoverage } from '../../cache/threadCacheCoverage';
 
 const THREAD_ID = '$thread';
 const AGENT = '@agent:example';
@@ -90,8 +90,11 @@ const reconcile = async (
       events: cachedEvents,
       rootEvent: cachedRoot,
       hasMoreBefore: false,
-      tailLoaded: true,
-    } as HydratedThreadCachePage,
+      cacheCoverage: buildThreadCacheCoverage({
+        eventCount: cachedEvents.length,
+        tailLoaded: true,
+      }),
+    },
     room,
     onRepaired,
     persistRepair: () => ({ rawEvents: [], loadedReplyCount: 0, write: Promise.resolve(true) }),

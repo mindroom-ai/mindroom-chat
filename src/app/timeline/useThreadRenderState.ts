@@ -1,3 +1,4 @@
+import { countLoadedThreadReplies } from '../event-store/threads/threadUtils';
 import {
   MutableRefObject,
   useCallback,
@@ -203,6 +204,7 @@ export const useThreadRenderState = ({
   threadEvents: MatrixEvent[];
   /** The thread's own events, without a fork's prefix: what it reads, counts and loads. */
   ownThreadEvents: MatrixEvent[];
+  loadedReplyCount: number;
   /** In a fork draft, the row of its fork point, the last of `threadEvents`. */
   forkPointIndex: number | undefined;
   threadInitialRenderMode: ThreadInitialRenderMode;
@@ -399,6 +401,10 @@ export const useThreadRenderState = ({
     void timelineRevision;
     return thread ? getThreadTimelineEvents(thread) : EMPTY_THREAD_EVENTS;
   }, [thread, threadEventRefreshTick, timelineRevision]);
+  const loadedReplyCount = useMemo(
+    () => (threadId ? countLoadedThreadReplies(threadId, fallbackEvents, sdkEvents) : 0),
+    [fallbackEvents, sdkEvents, threadId]
+  );
   const sdkEventsRef = useLatestRef(sdkEvents);
   useEffect(() => {
     if (!thread) return undefined;
@@ -530,6 +536,7 @@ export const useThreadRenderState = ({
     threadEventIndexMap,
     threadEvents,
     ownThreadEvents,
+    loadedReplyCount,
     silentRuns: audits?.view,
     forkPointIndex,
     threadInitialRenderMode,

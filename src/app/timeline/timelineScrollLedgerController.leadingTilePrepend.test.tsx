@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   Virtualizer,
+  type VirtualItem,
   _resetIOSDetectionForTests,
   elementScroll,
   observeElementOffset,
@@ -20,10 +21,12 @@ import {
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
 import { useVirtualPaginator } from './useVirtualPaginator';
+import { asInternals } from './widthReflowAnchor';
 
 const ROW_HEIGHT = 100;
 const THREAD_LOAD_OLDER_PX = 40;
 const VIEWPORT_HEIGHT = 600;
+const estimateAnswer = (key: string, height: number) => (key === '$answer' ? ROW_HEIGHT : height);
 const rangeKeys = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${prefix}${i}`);
 type ActGlobal = { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -56,11 +59,27 @@ class NoopObserver {
 const setHeight = (node: HTMLElement | null, value: number) => {
   if (node) Object.defineProperty(node, 'offsetHeight', { value, configurable: true });
 };
-const renderTiles = (
-  items: ReturnType<
-    ReturnType<typeof useTimelineScrollLedgerController>['virtualizer']['getVirtualItems']
-  >,
+// Model a DOM height that can change on commit without reattaching the measurement ref.
+const useTileMeasurement = (
   measureElement: (node: Element | null) => void,
+  onAttach?: (node: Element) => void
+) =>
+  useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node) {
+        Object.defineProperty(node, 'offsetHeight', {
+          get: () => Number(node.dataset.height),
+          configurable: true,
+        });
+        onAttach?.(node);
+      }
+      measureElement(node);
+    },
+    [measureElement, onAttach]
+  );
+const renderTiles = (
+  items: readonly VirtualItem[],
+  measureElement: (node: HTMLDivElement | null) => void,
   heightFor: (key: string) => number
 ) =>
   items.map((item) => (
@@ -68,10 +87,8 @@ const renderTiles = (
       key={String(item.key)}
       data-index={item.index}
       data-key={String(item.key)}
-      ref={(node) => {
-        setHeight(node, heightFor(String(item.key)));
-        measureElement(node);
-      }}
+      data-height={heightFor(String(item.key))}
+      ref={measureElement}
       style={{ position: 'absolute', top: item.start }}
     >
       {String(item.key)}
@@ -133,6 +150,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     rootHeight = ROW_HEIGHT,
     thread = false,
     latestAtTop = false,
+    heightFor = () => ROW_HEIGHT,
+    estimateHeightFor = (key, height) => height - (key === '$question' ? 18 : 0),
   }: {
     initialKeys: string[];
     initialScrollTop?: number;
@@ -140,20 +159,57 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     rootHeight?: number;
     thread?: boolean;
     latestAtTop?: boolean;
+    heightFor?: (key: string) => number;
+    estimateHeightFor?: (key: string, height: number) => number;
   }) => {
     const leadingKey = thread ? THREAD_LOAD_OLDER_KEY : ROOM_INTRO_KEY;
     const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : EXPAND_ALL_LINE_ESTIMATE_PX;
-    vi.stubGlobal('ResizeObserver', NoopObserver);
+    const onAttach = vi.fn<(node: Element) => void>();
+    const onResizeReport = vi.fn();
+    const resizeReports = new Map<Element, ResizeObserverCallback>();
+    class Observer extends NoopObserver {
+      private report: ResizeObserverCallback;
+      constructor(report: ResizeObserverCallback) {
+        super();
+        this.report = (entries, observer) => {
+          onResizeReport();
+          report(entries, observer);
+        };
+      }
+      override observe(...[target]: [] | [Element]) {
+        if (target) resizeReports.set(target, this.report);
+      }
+      override unobserve(...[target]: [] | [Element]) {
+        if (target) resizeReports.delete(target);
+      }
+    }
+    vi.stubGlobal('ResizeObserver', Observer);
     let totalHeight = initialKeys.length * ROW_HEIGHT;
     const scrollElement = createScrollElement(() => headerHeight + totalHeight, initialScrollTop);
     const root = mountRoot(scrollElement);
 
-    function Harness({ keys, tick }: { keys: string[]; tick: number }) {
-      void tick;
+    let folded = new Set<string>();
+    let closed = new Set<string>();
+    let virtualizer: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
+    let boundary = false;
+    function Harness({ keys }: { keys: string[] }) {
       const getScrollElement = useCallback(() => scrollElement, []);
+      const tileHeight = (key: string) => {
+        if (folded.has(key)) return 0;
+        if (closed.has(key)) return 42;
+        if (key === leadingKey) return leadingHeight;
+        if (key === '$thread-root') return rootHeight + (boundary ? THREAD_LOAD_OLDER_PX : 0);
+        return heightFor(key);
+      };
       const controller = useTimelineScrollLedgerController({
-        estimateSize: (index = 0) =>
-          keys[index] === leadingKey ? leadingHeight + 0.5 : ROW_HEIGHT,
+        estimateSize: (index = 0) => {
+          const key = keys[index] ?? '';
+          if (key === leadingKey) return leadingHeight + 0.5;
+          return estimateHeightFor(key, tileHeight(key));
+        },
+        foldedRowKeys: folded,
+        closedBreakKeys: closed,
+        inlineBoundaryKey: boundary ? '$thread-root' : undefined,
         getItemKey: (index) => keys[index] ?? index,
         getScrollElement,
         itemCount: keys.length,
@@ -170,10 +226,10 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
               : 0,
         canLoadOlder: !latestAtTop,
       });
-      totalHeight = controller.virtualizer.getTotalSize();
+      virtualizer = controller.virtualizer;
+      totalHeight = virtualizer.getTotalSize();
+      const measureTile = useTileMeasurement(controller.measureElement, onAttach);
 
-      const tileHeight = (key: string) =>
-        key === leadingKey ? leadingHeight : key === '$thread-root' ? rootHeight : ROW_HEIGHT;
       return (
         <>
           {headerHeight > 0 && (
@@ -187,22 +243,16 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
             ref={controller.virtualInnerRef}
             style={{ position: 'relative', height: totalHeight }}
           >
-            {renderTiles(
-              controller.virtualizer.getVirtualItems(),
-              controller.measureElement,
-              tileHeight
-            )}
+            {renderTiles(virtualizer.getVirtualItems(), measureTile, tileHeight)}
           </div>
         </>
       );
     }
 
     let currentKeys = initialKeys;
-    let tick = 0;
     const render = (nextKeys = currentKeys) => {
       currentKeys = nextKeys;
-      tick += 1;
-      flushSync(() => root.render(<Harness keys={currentKeys} tick={tick} />));
+      flushSync(() => root.render(<Harness keys={currentKeys} />));
     };
 
     render();
@@ -212,17 +262,284 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     render();
     await Promise.resolve();
 
-    const getTileY = (key: string) => {
-      const el = scrollElement.querySelector<HTMLElement>(`[data-key="${key}"]`);
-      return headerHeight + Number.parseFloat(el!.style.top) - scrollElement.scrollTop;
-    };
-    const flushKeys = async (nextKeys: string[]) => {
+    const getTile = (key: string) =>
+      scrollElement.querySelector<HTMLElement>(`[data-key="${key}"]`)!;
+    const getTileY = (key: string) =>
+      headerHeight + Number.parseFloat(getTile(key).style.top) - scrollElement.scrollTop;
+    const flushKeys = async (
+      nextKeys: string[],
+      options?: {
+        fold?: string[];
+        close?: string[];
+        boundary?: boolean;
+        onCommit?: () => void;
+      }
+    ) => {
+      if (options?.fold) folded = new Set(options.fold);
+      if (options?.close) closed = new Set(options.close);
+      if (options?.boundary !== undefined) boundary = options.boundary;
       render(nextKeys);
+      options?.onCommit?.();
       await Promise.resolve();
       render();
     };
-    return { scrollElement, flushKeys, getTileY };
+    const reportTile = async (key: string, height: number) => {
+      const target = getTile(key);
+      const report = resizeReports.get(target)!;
+      const size = [{ inlineSize: 390, blockSize: height }];
+      const entry: ResizeObserverEntry = {
+        target,
+        borderBoxSize: size,
+        contentBoxSize: size,
+        contentRect: makeRect(0, height),
+        devicePixelContentBoxSize: size,
+      };
+      report([entry], new ResizeObserver(report));
+      await Promise.resolve();
+      render();
+    };
+    return {
+      scrollElement,
+      flushKeys,
+      getVirtualizer: () => virtualizer,
+      getTile,
+      getTileY,
+      onAttach,
+      onResizeReport,
+      reportTile,
+      isScrolling: () => virtualizer.isScrolling,
+      readCachedSize: (key: string) => virtualizer.itemSizeCache.get(key),
+      getTileHeight: (key: string) => getTile(key).offsetHeight,
+    };
   };
+
+  it.each([
+    ['S1, 164px at the top', 0, [52, 60, 52], 'combined'],
+    ['S3, stale 52px at scrollTop=150', 150, [52], 'combined'],
+    ['fold first', 150, [52], 'fold'],
+    ['page first', 150, [52], 'page'],
+    ['page first at the top, with the prepend shorter than the root', 0, [52], 'page'],
+  ] as const)(
+    'preserves the surviving reply: %s',
+    async (_label, initialScrollTop, sizes, order) => {
+      vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+      const foldingRows = sizes.map((_, i) => `$progress-${i}`);
+      const initialKeys = ['$thread-root', ...foldingRows, '$reader', ...rangeKeys('$tail-', 20)];
+      const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+      const questionHeight = order === 'page' && initialScrollTop === 0 ? 78 : 230;
+      const view = await mountTimeline({
+        initialKeys,
+        initialScrollTop,
+        thread: true,
+        heightFor: (key) =>
+          key === '$question' ? questionHeight : (sizes[foldingRows.indexOf(key)] ?? ROW_HEIGHT),
+      });
+      const before = view.getTileY('$reader');
+      if (order === 'fold') await view.flushKeys(initialKeys, { fold: foldingRows });
+      if (order === 'page') await view.flushKeys(prepended);
+      expect(view.getTileY('$reader')).toBe(before);
+      // A finishing edit can fold the old rows after the prepend's measurement guard expires.
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+      await view.flushKeys(prepended, { fold: foldingRows });
+      expect(view.getTileY('$reader')).toBe(before);
+    }
+  );
+
+  it.each(['simultaneous', 'delayed'] as const)(
+    'anchors below a same-sender answer gaining a header after a %s fold',
+    async (timing) => {
+      vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+      const initialKeys = [
+        '$thread-root',
+        '$progress-1',
+        '$progress-2',
+        '$reaction',
+        '$answer',
+        '$reader',
+        ...rangeKeys('$tail-', 20),
+      ];
+      const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+      let answerHeight = ROW_HEIGHT;
+      const view = await mountTimeline({
+        initialKeys,
+        initialScrollTop: 140,
+        thread: true,
+        heightFor: (key) =>
+          key === '$answer'
+            ? answerHeight
+            : key === '$reaction'
+              ? 0
+              : key === '$question'
+                ? 230
+                : ROW_HEIGHT,
+        estimateHeightFor: estimateAnswer,
+      });
+      const before = view.getTileY('$reader');
+      if (timing === 'delayed') {
+        await view.flushKeys(prepended);
+        vi.advanceTimersToNextFrame();
+        vi.advanceTimersToNextFrame();
+      }
+      expect(view.getTileY('$reader')).toBe(before);
+      expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT);
+      answerHeight += 68;
+      const expectStill = () => {
+        expect(view.readCachedSize('$answer')).toBe(answerHeight);
+        expect(view.getTileY('$reader')).toBe(before);
+        expect(view.getTileY('$answer') + view.getTileHeight('$answer')).toBe(before);
+      };
+      await view.flushKeys(prepended, {
+        close: ['$progress-1'],
+        fold: ['$progress-2'],
+        onCommit: expectStill,
+      });
+      expectStill();
+
+      // A late ResizeObserver correction must move the top of the answer, not its body or reader.
+      answerHeight += 2;
+      await view.reportTile('$answer', answerHeight);
+      expectStill();
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+      expectStill();
+    }
+  );
+
+  it('keeps an already-headered answer with reactions measured through an automatic fold', async () => {
+    const initialKeys = [
+      '$thread-root',
+      '$progress-1',
+      '$progress-2',
+      '$answer',
+      '$reader',
+      ...rangeKeys('$tail-', 20),
+    ];
+    const prepended = ['$thread-root', '$question', ...initialKeys.slice(1)];
+    // The gap between messages already gave this answer a header; its reactions exceed the estimate.
+    const answerHeight = ROW_HEIGHT + 54;
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 140,
+      thread: true,
+      heightFor: (key) => (key === '$answer' ? answerHeight : ROW_HEIGHT),
+      estimateHeightFor: estimateAnswer,
+    });
+    const answer = view.getTile('$answer');
+    const before = view.getTileY('$reader');
+    expect(view.readCachedSize('$answer')).toBe(answerHeight);
+    view.onAttach.mockClear();
+    view.scrollElement.dispatchEvent(new Event('scroll'));
+    expect(view.isScrolling()).toBe(true);
+    const expectStill = () => {
+      expect(view.getTile('$answer')).toBe(answer);
+      expect(view.onAttach).not.toHaveBeenCalledWith(answer);
+      expect(view.onResizeReport).not.toHaveBeenCalled();
+      expect(view.getTileHeight('$answer')).toBe(answerHeight);
+      expect(view.readCachedSize('$answer')).toBe(answerHeight);
+      expect(view.getTileY('$answer') + answerHeight).toBe(view.getTileY('$reader'));
+      expect(view.getTileY('$reader')).toBe(before);
+    };
+    await view.flushKeys(prepended, {
+      close: ['$progress-1'],
+      fold: ['$progress-2'],
+      onCommit: expectStill,
+    });
+    expectStill();
+  });
+
+  it('leaves an offscreen answer evicted when its predecessor folds', async () => {
+    const initialKeys = [
+      ...rangeKeys('$lead-', 80),
+      '$progress',
+      '$answer',
+      ...rangeKeys('$tail-', 20),
+    ];
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 80 * ROW_HEIGHT,
+      thread: true,
+      heightFor: (key) => (key === '$answer' ? ROW_HEIGHT + 54 : ROW_HEIGHT),
+      estimateHeightFor: estimateAnswer,
+    });
+    const answer = view.getTile('$answer');
+    view.scrollElement.scrollTop = 0;
+    view.scrollElement.dispatchEvent(new Event('scroll'));
+    await view.flushKeys(initialKeys);
+    expect(answer.isConnected).toBe(false);
+    expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT + 54);
+    await view.flushKeys(initialKeys, { fold: ['$progress'] });
+    expect(view.readCachedSize('$answer')).toBeUndefined();
+    view.scrollElement.scrollTop = 80 * ROW_HEIGHT;
+    view.scrollElement.dispatchEvent(new Event('scroll'));
+    await view.flushKeys(initialKeys);
+    expect(view.readCachedSize('$answer')).toBe(ROW_HEIGHT + 54);
+  });
+
+  it.each([false, true])('uses the reconciled fold offset (active hold: %s)', async (held) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    if (held) setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+    const keys = ['$thread-root', '$progress', '$answer', '$reader', ...rangeKeys('$tail-', 20)];
+    const view = await mountTimeline({ initialKeys: keys, initialScrollTop: 150, thread: true });
+    const virtualizer = view.getVirtualizer();
+    const core = asInternals(virtualizer)!;
+    if (held) {
+      view.scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
+      core.applyScrollAdjustment?.(20);
+      expect(readVirtualizerHoldOffset(virtualizer)).toBe(20);
+    }
+    expect(virtualizer.scrollOffset).toBe(held ? 170 : 150);
+    view.scrollElement.scrollTop = 185; // Still unseen by the scroll observer.
+    expect(core._unseenLiveOffset?.()).toBe(held ? null : 185);
+    const readAnchor = vi.spyOn(virtualizer, 'getVirtualItemForOffset');
+
+    await view.flushKeys(keys, {
+      fold: ['$progress'],
+      onCommit: () => {
+        expect(readAnchor).toHaveBeenNthCalledWith(1, held ? 170 : 185);
+        expect(virtualizer.scrollOffset).toBe(held ? 70 : 85);
+        expect(view.scrollElement.scrollTop).toBe(held ? 185 : 85);
+      },
+    });
+    readAnchor.mockRestore();
+  });
+
+  it('keeps the reheadered final answer as the fallback anchor', async () => {
+    const initialKeys = ['$thread-root', '$progress-1', '$progress-2', '$answer'];
+    let answerHeight = 700;
+    const view = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 140,
+      thread: true,
+      heightFor: (key) =>
+        key === '$answer' ? answerHeight : key === '$question' ? 230 : ROW_HEIGHT,
+    });
+    const before = view.getTileY('$answer');
+    answerHeight += 68;
+    await view.flushKeys(['$thread-root', '$question', ...initialKeys.slice(1)], {
+      close: ['$progress-1'],
+      fold: ['$progress-2'],
+    });
+    expect(view.getTileY('$answer')).toBe(before);
+  });
+
+  it.each([100, 900])(
+    'remeasures the inline boundary without shifting a reader (root %dpx)',
+    async (rootHeight) => {
+      const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
+      const view = await mountTimeline({
+        initialKeys,
+        initialScrollTop: 150,
+        rootHeight,
+        thread: true,
+      });
+      await view.flushKeys(initialKeys, { boundary: true });
+      const readingKey = rootHeight === 900 ? '$thread-root' : '$reply-0';
+      const before = view.getTileY(readingKey);
+      await view.flushKeys(initialKeys, { boundary: false });
+      expect(view.getTileY(readingKey)).toBe(before);
+    }
+  );
 
   const expectItem0PrependHolds = async (initialScrollTop: number, thread: boolean) => {
     const leadingKey = thread ? THREAD_LOAD_OLDER_KEY : ROOM_INTRO_KEY;
@@ -359,6 +676,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       });
       mounted.virtualizer = controller.virtualizer;
       totalHeight = controller.virtualizer.getTotalSize();
+      const measureTile = useTileMeasurement(controller.measureElement);
 
       const paginator = useVirtualPaginator({
         count: allRows.length,
@@ -388,11 +706,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
               style={{ position: 'absolute', top: -holdOffset, height: 1 }}
             />
           )}
-          {renderTiles(
-            controller.virtualizer.getVirtualItems(),
-            controller.measureElement,
-            tileHeight
-          )}
+          {renderTiles(controller.virtualizer.getVirtualItems(), measureTile, tileHeight)}
         </div>
       );
     }

@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactVirtualizer } from '@tanstack/react-virtual';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { onNextFrame } from '../lib/nextPaint';
 import { readTopInset } from '../ui/styles/threadHeaderInset';
@@ -16,6 +17,7 @@ import {
   findVisibleBlockInRow,
   findWidthReflowRow,
   hasSmoothScroll,
+  invalidateVirtualizerMeasurements,
   isPendingClickAnchorValid,
   measureUnshiftedListLayout,
   pinsTop,
@@ -49,6 +51,7 @@ type Options = {
   resettingView: boolean;
   widthReflowRef?: RefObject<WidthReflowControl>;
   requestCommit: () => void;
+  bottomFollow?: BottomFollowOwner;
 };
 
 const SCROLL_READBACK_TOLERANCE_PX = 1.5;
@@ -74,6 +77,7 @@ export const useWidthReflowAnchor = ({
   resettingView,
   widthReflowRef,
   requestCommit,
+  bottomFollow,
 }: Options) => {
   const control = widthReflowRef?.current;
   const sessionRef = useRef<WidthReflowSession>(undefined);
@@ -239,7 +243,10 @@ export const useWidthReflowAnchor = ({
           scrollHeight: previous.scrollHeight,
           clientHeight: previous.clientHeight,
           holdOffset: readVirtualizerHoldOffset(v),
-          wasNearBottom: control?.readWasNearBottom?.() ?? isScrollNearBottom(previous),
+          wasNearBottom:
+            control?.readWasNearBottom?.() ??
+            bottomFollow?.isFollowing(previous, latestAtTopRef.current) ??
+            isAtLatestEdge(previous, latestAtTopRef.current),
           listTop: committedListTopRef.current,
           headerInset: readTopInset(scroll),
         });
@@ -258,11 +265,7 @@ export const useWidthReflowAnchor = ({
           return;
         }
         const evicted = evictOffscreenItemSizes(v.itemSizeCache, v.elementsCache);
-        if (evicted > 0) {
-          const internal = asInternals(v)!;
-          internal.pendingMin = 0;
-          internal.itemSizeCacheVersion = (internal.itemSizeCacheVersion ?? 0) + 1;
-        }
+        if (evicted > 0) invalidateVirtualizerMeasurements(asInternals(v)!);
         session.settled = true;
         const pinnedTop = pinsTop(session, latestAtTopRef.current);
         const liveEndNeedsCorrection = () => {
@@ -282,6 +285,7 @@ export const useWidthReflowAnchor = ({
       });
     },
     [
+      bottomFollow,
       clearBlock,
       clearClick,
       control,

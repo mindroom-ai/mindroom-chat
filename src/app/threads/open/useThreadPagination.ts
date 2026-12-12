@@ -2,8 +2,13 @@ import { useEffect, useState } from 'react';
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import to from 'await-to-js';
+import {
+  hasLoadedFirstThreadPage,
+  readSdkBackwardToken,
+} from '../../event-store/sdk/threadBootstrapSdk';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import {
+  getFirstLinkedTimeline,
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
@@ -13,12 +18,12 @@ import {
 } from '../../event-store/timeline/threadPaginationUtils';
 import {
   createPreferLiveEventMapper,
-  getThreadCursorAnchor,
   loadThreadCachedPaginationSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
+import { getEarliestLoadedReplyAnchor } from './threadOpenBackwardCursor';
 import type {
   ThreadPagination,
   ThreadPaginationRequest,
@@ -27,7 +32,7 @@ import type {
   ThreadSessionCommands,
 } from './threadSessionTypes';
 
-export type ThreadPaginationRuntime = {
+type ThreadPaginationRuntime = {
   mx: MatrixClient;
   room: Room;
   sessionId: string;
@@ -35,6 +40,8 @@ export type ThreadPaginationRuntime = {
   thread: Thread | null | undefined;
   threadEvents: MatrixEvent[];
   threadHasMoreCachedBack: boolean;
+  loadError?: boolean;
+  retryableLoadError?: boolean;
   viewport: ThreadPrependViewportPort;
 };
 
@@ -46,29 +53,29 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
     let identity = route;
     let alive = true;
     let nextRequestId = 0;
-    const active: Partial<Record<ThreadPaginationRequest['direction'], ThreadPaginationRequest>> =
-      {};
-    const viewports = new Map<ThreadPaginationRequest, ThreadPrependViewportPort>();
+    const active: Partial<
+      Record<
+        ThreadPaginationRequest['direction'],
+        { request: ThreadPaginationRequest; viewport?: ThreadPrependViewportPort }
+      >
+    > = {};
     const wake = () => {
       if (alive) publish((revision) => revision + 1);
     };
     const isCurrent = (request: ThreadPaginationRequest) =>
-      alive && active[request.direction] === request && session.isCurrent(request.lease);
+      alive && active[request.direction]?.request === request && session.isCurrent(request.lease);
     const reset = (notify = true) => {
-      for (const request of Object.values(active)) {
-        if (request) viewports.get(request)?.finish(request);
-      }
+      for (const slot of Object.values(active)) slot?.viewport?.finish(slot.request);
       delete active.backward;
       delete active.forward;
-      viewports.clear();
       if (notify) wake();
     };
     const finish = (request: ThreadPaginationRequest) => {
-      if (active[request.direction] !== request) return;
+      const slot = active[request.direction];
+      if (slot?.request !== request) return;
       delete active[request.direction];
       wake();
-      viewports.get(request)?.finish(request);
-      viewports.delete(request);
+      slot.viewport?.finish(request);
     };
     const paginateBack = async (singlePage = false): Promise<boolean> => {
       const lease = session.captureLease();
@@ -83,8 +90,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         requestId: ++nextRequestId,
       };
       if (!viewport.begin(request)) return false;
-      active.backward = request;
-      viewports.set(request, viewport);
+      active.backward = { request, viewport };
       wake();
       session.beginManualHistoryRead();
       const stillCurrent = () => {
@@ -93,40 +99,56 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         return false;
       };
       try {
-        let first = thread
-          ? getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]
+        const timelineSet = thread?.getUnfilteredTimelineSet();
+        const first = timelineSet
+          ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
           : undefined;
+        let paginatedWindow: typeof first;
         const serverCursor = first?.getPaginationToken(Direction.Backward);
-        // A server cursor is executable without storage. Failed/offline requests
-        // and cache-only history still use the persisted page below.
+        // After a failed open only a verified cursor can bypass cached pages.
         let networkError: Error | null = null;
-        if (thread && first && serverCursor) {
-          const renderedAnchor = getThreadCursorAnchor(
-            findEarliestLoadedThreadReplyByCacheOrder(threadEvents, lease.threadId)?.event
-          );
+        const canLoadNetwork =
+          (!current.loadError || !!current.retryableLoadError) &&
+          thread &&
+          timelineSet &&
+          first &&
+          (serverCursor || !hasLoadedFirstThreadPage(thread));
+        if (canLoadNetwork) {
+          const renderedAnchor = getEarliestLoadedReplyAnchor(threadEvents, lease.threadId);
           const visitedCursors = new Set<string>();
-          let cursor: string | null = serverCursor;
-          while (cursor && !visitedCursors.has(cursor)) {
-            visitedCursors.add(cursor);
+          let cursor = serverCursor;
+          let pageStart = first;
+          do {
+            if (cursor) visitedCursors.add(cursor);
+            const live = timelineSet.getLiveTimeline();
+            const requested = pageStart;
+            const signal = mx.getBackgroundAbortSignal?.();
             // eslint-disable-next-line no-await-in-loop
-            [networkError] = await to(
-              mx.paginateEventTimeline(first, { backwards: true, limit: THREAD_BATCH_SIZE })
+            const [error] = await to(
+              Promise.resolve().then(() =>
+                mx.paginateEventTimeline(requested, { backwards: true, limit: THREAD_BATCH_SIZE })
+              )
             );
+            if (signal?.aborted) return false;
+            networkError = error;
             if (networkError) break;
-            first = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]!;
+            const currentLive = timelineSet.getLiveTimeline();
+            const linked = getLinkedTimelines(currentLive);
+            // A resolved `false` can be a terminal page, or a reset that dropped the request.
+            if (currentLive !== live || !linked.includes(requested)) return false;
+            paginatedWindow = live;
+            pageStart = linked[0]!;
             // Accepted SDK work remains durable even if navigation changed ownership.
             persistThreadEventCache(
               lease.threadId,
               getThreadTimelineEvents(thread),
               thread.rootEvent,
-              first.getPaginationToken(Direction.Backward)
+              readSdkBackwardToken(thread, pageStart, true)
             );
             if (!stillCurrent()) return false;
-            const serverAnchor = getThreadCursorAnchor(
-              findEarliestLoadedThreadReplyByCacheOrder(
-                getThreadTimelineEvents(thread),
-                lease.threadId
-              )?.event
+            const serverAnchor = getEarliestLoadedReplyAnchor(
+              getThreadTimelineEvents(thread),
+              lease.threadId
             );
             if (
               singlePage ||
@@ -136,11 +158,11 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               break;
             // Room/cache seeds may extend beyond the SDK window. Cross their
             // overlap in this request so one click reaches unseen older history.
-            cursor = first.getPaginationToken(Direction.Backward);
-          }
+            cursor = pageStart.getPaginationToken(Direction.Backward);
+          } while (cursor && !visitedCursors.has(cursor));
         }
         if (networkError) countCacheProbe('threadPaginateBackNetworkErrors');
-        if (!thread || !first || !serverCursor || networkError) {
+        if (!canLoadNetwork || networkError) {
           if (!stillCurrent()) return false;
           const cached = await loadThreadCachedPaginationSnapshot({
             sessionId,
@@ -156,15 +178,23 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
           }).catch(() => undefined);
           if (!stillCurrent() || !cached) return false;
           if (cached.status === 'cache-hit') {
-            const timelineSet = thread?.getUnfilteredTimelineSet();
             const cachedTimeline = timelineSet
-              ? getLinkedTimelines(timelineSet.getLiveTimeline())[0]
+              ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
               : undefined;
-            if (cachedTimeline && cached.cachedPage.beforeToken !== undefined) {
-              cachedTimeline.setPaginationToken(
-                cached.cachedPage.beforeToken ?? null,
-                Direction.Backward
-              );
+            const beforeToken = cached.cachedPage.beforeToken;
+            const liveSdkCursor = cachedTimeline?.getPaginationToken(Direction.Backward);
+            const canUpdateSdkCursor = !current.loadError && typeof liveSdkCursor !== 'string';
+            const backwardBoundaryConfirmed =
+              canUpdateSdkCursor &&
+              !!thread &&
+              hasLoadedFirstThreadPage(thread) &&
+              beforeToken === null;
+            if (
+              cachedTimeline &&
+              canUpdateSdkCursor &&
+              (typeof beforeToken === 'string' || backwardBoundaryConfirmed)
+            ) {
+              cachedTimeline.setPaginationToken(beforeToken ?? null, Direction.Backward);
             }
             await viewport.waitForQuiescence(request);
             if (!stillCurrent()) return false;
@@ -172,6 +202,8 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               kind: 'back-cache',
               events: cached.events,
               hasMoreCachedBack: cached.hasMoreCachedBack,
+              hasOlderCachedPages: cached.cachedPage.hasMoreBefore,
+              confirmedBackwardStart: backwardBoundaryConfirmed ? cachedTimeline : undefined,
             });
             if (committed) countCacheProbe('threadPaginateBackCacheCommits');
             return committed;
@@ -188,15 +220,19 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         if (!stillCurrent()) return false;
         await viewport.waitForQuiescence(request);
         if (!stillCurrent()) return false;
+        const live = timelineSet.getLiveTimeline();
+        if (live !== paginatedWindow) return false;
+        const backwardStart = getFirstLinkedTimeline(live, Direction.Backward);
+        const token = readSdkBackwardToken(thread, backwardStart, true);
         let hasMoreCachedBack = current.threadHasMoreCachedBack;
-        reconcileThreadBackwardPagination(
-          first,
-          first.getPaginationToken(Direction.Backward),
-          (value) => {
-            hasMoreCachedBack = value;
-          }
-        );
-        const committed = session.commitPage(lease, { kind: 'back-network', hasMoreCachedBack });
+        reconcileThreadBackwardPagination(backwardStart, token, (value) => {
+          hasMoreCachedBack = value;
+        });
+        const committed = session.commitPage(lease, {
+          kind: 'back-network',
+          hasMoreCachedBack,
+          confirmedBackwardStart: token === null ? backwardStart : undefined,
+        });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;
       } finally {
@@ -216,7 +252,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         direction: 'forward',
         requestId: ++nextRequestId,
       };
-      active.forward = request;
+      active.forward = { request };
       wake();
       try {
         const [error] = await to(

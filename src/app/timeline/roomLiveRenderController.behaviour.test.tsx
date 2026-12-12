@@ -100,6 +100,7 @@ type Scenario = {
   unreadInfo?: RoomUnreadInfo;
   /** Row IDs of the open thread. */
   threadRows?: string[];
+  newestRenderedThreadTs?: number;
   /** Events of the thread `THREAD_ID` as the room knows it. */
   knownThreadEvents?: MatrixEvent[];
 };
@@ -194,6 +195,7 @@ const renderController = (scenario: Scenario = {}) => {
         current: new Map((scenario.threadRows ?? []).map((rowId, index) => [rowId, index])),
       },
       threadId: scenario.threadId,
+      newestRenderedThreadTs: scenario.newestRenderedThreadTs,
       threadResolutionMap: new Map(),
       timelineAtLiveEnd: scenario.atLiveEnd ?? true,
       unreadInfo: scenario.unreadInfo,
@@ -219,9 +221,17 @@ const renderController = (scenario: Scenario = {}) => {
       emit(RoomEvent.Timeline, event, room, !liveEvent, false, { liveEvent });
     },
     /** Sync appends `event` live to the room's own timeline or to a thread's timeline. */
-    arriveOn: (event: MatrixEvent, on: 'room' | 'thread') => {
+    arriveOn: (
+      event: MatrixEvent,
+      on: 'room' | 'thread',
+      timelineReplay?: Map<unknown, MatrixEvent[]>,
+      threadTimelineEvents: MatrixEvent[] = []
+    ) => {
       if (on === 'room') liveEvents.push(event);
-      const timeline = { getTimelineSet: () => (on === 'room' ? unfilteredSet : {}) };
+      const timeline = {
+        getEvents: () => (on === 'room' ? liveEvents : threadTimelineEvents),
+        getTimelineSet: () => (on === 'room' ? unfilteredSet : { thread: { timelineReplay } }),
+      };
       emit(RoomEvent.Timeline, event, room, false, false, { liveEvent: true, timeline });
     },
     echoAdded: (event: MatrixEvent) => emit(RoomEvent.LocalEchoUpdated, event, room),
@@ -387,6 +397,17 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
   });
+
+  it.each([30, 60, 85, 140])(
+    'does not follow either type of room arrival at gap %d with stale at-bottom state',
+    (fromBottom) => {
+      const c = renderController({ fromBottom });
+      c.arrive(threadReply('$neighbor'), true);
+      c.arrive(makeEvent('$main'), true);
+      expect(c.ranges()).toEqual([UNCHANGED, { start: 0, end: 11 }]);
+      expect(c.pin()).toEqual(NO_PIN);
+    }
+  );
 
   it('does not pin for thread activity while the "at bottom" state is off', () => {
     const view = renderController({ atBottom: false });
@@ -572,17 +593,46 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.pin()).toEqual({ count: 1, smooth: false });
   });
 
-  it('does not pin a reader 100 px above the bottom for an edit', () => {
-    const view = renderController({
+  it.each([30, 60, 85, 140])(
+    'does not pin a reader %d px above the bottom for an edit or new reply',
+    (fromBottom) => {
+      const view = renderController({
+        threadId: THREAD_ID,
+        threadRows: [THREAD_ID, THREAD_ROW],
+        fromBottom,
+      });
+
+      view.arrive(editOf('$edit-1', THREAD_ROW), true);
+
+      expect(view.pin()).toEqual(NO_PIN);
+      view.arriveOn(threadReply('$new-reply'), 'thread');
+      expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(2);
+      expect(view.pin()).toEqual(NO_PIN);
+    }
+  );
+
+  it('paints replay, duplicate and historical replies without pinning even at the edge', () => {
+    const c = renderController({
       threadId: THREAD_ID,
-      threadRows: [THREAD_ID, THREAD_ROW],
-      fromBottom: 100,
+      threadRows: ['$known'],
+      newestRenderedThreadTs: 2_001,
     });
-
-    view.arrive(editOf('$edit-1', THREAD_ROW), true);
-
-    expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(1);
-    expect(view.pin()).toEqual(NO_PIN);
+    const historical = threadReply('$old');
+    const duplicate = threadReply('$known');
+    duplicate.event.origin_server_ts = 2_001;
+    const replayed = threadReply('$replayed');
+    replayed.event.origin_server_ts = 2_002;
+    const replay = new Map<unknown, MatrixEvent[]>();
+    c.arriveOn(replayed, 'thread', replay);
+    c.arriveOn(duplicate, 'thread');
+    c.arriveOn(historical, 'thread');
+    expect([...replay.values()].flat()).toEqual([replayed]);
+    expect(c.setSupplementalThreadEvents).toHaveBeenCalledWith(THREAD_ID, [historical]);
+    expect(c.pin()).toEqual(NO_PIN);
+    const live = threadReply('$new');
+    live.event.origin_server_ts = 2_000;
+    c.arriveOn(live, 'thread', undefined, [historical, duplicate, live]);
+    expect(c.pin().count).toBe(1);
   });
 
   it('observes the live tail for a reply in the thread, not for a reaction to one of its rows', () => {

@@ -24,9 +24,9 @@ const snapshot = (seq: number, md: string, sid = SID): LiveFrame => ({
   seq,
   snapshot: docs(md),
 });
-const append = (seq: number, before: string, ins: string, sid = SID): LiveFrame => ({
+const append = (seq: number, before: string, ins: string): LiveFrame => ({
   reply: REPLY,
-  sid,
+  sid: SID,
   seq,
   delta: { md: { at: before.length, del: 0, ins, len: before.length + ins.length } },
 });
@@ -214,9 +214,26 @@ describe('LiveReplyStore', () => {
     store.ingest(ROOM, AGENT, append(3, 'Hello!', '?'), 1300);
     store.ingest('!other:example', AGENT, snapshot(0, 'Other'), 1000);
 
-    expect(store.frameCount(ROOM)).toBe(2);
-    expect(store.frameCount('!other:example')).toBe(1);
-    expect(store.frameCount('!quiet:example')).toBe(0);
+    expect(store.frameCountFor(ROOM)).toBe(2);
+    expect(store.frameCountFor('!other:example')).toBe(1);
+    expect(store.frameCountFor('!quiet:example')).toBe(0);
+  });
+
+  it('reports only applied frames for replies drawn by the surface', () => {
+    const matchesReply = (id: string) => id === REPLY;
+    store.ingest(ROOM, AGENT, snapshot(0, 'Placeholder'), 1000);
+    store.ingest(ROOM, AGENT, { ...snapshot(0, 'Neighbor'), reply: '$neighbor' }, 1000);
+    store.ingest('!other:example', AGENT, snapshot(0, 'Other room'), 1000);
+    store.ingest(ROOM, AGENT, snapshot(0, 'Duplicate'), 1100);
+    expect(store.frameCountFor(ROOM)).toBe(2);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(1);
+    store.ingest(ROOM, AGENT, snapshot(1, 'New frame'), 1200);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(3);
+    store.drop(ROOM, REPLY);
+    expect(store.get(ROOM, REPLY)).toBeUndefined();
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(3);
+    vi.advanceTimersByTime(LIVE_REPLY_FRESHNESS_MS);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(0);
   });
 
   it('expires an entry after its last frame and tells subscribers', () => {

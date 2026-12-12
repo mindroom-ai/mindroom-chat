@@ -1,4 +1,4 @@
-import { devices, expect, test } from '@playwright/test';
+import { devices, expect, test, type Page, type Response, type Route } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -11,20 +11,27 @@ import {
   loginToMatrix,
   seedRoomOverviewState,
   sendRoomMessage,
+  threadRelation,
 } from '../helpers/matrix';
 import { abortRelationsContinuations } from '../helpers/rideRecorder';
+import { deferred, settlePaint, threadPath } from '../helpers/threadHistory';
 import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
 
 const hasCredentials = !!process.env.E2E_USERNAME;
 const REPLY_COUNT = 450;
+const MAX_ANCHOR_DRIFT_PX = 64;
 const iPhone13 = devices['iPhone 13'];
 
 test.use({
   viewport: iPhone13.viewport,
   userAgent: iPhone13.userAgent,
   deviceScaleFactor: iPhone13.deviceScaleFactor,
-  isMobile: iPhone13.isMobile,
+  // Keep the phone layout and touch support. Playwright only dispatches real mouse wheels
+  // to a desktop WebKit context, and the test needs one to release the opening pin.
+  isMobile: async ({ browserName }, apply) => apply(browserName !== 'webkit' && iPhone13.isMobile),
   hasTouch: iPhone13.hasTouch,
+  // WebKit's service worker can fetch continuations outside the page's route barrier.
+  serviceWorkers: 'block',
 });
 
 type VisibleAnchor = {
@@ -44,6 +51,7 @@ type LoadOlderClick = {
 type ThreadViewport = {
   anchorIntersects: boolean;
   bottomGap: number;
+  scrollTop: number;
   threadCount: number;
 };
 
@@ -51,7 +59,6 @@ type HeldContinuation = {
   eventIds: string[];
   requestStartedAt: number;
   status: number;
-  url: string;
 };
 
 type AnchorSample = {
@@ -61,15 +68,24 @@ type AnchorSample = {
   top: number | null;
 };
 
-type CleanupStep = {
-  name: string;
-  run: () => Promise<unknown> | unknown;
+type SamplerWindow = Window & {
+  __issue070AnchorSampler?: { active: boolean; samples: AnchorSample[] };
 };
 
-const waitForContinuationWithDeadline = async <T>(
-  continuation: Promise<T>,
-  timeoutMs = 5_000
-): Promise<T> => {
+type RelationsBody = { chunk?: { event_id?: unknown }[] };
+
+const relationEventIds = (body: RelationsBody) =>
+  (body.chunk ?? [])
+    .map((event) => event.event_id)
+    .filter((eventId): eventId is string => typeof eventId === 'string');
+
+const targetRelations = (roomId: string, rootId: string) => (url: URL) =>
+  decodeURIComponent(url.pathname).includes(`/rooms/${roomId}/relations/${rootId}`);
+
+const waitForContinuationWithDeadline = async (
+  continuation: Promise<HeldContinuation>
+): Promise<HeldContinuation> => {
+  const timeoutMs = 5_000;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -91,7 +107,7 @@ const waitForContinuationWithDeadline = async <T>(
 
 const runReleaseFirstCleanup = async (
   releaseBarrier: () => Promise<unknown> | unknown,
-  steps: CleanupStep[]
+  steps: Record<string, () => unknown>
 ): Promise<void> => {
   const failures: { name: string; reason: unknown }[] = [];
   try {
@@ -100,14 +116,15 @@ const runReleaseFirstCleanup = async (
     failures.push({ name: 'release barrier', reason });
   }
 
+  const entries = Object.entries(steps);
   const results = await Promise.allSettled(
-    steps.map(async (step) => {
-      await step.run();
+    entries.map(async ([, run]) => {
+      await run();
     })
   );
   results.forEach((result, index) => {
     if (result.status === 'rejected') {
-      failures.push({ name: steps[index]!.name, reason: result.reason });
+      failures.push({ name: entries[index]![0], reason: result.reason });
     }
   });
 
@@ -119,11 +136,13 @@ const runReleaseFirstCleanup = async (
   }
 };
 
-const readThreadViewport = async (page: import('@playwright/test').Page): Promise<ThreadViewport> =>
+const readThreadViewport = async (page: Page): Promise<ThreadViewport> =>
   page.evaluate(() => {
-    const firstMessage = document.querySelector<HTMLElement>('[data-message-id]');
+    const firstMessage = document.querySelector<HTMLElement>(
+      '[data-thread-count] [data-message-id]'
+    );
     let scrollContainer: HTMLElement | null = firstMessage?.parentElement ?? null;
-    while (scrollContainer) {
+    for (; scrollContainer; scrollContainer = scrollContainer.parentElement) {
       const { overflowY } = window.getComputedStyle(scrollContainer);
       if (
         (overflowY === 'auto' || overflowY === 'scroll') &&
@@ -131,10 +150,9 @@ const readThreadViewport = async (page: import('@playwright/test').Page): Promis
       ) {
         break;
       }
-      scrollContainer = scrollContainer.parentElement;
     }
     if (!scrollContainer) {
-      return { anchorIntersects: false, bottomGap: 0, threadCount: -1 };
+      return { anchorIntersects: false, bottomGap: 0, scrollTop: 0, threadCount: -1 };
     }
 
     const viewport = scrollContainer.getBoundingClientRect();
@@ -151,26 +169,38 @@ const readThreadViewport = async (page: import('@playwright/test').Page): Promis
       anchorIntersects,
       bottomGap:
         scrollContainer.scrollHeight - scrollContainer.clientHeight - scrollContainer.scrollTop,
+      scrollTop: scrollContainer.scrollTop,
       threadCount,
     };
   });
 
-const wheelToSettledReadingPosition = async (
-  page: import('@playwright/test').Page
-): Promise<ThreadViewport> => {
-  await page.locator('[data-message-id]').last().hover();
+const wheelToSettledReadingPosition = async (page: Page): Promise<ThreadViewport> => {
+  await page.locator('[data-thread-count] [data-message-id]').last().hover();
+  const before = await readThreadViewport(page);
   await page.mouse.wheel(0, -800);
+  let previous: ThreadViewport | undefined;
+  // Do not sample the prepend anchor while WebKit still has setup wheel movement in flight.
   await expect
-    .poll(async () => {
-      const viewport = await readThreadViewport(page);
-      return viewport.bottomGap > 0 && viewport.anchorIntersects;
-    })
+    .poll(
+      async () => {
+        const viewport = await readThreadViewport(page);
+        const settled =
+          viewport.bottomGap > 0 &&
+          viewport.scrollTop < before.scrollTop &&
+          viewport.anchorIntersects &&
+          viewport.scrollTop === previous?.scrollTop &&
+          viewport.bottomGap === previous.bottomGap;
+        previous = viewport;
+        return settled;
+      },
+      { intervals: [200] }
+    )
     .toBe(true);
-  return readThreadViewport(page);
+  return previous!;
 };
 
 const holdNextRelationsContinuation = async (
-  page: import('@playwright/test').Page,
+  page: Page,
   roomId: string,
   rootId: string
 ): Promise<{
@@ -178,28 +208,22 @@ const holdNextRelationsContinuation = async (
   ready: Promise<HeldContinuation>;
   release: () => void;
 }> => {
-  const matcher = (url: URL) => {
-    const path = decodeURIComponent(url.pathname);
-    return path.includes(`/rooms/${roomId}/relations/${rootId}`) && url.searchParams.has('from');
-  };
-  let resolveReady!: (value: HeldContinuation) => void;
-  let rejectReady!: (reason: unknown) => void;
-  let resolveRelease!: () => void;
+  const matchesTarget = targetRelations(roomId, rootId);
+  const matcher = (url: URL) => matchesTarget(url) && url.searchParams.has('from');
   let captured = false;
   let released = false;
-  const ready = new Promise<HeldContinuation>((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
-  });
-  const releaseGate = new Promise<void>((resolve) => {
-    resolveRelease = resolve;
-  });
+  const {
+    promise: ready,
+    resolve: resolveReady,
+    reject: rejectReady,
+  } = deferred<HeldContinuation>();
+  const { promise: releaseGate, resolve: resolveRelease } = deferred<void>();
   const release = () => {
     if (released) return;
     released = true;
     resolveRelease();
   };
-  const handler = async (route: import('@playwright/test').Route) => {
+  const handler = async (route: Route) => {
     if (captured) {
       if (released) {
         await route.continue();
@@ -212,14 +236,11 @@ const holdNextRelationsContinuation = async (
     const requestStartedAt = Date.now();
     try {
       const response = await route.fetch();
-      const body = (await response.json()) as { chunk?: { event_id?: unknown }[] };
+      const body = (await response.json()) as RelationsBody;
       resolveReady({
-        eventIds: (body.chunk ?? [])
-          .map((event) => event.event_id)
-          .filter((eventId): eventId is string => typeof eventId === 'string'),
+        eventIds: relationEventIds(body),
         requestStartedAt,
         status: response.status(),
-        url: route.request().url(),
       });
       await releaseGate;
       await route.fulfill({ response });
@@ -231,7 +252,6 @@ const holdNextRelationsContinuation = async (
   await page.route(matcher, handler);
   return {
     dispose: async () => {
-      release();
       await page.unroute(matcher, handler);
     },
     ready,
@@ -239,38 +259,26 @@ const holdNextRelationsContinuation = async (
   };
 };
 
-const startAnchorSampler = async (
-  page: import('@playwright/test').Page,
-  anchor: VisibleAnchor
-): Promise<void> =>
+const startAnchorSampler = async (page: Page, anchor: VisibleAnchor): Promise<void> =>
   page.evaluate((expected) => {
-    const sampleWindow = window as typeof window & {
-      __issue070AnchorSampler?: {
-        active: boolean;
-        samples: AnchorSample[];
-      };
-    };
+    const sampleWindow = window as SamplerWindow;
     const sampler = { active: true, samples: [] as AnchorSample[] };
     sampleWindow.__issue070AnchorSampler = sampler;
     const sample = () => {
       const anchorElement = document.querySelector<HTMLElement>(
         `[data-message-id="${CSS.escape(expected.eventId)}"]`
       );
-      const scrollContainer = (() => {
-        const firstMessage = document.querySelector<HTMLElement>('[data-message-id]');
-        let candidate: HTMLElement | null = firstMessage?.parentElement ?? null;
-        while (candidate) {
-          const { overflowY } = window.getComputedStyle(candidate);
-          if (
-            (overflowY === 'auto' || overflowY === 'scroll') &&
-            candidate.scrollHeight > candidate.clientHeight
-          ) {
-            break;
-          }
-          candidate = candidate.parentElement;
+      const firstMessage = document.querySelector<HTMLElement>('[data-message-id]');
+      let scrollContainer = firstMessage?.parentElement ?? null;
+      for (; scrollContainer; scrollContainer = scrollContainer.parentElement) {
+        const { overflowY } = window.getComputedStyle(scrollContainer);
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll') &&
+          scrollContainer.scrollHeight > scrollContainer.clientHeight
+        ) {
+          break;
         }
-        return candidate;
-      })();
+      }
       sampler.samples.push({
         found: !!anchorElement,
         textMatches: anchorElement?.textContent === expected.text,
@@ -285,38 +293,28 @@ const startAnchorSampler = async (
     window.requestAnimationFrame(sample);
   }, anchor);
 
-const stopAnchorSampler = async (page: import('@playwright/test').Page): Promise<AnchorSample[]> =>
+const stopAnchorSampler = async (page: Page): Promise<AnchorSample[]> =>
   page.evaluate(() => {
-    const sampleWindow = window as typeof window & {
-      __issue070AnchorSampler?: {
-        active: boolean;
-        samples: AnchorSample[];
-      };
-    };
+    const sampleWindow = window as SamplerWindow;
     const sampler = sampleWindow.__issue070AnchorSampler;
     if (!sampler) return [];
     sampler.active = false;
     return sampler.samples;
   });
 
-const readAnchorSamples = async (page: import('@playwright/test').Page): Promise<AnchorSample[]> =>
+const readAnchorSamples = async (page: Page): Promise<AnchorSample[]> =>
   page.evaluate(() => {
-    const sampleWindow = window as typeof window & {
-      __issue070AnchorSampler?: { samples: AnchorSample[] };
-    };
-    return sampleWindow.__issue070AnchorSampler?.samples ?? [];
+    return (window as SamplerWindow).__issue070AnchorSampler?.samples ?? [];
   });
 
 const captureVisibleThreadAnchor = async (
-  page: import('@playwright/test').Page,
+  page: Page,
   expectedEventIds: string[]
 ): Promise<VisibleAnchor | null> =>
   page.evaluate((expectedIds) => {
     const firstMessage = document.querySelector<HTMLElement>('[data-message-id]');
-    if (!firstMessage) return null;
-
-    let scrollContainer: HTMLElement | null = firstMessage.parentElement;
-    while (scrollContainer) {
+    let scrollContainer = firstMessage?.parentElement ?? null;
+    for (; scrollContainer; scrollContainer = scrollContainer.parentElement) {
       const { overflowY } = window.getComputedStyle(scrollContainer);
       if (
         (overflowY === 'auto' || overflowY === 'scroll') &&
@@ -324,15 +322,13 @@ const captureVisibleThreadAnchor = async (
       ) {
         break;
       }
-      scrollContainer = scrollContainer.parentElement;
     }
     if (!scrollContainer) return null;
 
     const scrollRect = scrollContainer.getBoundingClientRect();
-    const messageItems = Array.from(
+    const anchor = Array.from(
       scrollContainer.querySelectorAll<HTMLElement>('[data-message-id]')
-    );
-    const anchor = messageItems.find((item) => {
+    ).find((item) => {
       if (!expectedIds.includes(item.getAttribute('data-message-id') ?? '')) return false;
       const rect = item.getBoundingClientRect();
       return rect.top >= scrollRect.top && rect.bottom <= scrollRect.bottom;
@@ -350,9 +346,7 @@ const captureVisibleThreadAnchor = async (
     };
   }, expectedEventIds);
 
-const clickLoadOlderAtomically = async (
-  page: import('@playwright/test').Page
-): Promise<LoadOlderClick> =>
+const clickLoadOlderAtomically = async (page: Page): Promise<LoadOlderClick> =>
   page.evaluate(() => {
     const loadOlderButton = Array.from(
       document.querySelectorAll<HTMLElement>('button, [role="button"]')
@@ -371,27 +365,24 @@ const clickLoadOlderAtomically = async (
   });
 
 const getAnchorDisplacement = async (
-  page: import('@playwright/test').Page,
+  page: Page,
   anchor: VisibleAnchor
 ): Promise<{ found: boolean; top: number | null; text: string }> =>
   page.evaluate((expected) => {
     const anchorElement = document.querySelector<HTMLElement>(
       `[data-message-id="${CSS.escape(expected.eventId)}"]`
     );
-    if (!anchorElement) {
-      return { found: false, top: null, text: '' };
-    }
     return {
-      found: true,
-      top: anchorElement.getBoundingClientRect().top,
-      text: anchorElement.textContent ?? '',
+      found: !!anchorElement,
+      top: anchorElement?.getBoundingClientRect().top ?? null,
+      text: anchorElement?.textContent ?? '',
     };
   }, anchor);
 
 test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
 
-  test('loading older thread messages does not jump back to the thread bottom', async ({
+  test('loading older thread messages does not jump back to the thread bottom @webkit', async ({
     page,
   }, testInfo) => {
     test.slow();
@@ -427,12 +418,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
         {
           msgtype: 'm.text',
           body: `ISSUE-070 reply ${index}`,
-          'm.relates_to': {
-            rel_type: 'm.thread',
-            event_id: rootId,
-            is_falling_back: true,
-            'm.in_reply_to': { event_id: rootId },
-          },
+          ...threadRelation(rootId),
         },
         `issue-070-reply-${index}`
       );
@@ -441,17 +427,13 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
 
     const initialResponseIds = new Set<string>();
     const initialResponseReads: Promise<void>[] = [];
-    const recordInitialRelationResponse = (response: import('@playwright/test').Response) => {
+    const matchesTarget = targetRelations(roomId, rootId);
+    const recordInitialRelationResponse = (response: Response) => {
       const url = new URL(response.url());
-      const path = decodeURIComponent(url.pathname);
-      if (!path.includes(`/rooms/${roomId}/relations/${rootId}`) || url.searchParams.has('from')) {
-        return;
-      }
+      if (!matchesTarget(url) || url.searchParams.has('from')) return;
       initialResponseReads.push(
-        response.json().then((body: { chunk?: { event_id?: unknown }[] }) => {
-          (body.chunk ?? []).forEach((event) => {
-            if (typeof event.event_id === 'string') initialResponseIds.add(event.event_id);
-          });
+        response.json().then((body: RelationsBody) => {
+          relationEventIds(body).forEach((eventId) => initialResponseIds.add(eventId));
         })
       );
     };
@@ -475,7 +457,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
         filterState: createDefaultThreadFilterState(),
       });
 
-      await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+      await page.goto(threadPath(roomId, rootId));
 
       await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
       await expect(page.locator('[data-message-id]').first()).toBeVisible({ timeout: 30_000 });
@@ -488,7 +470,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
       expect(readingViewport.anchorIntersects).toBe(true);
       expect(readingViewport.threadCount).toBeGreaterThan(0);
       expect(readingViewport.threadCount).toBeLessThan(REPLY_COUNT + 1);
-      const initialViewport = readingViewport;
+      const { threadCount: initialThreadCount } = readingViewport;
 
       const anchor = await captureVisibleThreadAnchor(page, replyIds);
       expect(anchor).not.toBeNull();
@@ -511,7 +493,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
       const preReleaseSample = preReleaseSamples.at(-1);
       expect(preReleaseSample?.found).toBe(true);
       expect(preReleaseSample?.textMatches).toBe(true);
-      expect(preReleaseSample?.threadCount).toBe(initialViewport.threadCount);
+      expect(preReleaseSample?.threadCount).toBe(initialThreadCount);
 
       // Newer route handlers run before older handlers. Install a one-page
       // real-response barrier while abort remains armed, then use the chip's
@@ -521,13 +503,12 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
       const loadOlderClick = await clickLoadOlderAtomically(page);
       expect(loadOlderClick.clicked).toBe(true);
       const heldContinuation = await waitForContinuationWithDeadline(continuationBarrier.ready);
-      expect((await readThreadViewport(page)).threadCount).toBe(initialViewport.threadCount);
+      expect((await readThreadViewport(page)).threadCount).toBe(initialThreadCount);
       await Promise.all(initialResponseReads);
       page.off('response', recordInitialRelationResponse);
       const preReleaseResponseIds = [...initialResponseIds];
-      const preReleaseResponseIdSet = new Set(preReleaseResponseIds);
       const newlyIntroducedReplyIds = heldContinuation.eventIds.filter(
-        (eventId) => replyIds.includes(eventId) && !preReleaseResponseIdSet.has(eventId)
+        (eventId) => replyIds.includes(eventId) && !initialResponseIds.has(eventId)
       );
       expect(heldContinuation.status).toBe(200);
       expect(newlyIntroducedReplyIds.length).toBeGreaterThan(0);
@@ -540,23 +521,18 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
         .poll(async () => (await readThreadViewport(page)).threadCount, {
           message: 'Expected the held real continuation page to grow the partial thread window',
         })
-        .toBeGreaterThan(initialViewport.threadCount);
+        .toBeGreaterThan(initialThreadCount);
       const observedCountAfterFirstGrowth = (await readThreadViewport(page)).threadCount;
 
       const drainActivations = await loadAllOlderThreadMessages(page);
       await expect
         .poll(async () => (await readThreadViewport(page)).threadCount, {
           timeout: 30_000,
-          message: 'Expected the thread window to cover the root and all 450 replies',
+          message: `Expected the thread window to cover the root and all ${REPLY_COUNT} replies`,
         })
         .toBe(REPLY_COUNT + 1);
 
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) => {
-            window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
-          })
-      );
+      await settlePaint(page);
       const samples = await stopAnchorSampler(page);
       samplerStarted = false;
 
@@ -565,21 +541,21 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
       const textMismatchSampleCount = samples.filter((sample) => !sample.textMatches).length;
       expect(missingAnchorSampleCount).toBe(0);
       expect(textMismatchSampleCount).toBe(0);
-      const growthSamples = samples.filter(
-        (sample) => sample.threadCount > initialViewport.threadCount
-      );
+      const growthSamples = samples.filter((sample) => sample.threadCount > initialThreadCount);
       expect(growthSamples.length).toBeGreaterThan(0);
       const firstSampledGrowthCount = growthSamples[0]?.threadCount ?? -1;
-      expect(firstSampledGrowthCount).toBeGreaterThan(initialViewport.threadCount);
+      expect(firstSampledGrowthCount).toBeGreaterThan(initialThreadCount);
       const maxAnchorDrift = Math.max(
         ...samples.map((sample) => Math.abs((sample.top ?? Number.POSITIVE_INFINITY) - anchor.top))
       );
-      expect(maxAnchorDrift).toBeLessThanOrEqual(64);
+      expect(maxAnchorDrift).toBeLessThanOrEqual(MAX_ANCHOR_DRIFT_PX);
 
       const displacement = await getAnchorDisplacement(page, anchor);
       expect(displacement.found).toBe(true);
       expect(displacement.text).toBe(anchor.text);
-      expect(Math.abs((displacement.top ?? 0) - anchor.top)).toBeLessThanOrEqual(64);
+      expect(Math.abs((displacement.top ?? 0) - anchor.top)).toBeLessThanOrEqual(
+        MAX_ANCHOR_DRIFT_PX
+      );
       await expect(page.getByText('Failed to load this thread')).toHaveCount(0);
 
       const requestOwnership =
@@ -602,7 +578,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
         growthSampleCount: growthSamples.length,
         heldResponseEventIds: heldContinuation.eventIds,
         initialResponseEventIds: preReleaseResponseIds,
-        initialThreadCount: initialViewport.threadCount,
+        initialThreadCount,
         missingAnchorSampleCount,
         newlyIntroducedReplyIds,
         observedCountAfterFirstGrowth,
@@ -621,7 +597,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
           firstSampledGrowthCount,
           growthSampleCount: growthSamples.length,
           heldResponseEventCount: heldContinuation.eventIds.length,
-          initialThreadCount: initialViewport.threadCount,
+          initialThreadCount,
           missingAnchorSampleCount,
           newlyIntroducedReplyIds,
           observedCountAfterFirstGrowth,
@@ -638,33 +614,15 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
 
       await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-prepend-scroll');
     } finally {
-      await runReleaseFirstCleanup(
-        () => continuationBarrier?.release(),
-        [
-          {
-            name: 'anchor sampler',
-            run: async () => {
-              if (samplerStarted) await stopAnchorSampler(page);
-            },
-          },
-          {
-            name: 'continuation route',
-            run: () => continuationBarrier?.dispose(),
-          },
-          {
-            name: 'abort route',
-            run: () => unrouteAbort?.(),
-          },
-          {
-            name: 'response listener',
-            run: () => page.off('response', recordInitialRelationResponse),
-          },
-          {
-            name: 'response readers',
-            run: () => Promise.all(initialResponseReads),
-          },
-        ]
-      );
+      await runReleaseFirstCleanup(() => continuationBarrier?.release(), {
+        'anchor sampler': async () => {
+          if (samplerStarted) await stopAnchorSampler(page);
+        },
+        'continuation route': () => continuationBarrier?.dispose(),
+        'abort route': () => unrouteAbort?.(),
+        'response listener': () => page.off('response', recordInitialRelationResponse),
+        'response readers': () => Promise.all(initialResponseReads),
+      });
     }
   });
 });

@@ -1,3 +1,4 @@
+import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { MessageLayout } from '../preferences/settings';
@@ -49,7 +50,7 @@ import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
-import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
+import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import {
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
@@ -158,7 +159,7 @@ export function RoomRowsTimeline({
     scrollRef: state.scrollRef,
     scrollToBottomRef: state.scrollToBottomRef,
   });
-  const { scrollRef, scrollElement, getScrollElement, latestAtTopRef } = scroll;
+  const { scrollRef, scrollElement, getScrollElement, latestAtTopRef, bottomFollow } = scroll;
   const unreadMarkerShown = useShownInScrollArea(unreadMarker, scrollElement);
   const readerScrolledRef = useViewScopedFlag(viewKey);
 
@@ -567,9 +568,11 @@ export function RoomRowsTimeline({
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
     const scrollArea = getScrollElement();
-    return !!scrollArea && !isNearLatestEnd(scrollArea, true);
-  }, [getScrollElement]);
-  const latestPinAsked = useLatestPinAsked(state.scrollToBottomRef);
+    return !!scrollArea && !bottomFollow.isFollowing(scrollArea, true);
+  }, [bottomFollow, getScrollElement]);
+  const latestPinAsked =
+    useLatestPinAsked(state.scrollToBottomRef) &&
+    bottomFollow.shouldApply(state.scrollToBottomRef.current.count);
   const list = useTimelineListLedger(scroll, {
     anchorRoomRows: latestAtTop && !latestPinAsked ? anchorBelowLatestEnd : undefined,
     estimateSize,
@@ -672,7 +675,6 @@ export function RoomRowsTimeline({
     handleJumpToUnread,
     handleOpenReply,
     handleMarkAsRead,
-    isViewportAtBottomNow,
   } = useTimelineNavReceipts(env, room, scroll, state.setFocusItem, {
     clearHoldOffset: list.clearHoldOffset,
     eventId,
@@ -695,12 +697,16 @@ export function RoomRowsTimeline({
 
   const followOwnSend = useCallback(() => {
     if (compactViewRequested) return;
+    bottomFollow.arm('own-send');
     if (!atLiveEndRef.current) return handleJumpToLatest();
-    state.scrollToBottomRef.current = {
-      count: state.scrollToBottomRef.current.count + 1,
-      smooth: false,
-    };
-  }, [atLiveEndRef, compactViewRequested, handleJumpToLatest, state.scrollToBottomRef]);
+    requestBottomPin(state.scrollToBottomRef);
+  }, [
+    atLiveEndRef,
+    bottomFollow,
+    compactViewRequested,
+    handleJumpToLatest,
+    state.scrollToBottomRef,
+  ]);
 
   const opensAtLatest =
     !eventId &&
@@ -738,7 +744,12 @@ export function RoomRowsTimeline({
   state.loadedRangeRef.current = loadedRange;
   state.roomRowsRef.current = roomRows;
   state.foldedRowsRef.current = roomProjection.foldedRows;
-  state.viewportApiRef.current = { scrollToItem, scrollToElement, followOwnSend };
+  state.viewportApiRef.current = {
+    scrollToItem,
+    scrollToElement,
+    followOwnSend,
+    isFollowing: bottomFollow.isFollowing,
+  };
   useLayoutEffect(
     () => () => {
       state.viewportApiRef.current = null;
@@ -781,7 +792,12 @@ export function RoomRowsTimeline({
     committedView: state.committedView,
     viewStateRef: state.liveEndViewStateRef,
     focusItem: state.focusItem,
-    isViewportAtBottomNow,
+    matchesReply: state.classicRows
+      ? undefined
+      : (id) => {
+          const reply = room.findEventById(id);
+          return !!reply && (!reply.threadRootId || reply.threadRootId === id);
+        },
     atLiveEndRef,
   });
 
@@ -891,7 +907,9 @@ export function RoomRowsTimeline({
     onRevealEvent: setFindResultId,
     scrollToEvent: (id) => {
       const index = roomRows.findIndex((event) => event.getId() === id);
-      return index >= 0 && scrollToItem(index, { align: 'center' });
+      if (index < 0) return false;
+      bottomFollow.disarm();
+      return scrollToItem(index, { align: 'center' });
     },
     older: {
       hasMore: canPaginateRoomBack || state.roomHasMoreCachedBack,

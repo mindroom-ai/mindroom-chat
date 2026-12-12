@@ -3,10 +3,11 @@ import { useLayoutEffect, useReducer } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
 import {
   computeHeldEndSpacer,
   useHeldRowsLayout,
@@ -39,27 +40,6 @@ const makeVirtualItem = (index: number, end: number): VirtualItem => ({
   end,
   lane: 0,
 });
-
-const ingestLiveFrame = (store: LiveReplyStore, seq: number, roomId = ROOM) => {
-  store.ingest(
-    roomId,
-    '@agent:example',
-    {
-      reply: '$reply',
-      sid: '1761858000123-0a1b2c3d',
-      seq,
-      snapshot: {
-        md: 'x'.repeat(seq + 1),
-        reasoning: '',
-        tools: [],
-        status: 'streaming',
-        activity: '',
-        segments: [],
-      },
-    },
-    Date.now()
-  );
-};
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -161,6 +141,74 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     return { scroller, events, addCounts };
   };
 
+  it.each([30, 1])(
+    'disarms after scrolling away in %dpx steps and rejects the canceled generation',
+    (step) => {
+      const request = { current: { count: 0, smooth: false } };
+      const owner = createBottomFollowOwner(() => request.current.count);
+      const { scroller } = createTrackedScroller();
+      const scrollElement = scroller as unknown as HTMLElement;
+      function Harness() {
+        useTimelineLiveEnd({
+          surface: 'thread',
+          itemCount: 5,
+          bottomFollow: owner,
+          scrollElement,
+          scrollToBottomRef: request,
+        });
+        return null;
+      }
+      let renderer: ReactTestRenderer | undefined;
+      act(() => {
+        renderer = create(<Harness />);
+      });
+      owner.arm();
+      request.current.count = 1;
+      for (let distance = step; distance < 33; distance += step) {
+        scroller.setScrollTopSilent(600 - distance);
+        act(() => scroller.dispatch('scroll'));
+      }
+      expect(owner.isArmed()).toBe(false);
+      expect(owner.shouldApply(1)).toBe(false);
+      act(() => renderer?.update(<Harness />));
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      owner.arm();
+      request.current.count = 2;
+      act(() => renderer?.update(<Harness />));
+      expect(scroller.scrollTo).toHaveBeenCalledWith({ behavior: 'instant', top: 600 });
+      act(() => renderer?.unmount());
+    }
+  );
+
+  it('does not treat a one-shot footer correction as a live-end pin', () => {
+    const { scroller } = createTrackedScroller();
+    const scrollToBottomRef = {
+      current: { count: 0, smooth: false, footerPinDeferred: false },
+    };
+    function Harness() {
+      useTimelineLiveEnd({
+        surface: 'thread',
+        itemCount: 2,
+        scrollElement: scroller as unknown as HTMLDivElement,
+        scrollToBottomRef,
+      });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<Harness />);
+    });
+    scroller.scrollHeight += 40;
+    scrollToBottomRef.current = {
+      count: 1,
+      smooth: false,
+      footerPinDeferred: false,
+    };
+    act(() => renderer.update(<Harness />));
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+
   it('runs streaming-growth follow before end clamp inside one shared ResizeObserver', () => {
     const ro = stubResizeObserver();
 
@@ -178,7 +226,6 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         scrollElement: scroller as unknown as HTMLElement,
         contentRef: { current: content },
         footerProbeRef: { current: probe },
-        isViewportAtBottomNow: () => isScrollNearBottom(scroller),
         atLiveEndRef,
         liveReplies,
         roomId: ROOM,
@@ -194,11 +241,11 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     expect(ro.count).toBe(1);
     expect(ro.observed).toEqual([content, probe]);
 
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1000 } } as never]));
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
 
-    ingestLiveFrame(liveReplies, 0);
+    ingestLiveFrame(liveReplies, ROOM, 0);
     scroller.scrollHeight = 1150;
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1150 } } as never]));
+    act(() => ro.resize?.(contentResizeEntries(content, 1150)));
 
     // Follow ran first (to 750), then clamp ran in the same RO pass (to 688).
     expect(events).toEqual(['follow:750', 'clamp:688']);
@@ -207,6 +254,65 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => renderer?.unmount());
     liveReplies.clear();
   });
+
+  it.each([false, true])(
+    'follows growth after footer resize only if the reader scrolls to the end (%s)',
+    (scrollToEnd) => {
+      const ro = stubResizeObserver();
+      const { scroller } = createTrackedScroller();
+      scroller.setScrollTopSilent(500);
+      const content = {} as HTMLElement;
+      const probe = {} as HTMLElement;
+      const liveReplies = new LiveReplyStore();
+
+      function Harness() {
+        useTimelineLiveEnd({
+          scrollElement: scroller as unknown as HTMLElement,
+          contentRef: { current: content },
+          footerProbeRef: { current: probe },
+          atLiveEndRef: { current: true },
+          liveReplies,
+          roomId: ROOM,
+          matchesReply: (replyId) => replyId === '$reply',
+        });
+        return null;
+      }
+
+      let renderer: ReactTestRenderer | undefined;
+      act(() => {
+        renderer = create(<Harness />);
+      });
+      act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+
+      // Footer padding increases scrollHeight without changing the content box.
+      scroller.scrollHeight = 1080;
+      act(() => ro.resize?.([{ target: probe } as never]));
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      expect(scroller.scrollTop).toBe(500);
+
+      if (scrollToEnd) {
+        scroller.setScrollTopSilent(680);
+        act(() => scroller.dispatch('scroll'));
+      }
+
+      ingestLiveFrame(liveReplies, ROOM, 0);
+      scroller.scrollHeight = 1230;
+      act(() => ro.resize?.(contentResizeEntries(content, 1150)));
+
+      if (scrollToEnd) {
+        expect(scroller.scrollTo).toHaveBeenCalledExactlyOnceWith({
+          top: 830,
+          behavior: 'instant',
+        });
+      } else {
+        expect(scroller.scrollTo).not.toHaveBeenCalled();
+      }
+      expect(scroller.scrollTop).toBe(scrollToEnd ? 830 : 500);
+
+      act(() => renderer?.unmount());
+      liveReplies.clear();
+    }
+  );
 
   it('skips follow during an active disclosure reveal while still running end clamp', () => {
     const ro = stubResizeObserver();
@@ -223,7 +329,6 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         scrollElement: scroller as unknown as HTMLElement,
         contentRef: { current: content },
         footerProbeRef: { current: probe },
-        isViewportAtBottomNow: () => isScrollNearBottom(scroller),
         atLiveEndRef,
         liveReplies,
         roomId: ROOM,
@@ -236,14 +341,14 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => {
       renderer = create(<Harness />);
     });
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1000 } } as never]));
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
 
-    ingestLiveFrame(liveReplies, 0);
+    ingestLiveFrame(liveReplies, ROOM, 0);
     vi.mocked(isDisclosureRevealActive).mockReturnValue(true);
     pending = 62;
     scroller.scrollHeight = 1200;
     scroller.setScrollTopSilent(800);
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1200 } } as never]));
+    act(() => ro.resize?.(contentResizeEntries(content, 1200)));
 
     expect(scroller.scrollTo).not.toHaveBeenCalled();
     expect(scroller.scrollTop).toBe(738);
@@ -252,7 +357,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     vi.mocked(isDisclosureRevealActive).mockReturnValue(false);
     pending = 0;
     scroller.scrollHeight = 1300;
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1300 } } as never]));
+    act(() => ro.resize?.(contentResizeEntries(content, 1300)));
     expect(scroller.scrollTo).not.toHaveBeenCalled();
 
     act(() => renderer?.unmount());
@@ -280,7 +385,6 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         committedView: '!room||classic',
         onReaderGesture,
         contentRef: { current: content },
-        isViewportAtBottomNow: () => isScrollNearBottom(scroller),
         atLiveEndRef,
         liveReplies,
         roomId: ROOM,
@@ -296,15 +400,15 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
       expect(addCounts.get(name)).toBe(1);
     }
 
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1000 } } as never]));
-    ingestLiveFrame(liveReplies, 0);
+    act(() => ro.resize?.(contentResizeEntries(content, 1000)));
+    ingestLiveFrame(liveReplies, ROOM, 0);
     act(() => scroller.dispatch('pointerdown'));
     expect(cancelScroll).toHaveBeenCalledTimes(1);
     expect(onReaderGesture).toHaveBeenCalledTimes(1);
 
     // framesAtGesture advanced on pointerdown, so growth with no newer frame does not follow.
     scroller.scrollHeight = 1150;
-    act(() => ro.resize?.([{ target: content, contentRect: { height: 1150 } } as never]));
+    act(() => ro.resize?.(contentResizeEntries(content, 1150)));
     expect(scroller.scrollTo).not.toHaveBeenCalled();
     act(() => renderer?.unmount());
 
@@ -516,14 +620,7 @@ describe('useThreadOpeningPin', () => {
     const readMeasurementCorrectionPx = () => correction;
     const pendingListShrinkPx = () => pendingShrink;
 
-    function Harness({
-      latestOpenPending = false,
-      tick,
-    }: {
-      latestOpenPending?: boolean;
-      tick: number;
-    }) {
-      void tick;
+    function Harness({ latestOpenPending = false }: { latestOpenPending?: boolean }) {
       useThreadOpeningPin({
         scrollRef,
         setAtBottom,
@@ -544,7 +641,7 @@ describe('useThreadOpeningPin', () => {
 
     let renderer: ReactTestRenderer | undefined;
     act(() => {
-      renderer = create(<Harness tick={0} />);
+      renderer = create(<Harness />);
     });
     expect(scroller.scrollTop).toBe(500);
     expect(scrollTo).toHaveBeenCalledTimes(1);
@@ -557,7 +654,7 @@ describe('useThreadOpeningPin', () => {
     listHeightHeld = true;
     pendingShrink = 35;
     act(() => {
-      renderer?.update(<Harness tick={1} />);
+      renderer?.update(<Harness />);
     });
     expect(scrollTo).not.toHaveBeenCalled();
     expect(requestThreadOpenBottomPin).not.toHaveBeenCalled();
@@ -568,7 +665,7 @@ describe('useThreadOpeningPin', () => {
     pendingShrink = 0;
     scroller.scrollHeight = 965;
     act(() => {
-      renderer?.update(<Harness tick={2} />);
+      renderer?.update(<Harness />);
     });
     expect(scrollTo).not.toHaveBeenCalled();
     expect(requestThreadOpenBottomPin).not.toHaveBeenCalled();
@@ -577,7 +674,7 @@ describe('useThreadOpeningPin', () => {
     // Subsequent growth below the view still re-pins because opening ownership was preserved.
     scroller.scrollHeight = 1020;
     act(() => {
-      renderer?.update(<Harness tick={3} />);
+      renderer?.update(<Harness />);
     });
     expect(scrollTo).toHaveBeenCalledWith({ top: 520, behavior: 'instant' });
     expect(scroller.scrollTop).toBe(520);
@@ -590,7 +687,7 @@ describe('useThreadOpeningPin', () => {
     listHeightHeld = true;
     pendingShrink = 35;
     act(() => {
-      renderer?.update(<Harness latestOpenPending tick={4} />);
+      renderer?.update(<Harness latestOpenPending />);
     });
     expect(scrollTo).not.toHaveBeenCalled();
     expect(requestThreadOpenBottomPin).not.toHaveBeenCalled();

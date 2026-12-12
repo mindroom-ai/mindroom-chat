@@ -1,5 +1,6 @@
 import {
   Direction,
+  type EventTimeline,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -10,6 +11,15 @@ import {
 export const hasLoadedFirstThreadPage = (
   thread: Partial<Pick<Thread, 'initialEventsFetched'>>
 ): boolean => thread.initialEventsFetched === true;
+
+/** Null is terminal only after an initialized first page or a successful request on this window. */
+export const readSdkBackwardToken = (
+  thread: Thread,
+  first: EventTimeline | undefined,
+  paginated: boolean
+): string | null | undefined =>
+  first?.getPaginationToken(Direction.Backward) ??
+  (first && (paginated || hasLoadedFirstThreadPage(thread)) ? null : undefined);
 
 /** Caller supplies an identified root and retains the subsequent server bootstrap. */
 export function createInitializedThreadForRoot(room: Room, root: MatrixEvent): Thread {

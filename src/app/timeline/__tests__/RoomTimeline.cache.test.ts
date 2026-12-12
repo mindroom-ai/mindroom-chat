@@ -3352,9 +3352,11 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
             recurse: true,
           })
         );
-        expect(matrixClientMock.getEventTimeline).not.toHaveBeenCalled();
+        // The root advertises replies, so the missing SDK model must not be manufactured
+        // as an already-initialized, empty thread. Cache paint and reconciliation still run.
+        expect(matrixClientMock.getEventTimeline).toHaveBeenCalledTimes(1);
         expect(matrixClientMock.getThreadTimeline).not.toHaveBeenCalled();
-        expect(matrixClientMock.paginateEventTimeline).toHaveBeenCalledTimes(1);
+        expect(matrixClientMock.paginateEventTimeline).not.toHaveBeenCalled();
         // The reconcile's repair persisted the missed edit into the
         // thread cache (as a standalone record or folded into the
         // target's bundled m.replace). The relationSnapshotComplete
@@ -4256,20 +4258,20 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         expect(matrixClientMock.fetchRelations).toHaveBeenCalledTimes(1);
         await settleThreadCacheWrites();
         await waitForCondition(() => vi.mocked(saveThreadEventsToCache).mock.calls.length > 0, 50);
-        // The persisted snapshot must keep the known first reply...
+        // Keep the known reply without writing a terminal token before the SDK first page.
         expect(vi.mocked(saveThreadEventsToCache)).toHaveBeenCalledWith(
           expect.any(String),
           room.roomId,
           threadId,
           expect.arrayContaining([expect.objectContaining({ event_id: firstReplyId })]),
           expect.objectContaining({ event_id: threadId }),
-          null,
+          undefined,
           true,
           false,
           3,
           undefined
         );
-        // ...and NO persist on this open may fabricate completeness:
+        // No persist on this open may fabricate completeness:
         // the root's m.relations count says 3 replies exist and only 1
         // is loaded, so every write must carry snapshotComplete=false
         // (arg index 7 of the cacheStore writer).

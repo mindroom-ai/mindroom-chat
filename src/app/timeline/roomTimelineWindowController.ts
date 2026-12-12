@@ -1,4 +1,10 @@
+import type { ThreadSessionSnapshot } from '../threads/open/threadSessionTypes';
 import { useMemo } from 'react';
+import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
+import {
+  getAuthoritativeCachedThreadReplyCount,
+  resolveExpectedThreadReplyCount,
+} from '../event-store/cache/threadCacheSnapshot';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import {
   getActiveTimelineRange,
@@ -18,33 +24,41 @@ import {
   getNextRenderableEntryIndex,
 } from '../event-store/timeline/timelineScrollUtils';
 import { collectPriorityThreadSeedPrewarmRoots } from '../threads/open/threadBootstrap';
-import {
-  buildThreadCacheCoverage,
-  shouldShowThreadLoadOlderFromCoverage,
-} from '../event-store/cache/threadCacheCoverage';
+import { hasUnloadedOlderThreadSlice } from '../event-store/cache/threadCacheCoverage';
 
-/** Whether an open thread should render its leading "Load older messages" chip. */
-export const useThreadLoadOlderMessages = (o: {
-  canPaginateThreadBack: boolean;
-  lastThreadBackwardPaginationToken: string | null;
-  threadEventsLength: number;
-  threadHasMoreCachedBack: boolean;
-  threadTailLoaded: boolean;
-}): boolean =>
-  shouldShowThreadLoadOlderFromCoverage({
-    coverage: buildThreadCacheCoverage({
-      eventCount: o.threadEventsLength,
-      backwardToken: o.canPaginateThreadBack
-        ? o.lastThreadBackwardPaginationToken
-        : o.threadHasMoreCachedBack
-          ? undefined
-          : null,
-      hasMoreBackward: o.threadHasMoreCachedBack || o.canPaginateThreadBack,
-      relationSnapshotComplete: false,
-      tailLoaded: o.threadTailLoaded,
-    }),
-    sdkHasBackwardToken: o.canPaginateThreadBack,
+/** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
+export const showThreadLoadOlderMessages = (o: {
+  token: string | null;
+  history: ThreadSessionSnapshot['history'];
+  thread: Thread | null;
+  liveRoot?: MatrixEvent;
+  cachedRoot?: MatrixEvent;
+  loadedReplyCount: number;
+  targetedOpen: boolean;
+}): boolean => {
+  const { backwardBoundaryConfirmed, loadError, cacheCoverage, hasMoreCachedBack } = o.history;
+  if (backwardBoundaryConfirmed) return false;
+  if (loadError)
+    return o.history.hasOlderCachedPages || (!!o.history.retryableLoadError && o.token !== null);
+  if (o.token !== null) return true;
+  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent: o.liveRoot,
+    cachedRootEvent: o.cachedRoot,
+    expectedReplyCount: cacheCoverage?.expectedReplyCount,
   });
+  const expectedReplyCount = resolveExpectedThreadReplyCount(knownReplyCount, o.thread?.length);
+  if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
+  return (
+    hasMoreCachedBack ||
+    hasUnloadedOlderThreadSlice({
+      coverage: cacheCoverage,
+      loadedReplyCount: o.loadedReplyCount,
+      expectedReplyCount,
+      firstPageLoaded: !!o.thread && hasLoadedFirstThreadPage(o.thread),
+      targetedOpen: o.targetedOpen,
+    })
+  );
+};
 
 const EMPTY_ROOT_IDS: ReadonlySet<string> = new Set();
 const EMPTY_EVENTS: MatrixEvent[] = [];

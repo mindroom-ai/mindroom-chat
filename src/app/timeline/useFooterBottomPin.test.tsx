@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { createRef } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFooterBottomPin } from './useFooterBottomPin';
@@ -40,14 +39,13 @@ const mount = (reflow?: WidthReflowControl) => {
     addEventListener: (_type: string, listener: () => void) => scrollListeners.push(listener),
     removeEventListener() {},
   };
-  const probeRef = createRef<HTMLElement>();
-  Object.assign(probeRef, {
+  const probeRef = {
     current: {
       get offsetHeight() {
         return layout.inset;
       },
-    },
-  });
+    } as HTMLElement,
+  };
   const followLatestRows = vi.fn();
   function Pin() {
     useFooterBottomPin(scroll as unknown as HTMLElement, probeRef, followLatestRows, widthReflow);
@@ -77,12 +75,13 @@ it('follows the newest row when a width change of a fraction of a pixel wraps th
   // 0.2 px narrower, at the same rounded width: a word no longer fits its line.
   layout.width = 699.90625;
   resize();
-  expect(followLatestRows).toHaveBeenCalledTimes(1);
+  expect(followLatestRows).toHaveBeenCalledExactlyOnceWith(false);
 });
 
 it('defers a footer-only growth pin during a core hold without dropping bottom intent', () => {
-  const reflow: WidthReflowControl = { ownsHeldOffset: () => true };
-  const { followLatestRows, layout, resize, scroll } = mount(reflow);
+  let held = true;
+  const reflow: WidthReflowControl = { ownsHeldOffset: () => held };
+  const { followLatestRows, layout, resize, scroll, wheelTo } = mount(reflow);
 
   layout.inset += 180;
   scroll.scrollHeight += 180;
@@ -90,7 +89,38 @@ it('defers a footer-only growth pin during a core hold without dropping bottom i
 
   expect(scroll.scrollTop).toBe(2400);
   expect(reflow.readWasNearBottom?.()).toBe(true);
-  expect(followLatestRows).toHaveBeenCalledOnce();
+  expect(followLatestRows).toHaveBeenCalledExactlyOnceWith(true);
+
+  // The observer samples settled geometry, not the temporarily covered viewport during the hold.
+  held = false;
+  scroll.scrollTop = 2580;
+  resize();
+  expect(reflow.readWasNearBottom?.()).toBe(true);
+  wheelTo(2520);
+  expect(reflow.readWasNearBottom?.()).toBe(false);
+});
+
+it('covers a growing footer immediately when unheld and captures the corrected geometry', () => {
+  const reflow: WidthReflowControl = { ownsHeldOffset: () => false };
+  const { followLatestRows, layout, resize, scroll } = mount(reflow);
+  layout.inset += 70;
+  scroll.scrollHeight += 70;
+  resize();
+  expect(scroll.scrollTop).toBe(2470);
+  expect(reflow.readWasNearBottom?.()).toBe(true);
+  expect(followLatestRows).not.toHaveBeenCalled();
+});
+
+it.each([30, 60, 85, 140])('does not cover the footer or pin a reader with a %dpx gap', (gap) => {
+  const { followLatestRows, layout, resize, scroll, wheelTo } = mount();
+  wheelTo(2400 - gap);
+  layout.inset += 28;
+  scroll.scrollHeight += 28;
+  resize();
+  layout.width = 650;
+  resize();
+  expect(scroll.scrollTop).toBe(2400 - gap);
+  expect(followLatestRows).not.toHaveBeenCalled();
 });
 
 it('leaves a reader up in the history alone at a new width', () => {
@@ -128,5 +158,5 @@ it('does not follow or cover the footer during a link-owned rewrap at the live e
   reflow.onSettled?.(true);
   scroll.clientHeight = 500;
   resize();
-  expect(scroll.scrollTop).toBe(2450);
+  expect(scroll.scrollTop).toBe(2400);
 });

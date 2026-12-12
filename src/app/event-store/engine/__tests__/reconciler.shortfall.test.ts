@@ -34,7 +34,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { createBackfillScheduler } from '../backfillScheduler';
-import { scheduleReconcile } from '../reconciler';
+import { scheduleReconcile, type ScheduleReconcileArgs } from '../reconciler';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
 import type { HydratedThreadCachePage } from '../../threads/types';
 
@@ -42,7 +42,7 @@ import type { HydratedThreadCachePage } from '../../threads/types';
 // seam (this branch's committed-write variant) so its arguments — the
 // completeness marker in particular — can be asserted without stubbing IDB.
 const makePersistRepairSpy = () =>
-  vi.fn(({ events }: { events: readonly { event: unknown }[] }) => ({
+  vi.fn<NonNullable<ScheduleReconcileArgs['persistRepair']>>(({ events }) => ({
     rawEvents: events.map((mEvent) => mEvent.event),
     loadedReplyCount: 0,
     write: Promise.resolve(true),
@@ -85,17 +85,17 @@ const makeReplyRaw = (id: string, ts: number): Partial<IEvent> => ({
 
 const makeCachedPage = (
   replyRaws: Partial<IEvent>[],
-  overrides: Partial<HydratedThreadCachePage> = {}
+  expectedReplyCount?: number
 ): HydratedThreadCachePage => ({
-  beforeToken: undefined,
-  cacheCoverage: {} as never,
+  cacheCoverage: {
+    eventCount: 0,
+    relationSnapshotComplete: false,
+    tailLoaded: true,
+    ...(expectedReplyCount === undefined ? { snapshotComplete: false } : { expectedReplyCount }),
+  },
   events: replyRaws,
   hasMoreBefore: false,
-  relationSnapshotComplete: false,
   rootEvent: undefined,
-  snapshotComplete: false,
-  tailLoaded: true,
-  ...overrides,
 });
 
 const makeFakeRoom = (rootEvent?: MatrixEvent): Room =>
@@ -117,7 +117,7 @@ const makeMockClient = (
   });
   const mx = {
     getRoom: () => room,
-    getEventMapper: () => (raw: Partial<IEvent>) => makeFakeEvent(raw),
+    getEventMapper: () => makeFakeEvent,
     fetchRelations,
   } as unknown as MatrixClient;
   return { mx, fetchRelations };
@@ -150,9 +150,7 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       scheduler,
       roomId: '!room:example',
       threadId: THREAD_ID,
-      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 5,
-      }),
+      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], 5),
       room,
       onRepaired,
     });
@@ -187,9 +185,7 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       scheduler,
       roomId: '!room:example',
       threadId: THREAD_ID,
-      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 2,
-      }),
+      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], 2),
       room,
     });
 
@@ -244,15 +240,13 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       scheduler,
       roomId: '!room:example',
       threadId: THREAD_ID,
-      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 5,
-      }),
+      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], 5),
       room,
-      persistRepair: persistRepair as never,
+      persistRepair,
     });
 
     expect(persistRepair).toHaveBeenCalledTimes(1);
-    const [persistArgs] = persistRepair.mock.calls[0] as [Record<string, unknown>];
+    const [persistArgs] = persistRepair.mock.calls[0]!;
     // Full drain observed next_batch exhaust from HEAD → the server
     // confirmed nothing exists before the batch's earliest event:
     // record the start so the next open's count-proof can take the
@@ -287,16 +281,16 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       threadId: THREAD_ID,
       cachedPage: makeCachedPage(
         [makeReplyRaw('$r3', 300), makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)],
-        { expectedReplyCount: 9 }
+        9
       ),
       room,
-      persistRepair: persistRepair as never,
+      persistRepair,
     });
 
     expect(fetchRelations).toHaveBeenCalledTimes(2);
     expect(result.repaired).toBe(false);
     expect(persistRepair).toHaveBeenCalledTimes(1);
-    const [persistArgs] = persistRepair.mock.calls[0] as [Record<string, unknown>];
+    const [persistArgs] = persistRepair.mock.calls[0]!;
     expect(persistArgs.beforeTokenForEarliest).toBeNull();
     expect(persistArgs.relationSnapshotComplete).toBeUndefined();
   });
@@ -320,16 +314,14 @@ describe('reconciler shortfall drain (2026-07-10 missing-middle fix)', () => {
       scheduler,
       roomId: '!room:example',
       threadId: THREAD_ID,
-      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], {
-        expectedReplyCount: 3,
-      }),
+      cachedPage: makeCachedPage([makeReplyRaw('$r4', 400), makeReplyRaw('$r5', 500)], 3),
       room,
-      persistRepair: persistRepair as never,
+      persistRepair,
     });
 
     expect(fetchRelations).toHaveBeenCalledTimes(1);
     expect(persistRepair).toHaveBeenCalledTimes(1);
-    const [persistArgs] = persistRepair.mock.calls[0] as [Record<string, unknown>];
+    const [persistArgs] = persistRepair.mock.calls[0]!;
     expect(persistArgs.relationSnapshotComplete).toBeUndefined();
     expect(persistArgs.beforeTokenForEarliest).toBeUndefined();
   });

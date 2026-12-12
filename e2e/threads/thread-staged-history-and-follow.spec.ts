@@ -1,0 +1,550 @@
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { readSessionStore } from '../helpers/accounts';
+import { loginWithPassword } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as homeserver,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  allowActiveRunsState,
+  createPrivateRoom,
+  joinRoom,
+  matrixFetch,
+  publishActiveRuns,
+  registerAgentAccount,
+  seedRoomOverviewState,
+  sendLiveReplyFrame,
+  sendRoomMessage,
+  setRoomTyping,
+  threadRelation,
+} from '../helpers/matrix';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
+import { getThreadSummaryCacheDbName } from '../helpers/storage';
+import {
+  deferred,
+  settlePaint,
+  threadPath,
+  withheldEventPaths,
+  withholdEvents,
+} from '../helpers/threadHistory';
+
+test.use({ ...blockWebKitServiceWorkers, viewport: { width: 1200, height: 760 } });
+test.setTimeout(90_000);
+
+const row = (page: Page, id: string) =>
+  page.locator(`[data-thread-count] [data-message-id=${JSON.stringify(id)}]`);
+const boundary = (page: Page) =>
+  page
+    .locator('[data-thread-count]')
+    .getByRole('button', { name: /^(Loading…|Loading\.\.\.|Load Older Messages)$/i });
+const tall = (body: string) => ({
+  body,
+  format: 'org.matrix.custom.html',
+  formatted_body: `<p>${body}</p><pre><code>${'placeholder\n'.repeat(14)}</code></pre>`,
+});
+
+const seed = async (tailLength: number, withOlder = false) => {
+  const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const reader = await registerDisposableUser(`stage_${tag}`, 'placeholder-e2e-password');
+  const agent = await registerAgentAccount(homeserver, `stage_${tag}`);
+  const room = await createPrivateRoom(homeserver, reader.accessToken, {
+    name: 'Placeholder timeline',
+    invite: [agent.userId],
+  });
+  await joinRoom(homeserver, agent.accessToken, room);
+  const send = (token: string, content: Record<string, unknown>) =>
+    sendRoomMessage(homeserver, token, room, { msgtype: 'm.text', ...content });
+  const human = (content: Record<string, unknown>) => send(reader.accessToken, content);
+  const bot = (content: Record<string, unknown>) => send(agent.accessToken, content);
+  const root = await bot({ body: 'Placeholder root' });
+  const relation = threadRelation(root);
+  const older = withOlder
+    ? await human({ ...tall('Placeholder older reply'), ...relation })
+    : undefined;
+  const question = await human({ body: 'Placeholder question', ...relation });
+  const firstProgress = await bot({ body: 'Placeholder progress A', ...relation });
+  const secondProgress = await bot({ body: 'Placeholder progress B', ...relation });
+  await bot({ body: 'Placeholder progress C', ...relation });
+  const answer = await bot({ body: 'Placeholder answer', ...relation });
+  const readerReply = await human({ body: 'Placeholder reader reply', ...relation });
+  let lastTail: string | undefined;
+  /* eslint-disable no-await-in-loop */
+  for (let i = 0; i < tailLength; i += 1) {
+    lastTail = await human({ ...tall(`Placeholder tail ${i}`), ...relation });
+  }
+  /* eslint-enable no-await-in-loop */
+  const empty = await human({ body: 'Placeholder empty root' });
+  return {
+    reader,
+    agent,
+    room,
+    root,
+    older,
+    question,
+    firstProgress,
+    secondProgress,
+    answer,
+    readerReply,
+    lastTail,
+    empty,
+    human,
+    bot,
+  };
+};
+type Fixture = Awaited<ReturnType<typeof seed>>;
+
+const login = async (page: Page, { reader, room }: Fixture, viewMode?: 'threaded' | 'classic') => {
+  await loginWithPassword(page, {
+    homeserver,
+    username: reader.username,
+    password: reader.password,
+  });
+  await seedRoomOverviewState({ page, roomId: room, userId: reader.userId, viewMode });
+};
+
+const threadRelations = (root: string) => (url: URL) => {
+  const relationPath = decodeURIComponent(url.pathname).split('/relations/')[1];
+  return (
+    relationPath === root ||
+    relationPath === `${root}/m.thread` ||
+    relationPath === `${root}/m.thread/m.room.message`
+  );
+};
+
+const tearingDown = new WeakSet<Page>();
+test.afterEach(async ({ page }) => {
+  tearingDown.add(page);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+const teardownSafe =
+  (page: Page, handle: (route: Route) => Promise<void>) => async (route: Route) => {
+    try {
+      await handle(route);
+    } catch (error) {
+      if (page.isClosed()) return;
+      if (
+        tearingDown.has(page) &&
+        error instanceof Error &&
+        /Response has been disposed|Target page, context or browser has been closed/.test(
+          error.message
+        )
+      )
+        return;
+      throw error;
+    }
+  };
+
+const hideOlderEvents = (page: Page, ...ids: (string | undefined)[]) =>
+  page.route(
+    withheldEventPaths,
+    teardownSafe(page, withholdEvents(new Set(ids.filter((id): id is string => !!id))))
+  );
+
+const sampleFoldFrames = (page: Page, { readerReply, answer }: Fixture) =>
+  row(page, readerReply).evaluateHandle((element, answerId) => {
+    const inner = element.closest('[data-thread-count]');
+    let scroll = element.parentElement;
+    while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY))
+      scroll = scroll.parentElement;
+    if (!inner || !scroll) throw new Error('Missing thread scroller');
+    const scroller = scroll;
+    const measure = () => {
+      const viewportTop = scroller.getBoundingClientRect().top;
+      const reader = inner.querySelector(
+        `[data-message-id=${JSON.stringify(element.getAttribute('data-message-id'))}]`
+      );
+      const answer = inner.querySelector(`[data-message-id=${JSON.stringify(answerId)}]`);
+      const folded = !!inner.querySelector('[data-turn-break] button[aria-expanded="false"]');
+      return {
+        folded,
+        y: reader && reader.getBoundingClientRect().top - viewportTop,
+        answerBottom: answer && answer.getBoundingClientRect().bottom - viewportTop,
+      };
+    };
+    const before = measure();
+    const frames: ReturnType<typeof measure>[] = [];
+    let frame: number;
+    const sample = () => {
+      frames.push(measure());
+      frame = requestAnimationFrame(sample);
+    };
+    frame = requestAnimationFrame(sample);
+    return {
+      stop: () => {
+        cancelAnimationFrame(frame);
+        return { before, frames };
+      },
+    };
+  }, answer);
+
+const readScroll = (
+  rows: Locator,
+  target?: { eventId: string; offset: number } | { gap: number }
+) =>
+  rows.evaluate((inner, where) => {
+    let scroll = inner.parentElement;
+    while (scroll && !/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY))
+      scroll = scroll.parentElement;
+    if (!scroll) throw new Error('Missing thread scroller');
+    if (where) {
+      scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+      if ('gap' in where) scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - where.gap;
+      else {
+        const item = inner.querySelector(`[data-message-id=${JSON.stringify(where.eventId)}]`);
+        if (!item) throw new Error('Missing reader row');
+        scroll.scrollTop +=
+          item.getBoundingClientRect().top - scroll.getBoundingClientRect().top - where.offset;
+      }
+    }
+    return {
+      gap: Math.round(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop),
+      top: scroll.scrollTop,
+    };
+  }, target);
+
+const expectAtEdge = (rows: Locator) =>
+  expect.poll(async () => (await readScroll(rows)).gap).toBeLessThanOrEqual(2);
+
+/** Delay delivery of real thread cursor reads, not the IndexedDB operations themselves. */
+const holdThreadCache = async (page: Page, fixture: Fixture) => {
+  const { room, root, question, reader } = fixture;
+  const { activeSessionId } = await readSessionStore(page);
+  if (!activeSessionId) throw new Error('Missing active session');
+  const dbName = getThreadSummaryCacheDbName(activeSessionId);
+  const raw = await matrixFetch<{ origin_server_ts: number }>(
+    homeserver,
+    `/rooms/${encodeURIComponent(room)}/event/${encodeURIComponent(question)}`,
+    { accessToken: reader.accessToken }
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (name) =>
+          (await indexedDB.databases()).some((db) => db.name === name && (db.version ?? 0) >= 7),
+        dbName
+      )
+    )
+    .toBe(true);
+  await page.evaluate(
+    async ({ name, roomId, scope, eventId, rawEvent }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction('events', 'readwrite');
+          transaction.objectStore('events').put({
+            cacheKey: `${roomId}|${scope}|${eventId}`,
+            roomId,
+            scope,
+            eventId,
+            ts: rawEvent.origin_server_ts,
+            rawEvent,
+            approxBytes: JSON.stringify(rawEvent).length,
+          });
+          transaction.oncomplete = () => resolve();
+          transaction.onabort = () => reject(transaction.error);
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { name: dbName, roomId: room, scope: root, eventId: question, rawEvent: raw }
+  );
+  await page.addInitScript((scope) => {
+    const released = new Promise<Event>((resolve) => {
+      window.addEventListener('release-placeholder-cache', resolve, { once: true });
+    });
+    const openCursor = IDBIndex.prototype.openCursor;
+    const completion = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
+    IDBIndex.prototype.openCursor = function (range, direction) {
+      const transaction = this.objectStore.transaction;
+      if (
+        this.name === 'by_scope_ts' &&
+        transaction.mode === 'readonly' &&
+        range instanceof IDBKeyRange &&
+        range.lower?.[1] === scope
+      ) {
+        Object.defineProperty(transaction, 'oncomplete', {
+          set(listener: (event: Event) => void) {
+            completion.set?.call(transaction, (event: Event) => {
+              document.documentElement.dataset.placeholderCacheHeld = 'true';
+              void released.then(() => listener.call(transaction, event));
+            });
+          },
+        });
+      }
+      return openCursor.call(this, range, direction);
+    };
+  }, root);
+  return () => page.evaluate(() => window.dispatchEvent(new Event('release-placeholder-cache')));
+};
+
+for (const source of ['relations', 'cache'] as const) {
+  test(`staged ${source}: folding keeps the visible reply stationary @webkit`, async ({ page }) => {
+    const f = await seed(source === 'cache' ? 11 : 2, source === 'relations');
+    await hideOlderEvents(page, f.question, f.older);
+    const { promise: heldNetwork, resolve: releaseNetwork } = deferred<void>();
+    let held = false;
+    await page.route(
+      threadRelations(f.root),
+      teardownSafe(page, async (route) => {
+        held = true;
+        if (source === 'relations') await heldNetwork;
+        const response = await route.fetch();
+        if (source === 'relations') await route.fulfill({ response });
+        else {
+          const json = (await response.json()) as { chunk: { event_id: string }[] };
+          await route.fulfill({
+            response,
+            json: { ...json, chunk: json.chunk.filter((event) => event.event_id !== f.question) },
+          });
+        }
+      })
+    );
+    await login(page, f);
+    const releaseCache = source === 'cache' ? await holdThreadCache(page, f) : undefined;
+    await page.goto(threadPath(f.room, f.root));
+    try {
+      const reply = row(page, f.readerReply);
+      if (source === 'relations') {
+        await expect.poll(() => held).toBe(true);
+      } else {
+        await expect(page.locator('html')).toHaveAttribute('data-placeholder-cache-held', 'true');
+      }
+      // Scroll before the staged update. Position the top inside a progress row, so the row
+      // core would anchor to goes away; the reader's reply below the fold is already visible.
+      const rows = page.locator('[data-thread-count]');
+      await expect(rows).toBeAttached();
+      await readScroll(rows, { gap: 1e9 });
+      await expect(row(page, f.secondProgress)).toBeAttached();
+      if (source === 'cache') {
+        await readScroll(rows, { eventId: f.secondProgress, offset: 15 });
+      } else {
+        const chip = boundary(page);
+        await expect(chip).toBeDisabled();
+        expect((await readScroll(rows)).top).toBe(0);
+        const root = await row(page, f.root).boundingBox();
+        const line = await chip.boundingBox();
+        const first = await row(page, f.firstProgress).boundingBox();
+        expect(line!.y).toBeGreaterThan(root!.y);
+        expect(line!.y + line!.height).toBeLessThanOrEqual(first!.y + 1);
+      }
+      await expect(reply).toBeInViewport({ ratio: 1 });
+      await expect(row(page, f.question)).toHaveCount(0);
+      if (source === 'cache') expect((await readScroll(rows)).gap).toBeGreaterThan(1500);
+      const sampler = await sampleFoldFrames(page, f);
+      if (releaseCache) await releaseCache();
+      else releaseNetwork();
+      await expect(
+        page.getByRole('button', { name: '3 earlier messages', exact: true })
+      ).toHaveAttribute('aria-expanded', 'false');
+      await expect(reply).toBeInViewport({ ratio: 1 });
+      // Include ResizeObserver/paint, not just the commit that inserted the question.
+      await settlePaint(page);
+      const { before, frames } = await sampler.evaluate((sampler) => sampler.stop());
+      await sampler.dispose();
+      expect(before.folded).toBe(false);
+      expect(before.y).not.toBeNull();
+      const firstFold = frames.findIndex((frame) => frame.folded);
+      expect(firstFold, 'captured the first folded RAF').toBeGreaterThanOrEqual(0);
+      expect(frames.length - firstFold, 'captured settlement after the fold').toBeGreaterThan(1);
+      expect(frames.at(-1)?.folded).toBe(true);
+      for (const [i, { y, answerBottom }] of frames.entries()) {
+        expect(y, `reader mounted on RAF ${i}`).not.toBeNull();
+        expect(answerBottom, `answer mounted on RAF ${i}`).not.toBeNull();
+        expect(Math.abs(y! - before.y!), `reader displacement on RAF ${i}`).toBeLessThanOrEqual(2);
+        expect(answerBottom!, `answer overlaps reader on RAF ${i}`).toBeLessThanOrEqual(y! + 1);
+      }
+      if (source === 'cache') expect((await readScroll(rows)).gap).toBeGreaterThan(1500);
+      await expect(boundary(page)).toHaveCount(0);
+    } finally {
+      releaseNetwork();
+    }
+  });
+}
+
+for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
+  test(`${mode} opens without a phantom older boundary @webkit`, async ({ page }) => {
+    const f = await seed(0);
+    const matchesRelations = threadRelations(f.root);
+    if (mode === 'error' || mode === 'targeted') {
+      await hideOlderEvents(page, f.question);
+      const response =
+        mode === 'error'
+          ? { status: 403, json: { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' } }
+          : { status: 200, json: { chunk: [] } };
+      await page.route(
+        matchesRelations,
+        teardownSafe(page, async (route) => {
+          await route.fulfill(response);
+        })
+      );
+    }
+    await login(page, f);
+    const historyResponse =
+      mode !== 'empty'
+        ? page
+            .waitForResponse(
+              (response) =>
+                matchesRelations(new URL(response.url())) &&
+                (mode === 'error' ? response.status() === 403 : response.ok())
+            )
+            .then((response) => response.finished())
+        : undefined;
+    // A known-empty thread can settle without fetching relations.
+    await Promise.all([
+      historyResponse,
+      page.goto(
+        threadPath(
+          f.room,
+          mode === 'empty' ? f.empty : f.root,
+          mode === 'targeted' ? f.readerReply : undefined
+        )
+      ),
+    ]);
+    const visibleRow = row(page, mode === 'empty' ? f.empty : f.readerReply);
+    await expect(visibleRow).toBeVisible();
+    if (mode === 'complete') await expect(row(page, f.question)).toBeVisible();
+    await settlePaint(page);
+    if (mode === 'targeted') await expect(visibleRow).toBeInViewport();
+    if (mode === 'error') await expect(row(page, f.question)).toHaveCount(0);
+    await expect(boundary(page)).toHaveCount(0);
+  });
+}
+
+type LiveFrame = { type: string; content?: { reply?: string; seq?: number } };
+type LiveSync = { rooms?: { join?: Record<string, { ephemeral?: { events?: LiveFrame[] } }> } };
+
+test('live traffic follows the edge, not UI proximity @webkit', async ({ page }) => {
+  const f = await seed(3);
+  await allowActiveRunsState(homeserver, f.reader.accessToken, f.room);
+  await publishActiveRuns(homeserver, f.agent, f.room, [f.root]);
+  const otherReply = await f.bot({
+    body: 'Placeholder neighboring stream',
+    ...threadRelation(f.empty),
+    'io.mindroom.stream_status': 'streaming',
+  });
+  await login(page, f);
+  await page.goto(threadPath(f.room, f.root));
+  await expect(row(page, f.lastTail!)).toBeVisible();
+  const rows = page.locator('[data-thread-count]');
+  await expectAtEdge(rows);
+  const jump = page.getByRole('button', { name: 'Jump to Latest' });
+  const edit = (id: string, text: string) =>
+    f.bot({
+      body: `* ${text}`,
+      'm.new_content': { msgtype: 'm.text', ...tall(text) },
+      'm.relates_to': { rel_type: 'm.replace', event_id: id },
+    });
+  let latest = await f.bot({ body: 'Placeholder live row', ...threadRelation(f.root) });
+  await expect(row(page, latest)).toBeVisible();
+  const typingStatus = page.getByRole('status').filter({ hasText: 'is typing' });
+  /* eslint-disable no-await-in-loop */
+  for (const [gap, width] of [
+    [30, 1100],
+    [60, 1200],
+    [85, 1100],
+    [140, 1200],
+  ] as const) {
+    await readScroll(rows, { gap });
+    // A neighbor's frame must not give this viewport permission to follow an edit or rewrap.
+    const frameReceived = page
+      .waitForResponse(async (response) => {
+        if (!new URL(response.url()).pathname.endsWith('/sync') || !response.ok()) return false;
+        const sync = (await response.json().catch(() => undefined)) as LiveSync | undefined;
+        return (
+          sync?.rooms?.join?.[f.room]?.ephemeral?.events?.some(
+            (event) =>
+              event.type === 'io.mindroom.live' &&
+              event.content?.reply === otherReply &&
+              event.content?.seq === gap
+          ) === true
+        );
+      })
+      .then((response) => response.finished());
+    const sendFrame = sendLiveReplyFrame(
+      homeserver,
+      f.room,
+      f.agent.accessToken,
+      `placeholder-${gap}`,
+      {
+        reply: otherReply,
+        sid: '1761858000123-0a1b2c3d',
+        seq: gap,
+        md: 'Placeholder frame',
+      }
+    );
+    const [frame] = await Promise.all([sendFrame, frameReceived]);
+    expect(frame.ok).toBe(true);
+    await setRoomTyping(homeserver, f.room, f.agent, true);
+    await expect(typingStatus).toBeVisible();
+    await settlePaint(page);
+    await edit(latest, `Placeholder longer edit ${gap}`);
+    await expect(row(page, latest)).toContainText(`Placeholder longer edit ${gap}`);
+    await settlePaint(page);
+    expect((await readScroll(rows)).gap).toBeGreaterThanOrEqual(gap - 2);
+    // Leave the edited answer visible: a new agent reply in the same turn would fold the
+    // old answer out and physically clamp the bottom, unrelated to follow ownership.
+    await f.human({ body: `Placeholder next question ${gap}`, ...threadRelation(f.root) });
+    latest = await f.bot({ body: `Placeholder arrival ${gap}`, ...threadRelation(f.root) });
+    await setRoomTyping(homeserver, f.room, f.agent, false);
+    await expect(row(page, latest)).toBeAttached();
+    await expect(typingStatus).toHaveCount(0);
+    expect((await readScroll(rows)).gap).toBeGreaterThanOrEqual(gap - 2);
+    await page.setViewportSize({ width, height: 760 });
+    await settlePaint(page);
+    expect((await readScroll(rows)).gap).toBeGreaterThanOrEqual(gap - 2);
+  }
+  /* eslint-enable no-await-in-loop */
+  await jump.click();
+  await expectAtEdge(rows);
+  // End the explicit Jump to Latest ownership, then return with an ordinary scroll.
+  await readScroll(rows, { gap: 140 });
+  await expect.poll(async () => (await readScroll(rows)).gap).toBe(140);
+  const column = await rows.evaluate((inner) => {
+    const bounds = inner.getBoundingClientRect();
+    return { x: bounds.left + bounds.width / 2, y: window.innerHeight / 2 };
+  });
+  await page.mouse.move(column.x, column.y);
+  await page.mouse.wheel(0, 600);
+  await expectAtEdge(rows);
+  await settlePaint(page);
+  await f.human({
+    body: 'Placeholder new question after returning to the edge',
+    ...threadRelation(f.root),
+  });
+  const atEdge = await f.bot({
+    ...tall('Placeholder latest at the edge'),
+    ...threadRelation(f.root),
+  });
+  await expect(row(page, atEdge)).toBeAttached();
+  await expectAtEdge(rows);
+});
+
+test('room rows and thread-only activity do not pin a nearby reader @webkit', async ({ page }) => {
+  const f = await seed(4);
+  await login(page, f, 'classic');
+  await page.goto(`/home/${encodeURIComponent(f.room)}`);
+  const roomRows = page.locator('[data-testid="room-virtual-inner"]');
+  await expect(roomRows.getByText('Placeholder empty root', { exact: true })).toBeInViewport();
+  await expectAtEdge(roomRows);
+  /* eslint-disable no-await-in-loop */
+  for (const gap of [60, 140]) {
+    expect((await readScroll(roomRows, { gap })).gap).toBe(gap);
+    for (const [arrival, relation] of [
+      ['thread-only activity', threadRelation(f.empty)],
+      ['main room arrival', {}],
+    ] as const) {
+      const body = `Placeholder ${arrival} ${gap}`;
+      await f.bot({ body, ...relation });
+      await expect(roomRows.getByText(body, { exact: true })).toBeAttached();
+      await settlePaint(page);
+      expect((await readScroll(roomRows)).gap).toBeGreaterThanOrEqual(gap - 2);
+    }
+  }
+  /* eslint-enable no-await-in-loop */
+});

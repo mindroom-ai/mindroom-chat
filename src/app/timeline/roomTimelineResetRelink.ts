@@ -1,3 +1,4 @@
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import {
   useEffect,
   useRef,
@@ -7,11 +8,6 @@ import {
 } from 'react';
 import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import { getLiveTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
-
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
 
 /** Re-link the room render chain after a limited sync replaces its live timeline. */
 export const useRoomTimelineResetRelink = ({
@@ -30,7 +26,7 @@ export const useRoomTimelineResetRelink = ({
   timeline: Timeline;
   rebuildTimeline: () => Timeline;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
-  isViewportAtBottomNow: () => boolean;
+  isViewportAtBottomNow: () => boolean | undefined;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
 }): void => {
   const viewRef = useRef({ threadId, eventId, timeline });
@@ -46,8 +42,7 @@ export const useRoomTimelineResetRelink = ({
       // Close the duplicate-reset window before React commits the state update.
       viewRef.current = { ...view, timeline: rebuiltTimeline };
       if (isViewportAtBottomNow()) {
-        scrollToBottomRef.current.count += 1;
-        scrollToBottomRef.current.smooth = false;
+        requestBottomPin(scrollToBottomRef);
       }
       setTimeline(rebuiltTimeline);
     };

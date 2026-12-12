@@ -20,12 +20,12 @@ type ThreadEventLike = {
   getSender?(): string | undefined;
   getContent?(): Record<string, unknown>;
   getRelation?(): { rel_type?: string } | null | undefined;
+  isRedaction?(): boolean;
 };
 
 type VisibleThreadEventLike = ThreadEventLike & {
   getType?(): string | undefined;
   isRedacted?(): boolean;
-  isRedaction?(): boolean;
 };
 
 export type VisibleThreadEventCollectionLike = {
@@ -245,7 +245,7 @@ const forEachThreadReplyEvent = <T extends ThreadEventLike>(
     }
     seenEventIds.add(eventId);
 
-    if (!isThreadRelation(event)) return;
+    if (event.isRedaction?.() || !isThreadRelation(event)) return;
     visit(event, threadRootId);
   });
 };
@@ -260,6 +260,13 @@ export const getThreadReplyEventsForRoot = <T extends ThreadEventLike>(
   });
   return replies;
 };
+
+/** Count SDK and cache seed replies once per event ID, independent of row visibility. */
+export const countLoadedThreadReplies = (
+  threadId: string,
+  seed: MatrixEvent[],
+  sdk: MatrixEvent[]
+) => getThreadReplyEventsForRoot([...seed, ...sdk], threadId).length;
 
 export const buildThreadReplyCountMap = (events: ThreadEventLike[]): Map<string, number> => {
   const counts = new Map<string, number>();
