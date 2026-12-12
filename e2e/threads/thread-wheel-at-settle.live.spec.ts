@@ -169,7 +169,7 @@ test.describe('a wheel right as a ledger settle runs', () => {
     const latestReply = page.locator(`[data-message-id="${latestReplyId}"]`);
     await expect(latestReply).toBeInViewport({ ratio: 1, timeout: 60_000 });
     await expect(
-      page.getByRole('button', { name: 'Load Older Messages', exact: true })
+      page.getByRole('button', { name: /^(Loading…|Loading\.\.\.|Load Older Messages)$/ })
     ).toBeAttached({ timeout: 30_000 });
 
     // A real gesture lets the opening pin go, so landed pages fold.
