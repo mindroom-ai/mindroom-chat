@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -200,6 +201,23 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
   // A reply decrypted after the reader left its thread was not watched there.
   const openThreadIdRef = useLatestRef(threadId);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const latest = useLatestRef(o);
+  const appendReplay = useCallback(
+    (id: string, events: MatrixEvent[]) => {
+      const current = latest.current;
+      if (mounted.current && current.room === room && current.threadId === id) {
+        current.setSupplementalThreadEvents?.(id, events);
+      }
+    },
+    [latest, room]
+  );
 
   // Same rows, same range, new object: whatever derives from the window computes again. A
   // repaint never touches the range, which another hook may have just changed (a removed row).
@@ -276,10 +294,25 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (isZeroReplyStandaloneThreadRootEvent(event, undefined, room)) repaint();
   };
 
-  const paintThreadArrival = (event: MatrixEvent, openThreadId: string) => {
+  const paintThreadArrival = (
+    event: MatrixEvent,
+    openThreadId: string,
+    timeline: EventTimeline | undefined,
+    liveEvent: boolean
+  ) => {
     if (!isThreadActivity(event, openThreadId)) return;
+    if (!isEdit(event)) {
+      // Context replay looks live; reconciliation's history replies would arrive via NewReply.
+      // Batch only arrivals the SDK is replaying now, and flush before it returns.
+      const replay = !event.status && timeline?.getTimelineSet().thread?.timelineReplay;
+      if (replay && (liveEvent || event.getRelation()?.rel_type === RelationType.Thread)) {
+        const queued = replay.get(appendReplay);
+        if (queued) queued.push(event);
+        else replay.set(appendReplay, [event]);
+      } else if (liveEvent) o.setSupplementalThreadEvents?.(openThreadId, [event]);
+    }
+    if (!liveEvent) return;
     const atLiveEnd = atLiveEndRef.current;
-    if (!isEdit(event)) o.setSupplementalThreadEvents?.(openThreadId, [event]);
     if (atLiveEnd && eventBelongsToThread(event, openThreadId)) o.observeLiveTail?.(openThreadId);
     o.notifyThreadEventsChanged?.();
 
@@ -475,7 +508,8 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const pendingAuditRows = useRef(new WeakMap<MatrixEvent, 'tail' | 'backfill' | 'initial'>());
   const initialAuditScan = useRef<Room>(undefined);
   const requestAuditDecryption = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
-    if (!needsAuditDecryption(event, room) || pendingAuditRows.current.get(event) === 'initial') return;
+    if (!needsAuditDecryption(event, room) || pendingAuditRows.current.get(event) === 'initial')
+      return;
     if (takeInAtTail) pendingAuditRows.current.set(event, 'tail');
     void mx.decryptEventIfNeeded(event).catch(() => undefined);
   });
@@ -557,6 +591,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       return;
     }
     if (!liveEvent) {
+      if (threadId && !event.status) paintThreadArrival(event, threadId, timeline, false);
       paintPendingSend(event);
       return;
     }
@@ -568,7 +603,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       } else repaint();
       return;
     }
-    if (threadId) paintThreadArrival(event, threadId);
+    if (threadId) paintThreadArrival(event, threadId, timeline, true);
     else paintRoomArrival(event, timeline);
   });
 };
