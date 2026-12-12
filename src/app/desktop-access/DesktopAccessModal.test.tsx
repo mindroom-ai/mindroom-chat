@@ -411,6 +411,38 @@ describe('DesktopAccessModal', () => {
     );
   });
 
+  it.each(['probes disappeared', 'stored name differs'])(
+    'blocks shared permission edits when %s',
+    async (reason) => {
+      const userId = '@mindroom_lark:example.org';
+      const controller = {
+        controller_key: 'ctrl:lark',
+        pairing_id: 'pair-lark',
+        user_id: userId,
+        device_id: 'DEV1',
+        ed25519: 'KEY1',
+        allowed_requester_ids: ['@alice:example.org'],
+        allowed_agent_names: [reason === 'stored name differs' ? 'other' : 'lark'],
+      };
+      const access = makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+      listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+      mocks.mx = makeRoomClient([{ userId, name: 'Lark' }]);
+      const store = createStore();
+      store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+      renderWithStore(<DesktopAccessModalRenderer />, store);
+      expect(await screen.findByText(SHARED_DISCLOSURE)).toBeTruthy();
+      const upgrade = screen.getByRole('button', { name: 'Switch to Full Access' });
+      if (reason === 'probes disappeared') listing = () => new Response(null, { status: 405 });
+
+      fireEvent.click(upgrade);
+      expect((await screen.findByRole('alert')).textContent).toMatch(
+        reason === 'stored name differs' ? /verified agent name/ : /does not belong/
+      );
+      expect(access.updateLimits).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    }
+  );
+
   it('shows the multi-agent picker first for multi-agent rooms and advances on click', async () => {
     makeDesktopAccessMock(
       makeSnapshot({
@@ -1119,10 +1151,12 @@ describe('DesktopAccessModal', () => {
     }
   );
 
-  it('in browser mode with a registered Mac sends relay and shows the 6-digit SAS code', async () => {
+  it('in browser mode relays a shared agent with its disclosure and shows the 6-digit SAS code', async () => {
     mocks.bridge = undefined;
-    mocks.macDevices = [{ device_id: 'MAC1', label: "Bas's MacBook Pro", updated_at: 1000 }];
-    mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
+    mocks.macDevices = [{ device_id: 'MAC1', label: 'Studio Mac', updated_at: 1000 }];
+    const userId = '@mindroom_code:example.org';
+    listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+    mocks.mx = makeRoomClient([{ userId, name: 'Code' }]);
 
     let finishRelay!: () => void;
     mocks.relayPairToMac.mockImplementation(
@@ -1146,22 +1180,30 @@ describe('DesktopAccessModal', () => {
     store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
-    const sendBtn = await screen.findByRole('button', { name: "Send to Bas's MacBook Pro" });
+    const sendBtn = await screen.findByRole('button', { name: 'Send to Studio Mac' });
+    expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
     fireEvent.click(sendBtn);
+    expect(mocks.relayPairToMac).toHaveBeenCalledExactlyOnceWith(
+      mocks.mx,
+      mocks.macDevices[0],
+      userId,
+      'code',
+      expect.any(Function),
+      expect.any(AbortSignal),
+      true
+    );
 
     expect(await screen.findByText('482913')).toBeTruthy();
     expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
       '@mindroom_code:example.org'
     );
-    expect(
-      screen.getByText("Confirm this code on Bas's MacBook Pro to approve access.")
-    ).toBeTruthy();
+    expect(screen.getByText('Confirm this code on Studio Mac to approve access.')).toBeTruthy();
 
     await act(async () => {
       finishRelay();
     });
 
-    expect(await screen.findByText("Code is now paired with Bas's MacBook Pro.")).toBeTruthy();
+    expect(await screen.findByText('Code is now paired with Studio Mac.')).toBeTruthy();
   });
 
   it('in browser mode with no registered Mac renders Download MindRoom Chat for Mac and Homebrew command', async () => {
@@ -2157,7 +2199,7 @@ describe('IncomingPairInviteModal', () => {
       ...sampleIncoming,
       installName: undefined,
       shared: true,
-      invite: { ...sampleIncoming.invite, v: 2 as const },
+      invite: { ...sampleIncoming.invite, v: 3 as const },
     };
     store.set(incomingPairInviteAtom, incoming);
     renderWithStore(<IncomingPairInviteModal />, store);

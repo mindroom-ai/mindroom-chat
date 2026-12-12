@@ -381,8 +381,8 @@ export const requireOwnedAgent = async (
       : (await readOwnership(context, [agentUserId], signal)).owned;
     const result = owned.get(agentUserId);
     if (!result) throw new Error(UNOWNED);
-    // A fresh check may find a share that was not disclosed when the user clicked Allow.
-    if (result.source === 'shared' && sharedDisclosed === false) {
+    // A fresh check must not add or remove the shared status shown at consent.
+    if (sharedDisclosed !== undefined && (result.source === 'shared') !== sharedDisclosed) {
       notifyLocalMindroomConnectionsChanged(context.userId);
       throw new Error(UNOWNED);
     }

@@ -882,24 +882,24 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
 
   it('checks the shared agent disclosure and current grant before opening setup', async () => {
     const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
-    let grants = [params.agentUserId];
+    let connectionsAvailable = true;
     provision.mockImplementation(async (url) =>
-      String(url).endsWith('/connections')
-        ? Response.json({ connections: [], desktop_pairing_grants: grants })
+      connectionsAvailable && String(url).endsWith('/connections')
+        ? Response.json({ connections: [], desktop_pairing_grants: [params.agentUserId] })
         : new Response(null, { status: 404 })
     );
     const disclosed = { ...params, sharedDisclosed: true as const };
     await expect(pairAgentOnThisMac(mockMx, params, directRunUia)).rejects.toThrow(
       /does not belong/
     );
-    grants = [];
+    connectionsAvailable = false;
     await expect(pairAgentOnThisMac(mockMx, disclosed, directRunUia)).rejects.toThrow(
       /does not belong/
     );
     expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
     expect(olmMocks.requestAgentSetupOffer).not.toHaveBeenCalled();
 
-    grants = [params.agentUserId];
+    connectionsAvailable = true;
     await pairAgentOnThisMac(mockMx, disclosed, directRunUia);
     expect(olmMocks.requestAgentSetupOffer).toHaveBeenCalledExactlyOnceWith(
       mockMx,

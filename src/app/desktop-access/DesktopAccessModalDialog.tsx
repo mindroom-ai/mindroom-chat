@@ -373,6 +373,7 @@ export function DesktopAccessModal({
           key={activeAgent.userId}
           mx={mx}
           agent={activeAgent}
+          requireShared={shared || undefined}
           onRelayTargetChange={(target) => {
             setRelayTarget(target);
             if (target) setSelectedAgent(target);

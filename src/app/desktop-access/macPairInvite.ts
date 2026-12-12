@@ -51,8 +51,10 @@ const isInviteAgentValid = (invite: DesktopPairInvite, viewerUserId: string): bo
 const verifyInviteOwnership = async (
   mx: MatrixClient,
   invite: DesktopPairInvite,
-  sharedDisclosed?: boolean
+  sharedDisclosed: boolean | undefined = invite.v === 3 ? true : undefined
 ) => {
+  if (invite.v === 3 && sharedDisclosed === false)
+    throw new Error('The shared agent was not disclosed.');
   const ownership = await requireOwnedAgent(mx, invite.agent_user_id, {
     forceRefresh: true,
     sharedDisclosed,

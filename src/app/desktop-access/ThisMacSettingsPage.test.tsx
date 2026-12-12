@@ -496,6 +496,10 @@ describe('ThisMacSettingsPage', () => {
         control_scope: 'computer',
       };
       vi.mocked(access.updateLimits).mockImplementationOnce(async () => pushStatus(active));
+      if (state === 'observe_only')
+        provision.mockResolvedValueOnce(
+          Response.json({ connections: [], desktop_pairing_grants: ['@mindroom_code:example.org'] })
+        );
 
       render(
         <Provider store={createStore()}>
