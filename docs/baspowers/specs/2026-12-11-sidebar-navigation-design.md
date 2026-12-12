@@ -1,0 +1,18 @@
+# Sidebar navigation and Live threads
+
+## Purpose
+
+Keep current work visible without scrolling past large sets of rooms, bridged chats, people or agents. Keep full room management in reach, especially moving rooms by drag and drop. This is a rearrangement of the existing sidebar, not another route hierarchy, search service or thread index.
+
+## Interaction contract
+
+- Home keeps the existing Find anything command palette and a one-click global All threads above Rooms, DMs and Agents. Tabs switch the navigation list, not the open conversation. Remember each list's position and keep selection reachable on navigation, including through the palette. DMs and Agents filter their full respective lists independently, with a clear action, Escape, counts and an empty result. Keep start-chat actions and agent identity rules. Recently opened lives in the palette; retain quick access to the previous history, not just a few indexed results.
+- Rooms shows unspaced rooms and nested spaces. Fold Rooms, Spaces, Chat bridges and individual spaces independently and remember folds. Only group known bridges from reliable metadata; ordinary or unknown spaces stay accessible in Spaces. Keep the existing default folds within the tree. Sort and activity time controls apply to the adjacent list. Keep new/join room, new space, add, subspace, DM, overview, settings, unread, custom order and contextual actions. Never drop an existing action just because a layout does not depict it.
+- A space name and a pinned rail icon focus the same space; its separate chevron folds in place. Focus keeps a valid room or restores the last destination, supports parent/Home and phone Back, and offers All threads in this space including descendants. Keep overview available without forcing it on each visit. Use existing routes and drawer conventions. Keep explicit rail shortcuts editable, preserving existing saved pins, folders, order and visibility settings. Do not require a pin for discovery, navigation, notifications or management.
+- Live threads sits outside the list scroll area on Home and focused spaces. Keep Group, For me, per-thread actions and pins. Show Needs you and Working with the existing workflow semantics; no new status algorithm. Keep the other statuses available through All threads. In a space, keep a clickable count of Needs you elsewhere reachable even when the dock scrolls. Show those matching threads without changing saved global filters. Collapse to counts, resize by keyboard, pointer and touch, remember size and fold, respect existing explicit preferences. Start open for new users with live work, keep the empty state compact and do not open on incoming activity against the user's choice.
+
+## Boundaries and risks
+
+Keep one sortable context across sections in each list. Keep all valid targets including empty and collapsed spaces and the way back to unspaced Rooms. Reuse existing permissions, Matrix link operations, membership checks, error handling and ordering. A drag must not trigger focus or land through the dock. Do not rewrite or migrate room membership on layout changes. Preserve sub-rooms, keyboard navigation, filters, phone drawer, hidden rail pages, plugin actions, locale direction, zoom and accessible focus. Use existing roaming and per-account storage owners, no destructive reset. Do not add a parallel app, server API or dependency.
+
+Validate real pointer moves, forbidden targets and persistence on a disposable homeserver. Exercise small windows, desktop, phone and keyboard, including scoped live counts while working in another list. Compare screenshots using fictional accounts only.
