@@ -292,6 +292,21 @@ describe('Message toolbar on a phone', () => {
     expect(toolbarShown()).toBe(true);
   });
 
+  it('keeps an open toolbar when a nested control tap moves focus from Reply back to the row', async () => {
+    const { text, message, control } = await mountWithControl();
+    await press(text, 'touch', message);
+    const reply = screen.getByRole('button', { name: 'Reply' });
+    act(() => reply.focus());
+    expect(document.activeElement).toBe(reply);
+
+    await press(control, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+    expect(document.activeElement).toBe(message);
+
+    act(() => message.blur());
+    expect(toolbarShown()).toBe(false);
+  });
+
   it.each(['button', 'row'])(
     'keeps the toolbar when a tap on Reply focuses the %s',
     async (target) => {

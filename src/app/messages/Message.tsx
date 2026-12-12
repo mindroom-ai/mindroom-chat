@@ -961,18 +961,21 @@ export function Message({
   // The kind of pointer that last pressed on the header's time: a touch there unfolds the time,
   // other pointers open the reply details. A touchscreen laptop's primary pointer hovers too.
   const timePointer = useRef<string>(undefined);
-  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on one
-  // of the row's controls, such as a streaming reply's Stop, does not: the focus stayed in the
-  // row and kept the toolbar open over the message above it. A tap on one of the toolbar's own
-  // buttons keeps it: Chromium focuses the button on the tap's mousedown, and a toolbar hidden
-  // then is gone before the click, so Reply did nothing.
+  // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on
+  // a nested control, such as a streaming reply's Stop, should not open it. A tap on one of the
+  // toolbar's own buttons keeps it: Chromium focuses the button on the tap's mousedown, and a
+  // toolbar hidden then is gone before the click, so Reply did nothing.
   const noteRowFocus = (evt: FocusEvent<HTMLDivElement>) => {
     const row = evt.currentTarget;
     if (!row.contains(evt.target)) return;
     const { pointerType: pointer, onControl: fromControl } = pressedPointer.current ?? {};
     pressedPointer.current = undefined;
+    // A nested control tap can move focus from Reply back to the row on WebKit. Keep a toolbar
+    // that focus was already showing in this row, without opening one that was closed.
+    const keepOpen = focusInside && row.contains(evt.relatedTarget);
     const tapped =
-      (evt.target === row && !fromControl) || !!toolbarRef.current?.contains(evt.target);
+      (evt.target === row && (!fromControl || keepOpen)) ||
+      !!toolbarRef.current?.contains(evt.target);
     const show =
       isKeyboardFocus(evt.target) ||
       pointer === undefined ||
