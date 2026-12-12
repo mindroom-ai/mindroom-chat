@@ -1536,14 +1536,20 @@ it.each(['plain', 'in the shared index'])(
   }
 );
 
-it.each(['hydrated', 'offscreen before restore', 'offscreen after restore'])(
-  'retains a newer synced edit for a standalone card and search (%s)',
-  async (mode) => {
+it.each([
+  ['hydrated', true],
+  ['hydrated', false],
+  ['offscreen before restore', true],
+  ['offscreen after restore', true],
+] as const)(
+  'retains a newer synced edit for a standalone (%s, mentions viewer: %s)',
+  async (mode, mentions) => {
     const { mx, page, roomById, entry, reportViewport } = setup(false, 'Harvest the plums');
     const room = roomById.get(ORCHARD)!;
     const rootId = '$detached-edit-root';
     const event = new MatrixEvent({ ...root().event, event_id: rootId });
-    const edit = (id: string, ts: number, body: string) =>
+    const senderId = event.getSender()!;
+    const edit = (id: string, ts: number, body: string, mention: boolean) =>
       new MatrixEvent({
         ...event.event,
         event_id: id,
@@ -1551,22 +1557,36 @@ it.each(['hydrated', 'offscreen before restore', 'offscreen after restore'])(
         content: {
           msgtype: 'm.text',
           body: `* ${body}`,
-          'm.new_content': { msgtype: 'm.text', body },
+          'm.new_content': {
+            msgtype: 'm.text',
+            body,
+            ...(mention && { 'm.mentions': { user_ids: [ME] } }),
+          },
           'm.relates_to': { rel_type: 'm.replace', event_id: rootId },
         },
       });
-    const older = edit('$old-edit', 200, 'Move the lavender');
+    const older = edit('$old-edit', 200, 'Move the lavender', !mentions);
     event.setUnsigned({ 'm.relations': { 'm.replace': older.event } });
     const hydrated = mode === 'hydrated';
     if (hydrated) {
       await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
       await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId, offset: 0 }] });
     }
+    const saved = fact(rootId, 'Plant the lavender');
     await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-      { ...fact(rootId, 'Plant the lavender'), senderId: event.getSender() },
+      {
+        ...saved,
+        senderId,
+        presentation: {
+          ...saved.presentation,
+          involved: !mentions,
+          people: [senderId],
+          participants: [senderId],
+        },
+      },
     ]);
     const stop = keepSyncedEdits(mx);
-    const newer = edit('$new-edit', 300, 'Harvest the plums');
+    const newer = edit('$new-edit', 300, 'Harvest the plums', mentions);
     const syncEdit = async () => {
       await room.addLiveEvents([newer], { addToState: false });
       mx.emit(ClientEvent.Event, newer);
@@ -1582,6 +1602,7 @@ it.each(['hydrated', 'offscreen before restore', 'offscreen after restore'])(
       if (!arrivedBeforeRestore) {
         expect(preview()).toBe(hydrated ? 'Move the lavender' : 'Plant the lavender');
         expect(status.dataset.count).toBe('0');
+        expect(entry(ORCHARD)?.isForUser).toBe(!mentions);
       }
       const show = (roomId: string, id: string) =>
         act(() =>
@@ -1594,6 +1615,7 @@ it.each(['hydrated', 'offscreen before restore', 'offscreen after restore'])(
       if (!arrivedBeforeRestore) await act(syncEdit);
       expect.soft(preview()).toBe('Harvest the plums');
       expect.soft(status.dataset.count).toBe('1');
+      expect.soft(entry(ORCHARD)).toMatchObject({ isInvolved: mentions, isForUser: mentions });
       expect(room.findEventById(rootId)).toBeFalsy();
       expect(room.getThread(rootId)).toBeFalsy();
       if (hydrated) {
@@ -1606,7 +1628,7 @@ it.each(['hydrated', 'offscreen before restore', 'offscreen after restore'])(
       await waitFor(async () =>
         expect(await savedRow()).toMatchObject({
           rootEdit: { eventId: '$new-edit', ts: 300 },
-          presentation: { root: 'Harvest the plums' },
+          presentation: { root: 'Harvest the plums', involved: mentions },
         })
       );
       view.unmount();
@@ -1617,6 +1639,26 @@ it.each(['hydrated', 'offscreen before restore', 'offscreen after restore'])(
         render(cold.page(false));
         await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('restoring'));
         expect(screen.getByRole('status').dataset).toMatchObject({ count: '1', localRoots: '0' });
+        expect(cold.entry(ORCHARD)?.isForUser).toBe(mentions);
+        if (hydrated) {
+          const coldRoom = cold.roomById.get(ORCHARD)!;
+          const sdkRoot = new MatrixEvent(event.event);
+          sdkRoot.makeReplaced(older);
+          coldRoom.getUnfilteredTimelineSet().addLiveEvent(sdkRoot, { addToState: false });
+          const staleLive = liveEntry(coldRoom, sdkRoot);
+          const retained = (await savedRow())!;
+          const read = checkpointModel.createCheckpointRoomReader(coldRoom, ME);
+          const projection = read(retained, staleLive, undefined);
+          expect.soft(projection.entry).toMatchObject({ rootSenderId: senderId, isForUser: mentions });
+          expect.soft(checkpointModel.checkpointFact(coldRoom, staleLive, false, retained, projection))
+            .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
+          sdkRoot.makeReplaced(edit('$sdk-edit', 400, 'Harvest the apples', !mentions));
+          const correctedLive = liveEntry(coldRoom, sdkRoot);
+          expect(read(retained, correctedLive, undefined).entry).toMatchObject({
+            rootPreviewText: 'Harvest the apples',
+            isForUser: !mentions,
+          });
+        }
       } finally {
         stopCold();
       }
