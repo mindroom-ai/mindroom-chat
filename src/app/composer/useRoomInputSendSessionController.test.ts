@@ -2116,9 +2116,9 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       );
       const { id } = markers[1] as { id: string };
       expect(markers.slice(1)).toEqual([
-        { id, more: true },
-        { id, more: true },
-        { id, more: false },
+        part(id, 0, 3, true),
+        part(id, 1, 3, true),
+        part(id, 2, 3, false, 'caption'),
       ]);
       const thread = earlierSent ? '$porto' : '$event-0';
       expect(forkStarts(mx)).toEqual(earlierSent ? ['Try Porto'] : ['Try Porto', 'photo.png']);
@@ -2255,6 +2255,21 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
   });
 });
 
+const part = (
+  id: string,
+  index: number,
+  total: number,
+  more: boolean,
+  role = 'attachment'
+) => ({
+  id,
+  more,
+  version: 2,
+  index,
+  total,
+  role,
+});
+
 describe('useRoomInputSendSessionController submission markers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -2278,9 +2293,9 @@ describe('useRoomInputSendSessionController submission markers', () => {
     const id = (markerOf(mx, 0) as { id: string }).id;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect([markerOf(mx, 0), markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
-      { id, more: true },
-      { id, more: true },
-      { id, more: false },
+      part(id, 0, 3, true),
+      part(id, 1, 3, true),
+      part(id, 2, 3, false, 'caption'),
     ]);
   });
 
@@ -2304,9 +2319,9 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(sentBodies(mx)).toEqual(['first.png', 'third.png', 'What are these?']);
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
-      { id, more: true },
-      { id, more: true },
-      { id, more: false },
+      part(id, 0, 4, true),
+      part(id, 2, 4, true),
+      part(id, 3, 4, false, 'caption'),
     ]);
 
     // The retried file goes after the caption and ends the submission again.
@@ -2315,7 +2330,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
       await api.processSendSession();
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'third.png', 'What are these?', 'second.png']);
-    expect(markerOf(mx, 3)).toEqual({ id, more: false });
+    expect(markerOf(mx, 3)).toEqual(part(id, 1, 4, false));
   });
 
   it('ends the submission with the caption when the root fails to send, and the root after it', async () => {
@@ -2331,15 +2346,15 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption']);
     const { id } = markerOf(mx, 1) as { id: string };
-    expect(markerOf(mx, 1)).toEqual({ id, more: false });
+    expect(markerOf(mx, 1)).toEqual(part(id, 2, 3, false, 'caption'));
 
     await act(async () => {
       await api.startSendSession();
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption', 'first.png', 'second.png']);
     expect([markerOf(mx, 2), markerOf(mx, 3)]).toEqual([
-      { id, more: true },
-      { id, more: false },
+      part(id, 0, 3, true),
+      part(id, 1, 3, false),
     ]);
   });
 
@@ -2355,7 +2370,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(sentBodies(mx)).toEqual(['Caption']);
     const { id } = markerOf(mx, 0) as { id: string };
-    expect(markerOf(mx, 0)).toEqual({ id, more: false });
+    expect(markerOf(mx, 0)).toEqual(part(id, 2, 3, false, 'caption'));
 
     api.uploadsRef.current = [successUpload(first), successUpload(second)];
     await act(async () => {
@@ -2363,8 +2378,8 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(sentBodies(mx)).toEqual(['Caption', 'first.png', 'second.png']);
     expect([markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
-      { id, more: true },
-      { id, more: false },
+      part(id, 0, 3, true),
+      part(id, 1, 3, false),
     ]);
   });
 
@@ -2381,7 +2396,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(sentBodies(mx)).toEqual(['first.png']);
     const { id } = markerOf(mx, 0) as { id: string };
-    expect(markerOf(mx, 0)).toEqual({ id, more: true });
+    expect(markerOf(mx, 0)).toEqual(part(id, 0, 3, true));
 
     api.uploadsRef.current = [successUpload(second)];
     await act(async () => {
@@ -2389,8 +2404,8 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'second.png', 'Caption']);
     expect([markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
-      { id, more: true },
-      { id, more: false },
+      part(id, 1, 3, true),
+      part(id, 2, 3, false, 'caption'),
     ]);
   });
 
@@ -2520,9 +2535,9 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(sentBodies(mx)).toEqual(['photo.png', 'clip.mp4', 'Look']);
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
-      { id, more: true },
-      { id, more: true },
-      { id, more: false },
+      part(id, 0, 3, true),
+      part(id, 1, 3, true),
+      part(id, 2, 3, false, 'caption'),
     ]);
   });
 
@@ -2551,8 +2566,32 @@ describe('useRoomInputSendSessionController submission markers', () => {
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption']);
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1)]).toEqual([
-      { id, more: true },
-      { id, more: false },
+      part(id, 0, 3, true),
+      part(id, 2, 3, false, 'caption'),
+    ]);
+  });
+
+  it('versions media-only multipart sends but keeps the single upload marker unchanged', async () => {
+    const { api, mx } = renderHarness();
+    const send = async (names: string[]) => {
+      const files = names.map((name) => createFile(name));
+      api.selectedFilesRef.current = files.map((file) => createUploadItem(file));
+      api.uploadsRef.current = files.map((file) => successUpload(file));
+      await act(async () => {
+        await api.startSendSession();
+      });
+    };
+
+    await send(['only.png']);
+    await send(['first.png', 'second.png']);
+    expect(sentBodies(mx)).toEqual(['only.png', 'first.png', 'second.png']);
+    const { id: singleId } = markerOf(mx, 0) as { id: string };
+    const { id } = markerOf(mx, 1) as { id: string };
+    expect(id).not.toBe(singleId);
+    expect(markerOf(mx, 0)).toEqual({ id: singleId, more: false });
+    expect([markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
+      part(id, 0, 2, true),
+      part(id, 1, 2, false),
     ]);
   });
 
@@ -2579,18 +2618,18 @@ describe('useRoomInputSendSessionController submission markers', () => {
 
     expect(mx.sendMessage).toHaveBeenCalledTimes(2);
     const { id } = markerOf(mx, 0) as { id: string };
-    expect(markerOf(mx, 0)).toEqual({ id, more: true });
+    expect(markerOf(mx, 0)).toEqual(part(id, 0, 2, true));
     const preview = mx.sendMessage.mock.calls[1]![1] as Record<string, unknown>;
     expect(preview).toMatchObject({
       msgtype: 'm.file',
       'io.mindroom.long_text': { version: 2 },
-      'io.mindroom.submission': { id, more: false },
+      'io.mindroom.submission': part(id, 1, 2, false, 'caption'),
     });
     // MindRoom reads the sidecar's content in place of the preview's.
     const uploaded = parseLongTextJsonSidecar(await mx.uploadContent.mock.calls[0]![0].text());
     expect(uploaded).toMatchObject({
       body: longBody,
-      'io.mindroom.submission': { id, more: false },
+      'io.mindroom.submission': part(id, 1, 2, false, 'caption'),
     });
   });
 });
