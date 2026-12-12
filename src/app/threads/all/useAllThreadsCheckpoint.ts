@@ -115,6 +115,7 @@ export function useAllThreadsCheckpoint({
   scrollMemory,
   scopeKey,
   roomsVersion,
+  pinnedByRoom,
   memberVersion = 0,
   searchRoomIds,
 }: {
@@ -127,6 +128,7 @@ export function useAllThreadsCheckpoint({
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
   roomsVersion: number;
+  pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
   memberVersion?: number;
   searchRoomIds?: ReadonlySet<string>;
 }) {
@@ -244,9 +246,9 @@ export function useAllThreadsCheckpoint({
 
   // Reconcile retained evidence at the existing merge seam, without retiring it on handoff.
   const projections = useMemo(() => {
-    void [invalidation, revision, roomById, roomsVersion];
+    void [invalidation, revision, roomById, roomsVersion, pinnedByRoom];
     return new WeakMap<Room, RoomProjections>();
-  }, [invalidation, revision, roomById, roomsVersion]);
+  }, [invalidation, revision, roomById, roomsVersion, pinnedByRoom]);
   const currentProjections = useLatestRef(projections);
   const onListed = useCallback(
     (room: Room) => {

@@ -177,6 +177,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     scrollMemory,
     scopeKey,
     roomsVersion: metaVersion,
+    pinnedByRoom,
     memberVersion: threadMembers.loadedMembersVersion,
     searchRoomIds: global && needsEncryptedEvidence ? allowedRoomIds : undefined,
   });
