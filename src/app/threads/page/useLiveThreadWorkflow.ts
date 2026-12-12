@@ -52,7 +52,7 @@ export function useLiveThreadWorkflow(
         !threadRecord.status.isResolved &&
         visibleRoomIds.has(roomId) &&
         !(thread.rootSenderId && ignoredUserIds.has(thread.rootSenderId)) &&
-        matchesSidebarThreadInvolvement(thread, involvedOnly, pins) &&
+        (thread.cachedOwnRoot || matchesSidebarThreadInvolvement(thread, involvedOnly, pins)) &&
         !isThreadIgnoredIn(mx, ignored, roomId, threadRootId, threadRecord)
       );
     });

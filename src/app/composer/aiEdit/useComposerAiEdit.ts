@@ -21,10 +21,12 @@ export const presets = {
 type Action = 'fix' | 'custom' | 'voice' | keyof typeof presets;
 type Validation = 'targetLimit' | 'instructionLimit' | 'noTarget' | 'uneditable';
 type Problem = Validation | 'noSpeech' | 'micError' | 'rewriteError';
+type StatusPanel =
+  | { kind: 'listening' | 'transcribing' | 'rewriting' }
+  | { kind: 'error'; problem: Problem; retry?: 'voice' | 'rewrite'; keepOnDisable?: boolean };
 type Panel =
   | { kind: 'prompt'; selection: boolean; problem?: Validation }
-  | { kind: 'listening' | 'transcribing' | 'rewriting' }
-  | { kind: 'error'; problem: Problem; retry?: 'voice' | 'rewrite'; keepOnDisable?: boolean }
+  | (StatusPanel & { floating: boolean })
   | { kind: 'review'; action: Action; selection: boolean; before: string; after: string };
 
 type Job = {
@@ -35,6 +37,7 @@ type Job = {
   batch?: ReturnType<typeof applyAiText>['batch'];
 };
 type Session = {
+  floating: boolean;
   selection: RangeRef | null;
   controller?: AbortController;
   expected?: Editor['children'];
@@ -49,6 +52,7 @@ export const useComposerAiEdit = ({
   recipientId,
   hidden,
   autocomplete,
+  phone,
   trackSelectionRange = true,
   onOpen,
   transcriber,
@@ -60,6 +64,7 @@ export const useComposerAiEdit = ({
   recipientId?: string;
   hidden: boolean;
   autocomplete: boolean;
+  phone: boolean;
   trackSelectionRange?: boolean;
   onOpen?: () => void;
   transcriber?: () => DictationTranscriber;
@@ -119,29 +124,34 @@ export const useComposerAiEdit = ({
       : keepDisabledError
         ? { ...panel, retry: undefined }
         : undefined;
-  const begin = (selectionOnly: boolean) => {
+  const begin = (source: 'prompt' | 'selectionPrompt' | 'selectionPill') => {
+    const selectionOnly = source !== 'prompt';
     if (!usable || (selectionOnly && autocomplete)) return undefined;
     const range = aiSelection(editor);
     if (selectionOnly ? !range : !toPlainText(editor.children).trim()) return undefined;
     dispose();
     const session = {
+      // Keep a phone selection action out of the editor's flow until it applies, even on resize.
+      floating: phone && source === 'selectionPill',
       selection: range ? Editor.rangeRef(editor, range, { affinity: 'inward' }) : null,
     };
     active.current = session;
     return session;
   };
   const open = (selectionOnly = false) => {
-    const session = begin(selectionOnly);
+    const session = begin(selectionOnly ? 'selectionPrompt' : 'prompt');
     if (!session) return false;
     onOpen?.();
     show({ kind: 'prompt', selection: !!session.selection });
     return true;
   };
-  const fail = (problem: Problem, retry?: 'voice' | 'rewrite') =>
-    show({ kind: 'error', problem, retry });
-  const validation = (problem: Validation) => {
+  const showStatus = (session: Session, status: StatusPanel) =>
+    show({ ...status, floating: session.floating });
+  const fail = (session: Session, problem: Problem, retry?: 'voice') =>
+    showStatus(session, { kind: 'error', problem, retry });
+  const validation = (session: Session, problem: Validation) => {
     if (panel?.kind === 'prompt') show({ ...panel, problem });
-    else fail(problem);
+    else fail(session, problem);
   };
   const current = (session: Session) =>
     active.current === session && (!session.expected || editor.children === session.expected);
@@ -159,9 +169,9 @@ export const useComposerAiEdit = ({
       session.selection && !range
         ? { problem: 'noTarget' as const }
         : prepareAiTarget(editor, range ?? null);
-    if (plan.problem) validation(plan.problem);
+    if (plan.problem) validation(session, plan.problem);
     else if ([...plan.text.target_text].length > server.status.max_text_chars)
-      validation('targetLimit');
+      validation(session, 'targetLimit');
     else return plan;
     return undefined;
   };
@@ -176,7 +186,7 @@ export const useComposerAiEdit = ({
     session.job = job;
     const signal = start(session);
     ReactEditor.focus(editor);
-    show({ kind: 'rewriting' });
+    showStatus(session, { kind: 'rewriting' });
     try {
       const result = await rewrite(
         server.key.sessions,
@@ -190,6 +200,8 @@ export const useComposerAiEdit = ({
       const applied = applyAiText(editor, job.range, result.text);
       job.batch = applied.batch;
       session.expected = editor.children;
+      // Review and any subsequent retries stay docked after the first successful apply.
+      session.floating = false;
       show({
         kind: 'review',
         action: job.action,
@@ -201,7 +213,7 @@ export const useComposerAiEdit = ({
       if (signal.aborted) return;
       const shouldRevalidate =
         error instanceof MindroomServerError && [0, 403, 404, 503].includes(error.status);
-      show({
+      showStatus(session, {
         kind: 'error',
         problem: 'rewriteError',
         retry: 'rewrite',
@@ -215,7 +227,7 @@ export const useComposerAiEdit = ({
     const plan = target(session);
     if (!plan) return;
     if (instruction && [...instruction].length > server.status.max_instruction_chars) {
-      validation('instructionLimit');
+      validation(session, 'instructionLimit');
       return;
     }
     const selection = !!session.selection;
@@ -236,28 +248,28 @@ export const useComposerAiEdit = ({
   const speak = (session: Session) => {
     if (!transcriber || !target(session)) return;
     if (canStartInstruction?.() === false) {
-      fail('micError', 'voice');
+      fail(session, 'micError', 'voice');
       return;
     }
     const signal = start(session);
     const voice = voiceInstruction(store, transcriber(), roomId, signal, () =>
-      show({ kind: 'transcribing' })
+      showStatus(session, { kind: 'transcribing' })
     );
     if (!voice) {
-      fail('micError', 'voice');
+      fail(session, 'micError', 'voice');
       return;
     }
     session.applyVoice = voice.apply;
-    show({ kind: 'listening' });
+    showStatus(session, { kind: 'listening' });
     void voice.instruction.then(
       (instruction) => {
         if (signal.aborted || !current(session)) return;
         if (instruction === undefined) clear();
         else if (instruction) submit(session, 'voice', instruction);
-        else fail('noSpeech', 'voice');
+        else fail(session, 'noSpeech', 'voice');
       },
       () => {
-        if (!signal.aborted) fail('micError', 'voice');
+        if (!signal.aborted) fail(session, 'micError', 'voice');
       }
     );
   };
@@ -288,11 +300,11 @@ export const useComposerAiEdit = ({
     onChange,
     onKeyDown,
     submit: (action: Action, instruction?: string) => {
-      const session = active.current ?? begin(true);
+      const session = active.current ?? begin('selectionPill');
       if (session) submit(session, action, instruction);
     },
     speak: () => {
-      const session = active.current ?? begin(true);
+      const session = active.current ?? begin('selectionPill');
       if (session) speak(session);
     },
     applyVoice: () => active.current?.applyVoice?.(),

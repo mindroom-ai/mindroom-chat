@@ -345,7 +345,17 @@ function Review({
   );
 }
 
-export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
+export function ComposerAiEdit({
+  ai,
+  phone,
+  floating = false,
+  hasFloatingUploadBoard = false,
+}: {
+  ai: AiEdit;
+  phone: boolean;
+  floating?: boolean;
+  hasFloatingUploadBoard?: boolean;
+}) {
   const { t } = useTranslation();
   const prompt = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -354,7 +364,9 @@ export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
     focusInput(node);
   }, []);
   const { panel } = ai;
-  if (!panel) return null;
+  if (!panel || floating !== ('floating' in panel && panel.floating)) return null;
+  // Dock without replacing the status node: errors may wrap, and uploads need their own space.
+  const floatStatus = floating && panel.kind !== 'error' && !hasFloatingUploadBoard;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
@@ -364,7 +376,11 @@ export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
     // This group handles Escape from its focused children; the group itself is not a tab stop.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
-      className={classNames(css.Docked, phone && css.Phone, panel.kind === 'prompt' && css.Prompt)}
+      className={classNames(
+        floatStatus ? css.PhoneSelection : css.Docked,
+        (floating || phone) && css.Phone,
+        panel.kind === 'prompt' && css.Prompt
+      )}
       role="group"
       aria-label={t('composer.aiEdit.actions.custom')}
       onKeyDown={(event) => {

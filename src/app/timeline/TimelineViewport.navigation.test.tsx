@@ -8,7 +8,7 @@ import {
   useTimelineNavReceipts,
   useTimelineScrollSetup,
 } from './TimelineViewport';
-import { clearVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import { clearVirtualizerHoldOffset, readVirtualizerHoldOffset } from './virtualizerPort';
 
 it('clears a core hold on Jump to Latest without relying on a bottom-pin effect', () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
@@ -61,7 +61,7 @@ it('clears a core hold on Jump to Latest without relying on a bottom-pin effect'
     act(() => root.render(<Probe />));
     act(() => host.querySelector('button')!.click());
     expect(reset).toHaveBeenCalledOnce();
-    expect(core._holdOffset).toBe(0);
+    expect(readVirtualizerHoldOffset(core)).toBe(0);
     expect(core.scrollOffset).toBe(viewport.scrollTop);
     expect(setFocusItem).toHaveBeenCalledWith(undefined);
     expect(scrollToBottomRef.current).toEqual({ count: 1, smooth: false });

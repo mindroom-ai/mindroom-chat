@@ -3,13 +3,23 @@ import { IconActivity, IconAlertCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { NavigateOptions } from 'react-router-dom';
 import { Box, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
+import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
+import { decryptLoadedEvent } from '../../event-store/cache/useRoomEvent';
+import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
+import { createIsKnownRedacted } from '../../matrix/eventRevision';
+import { resolveMessageEdits } from '../../matrix/room';
+import {
+  resolveThreadPreview,
+  type ThreadPreview,
+} from '../../event-store/threads/threadMessagePreview';
 import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
@@ -37,13 +47,19 @@ type ThreadNavItemProps = {
   pinned: boolean;
   onTogglePin: () => void;
   selected: boolean;
+  /** Hint-only rows may display a saved root but must not give it to the SDK. */
+  rootFallback?: 'adopt' | 'display' | 'none';
 };
 
 /**
  * What a row of one thread shows and does, in the sidebar and on Home: its room, its card's model,
  * its age, and opening it, as the room's view mode opens a thread.
  */
-export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, options?: NavigateOptions) => {
+export const useThreadEntryRow = (
+  entry: CrossRoomThreadIndexEntry,
+  showCachedRoot = false,
+  options?: NavigateOptions
+) => {
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
@@ -52,26 +68,75 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, options?: Na
   const { viewMode } = useRoomViewMode(entry.roomId);
   const relativeTime = useRelativeTime(entry.lastActivityTs);
   const shownRef = useInitializeShownThread(entry.roomId, entry.threadRootId);
-  const viewModel = useMemo(
+  const { threadRootId, threadRecord } = entry;
+  const rootEvent = room?.getThread(threadRootId)?.rootEvent ?? room?.findEventById(threadRootId);
+  const engine = useSyncEngine();
+  const { sessionId } = engine;
+  const userId = mx.getUserId();
+  const wantCachedRoot = showCachedRoot && entry.cachedOwnRoot === true && !rootEvent;
+  const request = useMemo(
     () =>
-      room
-        ? buildCompactThreadCardViewModelFromRecord({
-            record: entry.threadRecord,
-            room,
-            currentUserId: mx.getUserId() ?? undefined,
-            mx,
-            useAuthentication,
-            t,
-            locale: i18n.language,
-          })
-        : undefined,
-    [entry.threadRecord, i18n.language, mx, room, t, useAuthentication]
+      wantCachedRoot && room && userId ? { mx, room, sessionId, threadRootId, userId } : undefined,
+    [mx, wantCachedRoot, room, sessionId, threadRootId, userId]
   );
+  const [cached, setCached] = useState<{ request: typeof request; preview: ThreadPreview }>();
+  useEffect(() => {
+    if (!request) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadCachedThreadRootsByIds(request.sessionId, request.room.roomId, [request.threadRootId])
+      .then(async ([saved]) => {
+        if (signal.aborted || saved?.rootEvent.sender !== request.userId) return;
+        // The SDK mapper may reuse a live event. Keep this copy private to the row.
+        const root = new MatrixEvent({ ...saved.rootEvent, room_id: request.room.roomId });
+        const edit = getSerializedReplacementEvent(root);
+        const isRedacted = createIsKnownRedacted(request.room, new Set());
+        const edits = isSameSenderEditEvent(root, edit) && !isRedacted(edit) ? [edit] : [];
+        const copies = [root, ...edits].filter((event) => event.isEncrypted());
+        const decryptions = copies.map((event) => decryptLoadedEvent(request.mx, event));
+        if (copies.length) releaseDetachedDecryptionsOnAbort(request.mx, copies, signal);
+        await Promise.all(decryptions);
+        if (signal.aborted || isRedacted(root)) return;
+        const content = resolveMessageEdits(
+          root,
+          edits.filter((event) => !isRedacted(event))
+        ).content;
+        setCached({ request, preview: resolveThreadPreview(content) });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [request]);
+  const preview = cached && cached.request === request ? cached.preview : undefined;
+  const viewModel = useMemo(() => {
+    if (!room) return undefined;
+    const { presentation } = threadRecord;
+    const record =
+      preview && userId
+        ? {
+            ...threadRecord,
+            presentation: {
+              ...presentation,
+              rootPreviewText: preview.text,
+              rootPreviewLocalization: preview.localization,
+              participantIds: [...new Set([...presentation.participantIds, userId])],
+            },
+          }
+        : threadRecord;
+    return buildCompactThreadCardViewModelFromRecord({
+      record,
+      room,
+      currentUserId: userId ?? undefined,
+      mx,
+      useAuthentication,
+      t,
+      locale: i18n.language,
+    });
+  }, [preview, threadRecord, i18n.language, mx, room, t, useAuthentication, userId]);
   const open = () => {
     if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId, options);
     else navigateRoomThreadDirect(entry.roomId, entry.threadRootId, undefined, options);
   };
-  return { room, viewModel, relativeTime, shownRef, open };
+  return { engine, room, rootEvent, viewModel, relativeTime, shownRef, open };
 };
 
 /**
@@ -80,24 +145,24 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, options?: Na
  * pin it in the sidebar and resolve it.
  */
 export const ThreadNavItem = memo(
-  ({ entry, section, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
+  ({ entry, section, pinned, onTogglePin, selected, rootFallback = 'adopt' }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
-    const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry, {
-      state: preserveHomeRoomsScrollState,
-    });
+    const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
+      entry,
+      rootFallback === 'display',
+      { state: preserveHomeRoomsScrollState }
+    );
     const [pinHovered, setPinHovered] = useState(false);
-    const engine = useSyncEngine();
 
     // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
     // known only from its replies (an offline start) takes its root from the event cache.
-    const rootEvent =
-      room?.getThread(entry.threadRootId)?.rootEvent ?? room?.findEventById(entry.threadRootId);
     useEffect(() => {
       if (!room) return;
       if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
-      else requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
-    }, [engine, entry.threadRootId, mx, room, rootEvent]);
+      else if (rootFallback === 'adopt')
+        requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
+    }, [engine, entry.threadRootId, mx, room, rootEvent, rootFallback]);
 
     if (!room) return null;
     return (

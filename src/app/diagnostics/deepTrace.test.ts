@@ -855,6 +855,69 @@ describe('opt-in deep diagnostic trace', () => {
     expect(snapshot.events.find((event) => event.data?.index === 0)).toBeUndefined();
   }, 30_000);
 
+  it('exports the pre-crash tail after the reloaded session rolls the live ring', async () => {
+    const flightStorage = window.localStorage;
+    flightStorage.clear();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(20_000);
+    const openPage = async () => {
+      vi.resetModules();
+      const flight = await import('./flightRecorder');
+      const trace = await import('./deepTrace');
+      return {
+        trace,
+        flight,
+        stopFlight: flight.installFlightRecorder(flightStorage),
+        stopTrace: trace.initializeDeepTraceRecorder(flightStorage),
+      };
+    };
+    let page = await openPage();
+    try {
+      await page.trace.setDeepTraceEnabled(true);
+      now.mockReturnValue(14_999);
+      page.trace.recordDeepTraceEvent('test.outside_window');
+      now.mockReturnValue(28_000);
+      page.trace.recordDeepTraceEvent('test.pre_crash');
+      const preCrash = (await page.trace.readDeepTraceSnapshot()).events.find(
+        ({ name }) => name === 'test.pre_crash'
+      );
+      expect(preCrash).toBeDefined();
+      const crash = page.flight.buildFlightRecorderPayload().currentOrPreservedSession;
+      // Dispose without pagehide so the flight session looks like a crash on reload.
+      page.stopFlight();
+      page.stopTrace();
+      await page.trace.readDeepTraceSnapshot();
+      now.mockReturnValue(30_000);
+      page = await openPage();
+      const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+      expect((await buildDiagnosticsPayload(30_000)).deepTraceAbnormal).toMatchObject({
+        abnormalSessionId: crash?.sessionId,
+        events: expect.arrayContaining([preCrash]),
+      });
+
+      for (let i = 0; i < DEEP_TRACE_MAX_EVENTS + 5; i += 1) {
+        page.trace.recordDeepTraceEvent('test.after_reload', { i });
+        if (i % 200 === 199) await page.trace.readDeepTraceSnapshot();
+      }
+      const payload = await buildDiagnosticsPayload(30_000);
+      expect(payload.deepTrace.events).toHaveLength(DEEP_TRACE_MAX_EVENTS);
+      expect(payload.deepTrace.events).not.toContainEqual(preCrash);
+      expect(payload.deepTraceAbnormal).toMatchObject({
+        abnormalSessionId: crash?.sessionId,
+        events: expect.arrayContaining([preCrash]),
+      });
+      expect(payload.deepTraceAbnormal?.events).not.toContainEqual(
+        expect.objectContaining({ name: 'test.outside_window' })
+      );
+    } finally {
+      page.stopFlight();
+      await page.trace.setDeepTraceEnabled(false);
+      page.stopTrace();
+      await page.trace.clearDeepTrace();
+      flightStorage.clear();
+    }
+  }, 30_000);
+
   it('clears retained events without changing the opt-in preference', async () => {
     await setDeepTraceEnabled(true, storage);
     recordDeepTraceEvent('test.to_clear');

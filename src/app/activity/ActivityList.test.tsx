@@ -65,6 +65,16 @@ const mx = {
   getUserId: () => '@alice:x',
   getSafeUserId: () => '@alice:x',
   getRoom: (roomId: string) => mocks.rooms.get(roomId) ?? null,
+  getAccountData: () =>
+    new MatrixEvent({
+      type: 'io.mindroom.saved_messages',
+      content: {
+        version: 1,
+        items: [{ room_id: '!left:x', event_id: '$saved', saved_at: 1 }],
+      },
+    }),
+  on: vi.fn(),
+  removeListener: vi.fn(),
 };
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({ useMediaAuthentication: () => false }));
@@ -496,6 +506,24 @@ describe('ActivityList', () => {
     fireEvent.click(screen.getByText('✉️ Launch email draft'));
     expect(current()).toHaveLength(1);
     expect(rowByTitle('✉️ Launch email draft').contains(current()[0] ?? null)).toBe(true);
+  });
+
+  it('keeps Saved separate from unread counts and Mark all read', () => {
+    renderList({ rows: ROWS, hiddenAutomations: 0 });
+    const saved = screen.getByRole('tab', { name: 'Saved' });
+    const all = screen.getByRole('tab', { name: 'All' });
+    const badge = all.textContent;
+    expect(saved.textContent).toBe('Saved');
+    fireEvent.click(saved);
+    expect(screen.getByText('This room is no longer available.')).toBeTruthy();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+    fireEvent.click(all);
+    expect(all.textContent).toBe(badge);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    expect(mocks.markActivityRowsRead).toHaveBeenCalledExactlyOnceWith(mx, ROWS, false);
+    fireEvent.click(saved);
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
 
   it('marks the unread rows read', () => {

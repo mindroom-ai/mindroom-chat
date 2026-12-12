@@ -34,14 +34,18 @@ import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
 import {
-  asInternals,
+  applyVirtualizerScrollAdjustment,
   canWriteScroll,
+  clearVirtualizerHoldOffset,
+  hasPendingVirtualizerAnchor,
+  isActiveSmoothScroll,
+  readItemSizeCacheVersion,
+  readLiveClassificationOffset,
   readVirtualizerHoldOffset,
-  widthChangedFrom,
-} from './widthReflowAnchor';
+} from './virtualizerPort';
+import { widthChangedFrom } from './widthReflowAnchor';
 
 export type { WidthReflowControl } from './useWidthReflowAnchor';
-export { canWriteScroll, readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
 
@@ -121,27 +125,6 @@ export type TimelineScrollLedgerController = {
   getPinnedSelectionRange: () => ItemRange | undefined;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
-};
-
-export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>
-  Boolean(asInternals(virtualizer)?.pendingScrollAnchor);
-
-/**
- * Wheel holds release before explicit commands, but touch and overscroll holds can survive
- * even `cancelScroll()`. Clear those on jumps and pins so quiescence cannot shift the target.
- */
-export const clearVirtualizerHoldOffset = (virtualizer: {
-  cancelScroll: () => void;
-  scrollElement?: { scrollTop: number } | null;
-  scrollOffset?: number | null;
-}): void => {
-  const internal = asInternals(virtualizer);
-  if (!internal) return;
-  if (internal._externalScrollHold) internal._externalScrollHold = false;
-  if (!internal._holdOffset) return;
-  internal._holdOffset = 0;
-  if (virtualizer.scrollElement) virtualizer.scrollOffset = virtualizer.scrollElement.scrollTop;
-  internal.notify?.(false);
 };
 
 /**
@@ -362,7 +345,7 @@ export const useTimelineScrollLedgerController = ({
     [threadId, isSelectionDragging]
   );
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
-  const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
+  const sizeVersion = readItemSizeCacheVersion(virtualizerRef.current);
   const threadSizeVersion = threadId ? sizeVersion : 0;
   const threadResizeTick = threadId ? viewportResizeTick : 0;
   const rangeExtractor = useCallback(
@@ -481,15 +464,14 @@ export const useTimelineScrollLedgerController = ({
     anchorSizeCacheRef.current = virtualizer.itemSizeCache;
     anchorRoomRowsRef.current = anchorRoomRows;
     // Drop a clamped negative hold once at rest at the true start of the list (no older page left).
-    const internal = asInternals(virtualizer);
     const { scrollElement } = virtualizer;
     if (
       !canLoadOlder &&
       scrollElement &&
       scrollElement.scrollTop <= 0 &&
-      (internal?._holdOffset ?? 0) < 0 &&
-      internal?._canWriteScroll?.() !== false &&
-      internal?.scrollState?.phase !== 'smooth'
+      readVirtualizerHoldOffset(virtualizer) < 0 &&
+      canWriteScroll(virtualizer) &&
+      !isActiveSmoothScroll(virtualizer)
     )
       clearVirtualizerHoldOffset(virtualizer);
   });
@@ -513,10 +495,9 @@ export const useTimelineScrollLedgerController = ({
     if (!anchoringRoomRows || roomAnchorDeltaPx === 0 || reflowOwnsOffset) return;
     const scrollElement = getScrollElement();
     if (!scrollElement) return;
-    const internal = asInternals(virtualizerRef.current);
-    if (internal?._canWriteScroll?.() === false && internal.applyScrollAdjustment) {
-      internal.applyScrollAdjustment.call(virtualizerRef.current, roomAnchorDeltaPx);
-    } else {
+    const v = virtualizerRef.current;
+    // While writes are held, let virtual-core bank the adjustment instead of writing scrollTop.
+    if (canWriteScroll(v) || applyVirtualizerScrollAdjustment(v, roomAnchorDeltaPx) === undefined) {
       const nextTop = Math.max(0, scrollElement.scrollTop + roomAnchorDeltaPx);
       scrollElement.scrollTop = nextTop;
       virtualizerRef.current.scrollOffset = nextTop;
@@ -570,7 +551,7 @@ export const useTimelineScrollLedgerController = ({
         const remaining = scrollTop + deltaPx - live;
         virtualizer.scrollOffset = live + hold;
         if (Math.abs(remaining) > 0.01) {
-          asInternals(virtualizer)?.applyScrollAdjustment?.(remaining);
+          applyVirtualizerScrollAdjustment(virtualizer, remaining);
           flushSync(requestCommit);
         }
         return;
@@ -675,10 +656,9 @@ export const useTimelineScrollLedgerController = ({
         renderRowMoveBeforePaint();
         return false;
       }
-      const internal = asInternals(instance);
       const holdOffset = readVirtualizerHoldOffset(instance);
       const offset = !hasPendingVirtualizerAnchor(instance)
-        ? (internal?._liveClassificationOffset?.() ?? instance.scrollOffset ?? 0)
+        ? (readLiveClassificationOffset(instance) ?? instance.scrollOffset ?? 0)
         : (instance.scrollOffset ?? 0);
       const { scrollElement } = instance;
       const listTop =
@@ -732,9 +712,10 @@ export const useTimelineScrollLedgerController = ({
         measurementCorrectionPxRef.current += endCorrection;
         if (shownPx === undefined) unrenderedRowMovesPxRef.current += endCorrection;
         renderRowMoveBeforePaint();
-        const applyAdjustment = internal?.applyScrollAdjustment;
-        if (endCorrection !== delta && typeof applyAdjustment === 'function') {
-          applyAdjustment.call(instance, endCorrection);
+        if (
+          endCorrection !== delta &&
+          applyVirtualizerScrollAdjustment(instance, endCorrection) !== undefined
+        ) {
           return false;
         }
         return true;

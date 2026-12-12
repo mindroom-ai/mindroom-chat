@@ -20,10 +20,10 @@ import {
 } from '../helpers/disposableAccounts';
 
 // On a phone (390 by 844, touch) the composer row at rest is "More actions", "Record voice
-// message", the text box and "Send message"; "More actions" opens a menu with Attach files, Formatting and
-// Emoji, each of which works from there, and Escape gives focus back to "More actions". Every
+// message", the text box and "Send message". "More actions" opens a menu with Attach files,
+// Create poll, Formatting, and Emoji. Escape gives focus back to "More actions". Every
 // control of the row and of the menu takes at least 44 px to a finger. A desktop (1280 by 800)
-// keeps its five buttons, under the text box, and no menu. Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
+// keeps six buttons under the text box and has no menu. Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
 // names Playwright's WebKit, in WebKit. Set PHONE_COMPOSER_SHOTS=<directory> to save the composer
 // in light and dark, closed and with the menu open.
 const PASSWORD = 'phone-composer-spec-password';
@@ -44,8 +44,15 @@ const MESSAGES = [
   'The API page needs one more pass before the docs ship; two examples still use the old field.',
 ] as const;
 const PHONE_ROW = ['More actions', 'Record voice message', 'Send message'];
-const DESKTOP_ROW = ['Attach files', 'Record voice message', 'Formatting', 'Emoji', 'Send message'];
-const MENU = ['Attach files', 'Formatting', 'Emoji'];
+const DESKTOP_ROW = [
+  'Attach files',
+  'Create poll',
+  'Record voice message',
+  'Formatting',
+  'Emoji',
+  'Send message',
+];
+const MENU = ['Attach files', 'Create poll', 'Formatting', 'Emoji'];
 
 test.use({
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
@@ -181,14 +188,14 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
   expect(row.names, `${engine}: the phone row is More actions, voice, text, Send`).toEqual(
     PHONE_ROW
   );
-  // About 140 px with five buttons; the two that move into the menu give back about 72 px.
+  // Moving four controls behind More actions gives the text box more room.
   expect(row.textWidth, `${engine}: the text box gets the freed width`).toBeGreaterThan(200);
   for (const name of PHONE_ROW) {
     // eslint-disable-next-line no-await-in-loop
     await expectTall(button(page, name), `${engine} ${name}`);
   }
 
-  // The menu: three entries, each 44 px tall; Escape closes it and focus is on More actions.
+  // The menu: four entries, each at least 44 px tall; Escape returns focus to More actions.
   const more = button(page, 'More actions');
   await expect(more).toHaveAttribute('aria-haspopup', 'menu');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
@@ -273,10 +280,10 @@ const checkPhone = async (page: Page, world: World, engine: string) => {
 
 const checkDesktop = async (page: Page, world: World, engine: string) => {
   await openRoom(page, world);
-  // Two rows on a desktop: the five buttons sit under the text box.
+  // Two rows on a desktop: the six buttons sit under the text box.
   const row = await composerRow(page, true);
   console.log(`${engine} desktop row: ${JSON.stringify(row)}`);
-  expect(row.names, `${engine}: the desktop row keeps its five buttons`).toEqual(DESKTOP_ROW);
+  expect(row.names, `${engine}: six desktop buttons in order`).toEqual(DESKTOP_ROW);
   await expect(button(page, 'More actions')).toHaveCount(0);
   await button(page, 'Formatting').click();
   await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();

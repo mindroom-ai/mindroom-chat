@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import 'fake-indexeddb/auto';
-import { forceCloseDatabase } from 'fake-indexeddb';
-import { unwrap } from 'idb';
+import { forceCloseDatabase, IDBFactory } from 'fake-indexeddb';
+import { unwrap, type IDBPDatabase } from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +19,24 @@ vi.mock('idb', async () => {
 
 describe('deep diagnostic trace storage failure', () => {
   let trace: typeof import('./deepTrace');
+
+  const trackLiveDatabase = async () => {
+    const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+    let database: IDBPDatabase | undefined;
+    const openLive = vi.fn(async (...args: Parameters<typeof openDB>) => {
+      database = await openDB(...args);
+      return database;
+    });
+    mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
+      args[0] === trace.DEEP_TRACE_DB_NAME ? openLive(...args) : openDB(...args)
+    );
+    return {
+      openLive,
+      get database() {
+        return database!;
+      },
+    };
+  };
 
   beforeEach(async () => {
     vi.resetModules();
@@ -158,6 +176,38 @@ describe('deep diagnostic trace storage failure', () => {
     dispose();
   });
 
+  it('flushes after re-enabling while an export still waits on the original open', async () => {
+    let rejectOpen!: (error: Error) => void;
+    mocks.openDB.mockReturnValueOnce(
+      new Promise<never>((_resolve, reject) => {
+        rejectOpen = reject;
+      })
+    );
+    const storage = window.localStorage;
+    storage.clear();
+    const dispose = trace.initializeDeepTraceRecorder(storage);
+    const firstEnable = trace.setDeepTraceEnabled(true, storage);
+    const firstRead = expect(trace.readDeepTraceSnapshot()).rejects.toThrow('old open failed');
+    try {
+      // Let the read attach to the stalled opener before disabling tracing.
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      await trace.setDeepTraceEnabled(false, storage);
+      await expect(trace.setDeepTraceEnabled(true, storage)).resolves.toBe(true);
+      trace.recordDeepTraceEvent('test.after_reenable', undefined, { flush: true });
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_reenable' })
+      );
+    } finally {
+      rejectOpen(new Error('old open failed'));
+      await firstRead;
+      await expect(firstEnable).resolves.toBe(false);
+      await trace.setDeepTraceEnabled(false, storage);
+      dispose();
+    }
+  });
+
   it('captures memory evidence while database activation is stalled and honors opt-out', async () => {
     let rejectOpen!: (error: Error) => void;
     mocks.openDB.mockReturnValueOnce(
@@ -188,18 +238,13 @@ describe('deep diagnostic trace storage failure', () => {
   });
 
   it('retains a sanitized flush failure through recorder reinitialization until clearing', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
-    });
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const dispose = trace.initializeDeepTraceRecorder(storage);
 
     expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
-    database?.close();
+    tracked.database.close();
     trace.recordDeepTraceEvent('test.closed_database', undefined, { flush: true });
     await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().lastFailure).not.toBeNull());
 
@@ -257,12 +302,7 @@ describe('deep diagnostic trace storage failure', () => {
   });
 
   it('keeps failed-batch, network, and interaction evidence after a real database close', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
-    });
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const dispose = trace.initializeDeepTraceRecorder(storage);
@@ -270,7 +310,7 @@ describe('deep diagnostic trace storage failure', () => {
       await trace.setDeepTraceEnabled(true, storage);
       // Hold the delayed retry so it cannot reopen the database during the checks.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      database!.close();
+      tracked.database.close();
       trace.recordDeepTraceEvent('test.failed_batch', undefined, { flush: true });
       await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().lastFailure).not.toBeNull());
 
@@ -321,12 +361,7 @@ describe('deep diagnostic trace storage failure', () => {
   ] as const)(
     'writes the failed batch once on a new connection after IndexedDB %s',
     async (loss, errorName) => {
-      const actual = await vi.importActual<typeof import('idb')>('idb');
-      let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-      mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-        database = await actual.openDB(...args);
-        return database;
-      });
+      const tracked = await trackLiveDatabase();
       const storage = window.localStorage;
       storage.clear();
       const dispose = trace.initializeDeepTraceRecorder(storage);
@@ -339,14 +374,14 @@ describe('deep diagnostic trace storage failure', () => {
           const writing = new Promise<never>((_resolve, reject) => {
             abortWrite = reject;
           });
-          vi.spyOn(database!, 'transaction').mockReturnValueOnce({
+          vi.spyOn(tracked.database, 'transaction').mockReturnValueOnce({
             objectStore: (name: string) =>
               name === 'events' ? { add: () => writing } : { get: async () => undefined },
             done: Promise.resolve(),
           } as never);
         } else {
           // fake-indexeddb 6.2 declares a constructor here but accepts a connection.
-          forceCloseDatabase(unwrap(database!) as never);
+          forceCloseDatabase(unwrap(tracked.database) as never);
         }
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
@@ -373,7 +408,7 @@ describe('deep diagnostic trace storage failure', () => {
         trace.recordDeepTraceEvent('test.after_failure', undefined, { flush: true });
         // No flush, requested during the write or after it, retries before the delay.
         await vi.advanceTimersByTimeAsync(500);
-        expect(mocks.openDB).toHaveBeenCalledTimes(1);
+        expect(tracked.openLive).toHaveBeenCalledTimes(1);
 
         await vi.advanceTimersByTimeAsync(500);
         await vi.waitFor(() =>
@@ -382,7 +417,7 @@ describe('deep diagnostic trace storage failure', () => {
             flushing: false,
           })
         );
-        expect(mocks.openDB).toHaveBeenCalledTimes(2);
+        expect(tracked.openLive).toHaveBeenCalledTimes(2);
         // After a successful write, an immediate flush starts at once again.
         trace.recordDeepTraceEvent('test.after_recovery', undefined, { flush: true });
         expect(trace.getDeepTraceHealthSnapshot().pendingEventCount).toBe(0);
@@ -497,12 +532,7 @@ describe('deep diagnostic trace storage failure', () => {
   });
 
   it('writes a failed batch at once for an export that waited on it', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
-    });
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const dispose = trace.initializeDeepTraceRecorder(storage);
@@ -513,7 +543,7 @@ describe('deep diagnostic trace storage failure', () => {
       const writing = new Promise<never>((_resolve, reject) => {
         abortWrite = reject;
       });
-      vi.spyOn(database!, 'transaction').mockReturnValueOnce({
+      vi.spyOn(tracked.database, 'transaction').mockReturnValueOnce({
         objectStore: (name: string) =>
           name === 'events' ? { add: () => writing } : { get: async () => undefined },
         done: Promise.resolve(),
@@ -536,20 +566,363 @@ describe('deep diagnostic trace storage failure', () => {
     }
   });
 
-  it('stops retrying and records in memory while IndexedDB stays unavailable', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
+  describe('with a preserved crash', () => {
+    const storage = window.localStorage;
+    const preCrash = {
+      schemaVersion: 1,
+      sessionId: 'previous-trace',
+      sequence: 1,
+      at: 10_000,
+      monotonicMs: 100,
+      name: 'test.pre_crash',
+    };
+    let live: IDBPDatabase;
+    let dispose: () => void;
+    let stopFlight: () => void;
+    let exportPayload: typeof import('./diagnosticsExport').buildDiagnosticsPayload;
+    let abnormalKey: string;
+
+    const markCrash = (sessionId: string, at: number) => {
+      storage.setItem(
+        abnormalKey,
+        JSON.stringify({
+          schemaVersion: 1,
+          buildVersion: 'test',
+          sessionId,
+          startedAt: at,
+          lastBeatAt: at,
+          detectedAt: at + 1_000,
+          startupGapMs: 1_000,
+          route: 'home',
+          hasThreadId: false,
+          visibility: 'visible',
+          voiceCapture: 'inactive',
+          expectedEndAt: null,
+          endReason: null,
+          events: [],
+        })
+      );
+    };
+
+    const stallArchiveOpen = async () => {
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      let resumeOpen!: () => void;
+      const stalled = new Promise<void>((resolve) => {
+        resumeOpen = resolve;
+      });
+      const openArchive = vi.fn(async (...args: Parameters<typeof openDB>) => {
+        await stalled;
+        return openDB(...args);
+      });
+      mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
+        args[0] === trace.DEEP_TRACE_ABNORMAL_DB_NAME ? openArchive(...args) : openDB(...args)
+      );
+      return { openArchive, resumeOpen };
+    };
+
+    beforeEach(async () => {
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      storage.clear();
+      const flight = await import('./flightRecorder');
+      abnormalKey = flight.FLIGHT_RECORDER_ABNORMAL_KEY;
+      ({ buildDiagnosticsPayload: exportPayload } = await import('./diagnosticsExport'));
+      markCrash('first-crash', preCrash.at);
+      stopFlight = flight.installFlightRecorder(storage);
+      const actual = await vi.importActual<typeof import('idb')>('idb');
+      live = await actual.openDB(trace.DEEP_TRACE_DB_NAME, 1, {
+        upgrade(db) {
+          db.createObjectStore('events', { autoIncrement: true });
+          db.createObjectStore('meta');
+        },
+      });
+      await live.add('events', { ...preCrash, bytes: JSON.stringify(preCrash).length });
+      dispose = trace.initializeDeepTraceRecorder(storage);
     });
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await trace.setDeepTraceEnabled(false);
+      dispose();
+      stopFlight();
+      live.close();
+      vi.unstubAllGlobals();
+    });
+
+    it('activates, exports and clears while an old tab keeps its v1 connection open', async () => {
+      await expect(trace.setDeepTraceEnabled(true)).resolves.toBe(true);
+      const payload = await exportPayload(11_000);
+      expect(payload.deepTrace).toMatchObject({
+        status: 'recording',
+        events: expect.arrayContaining([preCrash]),
+      });
+      expect(payload.deepTraceAbnormal).toMatchObject({
+        abnormalSessionId: 'first-crash',
+        events: [preCrash],
+      });
+      await trace.clearDeepTrace();
+      expect(await live.count('events')).toBe(0);
+      expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+    });
+
+    it('wipes both stores on Debug Mode off after the archive connection closes', async () => {
+      const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      let archive: IDBPDatabase | undefined;
+      const openArchive = vi.fn(async (...args: Parameters<typeof openDB>) => {
+        archive = await openDB(...args);
+        return archive;
+      });
+      mocks.openDB.mockImplementation((...args: Parameters<typeof openDB>) =>
+        args[0] === trace.DEEP_TRACE_ABNORMAL_DB_NAME ? openArchive(...args) : openDB(...args)
+      );
+      storage.setItem(DEBUG_MODE_KEY, '1');
+      await trace.setDeepTraceEnabled(true);
+      expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+      expect(await live.count('events')).toBeGreaterThan(0);
+      forceCloseDatabase(unwrap(archive!) as never);
+
+      await expect(setDebugModeEnabled(false)).resolves.toBe(true);
+
+      expect(storage.getItem(DEBUG_MODE_KEY)).toBeNull();
+      expect(openArchive).toHaveBeenCalledTimes(2);
+      expect(await live.count('events')).toBe(0);
+      expect(await archive!.count('events')).toBe(0);
+      expect(await archive!.count('meta')).toBe(0);
+    });
+
+    it('flushes live events during a stalled archive open and preserves the original tail', async () => {
+      const { openArchive, resumeOpen } = await stallArchiveOpen();
+      const activated = vi.fn();
+      const enabling = trace.setDeepTraceEnabled(true).then(activated);
+      try {
+        await vi.waitFor(() => expect(openArchive).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(activated).toHaveBeenCalledWith(true));
+        trace.recordDeepTraceEvent('test.after_reload', undefined, { flush: true });
+        expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+          expect.objectContaining({ name: 'test.after_reload' })
+        );
+        // Simulate eviction of the pre-crash event while the archive open is still waiting.
+        await live.delete('events', 1);
+      } finally {
+        resumeOpen();
+        await enabling;
+      }
+      expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+    });
+
+    it.each(['Clear', 'Debug Mode off'])('reports a stalled archive clear (%s)', async (action) => {
+      const { DEBUG_MODE_KEY, getDebugModeEnabled, setDebugModeEnabled } =
+        await import('./debugMode');
+      storage.setItem(DEBUG_MODE_KEY, '1');
+      const { openArchive, resumeOpen } = await stallArchiveOpen();
+      try {
+        await trace.setDeepTraceEnabled(true);
+        await vi.waitFor(() => expect(openArchive).toHaveBeenCalledOnce());
+        vi.useFakeTimers({
+          toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+        });
+        const settled = vi.fn();
+        const clearing = action === 'Clear' ? trace.clearDeepTrace() : setDebugModeEnabled(false);
+        void clearing.then(settled, settled);
+
+        await vi.waitFor(async () => expect(await live.count('events')).toBe(0));
+        expect(settled).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: 'TimeoutError' }));
+        expect(openArchive).toHaveBeenCalledOnce();
+        expect(trace.readDeepTraceMemorySnapshot().events).toEqual([]);
+        if (action === 'Debug Mode off') {
+          expect(getDebugModeEnabled()).toBe(false);
+          expect(trace.getDeepTraceRuntimeStatus()).toBe('disabled');
+          expect(storage.getItem(abnormalKey)).toBeNull();
+        }
+      } finally {
+        resumeOpen();
+        expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+      }
+    });
+
+    it('does not archive the clean page when the next page crashes before flushing', async () => {
+      // Only the earlier, clean page wrote to the ring; the flight session is from the next page.
+      markCrash('startup-crash', preCrash.at + 1_000);
+      await expect(trace.setDeepTraceEnabled(true)).resolves.toBe(true);
+      const payload = await exportPayload(12_000);
+      expect(payload.abnormalSession?.sessionId).toBe('startup-crash');
+      expect(payload.deepTrace.events).toContainEqual(preCrash);
+      expect(payload.deepTraceAbnormal).toBeNull();
+    });
+
+    it('exports both persisted traces before a stalled flush completes', async () => {
+      mocks.openDB.mockResolvedValueOnce(live);
+      await trace.setDeepTraceEnabled(true);
+      let finishAppend!: (key: number) => void;
+      const append = new Promise<number>((resolve) => {
+        finishAppend = resolve;
+      });
+      const add = vi.fn(() => append);
+      vi.spyOn(unwrap(live), 'transaction').mockReturnValueOnce({
+        objectStore: (name: string) =>
+          name === 'events'
+            ? { add, openCursor: async () => null }
+            : { get: async () => undefined, put: async () => undefined },
+        done: Promise.resolve(),
+      } as never);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      try {
+        trace.recordDeepTraceEvent('test.stalled', undefined, { flush: true });
+        await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+        const exporting = exportPayload(11_000);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const payload = await exporting;
+        expect(payload.deepTrace.events).toContainEqual(preCrash);
+        expect(payload.deepTraceAbnormal).toMatchObject({ events: [preCrash] });
+        expect(payload.deepTraceMemory.events).toContainEqual(
+          expect.objectContaining({ name: 'test.stalled' })
+        );
+      } finally {
+        finishAppend(1);
+        await trace.readDeepTraceSnapshot();
+      }
+    });
+
+    it('keeps writing when a live readonly request outlasts the export deadline', async () => {
+      await trace.setDeepTraceEnabled(true);
+      const getAll = IDBObjectStore.prototype.getAll;
+      const hung = vi.fn(() => new IDBRequest());
+      vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (
+        this: IDBObjectStore,
+        ...args
+      ) {
+        return this.transaction.db.name === trace.DEEP_TRACE_DB_NAME && !hung.mock.calls.length
+          ? hung()
+          : getAll.apply(this, args);
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const exporting = exportPayload(11_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await exporting).deepTrace.status).toBe('timeout');
+      expect(hung).toHaveBeenCalledOnce();
+      trace.recordDeepTraceEvent('test.after_read_timeout', undefined, { flush: true });
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_read_timeout' })
+      );
+    });
+
+    it.each(['Clear', 'Debug Mode off'])(
+      'clears the abnormal store during a stalled live write (%s)',
+      async (action) => {
+        const { setDebugModeEnabled } = await import('./debugMode');
+        await trace.setDeepTraceEnabled(true);
+        expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+        // Keep a real readwrite transaction open ahead of the recorder's next flush.
+        let held = true;
+        const tx = unwrap(live).transaction('events', 'readwrite');
+        const hold = () => {
+          if (held) tx.objectStore('events').count().onsuccess = hold;
+        };
+        hold();
+        trace.recordDeepTraceEvent('test.stalled', undefined, { flush: true });
+        await Promise.resolve();
+        expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(true);
+        const cleared = vi.fn();
+        const clearing = (
+          action === 'Clear' ? trace.clearDeepTrace() : setDebugModeEnabled(false)
+        ).then(cleared);
+        void clearing.catch(() => undefined);
+        try {
+          await vi.waitFor(async () =>
+            expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull()
+          );
+          expect(trace.readDeepTraceMemorySnapshot().events).toEqual([]);
+          expect(cleared).not.toHaveBeenCalled();
+        } finally {
+          held = false;
+          await clearing;
+        }
+        expect(await live.count('events')).toBe(0);
+        if (action === 'Clear') {
+          vi.spyOn(Date, 'now').mockReturnValue(12_000);
+          trace.recordDeepTraceEvent('test.after_clear');
+          await trace.setDeepTraceEnabled(false);
+          await trace.readDeepTraceSnapshot();
+          dispose();
+          dispose = trace.initializeDeepTraceRecorder(storage);
+          await trace.setDeepTraceEnabled(true);
+          expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+            expect.objectContaining({ name: 'test.after_clear' })
+          );
+          expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+        } else {
+          expect(storage.getItem(abnormalKey)).toBeNull();
+        }
+      }
+    );
+
+    it.each(['events', 'empty', 'quota'])('handles a newer crash with %s', async (mode) => {
+      await trace.setDeepTraceEnabled(true);
+      expect((await trace.readAbnormalDeepTraceSnapshot())?.abnormalSessionId).toBe('first-crash');
+      await trace.setDeepTraceEnabled(false);
+      await trace.readDeepTraceSnapshot();
+      dispose();
+
+      const newer = { ...preCrash, at: 30_000, name: 'test.new_crash' };
+      markCrash('second-crash', newer.at);
+      if (mode !== 'empty')
+        await live.add('events', { ...newer, bytes: JSON.stringify(newer).length });
+      if (mode === 'quota') {
+        const transaction = IDBDatabase.prototype.transaction;
+        vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
+          this: IDBDatabase,
+          stores,
+          txMode,
+          options
+        ) {
+          if (this.name === trace.DEEP_TRACE_ABNORMAL_DB_NAME && txMode === 'readwrite') {
+            this.close();
+            throw new DOMException('quota', 'QuotaExceededError');
+          }
+          return transaction.call(this, stores, txMode, options);
+        });
+      }
+      dispose = trace.initializeDeepTraceRecorder(storage);
+      await expect(trace.setDeepTraceEnabled(true)).resolves.toBe(true);
+      trace.recordDeepTraceEvent('test.still_recording');
+      const payload = await exportPayload(31_000);
+      expect(payload.abnormalSession?.sessionId).toBe('second-crash');
+      expect(payload.deepTrace.status).toBe('recording');
+      expect(payload.deepTrace.events).toContainEqual(
+        expect.objectContaining({ name: 'test.still_recording' })
+      );
+      if (mode === 'events') {
+        expect(payload.deepTraceAbnormal).toMatchObject({
+          abnormalSessionId: 'second-crash',
+          events: [newer],
+        });
+      } else {
+        expect(payload.deepTraceAbnormal).toBeNull();
+      }
+      if (mode === 'quota') {
+        expect(payload.deepTraceHealth.lastFailure).toMatchObject({
+          stage: 'activation',
+          errorName: 'QuotaExceededError',
+        });
+        expect((await trace.readAbnormalDeepTraceSnapshot())?.abnormalSessionId).toBe(
+          'first-crash'
+        );
+      }
+    });
+  });
+
+  it('stops retrying and records in memory while IndexedDB stays unavailable', async () => {
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const dispose = trace.initializeDeepTraceRecorder(storage);
     try {
       expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
       mocks.openDB.mockRejectedValue(new DOMException('private open failure', 'UnknownError'));
-      forceCloseDatabase(unwrap(database!) as never);
+      forceCloseDatabase(unwrap(tracked.database) as never);
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
       trace.recordDeepTraceEvent('test.failed_batch', undefined, { flush: true });
@@ -624,12 +997,7 @@ describe('deep diagnostic trace storage failure', () => {
   );
 
   it('does not restore a failure marker when an in-flight flush rejects during clearing', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
-    });
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const dispose = trace.initializeDeepTraceRecorder(storage);
@@ -639,14 +1007,14 @@ describe('deep diagnostic trace storage failure', () => {
     const append = new Promise<never>((_resolve, reject) => {
       rejectAppend = reject;
     });
+    const add = vi.fn(() => append);
     const transaction = {
-      objectStore: (name: string) =>
-        name === 'events' ? { add: () => append } : { get: async () => undefined },
+      objectStore: (name: string) => (name === 'events' ? { add } : { get: async () => undefined }),
       done: Promise.resolve(),
     };
-    vi.spyOn(database!, 'transaction').mockReturnValueOnce(transaction as never);
+    vi.spyOn(tracked.database, 'transaction').mockReturnValueOnce(transaction as never);
     trace.recordDeepTraceEvent('test.clear_race', undefined, { flush: true });
-    await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(true));
+    await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
 
     const clearing = trace.clearDeepTrace();
     trace.recordDeepTraceEvent('test.after_clear_boundary');
@@ -667,13 +1035,41 @@ describe('deep diagnostic trace storage failure', () => {
     dispose();
   });
 
-  it('retains failure evidence when clearing a closed IndexedDB connection fails', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
-    });
+  it('wipes persisted live events on Debug Mode off after the connection closes', async () => {
+    const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+    const tracked = await trackLiveDatabase();
+    const storage = window.localStorage;
+    storage.clear();
+    storage.setItem(DEBUG_MODE_KEY, '1');
+    let dispose = trace.initializeDeepTraceRecorder(storage);
+    try {
+      await trace.setDeepTraceEnabled(true, storage);
+      trace.recordDeepTraceEvent('test.before_opt_out');
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.before_opt_out' })
+      );
+      forceCloseDatabase(unwrap(tracked.database) as never);
+
+      await expect(setDebugModeEnabled(false, { storage })).resolves.toBe(true);
+      expect(storage.getItem(DEBUG_MODE_KEY)).toBeNull();
+      expect(tracked.openLive).toHaveBeenCalledTimes(2);
+
+      dispose();
+      vi.resetModules();
+      const reloaded = await import('./deepTrace');
+      dispose = reloaded.initializeDeepTraceRecorder(storage);
+      expect(await reloaded.readDeepTraceSnapshot()).toMatchObject({
+        enabled: false,
+        events: [],
+        stats: { eventCount: 0, byteCount: 0 },
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it('retains failure evidence when reopening a closed connection for Clear fails', async () => {
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const failure = {
@@ -685,9 +1081,11 @@ describe('deep diagnostic trace storage failure', () => {
     const dispose = trace.initializeDeepTraceRecorder(storage);
 
     expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
-    database?.close();
+    tracked.database.close();
+    tracked.openLive.mockRejectedValueOnce(new DOMException('Could not reopen', 'UnknownError'));
 
-    await expect(trace.clearDeepTrace()).rejects.toMatchObject({ name: 'InvalidStateError' });
+    await expect(trace.clearDeepTrace()).rejects.toMatchObject({ name: 'UnknownError' });
+    expect(tracked.openLive).toHaveBeenCalledTimes(2);
     expect(trace.getDeepTraceHealthSnapshot().lastFailure).toEqual(failure);
     expect(storage.getItem(trace.DEEP_TRACE_FAILURE_KEY)).toBe(JSON.stringify(failure));
 
@@ -696,12 +1094,7 @@ describe('deep diagnostic trace storage failure', () => {
   });
 
   it('stays disabled if its final stop-marker flush fails after opt-out', async () => {
-    const actual = await vi.importActual<typeof import('idb')>('idb');
-    let database: Awaited<ReturnType<typeof actual.openDB>> | undefined;
-    mocks.openDB.mockImplementation(async (...args: Parameters<typeof actual.openDB>) => {
-      database = await actual.openDB(...args);
-      return database;
-    });
+    const tracked = await trackLiveDatabase();
     const storage = window.localStorage;
     storage.clear();
     const dispose = trace.initializeDeepTraceRecorder(storage);
@@ -711,7 +1104,7 @@ describe('deep diagnostic trace storage failure', () => {
       const writing = new Promise((_resolve, reject) => {
         rejectWrite = reject;
       });
-      vi.spyOn(database!, 'transaction').mockReturnValueOnce({
+      vi.spyOn(tracked.database, 'transaction').mockReturnValueOnce({
         objectStore: (name: string) =>
           name === 'events' ? { add: () => writing } : { get: async () => undefined },
         done: Promise.resolve(),

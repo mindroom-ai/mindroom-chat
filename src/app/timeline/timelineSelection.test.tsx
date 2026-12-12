@@ -3,10 +3,8 @@ import { useCallback, useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 import { mergeSelectionIntoRange } from './timelineSelection';
-import {
-  readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from './timelineScrollLedgerController';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 
 const visible = { startIndex: 4, endIndex: 5 };

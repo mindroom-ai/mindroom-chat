@@ -5,7 +5,12 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Scroll, Text } from 'folds';
 import { makeThreadSidebarPreferencesAtom } from '../../threads/cross-room/threadSidebarPreferences';
-import type { LiveThreadWorkflowRow } from '../../threads/page/liveThreadWorkflow';
+import {
+  matchesSidebarThreadInvolvement,
+  type LiveThreadWorkflowRow,
+} from '../../threads/page/liveThreadWorkflow';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useServerSyncApplied } from '../../matrix/hooks/useServerSyncApplied';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { phoneNavDrawerClosedState } from '../../navigation/phoneNavDrawer';
 import {
@@ -126,6 +131,8 @@ export function ThreadNavCategory({
   setClosedCategories,
 }: ThreadNavCategoryProps) {
   const { t, i18n } = useTranslation();
+  const mx = useMatrixClient();
+  const showCachedRoots = !useServerSyncApplied(mx);
   const [preferences, updatePreferences] = useAtom(makeThreadSidebarPreferencesAtom(userId));
   const { layout, involvedOnly, pinnedThreadKeys } = preferences;
   const grouped = layout === 'sections';
@@ -162,6 +169,13 @@ export function ThreadNavCategory({
         section={row.section}
         selected={row === visibleSelected}
         pinned={pinned.has(row.entry.key)}
+        rootFallback={
+          matchesSidebarThreadInvolvement(row.entry, involvedOnly, pinned)
+            ? 'adopt'
+            : showCachedRoots
+              ? 'display'
+              : 'none'
+        }
         onTogglePin={() => updatePreferences({ type: 'TOGGLE_PIN', threadKey: row.entry.key })}
       />
     ));

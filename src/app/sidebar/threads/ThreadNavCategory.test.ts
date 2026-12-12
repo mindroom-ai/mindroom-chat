@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'node:events';
 import React from 'react';
 import { act as actDom, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
+import { ClientEvent, SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
@@ -87,12 +89,14 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
     after?: React.ReactNode;
   }) => React.createElement('button', { ...props, 'aria-expanded': !closed }, children),
 }));
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: (() => {
-    const mx = { getSafeUserId: () => account.userId, getRoom: (roomId: string) => ({ roomId }) };
-    return () => mx;
-  })(),
-}));
+let syncState: SyncState;
+const mx = Object.assign(new EventEmitter(), {
+  getSafeUserId: () => account.userId,
+  getRoom: (roomId: string) => ({ roomId }),
+  getSyncState: () => syncState,
+  getSyncStateData: () => ({ fromCache: syncState === SyncState.Prepared }),
+});
+vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../../matrix/hooks/useIgnoredUsers', () => ({ useIgnoredUsers: () => [] }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
 vi.mock('./ThreadNavItem', () => ({
@@ -100,14 +104,16 @@ vi.mock('./ThreadNavItem', () => ({
     entry,
     pinned,
     onTogglePin,
+    rootFallback,
   }: {
     entry: CrossRoomThreadIndexEntry;
     pinned: boolean;
     onTogglePin: () => void;
+    rootFallback: string;
   }) =>
     React.createElement(
       'div',
-      { 'data-thread-key': entry.key, 'data-pinned': pinned },
+      { 'data-thread-key': entry.key, 'data-pinned': pinned, 'data-root-fallback': rootFallback },
       entry.summaryText,
       React.createElement('button', { 'aria-label': `pin-${entry.key}`, onClick: onTogglePin })
     ),
@@ -180,6 +186,7 @@ describe('LiveThreadsDock', () => {
   beforeEach(() => {
     localStorage.clear();
     account.userId = USER_ID;
+    syncState = SyncState.Syncing;
     clearThreadSidebarPreferencesStore(USER_ID);
     clearThreadSidebarPreferencesStore(OTHER_ID);
     clearRecentlyOpenedPanelHeightStore(USER_ID);
@@ -238,6 +245,36 @@ describe('LiveThreadsDock', () => {
     });
     return closedCategoriesAtom;
   };
+
+  it('keeps hint-only rows visible without adopting when the server sync applies', () => {
+    syncState = SyncState.Prepared;
+    const own = { ...newer, isForUser: false, isInvolved: false, cachedOwnRoot: true };
+    store.set(crossRoomThreadIndexAtom, (index) => ({
+      ...index,
+      entries: new Map([
+        [older.key, older],
+        [own.key, own],
+      ]),
+    }));
+    renderCategory();
+    const fallback = (entry: CrossRoomThreadIndexEntry) =>
+      renderer!.root.findByProps({ 'data-thread-key': entry.key }).props['data-root-fallback'];
+    expect(fallback(own)).toBe('display');
+    expect(fallback(older)).toBe('adopt');
+    act(() => {
+      syncState = SyncState.Syncing;
+      mx.emit(ClientEvent.Sync, syncState, SyncState.Prepared);
+    });
+    expect(fallback(own)).toBe('none');
+    expect(fallback(older)).toBe('adopt');
+    act(() =>
+      store.set(makeThreadSidebarPreferencesAtom(USER_ID), {
+        type: 'SET_INVOLVED_ONLY',
+        involvedOnly: false,
+      })
+    );
+    expect(fallback(own)).toBe('adopt');
+  });
 
   it('renders as a peer collapsible nav category in activity order', () => {
     renderCategory();
@@ -581,9 +618,12 @@ describe('LiveThreadsDock', () => {
     });
     const index = store.get(crossRoomThreadIndexAtom);
     const outside = (count: number) =>
-      Array.from({ length: count }, (_, number) =>
-        makeEntry(newer.roomId, `$outside-${number}`, MINUTE_NOW - number)
-      );
+      Array.from({ length: count }, (_, number) => {
+        const entry = makeEntry(newer.roomId, `$outside-${number}`, MINUTE_NOW - number);
+        return number === 0
+          ? { ...entry, isForUser: false, isInvolved: false, cachedOwnRoot: true }
+          : entry;
+      });
     const update = (count: number) =>
       store.set(crossRoomThreadIndexAtom, {
         ...index,

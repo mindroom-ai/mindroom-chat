@@ -8,6 +8,9 @@ import {
   type SyncEngineProviderProps,
 } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
+import * as eventRepository from '../../event-store/cache/eventRepository';
+import * as detachedEventDecryption from '../../matrix/client/detachedEventDecryption';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { ThreadNavItem } from './ThreadNavItem';
 
 const {
@@ -112,6 +115,7 @@ const engine = { sessionId: 'session', persist: {} } as unknown as SyncEngine;
 const mxMock = {
   getRoom: vi.fn(() => room),
   getUserId: vi.fn(() => '@me:example.org'),
+  getCrypto: vi.fn(() => undefined),
 };
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mxMock }));
@@ -214,7 +218,9 @@ const getText = (root: ReactTestInstance): string =>
 describe('ThreadNavItem', () => {
   let renderer: ReactTestRenderer | undefined;
 
-  beforeEach(() => buildViewModelMock.mockReturnValue(viewModel));
+  beforeEach(() => {
+    buildViewModelMock.mockReturnValue(viewModel);
+  });
 
   afterEach(() => {
     if (renderer) act(() => renderer?.unmount());
@@ -222,6 +228,7 @@ describe('ThreadNavItem', () => {
     roomViewModeState.value = 'compact';
     syncPins([]);
     vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
   const renderItem = (pinned = false, shown = entry, section: 'working' | 'idle' = 'idle') => {
@@ -298,6 +305,85 @@ describe('ThreadNavItem', () => {
       entry.threadRootId
     );
     expect(saveThreadRootMock).not.toHaveBeenCalled();
+  });
+
+  it('projects cached title and participants for a hint-only row without SDK adoption', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const release = vi.spyOn(detachedEventDecryption, 'releaseDetachedDecryptionsOnAbort');
+    vi.spyOn(eventRepository, 'loadCachedThreadRootsByIds').mockResolvedValue([
+      {
+        rootEvent: {
+          event_id: entry.threadRootId,
+          sender: mxMock.getUserId(),
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'Saved title' },
+          unsigned: {
+            'm.relations': {
+              'm.replace': {
+                event_id: '$edit',
+                origin_server_ts: 123,
+                sender: mxMock.getUserId(),
+                type: 'm.room.encrypted',
+                content: { session_id: 'key' },
+              },
+            },
+          },
+        },
+      },
+    ]);
+    const record = buildThreadRecord({
+      room,
+      threadRootId: entry.threadRootId,
+      fallbackParticipantIds: ['@helper:example.org'],
+    });
+    let shown = { ...entry, threadRecord: record, cachedOwnRoot: true };
+    const tree = (rootFallback: 'display' | 'none') =>
+      React.createElement(
+        SyncEngineProvider,
+        { engine } as SyncEngineProviderProps,
+        React.createElement(ThreadNavItem, {
+          entry: shown,
+          section: 'idle',
+          pinned: false,
+          onTogglePin: vi.fn(),
+          selected: false,
+          rootFallback,
+        })
+      );
+    await act(async () => {
+      renderer = create(tree('display'));
+    });
+    expect(getOpenButton().props['aria-label']).toContain('Saved title');
+    expect(release).toHaveBeenCalledOnce();
+    const [, copies, signal] = release.mock.calls[0]!;
+    expect(copies.map((copy) => copy.getId())).toEqual(['$edit']);
+    expect(signal.aborted).toBe(false);
+    expect(buildViewModelMock).toHaveLastReturnedWith(
+      expect.objectContaining({
+        participants: [
+          expect.objectContaining({ userId: '@helper:example.org' }),
+          expect.objectContaining({ userId: mxMock.getUserId() }),
+        ],
+      })
+    );
+    expect(record.presentation.participantIds).toEqual(['@helper:example.org']);
+    shown = {
+      ...shown,
+      threadRecord: {
+        ...record,
+        presentation: { ...record.presentation, summaryText: 'Indexed summary' },
+      },
+    };
+    act(() => renderer?.update(tree('display')));
+    expect(getOpenButton().props['aria-label']).toContain('Indexed summary');
+    shown = { ...shown, threadRecord: record };
+    act(() => renderer?.update(tree('none')));
+    expect(getOpenButton().props['aria-label']).not.toContain('Saved title');
+    expect(signal.aborted).toBe(true);
+    expect(requestCachedThreadRootMock).not.toHaveBeenCalled();
   });
 
   it('saves the root the SDK holds through the engine', () => {
