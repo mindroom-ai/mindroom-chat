@@ -19,7 +19,6 @@ import {
   readRoomEvictionOrder,
   readRoomProtection,
   reclaimOptionalMedia,
-  roomMetaRange,
 } from './cacheEvictionPlanner';
 import {
   ATTACHMENTS_STORE,
@@ -41,12 +40,6 @@ import {
 } from './cacheStoreSchema';
 import { adjustAttachmentBytesSummary, readTotalCachedBytes } from './cacheStoreAttachmentBytes';
 import { scaledPictureKey } from './cacheStoreScaledPictures';
-
-export {
-  getEvictionProtectedRoomIds,
-  setEvictionDownloadingRoomIds,
-  setEvictionProtectedRoomIds,
-} from './cacheEvictionProof';
 
 const lastCheckAtBySession = new Map<string, number>();
 const runningEvictions = new Map<
@@ -104,13 +97,14 @@ const clearRoom = (
       // clears many rooms, and a cursor deserialized every event while this
       // transaction locked all six stores. U+FFFF sorts above any scope or
       // event id character, and a room id cannot contain `|`.
-      eventsStore.delete(IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`));
+      const roomKeyRange = IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`);
+      eventsStore.delete(roomKeyRange);
 
       // Meta: the primary key is `${roomId}|${scope}`, so a bounded key
       // range confines the cursor to this room's rows instead of walking
       // the whole meta store.
       // ISSUE-207 P2 review: was `openCursor()` (full-store walk).
-      const metaCursor = metaStore.openCursor(roomMetaRange(roomId));
+      const metaCursor = metaStore.openCursor(roomKeyRange);
       metaCursor.onsuccess = () => {
         const cursor = metaCursor.result;
         if (!cursor) return;
@@ -321,23 +315,16 @@ export const runCacheEvictionIfOverBudget = (sessionId: string): Promise<Evictio
   if (proof) return Promise.resolve(proof);
   const lease = captureCacheStoreWriteLease(sessionId);
   const eviction = (async () => {
-    let result = emptyResult();
+    const { result, dirty } = await evictUntilUnderBudget(lease);
     // Coalesce mid-pass invalidations into one follow-up, not one per caller or mutation.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      const { result: next, dirty } = await evictUntilUnderBudget(lease);
-      result =
-        attempt === 0
-          ? next
-          : {
-              ...next,
-              bytesBefore: result.bytesBefore,
-              evictedMxcUris: [...result.evictedMxcUris, ...next.evictedMxcUris],
-              evictedRoomIds: [...result.evictedRoomIds, ...next.evictedRoomIds],
-            };
-      if (!dirty || !isCacheStoreWriteLeaseCurrent(lease)) break;
-    }
-    return result;
+    if (!dirty || !isCacheStoreWriteLeaseCurrent(lease)) return result;
+    const { result: next } = await evictUntilUnderBudget(lease);
+    return {
+      ...next,
+      bytesBefore: result.bytesBefore,
+      evictedMxcUris: [...result.evictedMxcUris, ...next.evictedMxcUris],
+      evictedRoomIds: [...result.evictedRoomIds, ...next.evictedRoomIds],
+    };
   })().finally(() => {
     if (runningEvictions.get(sessionId)?.promise === eviction) runningEvictions.delete(sessionId);
   });

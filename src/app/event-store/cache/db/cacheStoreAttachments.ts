@@ -41,6 +41,7 @@ import {
 } from './cacheStoreAttachmentBytes';
 import { deleteScaledPictures, scaledPictureKey } from './cacheStoreScaledPictures';
 import { isOtherRoomEvent } from './cacheStoreNormalize';
+import { requestResult } from './cacheStorePages';
 
 export type CachedAttachmentMetadata = Omit<CachedAttachmentRecord, 'bytes'> & {
   references: CachedAttachmentReferenceRecord[];
@@ -59,12 +60,6 @@ export type CacheAttachmentWriteOptions = {
 };
 
 const abortError = (): DOMException => new DOMException('The operation was aborted', 'AbortError');
-
-const requestResult = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
 
 const transactionComplete = (transaction: IDBTransaction): Promise<void> =>
   new Promise<void>((resolve, reject) => {

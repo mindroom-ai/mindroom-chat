@@ -9,6 +9,7 @@ import {
   adjustAttachmentBytesSummary,
   writeAttachmentBytesStamp,
 } from './cacheStoreAttachmentBytes';
+import { requestResult } from './cacheStorePages';
 import {
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
   ATTACHMENT_REFERENCES_STORE,
@@ -45,12 +46,6 @@ export type ScaledPictureOwner = {
   revisionTs: number;
   revisionId?: string;
 };
-
-const requestResult = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
 
 export const loadCachedScaledPicture = async (
   sessionId: string,

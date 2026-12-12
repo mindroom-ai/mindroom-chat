@@ -4,8 +4,6 @@ import { getCacheStoreByteBudget } from './cacheStoreSchema';
 type Proof = {
   totalProtectedBytes: number;
   volatileOnlyRoomIds: Set<string>;
-  db: IDBDatabase;
-  revision: number;
   budget: number;
   expiresAt: number;
   result: EvictionResult;
@@ -102,15 +100,15 @@ export const registerEvictionConnection = (sessionId: string, db: IDBDatabase): 
   invalidate(session);
   getInvalidationChannel();
 };
-export const forgetEvictionConnection = (db: IDBDatabase): void => {
-  const session = connectionSessions.get(db);
-  if (!session || session.db !== db) return;
-  delete session.db;
-  invalidate(session);
-};
 const currentSession = (db: IDBDatabase): Session | undefined => {
   const session = connectionSessions.get(db);
   return session?.db === db ? session : undefined;
+};
+export const forgetEvictionConnection = (db: IDBDatabase): void => {
+  const session = currentSession(db);
+  if (!session) return;
+  delete session.db;
+  invalidate(session);
 };
 export const getAttachmentRevision = (db: IDBDatabase): number | undefined =>
   currentSession(db)?.attachmentRevision;
@@ -139,19 +137,13 @@ export const noteEvictionBytesFreed = (
   if (!proof) return;
   proof.totalProtectedBytes -= freedBytes;
   if (proof.totalProtectedBytes <= proof.budget) delete session.proof;
-  else proof.revision = session.revision;
 };
 
 export const getEvictionProof = (sessionId: string): EvictionResult | undefined => {
   const session = sessions.get(sessionId);
   const proof = session?.proof;
   if (!proof) return undefined;
-  if (
-    proof.db === session.db &&
-    proof.revision === session.revision &&
-    proof.budget === getCacheStoreByteBudget() &&
-    Date.now() < proof.expiresAt
-  )
+  if (proof.budget === getCacheStoreByteBudget() && Date.now() < proof.expiresAt)
     return proof.result;
   delete session.proof;
   return undefined;
@@ -168,9 +160,9 @@ export const beginEvictionProof = (sessionId: string, db: IDBDatabase) => {
     connected,
     current,
     volatileOnlyRoomIds,
-    install: (data: Omit<Proof, 'db' | 'revision' | 'volatileOnlyRoomIds'>) => {
+    install: (data: Omit<Proof, 'volatileOnlyRoomIds'>) => {
       if (current() && Date.now() < data.expiresAt)
-        session.proof = { ...data, db, revision, volatileOnlyRoomIds };
+        session.proof = { ...data, volatileOnlyRoomIds };
     },
     finish: () => {
       if (session.planning === volatileOnlyRoomIds) delete session.planning;

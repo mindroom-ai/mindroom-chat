@@ -37,8 +37,6 @@ import {
 const MEDIA_STORES = [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE];
 const EVICTION_BATCH_SIZE = 16;
 type Candidate = Pick<CachedAttachmentRecord, 'mxcUri' | 'lastAccessedAt' | 'byteLength'>;
-export const roomMetaRange = (roomId: string): IDBKeyRange =>
-  IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`);
 const recencyExpiry = (openedAt: number): number => openedAt + EVICTION_RECENT_OPEN_WINDOW_MS;
 
 /** Re-read durable protection inside the transaction that can delete the data. */
@@ -97,13 +95,11 @@ export const planEviction = async (
 
   let totalProtectedBytes = 0;
   const protect = (roomIds: readonly string[], bytes: number): boolean => {
-    if (roomIds.some((id) => durable.has(id))) {
-      totalProtectedBytes += bytes;
-      return true;
+    if (!roomIds.some((id) => durable.has(id))) {
+      const active = roomIds.filter((id) => isRoomInUse(sessionId, id));
+      if (!active.length) return false;
+      active.forEach((id) => volatileOnlyRoomIds.add(id));
     }
-    const active = roomIds.filter((id) => isRoomInUse(sessionId, id));
-    if (!active.length) return false;
-    active.forEach((id) => volatileOnlyRoomIds.add(id));
     totalProtectedBytes += bytes;
     return true;
   };
@@ -126,22 +122,20 @@ export const planEviction = async (
       const refs = txn
         .objectStore(ATTACHMENT_REFERENCES_STORE)
         .index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX);
-      const summary =
-        totals.count === 0
-          ? requestResult<CachedAttachmentBytesSummaryRecord | undefined>(
-              blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)
-            )
-          : Promise.resolve(persisted);
+      const firstPage = totals.count === 0;
+      const summary = firstPage
+        ? requestResult<CachedAttachmentBytesSummaryRecord | undefined>(
+            blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY)
+          )
+        : persisted;
       const owners = new Map(
         [...new Set(page.map(({ primaryKey }) => attachmentOwnerUri(primaryKey as string)))].map(
           (uri) => [uri, requestResult<CachedAttachmentReferenceRecord[]>(refs.getAll(uri))]
         )
       );
-      const stampRead = totals.count === 0 ? readAttachmentBytesStamp(blobs) : stamp;
-      const [, scannedStamp, planned] = await Promise.all([
-        summary.then((record) => {
-          persisted = record;
-        }),
+      const stampRead = firstPage ? readAttachmentBytesStamp(blobs) : stamp;
+      const [scannedSummary, scannedStamp, planned] = await Promise.all([
+        summary,
         stampRead,
         Promise.all(
           page.map(async ({ key, primaryKey }) => {
@@ -169,6 +163,7 @@ export const planEviction = async (
           })
         ),
       ]);
+      persisted = scannedSummary;
       stamp = scannedStamp;
       for (const candidate of planned) if (candidate) candidates.push(candidate);
     },
@@ -204,19 +199,18 @@ export const readRoomEvictionOrder = async (
   passCurrent: () => boolean
 ): Promise<string[]> => {
   const activity = new Map(plan.ledger.map((row) => [row.roomId, row.lastActivityTs]));
-  const ids = new Set(activity.keys());
   // A room whose last event was deleted can still own attachments, even without a ledger row.
   await scanIndexKeyPages(
     db,
     [ATTACHMENT_REFERENCES_STORE],
     ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
     (_txn, page) => {
-      for (const { key } of page) ids.add(key as string);
+      for (const { key } of page) if (!activity.has(key as string)) activity.set(key as string, 0);
     },
     true,
     passCurrent
   );
-  return [...ids]
+  return [...activity.keys()]
     .filter((id) => !plan.durable.has(id) && !isRoomInUse(sessionId, id))
     .sort(
       (a, b) =>
@@ -244,6 +238,7 @@ export const reclaimOptionalMedia = async (
     offset += EVICTION_BATCH_SIZE
   ) {
     if (!passCurrent()) break;
+    const evictedBefore = evictedMxcUris.length;
     const txn = db.transaction([...MEDIA_STORES, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
     const done = transactionComplete(txn);
     const blobs = txn.objectStore(ATTACHMENTS_STORE);
@@ -269,7 +264,6 @@ export const reclaimOptionalMedia = async (
         ledgerBytes + (attachmentBytes ?? Math.max(0, plan.attachmentBytes - totalFreed));
       if ((evictedMxcUris.length === 0 && bytesAfter <= budget) || bytesAfter <= target) return;
       let freed = 0;
-      let count = 0;
       for (const { mxcUri, lastAccessedAt, byteLength } of plan.candidates.slice(
         offset,
         offset + EVICTION_BATCH_SIZE
@@ -301,11 +295,10 @@ export const reclaimOptionalMedia = async (
         if (!isScaledPictureKey(mxcUri))
           owners.forEach((row) => refs.put({ ...row, byteLength: 0, status: 'missing' }));
         freed += cached.byteLength;
-        count += 1;
         evictedMxcUris.push(mxcUri);
       }
-      adjustAttachmentBytesSummary(blobs, -freed, -count);
-      return { freed, count };
+      adjustAttachmentBytesSummary(blobs, -freed, -(evictedMxcUris.length - evictedBefore));
+      return freed;
     };
     const guardedWrite = write().catch((error: unknown) => {
       try {
@@ -316,12 +309,11 @@ export const reclaimOptionalMedia = async (
       throw error;
     });
     // eslint-disable-next-line no-await-in-loop
-    const [, batch] = await Promise.all([done, guardedWrite]);
-    if (!batch) break;
-    const { freed, count } = batch;
+    const [, freed] = await Promise.all([done, guardedWrite]);
+    if (freed === undefined) break;
     bytesAfter -= freed;
     totalFreed += freed;
-    if (count > 0) noteEvictionAttachmentMutation(db, false);
+    if (evictedMxcUris.length > evictedBefore) noteEvictionAttachmentMutation(db, false);
     if (offset + EVICTION_BATCH_SIZE < plan.candidates.length && bytesAfter > target) {
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();

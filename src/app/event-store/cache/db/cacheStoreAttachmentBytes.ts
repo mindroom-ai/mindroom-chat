@@ -15,8 +15,7 @@ type TxnSummaryState = {
   byteDelta: number;
   countDelta: number;
   deletedKeys: Set<string>;
-  // undefined = summary read in flight; null = absent or invalidated on quota failure.
-  base: CachedAttachmentBytesSummaryRecord | null | undefined;
+  base?: CachedAttachmentBytesSummaryRecord;
 };
 
 const summaryStateByTransaction = new WeakMap<IDBTransaction, TxnSummaryState>();
@@ -108,6 +107,18 @@ const putSummaryQuotaSafe = (
   putQuotaSafe(blobs, record, onQuotaError);
 };
 
+const writeAdjustedSummary = (blobs: IDBObjectStore, state: TxnSummaryState): void => {
+  if (!state.base) return;
+  putSummaryQuotaSafe(
+    blobs,
+    state.base.totalBytes + state.byteDelta,
+    state.base.count + state.countDelta,
+    () => {
+      delete state.base;
+    }
+  );
+};
+
 /**
  * Coalesces attachment byte/count deltas inside the caller's readwrite transaction on
  * `attachments`. Leaves a missing summary absent so the first admission seeds it lazily;
@@ -126,16 +137,7 @@ export const adjustAttachmentBytesSummary = (
     if (deletedKey !== undefined) existing.deletedKeys.add(deletedKey);
     existing.byteDelta += byteDelta;
     existing.countDelta += countDelta;
-    if (existing.base) {
-      putSummaryQuotaSafe(
-        blobs,
-        existing.base.totalBytes + existing.byteDelta,
-        existing.base.count + existing.countDelta,
-        () => {
-          existing.base = null;
-        }
-      );
-    }
+    writeAdjustedSummary(blobs, existing);
     return;
   }
   // A second connection must see size/count changes even if there's no summary yet.
@@ -144,25 +146,14 @@ export const adjustAttachmentBytesSummary = (
     byteDelta,
     countDelta,
     deletedKeys: deletedKey !== undefined ? new Set([deletedKey]) : new Set(),
-    base: undefined,
   };
   summaryStateByTransaction.set(blobs.transaction, state);
   const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
   summaryRequest.onsuccess = () => {
     const summary: unknown = summaryRequest.result;
-    if (!isValidSummary(summary)) {
-      state.base = null;
-      return;
-    }
+    if (!isValidSummary(summary)) return;
     state.base = summary;
-    putSummaryQuotaSafe(
-      blobs,
-      summary.totalBytes + state.byteDelta,
-      summary.count + state.countDelta,
-      () => {
-        state.base = null;
-      }
-    );
+    writeAdjustedSummary(blobs, state);
   };
 };
 
@@ -179,7 +170,7 @@ export const readTotalBytesInTxn = async (ledgerStore: IDBObjectStore, blobs: ID
   };
 };
 
-export type AttachmentTotals = { totalBytes: number; count: number };
+type AttachmentTotals = { totalBytes: number; count: number };
 
 /** A paged scan is advisory: never persist it over a concurrent attachment write. */
 export const repairAttachmentBytesSummary = async (
@@ -190,31 +181,28 @@ export const repairAttachmentBytesSummary = async (
 ): Promise<void> => {
   if (revision === undefined || getAttachmentRevision(db) !== revision) return;
   try {
-    await new Promise<void>((resolve, reject) => {
-      const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
-      const blobs = txn.objectStore(ATTACHMENTS_STORE);
-      const summary = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
-      const stamp = blobs.get(ATTACHMENT_BYTES_STAMP_KEY);
-      const actualCount = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
-      actualCount.onsuccess = () => {
-        if (getAttachmentRevision(db) !== revision || actualCount.result !== count) return;
-        const currentStamp = getStamp(stamp.result);
-        if (currentStamp !== scannedStamp) return;
-        if (scannedStamp === undefined) {
-          // A quota failure may have dropped the stamp. Re-establish it, but don't trust
-          // a scan with no witness: another tab could have written while it was absent.
-          writeAttachmentBytesStamp(blobs);
-        } else if (
-          !isValidSummary(summary.result) ||
-          summary.result.totalBytes !== totalBytes ||
-          summary.result.count !== count
-        ) {
-          putSummaryQuotaSafe(blobs, totalBytes, count);
-        }
-      };
-      txn.oncomplete = () => resolve();
-      txn.onabort = () => reject(txn.error);
-    });
+    const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+    const blobs = txn.objectStore(ATTACHMENTS_STORE);
+    const summary = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
+    const stamp = blobs.get(ATTACHMENT_BYTES_STAMP_KEY);
+    const actualCount = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
+    actualCount.onsuccess = () => {
+      if (getAttachmentRevision(db) !== revision || actualCount.result !== count) return;
+      const currentStamp = getStamp(stamp.result);
+      if (currentStamp !== scannedStamp) return;
+      if (scannedStamp === undefined) {
+        // A quota failure may have dropped the stamp. Re-establish it, but don't trust
+        // a scan with no witness: another tab could have written while it was absent.
+        writeAttachmentBytesStamp(blobs);
+      } else if (
+        !isValidSummary(summary.result) ||
+        summary.result.totalBytes !== totalBytes ||
+        summary.result.count !== count
+      ) {
+        putSummaryQuotaSafe(blobs, totalBytes, count);
+      }
+    };
+    await transactionComplete(txn);
   } catch (error) {
     // The caller can still use the scanned total if a full disk prevents persisting it.
     if (!isQuotaExceededError(error)) throw error;

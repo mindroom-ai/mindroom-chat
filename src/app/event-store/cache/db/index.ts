@@ -106,11 +106,13 @@ export {
   runCacheEvictionIfOverBudget,
   clearRoomCachedContent,
   maybeScheduleEvictionCheck,
+  __resetEvictionForTests,
+} from './cacheEviction';
+export {
   setEvictionProtectedRoomIds,
   getEvictionProtectedRoomIds,
   setEvictionDownloadingRoomIds,
-  __resetEvictionForTests,
-} from './cacheEviction';
+} from './cacheEvictionProof';
 
 export { EVICTION_TARGET_UTILIZATION, EVICTION_RECENT_OPEN_WINDOW_MS } from './cacheStoreSchema';
 

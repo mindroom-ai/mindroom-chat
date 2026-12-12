@@ -3,7 +3,6 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   disposeEvictionProofChannel,
-  getEvictionProof,
   invalidateEvictionProof,
   revokeEvictionSession,
 } from '../cacheEvictionProof';
@@ -68,11 +67,12 @@ it.each(['manual clear', 'automatic media eviction', 'automatic whole-room evict
           underPressure: false,
         });
       }
-      await vi.waitFor(() => expect(getEvictionProof(session)).toBeUndefined());
-      expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
-        bytesBefore: 0,
-        bytesAfter: 0,
-        underPressure: false,
+      await vi.waitFor(async () => {
+        expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({
+          bytesBefore: 0,
+          bytesAfter: 0,
+          underPressure: false,
+        });
       });
     } finally {
       otherTab.__resetEvictionForTests();

@@ -11,11 +11,15 @@ import { scaledPictureKey } from '../cacheStoreScaledPictures';
 import {
   ATTACHMENT_BYTES_STAMP_KEY,
   ATTACHMENT_BYTES_SUMMARY_KEY,
+  ATTACHMENT_REFERENCES_STORE,
   ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
+  ATTACHMENTS_STORE,
+  EVENTS_STORE,
+  META_STORE,
+  ROOM_LEDGER_STORE,
   ROOM_SCOPE,
+  THREAD_SUMMARIES_STORE,
 } from '../cacheStoreSchema';
-
-const { ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE } = store;
 
 const session = 'eviction-concurrency';
 const attachment = (id: string, size = 2000) => ({
@@ -23,11 +27,17 @@ const attachment = (id: string, size = 2000) => ({
   bytes: new ArrayBuffer(size),
   mimeType: 'image/png',
 });
+const storedAttachment = (id: string, size: number): store.CachedAttachmentRecord => ({
+  ...attachment(id, size),
+  byteLength: size,
+  essential: false,
+  storedAt: 1,
+  lastAccessedAt: 1,
+});
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   store.resetCacheStoreForTesting();
-  store.__resetEvictionForTests();
 });
 afterEach(() => {
   store.__resetEvictionForTests();
@@ -172,9 +182,9 @@ it.each(['same', 'second'] as const)(
     const writer =
       connection === 'same' ? reader : await requestResult(indexedDB.open(reader.name));
     const deleted = beforeFirstMediaBatch(reader, () => {
-      const tx = writer.transaction([store.EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+      const tx = writer.transaction([EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
       const done = transactionComplete(tx);
-      const events = tx.objectStore(store.EVENTS_STORE);
+      const events = tx.objectStore(EVENTS_STORE);
       const ledger = tx.objectStore(ROOM_LEDGER_STORE);
       const tracker = createLedgerTracker(roomId);
       const key = store.buildEventCacheKey(roomId, ROOM_SCOPE, '$text');
@@ -275,13 +285,9 @@ it('preserves optional media when a second connection shrinks a scaled picture b
   await store.putCachedAttachment(session, blob, { roomId: 'media-room' });
   const reader = (await store.openCacheStore(session))!;
   const scaled = {
-    ...attachment('picture', 4000),
+    ...storedAttachment('picture', 4000),
     mxcUri: scaledPictureKey('mxc://test/picture'),
-    byteLength: 4000,
-    essential: false,
-    storedAt: 1,
-    lastAccessedAt: 1,
-  } satisfies store.CachedAttachmentRecord;
+  };
   const seed = reader.transaction(ATTACHMENTS_STORE, 'readwrite');
   seed.objectStore(ATTACHMENTS_STORE).put(scaled);
   await transactionComplete(seed);
@@ -336,20 +342,11 @@ it('keeps tracking volatile protection when an older eviction finishes', async (
 
 it('pages legacy seeding and media planning across equal index keys, allowing thread IO and bounded deletes', async () => {
   const db = (await store.openCacheStore(session))!;
-  await new Promise<void>((resolve, reject) => {
-    const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
-    for (let i = 0; i < 520; i += 1) {
-      txn.objectStore(ATTACHMENTS_STORE).put({
-        ...attachment(`a-${String(i).padStart(3, '0')}`, 10),
-        byteLength: 10,
-        essential: false,
-        storedAt: 1,
-        lastAccessedAt: 1,
-      } satisfies store.CachedAttachmentRecord);
-    }
-    txn.oncomplete = () => resolve();
-    txn.onabort = () => reject(txn.error);
-  });
+  const txn = db.transaction(ATTACHMENTS_STORE, 'readwrite');
+  for (let i = 0; i < 520; i += 1) {
+    txn.objectStore(ATTACHMENTS_STORE).put(storedAttachment(`a-${String(i).padStart(3, '0')}`, 10));
+  }
+  await transactionComplete(txn);
   const keyCursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor');
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 5200 });
   expect(
@@ -411,11 +408,7 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
   let saved: Promise<[boolean, store.CacheAttachmentWriteStatus, void]> | undefined;
   vi.spyOn(db, 'transaction').mockImplementation((names, mode, options) => {
     const txn = transaction(names, mode, options);
-    if (
-      !saved &&
-      mode === 'readwrite' &&
-      txn.objectStoreNames.contains(store.THREAD_SUMMARIES_STORE)
-    ) {
+    if (!saved && mode === 'readwrite' && txn.objectStoreNames.contains(THREAD_SUMMARIES_STORE)) {
       // The clear owns the stores but has not yet read protection or revoked the lease.
       saved = Promise.all([
         saveThread(roomId, '$stale', 2),
@@ -441,45 +434,36 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
 it('plans and guards media eviction without reading thread snapshots for recency', async () => {
   const roomId = 'large-cold-room';
   const db = (await store.openCacheStore(session))!;
-  await new Promise<void>((resolve, reject) => {
-    const txn = db.transaction(
-      [META_STORE, ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE],
-      'readwrite'
-    );
-    const meta = txn.objectStore(META_STORE);
-    for (let i = 0; i < 1024; i += 1) {
-      const scope = `$root-${i}`;
-      meta.put({
-        metaKey: store.buildMetaKey(roomId, scope),
-        roomId,
-        scope,
-        rootEvent: { event_id: scope, content: { body: 'cached snapshot' } },
-        updatedAt: 1,
-        lastOpenedTs: 1,
-      } satisfies store.CachedMetaRecord);
-    }
-    for (let i = 0; i < 160; i += 1) {
-      const blob = attachment(`cold-${i}`, 10);
-      txn.objectStore(ATTACHMENTS_STORE).put({
-        ...blob,
-        byteLength: 10,
-        essential: false,
-        storedAt: 1,
-        lastAccessedAt: 1,
-      } satisfies store.CachedAttachmentRecord);
-      txn.objectStore(ATTACHMENT_REFERENCES_STORE).put({
-        referenceKey: blob.mxcUri,
-        roomId,
-        mxcUri: blob.mxcUri,
-        byteLength: 10,
-        status: 'cached',
-        essential: false,
-        updatedAt: 1,
-      } satisfies store.CachedAttachmentReferenceRecord);
-    }
-    txn.oncomplete = () => resolve();
-    txn.onabort = () => reject(txn.error);
-  });
+  const txn = db.transaction(
+    [META_STORE, ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE],
+    'readwrite'
+  );
+  const meta = txn.objectStore(META_STORE);
+  for (let i = 0; i < 1024; i += 1) {
+    const scope = `$root-${i}`;
+    meta.put({
+      metaKey: store.buildMetaKey(roomId, scope),
+      roomId,
+      scope,
+      rootEvent: { event_id: scope, content: { body: 'cached snapshot' } },
+      updatedAt: 1,
+      lastOpenedTs: 1,
+    } satisfies store.CachedMetaRecord);
+  }
+  for (let i = 0; i < 160; i += 1) {
+    const blob = storedAttachment(`cold-${i}`, 10);
+    txn.objectStore(ATTACHMENTS_STORE).put(blob);
+    txn.objectStore(ATTACHMENT_REFERENCES_STORE).put({
+      referenceKey: blob.mxcUri,
+      roomId,
+      mxcUri: blob.mxcUri,
+      byteLength: 10,
+      status: 'cached',
+      essential: false,
+      updatedAt: 1,
+    } satisfies store.CachedAttachmentReferenceRecord);
+  }
+  await transactionComplete(txn);
   await store.runCacheEvictionIfOverBudget(session);
 
   const metaReads = vi.spyOn(IDBObjectStore.prototype, 'getAll');
@@ -582,27 +566,9 @@ it('coalesces a proof invalidated during planning into one follow-up for all cal
   let overlapping: Promise<unknown> | undefined;
   // Flip protection after the planner has already classified the page, but before it can
   // install the proof. A stale proof would hide the newly evictable blob for ten minutes.
-  const original = IDBIndex.prototype.getAll;
-  vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(function getAll(
-    this: IDBIndex,
-    ...args: Parameters<IDBIndex['getAll']>
-  ) {
-    const req = original.apply(this, args);
-    if (
-      this.objectStore.name === ATTACHMENT_REFERENCES_STORE &&
-      this.objectStore.transaction.mode === 'readonly'
-    ) {
-      this.objectStore.transaction.addEventListener(
-        'complete',
-        () => {
-          if (overlapping) return;
-          store.setEvictionProtectedRoomIds([]);
-          overlapping = store.runCacheEvictionIfOverBudget(session);
-        },
-        { once: true }
-      );
-    }
-    return req;
+  afterFirstMediaPage(() => {
+    store.setEvictionProtectedRoomIds([]);
+    overlapping = store.runCacheEvictionIfOverBudget(session);
   });
   const result = await store.runCacheEvictionIfOverBudget(session);
   expect(await overlapping).toBe(result);
