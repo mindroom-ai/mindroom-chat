@@ -36,6 +36,9 @@ describe('threadCacheCoverage', () => {
     const coverage = buildThreadCacheCoverage({
       eventCount: 3,
       backwardToken: 'tok',
+      relationSnapshotComplete: true,
+      snapshotComplete: false,
+      tailLoaded: true,
     });
 
     expect(hasThreadCacheBackwardGap(coverage)).toBe(true);

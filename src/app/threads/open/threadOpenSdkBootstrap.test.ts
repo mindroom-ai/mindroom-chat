@@ -313,6 +313,7 @@ describe('runThreadOpenSdkBootstrap', () => {
           return hasForwardGap ? 'newer' : null;
         },
       };
+      const detached = { ...timeline, getEvents: () => [root] };
       const thread = {
         id: '$root',
         rootEvent: root,
@@ -324,6 +325,7 @@ describe('runThreadOpenSdkBootstrap', () => {
         },
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => timeline,
+          getTimelines: () => (hasForwardGap ? [detached, timeline] : [timeline]),
         }),
       };
       const room = makeRoom({ liveEvents: [root], threads: [thread] });
