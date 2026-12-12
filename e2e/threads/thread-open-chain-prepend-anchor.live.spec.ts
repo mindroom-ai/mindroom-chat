@@ -122,12 +122,27 @@ const openThreadWithHeldHistory = async (page: Page, tallRoot = false) => {
   }
 };
 
-const reachRoot = async (page: Page, latestReply: ReturnType<Page['locator']>, offset: number) => {
-  // Use a trusted scroll to cancel the opening pin and let the virtual range reach the root.
+const wheelAwayFromLatest = async (page: Page, latestReply: ReturnType<Page['locator']>) => {
+  // Use a trusted scroll to cancel the opening pin.
   await latestReply.hover();
-  await page.mouse.wheel(0, -100_000);
-  await expect.poll(async () => (await readViewport(page)).scrollTop).toBe(0);
-  if (offset) await readViewport(page, offset);
+  await page.mouse.wheel(0, -1300);
+  let lastScrollTop = Number.NaN;
+  await expect
+    .poll(async () => {
+      const { bottomGap, scrollTop } = await readViewport(page);
+      const settled = bottomGap > 100 && scrollTop === lastScrollTop;
+      lastScrollTop = scrollTop;
+      return settled;
+    })
+    .toBe(true);
+};
+
+const reachRoot = async (page: Page, latestReply: ReturnType<Page['locator']>, offset: number) => {
+  await wheelAwayFromLatest(page, latestReply);
+  // WebKit can cap the wheel movement. Once the gesture released the pin, place the
+  // scroller at the intended root offset without depending on a platform's wheel distance.
+  await readViewport(page, offset);
+  await expect.poll(async () => (await readViewport(page)).scrollTop).toBe(offset);
 };
 
 const waitForWholeThread = async (page: Page) => {
@@ -181,6 +196,7 @@ test.describe('thread open chain keeps an unpinned reader in place', { tag: '@we
 
   test('activating the inline Load Older boundary keeps the reader’s reply in place', async ({
     page,
+    browserName,
   }) => {
     const diagnostics = attachBrowserDiagnostics(page);
     const { latestReply, whileHeld, rootId } = await openThreadWithHeldHistory(page);
@@ -188,7 +204,8 @@ test.describe('thread open chain keeps an unpinned reader in place', { tag: '@we
     const anchor = await whileHeld(async () => {
       // Find suspends scroll-driven loading while we reach the now-inline control. Keep it
       // open for the geometry comparison so opening the search bar isn't part of the delta.
-      await page.keyboard.press('ControlOrMeta+f');
+      // Desktop Safari advertises macOS even on a Linux runner.
+      await page.keyboard.press(browserName === 'webkit' ? 'Meta+f' : 'ControlOrMeta+f');
       await expect(page.getByRole('search', { name: 'Find in conversation' })).toBeVisible();
       await reachRoot(page, latestReply, 0);
       const chip = page.getByRole('button', { name: 'Load Older Messages', exact: true });
@@ -208,17 +225,7 @@ test.describe('thread open chain keeps an unpinned reader in place', { tag: '@we
     const { latestReply, whileHeld, rootId } = await openThreadWithHeldHistory(page);
 
     const anchor = await whileHeld(async () => {
-      await latestReply.hover();
-      await page.mouse.wheel(0, -1300);
-      let lastScrollTop = Number.NaN;
-      await expect
-        .poll(async () => {
-          const { bottomGap, scrollTop } = await readViewport(page);
-          const settled = bottomGap > 100 && scrollTop === lastScrollTop;
-          lastScrollTop = scrollTop;
-          return settled;
-        })
-        .toBe(true);
+      await wheelAwayFromLatest(page, latestReply);
       return visibleReply(page, rootId);
     });
     await waitForWholeThread(page);
