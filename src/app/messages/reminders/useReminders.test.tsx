@@ -218,6 +218,34 @@ it('retains the working Matrix-only sibling for mounted and reopened consumers',
   expect(sendB).toHaveBeenCalledOnce();
 });
 
+it('switches to a healthy Matrix-only sibling when a previously available room fails', async () => {
+  vi.useFakeTimers();
+  const { client, route: roomA, send: sendA, wrapper } = fixture();
+  const { route: roomB, send: sendB } = matrixRoute('matrix-peer:!sibling:example.org');
+  const candidates = [roomA, roomB];
+  sendA
+    .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    .mockRejectedValue(new MindroomServerError('No trusted Matrix HTTP peer answered', 0));
+  sendB.mockResolvedValue(new Response(null, { status: 200 }));
+
+  const { result } = renderHook(() => useRemindersRoute(candidates), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  expect(result.current).toEqual({ route: roomA, availability: 'available' });
+  expect(sendA).toHaveBeenCalledOnce();
+  expect(sendB).not.toHaveBeenCalled();
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ['reminders'] });
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(sendB).toHaveBeenCalledOnce();
+  expect(result.current).toEqual({ route: roomB, availability: 'available' });
+
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  expect(sendA).toHaveBeenCalledTimes(2);
+  expect(sendB).toHaveBeenCalledOnce();
+});
+
 it('does not try sibling carriers after a Matrix-only backend confirms it lacks reminders', async () => {
   const { route: roomA, send: sendA, wrapper } = fixture();
   const { route: roomB, send: sendB } = matrixRoute('matrix-peer:!sibling:example.org');

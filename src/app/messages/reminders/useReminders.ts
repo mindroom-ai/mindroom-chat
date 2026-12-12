@@ -130,10 +130,12 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
   const states = active.map((route) =>
     client.getQueryState<ReminderAvailability>(probeKey(mx, route.key))
   );
-  const availableIndex = states.findIndex((state) => state?.data === 'available');
+  const availableIndex = states.findIndex(
+    (state) => state?.status === 'success' && state.data === 'available'
+  );
   const confirmedIndex =
     availableIndex === -1
-      ? states.findIndex((state) => state?.data === 'unsupported')
+      ? states.findIndex((state) => state?.status === 'success' && state.data === 'unsupported')
       : availableIndex;
   let tryNext = confirmedIndex === -1;
   const results = useQueries(
@@ -150,7 +152,8 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
         // Preserve a fresh positive answer as rooms load. A direct sign-in refusal says nothing
         // about the hybrid route, so that route must run its own probe instead.
         const seed =
-          directState?.data === 'available' &&
+          directState?.status === 'success' &&
+          directState.data === 'available' &&
           Date.now() - directState.dataUpdatedAt < PROBE_STALE_TIME
             ? { initialData: directState.data, initialDataUpdatedAt: directState.dataUpdatedAt }
             : {};
@@ -173,12 +176,15 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
     },
     client
   );
-  const available = results.findIndex(({ data }) => data === 'available');
-  if (available !== -1) return { route: active[available], availability: 'available' as const };
-  const unsupported = results.findIndex(({ data }) => data === 'unsupported');
-  if (unsupported !== -1)
-    return { route: active[unsupported], availability: 'unsupported' as const };
-  return { route: active[0], availability: undefined };
+  // A failed refetch can retain data. Use it only until a healthy probe answers.
+  const selected =
+    [
+      results.findIndex(({ status, data }) => status === 'success' && data === 'available'),
+      results.findIndex(({ status, data }) => status === 'success' && data === 'unsupported'),
+      results.findIndex(({ data }) => data === 'available'),
+      results.findIndex(({ data }) => data === 'unsupported'),
+    ].find((index) => index !== -1) ?? 0;
+  return { route: active[selected], availability: results[selected]?.data };
 }
 
 export function useRemindersAvailability(transport?: MindroomTransport) {
