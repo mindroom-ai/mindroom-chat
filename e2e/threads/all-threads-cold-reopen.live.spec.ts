@@ -38,6 +38,41 @@ function recordFrames(selector: string) {
   const counts: { text: string; label: string; width: number }[] = [];
   Object.assign(window, { reopenFrames: frames, reopenCounts: counts });
 
+  const writes: unknown[] = [];
+  Object.assign(window, { reopenWrites: writes });
+  const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  if (native?.set && native.get)
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      ...native,
+      set(this: Element, to: number) {
+        const from: unknown = native.get!.call(this);
+        native.set!.call(this, to);
+        if (from !== to && this.matches('[data-space-threads-list]')) {
+          const { top, bottom, width } = this.getBoundingClientRect();
+          writes.push({
+            from,
+            to,
+            actual: this.scrollTop,
+            top,
+            bottom,
+            width,
+            height: this.scrollHeight,
+            active: !this.closest('[aria-hidden="true"]'),
+            time: performance.now(),
+            stack: new Error().stack?.split('\n').slice(0, 4),
+          });
+        }
+      },
+    });
+  const observe = (event: Event) => {
+    const list = document.querySelector<HTMLElement>('[data-space-threads-list]');
+    const { target } = event;
+    if (list && target instanceof HTMLElement) {
+      const row = target.closest<HTMLElement>('[data-thread-root-id]');
+      writes.push({ time: performance.now(), type: event.type, tag: target.tagName, row: row?.dataset.threadRootId, scrollTop: list.scrollTop, height: list.scrollHeight, width: list.clientWidth, active: !list.closest('[aria-hidden="true"]') });
+    }
+  };
+  for (const type of ['scroll', 'pointerdown', 'pointerup', 'touchend', 'click', 'focusin', 'focusout']) addEventListener(type, observe, true);
   const sample = () => {
     const count = document.querySelector<HTMLElement>(
       '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-thread-count]'
@@ -287,6 +322,10 @@ test(
       const returned = beforeRefresh.at(-1)!;
       await test.info().attach('offline-return', {
         body: JSON.stringify(beforeRefresh, null, 2),
+        contentType: 'application/json',
+      });
+      await test.info().attach('return-writes', {
+        body: JSON.stringify(await cold.evaluate(() => (window as unknown as { reopenWrites: unknown[] }).reopenWrites), null, 2),
         contentType: 'application/json',
       });
       expect(beforeRefresh.map(({ width }) => width)).toEqual(beforeRefresh.map(() => first.width));
