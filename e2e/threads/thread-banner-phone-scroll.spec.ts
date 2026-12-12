@@ -27,7 +27,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 // The thread banner of a long, tagged thread with a pending scheduled task, on a phone (390 by
-// 844, touch) and on a desktop (1440 by 900), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
+// 844, touch) and on a desktop (1280 by 800), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE
 // names Playwright's WebKit, in WebKit:
 // - The title is readable beside the schedule: a title cut short has the whole line to itself,
 //   whether it is an AI summary or the start of the first message.
@@ -48,7 +48,7 @@ const PHONE: BrowserContextOptions = {
   hasTouch: true,
   isMobile: true,
 };
-const DESKTOP: BrowserContextOptions = { viewport: { width: 1440, height: 900 } };
+const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } };
 
 const SUMMARY = 'API rate limit change 415';
 const ROOT_BODY =
@@ -262,30 +262,33 @@ const titleLine = (title: Locator) =>
     const scheduledBox = scheduled?.getBoundingClientRect();
     return {
       shown: element.textContent ?? '',
-      whole: element.getAttribute('title') ?? '',
+      // ThreadContextBanner and ThreadRootTitle put the rename hint on the next line.
+      whole: (element.getAttribute('title') ?? '').split('\n')[0] ?? '',
       width: Math.round(titleBox.width),
       textWidth: element.scrollWidth,
+      height: Math.round(titleBox.height),
+      textHeight: element.scrollHeight,
       rowWidth: row.clientWidth,
       scheduledShown: !!scheduledBox && scheduledBox.width > 0,
       scheduledBesideTitle: !!scheduledBox && scheduledBox.top < titleBox.bottom - 1,
     };
   });
 
-/** A title cut short has its line to itself; the schedule goes to the next one. */
-const expectReadableTitle = async (title: Locator, where: string) => {
+/** A title on a phone, or one cut short, gets its own line before the schedule. */
+const expectReadableTitle = async (title: Locator, where: string, phone: boolean) => {
   const line = await titleLine(title);
-  console.log(`${where}: ${JSON.stringify(line)}`);
-  expect.soft(line.scheduledShown, `${where}: the schedule shows`).toBe(true);
   // CSS cuts an AI title with an ellipsis; the first message's title is cut at a word.
   const cut = line.textWidth > line.width + 1 || line.shown !== line.whole;
-  if (cut) {
+  console.log(`${where}: ${JSON.stringify({ ...line, cut })}`);
+  expect.soft(line.scheduledShown, `${where}: the schedule shows`).toBe(true);
+  if (cut || phone) {
     expect
-      .soft(line.scheduledBesideTitle, `${where}: "${line.shown}" is cut beside the schedule`)
+      .soft(line.scheduledBesideTitle, `${where}: the title has its own line before the schedule`)
       .toBe(false);
   }
 };
 
-const checkTitles = async (page: Page, world: World, label: string) => {
+const checkTitles = async (page: Page, world: World, label: string, phone: boolean) => {
   await openThread(page, world, world.rootId, lastReply);
   const summary = banner(page).locator('[data-thread-context-summary]');
   await expect(summary).toContainText(SUMMARY, { timeout: 60_000 });
@@ -293,7 +296,7 @@ const checkTitles = async (page: Page, world: World, label: string) => {
     timeout: 60_000,
   });
   await shot(page, `title-summary-${label}`);
-  await expectReadableTitle(summary, `${label} AI title`);
+  await expectReadableTitle(summary, `${label} AI title`, phone);
 
   await openThread(page, world, world.untitledId, 'Reply 1: the export');
   const rootTitle = banner(page).locator('[data-thread-context-root-title]');
@@ -304,7 +307,7 @@ const checkTitles = async (page: Page, world: World, label: string) => {
   // The first message's title is cut at a word after a layout.
   await page.waitForTimeout(500);
   await shot(page, `title-root-${label}`);
-  await expectReadableTitle(rootTitle, `${label} first-message title`);
+  await expectReadableTitle(rootTitle, `${label} first-message title`, phone);
 };
 
 /**
@@ -463,12 +466,17 @@ const checkToolLineTap = async (page: Page, world: World, label: string) => {
   await line.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await waitForRest(page);
   const at = await center(line);
+  const toolbar = line
+    .locator('xpath=ancestor::*[@data-message-id][1]')
+    .locator('[data-message-toolbar]');
   // Open the line and close it again: the finger rests where the line is.
   await page.touchscreen.tap(at.x, at.y);
   await expect(line).toHaveAttribute('aria-expanded', 'true');
+  await expect.soft(toolbar, `${label}: opening the tool line opens no toolbar`).toHaveCount(0);
   await page.touchscreen.tap(at.x, at.y);
   await expect(line).toHaveAttribute('aria-expanded', 'false');
   await page.waitForTimeout(400);
+  await expect.soft(toolbar, `${label}: closing the tool line opens no toolbar`).toHaveCount(0);
   const look = await lineLook(line);
   console.log(`${label} tool line after tap: ${JSON.stringify(look)}`);
   await shot(page, `tool-line-${label}`);
@@ -527,7 +535,7 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
   };
   const phone = await signIn(PHONE);
   try {
-    await checkTitles(phone.page, world, `${engine}-phone`);
+    await checkTitles(phone.page, world, `${engine}-phone`, true);
     await checkToolLineTap(phone.page, world, `${engine}-phone`);
     await checkScroll(phone.page, world, `${engine}-phone`, true);
   } finally {
@@ -535,7 +543,7 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
   }
   const desktop = await signIn(DESKTOP);
   try {
-    await checkTitles(desktop.page, world, `${engine}-desktop`);
+    await checkTitles(desktop.page, world, `${engine}-desktop`, false);
     await checkToolLineHover(desktop.page, world, `${engine}-desktop`);
     await checkScroll(desktop.page, world, `${engine}-desktop`, false);
   } finally {
