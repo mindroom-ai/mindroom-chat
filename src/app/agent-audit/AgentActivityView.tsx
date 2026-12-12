@@ -73,8 +73,13 @@ export function AgentActivityView() {
         {originNotice[origin.status]}
       </p>
     );
-  // Keep drafts and action selections inside their account.
-  return <AgentActivityFeed key={origin.userId} origin={origin} />;
+  // Never carry filters or pending text to another account or backend.
+  return (
+    <AgentActivityFeed
+      key={JSON.stringify([origin.userId, origin.selectedOrigin])}
+      origin={origin}
+    />
+  );
 }
 
 function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAuditOrigin> }) {
@@ -96,10 +101,8 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
   const [selected, setSelected] = useState<{
     action: AgentAction;
     opener: HTMLElement;
-    transportKey?: string;
   }>();
   const { transport, userId } = origin;
-  if (selected && selected.transportKey !== transport?.key) setSelected(undefined);
   const { agent_name: agentName, q } = draft;
   useEffect(() => {
     const timer = window.setTimeout(() => setText({ agent_name: agentName, q }), TEXT_DEBOUNCE_MS);
@@ -149,9 +152,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
               <button
                 type="button"
                 className={css.ActionRow}
-                onClick={(event) =>
-                  setSelected({ action, opener: event.currentTarget, transportKey: transport?.key })
-                }
+                onClick={(event) => setSelected({ action, opener: event.currentTarget })}
               >
                 <span className={css.ActionText}>
                   <strong>{action.summary}</strong>
@@ -199,7 +200,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           )}
         </div>
       )}
-      {selected && selected.transportKey === transport?.key && (
+      {selected && (
         <AgentActionDetailModal
           key={selected.action.action_id}
           action={selected.action}

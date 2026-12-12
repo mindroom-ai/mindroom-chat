@@ -10,20 +10,25 @@ import type { UseProviderUsageResult } from '../usage/useProviderUsage';
 import { UsagePage } from '../usage/UsagePage';
 import { action, page, roomId, userId } from './agentAudit.test.shared';
 
+const serverA = 'https://audit.example.test';
+const serverB = 'https://second-audit.example.test';
 const mocks = vi.hoisted(() => ({
-  send: vi.fn<(path: string) => Promise<Response>>(),
+  send: vi.fn<(path: string, origin: string) => Promise<Response>>(),
+  urls: [] as string[],
   usage: {} as UseProviderUsageResult,
 }));
 vi.mock('../usage/useProviderUsage', () => ({ useProviderUsage: () => mocks.usage }));
 vi.mock('../computer/useComputerApiUrl', () => ({
   useComputerApiUrls: () => ({
-    urls: ['https://audit.example.test'],
+    urls: mocks.urls,
     pending: false,
     unavailable: false,
   }),
 }));
 vi.mock('../computer/clientSessions', () => ({
-  clientSessions: () => ({ send: mocks.send }),
+  clientSessions: (_mx: unknown, origin: string) => ({
+    send: (path: string) => mocks.send(path, origin),
+  }),
 }));
 vi.mock('../ui/page/Page', () => ({
   Page: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -52,14 +57,16 @@ const renderUsage = () => {
     makeRoom('!invite:example.test', 'Invite', 'invite'),
     makeRoom('!space:example.test', 'Space', 'join', true),
   ]);
-  render(
+  const client = new QueryClient();
+  const usagePage = () => (
     <MatrixClientProvider value={mx}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <UsagePage />
       </QueryClientProvider>
     </MatrixClientProvider>
   );
-  return mx;
+  const { rerender } = render(usagePage());
+  return { mx, rerender: () => rerender(usagePage()) };
 };
 const switchTo = (name: string) =>
   fireEvent.click(
@@ -68,6 +75,7 @@ const switchTo = (name: string) =>
 
 beforeEach(() => {
   mocks.send.mockReset().mockImplementation(async () => page([action]));
+  mocks.urls = [serverA];
   mocks.usage = {
     status: 'unavailable',
     available: false,
@@ -147,7 +155,7 @@ it('shows the older-server message for endpoint 404 without replacing provider u
 it.each(['leaves', 'is deleted'] as const)(
   'clears the selected room from the picker and query when it %s',
   async (change) => {
-    const mx = renderUsage();
+    const { mx } = renderUsage();
     switchTo('Agent Activity');
     await screen.findByRole('button', { name: /Read the checklist/ });
     const picker = screen.getByRole('combobox', { name: 'Room' });
@@ -190,4 +198,48 @@ it('blocks invalid date ranges and applies text filters on Enter', async () => {
   fireEvent.keyDown(input, { key: 'Enter' });
   await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(4));
   expect(mocks.send.mock.lastCall?.[0]).toContain('q=checklist');
+});
+
+it('does not send applied or pending filters to a new origin after server discovery changes', async () => {
+  const requestsTo = (server: string) =>
+    mocks.send.mock.calls
+      .filter(([, origin]) => origin === server)
+      .map(([path]) => Object.fromEntries(new URL(path, server).searchParams));
+  vi.useFakeTimers();
+  try {
+    mocks.urls = [serverA, serverB];
+    const { rerender } = renderUsage();
+    switchTo('Agent Activity');
+    expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
+      'value',
+      serverA
+    );
+    fireEvent.change(screen.getByRole('combobox', { name: 'Room' }), { target: { value: roomId } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Agent name' }), {
+      target: { value: 'Workshop helper' },
+    });
+    const search = screen.getByRole('searchbox', { name: 'Search activity' });
+    fireEvent.change(search, { target: { value: 'checklist' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(requestsTo(serverA).at(-1)).toEqual({
+      limit: '50',
+      room_id: roomId,
+      agent_name: 'Workshop helper',
+      q: 'checklist',
+    });
+
+    fireEvent.change(search, { target: { value: 'pending draft' } });
+    mocks.urls = [serverB, serverA];
+    rerender();
+    expect(screen.getByRole('combobox', { name: 'MindRoom server' })).toHaveProperty(
+      'value',
+      serverB
+    );
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(requestsTo(serverB)).toEqual([{ limit: '50' }]);
+    expect(screen.getByRole('searchbox', { name: 'Search activity' })).toHaveProperty('value', '');
+  } finally {
+    vi.useRealTimers();
+  }
 });
