@@ -343,6 +343,22 @@ describe('useCompactScrollFallback', () => {
     expect(view.scrollTop).toBe(250);
   });
 
+  it('does not turn a moving viewport into a scroll inside the thread list', () => {
+    const ids = ['$c', '$b', '$a'];
+    const { view, moveView, show, writes } = list(ids, 150);
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }),
+      { initialProps: { rows: ids } }
+    );
+    moveView(-240);
+    rerender({ rows: [...ids] });
+    expect(writes).toEqual([]);
+    const refreshed = ['$d', ...ids];
+    show(refreshed);
+    rerender({ rows: refreshed });
+    expect(writes).toEqual([250]);
+  });
+
   it('starts from the Back placement after Activity reconnects', () => {
     const ids = ['$c', '$b', '$a'];
     const { view, show, writes } = list(ids, 150);
