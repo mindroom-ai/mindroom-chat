@@ -1,24 +1,14 @@
 import { useEffect, useMemo, useReducer } from 'react';
-import { Direction, MatrixEvent, Room } from 'matrix-js-sdk';
+import { Direction, type MatrixEvent, type Thread } from 'matrix-js-sdk';
 import { observeActiveThreadSyncGaps } from '../threads/open/activeThreadSyncGaps';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { useThreadRenderState } from './useThreadRenderState';
 
-export type UseThreadTimelineStateOptions = {
-  room: Room;
-  threadId?: string;
-  onSyncGapRecovered?: (thread: NonNullable<ReturnType<Room['getThread']>>) => void;
-  threadInitialCacheHydrated: boolean;
-  threadInitialSdkLoaded?: boolean;
-  /** The open holds its first paint: no rows yet. */
-  threadFirstPaintHeld?: boolean;
-  timelineRevision?: number;
-  debugTraceId?: string;
-  /** A fork's parent messages up to its fork point, shown before its own. */
-  prefixEvents?: MatrixEvent[];
-  /** A fork draft's fork point, where the rows end. */
-  forkAt?: string;
-  ignoredUsersSet?: ReadonlySet<string>;
+export type UseThreadTimelineStateOptions = Omit<
+  Parameters<typeof useThreadRenderState>[0],
+  'thread' | 'roomTimelineSet' | 'threadTimelineSet'
+> & {
+  onSyncGapRecovered?: (thread: Thread) => void;
 };
 
 export const useThreadTimelineState = ({
@@ -84,7 +74,6 @@ export const useThreadTimelineState = ({
     ...threadRenderState,
     canPaginateThreadBack,
     canPaginateThreadFront,
-    roomTimelineSet,
     thread,
     threadBackwardPaginationToken,
     threadEventMap,

@@ -139,13 +139,13 @@ export const planThreadHistoryAnchor = (options: Options) => {
     // original position. Resume the search at that position, not necessarily on the same row.
     for (let i = index; i <= prependIndex; i += 1) {
       if (
-        !newlyCollapsed(measurements[i]!.key) &&
-        !(i === prependIndex && (collapsing(prependAnchor) || reheaderedKeys.has(prependAnchor)))
-      )
-        continue;
-      index = prependIndex;
-      relatedFold = true;
-      break;
+        newlyCollapsed(measurements[i]!.key) ||
+        (i === prependIndex && (collapsing(prependAnchor) || reheaderedKeys.has(prependAnchor)))
+      ) {
+        index = prependIndex;
+        relatedFold = true;
+        break;
+      }
     }
   }
 

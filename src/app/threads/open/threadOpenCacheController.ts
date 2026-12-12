@@ -9,7 +9,7 @@ import to from 'await-to-js';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import {
-  getLinkedTimelines,
+  getFirstLinkedTimeline,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import { reconcileThreadBackwardPagination } from '../../event-store/timeline/threadPaginationUtils';
@@ -26,16 +26,17 @@ import {
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import { readSdkBackwardToken } from '../../event-store/sdk/threadBootstrapSdk';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 
-export type ThreadCacheRuntime = {
+type ThreadCacheRuntime = {
   mx: MatrixClient;
   room: Room;
   sessionId: string;
   debugTraceId?: string;
-  isCurrentThread: (threadId: string) => boolean;
+  isCurrentThread: () => boolean;
 };
 export const hydrateThreadFromCache = async (
   { mx, room, sessionId, debugTraceId, isCurrentThread }: ThreadCacheRuntime,
@@ -50,15 +51,11 @@ export const hydrateThreadFromCache = async (
     sessionId,
     roomId: room.roomId,
     threadId: expectedThreadId,
-    // ISSUE-207 PR #72 review (greptile P2): paint-time cache reads
-    // use the interactive batch bound. `prefetchDepth` (default
-    // 10_000) governs only the BACKGROUND deep-history job — using
-    // it here paged thousands of IDB records into memory before
-    // first paint on deep threads.
+    // Use the interactive batch bound for first paint; deep-history depth is background-only.
     limit: THREAD_BATCH_SIZE,
     maxPages: MAX_THREAD_FETCH_ITERATIONS,
     mapEvent: createPreferLiveEventMapper(room, mapper),
-    shouldContinue: () => isCurrentThread(expectedThreadId),
+    shouldContinue: isCurrentThread,
     onPage: (page, pageIndex, snapshot) => {
       logTimelineDebug(debugTraceId, 'thread-cache-hydrate-page', {
         beforeToken: page.beforeToken ?? null,
@@ -80,13 +77,10 @@ export const hydrateThreadFromCache = async (
   const cachedRelationSnapshotComplete = cachedPage.relationSnapshotComplete === true;
   const tailLoaded = cachedPage.tailLoaded === true;
 
-  if (!isCurrentThread(expectedThreadId)) return undefined;
+  if (!isCurrentThread()) return undefined;
 
   const cachedEvents = cachedSnapshot.events;
-  const liveRootMatrixEvent =
-    room.getThread(expectedThreadId)?.rootEvent ??
-    room.findEventById(expectedThreadId) ??
-    undefined;
+  const liveRootMatrixEvent = getThreadRootCandidate(room, expectedThreadId) ?? undefined;
   const cachedRootMatrixEvent =
     cachedEvents.find((mEvent) => mEvent.getId() === expectedThreadId) ?? undefined;
   const authoritativeExpectedReplyCount = getAuthoritativeCachedThreadReplyCount({
@@ -97,8 +91,6 @@ export const hydrateThreadFromCache = async (
   const snapshotComplete = isCompleteCachedThreadSnapshot({
     room,
     threadId: expectedThreadId,
-    rootEvent: liveRootMatrixEvent,
-    cachedRootEvent: cachedRootMatrixEvent,
     cachedEvents,
     beforeToken: cachedPage.beforeToken,
     hasMoreBefore: cachedPage.hasMoreBefore,
@@ -127,12 +119,7 @@ export const hydrateThreadFromCache = async (
     tailLoaded,
     threadId: expectedThreadId,
   });
-  // ISSUE-207 P5-GATE-FIX v2 (AC2 instance-race): expose the exact
-  // MatrixEvent instances the render layer just received via
-  // `setSupplementalThreadEvents`. These cached clones can render
-  // before SDK bootstrap finishes, so the reconciler must apply
-  // `makeReplaced`/`makeRedacted` against them (not fresh remaps)
-  // for the repair to become visible. See engine/reconciler.ts.
+  // Reconcile edits and redactions on the same event instances the reader sees, not fresh remaps.
   return {
     cacheCoverage,
     events: cachedPage.events,
@@ -142,7 +129,7 @@ export const hydrateThreadFromCache = async (
     hydratedRootEvent: cachedRootMatrixEvent,
   };
 };
-export type ThreadLatestSlice = {
+type ThreadLatestSlice = {
   events: MatrixEvent[];
   hasMoreCachedBack?: boolean;
   confirmedBackwardStart?: EventTimeline;
@@ -182,9 +169,8 @@ export const refreshLatestThreadSlice = async (
     if (shouldAbortRefresh()) return undefined;
 
     const live = threadTimelineSet.getLiveTimeline();
-    const linkedTimelines = getLinkedTimelines(live);
-    const firstTimeline = linkedTimelines[0];
-    if (!firstTimeline?.getPaginationToken(Direction.Backward)) break;
+    const firstTimeline = getFirstLinkedTimeline(live, Direction.Backward);
+    if (!firstTimeline.getPaginationToken(Direction.Backward)) break;
 
     const signal = mx.getBackgroundAbortSignal?.();
     const [err, didPaginate] = await to(
@@ -208,7 +194,7 @@ export const refreshLatestThreadSlice = async (
   const allEvents = getThreadTimelineEvents(currentThread);
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const live = threadTimelineSet.getLiveTimeline();
-  const firstThreadTimeline = getLinkedTimelines(live)[0];
+  const firstThreadTimeline = getFirstLinkedTimeline(live, Direction.Backward);
   const sdkBackwardToken = readSdkBackwardToken(
     currentThread,
     firstThreadTimeline,
@@ -239,11 +225,9 @@ export const refreshLatestThreadSlice = async (
   }
 
   let hasMoreCachedBack: boolean | undefined;
-  if (firstThreadTimeline) {
-    reconcileThreadBackwardPagination(firstThreadTimeline, backwardToken, (value) => {
-      hasMoreCachedBack = value;
-    });
-  }
+  reconcileThreadBackwardPagination(firstThreadTimeline, backwardToken, (value) => {
+    hasMoreCachedBack = value;
+  });
 
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-complete', {
     snapshotComplete,

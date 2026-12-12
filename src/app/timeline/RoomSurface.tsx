@@ -376,10 +376,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     () => viewportApiRef.current?.isFollowing(scrollRef.current, latestAtTopRef.current),
     [latestAtTopRef]
   );
-  const isViewportFollowing = useCallback(
-    () => readViewportFollowing() ?? false,
-    [readViewportFollowing]
-  );
 
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
   const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
@@ -473,7 +469,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     timeline,
     rebuildTimeline: buildInitialTimeline,
     setTimeline: setRelinkedTimeline,
-    isViewportAtBottomNow: isViewportFollowing,
+    isViewportAtBottomNow: readViewportFollowing,
     scrollToBottomRef,
   });
   const handleRoomRefresh = useCallback(

@@ -214,9 +214,9 @@ describe('LiveReplyStore', () => {
     store.ingest(ROOM, AGENT, append(3, 'Hello!', '?'), 1300);
     store.ingest('!other:example', AGENT, snapshot(0, 'Other'), 1000);
 
-    expect(store.frameCount(ROOM)).toBe(2);
-    expect(store.frameCount('!other:example')).toBe(1);
-    expect(store.frameCount('!quiet:example')).toBe(0);
+    expect(store.frameCountFor(ROOM)).toBe(2);
+    expect(store.frameCountFor('!other:example')).toBe(1);
+    expect(store.frameCountFor('!quiet:example')).toBe(0);
   });
 
   it('reports only applied frames for replies drawn by the surface', () => {

@@ -26,7 +26,7 @@ export const useRoomTimelineResetRelink = ({
   timeline: Timeline;
   rebuildTimeline: () => Timeline;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
-  isViewportAtBottomNow: () => boolean;
+  isViewportAtBottomNow: () => boolean | undefined;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
 }): void => {
   const viewRef = useRef({ threadId, eventId, timeline });

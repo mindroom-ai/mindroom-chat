@@ -95,11 +95,7 @@ export const useRoomCacheHydrationController = ({
       const hydrationSnapshot = await loadLatestRoomCacheHydrationSnapshot({
         sessionId,
         roomId: room.roomId,
-        // ISSUE-207 PR #72 review (greptile P2): paint-time hydration
-        // reads the interactive bound, not `prefetchDepth` (default
-        // 10_000, which scanned/materialized thousands of IDB records
-        // before first paint). Background depth belongs to the
-        // deep-history job alone.
+        // Use the interactive batch bound for first paint; deep-history depth is background-only.
         limit: ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE,
         loadedEvents: loadedRoomEvents,
         mapEvent: mapCachedEvent,
@@ -238,13 +234,10 @@ export const useRoomCacheHydrationController = ({
         });
       })
       .finally(() => {
+        // Initial cache hydration settles independently of the engine's deep-history job.
         if (isCurrent()) {
           setRoomInitialCacheHydratedKey(room.roomId);
         }
-        // ISSUE-207 P4.3: the old preload-done bookkeeping (used to
-        // clear the eagerPreloading state when re-entering a room)
-        // is gone with `useRoomEagerPreload`. Deep history now runs
-        // in the engine's scheduler and does not gate rendering.
       });
     return () => {
       cancelled = true;

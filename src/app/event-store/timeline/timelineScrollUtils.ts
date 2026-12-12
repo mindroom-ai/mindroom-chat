@@ -60,17 +60,15 @@ export const isScrollNearBottom = ({
 
 export const TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX = 2;
 
-export const isScrollAtFollowBottom = ({
-  scrollHeight,
-  scrollTop,
-  clientHeight,
-}: ScrollNearBottomOpts): boolean =>
-  scrollHeight - scrollTop - clientHeight <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
-
 export const isAtLatestEdge = (scroll: ScrollNearBottomOpts, latestAtTop = false): boolean =>
   latestAtTop
     ? scroll.scrollTop <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX
-    : isScrollAtFollowBottom(scroll);
+    : isScrollNearBottom({
+        scrollHeight: scroll.scrollHeight,
+        scrollTop: scroll.scrollTop,
+        clientHeight: scroll.clientHeight,
+        thresholdPx: TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
+      });
 
 export const shouldAutoScrollThreadOnLiveEvent = ({
   relationType,

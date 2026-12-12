@@ -16,7 +16,7 @@ export const hasLoadedFirstThreadPage = (
 export const readSdkBackwardToken = (
   thread: Thread,
   first: EventTimeline | undefined,
-  paginated = false
+  paginated: boolean
 ): string | null | undefined =>
   first?.getPaginationToken(Direction.Backward) ??
   (first && (paginated || hasLoadedFirstThreadPage(thread)) ? null : undefined);

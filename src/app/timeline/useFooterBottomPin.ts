@@ -28,18 +28,15 @@ export function useFooterBottomPin(
     let inset = probe.offsetHeight;
     let viewHeight = scroll.clientHeight;
     let viewWidth = scroll.getBoundingClientRect().width;
-    // Read before the sizes change: once they have, the gap they open is not the reader's.
-    let geometry = {
+    const readGeometry = (height?: number) => ({
       scrollTop: scroll.scrollTop,
       scrollHeight: scroll.scrollHeight,
-      clientHeight: viewHeight,
-    };
+      clientHeight: height ?? scroll.clientHeight,
+    });
+    // Read before the sizes change: once they have, the gap they open is not the reader's.
+    let geometry = readGeometry(viewHeight);
     const capture = () => {
-      geometry = {
-        scrollTop: scroll.scrollTop,
-        scrollHeight: scroll.scrollHeight,
-        clientHeight: scroll.clientHeight,
-      };
+      geometry = readGeometry();
     };
     const follows = () => bottomFollow?.isFollowing(geometry) ?? isAtLatestEdge(geometry);
     const onScroll = () => {

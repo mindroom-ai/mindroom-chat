@@ -535,33 +535,6 @@ const finishSmoothBottomPin = (scrollArea: HTMLElement, wanted: () => boolean) =
 const useBottomPinRequests = (o: Options) => {
   const seenCountRef = useRef(o.scrollToBottomRef.current.count);
   const guardRef = useLatestRef(o.shouldApplyThreadBottomPin);
-  const applyPin = (count: number, smooth: boolean) => {
-    seenCountRef.current = count;
-    const scrollArea = o.scrollRef.current;
-    if (!scrollArea) return;
-    const latestAtTop = !!o.latestAtTopRef?.current;
-    // A rewrap can ask for a pin just before a later row report holds the old sizer.
-    // If measurement already pinned the true end, don't scroll into the temporary blank space.
-    if (
-      !smooth &&
-      !latestAtTop &&
-      isAtHeldListEnd(scrollArea, o.listHeightHeld, o.pendingListShrinkPx)
-    )
-      return;
-    o.onBottomPin?.();
-    if (o.scrollThreadToEnd && !latestAtTop) {
-      o.scrollThreadToEnd(smooth);
-      return;
-    }
-    scrollToLatestEnd(scrollArea, latestAtTop, smooth ? 'smooth' : 'instant');
-    if (smooth && !latestAtTop) {
-      finishSmoothBottomPin(
-        scrollArea,
-        () => o.scrollToBottomRef.current.count === count && guardRef.current(count)
-      );
-    }
-  };
-
   useLayoutEffect(() => {
     const request = o.scrollToBottomRef.current;
     const { count, smooth } = request;
@@ -570,38 +543,64 @@ const useBottomPinRequests = (o: Options) => {
       seenCountRef.current = count;
       return undefined;
     }
-    if (request.footerPinDeferred !== undefined) {
-      if (o.ownsHeldOffset?.()) {
-        request.footerPinDeferred = true;
-        return undefined;
+    const applyPin = () => {
+      seenCountRef.current = count;
+      const scrollArea = o.scrollRef.current;
+      if (!scrollArea) return;
+      const latestAtTop = !!o.latestAtTopRef?.current;
+      // A rewrap can ask for a pin just before a later row report holds the old sizer.
+      // If measurement already pinned the true end, don't scroll into the temporary blank space.
+      if (
+        !smooth &&
+        !latestAtTop &&
+        isAtHeldListEnd(scrollArea, o.listHeightHeld, o.pendingListShrinkPx)
+      )
+        return;
+      o.onBottomPin?.();
+      if (o.scrollThreadToEnd && !latestAtTop) {
+        o.scrollThreadToEnd(smooth);
+        return;
       }
-      if (request.footerPinDeferred) {
-        const area = o.scrollRef.current;
-        let active = true;
-        // Core clears its hold, commits synchronously, and only then writes its banked offset.
-        // Finish the footer correction after that write rather than inside the release commit.
-        queueMicrotask(() => {
-          const current = o.scrollToBottomRef.current;
-          if (
-            !active ||
-            !o.alive() ||
-            o.scrollRef.current !== area ||
-            current.count !== count ||
-            current !== request
-          )
-            return;
-          if (!o.shouldApplyThreadBottomPin(count)) {
-            seenCountRef.current = count;
-            return;
-          }
-          if (!o.ownsHeldOffset?.()) applyPin(count, smooth);
-        });
-        return () => {
-          active = false;
-        };
+      scrollToLatestEnd(scrollArea, latestAtTop, smooth ? 'smooth' : 'instant');
+      if (smooth && !latestAtTop) {
+        finishSmoothBottomPin(
+          scrollArea,
+          () => o.scrollToBottomRef.current.count === count && guardRef.current(count)
+        );
       }
+    };
+
+    const isFooterPin = request.footerPinDeferred !== undefined;
+    if (isFooterPin && o.ownsHeldOffset?.()) {
+      request.footerPinDeferred = true;
+      return undefined;
     }
-    applyPin(count, smooth);
+    if (isFooterPin && request.footerPinDeferred) {
+      const area = o.scrollRef.current;
+      let active = true;
+      // Core clears its hold, commits synchronously, and only then writes its banked offset.
+      // Finish the footer correction after that write rather than inside the release commit.
+      queueMicrotask(() => {
+        const current = o.scrollToBottomRef.current;
+        if (
+          !active ||
+          !o.alive() ||
+          o.scrollRef.current !== area ||
+          current.count !== count ||
+          current !== request
+        )
+          return;
+        if (!o.shouldApplyThreadBottomPin(count)) {
+          seenCountRef.current = count;
+          return;
+        }
+        if (!o.ownsHeldOffset?.()) applyPin();
+      });
+      return () => {
+        active = false;
+      };
+    }
+    applyPin();
     return undefined;
   });
 };

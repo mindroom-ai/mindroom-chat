@@ -322,7 +322,7 @@ export const useTimelineListLedger = (
     ...ledgerOptions
   }: Omit<
     Parameters<typeof useTimelineScrollLedgerController>[0],
-    'getScrollElement' | 'widthReflowRef'
+    'getScrollElement' | 'widthReflowRef' | 'bottomFollow'
   > & {
     startAligned: boolean;
     forceRender: () => void;
@@ -499,7 +499,6 @@ export type TimelineViewportProps = {
   scroll: TimelineScrollSetup;
   list: TimelineListLedger;
   hideRows?: boolean;
-  threadCount?: number;
   virtualInnerTestId?: string;
   threadConversationCost?: ComponentProps<typeof ThreadConversationCostProvider>['value'];
   getImageSlides: () => readonly ImageSlide[];
@@ -641,7 +640,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   ref={list.ledger.virtualInnerRef}
                   // This timeline's rows, for a row that looks for another (SecretRequestCard.tsx).
                   data-timeline-rows=""
-                  data-thread-count={p.threadCount}
+                  data-thread-count={p.tiles.threadEvents?.length}
                   data-testid={p.virtualInnerTestId}
                   style={{
                     ...overlay.overviewInsetStop,

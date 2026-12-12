@@ -207,8 +207,10 @@ export type ThreadOpeningPinOptions = Pick<
   | 'threadUserScrolled'
 >;
 
-const canPinThreadOpening = (o: ThreadOpeningPinOptions): boolean =>
-  shouldPinThreadToBottomOnOpen({
+const readThreadOpeningPinArea = (o: ThreadOpeningPinOptions): HTMLElement | null => {
+  const scrollArea = o.scrollRef.current;
+  if (!o.threadId || !scrollArea) return null;
+  const eligible = shouldPinThreadToBottomOnOpen({
     suppressOpenBottomPin: o.isThreadOpenBottomPinSuppressed(),
     threadId: o.threadId,
     threadLatestOpenPending: o.threadLatestOpenPending,
@@ -217,6 +219,8 @@ const canPinThreadOpening = (o: ThreadOpeningPinOptions): boolean =>
     threadInitialRenderMode: o.threadInitialRenderMode,
     threadEventCount: o.threadEventsLength,
   });
+  return eligible ? scrollArea : null;
+};
 
 /**
  * A thread opened at its newest row is held there while its rows arrive and measure, until the
@@ -235,8 +239,8 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
   const pinnedPositionRef = useRef<{ top: number; correction: number }>(undefined);
   useLayoutEffect(() => {
     const cur = optsRef.current;
-    const scrollArea = cur.scrollRef.current;
-    if (!cur.threadId || !scrollArea || !canPinThreadOpening(cur)) return;
+    const scrollArea = readThreadOpeningPinArea(cur);
+    if (!scrollArea) return;
     if (
       !isAtHeldListEnd(scrollArea, cur.listHeightHeld, cur.pendingListShrinkPx) &&
       !tryPinThreadOpening(cur, scrollArea)
@@ -270,8 +274,8 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
       pinnedInCommitRef.current = false;
       return;
     }
-    const scrollArea = o.scrollRef.current;
-    if (!o.threadId || !scrollArea || !canPinThreadOpening(o)) return;
+    const scrollArea = readThreadOpeningPinArea(o);
+    if (!scrollArea) return;
     const correction = o.readMeasurementCorrectionPx?.() ?? 0;
     if (
       distanceBelowView(scrollArea) <= 1 ||
@@ -369,6 +373,7 @@ export const useTimelineLiveEnd = ({
   const fallbackOwner = useRef<BottomFollowOwner>(undefined);
   fallbackOwner.current ??= createBottomFollowOwner(() => scrollToBottomRef?.current.count ?? 0);
   const bottomFollow = sharedBottomFollow ?? fallbackOwner.current;
+  const canApplyPin = (count: number) => (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count);
   const openingRef = useRef(opensAtLatest && !focusItem?.scrollTo);
   const pinCountRef = useRef<number>(undefined);
   const initialOpenRef = useRef(true);
@@ -419,10 +424,7 @@ export const useTimelineLiveEnd = ({
     if (count === seenCountRef.current) return;
     seenCountRef.current = count;
     // Footer requests are one-shot geometry corrections owned by the focus controller.
-    pinCountRef.current =
-      footerPinDeferred === undefined && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count)
-        ? count
-        : undefined;
+    pinCountRef.current = footerPinDeferred === undefined && canApplyPin(count) ? count : undefined;
   });
 
   useLayoutEffect(() => {
@@ -440,8 +442,7 @@ export const useTimelineLiveEnd = ({
     }
   }, [bottomFollow, focusItem]);
 
-  // A thread's request starts with the reader's own scrolling: what was asked before belongs to
-  // the pin the thread opened with.
+  // Switching to a thread must not carry over the room's opening pin.
   const surfaceAtLastCommitRef = useRef(surface);
   useLayoutEffect(() => {
     if (surfaceAtLastCommitRef.current === surface) return;
@@ -451,8 +452,7 @@ export const useTimelineLiveEnd = ({
 
   useLayoutEffect(() => {
     const count = pinCountRef.current;
-    const requestAllowed =
-      count !== undefined && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count);
+    const requestAllowed = count !== undefined && canApplyPin(count);
     if (!requestAllowed) pinCountRef.current = undefined;
     if (
       !surface ||
@@ -496,6 +496,10 @@ export const useTimelineLiveEnd = ({
     let seenScrollHeight = scrollElement.scrollHeight;
     let lastTop = scrollElement.scrollTop;
     let lastViewportHeight = scrollElement.clientHeight;
+    const recordScrollGeometry = () => {
+      seenScrollHeight = scrollElement.scrollHeight;
+      lastViewportHeight = scrollElement.clientHeight;
+    };
     let atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
     const resetGrowthFollow = (atEdge = false) => {
       followRevision = bottomFollow.readRevision();
@@ -557,8 +561,7 @@ export const useTimelineLiveEnd = ({
             const shrank = contentHeight !== undefined && entry.contentRect.height < contentHeight;
             const framed = frames() > framesAtGesture;
             contentHeight = entry.contentRect.height;
-            seenScrollHeight = scrollElement.scrollHeight;
-            lastViewportHeight = scrollElement.clientHeight;
+            recordScrollGeometry();
             if (isDisclosureRevealActive(scrollElement)) {
               framesAtGesture = frames();
               pinned = followsNow();
@@ -582,8 +585,7 @@ export const useTimelineLiveEnd = ({
             }
             atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
           } else {
-            seenScrollHeight = scrollElement.scrollHeight;
-            lastViewportHeight = scrollElement.clientHeight;
+            recordScrollGeometry();
           }
         }
         if (probe && !held) {

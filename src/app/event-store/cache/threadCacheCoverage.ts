@@ -1,16 +1,7 @@
 import type { ThreadCacheCoverage } from '../threads/types';
 
-type BuildThreadCacheCoverageOptions = {
-  eventCount: number;
-  oldestTs?: number;
-  newestTs?: number;
-  backwardToken?: string | null;
-  hasMoreBackward?: boolean;
-  snapshotComplete?: boolean;
-  relationSnapshotComplete?: boolean;
-  tailLoaded?: boolean;
-  expectedReplyCount?: number;
-};
+type BuildThreadCacheCoverageOptions = Pick<ThreadCacheCoverage, 'eventCount'> &
+  Partial<ThreadCacheCoverage>;
 
 export const buildThreadCacheCoverage = ({
   eventCount,
@@ -49,17 +40,8 @@ export const hasUsableThreadCacheSnapshot = ({
 }): boolean => eventCount > 0 || rootPresent;
 
 /**
- * 2026-07-06 eager-cache policy: `relationSnapshotComplete` is NOT
- * required for open-time completeness. It is only provable by a full
- * `/relations` drain, so requiring it forced every thread warmed by the
- * room deep-history sweep (Step A — count-proven complete, tail loaded)
- * to re-download its entire history at open just to prove relations.
- * A reply-count-proven `snapshotComplete` + `tailLoaded` + a known
- * backward start is complete for PAINT; divergence (missed edits,
- * redactions, reactions the sweep could not attribute) is the
- * choke-point reconcile's job — D7: coverage decides paint, never
- * revalidation. The flag itself is still tracked/persisted: the prewarm
- * band uses it to decide which threads get a background proving fetch.
+ * Coverage decides first paint, not revalidation. `relationSnapshotComplete` is only
+ * proven by a full `/relations` drain; it drives background prewarm, not this decision.
  */
 export const isCompleteThreadCacheCoverage = ({
   coverage,
@@ -78,17 +60,14 @@ export const hasUnloadedOlderThreadSlice = ({
   loadedReplyCount,
   expectedReplyCount,
   firstPageLoaded,
-  loadError,
   targetedOpen,
 }: {
   coverage?: ThreadCacheCoverage;
   loadedReplyCount: number;
   expectedReplyCount?: number;
   firstPageLoaded: boolean;
-  loadError: boolean;
   targetedOpen: boolean;
 }): boolean =>
-  !loadError &&
   !targetedOpen &&
   !firstPageLoaded &&
   !(coverage && hasThreadCacheKnownBackwardStart(coverage)) &&

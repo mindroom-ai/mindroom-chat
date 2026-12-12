@@ -1,4 +1,5 @@
-import { requestBottomPin } from './bottomFollowOwner';
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import {
   useCallback,
   useEffect,
@@ -54,13 +55,6 @@ import type { ThreadScheduledStatus } from '../event-store/threads/threadSchedul
 import type { ThreadResolutionState } from '../threads/tags/useRoomThreadTags';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { countsRoomRows } from './roomTimelineClassicRows';
-
-type FocusItemState = {
-  eventId?: string;
-  highlight: boolean;
-  index: number;
-  scrollTo: boolean;
-};
 
 export type OpenRoomEventOptions = {
   behavior?: ScrollBehavior;
@@ -118,11 +112,11 @@ export const useRoomEventOpenController = (opts: {
   scheduledStatusMap?: Map<string, ThreadScheduledStatus>;
   scrollRef: RefObject<HTMLElement | null>;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
-  scrollToBottomRef: MutableRefObject<{ count: number; smooth: boolean }>;
+  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   scrollToElement: ScrollToElement;
   scrollToItem?: ScrollToItem;
   searchQuery?: string;
-  setFocusItem: Dispatch<SetStateAction<FocusItemState | undefined>>;
+  setFocusItem: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>;
   notifyThreadEventsChanged?: () => void;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
   showHiddenEvents: boolean;

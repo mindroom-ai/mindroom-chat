@@ -1,7 +1,10 @@
 import type { ThreadSessionSnapshot } from '../threads/open/threadSessionTypes';
 import { useMemo } from 'react';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
-import { getAuthoritativeCachedThreadReplyCount } from '../event-store/cache/threadCacheSnapshot';
+import {
+  getAuthoritativeCachedThreadReplyCount,
+  resolveExpectedThreadReplyCount,
+} from '../event-store/cache/threadCacheSnapshot';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import {
   getActiveTimelineRange,
@@ -43,20 +46,16 @@ export const showThreadLoadOlderMessages = (o: {
     cachedRootEvent: o.cachedRoot,
     expectedReplyCount: cacheCoverage?.expectedReplyCount,
   });
-  const threadLength = o.thread?.length;
-  const expectedReplyCount =
-    threadLength === undefined
-      ? knownReplyCount
-      : Math.max(knownReplyCount ?? threadLength, threadLength);
+  const expectedReplyCount = resolveExpectedThreadReplyCount(knownReplyCount, o.thread?.length);
   if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (
     hasMoreCachedBack ||
     hasUnloadedOlderThreadSlice({
-      ...o,
       coverage: cacheCoverage,
+      loadedReplyCount: o.loadedReplyCount,
       expectedReplyCount,
       firstPageLoaded: !!o.thread && hasLoadedFirstThreadPage(o.thread),
-      loadError,
+      targetedOpen: o.targetedOpen,
     })
   );
 };

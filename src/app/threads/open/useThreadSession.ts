@@ -9,11 +9,10 @@ import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
   getFirstLinkedTimeline,
-  getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
-import type { ThreadCacheCoverage } from '../../event-store/threads/types';
+import type { HydratedThreadCachePage, ThreadCacheCoverage } from '../../event-store/threads/types';
 import {
   hasThreadCacheBackwardGap,
   isCompleteThreadCacheCoverage,
@@ -101,6 +100,12 @@ const readBackwardStart = (thread: Thread | null | undefined) =>
       )
     : null;
 
+const resolveConfirmedBackwardStart = (
+  reported: EventTimeline | undefined,
+  currentStart: EventTimeline | null,
+  previous: EventTimeline | null | undefined
+) => (reported === currentStart ? currentStart : previous);
+
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const [state, publish] = useState<ThreadSessionState>(initialState);
@@ -128,6 +133,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     let nextRequestId = 0;
     let editResetEpoch = 0;
     let didStartOpen = false;
+    const clearPendingTarget = () => {
+      pending = undefined;
+      pendingCallback = undefined;
+    };
     const targets: ThreadTargetCommands = {
       getPending: () => pending,
       queue: ({ onScroll, ...input }) => {
@@ -138,14 +147,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       complete: (requestId, success) => {
         if (pending?.requestId !== requestId) return;
         const callback = pendingCallback;
-        pending = undefined;
-        pendingCallback = undefined;
+        clearPendingTarget();
         callback?.(success);
       },
       discard: (requestId) => {
         if (pending?.requestId !== requestId) return;
-        pending = undefined;
-        pendingCallback = undefined;
+        clearPendingTarget();
       },
       advanceAttempt: (requestId) => {
         if (pending?.requestId !== requestId) return;
@@ -158,8 +165,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     };
     const reset = (latestPending = false, firstPaintHeld = false) => {
       editResetEpoch += 1;
-      pending = undefined;
-      pendingCallback = undefined;
+      clearPendingTarget();
       publish({
         ...initialState,
         openInFlight: !!runtimeRef.current,
@@ -198,10 +204,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         timelineRevision: current.timelineRevision + 1,
         history: {
           ...current.history,
-          confirmedBackwardStart:
-            result.confirmedBackwardStart === backwardStart
-              ? backwardStart
-              : current.history.confirmedBackwardStart,
+          confirmedBackwardStart: resolveConfirmedBackwardStart(
+            result.confirmedBackwardStart,
+            backwardStart,
+            current.history.confirmedBackwardStart
+          ),
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
         },
@@ -260,10 +267,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                       page.kind === 'back-cache'
                         ? page.hasOlderCachedPages
                         : next.history.hasOlderCachedPages,
-                    confirmedBackwardStart:
-                      page.confirmedBackwardStart === backwardStart
-                        ? backwardStart
-                        : next.history.confirmedBackwardStart,
+                    confirmedBackwardStart: resolveConfirmedBackwardStart(
+                      page.confirmedBackwardStart,
+                      backwardStart,
+                      next.history.confirmedBackwardStart
+                    ),
                   },
           };
         });
@@ -318,9 +326,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         runtimeRef.current = runtime;
         didStartOpen = true;
         const { room, mx, render, viewport, debugTraceId } = runtime;
-        logTimelineDebug(debugTraceId, 'thread-open-start', {
-          shouldScrollToLatestOnOpen: !eventId,
-        });
+        const shouldScrollToLatestOnOpen = !eventId;
+        logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
         if (isLocalEchoEventId(threadId)) {
           const localRoot = room.findEventById(threadId);
           if (localRoot) render.append(threadId, [localRoot]);
@@ -330,7 +337,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         }
         countCacheProbe('threadOpens');
         viewport.resetForOpen();
-        const shouldScrollToLatestOnOpen = !eventId;
         let mounted = true;
         const isCurrentThreadOpen = () =>
           mounted &&
@@ -366,10 +372,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           shouldScrollToLatestOnOpen,
           threadId,
         });
-        // A first open that knows of replies its first rows leave out shows the loading state
-        // until a view without them is in and its last long texts have loaded, not the root and
-        // newest reply with the rest arriving between them a moment later. Its long texts are
-        // those of the rows the timeline will show.
+        // Hold partial first paint until known replies arrive and the shown tail's long texts load.
         const firstPaint = createThreadFirstPaintGate({
           held: shouldScrollToLatestOnOpen && threadOpenSeedSession.hasGap(),
           mx,
@@ -401,11 +404,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         let cacheComplete = false;
         const cacheCompleteForWindow = () =>
           cacheComplete && cacheRoomWindow === room.getLiveTimeline();
-        let cacheCoverage: ThreadCacheCoverage | undefined;
-        let hasOlderCachedPages = false;
+        let hydratedPage: HydratedThreadCachePage | undefined;
         let sdkBackwardStart: EventTimeline | null | undefined;
         const missingKnownReplies = () =>
-          threadSeedHasGap(room, threadId, readRows(), cacheCoverage);
+          threadSeedHasGap(room, threadId, readRows(), hydratedPage?.cacheCoverage);
         let cacheChangedRows = false;
         const startCache = () =>
           runThreadOpenCacheFirst({
@@ -425,13 +427,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               const page = await hydrateThreadFromCache(
                 {
                   ...runtime,
-                  isCurrentThread: (id) => isCurrentThreadOpen() && id === threadId,
+                  isCurrentThread: isCurrentThreadOpen,
                 },
                 expectedThreadId
               );
               if (!page || !isCurrentThreadOpen()) return undefined;
-              cacheCoverage = page.cacheCoverage;
-              hasOlderCachedPages = page.hasMoreBefore;
+              hydratedPage = page;
               if (page.hydratedEvents?.length) {
                 appendOpenRows(expectedThreadId, page.hydratedEvents);
                 cacheChangedRows = true;
@@ -440,7 +441,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             },
             onCacheHydrated: (complete) => {
               cacheComplete = complete;
-              const coverage = cacheCoverage;
+              const coverage = hydratedPage?.cacheCoverage;
+              const hasOlderCachedPages = hydratedPage ? hydratedPage.hasMoreBefore : false;
               const hasMoreCachedBack = !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
                 complete ||
@@ -557,7 +559,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 : cacheResult?.hydratedCachedPage;
             const thread = room.getThread(threadId);
             const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
-            const firstTimeline = liveTimeline ? getLinkedTimelines(liveTimeline)[0] : undefined;
+            const firstTimeline = liveTimeline
+              ? getFirstLinkedTimeline(liveTimeline, Direction.Backward)
+              : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             const cacheOnly = cacheResult?.shouldContinue === false && cachedPage !== undefined;
             if (cacheOnly && cachedPage.cacheCoverage.relationSnapshotComplete) {
@@ -566,7 +570,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               // A complete cache page reaching past the SDK's loaded replies proves the start.
               reconcileCachedThreadBackwardToken({
                 earliestCachedEvent: cachedPage?.events[0],
-                backwardToken: cacheOnly ? null : cachedPage?.cacheCoverage.backwardToken,
+                backwardToken: cachedPage?.cacheCoverage.backwardToken,
                 firstThreadTimeline: firstTimeline,
                 threadEvents,
                 threadId,
@@ -612,7 +616,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
+            if (eventId && eventId !== threadId) {
               await runThreadOpenTargetEvent({
                 eventId,
                 notifyEventsChanged,

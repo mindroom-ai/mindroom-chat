@@ -17,6 +17,7 @@ import {
   findVisibleBlockInRow,
   findWidthReflowRow,
   hasSmoothScroll,
+  invalidateVirtualizerMeasurements,
   isPendingClickAnchorValid,
   measureUnshiftedListLayout,
   pinsTop,
@@ -264,11 +265,7 @@ export const useWidthReflowAnchor = ({
           return;
         }
         const evicted = evictOffscreenItemSizes(v.itemSizeCache, v.elementsCache);
-        if (evicted > 0) {
-          const internal = asInternals(v)!;
-          internal.pendingMin = 0;
-          internal.itemSizeCacheVersion = (internal.itemSizeCacheVersion ?? 0) + 1;
-        }
+        if (evicted > 0) invalidateVirtualizerMeasurements(asInternals(v)!);
         session.settled = true;
         const pinnedTop = pinsTop(session, latestAtTopRef.current);
         const liveEndNeedsCorrection = () => {

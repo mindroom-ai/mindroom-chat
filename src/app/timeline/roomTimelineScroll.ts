@@ -84,7 +84,7 @@ export const scrollToLatestEnd = (
   else scrollToBottom(element, behavior);
 };
 
-/** Whether the view is within the follow threshold of the rows' latest end (`scrollToLatestEnd`). */
+/** Whether the view is within the Jump to Latest threshold of the rows' latest end. */
 export const isNearLatestEnd = (element: HTMLElement, latestAtTop: boolean): boolean => {
   const { scrollHeight, scrollTop, clientHeight } = element;
   if (latestAtTop) return scrollTop <= TIMELINE_BOTTOM_THRESHOLD_PX;
@@ -93,7 +93,7 @@ export const isNearLatestEnd = (element: HTMLElement, latestAtTop: boolean): boo
 
 /**
  * Whether the latest-end anchor (the mark at the rows' latest end) is within `reach` (by default
- * the follow threshold) of the scroll area, so the reader counts as at the latest end: at most
+ * the Jump to Latest threshold) of the scroll area, so the reader counts as at the latest end: at most
  * that far below its lower edge or, with the newest row first, above its upper edge. Without a
  * scroll area, the window's.
  */
@@ -236,28 +236,19 @@ export const useGestureBottomPins = ({
   bottomFollow: BottomFollowOwner;
 }) => {
   const onThreadTakeoverRef = useLatestRef(onThreadTakeover);
-  const onThreadGesture = useCallback(() => {
-    bottomFollow.disarm();
-    onThreadTakeoverRef.current?.();
-    const { count } = scrollToBottomRef.current;
-    backController?.cancelOpenBottomPin(count);
-    if (readerScrolledRef.current.value) return;
-    readerScrolledRef.current.value = true;
-    onFirstGesture();
-  }, [
-    backController,
-    bottomFollow,
-    onFirstGesture,
-    onThreadTakeoverRef,
-    readerScrolledRef,
-    scrollToBottomRef,
-  ]);
   // useTimelineLiveEnd releases the room's pin before notifying us of reader intent.
   const onRoomGesture = useCallback(() => {
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
   }, [onFirstGesture, readerScrolledRef]);
+  const onThreadGesture = useCallback(() => {
+    bottomFollow.disarm();
+    onThreadTakeoverRef.current?.();
+    const { count } = scrollToBottomRef.current;
+    backController?.cancelOpenBottomPin(count);
+    onRoomGesture();
+  }, [backController, bottomFollow, onRoomGesture, onThreadTakeoverRef, scrollToBottomRef]);
   const shouldApplyBottomPin = useCallback(
     (count: number) =>
       bottomFollow.shouldApply(count) && (backController?.shouldApplyBottomPin(count) ?? true),

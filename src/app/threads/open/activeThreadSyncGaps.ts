@@ -1,4 +1,4 @@
-import { RoomEvent, type Room } from 'matrix-js-sdk';
+import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 
 /** Explicit open boundary: conversions must finish before callers capture the live chain. */
@@ -35,10 +35,7 @@ export const observeActiveThreadSyncGaps = (
     queued = true;
     queueMicrotask(() => {
       queued = false;
-      if (!alive) return;
-      const pending = flushThreadSyncGap(thread, () => alive);
-      if (!pending) return;
-      void pending.then(
+      void flushThreadSyncGap(thread, () => alive)?.then(
         () => {
           if (alive) onChanged(true);
         },
@@ -48,10 +45,7 @@ export const observeActiveThreadSyncGaps = (
       );
     });
   };
-  const onReset = (
-    _room: Room | undefined,
-    timelineSet: ReturnType<Room['getUnfilteredTimelineSet']>
-  ) => {
+  const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
     if (!timelineSet.thread) refresh();
   };
   room.on(RoomEvent.TimelineReset, onReset);

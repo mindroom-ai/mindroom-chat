@@ -86,6 +86,7 @@ import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import {
   eventBelongsToThread,
   getThreadReplyEventsForRoot,
+  getThreadRootCandidate,
 } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
@@ -205,7 +206,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
   const focusEventId = focusItem?.eventId;
 
-  const liveThreadRoot = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
+  const liveThreadRoot = getThreadRootCandidate(room, threadId);
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
   const forkPrefix = useThreadForkPrefix(room, liveThreadRoot ?? cachedThreadRoot);
   const threadState = useThreadTimelineState({
@@ -332,6 +333,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const threadDebugTraceIdRef = useLatestRef(threadDebugTraceId);
   const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
+  const requestThreadOpenBottomPin = useCallback(() => {
+    if (!backController.requestOpenBottomPin(scrollToBottomRef)) return false;
+    bottomFollow.arm();
+    return true;
+  }, [backController, bottomFollow, scrollToBottomRef]);
   const runtime = useMemo<ThreadOpenRuntime>(
     () => ({
       room,
@@ -355,10 +361,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         },
         resetAfterLeave: () => backController.reset(),
         requestLatestPin: () => {
-          if (backController.requestOpenBottomPin(scrollToBottomRef)) {
-            bottomFollow.arm();
-            pinnedAtLatest();
-          }
+          if (requestThreadOpenBottomPin()) pinnedAtLatest();
         },
       },
       debugTraceId: threadDebugTraceId,
@@ -367,14 +370,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [
       backController,
       beginThreadCacheWrite,
-      bottomFollow,
       engine.scheduler,
       mx,
       onThreadLoadErrorRef,
       pinnedAtLatest,
       renderPort,
+      requestThreadOpenBottomPin,
       room,
-      scrollToBottomRef,
       sessionId,
       startOpenAtLatest,
       threadDebugTraceId,
@@ -1040,11 +1042,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     bottomFollow.disarm();
     backController.suppressOpenBottomPin();
   }, [backController, bottomFollow]);
-  const requestThreadOpenBottomPin = useCallback(() => {
-    if (!backController.requestOpenBottomPin(scrollToBottomRef)) return false;
-    bottomFollow.arm();
-    return true;
-  }, [backController, bottomFollow, scrollToBottomRef]);
   const requestBottomPinAfterEdit = useCallback(() => {
     if (!atLiveEndRef.current || !bottomFollow.isFollowing(scrollRef.current)) return;
     if (
@@ -1258,6 +1255,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const threadPaginatingBack = threadPagination.isPending('backward');
+  const loadingOlderHistory = threadPaginatingBack || initialBackwardLoading;
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     void membershipRevision;
@@ -1335,7 +1333,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollElement,
     virtualizerRef,
     threadId,
-    paginatingBack: threadPaginatingBack || initialBackwardLoading,
+    paginatingBack: loadingOlderHistory,
     showLoadOlder: showThreadLoadOlder,
     hasUserScrollIntent: threadUserScrolled && !find.open,
     leadingOffset: threadLeadingOffset,
@@ -1469,7 +1467,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       scroll={scroll}
       list={list}
       hideRows={hideOpeningThreadRows}
-      threadCount={threadEvents.length}
       threadConversationCost={threadConversationCost}
       getImageSlides={getImageSlides}
       feature={feature}
@@ -1503,7 +1500,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadLoadOlderAt,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine
-            paginatingBack={threadPaginatingBack || initialBackwardLoading}
+            paginatingBack={loadingOlderHistory}
             onLoadOlder={handleLoadOlderThread}
           />
         ) : undefined,

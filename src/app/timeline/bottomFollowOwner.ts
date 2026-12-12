@@ -18,28 +18,25 @@ type Geometry = Parameters<typeof isAtLatestEdge>[0];
 
 /** Explicit intent may cross a gap; otherwise only the actual latest edge follows. */
 export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
-  let armed = false;
-  let ownSend = false;
+  let intent: 'explicit' | 'own-send' | undefined;
   let canceledThrough = -1;
   let revision = 0;
   return {
     arm: (kind?: 'own-send') => {
-      armed = true;
-      ownSend = kind === 'own-send';
+      intent = kind === 'own-send' ? 'own-send' : 'explicit';
     },
     disarm: () => {
-      armed = false;
-      ownSend = false;
+      intent = undefined;
       canceledThrough = readCount();
       revision += 1;
     },
-    isArmed: () => armed,
+    isArmed: () => intent !== undefined,
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
-      armed || (!!scroll && isAtLatestEdge(scroll, latestAtTop)),
+      intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop)),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
-      if (!ownSend) armed = false;
+      if (intent !== 'own-send') intent = undefined;
     },
     shouldApply: (count: number) => count > canceledThrough,
   };

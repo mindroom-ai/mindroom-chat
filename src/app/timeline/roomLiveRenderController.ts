@@ -37,7 +37,6 @@ import {
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
 import {
-  isScrollNearBottom,
   isAtLatestEdge,
   shouldAutoScrollThreadOnLiveEvent,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -54,7 +53,11 @@ import {
   markShownThreadRepliesAsRead,
 } from '../notifications/readReceipts';
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
-import { requestBottomPin, type BottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
+import {
+  requestBottomPin,
+  type BottomFollowOwner,
+  type ScrollToBottomState,
+} from './bottomFollowOwner';
 import { isNearLatestEnd } from './roomTimelineScroll';
 import { getLiveCollapsibleMessageExpandId } from './threadCollapsibleMessages';
 import { useReaderSees } from './useReaderSees';
@@ -122,14 +125,6 @@ type LiveRenderOptions = {
 /** An edit changes a row that is already there; it never becomes a row of its own. */
 const isEdit = (event: MatrixEvent): boolean =>
   event.getRelation()?.rel_type === RelationType.Replace;
-
-/** Measured now, not taken from the "at bottom" state, which lags behind the reader's scroll. */
-const isNearBottomNow = (area: HTMLElement): boolean =>
-  isScrollNearBottom({
-    scrollHeight: area.scrollHeight,
-    scrollTop: area.scrollTop,
-    clientHeight: area.clientHeight,
-  });
 
 /** Calls `onClear` once the event's content can be read: now, or when it is decrypted. */
 const whenDecrypted = (event: MatrixEvent, onClear: () => void): void => {
@@ -203,8 +198,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     connectedRoom.current = room;
   }, [room, setTimeline, threadId]);
 
-  // A reply decrypted after the reader left its thread was not watched there.
-  const openThreadIdRef = useLatestRef(threadId);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -256,8 +249,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       range: { start: current.range.start, end: current.range.end + count },
     }));
   };
-
-  const requestLivePin = (smooth: boolean) => requestBottomPin(scrollToBottomRef, smooth);
 
   const followsLatest = (area: HTMLElement | null) =>
     o.bottomFollow?.isFollowing(area, o.latestAtTopRef?.current) ??
@@ -333,7 +324,10 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
     if (atLiveEnd && !replay && !historical && followsLatest(scrollRef.current)) {
       // Streamed edits follow without an animation.
-      requestLivePin(event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name);
+      requestBottomPin(
+        scrollToBottomRef,
+        event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name
+      );
     }
   };
 
@@ -367,7 +361,8 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (!o.classicRows) return;
     whenDecrypted(reply, () => {
       const area = scrollRef.current;
-      if (!reply.threadRootId || openThreadIdRef.current || !area || !atLiveEndRef.current) return;
+      // A reply decrypted after the reader left its thread was not watched there.
+      if (!reply.threadRootId || latest.current.threadId || !area || !atLiveEndRef.current) return;
       if (!atBottomRef.current || !readerSees()) return;
       if (!isNearLatestEnd(area, !!o.latestAtTopRef?.current)) return;
       const shown = isRenderableEvent(
@@ -410,7 +405,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       storeThreadSummary(event);
       repaint();
       if (atBottomRef.current && atLiveEndRef.current && followsLatest(scrollRef.current))
-        requestLivePin(true);
+        requestBottomPin(scrollToBottomRef, true);
       if (!isEdit(event)) readClassicReply(event);
       return;
     }
@@ -453,7 +448,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     // A filtered overview already holds every matching row, so its range stays.
     if (o.roomThreadFilterActive) repaint();
     else grow();
-    if (followsLiveEnd) requestLivePin(true);
+    if (followsLiveEnd) requestBottomPin(scrollToBottomRef, true);
   };
 
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
@@ -501,12 +496,12 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (
       shouldAutoScrollThreadOnLiveEvent({
         relationType: event.getRelation()?.rel_type,
-        isNearBottom: isNearBottomNow(area),
+        isNearBottom: isNearLatestEnd(area, false),
         isTimelineAtLiveEnd: atLiveEndRef.current,
       })
     ) {
       o.bottomFollow?.arm?.('own-send');
-      requestLivePin(true);
+      requestBottomPin(scrollToBottomRef, true);
     }
   });
 

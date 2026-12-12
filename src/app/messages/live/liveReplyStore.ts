@@ -109,7 +109,7 @@ export class LiveReplyStore {
     if (!next) return;
     this.entries.set(key, next);
     if (!next.stale) {
-      const frameNumber = this.frameCount(roomId) + 1;
+      const frameNumber = this.frameCountFor(roomId) + 1;
       this.roomFrames.set(roomId, frameNumber);
       this.replyFrames.set(key, frameNumber);
     }
@@ -128,14 +128,9 @@ export class LiveReplyStore {
     this.notify(key);
   }
 
-  /** How many frames have applied in the room, so a reader can tell whether one applied since. */
-  public frameCount(roomId: string): number {
-    return this.roomFrames.get(roomId) ?? 0;
-  }
-
-  /** Latest applied frame's room sequence, restricted to replies the surface can show. */
+  /** Latest applied frame's room sequence, optionally limited to replies the surface can show. */
   public frameCountFor(roomId: string, matchesReply?: (replyId: string) => boolean): number {
-    if (!matchesReply) return this.frameCount(roomId);
+    if (!matchesReply) return this.roomFrames.get(roomId) ?? 0;
     const prefix = entryKey(roomId, '');
     let newest = 0;
     for (const [key, frame] of this.replyFrames) {

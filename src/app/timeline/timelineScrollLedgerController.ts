@@ -30,7 +30,8 @@ import {
   measureMountedRows,
 } from './batchedMeasurementRef';
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
-import { planThreadHistoryAnchor } from './threadHistoryAnchorPlan';
+import { planThreadHistoryAnchor, type ThreadHistoryFolds } from './threadHistoryAnchorPlan';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
@@ -38,6 +39,7 @@ import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowA
 import {
   asInternals,
   canWriteScroll,
+  invalidateVirtualizerMeasurements,
   readVirtualizerHoldOffset,
   widthChangedFrom,
 } from './widthReflowAnchor';
@@ -75,17 +77,14 @@ export type TimelineScrollLedgerControllerOptions = {
   getScrollElement: () => HTMLDivElement | null;
   itemCount: number;
   widthReflowRef?: RefObject<WidthReflowControl>;
-  bottomFollow?: Parameters<typeof useWidthReflowAnchor>[0]['bottomFollow'];
+  bottomFollow?: BottomFollowOwner;
   /** Whether the room's newest row sits at index 0 (Threads view sorted newest-first). */
   latestAtTop?: boolean;
   roomId: string;
   threadId?: string;
   opensAtLatest?: boolean;
   suspendThreadHistoryAnchor?: boolean;
-  foldedRowKeys?: ReadonlySet<VirtualItemKey>;
-  closedBreakKeys?: ReadonlySet<VirtualItemKey>;
   explicitFoldIntent?: object;
-  inlineBoundaryKey?: VirtualItemKey;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
   /** Skip leading controls when pinning a text selection. */
@@ -97,7 +96,7 @@ export type TimelineScrollLedgerControllerOptions = {
   automaticFill?: {
     geometryReader: MutableRefObject<() => string | undefined>;
   };
-};
+} & Partial<ThreadHistoryFolds>;
 
 export type TimelineScrollLedgerController = {
   holdThreadBannerResize: (deltaPx: number, scrollTop: number) => void;
@@ -368,7 +367,8 @@ export const useTimelineScrollLedgerController = ({
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
   const anchorToEnd = !!threadId || !latestAtTop;
-  const previousOptions = virtualizerRef.current?.options;
+  const prev = virtualizerRef.current;
+  const previousOptions = prev?.options;
   // The width session owns same-edge estimate rebuilds, including when core would bank a hold
   // instead of queuing a DOM write. Keep end anchoring for actual prepend/trim outside that case.
   const reflowRebuild =
@@ -379,18 +379,17 @@ export const useTimelineScrollLedgerController = ({
     itemCount > 0 &&
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
-  const committedFolds = useRef({
-    foldedRowKeys,
-    closedBreakKeys,
-    explicitFoldIntent,
-    inlineBoundaryKey,
-  });
+  const currentFolds = { foldedRowKeys, closedBreakKeys, explicitFoldIntent, inlineBoundaryKey };
+  const committedFolds = useRef(currentFolds);
   const survivorAnchorKeyRef = useRef<VirtualItemKey>(undefined);
   const prependAnchorKeyRef = useRef<VirtualItemKey>(undefined);
+  const clearHistoryAnchors = useCallback(() => {
+    survivorAnchorKeyRef.current = undefined;
+    prependAnchorKeyRef.current = undefined;
+  }, []);
   const before = committedFolds.current;
   const explicitToggle = before.explicitFoldIntent !== explicitFoldIntent;
   const boundaryChanged = before.inlineBoundaryKey !== inlineBoundaryKey;
-  const prev = virtualizerRef.current;
   let historyPlan: ReturnType<typeof planThreadHistoryAnchor> | undefined;
   if (
     threadId &&
@@ -411,7 +410,7 @@ export const useTimelineScrollLedgerController = ({
     const firstIndex = prev.getVirtualItemForOffset(baseOffset)?.index ?? 0;
     historyPlan = planThreadHistoryAnchor({
       before,
-      after: { foldedRowKeys, closedBreakKeys, inlineBoundaryKey },
+      after: currentFolds,
       measurements: prev.measurementsCache,
       cached: prev.itemSizeCache,
       keys: Array.from({ length: itemCount }, (_, index) => getItemKey(index)),
@@ -460,8 +459,7 @@ export const useTimelineScrollLedgerController = ({
   const internal = asInternals(virtualizer)!;
   if (staleKeys?.size && internal.itemSizeCacheVersion !== undefined) {
     for (const key of staleKeys) virtualizer.itemSizeCache.delete(key);
-    internal.pendingMin = 0;
-    internal.itemSizeCacheVersion += 1;
+    invalidateVirtualizerMeasurements(internal);
   }
   if (
     survivingAnchor &&
@@ -489,12 +487,7 @@ export const useTimelineScrollLedgerController = ({
   }
   useLayoutEffect(() => {
     if (prependAnchorKey !== undefined) prependAnchorKeyRef.current = prependAnchorKey;
-    committedFolds.current = {
-      foldedRowKeys,
-      closedBreakKeys,
-      explicitFoldIntent,
-      inlineBoundaryKey,
-    };
+    committedFolds.current = currentFolds;
   });
   useLayoutEffect(() => {
     if (!staleKeys?.size) return;
@@ -536,21 +529,18 @@ export const useTimelineScrollLedgerController = ({
   useEffect(() => {
     const element = getScrollElement();
     if (!threadId || !element) return undefined;
-    const clear = () => {
-      survivorAnchorKeyRef.current = undefined;
-      prependAnchorKeyRef.current = undefined;
-    };
     const onScroll = () => {
-      if (asInternals(virtualizer)?._liveClassificationOffset?.() != null) clear();
+      if (asInternals(virtualizer)?._liveClassificationOffset?.() != null) clearHistoryAnchors();
     };
     for (const name of READER_INTENT_EVENTS)
-      element.addEventListener(name, clear, { passive: true });
+      element.addEventListener(name, clearHistoryAnchors, { passive: true });
     element.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => {
-      for (const name of READER_INTENT_EVENTS) element.removeEventListener(name, clear);
+      for (const name of READER_INTENT_EVENTS)
+        element.removeEventListener(name, clearHistoryAnchors);
       element.removeEventListener('scroll', onScroll, true);
     };
-  }, [getScrollElement, threadId, virtualizer]);
+  }, [clearHistoryAnchors, getScrollElement, threadId, virtualizer]);
   const reflowPlan = plan(
     virtualizer,
     !(unrenderedInRowReportRef.current || rowReportRef.current.held) || unrenderedRewrapRef.current
@@ -580,8 +570,8 @@ export const useTimelineScrollLedgerController = ({
       !canLoadOlder &&
       scrollElement &&
       scrollElement.scrollTop <= 0 &&
-      (internal?._holdOffset ?? 0) < 0 &&
-      internal?._canWriteScroll?.() !== false &&
+      readVirtualizerHoldOffset(virtualizer) < 0 &&
+      canWriteScroll(virtualizer) &&
       internal?.scrollState?.phase !== 'smooth'
     )
       clearVirtualizerHoldOffset(virtualizer);
@@ -606,8 +596,9 @@ export const useTimelineScrollLedgerController = ({
     if (!anchoringRoomRows || roomAnchorDeltaPx === 0 || reflowOwnsOffset) return;
     const scrollElement = getScrollElement();
     if (!scrollElement) return;
-    const internal = asInternals(virtualizerRef.current);
-    if (internal?._canWriteScroll?.() === false && internal.applyScrollAdjustment) {
+    const v = virtualizerRef.current;
+    const internal = asInternals(v);
+    if (!canWriteScroll(v) && internal?.applyScrollAdjustment) {
       internal.applyScrollAdjustment.call(virtualizerRef.current, roomAnchorDeltaPx);
     } else {
       const nextTop = Math.max(0, scrollElement.scrollTop + roomAnchorDeltaPx);
@@ -750,10 +741,7 @@ export const useTimelineScrollLedgerController = ({
 
   // Configure only the committed virtualizer; abandoned renders must not mutate it.
   useInsertionEffect(() => {
-    if (resettingView || explicitToggle || suspendThreadHistoryAnchor) {
-      survivorAnchorKeyRef.current = undefined;
-      prependAnchorKeyRef.current = undefined;
-    }
+    if (resettingView || explicitToggle || suspendThreadHistoryAnchor) clearHistoryAnchors();
     if (resettingView) {
       viewKeyRef.current = viewKey;
       roomLedgerAnchorRef.current = undefined;
@@ -843,6 +831,7 @@ export const useTimelineScrollLedgerController = ({
       return false;
     };
   }, [
+    clearHistoryAnchors,
     explicitToggle,
     itemCount,
     reflow,

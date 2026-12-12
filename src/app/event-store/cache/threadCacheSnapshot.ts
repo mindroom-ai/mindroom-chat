@@ -105,6 +105,14 @@ export const getAuthoritativeCachedThreadReplyCount = ({
   (cachedRootEvent ? getKnownThreadReplyCount(cachedRootEvent) : undefined) ??
   expectedReplyCount;
 
+export const resolveExpectedThreadReplyCount = (
+  knownReplyCount: number | undefined,
+  threadLength: number | undefined
+): number | undefined =>
+  threadLength === undefined
+    ? knownReplyCount
+    : Math.max(knownReplyCount ?? threadLength, threadLength);
+
 export const mergeThreadBackfillEvents = (
   existingEvents: MatrixEvent[],
   incomingEvents: MatrixEvent[]

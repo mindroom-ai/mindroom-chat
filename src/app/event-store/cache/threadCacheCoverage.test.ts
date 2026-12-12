@@ -15,7 +15,6 @@ describe('threadCacheCoverage', () => {
     ['complete including redacted or silent replies', { firstPageLoaded: true }, false],
     ['empty', { expectedReplyCount: 0, loadedReplyCount: 0 }, false],
     ['unknown count', { expectedReplyCount: undefined }, false],
-    ['offline', { loadError: true }, false],
     ['targeted', { targetedOpen: true }, false],
     [
       'known cache start',
@@ -27,7 +26,6 @@ describe('threadCacheCoverage', () => {
       loadedReplyCount: 8,
       expectedReplyCount: 80,
       firstPageLoaded: false,
-      loadError: false,
       targetedOpen: false,
       ...override,
     });

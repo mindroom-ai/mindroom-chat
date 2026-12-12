@@ -2,9 +2,15 @@ import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-j
 import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
-import { getAuthoritativeCachedThreadReplyCount } from '../../event-store/cache/threadCacheSnapshot';
+import {
+  getAuthoritativeCachedThreadReplyCount,
+  resolveExpectedThreadReplyCount,
+} from '../../event-store/cache/threadCacheSnapshot';
 import { hasUnloadedOlderThreadSlice } from '../../event-store/cache/threadCacheCoverage';
-import { countLoadedThreadReplies } from '../../event-store/threads/threadUtils';
+import {
+  countLoadedThreadReplies,
+  getThreadRootCandidate,
+} from '../../event-store/threads/threadUtils';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import {
@@ -42,14 +48,10 @@ export const threadSeedHasGap = (
 ): boolean => {
   const thread = room.getThread(threadId);
   const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
-    rootEvent: thread?.rootEvent ?? room.findEventById(threadId),
+    rootEvent: getThreadRootCandidate(room, threadId, thread ?? null),
     expectedReplyCount: coverage?.expectedReplyCount,
   });
-  const threadLength = thread?.length;
-  const expectedReplyCount =
-    threadLength === undefined
-      ? knownReplyCount
-      : Math.max(knownReplyCount ?? threadLength, threadLength);
+  const expectedReplyCount = resolveExpectedThreadReplyCount(knownReplyCount, thread?.length);
   return hasUnloadedOlderThreadSlice({
     coverage,
     loadedReplyCount: countLoadedThreadReplies(
@@ -59,7 +61,6 @@ export const threadSeedHasGap = (
     ),
     expectedReplyCount,
     firstPageLoaded: !!thread && hasLoadedFirstThreadPage(thread),
-    loadError: false,
     targetedOpen: false,
   });
 };
