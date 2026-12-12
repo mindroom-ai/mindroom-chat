@@ -4,7 +4,7 @@ import { ReceiptType, RoomEvent } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { EventReaders } from './EventReaders.tsx';
+import { EventReaders } from './EventReaders';
 import { AVERY, ME, SAM, message, readerRoom } from './test-utils/readerRoom';
 
 afterEach(cleanup);

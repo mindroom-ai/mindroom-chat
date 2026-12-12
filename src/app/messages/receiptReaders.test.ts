@@ -1,7 +1,7 @@
 import { MatrixEvent, ReceiptType } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { expect, it } from 'vitest';
-import { getEventReadersById, getJoinedEventReaders } from './eventReaders.ts';
+import { getEventReadersById, getJoinedEventReaders } from './receiptReaders';
 import { AVERY, ME, SAM, SENDER, message, readerRoom } from './test-utils/readerRoom';
 
 const OTHER = '@lee:example.org';

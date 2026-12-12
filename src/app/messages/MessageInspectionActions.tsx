@@ -6,7 +6,7 @@ import { Modal, type SurfaceAppearance } from '../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../ui/MenuEntry';
 import { ModalLayer } from '../ui/ModalLayer';
 import { EventSourceViewer } from './viewers/EventSourceViewer';
-import { EventReaders } from './EventReaders.tsx';
+import { EventReaders } from './EventReaders';
 
 type MenuDialogItemProps = {
   icon: IconSrc;

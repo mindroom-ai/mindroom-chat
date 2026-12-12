@@ -41,7 +41,7 @@ vi.mock('focus-trap-react', () => ({
 vi.mock('./viewers/EventSourceViewer', () => ({
   EventSourceViewer: ({ name }: { name: string }) => <div data-viewer-name={name} />,
 }));
-vi.mock('./EventReaders.tsx', () => ({ EventReaders: () => null }));
+vi.mock('./EventReaders', () => ({ EventReaders: () => null }));
 vi.mock('./styles.css', () => ({}));
 
 describe('MessageSourceCodeItem', () => {

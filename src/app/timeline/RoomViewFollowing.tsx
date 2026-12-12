@@ -11,8 +11,8 @@ import {
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
-import { EventReaders } from '../messages/EventReaders.tsx';
-import { getJoinedEventReaders, sameReaders } from '../messages/eventReaders.ts';
+import { EventReaders } from '../messages/EventReaders';
+import { getJoinedEventReaders, sameReaders } from '../messages/receiptReaders';
 import { Modal500 } from '../ui/Modal500';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSetting } from '../preferences/useSetting';

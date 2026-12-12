@@ -11,7 +11,7 @@ import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { getMemberAvatarMxc, getMemberRawDisplayName, withoutNameDisguises } from '../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../matrix/matrix';
 import { ownDirectionLine } from '../ui/directional';
-import { getEventReadersById, sameReaders } from './eventReaders.ts';
+import { getEventReadersById, sameReaders } from './receiptReaders';
 
 /** The ID is shown separately, so there is no need to scan the room for name clashes. */
 const getReaderName = (room: Room, userId: string): string =>

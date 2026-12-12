@@ -324,7 +324,7 @@ vi.mock('../../emoji/useImagePacks', () => ({
   useRelevantImagePacks: () => [],
 }));
 
-vi.mock('../EventReaders.tsx', () => ({
+vi.mock('../EventReaders', () => ({
   EventReaders: () => React.createElement('div', null, 'readers'),
 }));
 
