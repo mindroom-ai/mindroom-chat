@@ -875,7 +875,7 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
 it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
   'keeps a confirmed 4→1 badge after %s',
   async (after) => {
-    const { page, roomById, invalidate } = setup();
+    const { page, roomById, invalidate, entry } = setup();
     const room = roomById.get(ORCHARD)!;
     const event = root();
     const survivor = reply('$survivor', 300, 'Use the clay pot');
@@ -884,8 +884,23 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
       'io.mindroom.thread_summary': { version: 1, summary: 'Planters', message_count: 4 },
     });
     const bundle = (count: number) => ({
-      'm.relations': { 'm.thread': { count, latest_event: survivor.event } },
+      'm.relations': {
+        'm.thread': { count, latest_event: survivor.event, current_user_participated: count > 1 },
+      },
     });
+    const matching = (room: Room, entry: CrossRoomThreadIndexEntry, viewer = ME) => [
+      { forMe: true },
+      { people: [viewer] },
+      { fromTerms: [{ state: 'include' as const, value: viewer === ME ? 'me' : 'writer' }] },
+    ].map((filter) => filterAndSortMultiRoomThreads({
+      entries: [entry],
+      roomsById: new Map([[ORCHARD, { name: room.name, room }]]),
+      allowedRoomIds: new Set([ORCHARD]),
+      filterState: { ...createDefaultThreadFilterState(), ...filter },
+      viewerUserId: ME,
+      hasMindroomAgents: false,
+      snoozeNow: Date.now(),
+    }).orderedKeys.length);
     event.setUnsigned(bundle(4));
     await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
     expect(room.getThread('$root')?.serverThreadSummary).toBeUndefined();
@@ -895,6 +910,7 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
     room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(1) }]);
     act(() => invalidate(ORCHARD));
     expect(screen.getByText('Planters').dataset.badge).toBe('1');
+    expect(matching(room, entry(ORCHARD)!)).toEqual([0, 0, 0]);
     await waitFor(async () =>
       expect(
         (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]
@@ -922,6 +938,9 @@ it.each(['unrelated listing', 'cold reopen with a stale cached root'] as const)(
       });
 
       const coldRoom = cold.roomById.get(ORCHARD)!;
+      expect(coldRoom.getThread('$root')).toBeFalsy();
+      expect.soft(matching(coldRoom, cold.entry(ORCHARD)!)).toEqual([0, 0, 0]);
+      expect.soft(matching(coldRoom, cold.entry(ORCHARD)!, survivor.getSender()!)).toEqual([0, 1, 1]);
       await coldRoom.addLiveEvents(
         [cachedRoot, title.event, survivor.event].map((raw) => new MatrixEvent(raw)),
         { addToState: false, fromCache: true }
