@@ -19,7 +19,7 @@ import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import { clearNavScrollMemory } from '../../ui/nav/navScrollMemory';
-import { getThreadNavScrollMemory } from '../../sidebar/threads/threadNavScrollMemory';
+import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemory';
 import { clearRoomViewModeStore } from '../../navigation/roomViewMode';
 import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';

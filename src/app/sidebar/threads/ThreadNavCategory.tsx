@@ -22,10 +22,10 @@ import {
   makeNavCategoryId,
   type ClosedNavCategoriesAction,
 } from '../../ui/nav/closedNavCategories';
+import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemory';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { buildLiveThreadDockRows, type SidebarThreadSectionId } from './threadNavCategoryUtils';
 import { ThreadNavItem } from './ThreadNavItem';
-import { getThreadNavScrollMemory } from './threadNavScrollMemory';
 import * as css from './threadNav.css';
 
 export const THREAD_NAV_CATEGORY_ID = makeNavCategoryId('mindroom', 'threads');

@@ -1,5 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 import { type VirtualItem, useVirtualizer } from '@tanstack/react-virtual';
+import type { ScrollAnchorMemory } from '../scrollAnchorMemory';
 
 type NavScrollMemory = {
   scrollOffset: number;
@@ -14,6 +15,17 @@ type NavVirtualizerOptions<TScrollElement extends Element, TItemElement extends 
 // Navigation panels unmount on mobile room opens and when another panel takes
 // their place, so their position must outlive the virtualizer.
 const navScrollMemory = new Map<string, NavScrollMemory>();
+const threadScrollMemory = new Map<string, ScrollAnchorMemory>();
+
+/** Anchored positions for the thread lists that sit outside the main navigation viewport. */
+export function getThreadNavScrollMemory(userId: string): ScrollAnchorMemory {
+  let memory = threadScrollMemory.get(userId);
+  if (!memory) {
+    memory = new Map();
+    threadScrollMemory.set(userId, memory);
+  }
+  return memory;
+}
 
 export const makeNavScrollMemoryKey = (userId: string, navId: string): string =>
   `${userId}|${navId}`;
@@ -78,6 +90,7 @@ export function useNavScrollPosition(
 }
 
 export function clearNavScrollMemory(userId: string) {
+  threadScrollMemory.delete(userId);
   const prefix = makeNavScrollMemoryKey(userId, '');
   for (const key of navScrollMemory.keys()) {
     if (key.startsWith(prefix)) navScrollMemory.delete(key);

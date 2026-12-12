@@ -11,6 +11,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemory';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   makeRecentThreadsAtom,
@@ -19,7 +20,6 @@ import {
 import { RecentThreadEntry } from './RecentThreadEntry';
 import { RECENTLY_OPENED_NAV_CATEGORY_ID } from './recentlyOpenedCategory';
 import { ResizableThreadNavPanel } from './ResizableThreadNavPanel';
-import { getThreadNavScrollMemory } from './threadNavScrollMemory';
 import * as css from './threadNav.css';
 
 export const DEFAULT_RECENTLY_OPENED_THREAD_LIMIT = 10;
