@@ -390,9 +390,9 @@ describe('runThreadOpenSdkBootstrap', () => {
       ).toBe(false);
       expect(mx.paginateEventTimeline).toHaveBeenCalledOnce();
       expect(mx.fetchRelations).toHaveBeenCalledTimes(hasCursor ? 0 : 1);
-      expect(onBootstrap).toHaveBeenCalledExactlyOnceWith({
-        kind: hasCursor ? 'load-error' : 'root-ready',
-      });
+      expect(onBootstrap).toHaveBeenCalledExactlyOnceWith(
+        hasCursor ? { kind: 'load-error', retryableCursor: true } : { kind: 'root-ready' }
+      );
     }
   );
 

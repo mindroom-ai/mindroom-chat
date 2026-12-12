@@ -10,6 +10,7 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useThreadPagination } from './useThreadPagination';
 import { useThreadSession } from './useThreadSession';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
@@ -42,9 +43,11 @@ const mountThreadSession = async ({
   eventId?: string;
 }) => {
   let renderer!: ReactTestRenderer;
+  let paginateBack!: () => Promise<void>;
   const requestLatestPin = vi.fn();
   function Harness({ threadId }: { threadId: string }) {
-    const session = useThreadSession({ roomId: room.roomId, threadId, eventId });
+    const route = { roomId: room.roomId, threadId, eventId };
+    const session = useThreadSession(route);
     const timeline = useThreadTimelineState({
       onSyncGapRecovered: session.commands.confirmBackwardRecovery,
       room,
@@ -85,6 +88,21 @@ const mountThreadSession = async ({
       ]
     );
     useEffect(() => session.commands.startOpen(runtime), [session.commands, runtime, threadId]);
+    const { pagination, bindRuntime } = useThreadPagination(session.commands, route);
+    const { history } = session.snapshot;
+    bindRuntime({
+      mx,
+      room,
+      sessionId: runtime.sessionId,
+      beginThreadCacheWrite: runtime.beginCacheWrite,
+      thread: timeline.thread,
+      threadEvents: timeline.ownThreadEvents,
+      threadHasMoreCachedBack: history.hasMoreCachedBack,
+      loadError: history.loadError,
+      retryableLoadError: history.retryableLoadError,
+      viewport: { begin: () => true, waitForQuiescence: async () => undefined, finish: () => {} },
+    });
+    paginateBack = pagination.paginateBack;
     const showOlder = showThreadLoadOlderMessages({
       token: timeline.threadBackwardPaginationToken,
       history: session.snapshot.history,
@@ -101,6 +119,7 @@ const mountThreadSession = async ({
         data-backward-token={timeline.threadBackwardPaginationToken}
         data-show-older={showOlder}
         data-load-error={session.snapshot.open.loadError}
+        data-retryable-load-error={history.retryableLoadError}
       >
         {timeline.threadEvents.map((event) => (
           <span key={event.getId()}>{event.getContent().body}</span>
@@ -119,7 +138,9 @@ const mountThreadSession = async ({
       renderer.root.findByType('div').props['data-backward-boundary-confirmed'] === true,
     backwardToken: () => renderer.root.findByType('div').props['data-backward-token'],
     hasLoadError: () => renderer.root.findByType('div').props['data-load-error'] === true,
+    canRetryLoad: () => renderer.root.findByType('div').props['data-retryable-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
+    paginateBack: () => paginateBack(),
     requestLatestPin,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: () => act(() => renderer.unmount()),
@@ -300,6 +321,101 @@ it.each([
     } finally {
       finishConversion();
       finishDrain();
+      view.unmount();
+      Thread.hasServerSideSupport = support;
+    }
+  }
+);
+
+it.each([
+  ['same window', false],
+  ['same window', true],
+  ['replacement window', false],
+] as const)(
+  'exposes only a verified retry cursor after an initialized open fails (%s, forward gap: %s)',
+  async (scenario, hasForwardGap) => {
+    const support = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+    const room = new Room('!room:example.org', mx, '@reader:example.org', {
+      timelineSupport: true,
+    });
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
+    const paginate = vi
+      .spyOn(mx, 'paginateEventTimeline')
+      .mockRejectedValueOnce(new Error('Offline'));
+    const root = new MatrixEvent({
+      event_id: '$root',
+      room_id: room.roomId,
+      sender: room.myUserId,
+      type: 'm.room.message',
+      origin_server_ts: 1,
+      content: { body: 'Placeholder root', msgtype: 'm.text' },
+      unsigned: { 'm.relations': { 'm.thread': { count: 0 } } },
+    });
+    const thread = room.createThread('$root', root, [], false);
+    thread.initialEventsFetched = true;
+    thread.replayEvents = null;
+    const live = thread.liveTimeline;
+    live.setPaginationToken('converted:older', Direction.Backward);
+    if (hasForwardGap) live.setPaginationToken('newer', Direction.Forward);
+    let finishConversion!: () => void;
+    const conversion = new Promise<void>((resolve) => {
+      finishConversion = resolve;
+    });
+    vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async (_roomId, token) => {
+      await conversion;
+      return { chunk: [], start: `converted:${token}`, end: `converted:${token}` };
+    });
+
+    const view = await mountThreadSession({ mx, room });
+    try {
+      expect(paginate).toHaveBeenCalledExactlyOnceWith(live, { backwards: true });
+      expect(view.hasLoadError()).toBe(true);
+      expect(view.canRetryLoad()).toBe(true);
+      expect(view.showsOlder()).toBe(true);
+      expect(view.sdkReady()).toBe(false);
+
+      if (scenario === 'replacement window') {
+        await act(async () => room.resetLiveTimeline('limited-sync-back', 'limited-sync-forward'));
+        expect(view.backwardToken()).toBe('limited-sync-back');
+        expect(view.hasLoadError()).toBe(true);
+        expect(view.canRetryLoad()).toBe(false);
+        expect(view.showsOlder()).toBe(false);
+
+        await act(async () => finishConversion());
+        expect(view.backwardToken()).toBe('converted:limited-sync-back');
+        expect(view.hasLoadError()).toBe(false);
+        expect(view.showsOlder()).toBe(true);
+        expect(paginate).toHaveBeenCalledOnce();
+      } else {
+        // Initialization is already complete, so a manual page must recover the same window.
+        expect(thread.initialize()).toBeUndefined();
+        paginate.mockImplementationOnce(async (timeline) => {
+          timeline.setPaginationToken(null, Direction.Backward);
+          return false;
+        });
+        await act(async () => view.paginateBack());
+
+        expect(paginate).toHaveBeenNthCalledWith(
+          2,
+          live,
+          expect.objectContaining({ backwards: true })
+        );
+        expect(thread.liveTimeline).toBe(live);
+        expect(view.hasLoadError()).toBe(false);
+        expect(view.canRetryLoad()).toBe(false);
+        expect(view.tailLoaded()).toBe(!hasForwardGap);
+        expect(view.backwardBoundaryConfirmed()).toBe(true);
+        expect(view.showsOlder()).toBe(false);
+      }
+      expect(view.sdkReady()).toBe(true);
+      expect(view.requestLatestPin).not.toHaveBeenCalled();
+    } finally {
+      finishConversion();
       view.unmount();
       Thread.hasServerSideSupport = support;
     }

@@ -59,6 +59,40 @@ const initialState = {
   targetRevision: 0,
 };
 
+type ThreadSessionState = typeof initialState & {
+  history: {
+    cacheCoverage?: ThreadCacheCoverage;
+    /** Complete cache is independent of first-page initialization, but not a room sync gap. */
+    completeCacheRoomWindow?: EventTimeline;
+    /** The oldest segment that proved exhaustion, or null for an empty root without a model. */
+    confirmedBackwardStart?: EventTimeline | null;
+    failedBackward?: {
+      start: EventTimeline | null;
+      firstPageLoaded: boolean;
+      retryableCursor?: boolean;
+    };
+  };
+};
+
+// Reconnect restores readiness without replaying an opening pin.
+const recoverFailedBackwardState = (
+  current: ThreadSessionState,
+  hasForwardGap: boolean
+): ThreadSessionState => ({
+  ...current,
+  open: {
+    ...current.open,
+    sdkReady: true,
+    latestPending: hasForwardGap ? current.open.latestPending : false,
+  },
+  history: {
+    ...current.history,
+    failedBackward: undefined,
+    tailLoaded: hasForwardGap ? current.history.tailLoaded : true,
+  },
+  timelineRevision: current.timelineRevision + 1,
+});
+
 const readBackwardStart = (thread: Thread | null | undefined) =>
   thread
     ? getFirstLinkedTimeline(
@@ -69,18 +103,7 @@ const readBackwardStart = (thread: Thread | null | undefined) =>
 
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
-  const [state, publish] = useState<
-    typeof initialState & {
-      history: {
-        cacheCoverage?: ThreadCacheCoverage;
-        /** Complete cache is independent of first-page initialization, but not a room sync gap. */
-        completeCacheRoomWindow?: EventTimeline;
-        /** The oldest segment that proved exhaustion, or null for a known-empty root without a model. */
-        confirmedBackwardStart?: EventTimeline | null;
-        failedBackward?: { start: EventTimeline | null; firstPageLoaded: boolean };
-      };
-    }
-  >(initialState);
+  const [state, publish] = useState<ThreadSessionState>(initialState);
   const routeRef = useRef(route);
   const lifetime = useRef({ generation: 0, alive: true });
   const runtimeRef = useRef<ThreadOpenRuntime>(undefined);
@@ -215,26 +238,35 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (!commands.isCurrent(lease)) return false;
         const runtime = runtimeRef.current!;
         if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
-        const backwardStart = readBackwardStart(runtime.room.getThread(lease.threadId));
-        publish((current) => ({
-          ...current,
-          timelineRevision: current.timelineRevision + 1,
-          history:
-            page.kind === 'front-network'
-              ? { ...current.history, tailLoaded: page.tailLoaded }
-              : {
-                  ...current.history,
-                  hasMoreCachedBack: page.hasMoreCachedBack,
-                  hasOlderCachedPages:
-                    page.kind === 'back-cache'
-                      ? page.hasOlderCachedPages
-                      : current.history.hasOlderCachedPages,
-                  confirmedBackwardStart:
-                    page.confirmedBackwardStart === backwardStart
-                      ? backwardStart
-                      : current.history.confirmedBackwardStart,
-                },
-        }));
+        const thread = runtime.room.getThread(lease.threadId);
+        const live = thread?.getUnfilteredTimelineSet().getLiveTimeline();
+        const backwardStart = live ? getFirstLinkedTimeline(live, Direction.Backward) : null;
+        const hasForwardGap =
+          page.kind === 'back-network' && !!live?.getPaginationToken(Direction.Forward);
+        publish((current) => {
+          const next =
+            page.kind === 'back-network' && current.history.failedBackward
+              ? recoverFailedBackwardState(current, hasForwardGap)
+              : { ...current, timelineRevision: current.timelineRevision + 1 };
+          return {
+            ...next,
+            history:
+              page.kind === 'front-network'
+                ? { ...next.history, tailLoaded: page.tailLoaded }
+                : {
+                    ...next.history,
+                    hasMoreCachedBack: page.hasMoreCachedBack,
+                    hasOlderCachedPages:
+                      page.kind === 'back-cache'
+                        ? page.hasOlderCachedPages
+                        : next.history.hasOlderCachedPages,
+                    confirmedBackwardStart:
+                      page.confirmedBackwardStart === backwardStart
+                        ? backwardStart
+                        : next.history.confirmedBackwardStart,
+                  },
+          };
+        });
         return true;
       },
       markBackwardExhausted: (lease) => {
@@ -265,20 +297,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           const failed = current.history.failedBackward;
           return !failed || failed.start === start
             ? current
-            : {
-                ...current,
-                open: {
-                  ...current.open,
-                  sdkReady: true,
-                  latestPending: hasForwardGap ? current.open.latestPending : false,
-                },
-                timelineRevision: current.timelineRevision + 1,
-                history: {
-                  ...current.history,
-                  failedBackward: undefined,
-                  tailLoaded: hasForwardGap ? current.history.tailLoaded : true,
-                },
-              };
+            : recoverFailedBackwardState(current, hasForwardGap);
         });
       },
       observeLiveTail: (threadId) => {
@@ -486,6 +505,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                     : {
                         start: readOpenBackwardStart(),
                         firstPageLoaded: !!thread && hasLoadedFirstThreadPage(thread),
+                        retryableCursor: observation.retryableCursor,
                       };
                   publish((current) => ({
                     ...current,
@@ -658,27 +678,18 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const hasForwardGap = !!live.getPaginationToken(Direction.Forward);
         const start = getFirstLinkedTimeline(live, Direction.Backward);
         const hasCursor = typeof start.getPaginationToken(Direction.Backward) === 'string';
-        // Reconnect restores readiness without replaying an opening pin.
-        publish((current) =>
-          current.history.failedBackward !== failedBackward
-            ? current
-            : {
-                ...current,
-                open: {
-                  ...current.open,
-                  sdkReady: true,
-                  latestPending: hasForwardGap ? current.open.latestPending : false,
-                },
-                timelineRevision: current.timelineRevision + 1,
-                history: {
-                  ...current.history,
-                  failedBackward: undefined,
-                  confirmedBackwardStart: hasCursor ? undefined : start,
-                  hasMoreCachedBack: hasCursor,
-                  tailLoaded: hasForwardGap ? current.history.tailLoaded : true,
-                },
-              }
-        );
+        publish((current) => {
+          if (current.history.failedBackward !== failedBackward) return current;
+          const recovered = recoverFailedBackwardState(current, hasForwardGap);
+          return {
+            ...recovered,
+            history: {
+              ...recovered.history,
+              confirmedBackwardStart: hasCursor ? undefined : start,
+              hasMoreCachedBack: hasCursor,
+            },
+          };
+        });
       };
       // Initialization proves a first page, but cannot bless an unconverted sync cursor.
       const pending = flushThreadSyncGap(thread, () => active);
@@ -703,6 +714,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   }, [backwardStart, confirmedBackwardStart]);
   const hasSdkBackwardCursor =
     typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
+  const retryableLoadError =
+    !!failedBackward?.retryableCursor &&
+    failedBackward.start === backwardStart &&
+    hasSdkBackwardCursor;
   const backwardBoundaryConfirmed =
     (!hasSdkBackwardCursor &&
       (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart)) ||
@@ -717,6 +732,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         ...history,
         backwardBoundaryConfirmed,
         loadError,
+        retryableLoadError,
         initialBackwardLoading:
           openInFlight &&
           !backwardBoundaryConfirmed &&

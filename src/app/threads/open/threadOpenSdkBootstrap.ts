@@ -47,7 +47,7 @@ type PersistThreadEventCache = (
 
 export type ThreadBootstrapObservation =
   | { kind: 'root-ready'; empty?: boolean }
-  | { kind: 'load-error' }
+  | { kind: 'load-error'; retryableCursor?: boolean }
   | {
       kind: 'backward-availability';
       hasMoreCachedBack: boolean;
@@ -218,8 +218,15 @@ export const runThreadOpenSdkBootstrap = async ({
   // A failed initialization leaves the thread uninitialized; the requests below still run.
   const initializing = threadModel.initialize();
   if (initializing) {
-    await to(initializing);
+    // Initialization can yield to a newer sync gap before we capture the SDK window.
+    const [resetError] = await to(
+      initializing.catch(() => undefined).then(() => flushThreadSyncGap(threadModel, isMounted))
+    );
     if (!isMounted()) return false;
+    if (resetError) {
+      onBootstrap({ kind: 'load-error' });
+      return false;
+    }
   }
   const loadedThreadTimelineSet = threadModel.getUnfilteredTimelineSet();
   // A live /sync slice isn't a first page. Start in the SDK's existing live segment, not
@@ -256,7 +263,13 @@ export const runThreadOpenSdkBootstrap = async ({
       // A newly created standalone model has no SDK history to preserve. Its existing
       // relations fallback can still deliver the page, even if it is the last one.
       if (!usableOfflineRoot()) {
-        onBootstrap({ kind: 'load-error' });
+        const retryableCursor =
+          live === loadedThreadTimelineSet.getLiveTimeline() &&
+          firstPageLoaded &&
+          typeof first?.getPaginationToken(Direction.Backward) === 'string';
+        onBootstrap(
+          retryableCursor ? { kind: 'load-error', retryableCursor } : { kind: 'load-error' }
+        );
         return false;
       }
     } else {

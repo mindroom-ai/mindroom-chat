@@ -35,7 +35,8 @@ export const showThreadLoadOlderMessages = (o: {
 }): boolean => {
   const { backwardBoundaryConfirmed, loadError, cacheCoverage, hasMoreCachedBack } = o.history;
   if (backwardBoundaryConfirmed) return false;
-  if (loadError) return o.history.hasOlderCachedPages;
+  if (loadError)
+    return o.history.hasOlderCachedPages || (!!o.history.retryableLoadError && o.token !== null);
   if (o.token !== null) return true;
   const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent: o.liveRoot,

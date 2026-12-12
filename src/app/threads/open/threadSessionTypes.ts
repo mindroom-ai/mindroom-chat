@@ -30,6 +30,7 @@ export type ThreadSessionSnapshot = Readonly<{
     tailLoaded: boolean;
     backwardBoundaryConfirmed: boolean;
     loadError: boolean;
+    retryableLoadError?: boolean;
     initialBackwardLoading: boolean;
     cacheCoverage?: ThreadCacheCoverage;
   }>;

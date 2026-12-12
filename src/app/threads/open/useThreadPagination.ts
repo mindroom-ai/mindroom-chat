@@ -40,6 +40,7 @@ export type ThreadPaginationRuntime = {
   threadEvents: MatrixEvent[];
   threadHasMoreCachedBack: boolean;
   loadError?: boolean;
+  retryableLoadError?: boolean;
   viewport: ThreadPrependViewportPort;
 };
 
@@ -102,11 +103,10 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         let first = timelineSet ? getLinkedTimelines(timelineSet.getLiveTimeline())[0] : undefined;
         let paginatedWindow: typeof first;
         const serverCursor = first?.getPaginationToken(Direction.Backward);
-        // After a failed open the boundary offers only cached pages. Otherwise
-        // an executable server cursor doesn't need to wait for storage.
+        // After a failed open only a verified cursor can bypass cached pages.
         let networkError: Error | null = null;
         const canLoadNetwork =
-          !current.loadError &&
+          (!current.loadError || !!current.retryableLoadError) &&
           thread &&
           first &&
           (serverCursor || !hasLoadedFirstThreadPage(thread));

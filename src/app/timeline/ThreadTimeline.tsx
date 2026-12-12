@@ -391,6 +391,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents: ownThreadEvents,
     threadHasMoreCachedBack,
     loadError: session.snapshot.history.loadError,
+    retryableLoadError: session.snapshot.history.retryableLoadError,
     viewport: prependViewport,
   });
 
