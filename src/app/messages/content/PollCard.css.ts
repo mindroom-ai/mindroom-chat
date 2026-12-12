@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { createVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 export const Card = style({
@@ -53,6 +53,7 @@ export const errorPanel = {
   borderRadius: config.radii.R300,
   fontSize: toRem(13),
 };
+const optionBackground = createVar();
 export const Option = style({
   position: 'relative',
   display: 'flex',
@@ -65,7 +66,8 @@ export const Option = style({
   paddingInline: toRem(10),
   border: `${config.borderWidth.B300} solid ${controlLine}`,
   borderRadius: config.radii.R400,
-  background: color.Surface.Container,
+  vars: { [optionBackground]: color.Surface.Container },
+  background: optionBackground,
   color: color.Surface.OnContainer,
   font: 'inherit',
   textAlign: 'start',
@@ -79,7 +81,7 @@ export const Option = style({
 });
 export const Selected = style({
   borderColor: color.Primary.Main,
-  background: color.Primary.Container,
+  vars: { [optionBackground]: color.Primary.Container },
   color: color.Primary.OnContainer,
 });
 export const Bar = style({
@@ -102,18 +104,19 @@ export const Tally = style({
   fontVariantNumeric: 'tabular-nums',
 });
 export const VoterAvatars = style({
+  position: 'relative',
+  zIndex: 1,
   display: 'inline-flex',
+  alignItems: 'center',
   flexShrink: 0,
-  marginInlineStart: toRem(4),
   '@media': { '(max-width: 26rem)': { display: 'none' } },
 });
 export const Avatar = style({
-  inlineSize: toRem(22),
-  blockSize: toRem(22),
-  marginInlineStart: toRem(-5),
-  border: `${toRem(1)} solid ${color.Surface.Container}`,
-  borderRadius: '50%',
-  fontSize: toRem(10),
+  boxSizing: 'border-box',
+  border: `${config.borderWidth.B300} solid ${optionBackground}`,
+  selectors: {
+    '&:not(:first-child)': { marginInlineStart: toRem(-5) },
+  },
 });
 export const Actions = style({
   display: 'flex',
@@ -163,14 +166,10 @@ export const VoterList = style({
   borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
 });
 export const VoterGroup = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: toRem(5),
-  alignItems: 'center',
   fontSize: toRem(13),
 });
 export const Winner = style({
-  background: color.Primary.Container,
+  vars: { [optionBackground]: color.Primary.Container },
   color: color.Primary.OnContainer,
   fontWeight: config.fontWeight.W600,
 });

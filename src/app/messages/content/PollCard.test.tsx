@@ -8,6 +8,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { sendPollEnd } from '../../event-store/polls/pollActions';
 import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
 import { PollCard } from './PollCard';
+import * as css from './PollCard.css';
 
 const fixtures = vi.hoisted(() => {
   const parsed: ParsedPollStart = {
@@ -30,7 +31,12 @@ const fixtures = vi.hoisted(() => {
         myAnswers: ['a'],
         undecryptableCount: 0,
         answers: [
-          { id: 'a', count: 2, percent: 100, voters: ['@reader:example.org'] },
+          {
+            id: 'a',
+            count: 2,
+            percent: 100,
+            voters: ['@reader:example.org', '@david:example.org'],
+          },
           { id: 'b', count: 0, percent: 0, voters: [] },
         ],
         winnerIds: [],
@@ -44,9 +50,6 @@ const fixtures = vi.hoisted(() => {
     },
   };
 });
-vi.mock('../../avatars/UserAvatar', () => ({
-  UserAvatar: ({ userId }: { userId: string }) => <span data-user-id={userId} />,
-}));
 vi.mock('../../event-store/polls/pollProtocol', () => ({
   parsePollStartContent: () => fixtures.parsed,
 }));
@@ -70,7 +73,13 @@ describe('PollCard', () => {
   let root: Root;
   const mx = {
     getUserId: () => '@reader:example.org',
-    getRoom: () => ({ roomId: ROOM_ID, getMember: () => null }),
+    getRoom: () => ({
+      roomId: ROOM_ID,
+      getMember: (userId: string) => ({
+        name: userId === '@reader:example.org' ? 'Claire Rivera' : 'David Chen',
+        getMxcAvatarUrl: () => undefined,
+      }),
+    }),
   } as unknown as MatrixClient;
 
   beforeEach(() => {
@@ -128,6 +137,28 @@ describe('PollCard', () => {
     expect(container.textContent).toContain('100%');
     expect(container.textContent).toContain('Poll closed');
     expect(container.querySelector('[aria-label="Poll answers"]')).not.toBeNull();
+  });
+
+  it('wraps each voter fallback in its own avatar and omits empty stacks', () => {
+    renderCard('disclosed');
+    const view = within(container);
+    const staging = view.getByRole('radio', { name: 'Staging' });
+    const production = view.getByRole('radio', { name: 'Production' });
+    expect(
+      staging.querySelectorAll(`.${css.VoterAvatars} > .${css.Avatar} > [data-avatar-fallback-id]`)
+    ).toHaveLength(2);
+    expect(production.querySelector(`.${css.VoterAvatars}`)).toBeNull();
+  });
+
+  it('separates expanded voter names with a comma and keeps their own direction', () => {
+    renderCard('disclosed');
+    const view = within(container);
+    fireEvent.click(view.getByRole('button', { name: 'View voters' }));
+    const voters = view.getByRole('region', { name: 'View voters' });
+    expect(voters.textContent).toContain('Claire Rivera, David Chen');
+    expect(
+      [...voters.querySelectorAll('span[dir="auto"]')].map((name) => name.textContent)
+    ).toEqual(['Claire Rivera', 'David Chen']);
   });
 
   it('disables voting and closing until poll history loads successfully', () => {

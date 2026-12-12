@@ -1,4 +1,5 @@
-import { useId, useMemo, useState, type KeyboardEvent } from 'react';
+import { Fragment, useId, useMemo, useState, type KeyboardEvent } from 'react';
+import { Avatar, Text } from 'folds';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -186,24 +187,28 @@ export function PollCard({
                     {s.tally(tally.count, tally.percent, isWinner)}
                   </span>
                 )}
-                {tally && (
+                {tally && tally.voters.length > 0 && (
                   <span className={css.VoterAvatars} aria-hidden="true">
                     {tally.voters.slice(0, 3).map((userId) => {
                       const mxc = getMemberAvatarMxc(room, userId);
                       return (
-                        <UserAvatar
-                          key={userId}
-                          userId={userId}
-                          className={css.Avatar}
-                          alt=""
-                          src={
-                            mxc
-                              ? (mxcUrlToHttp(mx, mxc, authenticateMedia, 36, 36, 'crop') ??
-                                undefined)
-                              : undefined
-                          }
-                          renderFallback={() => memberName(userId, room).slice(0, 1).toUpperCase()}
-                        />
+                        <Avatar key={userId} className={css.Avatar} size="200" radii="Pill">
+                          <UserAvatar
+                            userId={userId}
+                            alt=""
+                            src={
+                              mxc
+                                ? (mxcUrlToHttp(mx, mxc, authenticateMedia, 36, 36, 'crop') ??
+                                  undefined)
+                                : undefined
+                            }
+                            renderFallback={() => (
+                              <Text as="span" size="T200">
+                                {memberName(userId, room).slice(0, 1).toUpperCase()}
+                              </Text>
+                            )}
+                          />
+                        </Avatar>
                       );
                     })}
                   </span>
@@ -297,12 +302,15 @@ export function PollCard({
           <div id={votersId} className={css.VoterList} role="region" aria-label={s.viewVoters}>
             {rows.map(({ answer, tally }) => (
               <div className={css.VoterGroup} key={answer.id}>
-                <strong {...ownDirectionLine}>{revealDirectionControls(answer.text)}:</strong>
+                <strong {...ownDirectionLine}>{revealDirectionControls(answer.text)}:</strong>{' '}
                 {tally?.voters.length ? (
-                  tally.voters.map((id) => (
-                    <span key={id} {...ownDirectionLine}>
-                      {revealDirectionControls(memberName(id, room))}
-                    </span>
+                  tally.voters.map((id, index) => (
+                    <Fragment key={id}>
+                      {index > 0 && ', '}
+                      <span {...ownDirectionLine}>
+                        {revealDirectionControls(memberName(id, room))}
+                      </span>
+                    </Fragment>
                   ))
                 ) : (
                   <span>{s.noVoters}</span>
