@@ -7,6 +7,7 @@ import {
   getEventThreadId,
   isNoticeOnScreen,
   isPushSuppressed,
+  messageNoticeDedupId,
   readMessageNotice,
 } from './messageNotificationRules';
 import { defined } from '../../test/utils/defined';
@@ -81,6 +82,33 @@ const setup = (
 const loud: Actions = { notify: true, tweaks: { sound: 'default', highlight: true } };
 
 describe('readMessageNotice', () => {
+  it('shares a desktop dedup slot between v2 parts, not genuine replies or highlights', () => {
+    const { client, room } = setup({ notify: true });
+    const root = makeEvent({
+      body: 'file.txt',
+      'io.mindroom.submission': {
+        version: 2, id: 'send', index: 0, total: 2, role: 'attachment', more: true,
+      },
+    });
+    const child = makeEvent({
+      body: 'Caption',
+      'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
+      'io.mindroom.submission': {
+        version: 2, id: 'send', index: 1, total: 2, role: 'caption', more: false,
+      },
+    });
+    const reply = makeEvent({
+      body: 'Reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
+    });
+    const key = (event: MatrixEvent) =>
+      messageNoticeDedupId(defined(readMessageNotice(client, room, event, NOW)), event);
+    expect(key(root)).toEqual(key(child));
+    expect(key(reply)).toBe(reply.getId());
+    const highlighted = defined(readMessageNotice(setup(loud).client, room, child, NOW));
+    expect(messageNoticeDedupId(highlighted, child)).toBe(child.getId());
+  });
+
   it('notifies with the sound and highlight the push actions ask for', () => {
     const { client, room } = setup(loud);
     const event = makeEvent({ msgtype: 'm.text', body: 'Deploy finished' });

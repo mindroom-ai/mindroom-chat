@@ -74,6 +74,7 @@ type ResolveThreadRootPreviewTextOptions = {
   preferredPreviewText?: string;
   room: Room;
   rootEvent?: MatrixEvent;
+  rootCaption?: MatrixEvent;
   threadRootId: string;
 };
 
@@ -113,7 +114,7 @@ export const resolveThreadPrimaryPresentation = (
   });
   const rootPreviewText = resolveThreadRootPreviewText(options);
   const rootPreviewLocalization = getThreadPreviewLocalization(
-    getEventPreviewContent(rootEvent),
+    getEventPreviewContent(options.rootCaption ?? rootEvent),
     rootPreviewText
   );
   return {
@@ -155,6 +156,8 @@ type ResolveThreadPresentationSnapshotOptions = {
   preferredSummaryInfo?: ThreadSummaryInfo;
   room: Room;
   rootEvent?: MatrixEvent;
+  rootCaption?: MatrixEvent;
+  rootMemberIds?: ReadonlySet<string>;
   thread?: VisibleThreadEventCollectionLike | null;
   threadRootId: string;
   visibleReplyEvents?: MatrixEvent[];
@@ -167,6 +170,8 @@ export const resolveThreadPresentationSnapshot = ({
   threadRootId,
   thread,
   rootEvent,
+  rootCaption,
+  rootMemberIds,
   preferredSummaryInfo,
   preferredRootPreviewText,
   fallbackLatestReplyPreviewText,
@@ -181,6 +186,7 @@ export const resolveThreadPresentationSnapshot = ({
 }: ResolveThreadPresentationSnapshotOptions): ThreadPresentationSnapshot => {
   const viewerUserId = room.myUserId || undefined;
   const isFolded = (event: MatrixEvent) => isFoldedSecretRequestEvent(event, viewerUserId, room);
+  const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
   const bundle = bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
@@ -208,7 +214,7 @@ export const resolveThreadPresentationSnapshot = ({
   const bundledReplyFolded =
     !!bundle.reply &&
     knownReplies.some(
-      (event) => !!event && event.getId() === bundle.reply?.getId() && isFolded(event)
+      (event) => !!event && event.getId() === bundle.reply?.getId() && (isFolded(event) || isRootPart(event))
     );
   const visibleBundledReply = outgrown || bundledReplyFolded ? undefined : bundle.reply;
   let loadedPreviewEvent: MatrixEvent | undefined;
@@ -216,6 +222,7 @@ export const resolveThreadPresentationSnapshot = ({
   let loadedActivityTs = -Infinity;
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const candidate = replyEvents[i]!;
+    if (isRootPart(candidate)) continue;
     const finish = finishOf(candidate);
     const ts = getThreadReplyActivityTs(candidate, finish);
     if (ts <= loadedActivityTs) continue;
@@ -296,7 +303,7 @@ export const resolveThreadPresentationSnapshot = ({
       (cachedFallback?.previewText
         ? undefined
         : replyEvents.findLast(
-            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event)
+            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
           )));
   const lastSenderId =
     getThreadParticipantSenderId(lastEvent) ??
@@ -322,6 +329,7 @@ export const resolveThreadPresentationSnapshot = ({
     room,
     threadRootId,
     rootEvent,
+    rootCaption,
     thread,
     preferredSummaryInfo,
     preferredPreviewText: preferredRootPreviewText,

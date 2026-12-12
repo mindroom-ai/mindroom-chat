@@ -23,7 +23,7 @@ export const buildThreadBadgeViewModelFromRecord = ({
     },
     summaryInfo: record.presentation.summaryInfo,
     recentThreadSummaryText: record.presentation.recentThreadSummaryText,
-    replyCount: record.status.replyCount,
+    replyCount: Math.max(0, record.status.replyCount - (record.foldedAttachmentReplies ?? 0)),
     participantIds:
       record.presentation.replyParticipantIds.length > 0
         ? record.presentation.replyParticipantIds

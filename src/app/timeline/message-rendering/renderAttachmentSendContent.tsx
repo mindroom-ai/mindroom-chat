@@ -1,0 +1,145 @@
+import type { ComponentProps } from 'react';
+import { Box, Text } from 'folds';
+import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { CompleteAttachmentSend } from '../../event-store/timeline/completeAttachmentSends';
+import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../../matrix/room';
+import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import { FileDownloadButton } from '../../messages/content/FileHeader';
+import {
+  readFileName,
+  readMediaSource,
+  visibleAttachmentFilename,
+} from '../../messages/content/MsgTypeRenderers';
+import { MessageEditor } from '../../messages/edit/MessageEditor';
+import { MessageCopyLinkItem } from '../../messages/Message';
+import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
+import { revealDirectionControls } from '../../ui/directional';
+import { CollapsibleMessage } from '../CollapsibleMessage';
+import {
+  getCollapsibleMessageMeasurementKey,
+  getCollapsibleMessageMode,
+  shouldForceCollapsibleMessageOverflow,
+} from '../threadCollapsibleMessages';
+import type { TimelineMessageData } from './types';
+import * as css from './attachmentSendContent.css';
+
+const NO_LIVE_EXPANSIONS = new Set<string>();
+
+/** Only consecutive images share a grid. Files always stay in slot order. */
+export const renderAttachmentSendContent = ({
+  group,
+  room,
+  timelineSet,
+  template,
+  pasteAttachments,
+  renderedEvents,
+  editing,
+  onEditDone,
+}: {
+  group: CompleteAttachmentSend;
+  room: Room;
+  timelineSet: EventTimelineSet;
+  template: ComponentProps<typeof RenderMessageContent>;
+  pasteAttachments: TimelineMessageData['pasteAttachments'];
+  renderedEvents?: MatrixEvent[];
+  editing: boolean;
+  onEditDone: () => void;
+}) => {
+  const captionId = group.caption?.getId() ?? '';
+  const pastes = pasteAttachments?.byCaption.get(captionId);
+  pastes?.forEach(({ event }) => renderedEvents?.push(event));
+  const members = group.members.map((event) => {
+    const id = event.getId()!;
+    const root = event.threadRootId;
+    const memberSet = (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
+    const edit = getEditedEvent(id, event, memberSet);
+    const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
+    renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
+    const body = (hydrateLongText: boolean) => (
+      <RenderMessageContent
+        {...template}
+        eventId={id}
+        mEvent={event}
+        eventType={event.getType()}
+        msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
+        ts={event.getTs()}
+        threadId={root && root !== id ? root : template.threadId}
+        getContent={(() => content) as <T>() => T}
+        edited={!!edit || !!event.replacingEvent()}
+        hydrateLongText={hydrateLongText}
+        wrapFileCaption={undefined}
+        wrapTextBody={undefined}
+      />
+    );
+    return { event, id, content, body, edit };
+  });
+  const caption = group.caption ? members.pop() : undefined;
+  const blocks: (typeof members)[] = [];
+  const inline = (id: string) => !editing && captionShowsHiddenPaste(pasteAttachments, captionId, id);
+  for (const file of members) {
+    const last = blocks.at(-1);
+    if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image') last.push(file);
+    else blocks.push([file]);
+  }
+  const drawFile = (file: (typeof members)[number]) => {
+    const { event, id, content, body } = file;
+    const filename = readFileName(content) ?? '';
+    const source = readMediaSource(content);
+    const showName = !inline(id) && !visibleAttachmentFilename(content);
+    return (
+      <div key={id} className={css.file}>
+        {!inline(id) && body(true)}
+        <Box alignItems="Center" gap="100">
+          {showName && filename && (
+            <Text as="span" size="T200" truncate title={revealDirectionControls(filename)}>
+              {revealDirectionControls(filename)}
+            </Text>
+          )}
+          {showName && source && (
+            <FileDownloadButton
+              {...source}
+              owner={getEventAttachmentOwner(event)}
+              filename={filename}
+              mimeType="application/octet-stream"
+            />
+          )}
+          <MessageCopyLinkItem room={room} eventId={id} attachmentName={revealDirectionControls(filename)} />
+        </Box>
+      </div>
+    );
+  };
+  const captionBody = () => {
+    if (!caption) return null;
+    const { event, id, content, edit, body } = caption;
+    if (editing) return <MessageEditor room={room} mEvent={event} onDone={onEditDone} />;
+    if (pastes) return body(true);
+    const mode = getCollapsibleMessageMode(id, content, NO_LIVE_EXPANSIONS);
+    return (
+      <CollapsibleMessage
+        expansionKey={id}
+        collapseMode={mode}
+        forceOverflowing={shouldForceCollapsibleMessageOverflow(content)}
+        measurementKey={getCollapsibleMessageMeasurementKey(event, mode, edit)}
+      >
+        {({ loadFullContent }) => body(loadFullContent)}
+      </CollapsibleMessage>
+    );
+  };
+  return (
+    <div className={css.content}>
+      {caption && (
+        <div>
+          <PasteAttachmentsContext value={pastes && { pastes, autoPreview: !!template.autoPreview }}>
+            {captionBody()}
+          </PasteAttachmentsContext>
+        </div>
+      )}
+      {blocks.map((block) =>
+        block.length === 1 ? drawFile(block[0]!) : (
+          <div key={block[0]!.id} className={css.gallery}>{block.map(drawFile)}</div>
+        )
+      )}
+    </div>
+  );
+};

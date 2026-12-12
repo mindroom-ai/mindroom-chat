@@ -334,14 +334,17 @@ export function MessageCopyTextItem({
 }
 
 /** "Copy Link": a matrix.to permalink of the message. */
-function MessageCopyLinkItem({
+export function MessageCopyLinkItem({
   room,
   eventId,
   onClose,
+  attachmentName,
 }: {
   room: Room;
   eventId: string;
   onClose?: () => void;
+  /** Use the compact icon control next to an attachment's own controls. */
+  attachmentName?: string;
 }) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
@@ -352,12 +355,28 @@ function MessageCopyLinkItem({
     setFailed(!copied);
     if (copied) onClose?.();
   };
+  const label = failed
+    ? t('threadActions.failed')
+    : t('mindroomUi.messages.messageCopyActions.copyLink');
+  const icon = failed ? Icons.Warning : Icons.Link;
+  if (attachmentName !== undefined) {
+    return (
+      <IconButton
+        size="300"
+        radii="300"
+        variant={failed ? 'Critical' : 'SurfaceVariant'}
+        aria-label={`${label}: ${attachmentName}`}
+        title={label}
+        onClick={() => void handleCopy()}
+      >
+        <Icon size="100" src={icon} />
+      </IconButton>
+    );
+  }
   return (
     <MenuEntry
-      label={
-        failed ? t('threadActions.failed') : t('mindroomUi.messages.messageCopyActions.copyLink')
-      }
-      icon={failed ? Icons.Warning : Icons.Link}
+      label={label}
+      icon={icon}
       critical={failed}
       onSelect={() => void handleCopy()}
     />
@@ -561,6 +580,8 @@ export type MessageProps = MessageSubject &
   MessageAppearance & {
     /** Shows the inline editor in place of the body. */
     edit?: boolean;
+    /** An inline caption owned by this row; the caller draws its editor alongside the files. */
+    editTarget?: MatrixEvent;
     onEditId?: (eventId: string | undefined) => void;
     onUserClick?: MouseEventHandler<HTMLButtonElement>;
     onUsernameClick?: MouseEventHandler<HTMLButtonElement>;
@@ -898,6 +919,7 @@ export function Message({
   highlight,
   // Editing and what the viewer may do with the message.
   edit,
+  editTarget,
   onEditId,
   canDelete = false,
   canSendReaction = false,
@@ -1096,8 +1118,8 @@ export function Message({
       ? (groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   // The sender edits their own confirmed text messages, long texts included.
-  const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
-  const startEdit = () => onEditId?.(eventId);
+  const canEdit = !!onEditId && confirmed && canEditEvent(client, editTarget ?? mEvent);
+  const startEdit = () => onEditId?.(editTarget?.getId() ?? eventId);
   const dismissMenu = () => setMenuAnchor(undefined);
   const menuSide = menuAnchor ? popOutSide(menuAnchor) : 'Bottom';
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
@@ -1270,7 +1292,7 @@ export function Message({
     const body = (
       <>
         {reply}
-        {onEditId && edit ? (
+        {onEditId && edit && !editTarget ? (
           <MessageEditor room={room} mEvent={mEvent} onDone={() => onEditId(undefined)} />
         ) : (
           children

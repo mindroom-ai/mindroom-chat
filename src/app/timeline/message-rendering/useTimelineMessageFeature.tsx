@@ -123,6 +123,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
+import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 
 const roomStateVersions = new WeakMap<RoomState, number>();
@@ -664,6 +665,9 @@ export const useTimelineMessageFeature = ({
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
+      const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
+      const editTarget = attachmentSend?.caption;
+      const editing = editingEventId === (editTarget?.getId() ?? eventId);
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -937,7 +941,8 @@ export const useTimelineMessageFeature = ({
             collapse={collapse}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editingEventId === eventId ? true : undefined}
+            edit={editable && editing ? true : undefined}
+            editTarget={editTarget}
             onEditId={editable ? setEditingEventId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}
@@ -1038,7 +1043,16 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {shelved
+              {attachmentSend ? renderAttachmentSendContent({
+                group: attachmentSend,
+                room: eventRoom,
+                timelineSet,
+                template: contentProps,
+                pasteAttachments: data.pasteAttachments,
+                renderedEvents,
+                editing,
+                onEditDone: () => setEditingEventId(undefined),
+              }) : shelved
                 ? shelved.receipt
                 : foldCaptionOnly || foldTextBody || inlinePastes
                   ? renderContent(true)

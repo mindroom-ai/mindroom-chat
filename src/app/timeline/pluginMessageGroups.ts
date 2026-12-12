@@ -106,13 +106,19 @@ type GroupRows = {
   secretRequestPlan?: Pick<InlineSecretRequestPlan, 'byReply'>;
 } & Pick<
   TimelineMessageData,
-  'voiceTranscripts' | 'pasteAttachments' | 'replyCards' | 'approvalTimeline' | 'workflowRunShelves'
+  | 'voiceTranscripts'
+  | 'pasteAttachments'
+  | 'attachmentSends'
+  | 'replyCards'
+  | 'approvalTimeline'
+  | 'workflowRunShelves'
 >;
 
 const hasOverlay = (rows: GroupRows, id: string): boolean =>
   rows.voiceTranscripts.byVoiceId.has(id) ||
   rows.voiceTranscripts.pendingVoiceIds.has(id) ||
   !!rows.pasteAttachments?.byCaption.has(id) ||
+  !!rows.attachmentSends?.byAnchor.has(id) ||
   !!rows.replyCards?.byReply.has(id) ||
   rows.approvalTimeline.historyByResponseId.has(id) ||
   rows.approvalTimeline.fallbackGroupsByEventId.has(id) ||

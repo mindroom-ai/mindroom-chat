@@ -137,6 +137,54 @@ describe('buildThreadRecord', () => {
       })
     );
 
+  it('accounts for loaded send parts without changing raw counts or hiding real replies', () => {
+    const root = new MatrixEvent({
+      event_id: '$root',
+      type: 'm.room.message',
+      room_id: '!room:server',
+      sender: '@sender:server',
+      content: {
+        msgtype: 'm.file',
+        body: 'notes.txt',
+        url: 'mxc://server/notes',
+        'io.mindroom.submission': {
+          id: 'send', more: true, version: 2, index: 0, total: 2, role: 'attachment',
+        },
+      },
+    });
+    const caption = new MatrixEvent({
+      event_id: '$caption',
+      type: 'm.room.message',
+      room_id: '!room:server',
+      sender: '@sender:server',
+      content: {
+        msgtype: 'm.text',
+        body: 'The notes',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root', is_falling_back: true },
+        'io.mindroom.submission': {
+          id: 'send', more: false, version: 2, index: 1, total: 2, role: 'caption',
+        },
+      },
+    });
+    const loaded = [root, caption];
+    const thread = makeSdkThread(root, loaded, 1);
+    const room = makeRoom({ rootEvent: root, thread });
+    const build = () => buildThreadRecord({ room, threadRootId: '$root' });
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 1 },
+      presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
+    });
+    loaded.push(...makeReplies(1));
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 2 },
+      presentation: { latestReplyPreviewText: 'Reply 0' },
+    });
+    loaded.splice(1, 1);
+    expect(build().foldedAttachmentReplies).toBeUndefined();
+  });
+
   it("shows a partly loaded thread's total count on the card and the badge", () => {
     const rootEvent = makeRootWithServerCount(24);
     const room = makeRoom({

@@ -19,7 +19,7 @@ import { SheetFooter } from '../../ui/DialogChrome.css';
 import { Modal500 } from '../../ui/Modal500';
 import { resolveThreadsBatch } from '../tags/useMutateThreadTags';
 import { getCompactThreadTitleText } from './compactThreadCardUtils';
-import { getCompactThreadMessageCountLabel } from './compactThreadCardViewModel';
+import { displayThreadMessageCount, getCompactThreadMessageCountLabel } from './compactThreadCardViewModel';
 import * as css from './ResolveOldThreadsDialog.css';
 import { StaleDialogHeader } from './StaleDialogHeader';
 
@@ -241,7 +241,7 @@ export default function ResolveOldThreadsDialog({
                     >
                       {formatRelativeTime(lastActivityTs, language, 'short', now)} ·{' '}
                       {getCompactThreadMessageCountLabel(
-                        record.presentation.messageCount,
+                        displayThreadMessageCount(record),
                         t,
                         language
                       )}
