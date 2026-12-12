@@ -477,6 +477,7 @@ test.describe('virtualized thread behaviors', () => {
     const rideStartPx = 60;
     const tickPx = 30;
     const minTicks = 8;
+    const minTicksAfterMeasurement = 5;
     const maxTicks = 18;
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
@@ -617,6 +618,7 @@ test.describe('virtualized thread behaviors', () => {
                 ? targetRow.getBoundingClientRect().height - targetHeightBefore
                 : 0,
               tileGapDelta: tileTop(anchorRow) - tileTop(targetRow) - tileGapBefore,
+              anchorRectTop: anchorRow?.getBoundingClientRect().top ?? null,
             };
           },
           { targetId, anchorId, targetHeightBefore, tileGapBefore }
@@ -631,9 +633,6 @@ test.describe('virtualized thread behaviors', () => {
         startFrame.distanceFromBottom,
         { timeout: 5_000 }
       );
-      const beforeExpandFrame = await page.evaluate(() =>
-        (window as RideWindow).__mindroomRideSampler!.read()
-      );
       // DOM activation avoids Playwright scrolling the above-viewport button into view.
       await target
         .locator('[aria-label="Show full message"]')
@@ -642,31 +641,30 @@ test.describe('virtualized thread behaviors', () => {
       // The tile gap grows on both engines as soon as the resize is measured, even when
       // WebKit holds the anchor tile in place until the wheel goes quiet.
       let actualTicks = 0;
-      let layoutCommittedAtTick = -1;
-      let expansionDelta = 0;
+      let measurement: { tick: number; anchorRectTop: number; expansionDelta: number } | undefined;
       while (actualTicks < maxTicks) {
         // eslint-disable-next-line no-await-in-loop
         await page.mouse.wheel(0, -tickPx);
         // eslint-disable-next-line no-await-in-loop
         await page.waitForTimeout(30);
         actualTicks += 1;
-        // eslint-disable-next-line no-await-in-loop
-        const expansion = await readExpansion();
-        expansionDelta = expansion.expansionDelta;
-        if (layoutCommittedAtTick === -1 && expansionDelta > 500 && expansion.tileGapDelta > 500)
-          layoutCommittedAtTick = actualTicks;
+        if (!measurement) {
+          // eslint-disable-next-line no-await-in-loop
+          const { anchorRectTop, expansionDelta, tileGapDelta } = await readExpansion();
+          if (anchorRectTop !== null && expansionDelta > 500 && tileGapDelta > 500)
+            measurement = { tick: actualTicks, anchorRectTop, expansionDelta };
+        }
         if (
-          layoutCommittedAtTick !== -1 &&
-          actualTicks >= Math.max(minTicks, layoutCommittedAtTick + 1)
+          measurement &&
+          actualTicks >= Math.max(minTicks, measurement.tick + minTicksAfterMeasurement)
         )
           break;
       }
-      expect(
-        layoutCommittedAtTick,
-        'The virtual layout must measure the resize during the ride'
-      ).not.toBe(-1);
-      expect(expansionDelta).toBeGreaterThan(500);
-      expect(actualTicks).toBeGreaterThan(layoutCommittedAtTick);
+      if (!measurement)
+        throw new Error('The virtual layout must measure the resize during the ride');
+      const { expansionDelta } = measurement;
+      const ticksAfterMeasurement = actualTicks - measurement.tick;
+      expect(ticksAfterMeasurement).toBeGreaterThanOrEqual(minTicksAfterMeasurement);
 
       // Mark rest before polling for layout so a deferred correction is still measured.
       const endOfRide = await page.evaluate(() => {
@@ -693,16 +691,20 @@ test.describe('virtualized thread behaviors', () => {
       expect(settled.distanceFromBottom).toBeGreaterThan(startFrame.distanceFromBottom);
 
       const startAnchorTop = startFrame.anchorRectTop;
-      const beforeExpandAnchorTop = beforeExpandFrame.anchorRectTop;
       const endOfRideAnchorTop = endOfRide.frame.anchorRectTop;
       const afterSettleAnchorTop = settled.anchorRectTop;
-      if (
-        startAnchorTop === null ||
-        beforeExpandAnchorTop === null ||
-        endOfRideAnchorTop === null ||
-        afterSettleAnchorTop === null
-      )
+      if (startAnchorTop === null || endOfRideAnchorTop === null || afterSettleAnchorTop === null)
         throw new Error('The reading anchor was unmounted');
+
+      // After measurement, wheel input must account for the anchor's travel before rest.
+      // A resize error alone can grow both the anchor position and distance from bottom.
+      const expectedTravel = ticksAfterMeasurement * tickPx;
+      const anchorTravel = endOfRideAnchorTop - measurement.anchorRectTop;
+      expect(
+        Math.abs(anchorTravel - expectedTravel),
+        `Post-measurement anchor travel: ${anchorTravel}px for ${expectedTravel}px of wheel input`
+      ).toBeLessThanOrEqual(DRIFT_TOLERANCE_PX);
+
       let previous = startFrame;
       let maxAnchorRectTop = startAnchorTop;
       let maxDistanceFromBottom = startFrame.distanceFromBottom;
@@ -733,10 +735,6 @@ test.describe('virtualized thread behaviors', () => {
         maxAnchorRectTop = Math.max(maxAnchorRectTop, frame.anchorRectTop);
         maxDistanceFromBottom = Math.max(maxDistanceFromBottom, frame.distanceFromBottom);
       }
-      expect(afterSettleAnchorTop - beforeExpandAnchorTop).toBeGreaterThan(DRIFT_TOLERANCE_PX);
-      expect(settled.distanceFromBottom).toBeGreaterThan(
-        beforeExpandFrame.distanceFromBottom + DRIFT_TOLERANCE_PX
-      );
       const totalAnchorDelta = afterSettleAnchorTop - startAnchorTop;
       expect(totalAnchorDelta).toBeGreaterThanOrEqual(-DRIFT_TOLERANCE_PX);
       expect(totalAnchorDelta).toBeLessThanOrEqual(
