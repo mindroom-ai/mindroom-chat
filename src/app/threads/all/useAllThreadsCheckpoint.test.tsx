@@ -100,9 +100,7 @@ const fact = (id: string, text: string) => ({
 
 const save = async (roomId: string, text: string) => {
   expect(
-    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, roomId), [
-      fact('$root', text),
-    ])
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, roomId), [fact('$root', text)])
   ).toBe(true);
 };
 

@@ -187,7 +187,7 @@ export const createCheckpointRoomReader = (
     const p =
       !replacedReply &&
       (localPresentation?.latestReplyTs ?? -Infinity) >
-      (livePresentation?.latestReplyTs ?? -Infinity)
+        (livePresentation?.latestReplyTs ?? -Infinity)
         ? localPresentation
         : (livePresentation ?? localPresentation);
     const rootSenderId = knownRoot?.getSender() ?? cached?.rootSender ?? fact.senderId;
@@ -260,9 +260,7 @@ export const createCheckpointRoomReader = (
       rootRead && (fact.unreadReplyTs ?? cached?.latestTs ?? -Infinity) <= replyReadTs;
     const liveRead =
       definitiveRoot &&
-      (!fact.indexed ||
-        (definitiveReply && p === livePresentation) ||
-        completeReplies);
+      (!fact.indexed || (definitiveReply && p === livePresentation) || completeReplies);
     const isUnread =
       (liveRead || (s?.isUnread && (live?.lastActivityTs ?? 0) > fact.activity)
         ? s?.isUnread
