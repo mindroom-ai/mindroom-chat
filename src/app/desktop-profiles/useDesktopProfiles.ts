@@ -9,7 +9,8 @@ export type ProfileRow = ProfileList['profiles'][number];
 
 export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfilesBridge) {
   const [list, setList] = useState<ProfileList>();
-  const [error, setError] = useState<string>();
+  const [listError, setListError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const requestId = useRef(0);
@@ -19,9 +20,9 @@ export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfi
       const result = await profiles.list();
       if (id !== requestId.current) return;
       if (result.ok) setList(result.value);
-      else setError(result.code);
+      setListError(result.ok ? undefined : result.code);
     } catch {
-      if (id === requestId.current) setError('INTERNAL_ERROR');
+      if (id === requestId.current) setListError('INTERNAL_ERROR');
     }
   }, [profiles]);
   useEffect(() => {
@@ -38,17 +39,21 @@ export function useDesktopProfiles(bridge: DesktopBridge, profiles: DesktopProfi
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
       const result = await action();
       if (result.ok) done?.(result.value);
-      else setError(result.code);
+      else setActionError(result.code);
     } catch {
-      setError('INTERNAL_ERROR');
+      setActionError('INTERNAL_ERROR');
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
   };
-  return { list, error, busy, run, refresh, clearError: () => setError(undefined) };
+  const clearError = () => {
+    setActionError(undefined);
+    setListError(undefined);
+  };
+  return { list, error: actionError ?? listError, busy, run, refresh, clearError };
 }

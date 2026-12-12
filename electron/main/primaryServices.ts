@@ -17,7 +17,7 @@ import {
 } from './desktopAccess';
 import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
-import { handle, sendDesktopStatusEvent } from './ipc';
+import { handle, sendDesktopStatusEvent, type Result } from './ipc';
 import { getMainWindow, isQuitting, setQuitting } from './mainWindow';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
 import { createQuickCapture } from './quickCapture';
@@ -269,8 +269,9 @@ function createUpdates({
   });
 
   let coordinatingUpdate = false;
-  const installUpdate = async ({ waitForDialog = true } = {}): Promise<boolean> => {
-    if (!updater.readyVersion() || coordinatingUpdate) return false;
+  const installUpdate = async ({ waitForDialog = true } = {}): Promise<Result<void>> => {
+    if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
+    if (coordinatingUpdate) return { ok: false, code: 'PROFILES_OPEN' };
     coordinatingUpdate = true;
     const warn = async (message: string): Promise<void> => {
       const warning = showUpdateDialog({ type: 'warning', message });
@@ -284,16 +285,17 @@ function createUpdates({
             ? 'Close the other MindRoom profiles, then restart to install the update.'
             : 'Restore the MindRoom profile registry before installing the update.'
         );
-        return false;
+        return { ok: false, code: 'PROFILES_OPEN' };
       }
+      if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
       updater.install();
-      return true;
+      return { ok: true, value: undefined };
     } catch (error) {
       console.error('[updater] Could not coordinate profile shutdown:', error);
       await warn(
         'Could not check for other MindRoom profiles. Close them before installing the update.'
       );
-      return false;
+      return { ok: false, code: 'PROFILES_OPEN' };
     } finally {
       coordinatingUpdate = false;
     }
@@ -331,12 +333,9 @@ function createUpdates({
     const outcome = await updater.check({ force: true });
     return { ok: true, value: { outcome, version: updater.readyVersion() } };
   });
-  handle('desktop:update-install', mainOwners, noArgs, async () => {
-    if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
-    return (await installUpdate({ waitForDialog: false }))
-      ? { ok: true, value: undefined }
-      : { ok: false, code: 'PROFILES_OPEN' };
-  });
+  handle('desktop:update-install', mainOwners, noArgs, () =>
+    installUpdate({ waitForDialog: false })
+  );
   return {
     readyVersion: updater.readyVersion,
     check: () => void updater.check(),

@@ -226,15 +226,18 @@ test('desktop profiles isolate instances and live-sync independent native identi
     expect(personalIcon).toMatch(/^data:image\/png;/);
     expect(personalIcon).not.toBe(workIcon);
 
-    // Restore the artwork without touching the registry. An unchanged record must not leave
-    // the fallback image on the Dock or window after the PNG is available again.
+    // Artwork changes outside the registry are picked up when the window regains focus.
+    const refreshOnFocus = () =>
+      primaryApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.emit('focus'));
     const personal = registry.read().profiles.find(({ id }) => id === 'default');
     if (personal?.icon.kind !== 'custom') throw new Error('Missing custom icon record');
     const customPath = path.join(registry.dir, 'icons', personal.icon.fileName);
     const savedPath = path.join(root, 'saved-icon.png');
     fs.renameSync(customPath, savedPath);
+    await refreshOnFocus();
     await expect.poll(() => iconApplied(primaryApp)).not.toBe(personalIcon);
     fs.renameSync(savedPath, customPath);
+    await refreshOnFocus();
     await expect.poll(() => iconApplied(primaryApp)).toBe(personalIcon);
 
     // Capture ownership from Electron's actual quit event, before the OS process is gone.

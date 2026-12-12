@@ -186,7 +186,11 @@ function App() {
     <JotaiProvider store={appJotaiStore}>
       {hasCustomTitlebar() && <div data-titlebar-drag="" aria-hidden="true" />}
       <AppTheme>
-        {bridge?.profiles && <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />}
+        {bridge?.profiles && (
+          <ErrorBoundary fallback={null}>
+            <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />
+          </ErrorBoundary>
+        )}
         <QueryClientProvider client={queryClient}>
           {/* One particle renderer for the sign-in pages and every splash in turn: a new one per
               screen would start black each time and restart its animation. */}

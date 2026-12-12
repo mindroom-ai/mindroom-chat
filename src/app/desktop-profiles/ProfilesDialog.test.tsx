@@ -134,8 +134,8 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
   expect(document.activeElement).toBe(button('Cancel'));
 });
 
-it('confirms deletion inline and explains a running-profile rejection', async () => {
-  const { profiles } = setup();
+it('confirms deletion inline and keeps a running-profile rejection through list refreshes', async () => {
+  const { profiles, emit } = setup();
   await act(async () => {
     openDesktopProfiles();
   });
@@ -149,6 +149,28 @@ it('confirms deletion inline and explains a running-profile rejection', async ()
   expect(profiles.remove).not.toHaveBeenCalled();
   await act(() => fireEvent.click(button('Delete')));
   expect(profiles.remove).toHaveBeenCalledExactlyOnceWith('work');
-  expect(screen.getByRole('alert').textContent).toBe('Close this profile before deleting it.');
+  profiles.list.mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR' });
+  for (let i = 0; i < 2; i += 1) {
+    await act(async () => {
+      emit({ type: 'profiles-changed' });
+    });
+    expect(screen.getByRole('alert').textContent).toBe('Close this profile before deleting it.');
+  }
   await act(() => fireEvent.click(button('Close')));
+});
+
+it('clears the list error when a profiles-changed refresh succeeds', async () => {
+  const { profiles, emit } = setup();
+  profiles.list.mockRejectedValueOnce(new Error('Registry temporarily unavailable'));
+  await act(async () => {
+    openDesktopProfiles();
+  });
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Could not complete the profile action. Try again.'
+  );
+  await act(async () => {
+    emit({ type: 'profiles-changed' });
+  });
+  expect(screen.getByText('Work')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
 });

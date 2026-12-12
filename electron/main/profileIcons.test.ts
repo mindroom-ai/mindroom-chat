@@ -103,7 +103,7 @@ it('rejects non-PNG/JPEG, oversized files and invalid dimensions before decode',
     Buffer.from('RIFF....WEBP'),
     pngHeader(63, 64),
     pngHeader(8193, 64),
-    pngHeader(8192, 8192),
+    pngHeader(64, 8193),
   ]) {
     fs.writeFileSync(file, bytes);
     expect(() => readCustomImage(file)).toThrow();
@@ -111,6 +111,14 @@ it('rejects non-PNG/JPEG, oversized files and invalid dimensions before decode',
   fs.truncateSync(file, 10 * 1024 * 1024 + 1);
   expect(() => readCustomImage(file)).toThrow();
   expect(nativeImage.createFromBuffer).not.toHaveBeenCalled();
+});
+
+it('passes a PNG header with two 8192-pixel sides to the decoder', () => {
+  const file = path.join(root, 'image.png');
+  const bytes = pngHeader(8192, 8192);
+  fs.writeFileSync(file, bytes);
+  expect(readCustomImage(file).isEmpty()).toBe(false);
+  expect(nativeImage.createFromBuffer).toHaveBeenCalledExactlyOnceWith(bytes);
 });
 
 it('checks JPEG frame dimensions before passing the file to nativeImage', () => {
@@ -167,9 +175,11 @@ it('stages a centered transparent icon and atomically promotes only an opaque to
   });
   expect(previewDataUrl).toMatch(/^data:image\/png;base64,/);
   expect(() => icons.promote('work', '../image')).toThrow();
-  const promoted = icons.promote('work', stageToken);
-  expect(promoted).toMatch(/^work-[a-f0-9]{16}\.png$/);
-  expect(fs.readdirSync(iconsDir)).toEqual([promoted]);
+  const { fileName, consume } = icons.promote('work', stageToken);
+  expect(fileName).toMatch(/^work-[a-f0-9]{16}\.png$/);
+  expect(fs.readdirSync(iconsDir).sort()).toEqual([`.staged-${stageToken}.png`, fileName]);
+  consume();
+  expect(fs.readdirSync(iconsDir)).toEqual([fileName]);
   const stale = path.join(iconsDir, `.staged-${'a'.repeat(32)}.png`);
   fs.writeFileSync(stale, 'old');
   fs.utimesSync(stale, 0, 0);

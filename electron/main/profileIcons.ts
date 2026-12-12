@@ -92,8 +92,7 @@ function encodedDimensions(bytes: Buffer): [number, number] | undefined {
   }
   return undefined;
 }
-const validSize = (w: number, h: number) =>
-  w >= 64 && h >= 64 && w <= 8192 && h <= 8192 && w * h <= 32 * 1024 * 1024;
+const validSize = (w: number, h: number) => w >= 64 && h >= 64 && w <= 8192 && h <= 8192;
 export function readCustomImage(file: string): NativeImage {
   if (!/\.(png|jpe?g)$/i.test(file)) throw new Error('Invalid image file');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
@@ -248,13 +247,21 @@ export function createProfileIcons(profilesDir: string, basePath: string) {
       atomicWrite(target, image.toPNG());
       return { stageToken, previewDataUrl: image.resize({ width: 128, height: 128 }).toDataURL() };
     },
-    promote: (id: string, token: string): string => {
+    promote: (id: string, token: string) => {
       const staged = stagedFile(token);
       if (!fs.lstatSync(staged).isFile()) throw new Error('Invalid staged icon');
-      const hash = createHash('sha256').update(fs.readFileSync(staged)).digest('hex').slice(0, 16);
+      const png = fs.readFileSync(staged);
+      const hash = createHash('sha256').update(png).digest('hex').slice(0, 16);
       const fileName = `${id}-${hash}.png`;
-      fs.renameSync(staged, containedPath(dir, fileName));
-      return fileName;
+      atomicWrite(containedPath(dir, fileName), png);
+      const consume = (): void => {
+        try {
+          fs.rmSync(staged, { force: true });
+        } catch (error) {
+          console.warn('Could not clean up staged desktop profile icon:', error);
+        }
+      };
+      return { fileName, consume };
     },
   };
 }

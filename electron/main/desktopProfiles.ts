@@ -59,37 +59,49 @@ export function createDesktopProfiles(
   let gestureAt = -Infinity;
   let lastStat: string | undefined;
   let watcher: fs.FSWatcher | undefined;
+  let watchedDirIno: number | undefined;
   let polling: ReturnType<typeof setInterval> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  const stopWatching = (): void => {
+    watcher?.close();
+    watcher = undefined;
+    watchedDirIno = undefined;
+  };
+  const poll = () => {
+    polling ??= setInterval(refresh, 1_000).unref();
+  };
   const refresh = (): void => {
     if (closed) return;
     try {
-      if (!watcher && !polling && fs.existsSync(registry.dir)) {
-        // Darwin FSEvents omits temporary roots, and closing those watches can hang.
-        const realDir = fs.realpathSync(registry.dir);
-        const temporary =
-          process.platform === 'darwin' && /^\/private\/(?:tmp|var\/folders)\//.test(realDir);
-        const poll = () => {
-          polling ??= setInterval(refresh, 1_000).unref();
-        };
-        // FSEvents can drop notifications, and Linux watches keep following the old inode
-        // when a restore replaces the directory. Poll the registry path as a fallback.
-        if (process.platform === 'darwin' || process.platform === 'linux') poll();
-        if (!temporary) {
-          try {
-            watcher = fs.watch(registry.dir, { persistent: false }, (_event, file) => {
-              if (file && file !== 'profiles.json' && !file.startsWith('profiles.json.')) return;
-              clearTimeout(timer);
-              timer = setTimeout(refresh, 150);
-            });
-            watcher.on('error', () => {
-              watcher?.close();
-              watcher = undefined;
+      if (!polling) {
+        const dir = fs.lstatSync(registry.dir, { throwIfNoEntry: false });
+        const dirIno = dir?.isDirectory() ? dir.ino : undefined;
+        if (watcher && dirIno !== watchedDirIno) stopWatching();
+        if (!watcher && dirIno !== undefined) {
+          // Darwin FSEvents omits temporary roots, and closing those watches can hang.
+          const temporary =
+            process.platform === 'darwin' &&
+            /^\/private\/(?:tmp|var\/folders)\//.test(fs.realpathSync(registry.dir));
+          if (temporary) poll();
+          else {
+            try {
+              const next = fs.watch(registry.dir, { persistent: false }, (_event, file) => {
+                if (file && file !== 'profiles.json' && !file.startsWith('profiles.json.')) return;
+                clearTimeout(timer);
+                timer = setTimeout(refresh, 150);
+              });
+              watcher = next;
+              watchedDirIno = dirIno;
+              next.on('error', () => {
+                if (watcher !== next) return;
+                stopWatching();
+                poll();
+              });
+            } catch {
+              stopWatching();
               poll();
-            });
-          } catch {
-            poll();
+            }
           }
         }
       }
@@ -169,11 +181,14 @@ export function createDesktopProfiles(
           kind: 'preset',
           preset: 'teal',
         };
+        let consumeStage: (() => void) | undefined;
         if (input.icon) {
           if ('preset' in input.icon) icon = { kind: 'preset', preset: input.icon.preset };
           else {
             try {
-              icon = { kind: 'custom', fileName: icons.promote(id, input.icon.stageToken) };
+              const { fileName, consume } = icons.promote(id, input.icon.stageToken);
+              icon = { kind: 'custom', fileName };
+              consumeStage = consume;
             } catch {
               return { ok: false, code: 'INVALID_IMAGE' } as const;
             }
@@ -189,6 +204,7 @@ export function createDesktopProfiles(
           ? latest.profiles.map((record) => (record.id === id ? profile : record))
           : [...latest.profiles, profile];
         registry.write({ ...latest, profiles });
+        consumeStage?.();
         icons.prune(profiles);
         return { ok: true, value: id } as const;
       });
@@ -228,7 +244,7 @@ export function createDesktopProfiles(
     menu: () => ({ activeId, records: snapshot.profiles }),
     close: () => {
       closed = true;
-      watcher?.close();
+      stopWatching();
       clearTimeout(timer);
       clearInterval(polling);
     },

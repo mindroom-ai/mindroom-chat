@@ -332,3 +332,44 @@ it('blocks an explicit update with an unlisted secondary without waiting for the
     close();
   }
 });
+
+it('reports NOT_READY when update readiness changes during secondary shutdown', async () => {
+  const { showMessageBox, close } = fixture(true);
+  try {
+    let finishShutdown!: (closed: boolean) => void;
+    const shutdown = new Promise<boolean>((resolve) => {
+      finishShutdown = resolve;
+    });
+    const closeSecondaries = vi.fn(() => shutdown);
+    const { createPrimaryServices } = await import('./primaryServices');
+    const services = createPrimaryServices({
+      isTest: false,
+      systemVersion: '',
+      mainOwners: () => [],
+      openUrl: async () => undefined,
+      focusMainWindow: vi.fn(),
+      openDesktopAccessSettings: vi.fn(),
+      prepareForQuit: vi.fn(),
+      closeSecondaries,
+      hasRunningSecondaries: () => true,
+      onUpdateStatusChange: vi.fn(),
+    });
+    try {
+      spies.readyVersion.mockReturnValue('2026.12.12');
+      const install = spies.ipc.mock.calls.find(
+        ([channel]) => channel === 'desktop:update-install'
+      )![3];
+      const result = install();
+      expect(closeSecondaries).toHaveBeenCalledOnce();
+      spies.readyVersion.mockReturnValue(undefined);
+      finishShutdown(true);
+      await expect(result).resolves.toEqual({ ok: false, code: 'NOT_READY' });
+      expect(spies.install).not.toHaveBeenCalled();
+      expect(showMessageBox).not.toHaveBeenCalled();
+    } finally {
+      services.close();
+    }
+  } finally {
+    close();
+  }
+});

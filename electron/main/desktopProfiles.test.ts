@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,29 +94,45 @@ it('refreshes a different backup at the same revision and ignores an identical r
   }
 });
 
-it.runIf(process.platform === 'linux' || process.platform === 'darwin')(
-  'picks up sibling edits after a restore replaces the watched directory',
-  async () => {
-    vi.useFakeTimers();
-    const onChange = vi.fn();
-    const profiles = createDesktopProfiles(registry, 'work', vi.fn(), onChange);
-    try {
-      profiles.refresh();
-      fs.renameSync(registry.dir, path.join(root, 'old-profiles'));
-      registry.locked(() => writeProfiles('Restored'));
-      profiles.refresh();
-      expect(profiles.active().name).toBe('Restored');
-      onChange.mockClear();
+it('watches a restored directory for sibling edits without polling a healthy watch', async () => {
+  vi.useFakeTimers();
+  // Exercise a non-temporary profile directory even when os.tmpdir() is used on macOS.
+  const realpath = vi.spyOn(fs, 'realpathSync').mockReturnValue('/Users/test/profiles');
+  const makeWatcher = () => Object.assign(new EventEmitter(), { close: vi.fn() });
+  const initialWatcher = makeWatcher();
+  type WatchDirectory = (
+    dir: string,
+    options: fs.WatchOptions,
+    listener: fs.WatchListener<string>
+  ) => fs.FSWatcher;
+  const watch = vi
+    .spyOn(fs as { watch: WatchDirectory }, 'watch')
+    .mockReturnValueOnce(initialWatcher as unknown as fs.FSWatcher)
+    .mockImplementation(() => makeWatcher() as unknown as fs.FSWatcher);
+  const onChange = vi.fn();
+  const profiles = createDesktopProfiles(registry, 'work', vi.fn(), onChange);
+  try {
+    profiles.refresh();
+    fs.renameSync(registry.dir, path.join(root, 'old-profiles'));
+    registry.locked(() => writeProfiles('Restored'));
+    profiles.refresh();
+    expect(profiles.active().name).toBe('Restored');
+    expect(initialWatcher.close).toHaveBeenCalledOnce();
+    expect(watch.mock.calls.map(([dir]) => dir)).toEqual([registry.dir, registry.dir]);
+    expect(vi.getTimerCount()).toBe(0);
 
-      registry.locked(() => writeProfiles('Sibling edit'));
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(profiles.active().name).toBe('Sibling edit');
-      expect(onChange).toHaveBeenCalledOnce();
-    } finally {
-      profiles.close();
-    }
+    onChange.mockClear();
+    registry.locked(() => writeProfiles('Sibling edit'));
+    watch.mock.calls[1]![2]('rename', 'profiles.json');
+    await vi.runOnlyPendingTimersAsync();
+    expect(profiles.active().name).toBe('Sibling edit');
+    expect(onChange).toHaveBeenCalledOnce();
+  } finally {
+    profiles.close();
+    watch.mockRestore();
+    realpath.mockRestore();
   }
-);
+});
 
 it('defers updates when a restored registry omits a running secondary', async () => {
   const launch = vi.fn(async () => undefined);
@@ -194,6 +211,39 @@ it('rejects a missing staged image without changing the saved profile or its cus
     expect(fs.readFileSync(file)).toEqual(png);
   } finally {
     profiles.close();
+  }
+});
+
+it('keeps the staged image available to retry a failed registry write', async () => {
+  const dir = path.join(registry.dir, 'icons');
+  const stageToken = 'b'.repeat(32);
+  const staged = path.join(dir, `.staged-${stageToken}.png`);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(staged, 'staged PNG');
+  const write = vi.spyOn(registry, 'write').mockImplementationOnce(() => {
+    throw new Error('Disk full');
+  });
+  const profiles = createDesktopProfiles(registry, 'default', vi.fn(), vi.fn());
+  const senderFrame = { origin: APP_ORIGIN, url: `${APP_ORIGIN}/` };
+  const sender = {
+    mainFrame: senderFrame,
+    isDestroyed: () => false,
+  } as unknown as Electron.WebContents;
+  try {
+    profiles.register(() => [sender]);
+    const [, save] = ipcHandle.mock.calls.find(([channel]) => channel === 'desktop:profiles-save')!;
+    const invoke = () => save({ sender, senderFrame }, { id: 'work', icon: { stageToken } });
+    await expect(invoke()).resolves.toEqual({ ok: false, code: 'INTERNAL_ERROR' });
+    expect(fs.readFileSync(staged, 'utf8')).toBe('staged PNG');
+    await expect(invoke()).resolves.toEqual({ ok: true, value: 'work' });
+    expect(registry.read().profiles.find(({ id }) => id === 'work')?.icon).toMatchObject({
+      kind: 'custom',
+      fileName: expect.stringMatching(/^work-[a-f0-9]{16}\.png$/),
+    });
+    expect(fs.existsSync(staged)).toBe(false);
+  } finally {
+    profiles.close();
+    write.mockRestore();
   }
 });
 
