@@ -56,6 +56,7 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
+import { getRoomSearchParams } from '../../routes/pathSearchParam';
 import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
@@ -158,7 +159,7 @@ function HomePeoplePanel({ list, userId, selectedRoomId, scrollRef, revealKey, c
   useNavScrollPosition(makeNavScrollMemoryKey(userId, `home-${list}`), scrollRef);
   useLayoutEffect(() => {
     if (revealKey && selectedRoomId) {
-      scrollRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+      scrollRef.current?.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [revealKey, scrollRef, selectedRoomId]);
   return <PageNavContent scrollRef={scrollRef}>{children}</PageNavContent>;
@@ -184,7 +185,7 @@ function HomeRoomsPanel({ rooms, userId, selectedRoomId, revealKey, listScrollRe
   useEffect(() => {
     const scroll = listScrollRef.current;
     if (!scroll || !selectedRoomId || !revealKey) return;
-    const row = scroll.querySelector('[aria-selected="true"]');
+    const row = scroll.querySelector('a[aria-current="page"]');
     if (row) row.scrollIntoView?.({ block: 'nearest' });
     else {
       const index = listedRoomIds.indexOf(selectedRoomId);
@@ -212,7 +213,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const routeKey = useLocation().key;
+  const { key: routeKey, search } = useLocation();
   const tabsId = useId();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const peopleScrollRef = useRef<HTMLDivElement>(null);
@@ -265,7 +266,11 @@ function HomeNavigation({ userId }: { userId: string }) {
     setLastNavigation({ routeKey, selectedTab, selectedRoomId });
     if (selectedTab) {
       setTab(selectedTab);
-      setRevealKey(routeKey);
+      // A thread open in the already-visible Rooms list (e.g. from the dock) shouldn't
+      // scroll that independent list back to the thread's room.
+      const keepPosition = selectedTab === 'rooms' && tab === 'rooms' &&
+        getRoomSearchParams(new URLSearchParams(search)).threadId !== undefined;
+      setRevealKey(keepPosition ? undefined : routeKey);
     }
     // A navigation (including the palette reopening the same URL) supersedes a query that
     // hides its destination. Typing or switching tabs by hand never changes the open room.
