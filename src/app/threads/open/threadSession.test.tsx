@@ -4,6 +4,7 @@ import {
   Direction,
   EventTimelineSet,
   EventStatus,
+  type IEvent,
   MatrixEvent,
   Room,
 } from 'matrix-js-sdk';
@@ -1046,10 +1047,10 @@ describe('thread session opening', () => {
           'm.thread': { count: 2, latest_event: fixture.reply.event },
         },
       });
-      fixture.getThread.mockReturnValue(undefined);
+      fixture.getThread.mockReturnValue(null);
       fixture.context.mockResolvedValue(null);
       vi.mocked(fixture.runtime.mx.fetchRelations).mockResolvedValue({
-        chunk: returnedReplies === 1 ? [fixture.reply.event] : [],
+        chunk: returnedReplies === 1 ? [fixture.reply.event as IEvent] : [],
       });
       const lateCache = deferred<ReturnType<typeof fixture.cache>>();
       vi.mocked(loadThreadCachedSnapshot).mockReturnValue(lateCache.promise);
