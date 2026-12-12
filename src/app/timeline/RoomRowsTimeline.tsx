@@ -30,7 +30,11 @@ import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
-import { attachmentSendRows, loadedAttachmentSendChildren, ownsAttachmentSendRow } from './attachmentSendRows';
+import {
+  attachmentSendRows,
+  loadedAttachmentSendChildren,
+  ownsAttachmentSendRow,
+} from './attachmentSendRows';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { hasGroupRenderers } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
@@ -309,7 +313,6 @@ export function RoomRowsTimeline({
     ]
   );
 
-
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
   const roomSurfaceShown = !compactViewRequested;
   const { threadReturnPlace, returnedRef, setFocusItem } = state;
@@ -366,9 +369,12 @@ export function RoomRowsTimeline({
   const pastesFromRoomRows = useMemo(() => {
     if (showThreadRepliesInRoom || attachmentSends.byAnchor.size === 0) return loadedRoomRows;
     // The paste planner also needs the children of a complete send drawn at its room root.
-    return [...loadedRoomRows, ...[...attachmentSends.byAnchor.values()].flatMap(({ members }) => members.slice(1))];
+    return [
+      ...loadedRoomRows,
+      ...[...attachmentSends.byAnchor.values()].flatMap(({ members }) => members.slice(1)),
+    ];
   }, [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]);
-  const { pasteAttachments, isHiddenWithPastes } = usePasteAttachmentPlan({
+  const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
     events: pastesFromRoomRows,
     // Unlike thread row content, this getter has no revision for in-place SDK changes.
     getContent: (event) => getRoomRowContent(event),
@@ -380,11 +386,16 @@ export function RoomRowsTimeline({
       timelineSetFor: timelineSetForRow,
     }),
   });
-  const isHiddenBeforeFolding = useCallback((event: MatrixEvent) => {
-    const id = event.getId() ?? '';
-    return attachmentSends.hiddenEventIds.has(id) ||
-      (!attachmentSends.byAnchor.has(id) && isHiddenWithPastes(event));
-  }, [attachmentSends, isHiddenWithPastes]);
+  const isHiddenBeforeFolding = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        attachmentSends.hiddenEventIds.has(id) ||
+        (!attachmentSends.byAnchor.has(id) && isHiddenWithPastes(event))
+      );
+    },
+    [attachmentSends, isHiddenWithPastes]
+  );
   const shelfRows = useMemo(() => {
     void rowDataRevision;
     const { start } = stateRange;

@@ -1043,20 +1043,22 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {attachmentSend ? renderAttachmentSendContent({
-                group: attachmentSend,
-                room: eventRoom,
-                timelineSet,
-                template: contentProps,
-                pasteAttachments: data.pasteAttachments,
-                renderedEvents,
-                editing,
-                onEditDone: () => setEditingEventId(undefined),
-              }) : shelved
-                ? shelved.receipt
-                : foldCaptionOnly || foldTextBody || inlinePastes
-                  ? renderContent(true)
-                  : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
+              {attachmentSend
+                ? renderAttachmentSendContent({
+                    group: attachmentSend,
+                    room: eventRoom,
+                    timelineSet,
+                    template: contentProps,
+                    pasteAttachments: data.pasteAttachments,
+                    renderedEvents,
+                    editing,
+                    onEditDone: () => setEditingEventId(undefined),
+                  })
+                : shelved
+                  ? shelved.receipt
+                  : foldCaptionOnly || foldTextBody || inlinePastes
+                    ? renderContent(true)
+                    : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
               {isAgentReply &&

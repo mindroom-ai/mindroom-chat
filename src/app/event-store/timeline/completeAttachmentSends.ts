@@ -18,7 +18,10 @@ export type CompleteAttachmentSend = {
 
 type Scope = { thread?: string; reply?: string };
 
-const relationScope = (event: MatrixEvent, original: Record<string, unknown>): Scope | undefined => {
+const relationScope = (
+  event: MatrixEvent,
+  original: Record<string, unknown>
+): Scope | undefined => {
   // In encrypted events the thread/reply relation travels outside the ciphertext.
   const relation: unknown = event.getWireContent()['m.relates_to'] ?? original['m.relates_to'];
   if (relation === undefined) return {};
@@ -37,7 +40,8 @@ const relationScope = (event: MatrixEvent, original: Record<string, unknown>): S
   };
 };
 
-const isMxc = (value: unknown) => typeof value === 'string' && /^mxc:\/\/[^/\s]+\/[^\s]+$/.test(value);
+const isMxc = (value: unknown) =>
+  typeof value === 'string' && /^mxc:\/\/[^/\s]+\/[^\s]+$/.test(value);
 const attachments = new Set(['m.image', 'm.video', 'm.audio', 'm.file']);
 const captions = new Set(['m.text', 'm.emote', 'm.notice']);
 const rendersAs = (content: Record<string, unknown>, role: SubmissionPart['role']): boolean => {
@@ -47,7 +51,9 @@ const rendersAs = (content: Record<string, unknown>, role: SubmissionPart['role'
   if (role === 'attachment') {
     return attachments.has(msgtype) && !hasLongTextMetadata(content) && hasMedia();
   }
-  return captions.has(msgtype) || (msgtype === 'm.file' && hasMedia() && !!getLongTextSource(content));
+  return (
+    captions.has(msgtype) || (msgtype === 'm.file' && hasMedia() && !!getLongTextSource(content))
+  );
 };
 
 type Slot = { event: MatrixEvent; id: string; scope: Scope; part: SubmissionPart };
@@ -59,7 +65,11 @@ type Candidate = {
 };
 const sameScope = (a: Scope, b: Scope) => a.thread === b.thread && a.reply === b.reply;
 
-const completeGroup = ({ invalid, total, slots }: Candidate): CompleteAttachmentSend | undefined => {
+const completeGroup = ({
+  invalid,
+  total,
+  slots,
+}: Candidate): CompleteAttachmentSend | undefined => {
   if (invalid || slots.size !== total) return undefined;
   const first = slots.get(0);
   if (!first) return undefined;

@@ -2255,13 +2255,7 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
   });
 });
 
-const part = (
-  id: string,
-  index: number,
-  total: number,
-  more: boolean,
-  role = 'attachment'
-) => ({
+const part = (id: string, index: number, total: number, more: boolean, role = 'attachment') => ({
   id,
   more,
   version: 2,
@@ -2563,6 +2557,38 @@ describe('useRoomInputSendSessionController submission markers', () => {
     await act(async () => {
       await api.processSendSession();
     });
+    expect(sentBodies(mx)).toEqual(['first.png', 'Caption']);
+    const { id } = markerOf(mx, 0) as { id: string };
+    expect([markerOf(mx, 0), markerOf(mx, 1)]).toEqual([
+      part(id, 0, 3, true),
+      part(id, 2, 3, false, 'caption'),
+    ]);
+  });
+
+  it('keeps the original slots when a 413 releases a file from an active send', async () => {
+    const { api, mx } = renderHarness();
+    const first = createFile('first.png');
+    const second = createFile('too-large.png');
+    api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
+    api.uploadsRef.current = [successUpload(first), loadingUpload(second)];
+
+    await act(async () => {
+      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
+    });
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+
+    api.uploadsRef.current = [
+      successUpload(first),
+      {
+        file: second,
+        status: UploadStatus.Error,
+        error: new MatrixError({ errcode: 'M_TOO_LARGE', error: 'too big' }, 413),
+      },
+    ];
+    await act(async () => {
+      await api.processSendSession();
+    });
+    expect(api.clearEnrollment).toHaveBeenCalledWith([second]);
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption']);
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1)]).toEqual([
@@ -3082,6 +3108,14 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     });
 
     expect(sentBodies(mx)).toEqual(caption ? [caption] : []);
+    if (caption && released) {
+      // A file already too large before admission was not enrolled in this send.
+      expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('io.mindroom.submission');
+    } else if (caption) {
+      expect(mx.sendMessage.mock.calls[0]![1]).toMatchObject({
+        'io.mindroom.submission': { version: 2, total: 2, index: 1, role: 'caption', more: false },
+      });
+    }
     expect(api.selectedFilesRef.current).toEqual([item]);
     if (released) {
       expect(api.clearEnrollment).toHaveBeenCalledWith([file]);

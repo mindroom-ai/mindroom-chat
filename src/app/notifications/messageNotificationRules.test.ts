@@ -87,14 +87,24 @@ describe('readMessageNotice', () => {
     const root = makeEvent({
       body: 'file.txt',
       'io.mindroom.submission': {
-        version: 2, id: 'send', index: 0, total: 2, role: 'attachment', more: true,
+        version: 2,
+        id: 'send',
+        index: 0,
+        total: 2,
+        role: 'attachment',
+        more: true,
       },
     });
     const child = makeEvent({
       body: 'Caption',
       'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
       'io.mindroom.submission': {
-        version: 2, id: 'send', index: 1, total: 2, role: 'caption', more: false,
+        version: 2,
+        id: 'send',
+        index: 1,
+        total: 2,
+        role: 'caption',
+        more: false,
       },
     });
     const reply = makeEvent({
@@ -102,10 +112,16 @@ describe('readMessageNotice', () => {
       'm.relates_to': { rel_type: 'm.thread', event_id: root.getId() },
     });
     const key = (event: MatrixEvent) =>
-      messageNoticeDedupId(defined(readMessageNotice(client, room, event, NOW)), event);
+      messageNoticeDedupId(
+        defined(readMessageNotice(client, room, event, NOW), 'message notice'),
+        event
+      );
     expect(key(root)).toEqual(key(child));
     expect(key(reply)).toBe(reply.getId());
-    const highlighted = defined(readMessageNotice(setup(loud).client, room, child, NOW));
+    const highlighted = defined(
+      readMessageNotice(setup(loud).client, room, child, NOW),
+      'highlighted notice'
+    );
     expect(messageNoticeDedupId(highlighted, child)).toBe(child.getId());
   });
 

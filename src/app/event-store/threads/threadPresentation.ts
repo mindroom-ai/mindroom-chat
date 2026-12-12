@@ -214,7 +214,8 @@ export const resolveThreadPresentationSnapshot = ({
   const bundledReplyFolded =
     !!bundle.reply &&
     knownReplies.some(
-      (event) => !!event && event.getId() === bundle.reply?.getId() && (isFolded(event) || isRootPart(event))
+      (event) =>
+        !!event && event.getId() === bundle.reply?.getId() && (isFolded(event) || isRootPart(event))
     );
   const visibleBundledReply = outgrown || bundledReplyFolded ? undefined : bundle.reply;
   let loadedPreviewEvent: MatrixEvent | undefined;
@@ -303,7 +304,8 @@ export const resolveThreadPresentationSnapshot = ({
       (cachedFallback?.previewText
         ? undefined
         : replyEvents.findLast(
-            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
+            (event) =>
+              !!getThreadParticipantSenderId(event) && !isFolded(event) && !isRootPart(event)
           )));
   const lastSenderId =
     getThreadParticipantSenderId(lastEvent) ??

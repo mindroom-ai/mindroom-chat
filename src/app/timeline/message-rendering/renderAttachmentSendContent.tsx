@@ -52,7 +52,8 @@ export const renderAttachmentSendContent = ({
   const members = group.members.map((event) => {
     const id = event.getId()!;
     const root = event.threadRootId;
-    const memberSet = (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
+    const memberSet =
+      (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
@@ -76,10 +77,12 @@ export const renderAttachmentSendContent = ({
   });
   const caption = group.caption ? members.pop() : undefined;
   const blocks: (typeof members)[] = [];
-  const inline = (id: string) => !editing && captionShowsHiddenPaste(pasteAttachments, captionId, id);
+  const inline = (id: string) =>
+    !editing && captionShowsHiddenPaste(pasteAttachments, captionId, id);
   for (const file of members) {
     const last = blocks.at(-1);
-    if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image') last.push(file);
+    if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image')
+      last.push(file);
     else blocks.push([file]);
   }
   const drawFile = (file: (typeof members)[number]) => {
@@ -104,7 +107,11 @@ export const renderAttachmentSendContent = ({
               mimeType="application/octet-stream"
             />
           )}
-          <MessageCopyLinkItem room={room} eventId={id} attachmentName={revealDirectionControls(filename)} />
+          <MessageCopyLinkItem
+            room={room}
+            eventId={id}
+            attachmentName={revealDirectionControls(filename)}
+          />
         </Box>
       </div>
     );
@@ -130,14 +137,20 @@ export const renderAttachmentSendContent = ({
     <div className={css.content}>
       {caption && (
         <div>
-          <PasteAttachmentsContext value={pastes && { pastes, autoPreview: !!template.autoPreview }}>
+          <PasteAttachmentsContext
+            value={pastes && { pastes, autoPreview: !!template.autoPreview }}
+          >
             {captionBody()}
           </PasteAttachmentsContext>
         </div>
       )}
       {blocks.map((block) =>
-        block.length === 1 ? drawFile(block[0]!) : (
-          <div key={block[0]!.id} className={css.gallery}>{block.map(drawFile)}</div>
+        block.length === 1 ? (
+          drawFile(block[0]!)
+        ) : (
+          <div key={block[0]!.id} className={css.gallery}>
+            {block.map(drawFile)}
+          </div>
         )
       )}
     </div>

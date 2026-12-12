@@ -374,12 +374,7 @@ export function MessageCopyLinkItem({
     );
   }
   return (
-    <MenuEntry
-      label={label}
-      icon={icon}
-      critical={failed}
-      onSelect={() => void handleCopy()}
-    />
+    <MenuEntry label={label} icon={icon} critical={failed} onSelect={() => void handleCopy()} />
   );
 }
 

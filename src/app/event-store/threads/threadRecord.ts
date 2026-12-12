@@ -490,13 +490,16 @@ export const buildThreadRecord = ({
   const presentationStartedAt = stats ? performance.now() : 0;
   const completeSends = visibleReplyEvents.length
     ? planCompleteAttachmentSends(
-        resolvedThreadRootEvent ? [resolvedThreadRootEvent, ...visibleReplyEvents] : visibleReplyEvents,
+        resolvedThreadRootEvent
+          ? [resolvedThreadRootEvent, ...visibleReplyEvents]
+          : visibleReplyEvents,
         {
           isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
-          getContent: (event) => getLatestMessageContent(
-            event,
-            getEditedEvent(event.getId()!, event, thread?.timelineSet)
-          ),
+          getContent: (event) =>
+            getLatestMessageContent(
+              event,
+              getEditedEvent(event.getId()!, event, thread?.timelineSet)
+            ),
         }
       )
     : [];

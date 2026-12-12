@@ -22,9 +22,10 @@ const makeSend = (threaded: boolean) => {
             total: 2,
             role: 'attachment',
           },
-          ...(threaded && index === 1 && {
-            'm.relates_to': { rel_type: 'm.thread', event_id: '$part0' },
-          }),
+          ...(threaded &&
+            index === 1 && {
+              'm.relates_to': { rel_type: 'm.thread', event_id: '$part0' },
+            }),
         },
       })
   );
@@ -51,7 +52,11 @@ describe('attachmentSendRows', () => {
   it('keeps a targeted member or one with its own controls standalone', () => {
     const [anchor, next] = makeSend(false);
     const rows = [anchor, next];
-    expect(attachmentSendRows({ rows, keepsRow: (event) => event === next }).hiddenEventIds.size).toBe(0);
-    expect(attachmentSendRows({ rows, keepsRow: (event) => event === anchor }).hiddenEventIds.size).toBe(1);
+    expect(
+      attachmentSendRows({ rows, keepsRow: (event) => event === next }).hiddenEventIds.size
+    ).toBe(0);
+    expect(
+      attachmentSendRows({ rows, keepsRow: (event) => event === anchor }).hiddenEventIds.size
+    ).toBe(1);
   });
 });

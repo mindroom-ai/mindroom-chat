@@ -1,4 +1,4 @@
-import { EventStatus, MatrixEvent, type IEvent } from 'matrix-js-sdk';
+import { createClient, EventStatus, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { planCompleteAttachmentSends } from './completeAttachmentSends';
@@ -50,11 +50,13 @@ describe('planCompleteAttachmentSends', () => {
 
   it('accepts Classic peers and existing-thread peers but not different reply scopes', () => {
     expect(planCompleteAttachmentSends([part(0), part(2), part(1)])).toHaveLength(1);
-    expect(planCompleteAttachmentSends([0, 1, 2].map((i) => inThread(i, '$existing')))).toHaveLength(
-      1
-    );
+    expect(
+      planCompleteAttachmentSends([0, 1, 2].map((i) => inThread(i, '$existing')))
+    ).toHaveLength(1);
     const reply = { 'm.in_reply_to': { event_id: '$target' } };
-    const [first, second, caption] = [0, 1, 2].map((i) => part(i, { content: { 'm.relates_to': reply } }));
+    const [first, second, caption] = [0, 1, 2].map((i) =>
+      part(i, { content: { 'm.relates_to': reply } })
+    );
     expect(planCompleteAttachmentSends([first!, second!, caption!])).toHaveLength(1);
     expect(planCompleteAttachmentSends([first!, second!, part(2)])).toEqual([]);
   });
@@ -99,6 +101,28 @@ describe('planCompleteAttachmentSends', () => {
     expect(planCompleteAttachmentSends([part(0), part(1), unmarked])).toEqual([]);
   });
 
+  it('waits for a decrypted original marker, using its wire thread relation', async () => {
+    const first = part(0);
+    const second = inThread(1, '$part0');
+    const clear = part(2);
+    const caption = new MatrixEvent({
+      ...clear.event,
+      type: 'm.room.encrypted',
+      content: {
+        algorithm: 'm.megolm.v1.aes-sha2',
+        ciphertext: 'opaque',
+        'm.relates_to': thread('$part0'),
+      },
+    });
+    expect(planCompleteAttachmentSends([first, second, caption])).toEqual([]);
+    await caption.attemptDecryption({
+      decryptEvent: async () => ({
+        clearEvent: { type: 'm.room.message', content: clear.getContent() },
+      }),
+    } as never);
+    expect(planCompleteAttachmentSends([first, second, caption])[0]?.caption).toBe(caption);
+  });
+
   it.each([
     undefined,
     { id: 'submission', more: true },
@@ -141,8 +165,12 @@ describe('planCompleteAttachmentSends', () => {
     expect(planCompleteAttachmentSends([first, second, caption])).toEqual([]);
     second.setStatus(null);
     expect(planCompleteAttachmentSends([first, second, caption])).toHaveLength(1);
-    expect(planCompleteAttachmentSends([first, second, caption], { isAvailable: (e) => e !== second })).toEqual([]);
-    second.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }));
+    expect(
+      planCompleteAttachmentSends([first, second, caption], { isAvailable: (e) => e !== second })
+    ).toEqual([]);
+    const client = createClient({ baseUrl: 'https://example.org', userId: '@author:example.org' });
+    const room = new Room('!room:example.org', client, '@author:example.org');
+    second.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), room);
     expect(planCompleteAttachmentSends([first, second, caption])).toEqual([]);
   });
 });

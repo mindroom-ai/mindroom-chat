@@ -659,7 +659,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (shownForkPoint) ids.add(shownForkPoint);
     return ids;
   }, [forkStartId, revealed, shownForkPoint]);
-  const { pasteAttachments, isHiddenWithPastes } = usePasteAttachmentPlan({
+  const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
     events: threadEvents,
     getContent: getRowContent,
     isHidden: isHiddenWithoutPastes,
@@ -675,27 +675,45 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (findResultId) pinned.add(findResultId);
     return attachmentSendRows({
       room,
-      rows: ownThreadEvents,
+      rows: threadEvents,
       getContent: getRowContent,
       isHidden: (event) => {
         const id = event.getId() ?? '';
-        return isHiddenWithoutPastes(event) || voiceTranscripts.byVoiceId.has(id) ||
-          voiceTranscripts.pendingVoiceIds.has(id) || replyCards.byReply.has(id) ||
-          secretRequestPlan.byReply.has(id) || forkPrefixEventIds.has(id);
+        return (
+          isHiddenWithoutPastes(event) ||
+          voiceTranscripts.byVoiceId.has(id) ||
+          voiceTranscripts.pendingVoiceIds.has(id) ||
+          replyCards.byReply.has(id) ||
+          secretRequestPlan.byReply.has(id) ||
+          forkPrefixEventIds.has(id)
+        );
       },
-      keepsRow: (event) =>
-        ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, forksByPoint),
+      keepsRow: (event) => ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, forksByPoint),
     });
   }, [
-    findResultId, forkPrefixEventIds, forksByPoint, getRowContent, isHiddenWithoutPastes,
-    ownThreadEvents, pinnedRowIds, replyCards, room, rowTimelineSet, secretRequestPlan.byReply,
+    findResultId,
+    forkPrefixEventIds,
+    forksByPoint,
+    getRowContent,
+    isHiddenWithoutPastes,
+    pinnedRowIds,
+    replyCards,
+    room,
+    rowTimelineSet,
+    secretRequestPlan.byReply,
+    threadEvents,
     voiceTranscripts,
   ]);
-  const isHiddenBeforeFolding = useCallback((event: MatrixEvent) => {
-    const id = event.getId() ?? '';
-    return attachmentSends.hiddenEventIds.has(id) ||
-      (!attachmentSends.byAnchor.has(id) && isHiddenWithPastes(event));
-  }, [attachmentSends, isHiddenWithPastes]);
+  const isHiddenBeforeFolding = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        attachmentSends.hiddenEventIds.has(id) ||
+        (!attachmentSends.byAnchor.has(id) && isHiddenWithPastes(event))
+      );
+    },
+    [attachmentSends, isHiddenWithPastes]
+  );
 
   const isTitleRowHidden = useMemo(() => {
     const inlineCardIds = inlineSecretRequestCardIds(secretRequestPlan.byReply);
@@ -886,7 +904,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const extra = [
       voiceTranscripts.hiddenEventIds,
       attachmentSends.hiddenEventIds,
-      attachmentSends.byAnchor.size ? new Set([...pasteAttachments.hiddenEventIds].filter((id) => !attachmentSends.byAnchor.has(id))) : pasteAttachments.hiddenEventIds,
+      attachmentSends.byAnchor.size
+        ? new Set(
+            [...pasteAttachments.hiddenEventIds].filter((id) => !attachmentSends.byAnchor.has(id))
+          )
+        : pasteAttachments.hiddenEventIds,
       replyCards.hiddenEventIds,
       modelChanges.hiddenEventIds,
       pluginHiddenThreadIds,

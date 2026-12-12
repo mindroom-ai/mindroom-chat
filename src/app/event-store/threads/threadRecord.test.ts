@@ -148,7 +148,12 @@ describe('buildThreadRecord', () => {
         body: 'notes.txt',
         url: 'mxc://server/notes',
         'io.mindroom.submission': {
-          id: 'send', more: true, version: 2, index: 0, total: 2, role: 'attachment',
+          id: 'send',
+          more: true,
+          version: 2,
+          index: 0,
+          total: 2,
+          role: 'attachment',
         },
       },
     });
@@ -162,7 +167,12 @@ describe('buildThreadRecord', () => {
         body: 'The notes',
         'm.relates_to': { rel_type: 'm.thread', event_id: '$root', is_falling_back: true },
         'io.mindroom.submission': {
-          id: 'send', more: false, version: 2, index: 1, total: 2, role: 'caption',
+          id: 'send',
+          more: false,
+          version: 2,
+          index: 1,
+          total: 2,
+          role: 'caption',
         },
       },
     });

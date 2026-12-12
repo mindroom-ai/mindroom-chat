@@ -295,8 +295,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
       : undefined) ??
     (previewSenderId ? (getMxIdLocalPart(previewSenderId) ?? previewSenderId) : undefined);
   // A root nobody answered, which the card titles with its own text, says so rather than repeat it.
-  const repeatsTitle =
-    messageCount === 0 && !replyPreviewText && !presentation.summaryText;
+  const repeatsTitle = messageCount === 0 && !replyPreviewText && !presentation.summaryText;
   const isPlainHookAlert =
     repeatsTitle &&
     !presentation.summaryInfo &&
