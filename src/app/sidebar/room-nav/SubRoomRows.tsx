@@ -12,7 +12,7 @@ import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import { isRoomId } from '../../matrix/matrix';
 import { StateEvent, type RoomToParents } from '../../matrix/types/room';
 import { withSearchParam } from '../../routes/pathUtils';
-import { SubRoomBranch } from './RoomNavItem.css';
+import { RoomContent, RoomGlyph, RoomRow, SubRoomBranch } from './RoomNavItem.css';
 
 /** A section's rooms: the ones it shows on their own, and the sub-rooms under each room. */
 export type SubRoomTree = { top: string[]; children: ReadonlyMap<string, string[]> };
@@ -118,11 +118,21 @@ function RoomToJoinRow({ roomId, viaServers, to }: RoomToJoinRowProps) {
         const summary = state.status === AsyncStatus.Success ? state.data : undefined;
         const name = revealDirectionControls(summary?.name ?? roomId);
         return (
-          <NavItem variant="Background" radii="400" data-sub-room-to-join={roomId}>
+          <NavItem
+            variant="Background"
+            radii="400"
+            className={RoomRow}
+            data-sub-room-to-join={roomId}
+          >
             <NavLink to={to}>
-              <NavItemContent>
+              <NavItemContent className={RoomContent}>
                 <Box as="span" grow="Yes" alignItems="Center" gap="200">
-                  <Avatar size="200" radii="400" style={{ opacity: config.opacity.P300 }}>
+                  <Avatar
+                    size="200"
+                    radii="400"
+                    className={RoomGlyph}
+                    style={{ opacity: config.opacity.P300 }}
+                  >
                     <RoomIcon
                       size="100"
                       joinRule={summary?.join_rule}
