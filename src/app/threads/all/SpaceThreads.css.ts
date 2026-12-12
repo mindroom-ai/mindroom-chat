@@ -1,5 +1,6 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -17,10 +18,11 @@ const OutlinedPill = style([
   },
 ]);
 
+const overviewZIndex = 5;
 export const OverviewSlot = style({
   flexShrink: 0,
   position: 'relative',
-  zIndex: 5,
+  zIndex: overviewZIndex,
 });
 
 export const HeaderBadge = style([
@@ -116,6 +118,7 @@ export const RoomBadge = style([
 ]);
 
 export const ComposerDock = style({
+  position: 'relative',
   flexShrink: 0,
   display: 'flex',
   flexDirection: 'column',
@@ -125,6 +128,16 @@ export const ComposerDock = style({
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   backgroundColor: color.Surface.Container,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+});
+
+// Float above the destination bar while keeping AI controls next to the editor in tab order.
+const dockAiEditAnchor = `${ComposerDock} ${AiEditAnchor}`;
+globalStyle(`${dockAiEditAnchor}:has(> ${PhoneSelection})`, { position: 'static' });
+globalStyle(`${dockAiEditAnchor} > ${PhoneSelection}`, {
+  insetInlineStart: config.space.S400,
+  maxInlineSize: `calc(100% - 2 * ${config.space.S400})`,
+  // Draw after the filters at the same level when a short viewport leaves no room for the list.
+  zIndex: overviewZIndex,
 });
 
 // A zero-height anchor over the list, immediately above the in-flow composer.

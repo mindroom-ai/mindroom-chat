@@ -26,7 +26,7 @@ import type {
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
 import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
-import { Anchor } from './ComposerAiEdit.css';
+import { Anchor, Docked, PhoneSelection } from './ComposerAiEdit.css';
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
 
@@ -118,6 +118,7 @@ async function mount({
   status = Response.json(enabled),
   voice,
   phone = true,
+  hasFloatingUploadBoard = false,
   statusProbe,
   initialDraft,
   ownerKey,
@@ -127,6 +128,7 @@ async function mount({
   status?: Response;
   voice?: DictationTranscriber;
   phone?: boolean;
+  hasFloatingUploadBoard?: boolean;
   statusProbe?: () => Response | Promise<Response>;
   initialDraft?: Descendant[];
   ownerKey?: string;
@@ -163,6 +165,7 @@ async function mount({
       recipientId: recipient,
       hidden,
       autocomplete,
+      phone: phoneLayout,
       trackSelectionRange: !phoneLayout,
       transcriber: voice ? () => voice : undefined,
     });
@@ -179,6 +182,12 @@ async function mount({
             />
           </Profiler>
         )}
+        <ComposerAiEdit
+          ai={ai}
+          phone={phoneLayout}
+          floating
+          hasFloatingUploadBoard={hasFloatingUploadBoard}
+        />
         <div>
           <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
             <ComposerAiEdit ai={ai} phone={phoneLayout} />
@@ -358,16 +367,21 @@ it.each(['direct', 'matrix'] as const)(
 );
 
 it('fixes a phone selection, diffs it, retries the original, and undoes losslessly', async () => {
-  const { content, select, editable } = await mount();
+  const { content, select, editable, editor } = await mount();
   const editorFrame = editable.parentElement!.parentElement!;
   expect(find('Fix')).toBeUndefined();
   await select(2, 7);
-  const pill = host.querySelector('[aria-label="Selection"]');
-  expect(pill?.parentElement).toBe(editorFrame.parentElement);
+  const selection = editor.selection;
+  const anchor = host.querySelector('[aria-label="Selection"]')?.parentElement;
+  expect(anchor).toBe(editorFrame.parentElement);
   expect(
     find('Fix')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   ).toBe(false);
-  send.mockResolvedValueOnce(answer('clean')).mockResolvedValueOnce(answer('clear'));
+  let resolve!: (response: Response) => void;
+  const pending = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  send.mockReturnValueOnce(pending);
   await click('Fix');
   expect(body()).toMatchObject({
     mode: 'fix',
@@ -375,16 +389,35 @@ it('fixes a phone selection, diffs it, retries the original, and undoes lossless
     context_before: 'A ',
     context_after: ' sentence.',
   });
+  expect(content()).toBe('A rough sentence.');
+  expect(editor.selection).toEqual(selection);
+  expect(window.getSelection()?.toString()).toBe('rough');
+  const status = host.querySelector('[role="status"]');
+  expect(status?.textContent).toBe('Rewriting…');
+  const pendingGroup = find('Cancel')?.closest('[role="group"]');
+  expect(pendingGroup?.contains(status)).toBe(true);
+  expect(pendingGroup?.parentElement).toBe(anchor);
+  await act(async () => resolve(answer('clean')));
   expect(content()).toBe('A clean sentence.');
   expect(host.textContent).toContain('Fix applied to selection');
-  expect(find('Keep')?.closest('[role="group"]')?.parentElement).toBe(editorFrame);
+  const review = find('Keep')?.closest('[role="group"]');
+  expect(review?.parentElement).toBe(editorFrame);
   await click('Diff');
   expect(host.querySelector('del')?.textContent).toBe('rough');
   expect(host.querySelector('ins')?.textContent).toBe('clean');
   await click('Diff');
   expect(host.querySelector('del')).toBeNull();
+  let finishRetry!: (response: Response) => void;
+  send.mockReturnValueOnce(
+    new Promise<Response>((done) => {
+      finishRetry = done;
+    })
+  );
   await click('Retry');
   expect(body(1)).toEqual(body(0));
+  expect(find('Cancel')?.closest('[role="group"]')).toBe(review);
+  expect(content()).toBe('A clean sentence.');
+  await act(async () => finishRetry(answer('clear')));
   expect(content()).toBe('A clear sentence.');
   await click('Undo');
   expect(content()).toBe('A rough sentence.');
@@ -756,21 +789,32 @@ it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to
 });
 
 it('keeps the original range through prompt focus and dismisses review on a manual edit or Send', async () => {
-  const { editor, content, select, sent, render } = await mount();
+  const { editor, editable, content, select, sent, render } = await mount();
+  const editorFrame = editable.parentElement!.parentElement!;
   await select(2, 7);
   await render(undefined, true);
   expect(find('Prompt…')).toBeUndefined();
   await render();
   await click('Prompt…');
   const prompt = host.querySelector<HTMLInputElement>('input')!;
+  const dock = prompt.closest('[role="group"]');
+  expect(dock?.parentElement).toBe(editorFrame);
   expect(host.textContent).toContain('Selection');
   // Change Slate's current selection without stealing focus from the prompt.
   await act(async () => Transforms.select(editor, { path: [0, 0], offset: 0 }));
   expect(document.activeElement).toBe(prompt);
   prompt.value = 'Be precise';
-  send.mockResolvedValueOnce(answer('concise')).mockResolvedValueOnce(answer('Ready to send.'));
+  let finish!: (response: Response) => void;
+  send.mockReturnValueOnce(
+    new Promise<Response>((done) => {
+      finish = done;
+    })
+  );
+  send.mockResolvedValueOnce(answer('Ready to send.'));
   await key(prompt, 'Enter');
   expect(body()).toMatchObject({ mode: 'prompt', instruction: 'Be precise', target_text: 'rough' });
+  expect(find('Cancel')?.closest('[role="group"]')).toBe(dock);
+  await act(async () => finish(answer('concise')));
   expect(content()).toBe('A concise sentence.');
   await act(async () => editor.insertText('!'));
   expect(find('Keep')).toBeUndefined();
@@ -822,29 +866,52 @@ it('reserves the microphone, retries empty speech, and sends the spoken text as 
   expect(host.textContent).toContain('Voice edit applied to selection');
 });
 
-it('keeps Escape in the bar after Apply moves focus from Apply to Cancel', async () => {
-  capture.mockImplementation(async ({ onFrame }) => {
-    onFrame(new Float32Array([0.1]));
-    return { dispose: vi.fn(), stopAndFlush: async () => undefined };
-  });
-  const transcribe = vi
-    .fn<DictationTranscriber['transcribe']>()
-    .mockImplementation(() => new Promise(() => undefined));
-  const { select, editable } = await mount({ voice: { transcribe } });
-  await select(2, 7);
-  await click('Voice edit');
-  expect(document.activeElement).toBe(find('Apply'));
-  await click('Apply');
-  expect(host.textContent).toContain('Transcribing');
-  const cancel = find('Cancel')!;
-  expect(document.activeElement).toBe(cancel);
-  const signal = transcribe.mock.calls[0]?.[2];
-  expect(signal?.aborted).toBe(false);
-  await key(cancel, 'Escape');
-  expect(signal?.aborted).toBe(true);
-  expect(find('Cancel')).toBeUndefined();
-  expect(document.activeElement).toBe(editable);
-});
+it.each([true, false])(
+  'keeps placement, focus and Escape across layout changes (started on phone: %s)',
+  async (phone) => {
+    capture.mockImplementation(async ({ onFrame }) => {
+      onFrame(new Float32Array([0.1]));
+      return { dispose: vi.fn(), stopAndFlush: async () => undefined };
+    });
+    const transcribe = vi
+      .fn<DictationTranscriber['transcribe']>()
+      .mockImplementation(() => new Promise(() => undefined));
+    const { select, editable, render } = await mount({ phone, voice: { transcribe } });
+    const editorFrame = editable.parentElement!.parentElement!;
+    await select(2, 7);
+    await click('Voice edit');
+    const apply = find('Apply')!;
+    const group = apply.closest('[role="group"]');
+    const slot = phone ? editorFrame.parentElement : editorFrame;
+    expect(group?.parentElement).toBe(slot);
+    expect(document.activeElement).toBe(apply);
+    await render(undefined, false, undefined, !phone);
+    expect(find('Apply')).toBe(apply);
+    expect(document.activeElement).toBe(apply);
+    expect(group?.parentElement).toBe(slot);
+    await act(async () => editable.focus());
+    await render();
+    expect(document.activeElement).toBe(editable);
+    // Slate clears its selection-update flag on a timer before handling the next user blur.
+    await act(async () => new Promise<void>((done) => setTimeout(done)));
+    await click('Apply');
+    expect(host.textContent).toContain('Transcribing');
+    const cancel = find('Cancel')!;
+    expect(document.activeElement).toBe(cancel);
+    const signal = transcribe.mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    for (const phoneLayout of [!phone, phone]) {
+      await render(undefined, false, undefined, phoneLayout);
+      expect(find('Cancel')).toBe(cancel);
+      expect(document.activeElement).toBe(cancel);
+      expect(cancel.closest('[role="group"]')?.parentElement).toBe(slot);
+    }
+    await key(cancel, 'Escape');
+    expect(signal?.aborted).toBe(true);
+    expect(find('Cancel')).toBeUndefined();
+    expect(document.activeElement).toBe(editable);
+  }
+);
 
 it('stops at the 25-second cap and automatically sends the captured voice instruction', async () => {
   const dispose = vi.fn();
@@ -868,6 +935,32 @@ it('stops at the 25-second cap and automatically sends the captured voice instru
   expect(body()).toMatchObject({ instruction: 'Make it formal.', target_text: 'rough' });
   expect(content()).toBe('A unpolished sentence.');
 });
+
+it.each([false, true])(
+  'docks a failed phone rewrite without replacing its focused button (floating uploads: %s)',
+  async (hasFloatingUploadBoard) => {
+    const { select, editable, content } = await mount({ hasFloatingUploadBoard });
+    let fail!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        fail = resolve;
+      })
+    );
+    await select(2, 7);
+    await click('Fix');
+    const cancel = find('Cancel')!;
+    const group = cancel.closest('[role="group"]')!;
+    expect(group.className).toContain(hasFloatingUploadBoard ? Docked : PhoneSelection);
+    await act(async () => cancel.focus());
+    await act(async () => fail(new Response(null, { status: 500 })));
+    expect(find('Dismiss')).toBe(cancel);
+    expect(document.activeElement).toBe(cancel);
+    expect(group.classList.contains(Docked)).toBe(true);
+    await click('Dismiss');
+    expect(document.activeElement).toBe(editable);
+    expect(content()).toBe('A rough sentence.');
+  }
+);
 
 it('recovers failed rewrites and aborts late results when the composer switches rooms', async () => {
   const { render, content, editable } = await mount();
