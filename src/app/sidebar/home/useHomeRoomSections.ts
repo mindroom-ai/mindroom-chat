@@ -293,6 +293,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   );
 
   return {
+    joinedRoomSet,
     allVisibleHomeRooms,
     unspaced: unspacedByName,
     roomsCategoryId,

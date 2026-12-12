@@ -36,7 +36,8 @@ export function reconcileHomeBrowsing(
 ): { browsing: HomeBrowsingState; revealRoomId?: string } {
   const { routeKey, roomId, tab } = destination;
   const previous = saved.destination;
-  const sameDestination = previous?.roomId === roomId && previous?.tab === tab;
+  const sameDestination =
+    previous?.roomId === roomId && (roomId !== undefined || previous?.tab === tab);
   if (sameDestination && previous?.routeKey === routeKey) return { browsing: saved };
   if (sameDestination && intent !== 'reveal') return { browsing: { ...saved, destination } };
 

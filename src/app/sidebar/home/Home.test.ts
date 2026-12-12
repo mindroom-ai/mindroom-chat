@@ -13,6 +13,7 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { RoomToParents } from '../../matrix/types/room';
 import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
 import { UnreadBadge } from '../../ui/UnreadBadge';
+import * as navReveal from '../../ui/nav/useRevealCurrentNavLink';
 import {
   type ClosedNavCategoriesAtom,
   makeClosedNavCategoriesAtom,
@@ -63,6 +64,7 @@ const {
       directTabShown: true,
       createSpaceOffered: true,
       selectedRoomId: undefined as string | undefined,
+      routeKey: 'home',
     },
     shortcutCalls: [] as Array<readonly string[]>,
     focusTrapState: {
@@ -114,7 +116,7 @@ vi.mock('react-i18next', async () => {
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => navigate,
-  useLocation: () => ({ key: 'home' }),
+  useLocation: () => ({ key: homeState.routeKey }),
 }));
 
 vi.mock('folds', async () => {
@@ -785,6 +787,7 @@ describe('Home', () => {
     homeState.directTabShown = true;
     homeState.createSpaceOffered = true;
     homeState.selectedRoomId = undefined;
+    homeState.routeKey = 'home';
     vi.unstubAllGlobals();
     if (typeof localStorage !== 'undefined' && typeof localStorage.clear === 'function') {
       localStorage.clear();
@@ -845,6 +848,45 @@ describe('Home', () => {
     show('agents');
     expect(field().props.value).toBe('nothing');
     act(() => renderer.unmount());
+  });
+
+  it('keeps browsing until a selected agent DM arrives, then reveals it', () => {
+    const dm = makeDm('!planner:example.org', '@mindroom_planner:example.org');
+    const reveal = vi.spyOn(navReveal, 'useRevealCurrentNavLink');
+    const { renderer, store } = renderHome(['!room:example.org']);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+      reveal.mockRestore();
+    });
+    const tab = (id: string) => renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
+    const field = () => renderer.root.findByType('input');
+    const type = (value: string) => {
+      act(() => {
+        field().props.onChange({ currentTarget: { value } });
+      });
+    };
+    selectTab(renderer, 'agents');
+    type('drafts');
+    selectTab(renderer, 'dms');
+    type('planning');
+    act(() => store.set(mDirectAtom, { type: 'UPDATE', rooms: new Set([dm.roomId]) }));
+
+    homeState.routeKey = 'agent-dm';
+    homeState.selectedRoomId = dm.roomId;
+    act(() => renderer.update(React.createElement(Provider, { store }, React.createElement(Home))));
+    expect(tab('dms').props['aria-selected']).toBe(true);
+    expect(field().props.value).toBe('planning');
+    type('updated');
+
+    act(() => {
+      homeState.directRooms = [dm];
+      store.set(allRoomsAtom, { type: 'PUT', roomId: dm.roomId });
+    });
+    expect(tab('agents').props['aria-selected']).toBe(true);
+    expect(field().props.value).toBe('');
+    expect(reveal).toHaveBeenCalledWith(expect.any(HTMLElement), dm.roomId);
+    selectTab(renderer, 'dms');
+    expect(field().props.value).toBe('updated');
   });
 
   it('badges only hidden unread conversations on active People tabs', () => {

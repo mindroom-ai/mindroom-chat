@@ -79,17 +79,20 @@ function HomeNavigation({ userId }: { userId: string }) {
     }),
     [rooms.allVisibleHomeRooms, humanDms, agentDmRoomIds]
   );
+  // A new DM route can arrive before the joined-room list includes it.
   const selectedTab: HomeList | undefined = selectedRoomId
     ? tabRoomIds.agents.includes(selectedRoomId)
       ? 'agents'
       : tabRoomIds.dms.includes(selectedRoomId)
         ? 'dms'
-        : 'rooms'
+        : rooms.joinedRoomSet.has(selectedRoomId)
+          ? 'rooms'
+          : undefined
     : createSelected
       ? 'rooms'
       : undefined;
   const { tab, filters, selectTab, setFilter, revealRoomId } = useHomeBrowsing({
-    roomId: selectedRoomId,
+    roomId: selectedTab ? selectedRoomId : undefined,
     tab: selectedTab,
     ready: viewport !== null,
     matchesFilter: (list, filter) => {

@@ -22,6 +22,21 @@ describe('reconcileHomeBrowsing', () => {
     });
   });
 
+  it.each([
+    ['first', 'reveal', 'rooms'],
+    ['message', 'default', 'agents'],
+  ] as const)('preserves browsing when the open DM moves on %s', (routeKey, intent, tab) => {
+    const saved: HomeBrowsingState = {
+      ...browsing,
+      tab: 'agents',
+      destination: { ...room, tab: 'dms' },
+    };
+    const destination = { routeKey, roomId, tab };
+    expect(reconcileHomeBrowsing(saved, destination, intent, hidden)).toEqual({
+      browsing: routeKey === room.routeKey ? saved : { ...saved, destination },
+    });
+  });
+
   it('lets an explicit same-room jump select and reveal its tab', () => {
     const destination = { ...room, routeKey: 'palette' };
     expect(reconcileHomeBrowsing(browsing, destination, 'reveal', hidden)).toEqual({
