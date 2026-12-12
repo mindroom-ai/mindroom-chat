@@ -345,6 +345,31 @@ describe('About diagnostics export', () => {
     renderer.unmount();
   });
 
+  it('shows saved Debug Mode off and unlocks the switch when archive cleanup times out', async () => {
+    mocks.isNativeApp.mockReturnValue(false);
+    let debugMode = true;
+    mocks.getDebugModeEnabled.mockImplementation(() => debugMode);
+    mocks.setDebugModeEnabled.mockImplementationOnce(async (enabled: boolean) => {
+      debugMode = enabled;
+      throw new DOMException('Abnormal trace clear timed out', 'TimeoutError');
+    });
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(<About requestClose={vi.fn()} />);
+    });
+    const debugSwitch = () =>
+      renderer.root.findByProps({ 'data-setting-title': 'Debug mode' }).findByType('input');
+    expect(debugSwitch().props.checked).toBe(true);
+
+    await act(async () => {
+      debugSwitch().props.onChange({ target: { checked: false } });
+    });
+
+    expect(debugSwitch().props.checked).toBe(false);
+    expect(debugSwitch().props.disabled).toBe(false);
+    renderer.unmount();
+  });
+
   it('always shows diagnostics and keeps recorders in the Electron desktop app', async () => {
     const { isNativeApp: realIsNativeApp } =
       await vi.importActual<typeof import('../../native/nativeSso')>('../../native/nativeSso');
@@ -615,7 +640,7 @@ describe('About diagnostics export', () => {
     renderer.unmount();
   });
 
-  it('stops for this session and warns when the disabled preference cannot be saved', async () => {
+  it('keeps the failed opt-out warning through Clear attempts', async () => {
     deepTracePreference = true;
     deepTraceRuntimeStatus = 'recording';
     mocks.setDeepTraceEnabled.mockImplementation(async () => {
@@ -634,6 +659,29 @@ describe('About diagnostics export', () => {
     });
 
     expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceTile(renderer).props['data-description']).toContain(
+      'may re-enable after restart'
+    );
+
+    const clearButton = deepTraceTile(renderer).findByType('button');
+    mocks.clearDeepTrace.mockRejectedValueOnce(new DOMException('storage failed'));
+    await act(async () => {
+      await clearButton.props.onClick();
+    });
+    expect(deepTraceTile(renderer).props['data-description']).toContain(
+      'Trace storage unavailable.'
+    );
+    expect(deepTraceTile(renderer).props['data-description']).toContain(
+      'may re-enable after restart'
+    );
+
+    await act(async () => {
+      await clearButton.props.onClick();
+    });
+    expect(deepTraceSwitch(renderer).props.checked).toBe(false);
+    expect(deepTraceTile(renderer).props['data-description']).not.toContain(
+      'Trace storage unavailable.'
+    );
     expect(deepTraceTile(renderer).props['data-description']).toContain(
       'may re-enable after restart'
     );
@@ -715,23 +763,30 @@ describe('About diagnostics export', () => {
     renderer.unmount();
   });
 
-  it('clears retained deep trace without changing its enabled state', async () => {
-    deepTracePreference = true;
-    deepTraceRuntimeStatus = 'recording';
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(<About requestClose={vi.fn()} />);
-    });
-    const clearButton = deepTraceTile(renderer).findByType('button');
+  it.each([false, true])(
+    'keeps the enabled state after Clear (storage fails: %s)',
+    async (fails) => {
+      deepTracePreference = true;
+      deepTraceRuntimeStatus = 'recording';
+      if (fails) mocks.clearDeepTrace.mockRejectedValueOnce(new DOMException('storage failed'));
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(<About requestClose={vi.fn()} />);
+      });
+      const clearButton = deepTraceTile(renderer).findByType('button');
 
-    await act(async () => {
-      await clearButton.props.onClick();
-    });
+      await act(async () => {
+        await clearButton.props.onClick();
+      });
 
-    expect(mocks.clearDeepTrace).toHaveBeenCalledOnce();
-    expect(deepTraceSwitch(renderer).props.checked).toBe(true);
-    renderer.unmount();
-  });
+      expect(mocks.clearDeepTrace).toHaveBeenCalledOnce();
+      expect(deepTraceSwitch(renderer).props.checked).toBe(true);
+      expect(deepTraceTile(renderer).props['data-description']).toContain(
+        fails ? 'Trace storage unavailable.' : 'Recording'
+      );
+      renderer.unmount();
+    }
+  );
 
   it('keeps unavailable trace storage truthful after clearing', async () => {
     deepTracePreference = true;
