@@ -61,6 +61,11 @@ const cancelRowReportRelease = (tx: RowReport) => {
   tx.releaseTimer = null;
 };
 
+const clearRowReportMove = (tx: RowReport) => {
+  tx.windowMoved = false;
+  tx.measureScrolledRows = false;
+};
+
 export type TimelineScrollLedgerControllerOptions = {
   /**
    * The room's rows keep the reader's rows still when rows land above them: in the Threads view
@@ -241,8 +246,7 @@ export const useTimelineScrollLedgerController = ({
       if (tx.activePass !== 0) return;
       const wasHeld = tx.held;
       tx.held = false;
-      tx.windowMoved = false;
-      tx.measureScrolledRows = false;
+      clearRowReportMove(tx);
       if (wasHeld) requestCommit();
     }, 0);
   }, [requestCommit]);
@@ -650,8 +654,7 @@ export const useTimelineScrollLedgerController = ({
   useInsertionEffect(() => {
     if (resettingView) {
       viewKeyRef.current = viewKey;
-      rowReportRef.current.windowMoved = false;
-      rowReportRef.current.measureScrolledRows = false;
+      clearRowReportMove(rowReportRef.current);
       roomLedgerAnchorRef.current = undefined;
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
