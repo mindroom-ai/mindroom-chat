@@ -791,7 +791,7 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
   const event = new MatrixEvent({ ...root().event, sender: ME, origin_server_ts: now - 3000 });
   const removed = new MatrixEvent({ ...reply('$removed', now - 1000, 'Which tray?', {
     'io.mindroom.interactive': {
-      creator_agent: 'code', question_text: 'Which tray?', options: { '1': 'wood' }, source_event_id: '$root',
+      creator_agent: 'code', question_text: 'Which tray?', options: { '1': 'wood', '🪵': 'wood' }, source_event_id: '$root',
     },
   }).event, sender: '@mindroom_code:example.org' });
   const survivor = reply('$survivor', now - 2000, 'Use the clay pot');
