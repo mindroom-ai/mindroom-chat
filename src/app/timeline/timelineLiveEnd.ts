@@ -446,18 +446,21 @@ export const useTimelineLiveEnd = ({
 
   useLayoutEffect(() => {
     const count = pinCountRef.current;
+    const requestAllowed =
+      count !== undefined && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count);
+    if (!requestAllowed) pinCountRef.current = undefined;
     if (
       !surface ||
       itemCount === 0 ||
-      !(
-        (openingRef.current && bottomFollow.isArmed()) ||
-        (count !== undefined && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count))
-      )
+      !((openingRef.current && bottomFollow.isArmed()) || requestAllowed)
     )
       return;
-    if (!bottomFollow.isArmed()) pinCountRef.current = undefined;
-    // Leave the automatic request armed, but do not clear a hold owned by the reflow or core.
+    // Do not consume an allowed request or clear a hold owned by reflow or core.
     if (widthReflowRef?.current.ownsHeldOffset?.()) return;
+    const footerOnly = requestAllowed && count === scrollToBottomRef?.current.footerPinRequest;
+    if (footerOnly || !bottomFollow.isArmed()) pinCountRef.current = undefined;
+    // The focus controller may have already taken this one-shot request in this commit.
+    if (footerOnly && scrollElement && isAtLatestEdge(scrollElement, latestAtTop)) return;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();

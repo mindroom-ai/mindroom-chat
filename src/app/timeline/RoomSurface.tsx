@@ -372,9 +372,13 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     []
   );
 
+  const readViewportFollowing = useCallback(
+    () => viewportApiRef.current?.isFollowing(scrollRef.current, latestAtTopRef.current),
+    [latestAtTopRef]
+  );
   const isViewportFollowing = useCallback(
-    () => viewportApi.isFollowing(scrollRef.current, latestAtTopRef.current),
-    [latestAtTopRef, viewportApi]
+    () => readViewportFollowing() ?? false,
+    [readViewportFollowing]
   );
 
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
@@ -428,7 +432,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     buildInitialTimeline,
     eventId,
     focusItemRef,
-    isViewportAtLatestNow: isViewportFollowing,
+    isViewportAtLatestNow: readViewportFollowing,
     mx,
     opensAtLatestRef,
     paused,

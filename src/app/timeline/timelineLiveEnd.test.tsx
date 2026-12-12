@@ -200,6 +200,46 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     }
   );
 
+  it.each([false, true])(
+    'defers a passive footer request through a hold (reader cancels: %s)',
+    (cancel) => {
+      const { scroller } = createTrackedScroller();
+      let held = true;
+      const widthReflowRef = { current: { ownsHeldOffset: () => held } };
+      const scrollToBottomRef = { current: { count: 0, smooth: false, footerPinRequest: 0 } };
+      function Harness() {
+        useTimelineLiveEnd({
+          surface: 'thread',
+          itemCount: 2,
+          scrollElement: scroller as unknown as HTMLDivElement,
+          scrollToBottomRef,
+          widthReflowRef,
+        });
+        return null;
+      }
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(<Harness />);
+      });
+      scroller.scrollHeight += 40;
+      scrollToBottomRef.current = { count: 1, smooth: false, footerPinRequest: 1 };
+      act(() => renderer.update(<Harness />));
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      if (cancel) {
+        act(() => scroller.dispatch('wheel'));
+        scroller.setScrollTopSilent(540);
+      }
+      held = false;
+      act(() => renderer.update(<Harness />));
+      act(() => renderer.update(<Harness />));
+      expect(scroller.scrollTo.mock.calls).toEqual(
+        cancel ? [] : [[{ top: 640, behavior: 'instant' }]]
+      );
+      expect(scroller.scrollTop).toBe(cancel ? 540 : 640);
+      act(() => renderer.unmount());
+    }
+  );
+
   it('runs streaming-growth follow before end clamp inside one shared ResizeObserver', () => {
     const ro = stubResizeObserver();
 

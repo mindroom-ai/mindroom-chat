@@ -754,6 +754,7 @@ it('fences an old page after clear and saves a new page in the same mounted view
       scrollToBottomRef: { current: { count: 0, smooth: false } },
       setSupplementalThreadEvents: vi.fn(),
       observeLiveTail: vi.fn(),
+      confirmBackwardRecovery: vi.fn(),
       notifyThreadEventsChanged: vi.fn(),
       setTimeline: vi.fn(),
       setUnreadInfo: vi.fn(),

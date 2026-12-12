@@ -63,7 +63,8 @@ export const useRoomCacheHydrationController = ({
   eventId?: string;
   /** The jump to an event the timeline last made, if any. */
   focusItemRef: MutableRefObject<RoomTimelineFocusItem | undefined>;
-  isViewportAtLatestNow?: () => boolean;
+  /** Undefined until the rows viewport mounts; false is live reader intent. */
+  isViewportAtLatestNow?: () => boolean | undefined;
   mx: MatrixClient;
   opensAtLatestRef?: RefObject<boolean>;
   paused?: boolean;
@@ -177,11 +178,6 @@ export const useRoomCacheHydrationController = ({
       );
       const currentLatestEvent = currentRoomEvents[currentRoomEvents.length - 1];
       const currentEventIds = new Set(currentRoomEvents.map((event) => event.getId()));
-      const appendedTail = cachedEvents.some(
-        (event) =>
-          !currentEventIds.has(event.getId()) &&
-          shouldHydrateLatestRoomCache(currentLatestEvent, event.event)
-      );
       const eventsToInsert = cachedEvents
         .filter(
           (event) =>
@@ -215,13 +211,12 @@ export const useRoomCacheHydrationController = ({
 
       if (cancelled || !alive() || roomIdRef.current !== room.roomId || threadIdRef?.current)
         return;
-      // A newer jump owns the position in the rebuilt rows. Otherwise, preserve the opening
-      // position for a prepend alone, but follow an appended tail if the reader is now at latest.
+      // A newer jump owns the position in the rebuilt rows. Otherwise the current viewport
+      // decides whether to follow; the route's opening intent only applies before it mounts.
       const jump = focusItemRef.current;
       const newerJump = jump?.eventId && jump.eventId !== jumpAtOpen ? jump : undefined;
       const pinToLatest =
-        !newerJump &&
-        (opensAtLatestRef?.current !== false || (appendedTail && isViewportAtLatestNow?.()));
+        !newerJump && (isViewportAtLatestNow?.() ?? opensAtLatestRef?.current !== false);
       setTimeline(buildInitialTimeline());
       if (newerJump) {
         setFocusItem({ ...newerJump, scrollTo: true });

@@ -208,6 +208,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
   const forkPrefix = useThreadForkPrefix(room, liveThreadRoot ?? cachedThreadRoot);
   const threadState = useThreadTimelineState({
+    onSyncGapRecovered: session.commands.confirmBackwardRecovery,
     room,
     threadId,
     threadInitialCacheHydrated: session.snapshot.open.initialCacheHydrated,

@@ -368,13 +368,7 @@ const shouldApplyBottomPin = (
   scroll: TimelineScrollSetup,
   list: TimelineListLedger,
   count: number
-) =>
-  scroll.bottomFollow.shouldApply(count) &&
-  list.gesturePins.shouldApplyBottomPin(count) &&
-  !(
-    scroll.scrollToBottomRef.current.footerPinRequest === count &&
-    scroll.widthReflowRef.current.ownsHeldOffset?.()
-  );
+) => scroll.bottomFollow.shouldApply(count) && list.gesturePins.shouldApplyBottomPin(count);
 
 /** Shared base fields for `useRoomFocusScrollController` from viewport setup. */
 export const timelineFocusBase = (
@@ -394,6 +388,7 @@ export const timelineFocusBase = (
   roomId: room.roomId,
   scrollRef: scroll.scrollRef,
   onBottomPin: list.clearHoldOffset,
+  ownsHeldOffset: () => scroll.widthReflowRef.current.ownsHeldOffset?.() ?? false,
   scrollToBottomRef: scroll.scrollToBottomRef,
   bottomFollow: scroll.bottomFollow,
   shouldApplyThreadBottomPin: (count: number) => shouldApplyBottomPin(scroll, list, count),

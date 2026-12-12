@@ -1,4 +1,4 @@
-import type { EventTimeline, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
@@ -100,6 +100,7 @@ export type ThreadSessionCommands = {
   commitPage(lease: ThreadOpenLease, page: ThreadPageCommit): boolean;
   markBackwardExhausted(lease: ThreadOpenLease): void;
   observeLiveTail(threadId: string): void;
+  confirmBackwardRecovery(thread: Thread): void;
   notifyEventsChanged(): void;
   readEditResetEpoch(): number;
   captureLease(): ThreadOpenLease | undefined;

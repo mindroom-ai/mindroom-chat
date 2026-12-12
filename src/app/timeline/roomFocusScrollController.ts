@@ -83,6 +83,7 @@ export type RoomFocusScrollControllerOptions = {
   scrollRef: MutableRefObject<HTMLDivElement | null>;
   /** Runs before an explicit bottom/top pin writes scrollTop (clears held virtualizer offset). */
   onBottomPin?: () => void;
+  ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
   /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
   scrollThreadToEnd?: (smooth?: boolean) => void;
@@ -525,10 +526,15 @@ const useBottomPinRequests = (o: Options) => {
   const seenCountRef = useRef(o.scrollToBottomRef.current.count);
   const guardRef = useLatestRef(o.shouldApplyThreadBottomPin);
   useLayoutEffect(() => {
-    const { count, smooth } = o.scrollToBottomRef.current;
+    const { count, smooth, footerPinRequest } = o.scrollToBottomRef.current;
     if (count === seenCountRef.current) return;
+    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) {
+      seenCountRef.current = count;
+      return;
+    }
+    // The footer asks to follow, but cannot take the scroll offset away from core mid-hold.
+    if (footerPinRequest === count && o.ownsHeldOffset?.()) return;
     seenCountRef.current = count;
-    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) return;
     const scrollArea = o.scrollRef.current;
     if (!scrollArea) return;
     const latestAtTop = !!o.latestAtTopRef?.current;

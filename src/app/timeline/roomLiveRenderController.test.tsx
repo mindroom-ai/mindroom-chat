@@ -84,6 +84,7 @@ const renderController = (scrollTop: number) => {
       scrollToBottomRef,
       setSupplementalThreadEvents: vi.fn(),
       observeLiveTail: vi.fn(),
+      confirmBackwardRecovery: vi.fn(),
       notifyThreadEventsChanged: vi.fn(),
       setTimeline: vi.fn(),
       setUnreadInfo: vi.fn(),

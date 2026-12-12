@@ -41,7 +41,6 @@ import type {
 
 const initialState = {
   open: {
-    loadError: false,
     initialCacheHydrated: false,
     sdkReady: false,
     latestPending: false,
@@ -76,6 +75,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         completeCacheRoomWindow?: EventTimeline;
         /** The oldest segment that proved exhaustion, or null for a known-empty root without a model. */
         confirmedBackwardStart?: EventTimeline | null;
+        /** The window on which bootstrap failed, or null if no thread model existed. */
+        failedBackwardStart?: EventTimeline | null;
       };
     }
   >(initialState);
@@ -251,6 +252,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           },
         }));
       },
+      confirmBackwardRecovery: (thread) => {
+        const { threadId } = routeRef.current;
+        if (!threadId || runtimeRef.current?.room.getThread(threadId) !== thread) return;
+        const start = readBackwardStart(thread);
+        if (typeof start?.getPaginationToken(Direction.Backward) !== 'string') return;
+        // The active sync-gap owner calls this only after cursor conversion succeeds.
+        publish((current) => {
+          const failed = current.history.failedBackwardStart;
+          return failed === undefined || failed === start
+            ? current
+            : { ...current, history: { ...current.history, failedBackwardStart: undefined } };
+        });
+      },
       observeLiveTail: (threadId) => {
         if (routeRef.current.threadId !== threadId) return;
         publish((current) => ({ ...current, history: { ...current.history, tailLoaded: true } }));
@@ -410,12 +424,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 open: {
                   ...current.open,
                   initialCacheHydrated: true,
-                  loadError: networkLoadError && !completeForWindow,
                   latestPending: cacheHasTail ? false : current.open.latestPending,
                 },
                 history: {
                   ...current.history,
                   cacheCoverage: coverage,
+                  failedBackwardStart: completeForWindow
+                    ? undefined
+                    : current.history.failedBackwardStart,
                   hasOlderCachedPages,
                   tailLoaded: current.history.tailLoaded || cacheHasTail,
                   completeCacheRoomWindow: confirmed ? cacheRoomWindow : undefined,
@@ -450,10 +466,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 if (!isCurrentThreadOpen()) return;
                 if (observation.kind === 'load-error') {
                   networkLoadError = true;
-                  const loadError = !cacheCompleteForWindow();
+                  const failedBackwardStart = cacheCompleteForWindow()
+                    ? undefined
+                    : readOpenBackwardStart();
                   publish((current) => ({
                     ...current,
-                    open: { ...current.open, loadError },
+                    history: { ...current.history, failedBackwardStart },
                   }));
                 } else if (observation.kind === 'root-ready') {
                   const start = observation.empty ? readOpenBackwardStart() : undefined;
@@ -613,11 +631,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   });
   const {
     openInFlight,
-    history: { confirmedBackwardStart, completeCacheRoomWindow, ...history },
+    history: { confirmedBackwardStart, completeCacheRoomWindow, failedBackwardStart, ...history },
     ...rest
   } = state;
   const thread = route.threadId ? runtimeRef.current?.room.getThread(route.threadId) : undefined;
   const backwardStart = readBackwardStart(thread);
+  const loadError = failedBackwardStart !== undefined;
   // Bind a known-empty root to its first observed SDK window if the model arrived later.
   useLayoutEffect(() => {
     if (confirmedBackwardStart !== null || !backwardStart) return;
@@ -635,15 +654,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   return {
     snapshot: {
       ...rest,
+      open: { ...rest.open, loadError },
       route,
       history: {
         ...history,
         backwardBoundaryConfirmed,
-        loadError: state.open.loadError,
+        loadError,
         initialBackwardLoading:
           openInFlight &&
           !backwardBoundaryConfirmed &&
-          !state.open.loadError &&
+          !loadError &&
           !(thread && hasLoadedFirstThreadPage(thread)),
       },
     },

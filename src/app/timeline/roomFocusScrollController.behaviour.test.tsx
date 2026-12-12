@@ -770,6 +770,34 @@ describe('bottom-pin requests', () => {
     }
   );
 
+  it.each([false, true])(
+    'does not consume a footer request until the hold clears (canceled: %s)',
+    (cancel) => {
+      const area = makeScrollArea();
+      const scrollTo = vi.fn();
+      area.scrollTo = scrollTo;
+      let held = true;
+      let allowed = true;
+      const { options } = setup(area, {
+        ownsHeldOffset: () => held,
+        shouldApplyThreadBottomPin: () => allowed,
+      });
+      const renderer = render(<Harness options={options} />);
+      options.scrollToBottomRef.current = { count: 1, smooth: false, footerPinRequest: 1 };
+      act(() => renderer.update(<Harness options={{ ...options }} />));
+      expect(scrollTo).not.toHaveBeenCalled();
+      if (cancel) {
+        allowed = false;
+        act(() => renderer.update(<Harness options={{ ...options }} />));
+        allowed = true;
+      }
+      held = false;
+      act(() => renderer.update(<Harness options={{ ...options }} />));
+      act(() => renderer.update(<Harness options={{ ...options }} />));
+      expect(scrollTo).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    }
+  );
+
   it('applies a later request once, smoothly when it asks so', () => {
     const { options, pins, renderer, scrollTo } = openThread();
     const settled = { ...options, threadLatestOpenPending: false };

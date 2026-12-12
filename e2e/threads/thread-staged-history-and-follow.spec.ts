@@ -523,6 +523,21 @@ test('live traffic follows the edge, not UI proximity @webkit', async ({ page })
   }
   await jump.click();
   await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);
+  // End the explicit Jump to Latest ownership, then return with an ordinary scroll.
+  await readScroll(page, { gap: 140 });
+  await expect.poll(async () => (await readScroll(page)).gap).toBe(140);
+  const column = await page.locator('[data-thread-count]').evaluate((inner) => {
+    const bounds = inner.getBoundingClientRect();
+    return { x: bounds.left + bounds.width / 2, y: window.innerHeight / 2 };
+  });
+  await page.mouse.move(column.x, column.y);
+  await page.mouse.wheel(0, 600);
+  await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);
+  await settlePaint(page);
+  await f.human({
+    body: 'Placeholder new question after returning to the edge',
+    ...relation(f.root),
+  });
   const atEdge = await f.bot({ ...tall('Placeholder latest at the edge'), ...relation(f.root) });
   await expect(row(page, atEdge)).toBeAttached();
   await expect.poll(async () => (await readScroll(page)).gap).toBeLessThanOrEqual(2);

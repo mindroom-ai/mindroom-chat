@@ -26,7 +26,7 @@ export const flushThreadSyncGap = (
 export const observeActiveThreadSyncGaps = (
   room: Room,
   thread: Thread,
-  onChanged: () => void
+  onChanged: (converted: boolean) => void
 ): (() => void) => {
   let alive = true;
   let queued = false;
@@ -40,10 +40,10 @@ export const observeActiveThreadSyncGaps = (
       if (!pending) return;
       void pending.then(
         () => {
-          if (alive) onChanged();
+          if (alive) onChanged(true);
         },
         () => {
-          if (alive) onChanged();
+          if (alive) onChanged(false);
         }
       );
     });

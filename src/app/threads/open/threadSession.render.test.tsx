@@ -9,6 +9,7 @@ import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowCo
 import { getThreadReplyEventsForRoot } from '../../event-store/threads/threadUtils';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
@@ -38,6 +39,7 @@ const mountThreadSession = async ({
   function Harness({ threadId }: { threadId: string }) {
     const session = useThreadSession({ roomId: room.roomId, threadId, eventId });
     const timeline = useThreadTimelineState({
+      onSyncGapRecovered: session.commands.confirmBackwardRecovery,
       room,
       threadId,
       threadInitialCacheHydrated: session.snapshot.open.initialCacheHydrated,
@@ -85,7 +87,11 @@ const mountThreadSession = async ({
       targetedOpen: !!eventId,
     });
     return (
-      <div data-tail-loaded={session.snapshot.history.tailLoaded} data-show-older={showOlder}>
+      <div
+        data-tail-loaded={session.snapshot.history.tailLoaded}
+        data-show-older={showOlder}
+        data-load-error={session.snapshot.open.loadError}
+      >
         {timeline.threadEvents.map((event) => (
           <span key={event.getId()}>{event.getContent().body}</span>
         ))}
@@ -98,30 +104,125 @@ const mountThreadSession = async ({
   return {
     bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
+    hasLoadError: () => renderer.root.findByType('div').props['data-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: () => act(() => renderer.unmount()),
   };
 };
 
-it('exposes history after a limited sync replaces the exhausted window', async () => {
+it.each(['exhausted', 'failed offline'] as const)(
+  'exposes history after a limited sync replaces the %s window',
+  async (mode) => {
+    const failed = mode === 'failed offline';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+    const room = new Room('!room:example.org', mx, '@reader:example.org', {
+      timelineSupport: true,
+    });
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const relations = vi.spyOn(mx, 'fetchRelations');
+    if (failed) {
+      relations.mockRejectedValue(new Error('Offline placeholder'));
+      vi.spyOn(mx, 'paginateEventTimeline').mockRejectedValue(new Error('Offline placeholder'));
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
+    } else relations.mockResolvedValue({ chunk: [] });
+    const message = {
+      room_id: room.roomId,
+      sender: '@reader:example.org',
+      type: 'm.room.message',
+    };
+    const reply = new MatrixEvent({
+      ...message,
+      event_id: '$reply',
+      origin_server_ts: 2,
+      content: {
+        body: 'Placeholder reply',
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+    const root = new MatrixEvent({
+      ...message,
+      event_id: '$root',
+      origin_server_ts: 1,
+      content: { body: 'Placeholder root', msgtype: 'm.text' },
+      unsigned: {
+        'm.relations': { 'm.thread': { count: failed ? 2 : 1, latest_event: reply.event } },
+      },
+    });
+    const thread = room.createThread('$root', root, [], false);
+    thread.initialEventsFetched = !failed;
+    thread.replayEvents = null;
+    if (failed) vi.spyOn(thread, 'initialize').mockReturnValue(undefined);
+    const exhausted = thread.liveTimeline;
+    thread.timelineSet.addEventsToTimeline([reply, root], true, false, exhausted, null);
+    let finishConversion!: () => void;
+    const conversion = new Promise<void>((resolve) => {
+      finishConversion = resolve;
+    });
+    if (!failed) finishConversion();
+    vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async (_roomId, token) => {
+      await conversion;
+      return { chunk: [], start: `converted:${token}`, end: `converted:${token}` };
+    });
+
+    const view = await mountThreadSession({ mx, room });
+    try {
+      expect(view.hasLoadError()).toBe(failed);
+      expect(view.showsOlder()).toBe(false);
+      exhausted.setPaginationToken('stale-cursor', Direction.Backward);
+      view.switchTo('$root');
+      expect(view.showsOlder()).toBe(false);
+
+      await act(async () => room.resetLiveTimeline('limited-sync-back', 'limited-sync-forward'));
+      if (failed) {
+        // The raw sync token on the replacement window is not yet usable for relations.
+        expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
+          'limited-sync-back'
+        );
+        expect(view.hasLoadError()).toBe(true);
+        expect(view.showsOlder()).toBe(false);
+        await act(async () => finishConversion());
+      }
+
+      expect(thread.liveTimeline.getNeighbouringTimeline(Direction.Backward)).toBeNull();
+      expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
+        'converted:limited-sync-back'
+      );
+      expect(view.hasLoadError()).toBe(false);
+      expect(view.showsOlder()).toBe(true);
+    } finally {
+      finishConversion();
+      view.unmount();
+    }
+  }
+);
+
+it('does not infer an older boundary from a silent reply missing from the projected rows', async () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org', { timelineSupport: true });
   mx.store.storeRoom(room);
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-  const message = {
-    room_id: room.roomId,
-    sender: '@reader:example.org',
-    type: 'm.room.message',
-  };
+  const message = { room_id: room.roomId, sender: room.myUserId, type: 'm.room.message' };
   const reply = new MatrixEvent({
     ...message,
     event_id: '$reply',
     origin_server_ts: 2,
     content: {
-      body: 'Placeholder reply',
       msgtype: 'm.text',
+      body: 'Placeholder reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+  const silent = new MatrixEvent({
+    ...message,
+    event_id: '$silent',
+    origin_server_ts: 3,
+    type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+    content: {
+      body: 'Placeholder silent run',
       'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
     },
   });
@@ -129,33 +230,27 @@ it('exposes history after a limited sync replaces the exhausted window', async (
     ...message,
     event_id: '$root',
     origin_server_ts: 1,
-    content: { body: 'Placeholder root', msgtype: 'm.text' },
-    unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: reply.event } } },
+    content: { msgtype: 'm.text', body: 'Placeholder root' },
+    unsigned: { 'm.relations': { 'm.thread': { count: 2, latest_event: reply.event } } },
   });
   const thread = room.createThread('$root', root, [], false);
   thread.initialEventsFetched = true;
   thread.replayEvents = null;
-  const exhausted = thread.liveTimeline;
-  thread.timelineSet.addEventsToTimeline([reply, root], true, false, exhausted, null);
-  vi.spyOn(mx, 'createMessagesRequest').mockImplementation(async (_roomId, token) => ({
-    chunk: [],
-    start: `converted:${token}`,
-    end: `converted:${token}`,
-  }));
+  thread.timelineSet.addEventsToTimeline(
+    [silent, reply, root],
+    true,
+    false,
+    thread.liveTimeline,
+    null
+  );
 
   const view = await mountThreadSession({ mx, room });
   try {
+    expect(thread.liveTimeline.getEvents()).toContain(silent);
+    expect(root.getUnsigned()['m.relations']?.['m.thread']?.count).toBe(2);
+    expect(view.bodies()).toEqual(['Placeholder root', 'Placeholder reply']);
+    expect(view.hasLoadError()).toBe(false);
     expect(view.showsOlder()).toBe(false);
-    exhausted.setPaginationToken('stale-cursor', Direction.Backward);
-    view.switchTo('$root');
-    expect(view.showsOlder()).toBe(false);
-
-    await act(async () => room.resetLiveTimeline('limited-sync-back', 'limited-sync-forward'));
-    expect(thread.liveTimeline.getNeighbouringTimeline(Direction.Backward)).toBeNull();
-    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe(
-      'converted:limited-sync-back'
-    );
-    expect(view.showsOlder()).toBe(true);
   } finally {
     view.unmount();
   }

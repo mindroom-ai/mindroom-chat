@@ -7,6 +7,7 @@ import { useThreadRenderState } from './useThreadRenderState';
 export type UseThreadTimelineStateOptions = {
   room: Room;
   threadId?: string;
+  onSyncGapRecovered?: (thread: NonNullable<ReturnType<Room['getThread']>>) => void;
   threadInitialCacheHydrated: boolean;
   threadInitialSdkLoaded?: boolean;
   /** The open holds its first paint: no rows yet. */
@@ -23,6 +24,7 @@ export type UseThreadTimelineStateOptions = {
 export const useThreadTimelineState = ({
   room,
   threadId,
+  onSyncGapRecovered,
   threadInitialCacheHydrated,
   threadInitialSdkLoaded,
   threadFirstPaintHeld,
@@ -36,8 +38,11 @@ export const useThreadTimelineState = ({
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => {
     if (!thread) return undefined;
-    return observeActiveThreadSyncGaps(room, thread, refresh);
-  }, [room, thread]);
+    return observeActiveThreadSyncGaps(room, thread, (converted) => {
+      if (converted) onSyncGapRecovered?.(thread);
+      refresh();
+    });
+  }, [onSyncGapRecovered, room, thread]);
   const roomTimelineSet = room.getUnfilteredTimelineSet();
   const threadTimelineSet = thread?.getUnfilteredTimelineSet();
   const threadLinkedTimelines = threadTimelineSet
