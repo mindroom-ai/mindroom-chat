@@ -12,6 +12,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
+import { openThreadsCategory } from '../helpers/threadsCategory';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import {
   attachBrowserDiagnostics,
@@ -692,7 +693,7 @@ test.describe('persistent thread navigation', () => {
           await expect
             .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize))
             .toBe('12px');
-          await liveToggle.click();
+          await openThreadsCategory(page);
           const handle = liveResizeHandle(page);
           const minimum = String(MIN_RECENTLY_OPENED_PANEL_HEIGHT);
           await expect(handle).toHaveAttribute('aria-valuemin', minimum);
