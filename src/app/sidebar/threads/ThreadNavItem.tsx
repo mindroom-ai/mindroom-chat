@@ -89,7 +89,7 @@ export const ThreadNavItem = memo(
     useEffect(() => {
       if (!room) return;
       if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
-      else requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
+      else void requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
     }, [engine, entry.threadRootId, mx, room, rootEvent]);
 
     if (!room) return null;

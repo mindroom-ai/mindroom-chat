@@ -235,8 +235,8 @@ describe('cached thread roots', () => {
       { rootEvent: { event_id: '$unknown' } },
     ]);
 
-    requestCachedThreadRoot(mx, 'session', room, '$first');
-    requestCachedThreadRoot(mx, 'session', room, '$first');
+    void requestCachedThreadRoot(mx, 'session', room, '$first');
+    void requestCachedThreadRoot(mx, 'session', room, '$first');
     await vi.waitFor(() => expect(second.rootEvent?.getId()).toBe('$second'));
 
     expect(cache.load).toHaveBeenCalledOnce();
@@ -245,7 +245,7 @@ describe('cached thread roots', () => {
     expect(rooted.adoptCachedRoot).not.toHaveBeenCalled();
 
     // A thread asked about before is not read again on this page.
-    requestCachedThreadRoot(mx, 'session', room, '$first');
+    void requestCachedThreadRoot(mx, 'session', room, '$first');
     await Promise.resolve();
     expect(cache.load).toHaveBeenCalledOnce();
   });
@@ -262,12 +262,12 @@ describe('cached thread roots', () => {
     cache.load
       .mockReturnValueOnce(read)
       .mockResolvedValueOnce([{ rootEvent: { event_id: '$later' } }]);
-    requestCachedThreadRoot(mx, 'session', room, '$first');
+    void requestCachedThreadRoot(mx, 'session', room, '$first');
     await vi.waitFor(() => expect(cache.load).toHaveBeenCalledOnce());
 
     const later = makeThread();
     threadMap.$later = later;
-    requestCachedThreadRoot(mx, 'session', room, '$later');
+    void requestCachedThreadRoot(mx, 'session', room, '$later');
     await Promise.resolve();
     expect(cache.load).toHaveBeenCalledOnce();
 
