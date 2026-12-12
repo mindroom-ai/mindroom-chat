@@ -600,3 +600,17 @@ describe('folded-work post-tool answer previews', () => {
     ).toBeUndefined();
   });
 });
+
+it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
+  'previews only the edited question for %s',
+  (type) => {
+    const content = {
+      [type]: { question: { 'm.text': 'Which trail?' } },
+      body: 'Which trail?\n1. North\n2. South',
+      'm.new_content': {
+        [type]: { question: { 'org.matrix.msc1767.text': 'Which park?\nThis week' } },
+      },
+    };
+    expect(getThreadMessagePreviewText(content)).toBe('Which park? This week');
+  }
+);

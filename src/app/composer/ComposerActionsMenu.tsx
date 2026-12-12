@@ -3,6 +3,7 @@ import { Icons, type IconSrc, type RectCords } from 'folds';
 import { MenuEntry } from '../ui/MenuEntry';
 import { useDebugMode } from '../diagnostics/useDebugMode';
 import { ComposerMenuButton } from './ComposerMenuButton';
+import { pollComposerStrings } from './polls/strings';
 import * as css from './RoomInput.css';
 
 export type ComposerExtraVoiceAction = {
@@ -20,6 +21,8 @@ type ComposerActionsMenuProps = {
   onToggleFormatting(): void;
   /** Opens the emoji board at the given place, the "More actions" button. */
   onEmoji(anchor: RectCords): void;
+  /** Opens the poll editor in this composer's destination. */
+  onCreatePoll?: () => void;
   /** Alternate voice action on phones when dictation is available. */
   voiceAction?: ComposerExtraVoiceAction;
 };
@@ -34,6 +37,7 @@ export function ComposerActionsMenu({
   onAttachAppLogs,
   onToggleFormatting,
   onEmoji,
+  onCreatePoll,
   voiceAction,
 }: ComposerActionsMenuProps) {
   const { t } = useTranslation();
@@ -57,6 +61,15 @@ export function ComposerActionsMenu({
               label={t('composer.attachAppLogs')}
               icon={Icons.File}
               onSelect={choose(onAttachAppLogs)}
+            />
+          )}
+          {onCreatePoll && (
+            <MenuEntry
+              role="menuitem"
+              className={css.ComposerMenuItem}
+              label={pollComposerStrings.createButton}
+              icon={Icons.UnorderList}
+              onSelect={choose(onCreatePoll)}
             />
           )}
           <MenuEntry

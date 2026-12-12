@@ -501,3 +501,13 @@ describe('findThreadRootEvent', () => {
     expect(findEventById).not.toHaveBeenCalled();
   });
 });
+
+it.each(['m.poll', 'org.matrix.msc3381.poll'])(
+  'treats only %s starts as root and reply content',
+  (prefix) => {
+    expect(isVisibleThreadTextMessageEventType(`${prefix}.start`)).toBe(true);
+    expect(isVisibleThreadReplyEventType(`${prefix}.start`)).toBe(true);
+    expect(isVisibleThreadReplyEventType(`${prefix}.response`)).toBe(false);
+    expect(isVisibleThreadReplyEventType(`${prefix}.end`)).toBe(false);
+  }
+);
