@@ -70,9 +70,9 @@ import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
-import { useHomeAgents, type HomeAgent } from './homeAgents';
+import { useHomeAgents } from './homeAgents';
 import { HomeAgentsSection, HomeDirectSection } from './HomeDirectAndAgentSections';
-import { splitHomeDirectSections } from './homeDirectSections';
+import { splitHomeDirectSections, type HomeSidebarAgent } from './homeDirectSections';
 import {
   HomeListTabs,
   HomePeopleFilter,
@@ -163,7 +163,8 @@ const matches = (query: string, ...labels: Array<string | undefined>) =>
   !query || labels.some((label) => label?.toLocaleLowerCase().includes(query));
 const dmMatches = (room: Room, query: string) =>
   matches(query, room.name, room.getAvatarFallbackMember?.()?.userId);
-const agentMatches = ({ name, userId }: HomeAgent, query: string) => matches(query, name, userId);
+const agentMatches = ({ name, userId }: HomeSidebarAgent, query: string) =>
+  matches(query, name, userId);
 
 type HomeBrowsingState = {
   tab: HomeList;

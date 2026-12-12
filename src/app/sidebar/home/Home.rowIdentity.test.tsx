@@ -269,7 +269,9 @@ describe('Home room rows', () => {
         renderer = create(panel(true));
       });
       act(selectAgents);
-      act(() => renderer!.root.findByType(HomePeopleFilter).props.onChange('planning'));
+      act(() => {
+        renderer!.root.findByType(HomePeopleFilter).props.onChange('planning');
+      });
       act(() => renderer!.update(panel(false)));
       act(() => renderer!.update(panel(true)));
       expect(renderer!.root.findByType(HomeListTabs).props.active).toBe('agents');
