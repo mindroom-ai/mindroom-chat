@@ -17,24 +17,29 @@ export function HomeListTabs({
   prefix,
   active,
   roomIds,
+  visibleFilteredRoomIds,
   onSelect,
 }: {
   prefix: string;
   active: HomeList;
   roomIds: Record<HomeList, readonly string[]>;
+  visibleFilteredRoomIds: readonly string[] | undefined;
   onSelect: (tab: HomeList) => void;
 }) {
   const { t } = useTranslation();
-  const unreadAtom = useMemo(
-    () =>
-      atom((get) => {
-        const unreads = get(navigationRoomToUnreadAtom);
-        return HOME_LISTS.map((tab) =>
-          getCollapsedSectionUnread(true, roomIds[tab], undefined, unreads)
-        );
-      }),
-    [roomIds]
-  );
+  const unreadAtom = useMemo(() => {
+    const visible = visibleFilteredRoomIds && new Set(visibleFilteredRoomIds);
+    const hiddenRoomIds = HOME_LISTS.map((tab) => {
+      if (tab !== active) return roomIds[tab];
+      return visible ? roomIds[tab].filter((roomId) => !visible.has(roomId)) : [];
+    });
+    return atom((get) => {
+      const unreads = get(navigationRoomToUnreadAtom);
+      return hiddenRoomIds.map((ids) =>
+        getCollapsedSectionUnread(true, ids, undefined, unreads)
+      );
+    });
+  }, [active, roomIds, visibleFilteredRoomIds]);
   const unreads = useAtomValue(unreadAtom);
   const labels = [t('nav.rooms'), t('featureUi.homeNav.dmsTab'), t('featureUi.homeNav.agents')];
   return (
@@ -46,7 +51,7 @@ export function HomeListTabs({
     >
       {HOME_LISTS.map((tab, index) => {
         const selected = tab === active;
-        const unread = selected ? undefined : unreads[index];
+        const unread = unreads[index];
         const label = labels[index];
         return (
           <button

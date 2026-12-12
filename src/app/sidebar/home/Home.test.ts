@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
+import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { RoomToParents } from '../../matrix/types/room';
 import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
+import { UnreadBadge } from '../../ui/UnreadBadge';
 import {
   type ClosedNavCategoriesAtom,
   makeClosedNavCategoriesAtom,
@@ -124,6 +126,7 @@ vi.mock('folds', async () => {
 
   return {
     Avatar: passthrough,
+    Badge: passthrough,
     Box: passthrough,
     Button: button,
     Icon: passthrough,
@@ -842,6 +845,50 @@ describe('Home', () => {
     show('agents');
     expect(field().props.value).toBe('nothing');
     act(() => renderer.unmount());
+  });
+
+  it('badges only hidden unread conversations on active People tabs', () => {
+    const maya = makeDm('!maya:example.org', '@maya:example.org');
+    const liam = makeDm('!liam:example.org', '@liam:example.org');
+    const planner = makeDm('!planner:example.org', '@mindroom_planner:example.org');
+    const writer = makeDm('!writer:example.org', '@mindroom_writer:example.org');
+    homeState.directRooms = [maya, liam, planner, writer];
+    const { renderer, store } = renderHome([]);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
+    const tab = (id: string) => renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
+    const highlights = (id: string) =>
+      tab(id)
+        .findAllByType(UnreadBadge)
+        .map((badge) => badge.props.highlight);
+    act(() => {
+      store.set(roomToUnreadAtom, {
+        type: 'RESET',
+        unreadInfos: [maya, liam, planner, writer].map(({ roomId }, index) => ({
+          roomId,
+          total: 1,
+          highlight: index % 2 === 0 ? 1 : 0,
+        })),
+      });
+    });
+
+    for (const [id, label, query, hidden] of [
+      ['dms', 'DMs', 'maya', liam.roomId],
+      ['agents', 'Agents', 'planner', writer.roomId],
+    ] as const) {
+      expect(highlights(id)).toEqual([true]);
+      selectTab(renderer, id);
+      expect(highlights(id)).toEqual([]);
+      act(() => {
+        renderer.root.findByType('input').props.onChange({ currentTarget: { value: query } });
+      });
+      expect(highlights(id)).toEqual([false]);
+      expect(tab(id).props['aria-label']).toBe(`${label}, unread messages`);
+      act(() => store.set(roomToUnreadAtom, { type: 'DELETE', roomId: hidden }));
+      expect(highlights(id)).toEqual([]);
+    }
+    expect(highlights('dms')).toEqual([true]);
   });
 
   it('places search before the unselected All threads link on desktop', () => {

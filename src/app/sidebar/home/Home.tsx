@@ -175,6 +175,7 @@ function HomeNavigation({ userId }: { userId: string }) {
                 prefix={tabsId}
                 active={tab}
                 roomIds={tabRoomIds}
+                visibleFilteredRoomIds={query ? activeRoomIds : undefined}
                 onSelect={selectTab}
               />
               {tab !== 'rooms' && (
