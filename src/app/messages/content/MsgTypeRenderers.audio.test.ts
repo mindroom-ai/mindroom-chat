@@ -125,9 +125,9 @@ describe('MAudio voice branch', () => {
         })
       );
     });
-    expect(renderer.root.findByProps({ 'data-renderer': 'voice-audio' }).props.mimeType).toBe(
-      forwardedMime
-    );
+    expect(renderer.root.findByProps({ 'data-renderer': 'voice-audio' }).props).toMatchObject({
+      mimeType: forwardedMime,
+    });
     expect(renderer.root.findAllByProps({ 'data-renderer': 'file' })).toHaveLength(0);
     act(() => renderer.unmount());
   });

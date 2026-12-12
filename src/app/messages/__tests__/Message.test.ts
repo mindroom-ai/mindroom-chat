@@ -398,11 +398,7 @@ vi.mock('../../event-store/threads/useThreadPinning', () => ({
   }),
 }));
 
-vi.mock('../../matrix/types/room', () => ({
-  StateEvent: {
-    RoomPinnedEvents: 'm.room.pinned_events',
-  },
-}));
+vi.mock('../forward/ForwardMessageDialog', () => ({ ForwardMessageDialog: () => null }));
 
 // The bug-report flow pulls in thread and Matrix plumbing this message-menu test does not exercise.
 vi.mock('../../bug-reports/MessageBugReportItem', async () => {
@@ -414,7 +410,8 @@ vi.mock('../../bug-reports/MessageBugReportItem', async () => {
   };
 });
 
-vi.mock('../../matrix/protocol/longText', () => ({
+vi.mock('../../matrix/protocol/longText', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/protocol/longText')>()),
   getLongTextSource: longTextMocks.getMindroomLongTextSource,
   getCachedLongTextContent: longTextMocks.getCachedLongTextContent,
 }));
