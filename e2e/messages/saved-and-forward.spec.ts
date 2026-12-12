@@ -249,6 +249,7 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
       format: 'org.matrix.custom.html',
       formatted_body: `${note ? '<p>Delivery &amp; dispatch</p><hr>' : ''}<p>${REPLY}</p>`,
       'm.mentions': {},
+      'io.mindroom.exact_mentions': true,
       ...(threadId && {
         'm.relates_to': {
           rel_type: 'm.thread',

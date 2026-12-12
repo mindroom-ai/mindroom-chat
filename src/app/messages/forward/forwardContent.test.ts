@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
@@ -208,12 +210,33 @@ it.each([
   });
 });
 
+const mismatchedDraft = '<plan>Private draft <analysis>Private detail</plan>';
+
 it.each([
-  ['<think>visible <analysis>hidden</analysis> final', '<think>visible  final'],
-  ['<think><analysis>visible</think> final', '<think><analysis>visible</think> final'],
+  `${mismatchedDraft}<p>Final answer</p>`,
+  '<p>Final answer</p><plan>Private draft <analysis>Private detail',
+])('drops malformed reasoning subtrees from formatted HTML: %s', (formatted_body) => {
+  const source = get({
+    content: {
+      msgtype: 'm.text',
+      body: 'Final answer',
+      format: 'org.matrix.custom.html',
+      formatted_body,
+    },
+  })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
+    body: 'Final answer',
+    formatted_body: '<p>Final answer</p>',
+  });
+});
+
+it.each([
+  [`${mismatchedDraft}Final answer`, 'Final answer'],
+  ['Final answer<plan>Private draft<analysis>Private detail</analysis>', 'Final answer'],
+  ['Final answer<plan title="<">Private draft</plan>', 'Final answer'],
+  ['<think />Private draft</think>Final answer', 'Final answer'],
   ['<think-tank>visible</think> final', '<think-tank>visible</think> final'],
-  ['<think /> visible </think> final', '<think /> visible </think> final'],
-])('keeps visible prose around malformed block tags: %s', (body, expected) => {
+])('does not expose private plain-text blocks or drop surrounding prose: %s', (body, expected) => {
   const source = get({ content: { msgtype: 'm.text', body } })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(expected);
 });

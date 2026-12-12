@@ -11,7 +11,11 @@ import {
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
-import { sanitizeComposedHtml } from '../../rich-text/sanitize';
+import {
+  customHtmlSanitizerPolicy,
+  sanitizeComposedHtml,
+  sanitizeCustomHtml,
+} from '../../rich-text/sanitize';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 import type { forwardStrings } from './strings';
 
@@ -104,30 +108,51 @@ export const isEncryptedForwardSource = (
 };
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const stripBlockTags = (body: string): string => {
-  const open: { name: string; start: number; keep: number }[] = [];
-  const blocks: [start: number, end: number][] = [];
-  for (const { index, 0: token, 1: closing, 2: name, 3: suffix } of body.matchAll(
-    /<(\/?)(think|debug|system|plan|analysis|research)(\s[^<>]*)?>/gi
-  )) {
-    if (closing ? suffix?.trim() : suffix?.trimEnd().endsWith('/')) continue;
-    const tag = name!.toLowerCase();
-    const block = open.at(-1);
-    if (!closing) open.push({ name: tag, start: index, keep: blocks.length });
-    else if (block?.name === tag) {
-      open.pop();
-      blocks.length = block.keep; // The outer block covers any completed inner ranges.
-      blocks.push([block.start, index + token.length]);
-    } else open.length = 0;
-  }
+const blockTags = customHtmlSanitizerPolicy.allowedTags;
+const blockTagName = String.raw`(${blockTags.join('|')})(?=[\s/>]|$)`;
+const htmlBlockStart = new RegExp(`<${blockTagName}`, 'i');
+// Capture the quoted attributes too. A missing suffix is an ambiguous opening tag.
+const plainBlockTag = new RegExp(
+  String.raw`<(\/?)${blockTagName}((?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>)?`,
+  'gi'
+);
+
+const stripPlainBlocks = (body: string): string => {
+  const open: string[] = [];
+  const counts = new Map<string, number>();
   let offset = 0;
   let visible = '';
-  for (const [start, end] of blocks) {
-    visible += body.slice(offset, start);
-    offset = end;
+  for (const { index, 0: token, 1: closing, 2: name, 3: suffix } of body.matchAll(plainBlockTag)) {
+    const tag = name!.toLowerCase();
+    if (!closing) {
+      if (open.length === 0) visible += body.slice(offset, index);
+      if (!suffix) return visible;
+      open.push(tag);
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    } else if (suffix?.trim() === '>' && counts.has(tag)) {
+      // Repair nesting by closing any still-open descendants of the matching ancestor.
+      let inner: string;
+      do {
+        inner = open.pop()!;
+        const count = counts.get(inner)! - 1;
+        if (count) counts.set(inner, count);
+        else counts.delete(inner);
+      } while (inner !== tag);
+      if (open.length === 0) offset = index + token.length;
+    }
   }
-  return visible + body.slice(offset);
+  return open.length ? visible : visible + body.slice(offset);
 };
+
+const stripHtmlBlocks = (html: string): string => {
+  if (!htmlBlockStart.test(html)) return html;
+  const template = document.createElement('template');
+  // Start from the HTML the source renderer sees, keeping internal tags until subtree removal.
+  template.innerHTML = sanitizeCustomHtml(html);
+  template.content.querySelectorAll(blockTags.join(',')).forEach((block) => block.remove());
+  return template.innerHTML;
+};
+
 const escapeNote = (note: string): string =>
   note
     .replaceAll('&', '&amp;')
@@ -226,8 +251,8 @@ export function buildForwardContent(
     let body = stripReply(display, source.hasReply);
     let html = display.format === 'org.matrix.custom.html' ? text(display.formatted_body) : '';
     if (toolRows) {
-      body = stripBlockTags(body);
-      html = stripBlockTags(html);
+      body = stripPlainBlocks(body);
+      html = stripHtmlBlocks(html);
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
       const markers = scanForwardToolMarkerLines(body, html || undefined);
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
