@@ -1249,83 +1249,69 @@ const tokyoNightPalette: Palette = {
   },
 };
 
-export const lightTheme = createTheme(color, lightPalette);
-export const silverTheme = createTheme(color, silverPalette);
-export const sakuraTheme = createTheme(color, sakuraPalette);
-export const matchaTheme = createTheme(color, matchaPalette);
-export const catppuccinLatteTheme = createTheme(color, catppuccinLattePalette);
-export const gruvboxLightTheme = createTheme(color, gruvboxLightPalette);
-export const solarizedLightTheme = createTheme(color, solarizedLightPalette);
-export const darkTheme = createTheme(color, darkPalette);
-export const midnightTheme = createTheme(color, midnightPalette);
-export const butterTheme = createTheme(color, butterPalette);
-export const greenTheme = createTheme(color, greenPalette);
-export const orangeTheme = createTheme(color, orangePalette);
-export const blackTheme = createTheme(color, blackPalette);
-export const oceanTheme = createTheme(color, oceanPalette);
-export const wineTheme = createTheme(color, winePalette);
-export const synthwaveTheme = createTheme(color, synthwavePalette);
-export const catppuccinMochaTheme = createTheme(color, catppuccinMochaPalette);
-export const draculaTheme = createTheme(color, draculaPalette);
-export const gruvboxDarkTheme = createTheme(color, gruvboxDarkPalette);
-export const nordTheme = createTheme(color, nordPalette);
-export const rosePineTheme = createTheme(color, rosePinePalette);
-export const solarizedDarkTheme = createTheme(color, solarizedDarkPalette);
-export const tokyoNightTheme = createTheme(color, tokyoNightPalette);
+const palettesByName: Record<ThemeName, Palette> = {
+  light: lightPalette,
+  silver: silverPalette,
+  sakura: sakuraPalette,
+  matcha: matchaPalette,
+  catppuccinLatte: catppuccinLattePalette,
+  gruvboxLight: gruvboxLightPalette,
+  solarizedLight: solarizedLightPalette,
+  dark: darkPalette,
+  midnight: midnightPalette,
+  butter: butterPalette,
+  green: greenPalette,
+  orange: orangePalette,
+  black: blackPalette,
+  ocean: oceanPalette,
+  wine: winePalette,
+  synthwave: synthwavePalette,
+  catppuccinMocha: catppuccinMochaPalette,
+  dracula: draculaPalette,
+  gruvboxDark: gruvboxDarkPalette,
+  nord: nordPalette,
+  rosePine: rosePinePalette,
+  solarizedDark: solarizedDarkPalette,
+  tokyoNight: tokyoNightPalette,
+};
+
+const mapPalettes = <T>(project: (palette: Palette, name: string) => T): Record<ThemeName, T> =>
+  Object.fromEntries(
+    Object.entries(palettesByName).map(([name, palette]) => [name, project(palette, name)])
+  ) as Record<ThemeName, T>;
+
+export const themeClasses: Record<ThemeName, string> = mapPalettes((palette, name) =>
+  createTheme(color, palette, `${name}Theme`)
+);
+export const lightTheme = themeClasses.light;
+export const darkTheme = themeClasses.dark;
 
 /** Each theme's page colour, its Background.Container, which the document shows behind the app. */
-export const pageColors: Record<ThemeName, string> = {
-  light: lightPalette.Background.Container,
-  silver: silverPalette.Background.Container,
-  sakura: sakuraPalette.Background.Container,
-  matcha: matchaPalette.Background.Container,
-  catppuccinLatte: catppuccinLattePalette.Background.Container,
-  gruvboxLight: gruvboxLightPalette.Background.Container,
-  solarizedLight: solarizedLightPalette.Background.Container,
-  dark: darkPalette.Background.Container,
-  midnight: midnightPalette.Background.Container,
-  butter: butterPalette.Background.Container,
-  green: greenPalette.Background.Container,
-  orange: orangePalette.Background.Container,
-  black: blackPalette.Background.Container,
-  ocean: oceanPalette.Background.Container,
-  wine: winePalette.Background.Container,
-  synthwave: synthwavePalette.Background.Container,
-  catppuccinMocha: catppuccinMochaPalette.Background.Container,
-  dracula: draculaPalette.Background.Container,
-  gruvboxDark: gruvboxDarkPalette.Background.Container,
-  nord: nordPalette.Background.Container,
-  rosePine: rosePinePalette.Background.Container,
-  solarizedDark: solarizedDarkPalette.Background.Container,
-  tokyoNight: tokyoNightPalette.Background.Container,
-};
+export const pageColors = mapPalettes((palette) => palette.Background.Container);
 
 /** Each theme's primary accent colour, its Primary.Main. */
-export const primaryColors: Record<ThemeName, string> = {
-  light: lightPalette.Primary.Main,
-  silver: silverPalette.Primary.Main,
-  sakura: sakuraPalette.Primary.Main,
-  matcha: matchaPalette.Primary.Main,
-  catppuccinLatte: catppuccinLattePalette.Primary.Main,
-  gruvboxLight: gruvboxLightPalette.Primary.Main,
-  solarizedLight: solarizedLightPalette.Primary.Main,
-  dark: darkPalette.Primary.Main,
-  midnight: midnightPalette.Primary.Main,
-  butter: butterPalette.Primary.Main,
-  green: greenPalette.Primary.Main,
-  orange: orangePalette.Primary.Main,
-  black: blackPalette.Primary.Main,
-  ocean: oceanPalette.Primary.Main,
-  wine: winePalette.Primary.Main,
-  synthwave: synthwavePalette.Primary.Main,
-  catppuccinMocha: catppuccinMochaPalette.Primary.Main,
-  dracula: draculaPalette.Primary.Main,
-  gruvboxDark: gruvboxDarkPalette.Primary.Main,
-  nord: nordPalette.Primary.Main,
-  rosePine: rosePinePalette.Primary.Main,
-  solarizedDark: solarizedDarkPalette.Primary.Main,
-  tokyoNight: tokyoNightPalette.Primary.Main,
-};
+export const primaryColors = mapPalettes((palette) => palette.Primary.Main);
+
+const toThemePalette = ({ Background, Surface, SurfaceVariant, Primary }: Palette) =>
+  Object.freeze({
+    background: Background.Container,
+    surface: Surface.Container,
+    surfaceVariant: SurfaceVariant.Container,
+    surfaceHover: Surface.ContainerHover,
+    surfaceActive: Surface.ContainerActive,
+    surfaceLine: Surface.ContainerLine,
+    onSurface: Surface.OnContainer,
+    primary: Primary.Main,
+    primaryHover: Primary.MainHover,
+    onPrimary: Primary.OnMain,
+    primaryContainer: Primary.Container,
+    onPrimaryContainer: Primary.OnContainer,
+  });
+
+/** Resolved #RRGGBB colours for surfaces that cannot read the app's CSS variables. */
+export type ThemePalette = ReturnType<typeof toThemePalette>;
+
+export const themePalettes: Readonly<Record<ThemeName, ThemePalette>> = mapPalettes(toThemePalette);
 
 // Scrollbars (src/index.css draws them): a thumb that stays visible on every track of a theme
 // of its kind. Native controls and scrollbars follow the kind's colour scheme.

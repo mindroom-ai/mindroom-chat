@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -235,7 +236,7 @@ describe('eslint.config.plugin.mjs', () => {
   });
 });
 
-describe("a listed plugin's unit tests", () => {
+describe('vitest.config.ts', () => {
   // A plugin whose test imports a package name its build module's resolveId maps to a file of its
   // own, and whose build-only transform would break the test if the unit tests ran it.
   const dir = pluginDir({
@@ -274,6 +275,9 @@ describe("a listed plugin's unit tests", () => {
         env: {
           ...childEnv(),
           MINDROOM_CLIENT_PLUGINS: dir,
+          // childEnv strips the job's cache settings. Disable caching with a fixture-local fallback.
+          VITEST_FS_MODULE_CACHE: '0',
+          VITEST_FS_MODULE_CACHE_PATH: path.join(dir, '.vitest-cache'),
           ...env,
         },
         maxBuffer: 64 * 1024 * 1024,
@@ -293,7 +297,14 @@ describe("a listed plugin's unit tests", () => {
   };
 
   it("runs only them with MINDROOM_CLIENT_PLUGIN_TESTS_ONLY=1, through the build module's resolveId", async () => {
-    expect(await ranTests({ MINDROOM_CLIENT_PLUGIN_TESTS_ONLY: '1' })).toEqual([[TEST, 'passed']]);
+    const cache = path.join(dir, '.vitest-cache-probe');
+    expect(
+      await ranTests({
+        MINDROOM_CLIENT_PLUGIN_TESTS_ONLY: '1',
+        VITEST_FS_MODULE_CACHE_PATH: cache,
+      })
+    ).toEqual([[TEST, 'passed']]);
+    expect(existsSync(cache)).toBe(false);
   }, 120_000);
 
   it('runs only those of a listed plugin inside src/ with MINDROOM_CLIENT_PLUGIN_TESTS_ONLY=1', async () => {

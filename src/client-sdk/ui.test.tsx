@@ -20,14 +20,22 @@ import {
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { withReasoning } from '../app/messages/agent-run/Reasoning';
 import { pdfFrameUrl as appPdfFrameUrl } from '../app/messages/viewers/pdfFrame';
+import { ALL_THEME_NAMES } from '../app/preferences/themeNames';
 import { PluginSidePanel } from '../app/room/PluginSidePanel';
 import { applyAppTheme } from '../app/theme/appliedTheme';
+import { pageColors, primaryColors, themePalettes } from '../app/theme/colors.css';
 import {
   PINCH_CHROME_ATTRIBUTE as APP_PINCH_CHROME_ATTRIBUTE,
   PINCH_SURFACE_ATTRIBUTE as APP_PINCH_SURFACE_ATTRIBUTE,
   usePinchSurface as appUsePinchSurface,
 } from '../app/theme/usePinchToZoom';
-import { DarkTheme, LightTheme, MidnightTheme, SilverTheme } from '../app/theme/useTheme';
+import {
+  DarkTheme,
+  getThemeById,
+  LightTheme,
+  MidnightTheme,
+  SilverTheme,
+} from '../app/theme/useTheme';
 import { Dialog, Header, IconButton, Menu } from '../app/ui/glass/GlassPrimitives';
 import { PopOut } from '../app/ui/directional';
 import { IconTooltip } from '../app/ui/IconTooltip';
@@ -51,10 +59,12 @@ import {
   useScreenSize,
   useThemeKind,
   useThemeName,
+  useThemePalette,
   type PanelMotion,
   type PanelPresence,
   type PanelRegistration,
   type ThemeName,
+  type ThemePalette,
 } from './ui';
 
 // The test setup stands folds' plain components in for the glass ones; compare the real modules.
@@ -95,6 +105,7 @@ describe('@mindroom/client-sdk/ui', () => {
       'useScreenSize',
       'useThemeKind',
       'useThemeName',
+      'useThemePalette',
     ];
     const panelMotion = ['animatePanel', 'usePanelPresence'];
     // The SDK only grows: a name a plugin imports never goes.
@@ -111,6 +122,7 @@ describe('@mindroom/client-sdk/ui', () => {
     // The page zoom hands a surface of this hook its pinches.
     expect(ui.usePinchSurface).toBe(appUsePinchSurface);
     expectTypeOf(useThemeName).returns.toEqualTypeOf<ThemeName>();
+    expectTypeOf(useThemePalette).returns.toEqualTypeOf<ThemePalette>();
   });
 });
 
@@ -501,6 +513,70 @@ describe('useThemeName', () => {
         expect(renderHook(useThemeName).result.current).toBe(kind);
       }
     );
+  });
+});
+
+describe('useThemePalette', () => {
+  const applyNamedTheme = (name: ThemeName) => {
+    const theme = getThemeById(`${name}-theme`);
+    if (!theme) throw new Error(`Missing theme: ${name}`);
+    applyAppTheme(theme);
+  };
+
+  it.each(ALL_THEME_NAMES)('returns the frozen %s palette as resolved hex colours', (name) => {
+    applyNamedTheme(name);
+    const { result } = renderHook(useThemePalette);
+    const palette = result.current;
+    const fields = [
+      'background',
+      'surface',
+      'surfaceVariant',
+      'surfaceHover',
+      'surfaceActive',
+      'surfaceLine',
+      'onSurface',
+      'primary',
+      'primaryHover',
+      'onPrimary',
+      'primaryContainer',
+      'onPrimaryContainer',
+    ] as const satisfies readonly (keyof ThemePalette)[];
+
+    expect(Object.isFrozen(palette)).toBe(true);
+    expect(Object.keys(palette).sort()).toEqual([...fields].sort());
+    fields.forEach((field) => expect(palette[field], field).toMatch(/^#[\da-f]{6}$/i));
+    expect(palette.background).toBe(pageColors[name]);
+    expect(palette.primary).toBe(primaryColors[name]);
+  });
+
+  it.each([
+    { initial: 'sakura', next: 'matcha' },
+    { initial: 'light', next: 'tokyoNight' },
+  ] as const)('follows a switch from $initial to $next', ({ initial, next }) => {
+    applyNamedTheme(initial);
+    const { result } = renderHook(useThemePalette);
+    expect(result.current).toBe(themePalettes[initial]);
+
+    act(() => applyNamedTheme(next));
+    expect(result.current).toBe(themePalettes[next]);
+  });
+
+  describe.each(['light', 'dark'] as const)('with %s theme kind', (kind) => {
+    it.each([undefined, 'toString'])('falls back to the kind when the name is %j', (name) => {
+      const { dataset } = document.documentElement;
+      dataset.themeKind = kind;
+      if (name !== undefined) dataset.themeName = name;
+
+      expect(renderHook(useThemePalette).result.current).toBe(themePalettes[kind]);
+    });
+  });
+
+  it('keeps the same palette across re-renders without a theme change', () => {
+    applyNamedTheme('sakura');
+    const { result, rerender } = renderHook(useThemePalette);
+    const palette = result.current;
+    rerender();
+    expect(result.current).toBe(palette);
   });
 });
 

@@ -5,7 +5,14 @@ const ROOM = '!calibration:localhost';
 const USER = '@e2e:localhost';
 const AGENT = '@mindroom_agent:localhost';
 const ROOT = '$cal_root';
-const PREMOUNT_IDS = ['$cal_prose', '$cal_report', '$cal_code40', '$cal_table', '$cal_question'];
+const PREMOUNT_IDS = [
+  '$cal_prose',
+  '$cal_report',
+  '$cal_code10',
+  '$cal_code40',
+  '$cal_table',
+  '$cal_question',
+];
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -75,6 +82,8 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
   };
 
   push(ROOT, 0, { msgtype: 'm.text', body: 'Review rollout plan for Service X.' }, USER);
+  // Keep the rich rows outside both the first top window and the bottom-pinned window.
+  addPairs('guard_top', 12);
   addPairs('lead', 4);
 
   const pLine = (i: number) => `Step ${i + 1}: verify Service X drains staging shards cleanly.`;
@@ -139,12 +148,13 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
   });
 
   addPairs('tail', 10);
+  addPairs('guard_bottom', 12);
   return events;
 };
 
 const runVirtualizer = (page: Page, mode: 'read' | 'dragUp') =>
   page.evaluate(async (op: 'read' | 'dragUp') => {
-    const inner = document.querySelector<HTMLElement>('[data-thread-count]');
+    const inner = document.querySelector<HTMLElement>('[data-timeline-rows][data-thread-count]');
     const fKey = inner && Object.keys(inner).find((k) => k.startsWith('__reactFiber$'));
     let f = fKey ? (inner as unknown as Record<string, any>)[fKey] : null;
     while (f && !f.memoizedProps?.list?.virtualizer) f = f.return;
@@ -175,9 +185,11 @@ const runVirtualizer = (page: Page, mode: 'read' | 'dragUp') =>
     let maxAbsHold = Math.abs(Number(v._holdOffset ?? 0));
     let maxPosHold = Math.max(0, Number(v._holdOffset ?? 0));
     let sawHeld = false;
+    const stepPx = 280;
+    const maxSteps = Math.ceil(scroller.scrollHeight / stepPx);
     scroller.dispatchEvent(new Event('touchstart', { bubbles: true }));
-    for (let step = 0; step < 55 && scroller.scrollTop > 0; step += 1) {
-      scroller.scrollTop = Math.max(0, scroller.scrollTop - 280);
+    for (let step = 0; step < maxSteps && scroller.scrollTop > 0; step += 1) {
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - stepPx);
       scroller.dispatchEvent(new Event('scroll'));
       // eslint-disable-next-line no-await-in-loop
       await new Promise((r) => setTimeout(r, 80));
@@ -187,6 +199,7 @@ const runVirtualizer = (page: Page, mode: 'read' | 'dragUp') =>
       maxAbsHold = Math.max(maxAbsHold, Math.abs(hold));
       maxPosHold = Math.max(maxPosHold, hold);
     }
+    const dragEndTop = scroller.scrollTop;
     scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 350));
     sample();
@@ -194,6 +207,7 @@ const runVirtualizer = (page: Page, mode: 'read' | 'dragUp') =>
       estimates,
       measured,
       seenIds,
+      dragEndTop,
       sawHeld,
       maxAbsHold,
       maxPosHold,
@@ -205,7 +219,10 @@ test('phone thread row estimates calibrate against DOM tiles and bound upward ho
   page,
 }) => {
   test.setTimeout(90_000);
-  const mock = await startMockMatrixServer(buildCalibrationEvents(), {
+  const events = buildCalibrationEvents();
+  const finalId = events.at(-1)!.event_id;
+  const expectedRowCount = events.length - 1; // The replacement edits a row instead of adding one.
+  const mock = await startMockMatrixServer(events, {
     roomId: ROOM,
     roomName: 'Calibration Room',
     userId: USER,
@@ -236,34 +253,56 @@ test('phone thread row estimates calibrate against DOM tiles and bound upward ho
     );
 
     await page.goto(`/home/${encodeURIComponent(ROOM)}?threadId=${encodeURIComponent(ROOT)}`);
-    await expect(page.getByText('Wave 10 verified: Service X ok.').first()).toBeVisible({
+    const timeline = page.locator('[data-timeline-rows][data-thread-count]');
+    await expect(timeline.locator(`[data-message-id="${finalId}"]`)).toBeVisible({
       timeout: 30_000,
     });
-    await page.waitForTimeout(400);
+    await expect(timeline).toHaveAttribute('data-thread-count', String(expectedRowCount));
+    const scroller = timeline.locator('xpath=../..');
+    await expect
+      .poll(() =>
+        scroller.evaluate((el) =>
+          el.scrollTop > 0 ? Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) : Infinity
+        )
+      )
+      .toBeLessThanOrEqual(2);
 
     const initial = await runVirtualizer(page, 'read');
     expect(initial).not.toBeNull();
+    const rows = initial!.estimates;
+    expect(rows).toHaveLength(expectedRowCount);
+    const uncachedKeys = rows
+      .filter(([, , est, cached]) => est > 0 && !cached)
+      .map(([, key]) => key);
     expect(
-      initial!.estimates.filter(([, , est, c]) => est > 0 && !c).length
+      uncachedKeys.length,
+      `Positive uncached keys: ${uncachedKeys.join(', ')}`
     ).toBeGreaterThanOrEqual(6);
-    const cachedByKey = new Map(initial!.estimates.map(([, k, , c]) => [k, c]));
-    expect(PREMOUNT_IDS.some((id) => cachedByKey.get(id) === false)).toBe(true);
+    const byKey = new Map(rows.map((row) => [row[1], row]));
+    for (const id of PREMOUNT_IDS) {
+      const row = byKey.get(id);
+      expect(row, `${id} present in the virtualizer`).toBeDefined();
+      expect(row?.[2], `${id} estimated before mounting`).toBeGreaterThan(0);
+      expect(row?.[3], `${id} uncached before mounting`).toBe(false);
+    }
     await Promise.all(
       PREMOUNT_IDS.map((id) => expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(0))
     );
 
     const drag = await runVirtualizer(page, 'dragUp');
+    expect(drag?.dragEndTop, 'upward drag reached the top').toBe(0);
     expect(drag?.sawHeld).toBe(true);
     expect(drag?.settledHold).toBe(0);
     PREMOUNT_IDS.forEach((id) => expect(drag?.seenIds[id], `${id} mounted on scroll`).toBe(true));
 
-    const measured = { ...initial!.measured, ...drag!.measured };
-    const rows = initial!.estimates.filter(([i, , est]) => est > 0 || (measured[i] ?? 0) > 0);
-    expect(rows.length).toBeGreaterThanOrEqual(26);
+    const measured = drag!.measured;
     rows.forEach(([i, key]) => expect(measured[i] ?? 0, `${key} measured`).toBeGreaterThan(0));
 
-    const estSum = rows.reduce((s, [, , est]) => s + est, 0);
-    const measSum = rows.reduce((s, [i]) => s + (measured[i] ?? 0), 0);
+    // Guards keep the cohort cold; they must not dilute its calibration error.
+    const cohort = rows.filter(([, key]) => !key.startsWith('$cal_guard_'));
+    expect(cohort).toHaveLength(38);
+    const estSum = cohort.reduce((s, [, , est]) => s + est, 0);
+    const measSum = cohort.reduce((s, [i]) => s + (measured[i] ?? 0), 0);
     expect(Math.abs(estSum - measSum) / measSum).toBeLessThanOrEqual(0.15);
     expect(drag!.maxAbsHold).toBeLessThan(350);
     expect(drag!.maxPosHold).toBeLessThan(350);
