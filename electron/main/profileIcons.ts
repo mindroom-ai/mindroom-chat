@@ -143,46 +143,58 @@ export const validStageToken = (token: unknown): token is string =>
 
 export function createProfileIcons(profilesDir: string, basePath: string) {
   const dir = path.join(profilesDir, 'icons');
-  const cache = new Map<string, { image: NativeImage; previewDataUrl: string }>();
-  const readCustom = (fileName: string): NativeImage => {
-    checkDirectory(dir);
-    const file = containedPath(dir, fileName);
-    if (!fs.lstatSync(file).isFile()) throw new Error('Invalid profile icon');
-    return readCustomImage(file);
+  type Preview = { image: NativeImage; previewDataUrl: string };
+  const cache = new Map<string, { preview: Preview; stamp?: string }>();
+  const customSource = (fileName: string) => {
+    try {
+      checkDirectory(dir);
+      const file = containedPath(dir, fileName);
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (stat?.isFile()) {
+        return { file, stamp: `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}` };
+      }
+    } catch {
+      // Unavailable or unsafe icon paths use the default preset.
+    }
+    return undefined;
   };
-  const get = (icon: DesktopProfileRecord['icon']) => {
+  const previewOf = (image: NativeImage): Preview => ({
+    image,
+    previewDataUrl: image.resize({ width: 128, height: 128, quality: 'best' }).toDataURL(),
+  });
+  const get = (icon: DesktopProfileRecord['icon']): Preview => {
     const key = icon.kind === 'preset' ? icon.preset : icon.fileName;
     const saved = cache.get(key);
-    if (saved) return saved;
-    const teal = (): NativeImage =>
-      nativeImage
-        .createFromPath(basePath)
-        .resize({ width: ICON_SIZE, height: ICON_SIZE, quality: 'best' });
-    let image: NativeImage;
+    if (saved) return saved.preview;
     if (icon.kind === 'custom') {
-      try {
-        image = readCustom(icon.fileName);
-        if (image.isEmpty()) throw new Error('Missing profile icon');
-      } catch {
-        return getPresetTeal();
+      const source = customSource(icon.fileName);
+      let preview = getPresetTeal();
+      if (source) {
+        try {
+          const image = readCustomImage(source.file);
+          if (!image.isEmpty()) preview = previewOf(image);
+        } catch {
+          // Keep the fallback until the file changes.
+        }
       }
-    } else if (icon.preset === 'teal') {
-      image = teal();
-    } else {
-      image = nativeImage.createFromBitmap(
-        shiftBgraBuffer(getPresetTeal().image.toBitmap(), 'bgra', icon.preset),
-        { width: ICON_SIZE, height: ICON_SIZE }
-      );
+      // Cache the fallback too so a missing file becoming available triggers a refresh.
+      cache.set(key, { preview, stamp: source?.stamp ?? '' });
+      return preview;
     }
-    const preview = {
-      image,
-      previewDataUrl: image.resize({ width: 128, height: 128, quality: 'best' }).toDataURL(),
-    };
-    cache.set(key, preview);
+    const preview = previewOf(
+      icon.preset === 'teal'
+        ? nativeImage
+            .createFromPath(basePath)
+            .resize({ width: ICON_SIZE, height: ICON_SIZE, quality: 'best' })
+        : nativeImage.createFromBitmap(
+            shiftBgraBuffer(getPresetTeal().image.toBitmap(), 'bgra', icon.preset),
+            { width: ICON_SIZE, height: ICON_SIZE }
+          )
+    );
+    cache.set(key, { preview });
     return preview;
   };
-  const getPresetTeal = (): { image: NativeImage; previewDataUrl: string } =>
-    get({ kind: 'preset', preset: 'teal' });
+  const getPresetTeal = (): Preview => get({ kind: 'preset', preset: 'teal' });
   const stagedFile = (token: string): string => {
     if (!validStageToken(token)) throw new Error('Invalid image token');
     checkDirectory(profilesDir);
@@ -217,8 +229,15 @@ export function createProfileIcons(profilesDir: string, basePath: string) {
   return {
     get,
     prune,
-    refresh: () => {
-      for (const key of cache.keys()) if (key.endsWith('.png')) cache.delete(key);
+    refresh: (): boolean => {
+      let changed = false;
+      for (const [key, { stamp }] of cache) {
+        if (stamp !== undefined && stamp !== (customSource(key)?.stamp ?? '')) {
+          cache.delete(key);
+          changed = true;
+        }
+      }
+      return changed;
     },
     stage: (file: string) => {
       const image = prepareCustomIcon(readCustomImage(file));

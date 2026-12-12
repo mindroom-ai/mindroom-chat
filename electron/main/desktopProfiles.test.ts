@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { APP_ORIGIN } from './bundleProtocol';
 import { createDesktopProfiles } from './desktopProfiles';
-import { atomicWrite, createProfileRegistry, markProfileRunning } from './profiles';
+import { atomicWrite, createProfileRegistry } from './profiles';
 
 const ipcHandle = vi.hoisted(() =>
   vi.fn<
@@ -13,7 +13,7 @@ const ipcHandle = vi.hoisted(() =>
 );
 vi.mock('electron', () => ({ ipcMain: { handle: ipcHandle } }));
 vi.mock('./profileIcons', () => ({
-  createProfileIcons: () => ({ get: () => ({}), refresh: vi.fn(), prune: vi.fn() }),
+  createProfileIcons: () => ({ get: () => ({}), refresh: () => false, prune: vi.fn() }),
 }));
 
 let root: string;
@@ -112,15 +112,14 @@ it.runIf(process.platform === 'linux' || process.platform === 'darwin')(
 it('defers updates when a restored registry omits a running secondary', async () => {
   const launch = vi.fn(async () => undefined);
   const profiles = createDesktopProfiles(registry, 'default', launch, vi.fn());
-  const dir = registry.profileDir('work');
-  markProfileRunning(dir, true);
+  registry.markRunning('work');
   try {
     writeProfiles();
     await expect(profiles.closeSecondaries()).resolves.toBe(false);
     expect(launch).not.toHaveBeenCalled();
 
     // The persistent marker is no longer owned once the process is dead.
-    const marker = path.join(dir, 'running.json');
+    const marker = registry.runningFile('work');
     fs.writeFileSync(marker, JSON.stringify({ pid: 2_147_483_647, startId: 'old' }));
     await expect(profiles.closeSecondaries()).resolves.toBe(true);
     expect(fs.existsSync(marker)).toBe(true);

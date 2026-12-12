@@ -21,7 +21,6 @@ import {
   autoLaunchProfiles,
   checkDirectory,
   createProfileRegistry,
-  markProfileRunning,
   PRIMARY_PROFILE,
   profileCommand,
   QUIT_PROFILE,
@@ -103,7 +102,7 @@ const gotLock = (() => {
       app.setPath('sessionData', dir);
     }
     if (!app.requestSingleInstanceLock()) return false;
-    if (!coldQuit) markProfileRunning(dir, !isPrimaryProfile);
+    if (!coldQuit) registry.markRunning(activeProfileId);
     return true;
   };
   try {

@@ -101,10 +101,13 @@ export function processStartId(pid: number): string | undefined {
 }
 
 // Undefined means stopped; null means ambiguous. Never delete on ambiguous evidence.
-export function runningProfilePid(dir: string): number | null | undefined {
+function readProfileOwner(file: string): number | null | undefined {
   try {
-    checkDirectory(dir);
-    const record = readJson(path.join(dir, 'running.json')) as {
+    checkDirectory(path.dirname(file));
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return undefined;
+    if (!stat.isFile()) return null;
+    const record = readJson(file) as {
       pid?: unknown;
       startId?: unknown;
     } | null;
@@ -126,28 +129,32 @@ export function runningProfilePid(dir: string): number | null | undefined {
     return missing(error) ? undefined : null;
   }
 }
-export const isProfileRunning = (dir: string): boolean => runningProfilePid(dir) !== undefined;
-
-export function markProfileRunning(dir: string, protectShutdown: boolean): void {
-  fs.mkdirSync(dir, { recursive: true });
-  if (protectShutdown) {
-    const owner = runningProfilePid(dir);
-    if (typeof owner === 'number' && owner !== process.pid) {
-      throw new Error('Profile is still shutting down');
-    }
-  }
-  // Node's exit event can run before Chromium finishes flushing profile storage. Leave the
-  // marker in place; the next reader checks the owner, and the next launch overwrites it.
-  atomicWrite(
-    path.join(dir, 'running.json'),
-    JSON.stringify({ pid: process.pid, startId: processStartId(process.pid) })
-  );
-}
-
 const waitCell = new Int32Array(new SharedArrayBuffer(4));
 export function createProfileRegistry(primaryDir: string) {
   const dir = path.join(primaryDir, 'profiles');
   const file = path.join(dir, 'profiles.json');
+  // Keep the single PID/start-ID marker per profile outside the replaceable profiles tree.
+  const ownersDir = path.join(primaryDir, 'profile-owners');
+  const runningFile = (id: string): string => {
+    if (id !== PRIMARY_PROFILE && !isSecondaryId(id)) throw new Error('Invalid profile ID');
+    return path.join(ownersDir, `${id}.json`);
+  };
+  const runningProfilePid = (id: string) => readProfileOwner(runningFile(id));
+  const isProfileRunning = (id: string) => runningProfilePid(id) !== undefined;
+  const markRunning = (id: string): void => {
+    const marker = runningFile(id);
+    checkDirectory(ownersDir);
+    fs.mkdirSync(ownersDir, { recursive: true, mode: 0o700 });
+    if (id !== PRIMARY_PROFILE) {
+      const owner = readProfileOwner(marker);
+      if (typeof owner === 'number' && owner !== process.pid) {
+        throw new Error('Profile is still shutting down or already running');
+      }
+    }
+    // Node's exit event can precede Chromium's storage flush. Leave the marker for the next
+    // reader to check, and for the next launch to overwrite.
+    atomicWrite(marker, JSON.stringify({ pid: process.pid, startId: processStartId(process.pid) }));
+  };
   const profileDir = (id: string): string => {
     if (id === PRIMARY_PROFILE) return primaryDir;
     if (!isSecondaryId(id)) throw new Error('Invalid profile ID');
@@ -240,7 +247,9 @@ export function createProfileRegistry(primaryDir: string) {
       const profiles = registry.profiles.filter((record) => record.id !== id);
       if (profiles.length === registry.profiles.length) return 'UNKNOWN_PROFILE';
       const target = profileDir(id);
-      if (isProfileRunning(target)) return 'PROFILE_RUNNING';
+      const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+      if ((stat && !stat.isDirectory()) || isProfileRunning(id)) return 'PROFILE_RUNNING';
+      fs.rmSync(runningFile(id), { force: true });
       write({ ...registry, profiles });
       prune(profiles);
       return { target };
@@ -251,19 +260,33 @@ export function createProfileRegistry(primaryDir: string) {
   };
   const runningSecondaries = (): { id: string; pid: number | null }[] => {
     try {
-      checkDirectory(dir);
-      // Registry backups can omit a secondary that is still running.
-      return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-        if (!entry.isDirectory() || !isSecondaryId(entry.name)) return [];
-        const pid = runningProfilePid(profileDir(entry.name));
-        return pid === undefined ? [] : [{ id: entry.name, pid }];
+      checkDirectory(ownersDir);
+      return fs.readdirSync(ownersDir).flatMap((name) => {
+        if (!name.endsWith('.json')) return [];
+        const id = name.slice(0, -'.json'.length);
+        if (!isSecondaryId(id)) return [];
+        const pid = runningProfilePid(id);
+        return pid === undefined ? [] : [{ id, pid }];
       });
     } catch (error) {
       if (!missing(error)) throw error;
       return [];
     }
   };
-  return { dir, file, profileDir, read, locked, write, remove, runningSecondaries };
+  return {
+    dir,
+    file,
+    profileDir,
+    read,
+    locked,
+    write,
+    remove,
+    runningFile,
+    markRunning,
+    runningProfilePid,
+    isProfileRunning,
+    runningSecondaries,
+  };
 }
 
 export type ProfileRegistry = ReturnType<typeof createProfileRegistry>;
@@ -323,12 +346,7 @@ export async function autoLaunchProfiles(options: {
   if (!options.isPrimary || (options.testOrHeadless && !options.optIn)) return;
   for (const { id, openOnLaunch } of options.registry.read().profiles) {
     if (options.isQuitting()) return;
-    if (
-      id === PRIMARY_PROFILE ||
-      !openOnLaunch ||
-      isProfileRunning(options.registry.profileDir(id))
-    )
-      continue;
+    if (id === PRIMARY_PROFILE || !openOnLaunch || options.registry.isProfileRunning(id)) continue;
     try {
       await options.open(id);
     } catch (error) {

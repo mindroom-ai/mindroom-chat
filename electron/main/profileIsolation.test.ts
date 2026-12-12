@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createProfileRegistry, markProfileRunning } from './profiles';
+import { createProfileRegistry } from './profiles';
 
 const spies = vi.hoisted(() => ({
   available: vi.fn(() => true),
@@ -69,7 +69,7 @@ vi.mock('./mainWindow', () => ({
 }));
 vi.mock('./profiles', (importOriginal) => importOriginal());
 vi.mock('./profileIcons', () => ({
-  createProfileIcons: () => ({ get: () => ({}), refresh: vi.fn() }),
+  createProfileIcons: () => ({ get: () => ({}), refresh: () => false }),
 }));
 
 const argv = process.argv;
@@ -135,7 +135,8 @@ function fixture(primary: boolean) {
 }
 
 it.each([false, true])('isolates paths and machine-wide services (primary=%s)', async (primary) => {
-  const { registry, profileDir, app, lock, close } = fixture(primary);
+  const { registry, app, lock, close } = fixture(primary);
+  const marker = registry.runningFile(primary ? 'default' : 'work');
   try {
     registry.locked(() => {
       const latest = registry.read();
@@ -150,7 +151,7 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
     await import('./index');
     expect(lock).toHaveBeenCalledOnce();
     expect(app.exit).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(profileDir, 'running.json'))).toBe(true);
+    expect(fs.existsSync(marker)).toBe(true);
     expect(spies.show).toHaveBeenCalledOnce();
     for (const operation of [
       spies.access,
@@ -177,7 +178,7 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
     if (!primary) {
       app.emit('will-quit', { preventDefault: vi.fn() });
       app.emit('quit', {}, 0);
-      expect(fs.existsSync(path.join(profileDir, 'running.json'))).toBe(true);
+      expect(fs.existsSync(marker)).toBe(true);
     }
     expect(spies.ipc.mock.calls.map(([channel]) => channel)).toEqual(
       expect.arrayContaining(['desktop:set-badge', 'desktop:profiles-list'])
@@ -245,7 +246,13 @@ it.runIf(process.platform === 'linux').each([false, true])(
   async (running) => {
     const { app, registry, close } = fixture(true);
     try {
-      if (running) markProfileRunning(registry.profileDir('work'), true);
+      if (running) {
+        const dir = registry.profileDir('work');
+        fs.mkdirSync(dir, { recursive: true });
+        registry.markRunning('work');
+        fs.renameSync(registry.dir, `${registry.dir}-before-restore`);
+        fs.mkdirSync(dir, { recursive: true });
+      }
       await import('./index');
       spies.autoUpdater.autoInstallOnAppQuit = true;
       // electron-updater registers this after the download finishes.
@@ -262,8 +269,7 @@ it.runIf(process.platform === 'linux').each([false, true])(
 it('blocks an explicit update until an unlisted secondary has exited', async () => {
   const { registry, showMessageBox, close } = fixture(true);
   try {
-    const dir = registry.profileDir('work');
-    markProfileRunning(dir, true);
+    registry.markRunning('work');
     spies.readyVersion.mockReturnValue('2026.12.12');
     await import('./index');
     const install = spies.ipc.mock.calls.find(
@@ -279,7 +285,7 @@ it('blocks an explicit update until an unlisted secondary has exited', async () 
     );
 
     fs.writeFileSync(
-      path.join(dir, 'running.json'),
+      registry.runningFile('work'),
       JSON.stringify({ pid: 2_147_483_647, startId: 'old' })
     );
     await expect(install!()).resolves.toEqual({ ok: true, value: undefined });

@@ -125,6 +125,29 @@ it('checks JPEG frame dimensions before passing the file to nativeImage', () => 
   expect(nativeImage.createFromBuffer).toHaveBeenCalledOnce();
 });
 
+it('invalidates a cached fallback when a custom icon is restored and the image when it is removed', () => {
+  const icons = createProfileIcons(root, '/base.png');
+  const icon = { kind: 'custom', fileName: 'work-0123456789abcdef.png' } as const;
+  const fallback = icons.get({ kind: 'preset', preset: 'teal' });
+  expect(icons.get(icon)).toBe(fallback);
+  expect(icons.refresh()).toBe(false);
+
+  const dir = path.join(root, 'icons');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, icon.fileName);
+  fs.writeFileSync(file, pngHeader(512, 512));
+  expect(icons.refresh()).toBe(true);
+  const custom = icons.get(icon);
+  expect(custom).not.toBe(fallback);
+  expect(nativeImage.createFromBuffer).toHaveBeenCalledOnce();
+  expect(icons.refresh()).toBe(false);
+  expect(icons.get(icon)).toBe(custom);
+
+  fs.rmSync(file);
+  expect(icons.refresh()).toBe(true);
+  expect(icons.get(icon)).toBe(fallback);
+});
+
 it('stages a centered transparent icon and atomically promotes only an opaque token', () => {
   const file = path.join(root, 'image.png');
   fs.writeFileSync(file, pngHeader(1024, 512));

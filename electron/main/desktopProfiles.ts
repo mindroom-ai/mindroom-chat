@@ -12,7 +12,6 @@ import {
 import { handle } from './ipc';
 import { createProfileIcons, validStageToken } from './profileIcons';
 import {
-  isProfileRunning,
   missing,
   PRIMARY_PROFILE,
   validPreset,
@@ -96,14 +95,17 @@ export function createDesktopProfiles(
       }
       const stat = fs.lstatSync(registry.file, { throwIfNoEntry: false });
       const stamp = stat ? `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}` : '';
-      if (stamp === lastStat) return;
-      const next = registry.read();
-      lastStat = stamp;
-      if (isDeepStrictEqual(next.profiles, snapshot.profiles)) return;
-      snapshot = next;
-      lastActive = next.profiles.find((record) => record.id === activeId) ?? lastActive;
-      icons.refresh();
-      onChange();
+      let recordsChanged = false;
+      if (stamp !== lastStat) {
+        const next = registry.read();
+        lastStat = stamp;
+        recordsChanged = !isDeepStrictEqual(next.profiles, snapshot.profiles);
+        if (recordsChanged) {
+          snapshot = next;
+          lastActive = next.profiles.find((record) => record.id === activeId) ?? lastActive;
+        }
+      }
+      if (icons.refresh() || recordsChanged) onChange();
     } catch (error) {
       if (!missing(error)) console.warn('Could not refresh desktop profiles:', error);
     }
@@ -126,7 +128,7 @@ export function createDesktopProfiles(
           ...profile,
           preset: icon.kind === 'preset' ? icon.preset : undefined,
           previewDataUrl: icons.get(icon).previewDataUrl,
-          running: isProfileRunning(registry.profileDir(profile.id)),
+          running: registry.isProfileRunning(profile.id),
         })),
         presets: Object.fromEntries(
           DESKTOP_PROFILE_PRESETS.map((preset) => [

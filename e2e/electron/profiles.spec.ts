@@ -4,11 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type ElectronApplication, type Locator } from '@playwright/test';
-import {
-  atomicWrite,
-  createProfileRegistry,
-  runningProfilePid,
-} from '../../electron/main/profiles';
+import { atomicWrite, createProfileRegistry } from '../../electron/main/profiles';
 import {
   assertNoUnexpectedViolations,
   launchDesktop,
@@ -230,9 +226,19 @@ test('desktop profiles isolate instances and live-sync independent native identi
     expect(personalIcon).toMatch(/^data:image\/png;/);
     expect(personalIcon).not.toBe(workIcon);
 
+    // Restore the artwork without touching the registry. An unchanged record must not leave
+    // the fallback image on the Dock or window after the PNG is available again.
+    const personal = registry.read().profiles.find(({ id }) => id === 'default');
+    if (personal?.icon.kind !== 'custom') throw new Error('Missing custom icon record');
+    const customPath = path.join(registry.dir, 'icons', personal.icon.fileName);
+    const savedPath = path.join(root, 'saved-icon.png');
+    fs.renameSync(customPath, savedPath);
+    await expect.poll(() => iconApplied(primaryApp)).not.toBe(personalIcon);
+    fs.renameSync(savedPath, customPath);
+    await expect.poll(() => iconApplied(primaryApp)).toBe(personalIcon);
+
     // Capture ownership from Electron's actual quit event, before the OS process is gone.
-    const workData = registry.profileDir(work.id);
-    const marker = path.join(workData, 'running.json');
+    const marker = registry.runningFile(work.id);
     const observedOnQuit = path.join(root, 'quit-marker.json');
     const owner = fs.readFileSync(marker, 'utf8');
     await secondaryApp.evaluate(
@@ -267,7 +273,7 @@ test('desktop profiles isolate instances and live-sync independent native identi
     if (process.platform === 'linux') expect(fs.existsSync(linuxWorkEntry)).toBe(false);
     expect(fs.readFileSync(observedOnQuit, 'utf8')).toBe(owner);
     expect(fs.readFileSync(marker, 'utf8')).toBe(owner);
-    expect(runningProfilePid(workData)).toBeUndefined();
+    expect(registry.runningProfilePid(work.id)).toBeUndefined();
     await confirmDelete(primaryDialog, 'Restored Work');
     await expect(primaryDialog.getByText('Restored Work', { exact: true })).toBeHidden();
     await expect(primaryDialog.getByRole('alert')).toBeHidden();
