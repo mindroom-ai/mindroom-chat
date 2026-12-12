@@ -213,15 +213,18 @@ it.each([
 const mismatchedDraft = '<plan>Private draft <analysis>Private detail</plan>';
 
 it.each([
-  `${mismatchedDraft}<p>Final answer</p>`,
-  '<p>Final answer</p><plan>Private draft <analysis>Private detail',
-])('drops malformed reasoning subtrees from formatted HTML: %s', (formatted_body) => {
+  ['Final answer', `${mismatchedDraft}<p>Final answer</p>`],
+  [
+    'Final answer\n\n<plan>Private draft <analysis>Private detail',
+    '<p>Final answer</p><plan>Private draft <analysis>Private detail',
+  ],
+])('drops malformed reasoning subtrees without exposing them in either body: %s', (body, html) => {
   const source = get({
     content: {
       msgtype: 'm.text',
-      body: 'Final answer',
+      body,
       format: 'org.matrix.custom.html',
-      formatted_body,
+      formatted_body: html,
     },
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
@@ -232,13 +235,23 @@ it.each([
 
 it.each([
   [`${mismatchedDraft}Final answer`, 'Final answer'],
-  ['Final answer<plan>Private draft<analysis>Private detail</analysis>', 'Final answer'],
+  ['<plan>Private draft `</plan>` Private detail</plan>Final answer', 'Final answer'],
   ['Final answer<plan title="<">Private draft</plan>', 'Final answer'],
   ['<think />Private draft</think>Final answer', 'Final answer'],
-  ['<think-tank>visible</think> final', '<think-tank>visible</think> final'],
 ])('does not expose private plain-text blocks or drop surrounding prose: %s', (body, expected) => {
   const source = get({ content: { msgtype: 'm.text', body } })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(expected);
+});
+
+it.each([
+  'Use `<system>` in the prompt.',
+  '<plan> marks the start of an XML plan.',
+  'Use `<system>literal</system>` in the prompt.',
+  'Example:\r\n\r\n```xml\r\n<plan>literal\r\n</plan>\r\n```\r\n\r\nDone.',
+  '<think-tank>visible</think> final',
+])('preserves visible tag examples in plain text: %j', (body) => {
+  const source = get({ content: { msgtype: 'm.text', body } })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(body);
 });
 
 it.each([false, true])(

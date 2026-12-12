@@ -1,4 +1,6 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { htmlToEditorInput } from '../../editor/input';
+import { toPlainText } from '../../editor/output';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -11,6 +13,9 @@ import {
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { findBlocksMD } from '../../rich-text/markdown/block/parser';
+import { CodeBlockRule, TildeCodeBlockRule } from '../../rich-text/markdown/block/rules';
+import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
 import {
   customHtmlSanitizerPolicy,
   sanitizeComposedHtml,
@@ -110,46 +115,76 @@ export const isEncryptedForwardSource = (
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const blockTags = customHtmlSanitizerPolicy.allowedTags;
 const blockTagName = String.raw`(${blockTags.join('|')})(?=[\s/>]|$)`;
-const htmlBlockStart = new RegExp(`<${blockTagName}`, 'i');
-// Capture the quoted attributes too. A missing suffix is an ambiguous opening tag.
+const blockStart = new RegExp(`<${blockTagName}`, 'i');
 const plainBlockTag = new RegExp(
-  String.raw`<(\/?)${blockTagName}((?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>)?`,
+  String.raw`<(\/?)${blockTagName}((?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?\/?>)`,
   'gi'
 );
 
-const stripPlainBlocks = (body: string): string => {
-  const open: string[] = [];
-  const counts = new Map<string, number>();
-  let offset = 0;
-  let visible = '';
-  for (const { index, 0: token, 1: closing, 2: name, 3: suffix } of body.matchAll(plainBlockTag)) {
-    const tag = name!.toLowerCase();
-    if (!closing) {
-      if (open.length === 0) visible += body.slice(offset, index);
-      if (!suffix) return visible;
-      open.push(tag);
-      counts.set(tag, (counts.get(tag) ?? 0) + 1);
-    } else if (suffix?.trim() === '>' && counts.has(tag)) {
-      // Repair nesting by closing any still-open descendants of the matching ancestor.
-      let inner: string;
-      do {
-        inner = open.pop()!;
-        const count = counts.get(inner)! - 1;
-        if (count) counts.set(inner, count);
-        else counts.delete(inner);
-      } while (inner !== tag);
-      if (open.length === 0) offset = index + token.length;
+const codeRanges = (body: string) => {
+  if (!/[`~]/.test(body)) return [];
+  // Treat CR as a line break without changing source offsets, including in CRLF input.
+  const lines = body.replaceAll('\r', '\n');
+  const ranges: { start: number; end: number }[] = findBlocksMD(lines, [
+    CodeBlockRule,
+    TildeCodeBlockRule,
+  ]);
+  let from = 0;
+  for (const line of lines.split('\n')) {
+    if (line.includes('`')) {
+      for (const { start, end } of findInlineMDSpans(line, [])) {
+        ranges.push({ start: from + start, end: from + end });
+      }
     }
+    from += line.length + 1;
   }
-  return open.length ? visible : visible + body.slice(offset);
+  return ranges.sort((a, b) => a.start - b.start);
 };
 
-const stripHtmlBlocks = (html: string): string => {
-  if (!htmlBlockStart.test(html)) return html;
+const stripPlainBlocks = (body: string): { body: string; unclosed: boolean } => {
+  if (!blockStart.test(body)) return { body, unclosed: false };
+  const code = codeRanges(body);
+  const open: { tag: string; start: number; keep: number }[] = [];
+  const counts = new Map<string, number>();
+  const blocks: [start: number, end: number][] = [];
+  let codeIndex = 0;
+  for (const { index, 0: token, 1: closing, 2: name, 3: suffix } of body.matchAll(plainBlockTag)) {
+    while ((code[codeIndex]?.end ?? Infinity) <= index) codeIndex += 1;
+    if ((code[codeIndex]?.start ?? Infinity) <= index) continue;
+    const tag = name!.toLowerCase();
+    if (!closing) {
+      open.push({ tag, start: index, keep: blocks.length });
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    } else if (suffix!.trim() === '>' && counts.has(tag)) {
+      // Repair nesting by closing any still-open descendants of the matching ancestor.
+      let block: (typeof open)[number];
+      do {
+        block = open.pop()!;
+        const count = counts.get(block.tag)! - 1;
+        if (count) counts.set(block.tag, count);
+        else counts.delete(block.tag);
+      } while (block.tag !== tag);
+      blocks.length = block.keep;
+      blocks.push([block.start, index + token.length]);
+    }
+  }
+  let offset = 0;
+  let visible = '';
+  for (const [start, end] of blocks) {
+    visible += body.slice(offset, start);
+    offset = end;
+  }
+  return { body: visible + body.slice(offset), unclosed: open.length > 0 };
+};
+
+const stripHtmlBlocks = (html: string): string | undefined => {
+  if (!blockStart.test(html)) return undefined;
   const template = document.createElement('template');
   // Start from the HTML the source renderer sees, keeping internal tags until subtree removal.
   template.innerHTML = sanitizeCustomHtml(html);
-  template.content.querySelectorAll(blockTags.join(',')).forEach((block) => block.remove());
+  const blocks = template.content.querySelectorAll(blockTags.join(','));
+  if (!blocks.length) return undefined;
+  blocks.forEach((block) => block.remove());
   return template.innerHTML;
 };
 
@@ -251,8 +286,14 @@ export function buildForwardContent(
     let body = stripReply(display, source.hasReply);
     let html = display.format === 'org.matrix.custom.html' ? text(display.formatted_body) : '';
     if (toolRows) {
-      body = stripPlainBlocks(body);
-      html = stripHtmlBlocks(html);
+      const plain = stripPlainBlocks(body);
+      const visibleHtml = stripHtmlBlocks(html);
+      body = plain.body;
+      if (visibleHtml !== undefined) {
+        html = visibleHtml;
+        // Only real HTML elements justify replacing a fallback with unmatched plain tags.
+        if (plain.unclosed) body = toPlainText(htmlToEditorInput(visibleHtml));
+      }
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
       const markers = scanForwardToolMarkerLines(body, html || undefined);
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
