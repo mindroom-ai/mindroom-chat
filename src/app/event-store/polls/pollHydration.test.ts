@@ -15,7 +15,7 @@ import { expect, it, vi } from 'vitest';
 import { closeClient } from '../../matrix/client/closeClient';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { findPollObserver, observePoll } from './pollHydration';
-import { buildPollEditContent } from './pollProtocol';
+import { buildPollEditContent, buildPollStartContent } from './pollProtocol';
 import { canEditPoll, derivePollResults } from './pollTally';
 import {
   alice,
@@ -43,14 +43,14 @@ it('shares one load, paints existing relations immediately, and inspects every e
   const request = vi
     .spyOn(mx, 'fetchRelations')
     .mockResolvedValueOnce(page([end('$unauthorized', bob, 4), end('$later', alice, 8)], 'next'))
-    .mockResolvedValueOnce(page([end('$earliest', alice, 5), vote('$late', bob, 6, ['park'])]));
+    .mockResolvedValueOnce(
+      page([local, end('$earliest', alice, 5), vote('$late', bob, 6, ['park'])])
+    );
   const refresh = vi.fn();
   const close = observePoll(mx, room, pollId, root, refresh);
   const close2 = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
-  expect(observer?.getSnapshot().events.map((candidate) => candidate.getId())).toContain(
-    local.getId()
-  );
+  expect(tallyOf(root, room, observer?.getSnapshot().events).myAnswers).toEqual(['hill']);
   await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenLastCalledWith(
@@ -133,6 +133,8 @@ it('aborts paging and detaches all listeners before stopping the client', async 
     expect(room.listenerCount(RoomEvent.Timeline)).toBe(sdkTimelineListeners);
     expect(root.listenerCount(MatrixEventEvent.Replaced)).toBe(0);
     expect(collection?.listenerCount(RelationsEvent.Add)).toBe(0);
+    expect(collection?.listenerCount(RelationsEvent.Remove)).toBe(0);
+    expect(collection?.listenerCount(RelationsEvent.Redaction)).toBe(0);
     expect(local.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(1);
   });
   closeClient(mx);
@@ -167,7 +169,7 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
     first.getType()
   );
   if (!responses) throw new Error('Missing room relations');
-  await vi.waitFor(() => expect(responses.listenerCount(RelationsEvent.Add)).toBe(1));
+  await vi.waitFor(() => expect(observer?.getSnapshot().events).toContain(first));
   const updated = vote('$updated', bob, 3, ['river']);
   await responses.addEvent(updated);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['river']));
@@ -176,12 +178,21 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
   const live = vote('$live', bob, 4, ['park']);
   mx.emit(ClientEvent.Event, live);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['park']));
-  vi.mocked(mx.fetchRelations).mockResolvedValue(page([live, former]));
+  // A server page that raced a collection redaction cannot restore that event.
+  const staleFirst = vote('$first-live', bob, 1, ['hill']);
+  first.makeRedacted(
+    event({ type: 'm.room.redaction', redacts: '$first-live', sender: bob }),
+    room
+  );
+  vi.mocked(mx.fetchRelations).mockResolvedValue(page([live, former, staleFirst]));
   observer?.retry();
   await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
   expect(
     observer?.getSnapshot().events.filter((candidate) => candidate.getId() === '$live')
   ).toHaveLength(1);
+  expect(observer?.getSnapshot().events.map((candidate) => candidate.getId())).not.toContain(
+    '$first-live'
+  );
   room.emit(
     RoomEvent.Redaction,
     event({ type: 'm.room.redaction', redacts: '$live', sender: bob }),
@@ -214,8 +225,114 @@ it('rehydrates a mounted poll after a limited sync resets the timeline', async (
   );
 });
 
+it('drops a live vote redacted during a sync gap only after a complete rescan', async () => {
+  const { mx, room, root } = setupPoll();
+  const response = vote('$redacted-vote', bob, 2, ['hill']);
+  await room.relations.aggregateChildEvent(response, room.getUnfilteredTimelineSet(), root);
+  const partial = vote('$other-vote', alice, 3, ['river']);
+  vi.spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce(page([response]))
+    .mockResolvedValueOnce(page([partial], 'next'))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(page([partial]));
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  const results = () => tallyOf(root, room, observer?.getSnapshot().events);
+  try {
+    mx.emit(ClientEvent.Event, response);
+    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    expect(observer?.getSnapshot().events[0]).toBe(response);
+    expect(results()).toMatchObject({ myAnswers: ['hill'], totalVoters: 1 });
+
+    room.resetLiveTimeline();
+    await vi.waitFor(() =>
+      expect(observer?.getSnapshot()).toMatchObject({ responsesLoaded: false, loadFailed: true })
+    );
+    expect(results()).toMatchObject({ myAnswers: ['hill'], totalVoters: 2 });
+
+    observer?.retry();
+    expect(observer?.getSnapshot().loadFailed).toBe(true);
+    await vi.waitFor(() =>
+      expect(observer?.getSnapshot()).toMatchObject({ responsesLoaded: true, loadFailed: false })
+    );
+    expect(room.relations.getAllChildEventsForEvent(pollId)).toContain(response);
+    expect(results()).toMatchObject({ myAnswers: [], totalVoters: 1 });
+  } finally {
+    close();
+  }
+});
+
+it('reopens an undisclosed poll and hides results when a sync gap redacts its live end', async () => {
+  const { mx, room, root: disclosedRoot } = setupPoll();
+  const parsedStart = { ...draft, kind: 'undisclosed' } as const;
+  const root = event({ ...disclosedRoot.event, content: buildPollStartContent(parsedStart) });
+  const ending = end('$redacted-end', alice, 3);
+  await room.relations.aggregateChildEvent(ending, room.getUnfilteredTimelineSet(), root);
+  const response = vote('$vote', bob, 2, ['hill']);
+  vi.spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce(page([response, ending]))
+    .mockResolvedValueOnce(page([response]));
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  const results = () =>
+    derivePollResults({
+      parsedStart,
+      rootEvent: root,
+      room,
+      viewerId: bob,
+      candidateEvents: observer?.getSnapshot().events ?? [],
+    });
+  try {
+    mx.emit(ClientEvent.Event, ending);
+    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    expect(results()).toMatchObject({ isEnded: true, showResults: true });
+
+    room.resetLiveTimeline();
+    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    expect(room.relations.getAllChildEventsForEvent(pollId)).toContain(ending);
+    expect(results()).toMatchObject({ isEnded: false, showResults: false, myAnswers: ['hill'] });
+  } finally {
+    close();
+  }
+});
+
+it('keeps a newly aggregated live vote omitted from the post-reset scan', async () => {
+  const { mx, room, root } = setupPoll();
+  const previous = vote('$previous', bob, 2, ['hill']);
+  await room.relations.aggregateChildEvent(previous, room.getUnfilteredTimelineSet(), root);
+  let finishScan: (result: Awaited<ReturnType<typeof mx.fetchRelations>>) => void = () => undefined;
+  vi.spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce(page([previous]))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishScan = resolve;
+        })
+    );
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  try {
+    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    room.resetLiveTimeline();
+    expect(observer?.getSnapshot().responsesLoaded).toBe(false);
+
+    const live = vote('$during-scan', bob, 3, ['river']);
+    await room.relations.aggregateChildEvent(live, room.getUnfilteredTimelineSet(), root);
+    await vi.waitFor(() => expect(observer?.getSnapshot().events).toContain(live));
+
+    finishScan(page([previous]));
+    await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+    expect(observer?.getSnapshot().events).toContain(live);
+    expect(tallyOf(root, room, observer?.getSnapshot().events).myAnswers).toEqual(['river']);
+  } finally {
+    close();
+  }
+});
+
 it('supersedes an in-flight scan after a limited sync and recovers a missed vote', async () => {
   const { mx, room, root } = setupPoll();
+  const cached = vote('$cached', bob, 2, ['hill']);
+  await room.relations.aggregateChildEvent(cached, room.getUnfilteredTimelineSet(), root);
   type Page = Awaited<ReturnType<typeof mx.fetchRelations>>;
   let finishFirst: (result: Page) => void = () => undefined;
   let finishSecond: (result: Page) => void = () => undefined;
@@ -242,6 +359,7 @@ it('supersedes an in-flight scan after a limited sync and recovers a missed vote
     finishFirst(page([]));
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(observer?.getSnapshot().responsesLoaded).toBe(false);
+    expect(observer?.getSnapshot().events).toContain(cached);
     observer?.retry();
     expect(request).toHaveBeenCalledTimes(2);
 

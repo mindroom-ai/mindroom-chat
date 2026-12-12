@@ -51,11 +51,6 @@ const observers = new WeakMap<Room, Map<string, PollObserver>>();
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
 const ROOM_EVENT_UPDATES = [RoomEvent.Timeline, RoomEvent.LocalEchoUpdated] as const;
-const COLLECTION_UPDATES = [
-  RelationsEvent.Add,
-  RelationsEvent.Remove,
-  RelationsEvent.Redaction,
-] as const;
 const ROOT_UPDATES = [
   MatrixEventEvent.Replaced,
   MatrixEventEvent.BeforeRedaction,
@@ -64,19 +59,31 @@ const ROOT_UPDATES = [
 
 export const findPollObserver = (room: Room, pollId: string) => observers.get(room)?.get(pollId);
 
-// Prefer a confirmed, readable copy of a relation over a pending or unreadable one.
-const preferEvent = (current: MatrixEvent | undefined, event: MatrixEvent): MatrixEvent => {
+// Prefer a confirmed, readable copy, then the live SDK object if the copies are tied.
+const preferEvent = (
+  current: MatrixEvent | undefined,
+  event: MatrixEvent,
+  preferCurrentOnTie?: boolean
+): MatrixEvent => {
   if (!current || event.isRedacted()) return event;
-  if (current.isRedacted() || event.status) return current;
-  return current.status || !isUnreadablePollEvent(event) ? event : current;
+  if (current.isRedacted()) return current;
+  if (!!current.status !== !!event.status) return event.status ? current : event;
+  const unreadable = isUnreadablePollEvent(event);
+  if (unreadable !== isUnreadablePollEvent(current)) return unreadable ? current : event;
+  return (preferCurrentOnTie ?? (unreadable || !!event.status)) ? current : event;
 };
 
 class PollObserver {
   private readonly listeners = new Map<() => void, { root: MatrixEvent; detach: () => void }>();
   private readonly observedEvents = new Set<MatrixEvent>();
   private readonly collections = new Set<Relations>();
-  private readonly events = new Map<string, { event: MatrixEvent; live: boolean }>();
+  private readonly events = new Map<
+    string,
+    { event: MatrixEvent; version: number; live: boolean }
+  >();
   private readonly redacted = new Set<string>();
+  private scanVersion = 0;
+  private hasBaseline = false;
   private request: AbortController | undefined;
   private readonly unsubscribeClose: () => void;
   private scheduled = false;
@@ -110,7 +117,8 @@ class PollObserver {
       if (id && !this.redacted.has(id)) candidates.set(id, preferEvent(candidates.get(id), event));
     };
     this.events.forEach(({ event }) => add(event));
-    this.room.relations.getAllChildEventsForEvent(this.pollId).forEach(add);
+    // The SDK retains child relations across timeline resets; use them only for the first paint.
+    if (!this.hasBaseline) this.room.relations.getAllChildEventsForEvent(this.pollId).forEach(add);
     this.listeners.forEach(({ root }) =>
       collectPollStartEdits(root, this.room, this.pollId).forEach(add)
     );
@@ -123,32 +131,36 @@ class PollObserver {
     return isSameSenderEditEvent(this.root, event) && replacesPollStart(event, this.pollId);
   }
 
-  private remember(event: MatrixEvent, live: boolean) {
+  private remember(event: MatrixEvent, version: number, live: boolean) {
     const id = event.getId();
     const isPollResponseOrEnd =
       referencesPoll(event, this.pollId) &&
       (event.isEncrypted() || isPollRelationEventType(event.getType()));
     if (
       !isConfirmedMatrixEventId(id) ||
+      this.redacted.has(id) ||
       !(isPollResponseOrEnd || (live && this.isStartEdit(event)))
     )
-      return undefined;
+      return false;
     const current = this.events.get(id);
+    const chosen = preferEvent(
+      current?.event,
+      event,
+      current?.live === live ? undefined : current?.live
+    );
     this.events.set(id, {
-      event:
-        current?.live && !live
-          ? preferEvent(event, current.event)
-          : preferEvent(current?.event, event),
-      live: live || !!current?.live,
+      event: chosen,
+      version: Math.max(current?.version ?? 0, version),
+      live: chosen === event ? live : !!current?.live,
     });
-    return id;
+    return true;
   }
 
   private onEvent = (event: MatrixEvent) => {
     if (event.getRoomId() !== this.room.roomId) return;
     if (event.isRedaction()) this.onRedaction(event);
     if (event.getId() === this.pollId || event.getType() === 'm.room.power_levels') this.refresh();
-    if (this.remember(event, true)) this.refresh();
+    if (this.remember(event, this.scanVersion, true)) this.refresh();
   };
 
   private onTimelineReset = (_room: Room | undefined, timelineSet?: EventTimelineSet) => {
@@ -169,12 +181,38 @@ class PollObserver {
     if (!target) return;
     if (!(target.isRedacted() || this.room.currentState.maySendRedactionForEvent(target, sender)))
       return;
-    this.redacted.add(id);
-    this.refresh();
-    if (isPollEndEventType(target.getType()) && this.snapshot.loadFailed) this.retry();
+    this.discardRedacted(id, target);
   };
 
-  private syncListeners(events: MatrixEvent[]) {
+  private discardRedacted(id: string, target: MatrixEvent) {
+    if (this.redacted.has(id)) return;
+    this.redacted.add(id);
+    this.events.delete(id);
+    this.refresh();
+    if (isPollEndEventType(target.getType()) && this.snapshot.loadFailed) this.retry();
+  }
+
+  private onRelationAdd = (event: MatrixEvent) => {
+    if (this.remember(event, this.scanVersion, true)) this.refresh();
+  };
+
+  private onRelationRemove = (event: MatrixEvent) => {
+    const id = event.getId();
+    if (id) this.events.delete(id);
+    this.refresh();
+  };
+
+  private onRelationRedaction = (event: MatrixEvent) => {
+    // The SDK emits this before marking the event redacted, even for local echoes.
+    queueMicrotask(() => {
+      if (this.disposed) return;
+      const id = event.getId();
+      if (id && event.isRedacted() && !event.localRedactionEvent()) this.discardRedacted(id, event);
+      this.refresh();
+    });
+  };
+
+  private syncCollections() {
     const relations = this.room.relations;
     const next = new Set(
       [...POLL_RELATION_EVENT_TYPES, EventType.RoomMessageEncrypted].map((type) =>
@@ -194,8 +232,15 @@ class PollObserver {
     for (const collection of next) {
       if (!collection || this.collections.has(collection)) continue;
       this.collections.add(collection);
-      COLLECTION_UPDATES.forEach((type) => collection.on(type, this.refresh));
+      collection.on(RelationsEvent.Add, this.onRelationAdd);
+      collection.on(RelationsEvent.Remove, this.onRelationRemove);
+      collection.on(RelationsEvent.Redaction, this.onRelationRedaction);
+      if (this.hasBaseline)
+        collection.getRelations().forEach((event) => this.remember(event, this.scanVersion, true));
     }
+  }
+
+  private syncEventListeners(events: MatrixEvent[]) {
     const watched = new Set(events);
     for (const event of this.observedEvents) {
       if (!watched.has(event)) this.unbindEvent(event);
@@ -216,11 +261,14 @@ class PollObserver {
 
   private unbindCollection(collection: Relations) {
     this.collections.delete(collection);
-    COLLECTION_UPDATES.forEach((type) => collection.off(type, this.refresh));
+    collection.off(RelationsEvent.Add, this.onRelationAdd);
+    collection.off(RelationsEvent.Remove, this.onRelationRemove);
+    collection.off(RelationsEvent.Redaction, this.onRelationRedaction);
   }
 
-  private publish(status?: Pick<Snapshot, 'responsesLoaded' | 'loadFailed'>) {
+  private publish(status?: Partial<Pick<Snapshot, 'responsesLoaded' | 'loadFailed'>>) {
     if (this.disposed) return;
+    this.syncCollections();
     const events = this.getCandidateEvents();
     const echoed = (mutation: Mutation | undefined) => {
       const id = mutation?.eventId;
@@ -233,7 +281,7 @@ class PollObserver {
     };
     if (echoed(this.vote)) this.vote = undefined;
     if (echoed(this.end)) this.end = undefined;
-    this.syncListeners(events);
+    this.syncEventListeners(events);
     this.snapshot = { ...this.snapshot, ...status, events, vote: this.vote, end: this.end };
     this.listeners.forEach((_entry, listener) => listener());
   }
@@ -252,15 +300,15 @@ class PollObserver {
   };
 
   private async hydrate() {
+    const scan = ++this.scanVersion;
     const controller = new AbortController();
     this.request = controller;
     const { signal } = controller;
-    this.publish({ responsesLoaded: false, loadFailed: false });
+    this.publish({ responsesLoaded: false });
     try {
       // Read only the relation page, not the extra root fetch performed by mx.relations().
       const map = this.mx.getEventMapper({ decrypt: false, preventReEmit: true });
       const visited = new Set<string>();
-      const loadedIds = new Set<string>();
       let from: string | undefined;
       /* eslint-disable no-await-in-loop -- Page cursors are serial; decrypt one bounded page at a time. */
       for (let i = 0; i < MAX_PAGES && !signal.aborted; i += 1) {
@@ -280,13 +328,12 @@ class PollObserver {
         const events = page.chunk.map((raw) => map({ ...raw, room_id: this.room.roomId }));
         await Promise.all(events.map((event) => this.mx.decryptEventIfNeeded(event)));
         if (signal.aborted) return;
-        events.forEach((event) => {
-          const id = this.remember(event, false);
-          if (id) loadedIds.add(id);
-        });
+        events.forEach((event) => this.remember(event, scan, false));
         if (!page.next_batch) {
-          this.events.forEach(({ live }, id) => {
-            if (!live && !loadedIds.has(id)) this.events.delete(id);
+          // A complete scan replaces the old reference baseline, not the live delta or edits.
+          this.hasBaseline = true;
+          this.events.forEach(({ event, version }, id) => {
+            if (version < scan && referencesPoll(event, this.pollId)) this.events.delete(id);
           });
           this.publish({ responsesLoaded: true, loadFailed: false });
           return;
