@@ -215,14 +215,14 @@ const groupLabels = () =>
 it('shows up to three rows of frequently used emoji, with no defaults', () => {
   renderBoard();
   expect(groupLabels()).not.toContain('Frequently used');
-  useRecentEmoji.mockReturnValue(emojis.slice(0, 24));
+  useRecentEmoji.mockReturnValue(emojis.slice(0, 21));
   act(() => renderer!.update(<EmojiBoard imagePackRooms={[]} requestClose={vi.fn()} />));
-  expect(useRecentEmoji).toHaveBeenLastCalledWith(mx, 24, none);
+  expect(useRecentEmoji).toHaveBeenLastCalledWith(mx, 21, none);
   expect(groupLabels()[0]).toBe('Frequently used');
   const groups = renderer!.root.findAll(
     (node) => node.type === 'div' && node.props.className === 'EmojiGroupContent'
   );
-  expect(groups[0]!.findAllByType('button')).toHaveLength(24);
+  expect(groups[0]!.findAllByType('button')).toHaveLength(21);
 });
 
 it('shows same-named packs of one room as one group after the Unicode groups', () => {

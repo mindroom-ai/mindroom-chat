@@ -246,7 +246,8 @@ export function EmojiBoard(props: EmojiBoardProps) {
   const stickerTab = tab === EmojiBoardTab.Sticker;
   const usage = stickerTab ? ImageUsage.Sticker : ImageUsage.Emoticon;
   const packs: ImagePack[] = useRelevantImagePacks(usage, imagePackRooms);
-  const recentEmoji = useRecentEmoji(client, 24, packs);
+  // Three full rows at the board's full width.
+  const recentEmoji = useRecentEmoji(client, 21, packs);
   const [query, setQuery] = useState('');
   const [hovered, setHovered] = useState<BoardItem>();
   // The preview belongs to the board it was hovered on.
