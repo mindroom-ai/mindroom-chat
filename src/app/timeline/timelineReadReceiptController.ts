@@ -236,16 +236,16 @@ export const useTimelineReadReceiptController = (
     requestAnimationFrame(() => {
       if (!stillReading(roomId, undefined)) return;
       const { classicRows, hideActivity, mx, readsMainTimeline, room } = contextRef.current;
-      if (
-        readsMainTimeline === false ||
-        !markerReachesLiveTimeline(room, readUptoEventIdRef?.current)
-      )
-        return;
-      void markMainTimelineAsRead(mx, roomId, hideActivity);
+      if (readsMainTimeline === false) return;
+      const mainSeen = markerReachesLiveTimeline(room, readUptoEventIdRef?.current);
+      if (mainSeen) void markMainTimelineAsRead(mx, roomId, hideActivity);
       const rows = classicRows?.() ?? [];
-      if (rows.length > 0) void markShownThreadRepliesAsRead(mx, roomId, rows, hideActivity);
+      // Across a main timeline gap, only read Classic replies whose rows are in view.
+      const area = mainSeen ? null : getScrollElement();
+      const seen = mainSeen ? rows : rows.filter((event) => rowShown(area, event.getId() ?? ''));
+      if (seen.length > 0) void markShownThreadRepliesAsRead(mx, roomId, seen, hideActivity);
     });
-  }, [contextRef, readUptoEventIdRef, stillReading]);
+  }, [contextRef, getScrollElement, readUptoEventIdRef, stillReading]);
 
   const confirmScrolledAway = useCallback(
     (anchorInReach: boolean) => {

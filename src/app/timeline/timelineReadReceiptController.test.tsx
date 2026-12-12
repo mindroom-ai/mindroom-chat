@@ -495,6 +495,58 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markMainTimelineAsRead).toHaveBeenCalledTimes(receipts);
     });
 
+    it('reads a new visible Classic reply after jumping to latest with a detached main marker', () => {
+      const reply = (id: string, root: string) =>
+        new MatrixEvent({
+          event_id: id,
+          type: 'm.room.message',
+          room_id: room.roomId,
+          content: {
+            msgtype: 'm.text',
+            'm.relates_to': { rel_type: 'm.thread', event_id: root },
+          },
+        });
+      const older = reply('$older', '$another-thread');
+      const visible = reply('$visible', '$thread');
+      const below = reply('$below', '$thread');
+      const area = document.createElement('div');
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100));
+      const mountRow = (id: string, top: number) => {
+        const row = document.createElement('div');
+        row.dataset.messageId = id;
+        vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 400, 20));
+        area.append(row);
+      };
+      mountRow('$older', -40); // Within the committed window, but scrolled out of view.
+      const options = optionsWith({
+        room: roomWithTimelines,
+        readUptoEventIdRef: { current: '$detached' },
+        getScrollElement: () => area,
+        atLiveEndRef: { current: false },
+        timelineAtLiveEnd: false,
+        classicRows: () => [older],
+      });
+      mount(options);
+      options.atLiveEndRef.current = true;
+      rerender({ ...options, timelineAtLiveEnd: true });
+      reportAnchor(true);
+      runFrames();
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+
+      mountRow('$visible', 70);
+      mountRow('$below', 100);
+      rerender({ ...options, timelineAtLiveEnd: true, classicRows: () => [older, visible, below] });
+      runFrames(); // The new reply must not need another anchor report.
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+        mx,
+        room.roomId,
+        [visible],
+        false
+      );
+    });
+
     it('reads another room the view shows from a fresh report of the anchor', () => {
       const options = optionsWith();
       mount(options);

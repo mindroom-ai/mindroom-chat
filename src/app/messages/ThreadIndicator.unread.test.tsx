@@ -2,6 +2,7 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { ThreadIndicator, type ThreadIndicatorUnread } from './ThreadIndicator';
 import * as css from './ThreadIndicator.css';
 
@@ -57,6 +58,39 @@ describe('ThreadIndicator while its thread is unread', () => {
     } as unknown as Room;
     render(<ThreadIndicator as="button" room={room} threadRootId="$root" />);
     expect(screen.getByRole('button', { name: 'Thread 2 replies' })).toBeTruthy();
+  });
+
+  it('folds an opening caption against the updated SDK count after a non-tail redaction', () => {
+    const submission = (more: boolean) => ({ [SUBMISSION_CONTENT_KEY]: { id: 'send', more } });
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      type: 'm.room.message',
+      room_id: '!room:test',
+      sender: '@sender:test',
+      content: { msgtype: 'm.image', ...submission(true) },
+      unsigned: { 'm.relations': { 'm.thread': { count: 3 } } },
+    });
+    const caption = new MatrixEvent({
+      event_id: '$caption',
+      type: 'm.room.message',
+      room_id: '!room:test',
+      sender: '@sender:test',
+      content: {
+        msgtype: 'm.text',
+        ...submission(false),
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
+    const thread = { rootEvent, length: 3, events: [caption] };
+    const room = { getThread: () => thread } as unknown as Room;
+    const chip = () => <ThreadIndicator as="button" room={room} threadRootId="$root" />;
+    const { rerender } = render(chip());
+    expect(screen.getByRole('button', { name: 'Thread 2 replies' })).toBeTruthy();
+
+    // The SDK decrements its count, but it keeps the root's original unsigned bundle.
+    thread.length = 2;
+    rerender(chip());
+    expect(screen.getByRole('button', { name: 'Thread 1 reply' })).toBeTruthy();
   });
 
   it('reads New and takes the accent', () => {

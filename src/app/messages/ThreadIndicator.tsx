@@ -37,7 +37,7 @@ const resolveReplyCount = (
     thread?.rootEvent ??
     timelineSet?.findEventById(threadRootId) ??
     room.findEventById?.(threadRootId);
-  const knownCount = getThreadRootReplyCount(rootEvent);
+  const knownCount = thread ? undefined : getThreadRootReplyCount(rootEvent);
   return (
     getFoldedThreadReplyCount(rootEvent, thread, knownCount, { room }) ??
     thread?.length ??
