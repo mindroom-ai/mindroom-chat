@@ -345,7 +345,7 @@ test('@homeserver badge follows unread count, notification clicks restore hidden
       busyId,
       threadMention(rootId, reader.userId, 'check the release notes')
     );
-    const firstTag = `${busyId}:${firstEventId}`;
+    const firstTag = `default:${busyId}:${firstEventId}`;
     await expect
       .poll(() => lastBadgeCount(app) ?? 0, { timeout: 30_000 })
       .toBeGreaterThan(badgeBeforeFirst);
@@ -382,7 +382,7 @@ test('@homeserver badge follows unread count, notification clicks restore hidden
       busyId,
       threadMention(rootId, reader.userId, 'reply while hidden on open thread')
     );
-    const hiddenReplyTag = `${busyId}:${hiddenReplyId}`;
+    const hiddenReplyTag = `default:${busyId}:${hiddenReplyId}`;
     await expect
       .poll(
         async () =>
@@ -444,7 +444,7 @@ test('@homeserver badge follows unread count, notification clicks restore hidden
         }),
       }
     );
-    const callTagPrefix = `call-ring-${callId}:`;
+    const callTagPrefix = `default:call-ring-${callId}:`;
     await expect
       .poll(
         async () => (await recordedNotes(page)).findIndex((n) => n.tag?.startsWith(callTagPrefix)),
@@ -537,7 +537,7 @@ test('@homeserver hidden window for >5 minutes still raises one notification and
         {
           title: 'desktop_p9_long Busy',
           body: expect.stringContaining('wake up after five minutes'),
-          tag: `${busyId}:${wakeEventId}`,
+          tag: `default:${busyId}:${wakeEventId}`,
         },
       ]);
 

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, Menu, screen } from 'electron';
 import { APP_ORIGIN } from './bundleProtocol';
@@ -24,17 +23,22 @@ let updaterEnabled = false;
 let desktopAccessEnabled = false;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
+type WindowProfile = { id: string; name: string; count: number; image: Electron.NativeImage };
+let profile: (() => WindowProfile) | undefined;
+let baseTitle = '';
 let quitting = false;
 let hideAfterFullScreen = false;
 let activeFlushWindowState: (() => void) | undefined;
 
 export const configureMainWindow = (options: {
   screenShare: boolean;
+  profile: typeof profile;
   updater?: boolean;
   desktopAccess?: boolean;
   onQuitCancelled?: () => void;
   onWindowFocus?: () => void;
 }): void => {
+  profile = options.profile;
   screenShareEnabled = options.screenShare;
   updaterEnabled = Boolean(options.updater);
   desktopAccessEnabled = Boolean(options.desktopAccess);
@@ -74,6 +78,14 @@ export const attachContextMenu = (win: BrowserWindow): void => {
 export const getMainWindow = (): BrowserWindow | undefined =>
   mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
 
+export const updateWindowTitle = (): void => {
+  const active = profile?.();
+  const title = baseTitle || 'MindRoom Chat';
+  getMainWindow()?.setTitle(
+    active && (active.id !== 'default' || active.count > 1) ? `${title} — ${active.name}` : title
+  );
+};
+
 export const showMainWindow = (): BrowserWindow => {
   const existing = getMainWindow();
   if (existing) {
@@ -92,7 +104,7 @@ export const showMainWindow = (): BrowserWindow => {
 
   const isDarwin = process.platform === 'darwin';
   const macosTitlebar = isDarwin ? macosTitlebarGeometry() : undefined;
-  const iconPath = path.join(__dirname, 'icon.png');
+  const active = profile?.();
   const win = new BrowserWindow({
     ...(restored
       ? { x: restored.x, y: restored.y, width: restored.width, height: restored.height }
@@ -106,13 +118,14 @@ export const showMainWindow = (): BrowserWindow => {
         }
       : {
           autoHideMenuBar: true,
-          ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+          icon: active?.image ?? path.join(__dirname, 'icon.png'),
         }),
     backgroundColor: '#1A1A1A',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       additionalArguments: [
+        ...(active ? ['--mindroom-profiles=1', `--mindroom-profile-id=${active.id}`] : []),
         screenShareEnabled ? '--mindroom-screen-share=1' : '--mindroom-screen-share=0',
         ...(macosTitlebar
           ? [
@@ -131,6 +144,13 @@ export const showMainWindow = (): BrowserWindow => {
     },
   });
   mainWindow = win;
+  baseTitle = '';
+  updateWindowTitle();
+  win.on('page-title-updated', (event, title) => {
+    event.preventDefault();
+    baseTitle = title;
+    updateWindowTitle();
+  });
   guardWebContents(win.webContents);
 
   let normalBounds: Electron.Rectangle = restored

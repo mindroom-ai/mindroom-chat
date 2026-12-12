@@ -34,6 +34,7 @@ type AccountMenuProps = {
   onSignOut: () => void;
   /** Opens the accounts dialog, which can also remove an account; absent with one account. */
   onManageAccounts?: () => void;
+  onOpenProfiles?: () => void;
   onClose: () => void;
   /** Where the menu opens: beside the rail (default) or below a phone's top bar. */
   below?: boolean;
@@ -84,6 +85,7 @@ export function AccountMenu({
   onAddAccount,
   onSignOut,
   onManageAccounts,
+  onOpenProfiles,
   onClose,
   below = false,
 }: AccountMenuProps) {
@@ -185,6 +187,18 @@ export function AccountMenu({
                 <ShortcutHint id="settings" />
               </button>
             </div>
+            {onOpenProfiles && (
+              <button
+                type="button"
+                role="menuitem"
+                className={css.SettingsPill}
+                onClick={closeThen(onOpenProfiles)}
+              >
+                <Text as="span" size="B300" truncate>
+                  {t('featureUi.desktopProfiles.manage')}
+                </Text>
+              </button>
+            )}
             {others.length > 0 && (
               <>
                 <Line variant="Surface" size="300" role="separator" />

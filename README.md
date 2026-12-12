@@ -125,6 +125,8 @@ Download installers from [GitHub Releases](https://github.com/mindroom-ai/mindro
   ```
   Updates itself automatically. On distributions that restrict unprivileged user namespaces (such as Ubuntu 24.04+), the AppImage refuses to start without Chromium sandboxing; install the `.deb` instead.
 
+Use **Profiles** in the desktop menu to open separate instances with their own accounts, local data, icons, and unread counts. On Linux, launcher badges require a desktop shell that supports LauncherEntry and a matching desktop entry (including for the Default AppImage launcher). While secondary profiles are open, MindRoom provides separate launcher identities and entries for them. Each profile's window title shows its own unread count even if the shell does not display launcher badges. Quit all profiles before restoring the entire MindRoom data folder or replacing a profile's account data.
+
 On the Apple Watch, MindRoom records a voice message into a room you pick with one tap, from the app, a complication or Siri, shows that room's threads with their answers, and lets you approve an agent's tool call or answer its question from your wrist, in end-to-end encrypted rooms too. Connect it from the iPhone app: Settings, Apple Watch. It needs watchOS 27 or newer.
 
 On macOS and Linux, Control+Option+Space (Ctrl+Alt+Space on Linux, or Window > Quick Capture) opens Quick Capture: a small window that posts a note or a question (with a screenshot on macOS) as a new thread in a room you pick, and lists that room's threads with their answers.

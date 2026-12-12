@@ -1,6 +1,7 @@
 import compactEmojis from 'emojibase-data/en/compact.json';
 import emojibaseShortcodes from 'emojibase-data/en/shortcodes/emojibase.json';
 import { provideEmojiData } from './emojiData';
+import { emojiPresentationKey } from './emojiKey';
 
 // Unicode emoji from Emojibase (MIT): its compact English dataset for labels, tags and order,
 // and its own shortcode preset for `:shortcodes:`. The data is about 850 kB, so the app loads this
@@ -117,19 +118,15 @@ export const emojiGroups: IEmojiGroup[] = Object.values(EmojiGroupId).map((id) =
   emojis: emojis.filter((emoji) => emoji.group === id),
 }));
 
-// Clients differ in whether they send the emoji presentation selector (U+FE0F), so look-ups
-// ignore it.
-const lookUpKey = (unicode: string): string => unicode.replace(/️/g, '');
-
 const emojiByUnicode = new Map<string, IEmoji>();
 emojis.forEach((emoji) => {
-  emojiByUnicode.set(lookUpKey(emoji.unicode), emoji);
-  emoji.skins?.forEach((skin) => emojiByUnicode.set(lookUpKey(skin.unicode), skin));
+  emojiByUnicode.set(emojiPresentationKey(emoji.unicode), emoji);
+  emoji.skins?.forEach((skin) => emojiByUnicode.set(emojiPresentationKey(skin.unicode), skin));
 });
 
 /** The emoji, or its skin tone variant, that `unicode` is. */
 export const getEmojiByUnicode = (unicode: string): IEmoji | undefined =>
-  emojiByUnicode.get(lookUpKey(unicode));
+  emojiByUnicode.get(emojiPresentationKey(unicode));
 
 const emojiByShortcode = new Map<string, IEmoji>();
 emojis.forEach((emoji) =>

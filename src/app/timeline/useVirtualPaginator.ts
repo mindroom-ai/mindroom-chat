@@ -62,6 +62,8 @@ type VirtualPaginatorOptions = PaginatorDom &
   PaginatorWindow & {
     /** The window reached the first (`back`) or last item: load more from the source. */
     onEnd?: (back: boolean) => void;
+    /** Rows in this window that pagination may not trim away. */
+    getPinnedRange?: () => ItemRange | undefined;
     /** While true, sentinels do not paginate (a focus jump is in progress). */
     shouldSuppressPagination?: () => boolean;
     /**
@@ -78,9 +80,14 @@ type VirtualPaginatorOptions = PaginatorDom &
     externalBackwardScrollRestore?: boolean;
   };
 
-type ScrollApi = { scrollToElement: ScrollToElement; scrollToItem: ScrollToItem };
+export type PaginatorRowScroll = {
+  scrollToElement: ScrollToElement;
+  scrollToItem: ScrollToItem;
+  /** Drops any deferred jump or element alignment from the previous scroll. */
+  cancelScroll: () => void;
+};
 
-type VirtualPaginator = ScrollApi & {
+type VirtualPaginator = PaginatorRowScroll & {
   /** Indices of the items in the current window, in order. */
   getItems: () => number[];
   /** Paginates again towards a sentinel that is still in view. */
@@ -147,7 +154,11 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
   const previousRangeRef = useRef(range);
   const anchorsRef = useRef<{ back?: HTMLElement; front?: HTMLElement }>({});
   const getScrollElement = useCallback(() => optionsRef.current.getScrollElement(), []);
-  const scrollToElement = useElementScroll(getScrollElement);
+  const { scrollToElement, cancelCorrection } = useElementScroll(getScrollElement);
+  const cancelScroll = useCallback(() => {
+    pendingScrollRef.current = undefined;
+    cancelCorrection();
+  }, [cancelCorrection]);
 
   /** The first item at least partly inside the scroll view, by content offsets. */
   const findVisibleIndex = useCallback((itemRange: ItemRange): number | undefined => {
@@ -230,7 +241,7 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
   /** Widens the window towards `back` or asks for more items at that end. */
   const paginate = useCallback(
     (back: boolean, opts?: RetryPaginationOptions): boolean => {
-      const { range: currentRange, count, limit, onEnd } = optionsRef.current;
+      const { range: currentRange, count, limit, onEnd, getPinnedRange } = optionsRef.current;
       const preserveAnchorIndex = opts?.preserveAnchorIndex;
       // One step at a time: a step asked for since the last render widens a window that is not
       // mounted yet, and asking again (a scroll, a turn of the wheel or a size change looks at the
@@ -252,7 +263,10 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
           lastNotBelowView(currentRange),
           preserveAnchorIndex === undefined ? 0 : preserveAnchorIndex + 1
         );
-        const end = Math.max(start, Math.min(currentRange.end, keepUntil + 1));
+        const end = Math.max(
+          start,
+          Math.min(currentRange.end, Math.max(keepUntil + 1, getPinnedRange?.()?.end ?? 0))
+        );
         changeRange({ start, end }, preserveAnchorIndex);
         return true;
       }
@@ -266,7 +280,10 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
         firstNotAboveView(currentRange),
         preserveAnchorIndex ?? Number.POSITIVE_INFINITY
       );
-      const start = Math.min(end, Math.max(currentRange.start, keepFrom - 1));
+      const start = Math.min(
+        end,
+        Math.max(currentRange.start, Math.min(keepFrom - 1, getPinnedRange?.()?.start ?? end))
+      );
       changeRange({ start, end }, preserveAnchorIndex);
       return true;
     },
@@ -516,6 +533,7 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
       getItems,
       scrollToElement,
       scrollToItem,
+      cancelScroll,
       retryPagination,
       observeBackAnchor,
       observeFrontAnchor,
@@ -524,6 +542,7 @@ export const useVirtualPaginator = (options: VirtualPaginatorOptions): VirtualPa
       getItems,
       scrollToElement,
       scrollToItem,
+      cancelScroll,
       retryPagination,
       observeBackAnchor,
       observeFrontAnchor,

@@ -104,6 +104,7 @@ src/
                          settings/, devices/, encryption/, verification/, uia/, onboarding/
     activity/            the Activity bell: rows from thread signals and invites, inline answers, the popover, the
                          phone sheet and the Activity section's list
+    desktop-profiles/    desktop-only profile manager, separate Electron instances and their native icons
     quick-capture/       the floating note widget's page and its host in the signed-in app
     spaces/              spaces: rail order, leave, add existing; lobby/, create/
     timeline/            the room and thread timeline: RoomTimeline, rows, scrolling, pagination, minimap, collapsing,
@@ -173,7 +174,7 @@ A domain imports only domains in a strictly lower layer. Runtime, type-only and 
 | 0     | `lib`, `src/boot`, `src/types`                                                         |
 | 1     | `config`, `i18n`, `preferences`, `routes`, `shortcuts`, `src/sw`                       |
 | 2     | `diagnostics`, `native`, `ui`                                                          |
-| 3     | `matrix`, `theme`                                                                      |
+| 3     | `desktop-profiles`, `matrix`, `theme`                                                  |
 | 4     | `avatars`, `navigation`, `plugins`, `rich-text`, `server-admin`, `ui-actions`, `usage` |
 | 5     | `computer`, `emoji`, `event-store`, `models`                                           |
 | 6     | `approvals`, `bug-reports`, `calls`, `connections`, `editor`                           |

@@ -86,6 +86,10 @@ import { useTimelineBulkExpansionAnchor } from '../useTimelineBulkExpansionAncho
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { toggleReaction as sendReactionToggle } from '../../messages/reactions/reactionToggle';
+import { isStopReactionCommand } from '../../matrix/protocol/stopReaction';
+import { questionOptionReactionKeys } from '../../matrix/protocol/interactiveQuestion';
+import { addRecentEmoji } from '../../emoji/recent-emoji-list';
+import { getEmojiData, loadEmojiData } from '../../emoji/emojiData';
 import { ApprovalHistory } from '../../approvals/ThreadApprovalControls';
 import { ThreadSummaryMarker } from '../../messages/thread-summary/ThreadSummaryMarker';
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
@@ -206,11 +210,12 @@ const useMessageDisplaySettings = () => ({
 });
 
 type ReactionToggle = (
-  targetEventId: string,
+  targetEvent: MatrixEvent,
   key: string,
   shortcode: string | undefined,
   relations?: Relations,
-  resend?: boolean
+  resend?: boolean,
+  recordUsage?: boolean
 ) => Promise<boolean>;
 
 /** How long the note that a reaction could not be changed stays under its message. */
@@ -234,7 +239,7 @@ function TimelineReactions({
   failed: boolean;
   /** Off for a row read-only here, whose chips (an agent question's answers too) do not react. */
   canSendReaction: boolean;
-  onReactionToggle: ReactionToggle;
+  onReactionToggle: ComponentProps<typeof Reactions>['onReactionToggle'];
 }) {
   const { t } = useTranslation();
   const eventId = event.getId();
@@ -273,7 +278,15 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEventId, key, shortcode, relations, resend) => {
+    (targetEvent, key, shortcode, relations, resend, recordUsage = true) => {
+      const targetEventId = targetEvent.getId();
+      if (!targetEventId) return Promise.resolve(false);
+      // A successful Stop can end the stream before the send resolves.
+      const record =
+        recordUsage &&
+        !resend &&
+        !isStopReactionCommand(key, targetEvent) &&
+        !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined).has(key);
       return sendReactionToggle(client, {
         room,
         threadId,
@@ -283,7 +296,23 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
         relations,
         resend,
       }).then(
-        () => true,
+        (result) => {
+          if (result === 'added' && record) {
+            // Chips can carry free text, so check Unicode keys against the emoji data.
+            const emojiData = getEmojiData();
+            if (key.startsWith('mxc://') || emojiData?.getEmojiByUnicode(key)) {
+              void addRecentEmoji(client, key);
+            } else if (!emojiData) {
+              void loadEmojiData().then(
+                (data) => {
+                  if (data.getEmojiByUnicode(key)) void addRecentEmoji(client, key);
+                },
+                () => undefined
+              );
+            }
+          }
+          return true;
+        },
         () => {
           setFailure({ eventId: targetEventId });
           return false;
@@ -950,7 +979,9 @@ export const useTimelineMessageFeature = ({
                     relations={relations}
                     failed={reactionFailedEventId === eventId}
                     canSendReaction={canSendReaction}
-                    onReactionToggle={toggleReaction}
+                    onReactionToggle={(_eventId, key, shortcode, annotations, resend) =>
+                      toggleReaction(event, key, shortcode, annotations, resend)
+                    }
                   />
                   {forks && <ThreadForksChip room={room} forks={forks} />}
                   {threadBadge}
@@ -990,7 +1021,8 @@ export const useTimelineMessageFeature = ({
             onReactionToggle={
               readOnly
                 ? undefined
-                : (key, shortcode) => void toggleReaction(eventId, key, shortcode, relations)
+                : (key, shortcode, recordUsage) =>
+                    void toggleReaction(event, key, shortcode, relations, false, recordUsage)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}

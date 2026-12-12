@@ -17,7 +17,6 @@ import type { DesktopLoginTokenResult } from './mintDesktopLoginToken';
 import type { AgentSetupOfferResult } from './desktopOlmTransport';
 import {
   connectDesktopBrowser,
-  disconnectAgentFromThisMac,
   disconnectDesktopBrowser,
   openBrowserExtensionDir,
   pairAgentOnThisMac,
@@ -25,12 +24,21 @@ import {
   useDesktopAccessSnapshot,
   type DesktopPairingStep,
 } from './desktopAccessController';
+import {
+  disconnectAgentFromThisMac,
+  forgetRemoteAgentComputer,
+  renameAgentComputerPairing,
+} from './desktopComputerManagement';
 
 const bridgeState = vi.hoisted(() => ({ current: undefined as DesktopBridge | undefined }));
 const olmMocks = vi.hoisted(() => ({
   requestAgentSetupOffer: vi.fn<() => Promise<AgentSetupOfferResult>>(),
   confirmAgentPairing: vi.fn(),
   disconnectAgentPairing: vi.fn(),
+  agentSupportsMultipleComputers: vi.fn(),
+  disconnectAgentComputer: vi.fn(),
+  listAgentPairedComputers: vi.fn(),
+  renameAgentComputer: vi.fn(),
 }));
 const tokenMock = vi.hoisted(() => ({
   mintDesktopLoginToken: vi.fn<() => Promise<DesktopLoginTokenResult>>(),
@@ -54,6 +62,7 @@ const makeSnapshot = (overrides?: {
   withTestAccount({
     availability: 'available',
     helperRunning: true,
+    accountsKnown: true,
     helperError: null,
     helperVersion: '1.2.3',
     browserExtensionPeer: null,
@@ -226,6 +235,10 @@ beforeEach(() => {
     ok: true,
     error: null,
   });
+  olmMocks.agentSupportsMultipleComputers.mockReturnValue(false);
+  olmMocks.disconnectAgentComputer.mockResolvedValue({ ok: true });
+  olmMocks.listAgentPairedComputers.mockRejectedValue(new Error('No roster reply'));
+  olmMocks.renameAgentComputer.mockResolvedValue({ ok: true });
   tokenMock.mintDesktopLoginToken.mockResolvedValue({
     kind: 'token',
     loginToken: 'msc3882-token',
@@ -416,6 +429,42 @@ describe('useDesktopAccessSnapshot', () => {
 });
 
 describe('pairAgentOnThisMac', () => {
+  it('opts into additive pairing and supplies metadata from the helper snapshot', async () => {
+    createMockBridge({
+      ...makeSnapshot(),
+      computer_name: ' Studio Mac ',
+      hostname: 'studio.local',
+      platform: 'darwin',
+    });
+    olmMocks.requestAgentSetupOffer.mockResolvedValueOnce({
+      ...ELIGIBLE_OFFER,
+      offer: { ...ELIGIBLE_OFFER.offer, multi_computer: true },
+    });
+
+    await pairAgentOnThisMac(
+      mockMx,
+      {
+        agentUserId: ELIGIBLE_OFFER.controller.user_id,
+        agentName: 'general',
+        mode: 'full',
+      },
+      directRunUia
+    );
+
+    expect(olmMocks.confirmAgentPairing).toHaveBeenCalledWith(
+      mockMx,
+      ELIGIBLE_OFFER.controller,
+      expect.objectContaining({
+        agentName: 'general',
+        multiComputer: true,
+        label: 'Studio Mac',
+        hostname: 'studio.local',
+        platform: 'darwin',
+      }),
+      undefined
+    );
+  });
+
   it('reuses an existing matching helper Matrix session without logging in again (2nd-agent live pairing)', async () => {
     const mock = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
     const steps: DesktopPairingStep[] = [];
@@ -453,10 +502,12 @@ describe('pairAgentOnThisMac', () => {
       mockMx,
       ELIGIBLE_OFFER.controller,
       {
+        agentName: 'general',
         token: 'pair-token-xyz',
         verification: 'ABCD1234EFGH5678',
         deviceId: 'HELPER_DEV',
         deviceEd25519: 'helper-ed25519',
+        multiComputer: false,
       },
       undefined
     );
@@ -880,6 +931,50 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     expect(desktopAccess.finishSetup).not.toHaveBeenCalled();
   });
 
+  it('checks the shared agent disclosure and current grant before opening setup', async () => {
+    const userId = '@alice:mindroom.chat';
+    const agentUserId = '@mindroom_general:mindroom.chat';
+    const homeserver = 'https://mindroom.chat';
+    const mx = {
+      ...mockMx,
+      getUserId: () => userId,
+      getHomeserverUrl: () => homeserver,
+    } as MatrixClient;
+    const { desktopAccess } = createMockBridge(makeSnapshot({ userId, homeserver }));
+    olmMocks.requestAgentSetupOffer.mockResolvedValue({
+      offer: { ...ELIGIBLE_OFFER.offer, homeserver, user_id: userId },
+      controller: { ...ELIGIBLE_OFFER.controller, user_id: agentUserId },
+    });
+    let connectionsAvailable = true;
+    provision.mockImplementation(async (url) =>
+      connectionsAvailable && String(url).endsWith('/connections')
+        ? Response.json({ connections: [], desktop_pairing_grants: [agentUserId] })
+        : new Response(null, { status: 404 })
+    );
+    const sharedParams = { ...params, agentUserId };
+    const disclosed = { ...sharedParams, sharedDisclosed: true as const };
+    await expect(pairAgentOnThisMac(mx, sharedParams, directRunUia)).rejects.toThrow(
+      /does not belong/
+    );
+    connectionsAvailable = false;
+    await expect(pairAgentOnThisMac(mx, disclosed, directRunUia)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(desktopAccess.beginSetup).not.toHaveBeenCalled();
+    expect(olmMocks.requestAgentSetupOffer).not.toHaveBeenCalled();
+
+    connectionsAvailable = true;
+    await pairAgentOnThisMac(mx, disclosed, directRunUia);
+    expect(olmMocks.requestAgentSetupOffer).toHaveBeenCalledExactlyOnceWith(
+      mx,
+      agentUserId,
+      'general',
+      { expectedAgentName: 'general' },
+      undefined
+    );
+    expect(desktopAccess.finishSetup).toHaveBeenCalledOnce();
+  });
+
   it('opens the setup authorization with beginSetup before it waits for the setup offer', async () => {
     const mock = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
 
@@ -937,16 +1032,36 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
 });
 
 describe('disconnectAgentFromThisMac', () => {
-  it('removes controller locally and sends best-effort Olm disconnect even when agent is unreachable', async () => {
+  const { user_id: agentId } = ELIGIBLE_OFFER.controller;
+  const localTarget = {
+    device_id: 'HELPER_DEV',
+    device_user_id: '@alice:example.org',
+    pairing_ref: 'this-generation',
+    paired_at_ms: 1,
+    updated_at_ms: 1,
+    label: null,
+    hostname: null,
+    platform: null,
+  };
+  const remoteTarget = {
+    ...localTarget,
+    device_user_id: '@bridge:example.org',
+    pairing_ref: 'other-generation',
+  };
+  const disconnect = (target?: typeof localTarget) =>
+    disconnectAgentFromThisMac(mockMx, 'controller', agentId, 'general', target);
+
+  it('revokes locally before probing and falls back for an older or unreachable agent', async () => {
     const mock = createMockBridge(makeSnapshot());
     olmMocks.disconnectAgentPairing.mockRejectedValue(new Error('Agent offline'));
 
-    await disconnectAgentFromThisMac(
+    const outcome = await disconnectAgentFromThisMac(
       mockMx,
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       '@mindroom_general:example.org',
       'general'
     );
+    expect(outcome).toBe('local-only');
 
     expect(mock.desktopAccess.removeController).toHaveBeenCalledWith(
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
@@ -958,6 +1073,173 @@ describe('disconnectAgentFromThisMac', () => {
       'general',
       undefined,
       expect.any(Number)
+    );
+    expect(olmMocks.listAgentPairedComputers).toHaveBeenCalledWith(
+      mockMx,
+      agentId,
+      'general',
+      undefined,
+      3000
+    );
+    expect(mock.desktopAccess.removeController).toHaveBeenCalledBefore(
+      olmMocks.listAgentPairedComputers
+    );
+  });
+
+  it('uses the pre-revocation helper identity when another user has the same device ID', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot());
+    vi.mocked(desktopAccess.removeController).mockResolvedValueOnce({
+      ok: true,
+      value: { ...makeSnapshot(), accounts: {} },
+    });
+    olmMocks.listAgentPairedComputers.mockResolvedValueOnce({
+      ok: true,
+      multi_computer: true,
+      computers: [remoteTarget, localTarget],
+    });
+
+    await expect(disconnect()).resolves.toBe('disconnected');
+
+    expect(desktopAccess.status).toHaveBeenCalledBefore(vi.mocked(desktopAccess.removeController));
+    expect(desktopAccess.removeController).toHaveBeenCalledBefore(
+      olmMocks.listAgentPairedComputers
+    );
+    expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
+      mockMx,
+      agentId,
+      'general',
+      localTarget,
+      undefined,
+      8000
+    );
+    expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'rejects a known target from another user with the same device ID (local identity available: %s)',
+    async (identityAvailable) => {
+      const snapshot = makeSnapshot();
+      const { desktopAccess } = createMockBridge(
+        identityAvailable ? snapshot : { ...snapshot, accounts: {} }
+      );
+      olmMocks.listAgentPairedComputers.mockResolvedValueOnce({
+        ok: true,
+        multi_computer: true,
+        computers: [remoteTarget, localTarget],
+      });
+
+      await expect(disconnect(remoteTarget)).resolves.toBe(
+        identityAvailable ? 'disconnected' : 'local-only'
+      );
+
+      expect(desktopAccess.removeController).toHaveBeenCalledBefore(
+        olmMocks.listAgentPairedComputers
+      );
+      if (identityAvailable) {
+        expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
+          mockMx,
+          agentId,
+          'general',
+          localTarget,
+          undefined,
+          8000
+        );
+      } else {
+        expect(olmMocks.disconnectAgentComputer).not.toHaveBeenCalled();
+      }
+      expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+    }
+  );
+
+  it('uses a known target without a probe, and never downgrades after targeted failure', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot());
+    olmMocks.disconnectAgentComputer.mockRejectedValueOnce(new Error('Agent offline'));
+
+    await expect(disconnect(localTarget)).resolves.toBe('local-only');
+
+    expect(desktopAccess.removeController).toHaveBeenCalledBefore(olmMocks.disconnectAgentComputer);
+    expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
+      mockMx,
+      agentId,
+      'general',
+      localTarget,
+      undefined,
+      8000
+    );
+    expect(olmMocks.listAgentPairedComputers).not.toHaveBeenCalled();
+    expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ok: true, multi_computer: true, computers: [remoteTarget] },
+    { ok: false, error: 'Roster unavailable', code: 'unavailable' },
+  ])(
+    'never uses untargeted disconnect after a roster reply without this Mac: %o',
+    async (reply) => {
+      createMockBridge(makeSnapshot());
+      olmMocks.listAgentPairedComputers.mockResolvedValueOnce(reply);
+
+      await expect(disconnect()).resolves.toBe(reply.ok ? 'disconnected' : 'local-only');
+
+      expect(olmMocks.disconnectAgentComputer).not.toHaveBeenCalled();
+      expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never downgrades a previously observed multi-computer agent even if the probe times out', async () => {
+    createMockBridge(makeSnapshot());
+    olmMocks.agentSupportsMultipleComputers.mockReturnValue(true);
+
+    await expect(disconnect()).resolves.toBe('local-only');
+
+    expect(olmMocks.listAgentPairedComputers).toHaveBeenCalledTimes(1);
+    expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+  });
+
+  it('does not remove any agent pairing if local revocation failed', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot());
+    vi.mocked(desktopAccess.removeController).mockResolvedValueOnce({
+      ok: false,
+      code: 'REVOKE_FAILED',
+    });
+
+    await expect(disconnect(localTarget)).rejects.toThrow('REVOKE_FAILED');
+
+    expect(olmMocks.disconnectAgentComputer).not.toHaveBeenCalled();
+    expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+  });
+
+  it('forgets or renames a remote computer without a Mac helper and surfaces failed mutations', async () => {
+    const failure = {
+      ok: false,
+      error: 'Stale pairing reference',
+      code: 'computer_not_found',
+    };
+    const expected = { message: failure.error, code: failure.code };
+    olmMocks.disconnectAgentComputer.mockResolvedValueOnce(failure);
+    await expect(
+      forgetRemoteAgentComputer(mockMx, agentId, 'general', remoteTarget)
+    ).rejects.toMatchObject(expected);
+    expect(olmMocks.disconnectAgentComputer).toHaveBeenCalledExactlyOnceWith(
+      mockMx,
+      agentId,
+      'general',
+      remoteTarget,
+      undefined,
+      8000
+    );
+    expect(olmMocks.disconnectAgentPairing).not.toHaveBeenCalled();
+
+    olmMocks.renameAgentComputer.mockResolvedValueOnce(failure);
+    await expect(
+      renameAgentComputerPairing(mockMx, agentId, 'general', remoteTarget, null)
+    ).rejects.toMatchObject(expected);
+    expect(olmMocks.renameAgentComputer).toHaveBeenCalledExactlyOnceWith(
+      mockMx,
+      agentId,
+      'general',
+      remoteTarget,
+      null
     );
   });
 });

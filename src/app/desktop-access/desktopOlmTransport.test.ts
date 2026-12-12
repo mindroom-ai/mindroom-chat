@@ -8,16 +8,25 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
+  DESKTOP_COMPUTERS_REQUEST_EVENT,
+  DESKTOP_COMPUTERS_RESULT_EVENT,
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
   DESKTOP_DISCONNECT_REQUEST_EVENT,
   DESKTOP_PAIRING_CONFIRMED_EVENT,
   DESKTOP_PAIRING_CONFIRM_EVENT,
   DESKTOP_SETUP_OFFER_EVENT,
   DESKTOP_SETUP_REQUEST_EVENT,
+  parseDesktopPairingConfirm,
+  type DesktopPairedComputer,
 } from './desktopPairingProtocol';
 import {
+  agentComputerCapability,
+  agentSupportsMultipleComputers,
   confirmAgentPairing,
+  disconnectAgentComputer,
   disconnectAgentPairing,
+  listAgentPairedComputers,
+  renameAgentComputer,
   requestAgentSetupOffer,
   sendEncryptedToSingleDevice,
 } from './desktopOlmTransport';
@@ -165,6 +174,47 @@ const OTHER_USER_DEVICE: MockDevice = {
 };
 
 describe('desktopOlmTransport', () => {
+  it('learns legacy support from an older offer and never downgrades known multi support', async () => {
+    const env = createMockMatrix([AGENT_DEVICE]);
+    let multi = false;
+    env.onSent(({ eventType, payload }) => {
+      if (eventType !== DESKTOP_SETUP_REQUEST_EVENT) return;
+      env.emitToDevice({
+        message: {
+          type: DESKTOP_SETUP_OFFER_EVENT,
+          sender: AGENT_USER,
+          content: {
+            v: 1,
+            nonce: payload.nonce,
+            agent_name: 'general',
+            eligible: true,
+            homeserver: 'https://mindroom.chat',
+            user_id: '@bas:mindroom.chat',
+            code: 'offer-token',
+            ...(multi ? { multi_computer: true } : {}),
+          },
+        },
+        encryptionInfo: {
+          sender: AGENT_USER,
+          senderDevice: AGENT_DEVICE.deviceId,
+          senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+          senderVerified: false,
+        },
+      });
+    });
+    const offer = () => requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {}, undefined, 500);
+
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+    await offer();
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('legacy');
+    multi = true;
+    await offer();
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('multi');
+    multi = false;
+    await offer();
+    expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('multi');
+  });
+
   it('requests setup offer over Olm and resolves verified controller identity', async () => {
     const env = createMockMatrix([AGENT_DEVICE]);
     env.onSent((packet) => {
@@ -183,6 +233,7 @@ describe('desktopOlmTransport', () => {
             user_id: '@bas:mindroom.chat',
             code: 'offer-token-1',
             cloudflare_access: false,
+            multi_computer: true,
           },
         },
         encryptionInfo: {
@@ -209,6 +260,7 @@ describe('desktopOlmTransport', () => {
         user_id: '@bas:mindroom.chat',
         code: 'offer-token-1',
         cloudflare_access: false,
+        multi_computer: true,
         error: null,
       },
       controller: {
@@ -217,6 +269,7 @@ describe('desktopOlmTransport', () => {
         ed25519: AGENT_DEVICE.ed25519,
       },
     });
+    expect(agentSupportsMultipleComputers(env.mx, AGENT_USER)).toBe(true);
     expect(env.listenerCount()).toBe(0);
   });
 
@@ -323,40 +376,323 @@ describe('desktopOlmTransport', () => {
     expect(result.controller.device_id).toBe(AGENT_DEVICE.deviceId);
   });
 
-  it('pins confirmAgentPairing to the authenticated controller device and rejects other devices', async () => {
-    const secondSignedDevice: MockDevice = {
-      userId: AGENT_USER,
-      deviceId: 'AGENT_DEV_2',
-      curveKey: 'curve-agent-2',
-      ed25519: 'ed25519-agent-2',
-      signedByOwner: true,
-    };
-    const env = createMockMatrix([AGENT_DEVICE, secondSignedDevice]);
+  it.each([true, false])(
+    'pins confirmation to the controller and negotiates additive pairing (%s)',
+    async (multiComputer) => {
+      const secondSignedDevice: MockDevice = {
+        userId: AGENT_USER,
+        deviceId: 'AGENT_DEV_2',
+        curveKey: 'curve-agent-2',
+        ed25519: 'ed25519-agent-2',
+        signedByOwner: true,
+      };
+      const env = createMockMatrix([AGENT_DEVICE, secondSignedDevice]);
 
-    env.onSent((packet) => {
-      if (packet.eventType !== DESKTOP_PAIRING_CONFIRM_EVENT) return;
-      const nonce = packet.payload.nonce as string;
-      // Reply from a DIFFERENT signed device of the same agent must be ignored.
-      env.emitToDevice({
-        message: {
-          type: DESKTOP_PAIRING_CONFIRMED_EVENT,
-          sender: AGENT_USER,
-          content: { v: 1, nonce, agent_name: 'general', ok: false, error: 'wrong device' },
-        },
-        encryptionInfo: {
-          sender: AGENT_USER,
-          senderDevice: secondSignedDevice.deviceId,
-          senderCurve25519KeyBase64: secondSignedDevice.curveKey,
-          senderVerified: false,
-        },
-      });
-      // Genuine reply from pinned AGENT_DEVICE.
-      setTimeout(() => {
+      env.onSent((packet) => {
+        if (packet.eventType !== DESKTOP_PAIRING_CONFIRM_EVENT) return;
+        const nonce = packet.payload.nonce as string;
+        // Reply from a DIFFERENT signed device of the same agent must be ignored.
         env.emitToDevice({
           message: {
             type: DESKTOP_PAIRING_CONFIRMED_EVENT,
             sender: AGENT_USER,
-            content: { v: 1, nonce, agent_name: 'general', ok: true },
+            content: { v: 1, nonce, agent_name: 'general', ok: false, error: 'wrong device' },
+          },
+          encryptionInfo: {
+            sender: AGENT_USER,
+            senderDevice: secondSignedDevice.deviceId,
+            senderCurve25519KeyBase64: secondSignedDevice.curveKey,
+            senderVerified: false,
+          },
+        });
+        // Genuine reply from pinned AGENT_DEVICE.
+        setTimeout(() => {
+          env.emitToDevice({
+            message: {
+              type: DESKTOP_PAIRING_CONFIRMED_EVENT,
+              sender: AGENT_USER,
+              content: { v: 1, nonce, agent_name: 'general', ok: true },
+            },
+            encryptionInfo: {
+              sender: AGENT_USER,
+              senderDevice: AGENT_DEVICE.deviceId,
+              senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+              senderVerified: false,
+            },
+          });
+        }, 5);
+      });
+
+      const confirmed = await confirmAgentPairing(
+        env.mx,
+        {
+          user_id: AGENT_USER,
+          device_id: AGENT_DEVICE.deviceId,
+          ed25519: AGENT_DEVICE.ed25519,
+        },
+        {
+          agentName: 'general',
+          token: 'offer-token-1',
+          verification: 'ABCD1234EFGH5678',
+          deviceId: 'HELPER_DEV',
+          deviceEd25519: 'helper-ed',
+          multiComputer,
+          hostname: '  ',
+          platform: 'darwin',
+        },
+        undefined,
+        500
+      );
+
+      expect(confirmed).toEqual({
+        v: 1,
+        nonce: env.sent[0]?.payload.nonce,
+        agent_name: 'general',
+        ok: true,
+        error: null,
+      });
+      expect(env.sent).toHaveLength(1);
+      expect(env.sent[0]?.targetDeviceId).toBe(AGENT_DEVICE.deviceId);
+      expect(env.mx.sendToDevice).toHaveBeenCalledExactlyOnceWith(
+        'm.room.encrypted',
+        new Map([
+          [
+            AGENT_USER,
+            new Map([
+              [
+                AGENT_DEVICE.deviceId,
+                {
+                  __innerType: DESKTOP_PAIRING_CONFIRM_EVENT,
+                  __innerContent: env.sent[0]?.payload,
+                },
+              ],
+            ]),
+          ],
+        ]),
+        'test-transaction'
+      );
+      expect(env.mx.queueToDevice).not.toHaveBeenCalled();
+      expect(env.sent[0]?.payload).toEqual({
+        v: 1,
+        nonce: confirmed.nonce,
+        token: 'offer-token-1',
+        verification: 'ABCD1234EFGH5678',
+        device_id: 'HELPER_DEV',
+        device_ed25519: 'helper-ed',
+        platform: 'darwin',
+        ...(multiComputer ? { multi_computer: true } : {}),
+      });
+    }
+  );
+
+  it.each([
+    { scenario: 'new computer', oldLabel: undefined, expectedLabel: 'Studio' },
+    { scenario: 'custom label', oldLabel: 'My work Mac', expectedLabel: 'My work Mac' },
+    { scenario: 'cleared label', oldLabel: null, expectedLabel: null },
+    { scenario: 'roster unavailable', oldLabel: 'My work Mac', expectedLabel: 'My work Mac' },
+  ])(
+    'only sends a pairing label as a default: $scenario',
+    async ({ scenario, oldLabel, expectedLabel }) => {
+      const env = createMockMatrix([AGENT_DEVICE]);
+      const row = {
+        device_id: 'HELPER_DEV',
+        device_user_id: env.mx.getUserId(),
+        pairing_ref: 'existing-ref',
+        paired_at_ms: 1,
+        updated_at_ms: 2,
+        hostname: null,
+        platform: null,
+        label: oldLabel,
+      };
+      const bridge = {
+        ...row,
+        device_user_id: '@bridge:example.org',
+        pairing_ref: 'bridge-ref',
+        label: 'Bridge Mac',
+      };
+      let savedLabel: string | null | undefined;
+      const respond = (type: string, content: Record<string, unknown>) =>
+        env.emitToDevice({
+          message: { type, sender: AGENT_USER, content },
+          encryptionInfo: {
+            sender: AGENT_USER,
+            senderDevice: AGENT_DEVICE.deviceId,
+            senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
+            senderVerified: false,
+          },
+        });
+      env.onSent(({ eventType, payload }) => {
+        const reply = { v: 1, nonce: payload.nonce, agent_name: 'general' };
+        if (eventType === DESKTOP_COMPUTERS_REQUEST_EVENT) {
+          expect(payload.agent_name).toBe('general');
+          respond(DESKTOP_COMPUTERS_RESULT_EVENT, {
+            ...reply,
+            ...(scenario === 'roster unavailable'
+              ? { ok: false, error: 'Roster unavailable' }
+              : {
+                  ok: true,
+                  multi_computer: true,
+                  computers: oldLabel === undefined ? [bridge] : [bridge, row],
+                }),
+          });
+        } else if (eventType === DESKTOP_PAIRING_CONFIRM_EVENT) {
+          const confirm = parseDesktopPairingConfirm(payload);
+          expect(confirm?.label).toBe(oldLabel === undefined ? 'Studio' : undefined);
+          expect(confirm).toMatchObject({ multi_computer: true, hostname: 'studio.local' });
+          // Backend PR 5064's upsert prefers the confirm label to the stored one.
+          savedLabel = confirm?.label ?? oldLabel;
+          respond(DESKTOP_PAIRING_CONFIRMED_EVENT, { ...reply, ok: true });
+        }
+      });
+      const reply = await confirmAgentPairing(
+        env.mx,
+        { user_id: AGENT_USER, device_id: AGENT_DEVICE.deviceId, ed25519: AGENT_DEVICE.ed25519 },
+        {
+          agentName: 'general',
+          token: 'offer-token-1',
+          verification: 'ABCD1234EFGH5678',
+          deviceId: 'HELPER_DEV',
+          deviceEd25519: 'helper-ed',
+          multiComputer: true,
+          label: '  Studio  ',
+          hostname: 'studio.local',
+        },
+        undefined,
+        500
+      );
+      expect(reply.ok).toBe(true);
+      expect(savedLabel).toBe(expectedLabel);
+      expect(env.sent.map((packet) => packet.eventType)).toEqual([
+        DESKTOP_COMPUTERS_REQUEST_EVENT,
+        DESKTOP_PAIRING_CONFIRM_EVENT,
+      ]);
+    }
+  );
+
+  it('rejects a non-printable rename before sending a request', async () => {
+    const env = createMockMatrix([AGENT_DEVICE]);
+    const target = { device_id: 'HELPER_DEV', pairing_ref: 'target-ref' };
+    await expect(
+      renameAgentComputer(env.mx, AGENT_USER, 'general', target, '👩‍💻 Work Mac')
+    ).rejects.toThrow('printable');
+    expect(env.sent).toHaveLength(0);
+  });
+
+  it('lists, clears a label, and disconnects one exact pairing over authenticated Olm', async () => {
+    const env = createMockMatrix([AGENT_DEVICE, UNSIGNED_AGENT_DEVICE]);
+    const first = { device_id: 'HELPER', pairing_ref: 'first', label: 'Studio' };
+    const second = { device_id: 'OTHER', pairing_ref: 'second', label: 'Laptop' };
+    let roster: DesktopPairedComputer[] = [first, second].map((computer) => ({
+      ...computer,
+      device_user_id: '@bas:mindroom.chat',
+      paired_at_ms: 5,
+      updated_at_ms: 5,
+      hostname: null,
+      platform: null,
+    }));
+    const sendReply = (
+      type: string,
+      content: Record<string, unknown>,
+      from: MockDevice = AGENT_DEVICE
+    ) =>
+      env.emitToDevice({
+        message: { type, sender: AGENT_USER, content },
+        encryptionInfo: {
+          sender: AGENT_USER,
+          senderDevice: from.deviceId,
+          senderCurve25519KeyBase64: from.curveKey,
+          senderVerified: false,
+        },
+      });
+    env.onSent(({ eventType, payload }) => {
+      const { v, nonce, agent_name } = payload;
+      const ok = { v, nonce, agent_name, ok: true };
+      if (eventType === 'io.mindroom.desktop.computers_request.v1') {
+        expect(payload).toEqual({ v: 1, nonce, agent_name: 'general' });
+        const type = 'io.mindroom.desktop.computers_result.v1';
+        sendReply(type, { ...ok, agent_name: 'wrongAgent', multi_computer: true, computers: [] });
+        sendReply(type, { ...ok, multi_computer: true, computers: [] }, UNSIGNED_AGENT_DEVICE);
+        sendReply(type, { ...ok, multi_computer: true, computers: roster });
+      } else {
+        const target = { device_id: first.device_id, pairing_ref: first.pairing_ref };
+        if (eventType === 'io.mindroom.desktop.device_update_request.v1') {
+          expect(payload).toEqual({ v: 1, nonce, agent_name: 'general', ...target, label: null });
+          roster[0] = { ...roster[0]!, label: null, updated_at_ms: 6 };
+          sendReply('io.mindroom.desktop.device_update_confirmed.v1', ok);
+        } else {
+          expect(eventType).toBe('io.mindroom.desktop.disconnect_request.v2');
+          expect(payload).toEqual({ v: 2, nonce, agent_name: 'general', ...target });
+          roster = roster.slice(1);
+          sendReply('io.mindroom.desktop.disconnect_confirmed.v2', ok);
+        }
+      }
+    });
+
+    expect(agentSupportsMultipleComputers(env.mx, AGENT_USER)).toBe(false);
+    const list = () => listAgentPairedComputers(env.mx, AGENT_USER, 'general', undefined, 500);
+    expect(await list()).toMatchObject({ ok: true, computers: [first, second] });
+    expect(agentSupportsMultipleComputers(env.mx, AGENT_USER)).toBe(true);
+    expect((await renameAgentComputer(env.mx, AGENT_USER, 'general', first, '  ')).ok).toBe(true);
+    expect(await list()).toMatchObject({
+      ok: true,
+      computers: [{ ...first, label: null }, second],
+    });
+    expect(
+      (await disconnectAgentComputer(env.mx, AGENT_USER, 'general', first, undefined, 500)).ok
+    ).toBe(true);
+    expect(await list()).toMatchObject({ ok: true, computers: [second] });
+    expect(env.sent.every((packet) => packet.targetDeviceId === AGENT_DEVICE.deviceId)).toBe(true);
+    expect(env.listenerCount()).toBe(0);
+  });
+
+  it('retries read-only listing with the canonical name of an authenticated namespaced agent', async () => {
+    const userId = '@mindroom_general_ab12:mindroom.chat';
+    const namespaced = { ...AGENT_DEVICE, userId };
+    const env = createMockMatrix([namespaced]);
+    env.onSent(({ payload }) => {
+      const outcome =
+        payload.agent_name === 'general'
+          ? { ok: true, multi_computer: true, computers: [] }
+          : {
+              ok: false,
+              error: 'Desktop roster request targets a different agent.',
+              code: 'not_eligible',
+            };
+      env.emitToDevice({
+        message: {
+          type: 'io.mindroom.desktop.computers_result.v1',
+          sender: userId,
+          content: { v: 1, nonce: payload.nonce, agent_name: 'general', ...outcome },
+        },
+        encryptionInfo: {
+          sender: userId,
+          senderDevice: namespaced.deviceId,
+          senderCurve25519KeyBase64: namespaced.curveKey,
+          senderVerified: false,
+        },
+      });
+    });
+
+    expect(
+      await listAgentPairedComputers(env.mx, userId, 'general_ab12', undefined, 500)
+    ).toMatchObject({ agent_name: 'general', ok: true, computers: [] });
+    expect(env.sent.map(({ payload }) => payload.agent_name)).toEqual(['general_ab12', 'general']);
+  });
+
+  it.each([true, false])(
+    'does not infer legacy from a verified v1 disconnect reply (ok: %s)',
+    async (ok) => {
+      const env = createMockMatrix([AGENT_DEVICE]);
+      const outcome = ok ? { ok } : { ok, error: 'Use disconnect_request.v2' };
+      expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+      env.onSent((packet) => {
+        if (packet.eventType !== DESKTOP_DISCONNECT_REQUEST_EVENT) return;
+        const nonce = packet.payload.nonce as string;
+        env.emitToDevice({
+          message: {
+            type: DESKTOP_DISCONNECT_CONFIRMED_EVENT,
+            sender: AGENT_USER,
+            content: { v: 1, nonce, agent_name: 'general', ...outcome },
           },
           encryptionInfo: {
             sender: AGENT_USER,
@@ -365,86 +701,17 @@ describe('desktopOlmTransport', () => {
             senderVerified: false,
           },
         });
-      }, 5);
-    });
-
-    const confirmed = await confirmAgentPairing(
-      env.mx,
-      {
-        user_id: AGENT_USER,
-        device_id: AGENT_DEVICE.deviceId,
-        ed25519: AGENT_DEVICE.ed25519,
-      },
-      {
-        token: 'offer-token-1',
-        verification: 'ABCD1234EFGH5678',
-        deviceId: 'HELPER_DEV',
-        deviceEd25519: 'helper-ed',
-      },
-      undefined,
-      500
-    );
-
-    expect(confirmed).toEqual({
-      v: 1,
-      nonce: env.sent[0]?.payload.nonce,
-      agent_name: 'general',
-      ok: true,
-      error: null,
-    });
-    expect(env.sent).toHaveLength(1);
-    expect(env.sent[0]?.targetDeviceId).toBe(AGENT_DEVICE.deviceId);
-    expect(env.mx.sendToDevice).toHaveBeenCalledExactlyOnceWith(
-      'm.room.encrypted',
-      new Map([
-        [
-          AGENT_USER,
-          new Map([
-            [
-              AGENT_DEVICE.deviceId,
-              {
-                __innerType: DESKTOP_PAIRING_CONFIRM_EVENT,
-                __innerContent: env.sent[0]?.payload,
-              },
-            ],
-          ]),
-        ],
-      ]),
-      'test-transaction'
-    );
-    expect(env.mx.queueToDevice).not.toHaveBeenCalled();
-    expect(env.sent[0]?.payload).toMatchObject({
-      v: 1,
-      token: 'offer-token-1',
-      verification: 'ABCD1234EFGH5678',
-      device_id: 'HELPER_DEV',
-      device_ed25519: 'helper-ed',
-    });
-  });
-
-  it('sends disconnect_request.v1 and resolves verified disconnect_confirmed.v1', async () => {
-    const env = createMockMatrix([AGENT_DEVICE]);
-    env.onSent((packet) => {
-      if (packet.eventType !== DESKTOP_DISCONNECT_REQUEST_EVENT) return;
-      const nonce = packet.payload.nonce as string;
-      env.emitToDevice({
-        message: {
-          type: DESKTOP_DISCONNECT_CONFIRMED_EVENT,
-          sender: AGENT_USER,
-          content: { v: 1, nonce, agent_name: 'general', ok: true },
-        },
-        encryptionInfo: {
-          sender: AGENT_USER,
-          senderDevice: AGENT_DEVICE.deviceId,
-          senderCurve25519KeyBase64: AGENT_DEVICE.curveKey,
-          senderVerified: false,
-        },
       });
-    });
 
-    const result = await disconnectAgentPairing(env.mx, AGENT_USER, 'general', undefined, 500);
-    expect(result).toMatchObject({ ok: true, agent_name: 'general' });
-  });
+      const result = await disconnectAgentPairing(env.mx, AGENT_USER, 'general', undefined, 500);
+      expect(result).toMatchObject({ ...outcome, agent_name: 'general' });
+      expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+      await expect(
+        listAgentPairedComputers(env.mx, AGENT_USER, 'general', undefined, 30)
+      ).rejects.toThrow('Timed out waiting for a reply.');
+      expect(agentComputerCapability(env.mx, AGENT_USER)).toBe('unknown');
+    }
+  );
 
   it('refuses sendEncryptedToSingleDevice for unsigned, key-mismatched, or plaintext targets', async () => {
     const env = createMockMatrix([AGENT_DEVICE, UNSIGNED_AGENT_DEVICE]);

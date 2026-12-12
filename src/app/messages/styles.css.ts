@@ -128,6 +128,7 @@ export const MessageOptionsBase = style([
   {
     zIndex: 1,
     position: 'absolute',
+    inlineSize: 'max-content',
     insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
     '@media': {
@@ -180,7 +181,7 @@ export const MessageOptionsBar = style([
 ]);
 
 /** The row of buttons and optional separator inside the pill. */
-export const MessageOptionsRow = style({ gap: toRem(2), alignItems: 'center' });
+export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
 /**
  * A compact 26 px square button inside the message hover toolbar: transparent at rest so the pill
@@ -295,11 +296,33 @@ export const MessageOptionsButton = style([
  */
 export const MessageOptionsReplyIcon = style({ translate: '0 calc(-100% / 24)' });
 
-/** A quick-reaction emoji in the message menu; emoji read better a little larger than text. */
-export const MessageQuickReaction = style({
-  lineHeight: 1,
-  minInlineSize: toRem(32),
+/** A quick-reaction button in the message menu. */
+export const MessageQuickReaction = style({ minInlineSize: toRem(32) });
+export const MessageQuickReactionGlyph = style({
   fontSize: toRem(18),
+  lineHeight: 1,
+  maxInlineSize: '100%',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+});
+export const MessageQuickReactionImage = style({
+  inlineSize: toRem(18),
+  blockSize: toRem(18),
+  objectFit: 'contain',
+});
+export const MessageToolbarQuickReactionStrip = style({
+  alignItems: 'center',
+  gap: compactToolbarPadding,
+  selectors: { '&:not([hidden])': { display: 'flex' } },
+  '@media': {
+    '(hover: none), (pointer: coarse)': { selectors: { '&&': { display: 'none' } } },
+  },
+});
+
+export const MessageToolbarQuickReaction = style({
+  selectors: {
+    '&&[aria-pressed="true"]': { backgroundColor: color.SurfaceVariant.ContainerHover },
+  },
 });
 
 /**
