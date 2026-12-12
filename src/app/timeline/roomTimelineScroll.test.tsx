@@ -19,10 +19,9 @@ import {
   type RoomRowsPlace,
 } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
-import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 
-/** A thread's scroll area at its bottom: listeners by event type and a recorded `scrollTo`. */
-const fakeThreadScroller = () => {
+/** A scroll area at its bottom: listeners by event type (no capture) and a recorded `scrollTo`. */
+const fakeScroller = () => {
   const handlers = new Map<string, Set<() => void>>();
   const element = {
     scrollHeight: 3000,
@@ -42,20 +41,11 @@ const fakeThreadScroller = () => {
   return { element, fire };
 };
 
-const noTargets: ThreadTargetCommands = {
-  getPending: () => undefined,
-  queue: () => undefined,
-  complete: () => undefined,
-  discard: () => undefined,
-  advanceAttempt: () => undefined,
-  wakeRetry: () => undefined,
-};
-
 type ThreadProps = {
-  scroller: ReturnType<typeof fakeThreadScroller>['element'];
+  scroller: ReturnType<typeof fakeScroller>['element'];
   pins: { current: ScrollToBottomState };
   rows: number;
-  bottomFollow?: BottomFollowOwner;
+  bottomFollow: BottomFollowOwner;
   /** Whether a render shows the session's open as pending. */
   openPending: boolean;
   /** Whether the request that keeps the newest row in view takes over once the reader scrolls. */
@@ -71,7 +61,7 @@ function OpenThread({
   scroller,
   pins,
   rows,
-  bottomFollow: sharedBottomFollow,
+  bottomFollow,
   openPending,
   followsLatest = false,
   onPort,
@@ -87,8 +77,6 @@ function OpenThread({
   onPort?.(() => {
     if (backController.requestOpenBottomPin(pins)) pinnedAtLatest();
   });
-  const [internalFollow] = useState(() => createBottomFollowOwner(() => pins.current.count));
-  const bottomFollow = sharedBottomFollow ?? internalFollow;
   const gesturePins = useGestureBottomPins({
     bottomFollow,
     backController,
@@ -100,9 +88,6 @@ function OpenThread({
     alive: () => true,
     atBottomAnchorRef: { current: null },
     focusScrollResetToken: '!room',
-    threadTargets: noTargets,
-    pendingThreadOpenTick: 0,
-    retryPagination: () => undefined,
     roomId: '!room',
     scrollRef,
     scrollToBottomRef: pins,
@@ -110,22 +95,16 @@ function OpenThread({
     scrollToItem: () => false,
     setAtBottom: () => undefined,
     setFocusItem: () => undefined,
-    suppressFocusPaginationRef: { current: false },
     isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
     requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
     cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
     shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
     bottomFollow,
-    threadEventIndexMapRef: { current: new Map() },
     threadEventsLength: rows,
-    threadFilteredEvents: [],
-    threadFilteredEventsRef: { current: [] },
     threadId: '$thread',
-    threadInitialRenderMode: 'live',
     threadLatestOpenPending: opened.latestOpenPending,
     threadOpenedAtLatest: opened.openedAtLatest,
     threadUserScrolled: readerScrolledRef.current.value,
-    threadTimelineTick: 0,
     timelineAtLiveEnd: true,
   });
   useTimelineLiveEnd({
@@ -146,7 +125,7 @@ function OpenThread({
 
 /** A thread opened at its newest row, the opening done, the reader still at the bottom. */
 const openAtLatest = (followsLatest = false) => {
-  const { element, fire } = fakeThreadScroller();
+  const { element, fire } = fakeScroller();
   const pins = { current: { count: 0, smooth: false } };
   const bottomFollow = createBottomFollowOwner(() => pins.current.count);
   const render = (rows: number, openPending: boolean) =>
@@ -188,14 +167,22 @@ describe('useThreadOpenedAtLatest', () => {
   it('pins the newest rows again when they grow after the pin, though no render showed the open pending', () => {
     // A switch to a thread the client holds: the open starts and ends before any render shows it
     // pending, and its one pin request comes when it completes.
-    const { element } = fakeThreadScroller();
+    const { element } = fakeScroller();
     const pins = { current: { count: 0, smooth: false } };
     let requestLatestPin: () => void = () => undefined;
     const onPort = (request: () => void) => {
       requestLatestPin = request;
     };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
     const render = () =>
-      createElement(OpenThread, { scroller: element, pins, rows: 20, openPending: false, onPort });
+      createElement(OpenThread, {
+        scroller: element,
+        pins,
+        rows: 20,
+        openPending: false,
+        onPort,
+        bottomFollow,
+      });
     let renderer: ReactTestRenderer | undefined;
     act(() => {
       renderer = create(render());
@@ -256,32 +243,8 @@ describe('useGestureBottomPins in an open thread', () => {
   });
 });
 
-/**
- * A room's scroll area showing its newest rows at the bottom: listeners by event type (the capture
- * flag is not modelled) and a recorded `scrollTo`.
- */
-const fakeRoomScroller = () => {
-  const handlers = new Map<string, Set<() => void>>();
-  const element = {
-    scrollHeight: 3000,
-    clientHeight: 600,
-    scrollTop: 2400,
-    scrollTo: vi.fn(),
-    addEventListener: (type: string, handler: () => void) => {
-      const forType = handlers.get(type) ?? new Set<() => void>();
-      forType.add(handler);
-      handlers.set(type, forType);
-    },
-    removeEventListener: (type: string, handler: () => void) => {
-      handlers.get(type)?.delete(handler);
-    },
-  };
-  const fire = (type: string) => handlers.get(type)?.forEach((handler) => handler());
-  return { element, fire };
-};
-
 type RoomProps = {
-  scroller: ReturnType<typeof fakeRoomScroller>['element'];
+  scroller: ReturnType<typeof fakeScroller>['element'];
   pins: { current: ScrollToBottomState };
   rows: number;
   scrollToIndex: (index: number) => void;
@@ -294,12 +257,10 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
   const scrollRef = useRef(scroller as unknown as HTMLDivElement);
   const latestAtTopRef = useRef(latestAtTop);
   latestAtTopRef.current = latestAtTop;
-  const backController = useThreadBackPaginationController();
   const readerScrolledRef = useViewScopedFlag('!room|');
   const [bottomFollow] = useState(() => createBottomFollowOwner(() => pins.current.count));
   const gesturePins = useGestureBottomPins({
     bottomFollow,
-    backController,
     scrollToBottomRef: pins,
     readerScrolledRef,
     onFirstGesture: () => undefined,
@@ -309,9 +270,6 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
     atBottomAnchorRef: { current: null },
     focusScrollResetToken: '!room',
     latestAtTopRef,
-    threadTargets: noTargets,
-    pendingThreadOpenTick: 0,
-    retryPagination: () => undefined,
     roomId: '!room',
     scrollRef,
     scrollToBottomRef: pins,
@@ -319,20 +277,7 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
     scrollToItem: () => false,
     setAtBottom: () => undefined,
     setFocusItem: () => undefined,
-    suppressFocusPaginationRef: { current: false },
-    isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
-    requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
-    cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
     shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
-    threadEventIndexMapRef: { current: new Map() },
-    threadEventsLength: 0,
-    threadFilteredEvents: [],
-    threadFilteredEventsRef: { current: [] },
-    threadInitialRenderMode: 'live',
-    threadLatestOpenPending: false,
-    threadOpenedAtLatest: false,
-    threadUserScrolled: false,
-    threadTimelineTick: 0,
     timelineAtLiveEnd: true,
   });
   useTimelineLiveEnd({
@@ -354,7 +299,7 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
 
 /** A room opened at its newest row, the reader still at the bottom. */
 const roomAtLatest = () => {
-  const { element, fire } = fakeRoomScroller();
+  const { element, fire } = fakeScroller();
   const pins = { current: { count: 0, smooth: false } };
   const scrollToIndex = vi.fn();
   let renderer: ReactTestRenderer | undefined;
@@ -423,13 +368,13 @@ describe('useGestureBottomPins in the room rows', () => {
   });
 });
 
-describe('useLatestRowPin and the virtual list', () => {
+describe('useTimelineLiveEnd and the virtual list', () => {
   /**
    * The room's rows at their newest row, with a virtual list that keeps the scroll it was last
    * asked for (virtual-core's `scrollState`) until it lands there.
    */
   const pinnedList = (pendingListShrinkPx?: () => number) => {
-    const { element, fire } = fakeRoomScroller();
+    const { element, fire } = fakeScroller();
     const list = {
       scrollState: null as { index: number } | null,
       scrollToIndex: (index: number) => {
@@ -520,7 +465,7 @@ describe('useLatestRowPin and the virtual list', () => {
     let shrinkNotRendered = 0;
     let listHeightHeld = false;
     const pins: number[] = [];
-    const { element } = fakeRoomScroller();
+    const { element } = fakeScroller();
     const list = {
       scrollToIndex: (index: number) => pins.push(index),
       cancelScroll: () => undefined,
@@ -582,10 +527,10 @@ describe('useLatestRowPin and the virtual list', () => {
   });
 });
 
-describe('useLatestRowPin in room rows that run newest first', () => {
+describe('useTimelineLiveEnd in room rows that run newest first', () => {
   /** The Threads view under a newest-first sort, opened at its top. */
   const roomNewestFirst = () => {
-    const { element, fire } = fakeRoomScroller();
+    const { element, fire } = fakeScroller();
     element.scrollTop = 0;
     const pins = { current: { count: 0, smooth: false } };
     const scrollToIndex = vi.fn();
@@ -638,7 +583,7 @@ describe('useLatestRowPin in room rows that run newest first', () => {
   });
 });
 
-describe('useLatestRowPin in an open thread the reader has scrolled', () => {
+describe('useTimelineLiveEnd in an open thread the reader has scrolled', () => {
   /** The reader scrolled the thread and is back at its bottom. */
   const scrolledThread = () => {
     const thread = openAtLatest(true);

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { createRef } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFooterBottomPin } from './useFooterBottomPin';
@@ -40,14 +39,13 @@ const mount = (reflow?: WidthReflowControl) => {
     addEventListener: (_type: string, listener: () => void) => scrollListeners.push(listener),
     removeEventListener() {},
   };
-  const probeRef = createRef<HTMLElement>();
-  Object.assign(probeRef, {
+  const probeRef = {
     current: {
       get offsetHeight() {
         return layout.inset;
       },
-    },
-  });
+    } as HTMLElement,
+  };
   const followLatestRows = vi.fn();
   function Pin() {
     useFooterBottomPin(scroll as unknown as HTMLElement, probeRef, followLatestRows, widthReflow);

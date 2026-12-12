@@ -3,7 +3,7 @@ import { act as actInDom, StrictMode, useState, type JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Virtualizer } from '@tanstack/react-virtual';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { createRoomAutomaticFill } from './roomAutomaticFill';
 import {
@@ -15,7 +15,7 @@ import {
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
-import { createBottomFollowOwner } from './bottomFollowOwner';
+import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { readVirtualizerHoldOffset } from './widthReflowAnchor';
 
@@ -171,8 +171,6 @@ const stubAnimationFrames = () => {
 };
 
 const fakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-const firstCall = (mock: Mock) => mock.mock.invocationCallOrder[0] ?? Number.NaN;
 
 const jumpTo = (eventId: string, index: number): RoomTimelineFocusItem => ({
   eventId,
@@ -398,13 +396,19 @@ describe('settling a short unread opening', () => {
       fits: false,
     },
     { scenario: 'already at the bottom', gap: 1, dividerTop: 200, fits: false },
-    { scenario: 'detached divider', gap: 43, dividerTop: 200, fits: false },
-    { scenario: 'divider in a different scroller', gap: 43, dividerTop: 200, fits: false },
-  ])('$scenario', ({ scenario, gap, dividerTop, fits }) => {
+    { scenario: 'detached divider', gap: 43, dividerTop: 200, fits: false, attachment: 'none' },
+    {
+      scenario: 'divider in a different scroller',
+      gap: 43,
+      dividerTop: 200,
+      fits: false,
+      attachment: 'body',
+    },
+  ])('$scenario', ({ gap, dividerTop, fits, attachment }) => {
     const area = makeScrollArea();
     const divider = document.createElement('div');
-    if (scenario === 'divider in a different scroller') document.body.append(divider);
-    else if (scenario !== 'detached divider') area.append(divider);
+    if (attachment === 'body') document.body.append(divider);
+    else if (attachment !== 'none') area.append(divider);
     area.style.scrollPaddingTop = '50px';
     const scrollTo = vi.fn();
     Object.defineProperties(area, {
@@ -483,7 +487,7 @@ describe('room focus jump', () => {
     expect(options.suppressFocusPaginationRef.current).toBe(true);
     expect(mocks.scrollToItem).toHaveBeenCalledWith(10, { ...centred, stopInView: false });
     expect(mocks.scrollToElement).toHaveBeenCalledWith(row, centred);
-    expect(firstCall(mocks.scrollToItem)).toBeLessThan(firstCall(mocks.scrollToElement));
+    expect(mocks.scrollToItem).toHaveBeenCalledBefore(mocks.scrollToElement);
 
     // A row near the target measures: it is aimed at again, and the settle waits for rest.
     act(() => sizes.resize());
@@ -701,8 +705,8 @@ describe('jump target in an open thread', () => {
     const centredUnlessShown = { align: 'center', behavior: 'instant', stopInView: true };
     expect(mocks.scrollToElement).toHaveBeenCalledWith(firstRow(area), centredUnlessShown);
     expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
-    expect(firstCall(cancelThreadBottomSettle)).toBeLessThan(firstCall(mocks.scrollToElement));
-    expect(firstCall(mocks.scrollToElement)).toBeLessThan(firstCall(threadTargets.complete));
+    expect(cancelThreadBottomSettle).toHaveBeenCalledBefore(mocks.scrollToElement);
+    expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
   });
 
@@ -832,7 +836,7 @@ describe('bottom-pin requests', () => {
       },
     });
     const renderer = render(<Harness options={options} />);
-    return { options, pins, renderer, scrollTo };
+    return { area, options, pins, renderer, scrollTo };
   };
 
   it('takes an opening pin in the commit that asked for it, never in a later one', () => {
@@ -849,9 +853,7 @@ describe('bottom-pin requests', () => {
   });
 
   it('pins a thread opened at its newest row again when its rows grow below the view', () => {
-    const { options, renderer, scrollTo } = openThread();
-    const area = options.scrollRef.current;
-    if (!area) throw new Error('Expected the scroll area');
+    const { area, options, renderer, scrollTo } = openThread();
     const settled = { ...options, threadLatestOpenPending: false, threadOpenedAtLatest: true };
     act(() => renderer.update(<Harness options={settled} />));
     scrollTo.mockClear();
@@ -897,9 +899,7 @@ describe('bottom-pin requests', () => {
   ])(
     'keeps opening ownership after measurement corrections, extra scroll $extraScroll',
     ({ extraScroll, shouldPin }) => {
-      const { options, renderer, scrollTo } = openThread();
-      const area = options.scrollRef.current;
-      if (!area) throw new Error('Expected the scroll area');
+      const { area, options, renderer, scrollTo } = openThread();
       let correction = 0;
       const settled = {
         ...options,
@@ -999,11 +999,7 @@ describe('bottom-pin requests', () => {
       const renderer = render(<FooterHarness />);
       try {
         height += 70;
-        options.scrollToBottomRef.current = {
-          count: 1,
-          smooth: false,
-          footerPinDeferred: result === 'first commit is release',
-        };
+        requestBottomPin(options.scrollToBottomRef, false, result === 'first commit is release');
         if (result !== 'first commit is release') act(() => renderer.update(<FooterHarness />));
         expect(scrollToIndex).not.toHaveBeenCalled();
         expect(scrollTo).not.toHaveBeenCalled();
@@ -1034,7 +1030,7 @@ describe('bottom-pin requests', () => {
           });
           area.scrollTop = 570;
         } else if (result === 'new count') {
-          // A producer can supersede the request without making a commit yet.
+          // Change only the generation to exercise its guard independently of object identity.
           options.scrollToBottomRef.current.count++;
         } else if (result === 'hold re-engages') {
           core._holdOffset = 10;
@@ -1073,11 +1069,7 @@ describe('bottom-pin requests', () => {
     Object.defineProperties(area, { scrollHeight: { value: 1040 }, clientHeight: { value: 400 } });
     const { options } = setup(area, { ownsHeldOffset: () => false });
     const renderer = render(<Harness options={options} />);
-    options.scrollToBottomRef.current = {
-      count: 1,
-      smooth: false,
-      footerPinDeferred: false,
-    };
+    requestBottomPin(options.scrollToBottomRef, false, false);
     act(() => renderer.update(<Harness options={options} />));
     expect(area.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 640, behavior: 'instant' });
     act(() => renderer.update(<Harness options={options} />));
@@ -1118,7 +1110,7 @@ describe('bottom-pin requests', () => {
 
   const smoothPin = () => {
     const opened = openThread();
-    const area = opened.options.scrollRef.current as HTMLDivElement;
+    const { area } = opened;
     const sizes = { scrollHeight: 2000, clientHeight: 500 };
     const { nextFrame } = geometry(area, sizes);
     area.scrollTop = 1400;
@@ -1127,7 +1119,7 @@ describe('bottom-pin requests', () => {
     opened.scrollTo.mockClear();
     opened.pins.current = { count: opened.pins.current.count + 1, smooth: true };
     act(() => opened.renderer.update(<Harness options={{ ...settled }} />));
-    return { ...opened, area, nextFrame, settled, sizes };
+    return { ...opened, nextFrame, settled, sizes };
   };
 
   it('finishes a smooth pin at once when it stops short of the end', () => {

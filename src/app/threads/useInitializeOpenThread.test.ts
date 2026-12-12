@@ -35,8 +35,7 @@ describe('useInitializeOpenThread', () => {
   });
 
   it("initializes the open thread's model when the SDK creates it later, and no other", () => {
-    const threads: Record<string, ReturnType<typeof makeThread>> = {};
-    const room = makeRoom(threads);
+    const room = makeRoom({});
     const renderer = render(room, '$root');
     const other = makeThread('$other');
     const created = makeThread('$root');

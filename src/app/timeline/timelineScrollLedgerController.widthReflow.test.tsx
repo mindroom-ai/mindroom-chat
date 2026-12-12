@@ -20,6 +20,13 @@ type HeldCore = {
   _flushHoldIfReady: (sync: boolean) => void;
 };
 
+const installCanWriteScroll = (
+  virtualizer: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'],
+  canWrite: () => boolean = () => false
+) => {
+  Object.defineProperty(virtualizer, '_canWriteScroll', { value: canWrite });
+};
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -290,8 +297,7 @@ it.each([
       assertReadingPlace();
 
       const beforeResize = scroll.scrollTop;
-      if (held)
-        Object.defineProperty(ledger.virtualizer, '_canWriteScroll', { value: () => false });
+      if (held) installCanWriteScroll(ledger.virtualizer);
       layout.width = 650;
       if (resizeFirst === 'render') {
         commit();
@@ -620,7 +626,7 @@ it.each([
         // The DOM is at the start, but core may still track a deeper layout offset.
         virtualizer.scrollOffset = 300;
       }
-      if (!writable) Object.defineProperty(virtualizer, '_canWriteScroll', { value: () => false });
+      if (!writable) installCanWriteScroll(virtualizer);
       const coreSetOptions = virtualizer.setOptions;
       const rebuild = vi.fn();
       vi.spyOn(virtualizer, 'setOptions').mockImplementation((options) => {
@@ -710,7 +716,7 @@ it.each(['rect residual', 'subpixel width', 'Threads reorder', 'publication shif
     const { layout, scroll, ledger } = timeline;
     const v = ledger.virtualizer;
     try {
-      Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+      installCanWriteScroll(v);
       const adjust = vi.spyOn(v as unknown as HeldCore, 'applyScrollAdjustment');
       const tile = scroll.querySelector<HTMLElement>('[data-index="10"]')!;
       const link = document.createElement('a');
@@ -789,7 +795,7 @@ it.each(['frozen sizer', 'shrunk sizer with footer', 'viewport floor with footer
       });
       const core = v as unknown as HeldCore;
       const adjust = vi.spyOn(core, 'applyScrollAdjustment');
-      Object.defineProperty(v, '_canWriteScroll', { value: () => writable });
+      installCanWriteScroll(v, () => writable);
       layout.width = 650;
       if (scenario === 'frozen sizer') layout.renderedInnerHeight = 7200;
       timeline.commit();
@@ -839,7 +845,7 @@ it('lets a held reflow settle and hand back the live end without either follow p
   const core = v as unknown as HeldCore;
   let writable = false;
   try {
-    Object.defineProperty(v, '_canWriteScroll', { value: () => writable });
+    installCanWriteScroll(v, () => writable);
     const repin = vi.spyOn(v, 'scrollToIndex');
     const adjust = vi.spyOn(core, 'applyScrollAdjustment');
     layout.acceptsScrollWrites = false; // Inertia prevents the live-end command from landing.
@@ -889,7 +895,7 @@ it.each([
     try {
       expect(scroll.scrollHeight).toBe(1000);
       expect(timeline.innerRect().top).toBe(550); // Both short lists flex-align at the same baseline.
-      Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+      installCanWriteScroll(v);
       const adjust = vi.spyOn(v as unknown as HeldCore, 'applyScrollAdjustment');
       layout.renderedInnerHeight = 400;
       layout.width = 650;
@@ -915,7 +921,7 @@ it('includes the sticky thread header in the held live end after it sticks', asy
     expect(inner.getBoundingClientRect().top).toBe(-3400);
     expect(scroll.scrollHeight - scroll.clientHeight).toBe(3550);
 
-    Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+    installCanWriteScroll(v);
     layout.width = 650;
     timeline.commit();
     await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
@@ -954,7 +960,7 @@ it.each([
         new DOMRect(0, tile.getBoundingClientRect().top + (layout.width === 900 ? 12 : 28));
       const anchorY = link.getBoundingClientRect().top;
       link.click();
-      Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+      installCanWriteScroll(v);
       const adjust = vi.spyOn(v as unknown as HeldCore, 'applyScrollAdjustment');
       layout.width = 850;
       timeline.commit();
@@ -989,7 +995,7 @@ it('defers a live-edge width correction through a hold without taking later grow
     expect(repin).not.toHaveBeenCalled();
     expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
 
-    Object.defineProperty(v, '_canWriteScroll', { value: () => writable });
+    installCanWriteScroll(v, () => writable);
     layout.acceptsScrollWrites = false;
     layout.width = 650;
     timeline.reportFooter();

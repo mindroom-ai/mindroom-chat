@@ -13,6 +13,7 @@ import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { canWriteScroll } from './widthReflowAnchor';
 import {
   appendMeasuredRow,
   scrollGeometry,
@@ -132,16 +133,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
-    function ThreadHarness({
-      keys,
-      openPending,
-      tick,
-    }: {
-      keys: string[];
-      openPending: boolean;
-      tick: number;
-    }) {
-      void tick;
+    function ThreadHarness({ keys, openPending }: { keys: string[]; openPending: boolean }) {
       const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
       const alive = useCallback(() => true, []);
       const getScrollElement = useCallback(() => scrollElement, []);
@@ -246,15 +238,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       );
     }
 
-    let tick = 0;
     let currentKeys = initialKeys;
     const render = (keys = currentKeys, openPending = false, onRefCommit?: () => void) => {
       currentKeys = keys;
       nextRefCommit = onRefCommit;
-      tick += 1;
-      flushSync(() =>
-        root.render(<ThreadHarness keys={keys} openPending={openPending} tick={tick} />)
-      );
+      flushSync(() => root.render(<ThreadHarness keys={keys} openPending={openPending} />));
     };
     render(initialKeys, true);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -451,12 +439,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   it('applies pastEndCorrection on iOS at rest, and skips it during an active touch gesture', async () => {
     const { scrollElement, getVirtualizer } = await mountIOSThread();
     const v = getVirtualizer();
-    const canWriteScroll = () =>
-      (v as unknown as { _canWriteScroll: () => boolean })._canWriteScroll();
 
     // At rest on iOS (_canWriteScroll() === true), newest-row shrink clamps scrollTop before paint.
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
-    expect(canWriteScroll()).toBe(true);
+    expect(canWriteScroll(v)).toBe(true);
     mountShrunkNewestTile(scrollElement, 50 * ROW_HEIGHT, 49, ROW_HEIGHT - 35);
     v.resizeItem(49, ROW_HEIGHT - 35);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM - 35);
@@ -468,7 +454,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     // instead of writing scrollTop or banking a negative _holdOffset.
     mountShrunkNewestTile(scrollElement, 50 * ROW_HEIGHT - 35, 49, ROW_HEIGHT - 65);
     dragTouchTo(scrollElement, REAL_BOTTOM - 35);
-    expect(canWriteScroll()).toBe(false);
+    expect(canWriteScroll(v)).toBe(false);
     v.resizeItem(49, ROW_HEIGHT - 65);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM - 35);
     expect(readVirtualizerHoldOffset(v)).toBe(0);
@@ -544,7 +530,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     vi.advanceTimersByTime(200);
     v.measureElement(appendMeasuredRow(scrollElement, 10, ROW_HEIGHT + 50));
     expect(scrollElement.scrollTop).toBe(maxAtBottom);
-    expect((v as unknown as { _clampedAdjustment: unknown })._clampedAdjustment).toEqual({
+    expect(scrollInternals(v)._clampedAdjustment).toEqual({
       target: maxAtBottom + 50,
       maxAtWrite: maxAtBottom,
     });
@@ -646,10 +632,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it('makes zero scroll writes while positive iOS _holdOffset reaches scrollTop=0 mid-gesture and keeps anchor visual Y across rest flush', async () => {
-    const { scrollElement, getVirtualizer } = await mountIOSThread(1000);
+    const { scrollElement, getVirtualizer, scrollTo } = await mountIOSThread(1000);
     const v = getVirtualizer();
-    const scrollToSpy = scrollElement.scrollTo as ReturnType<typeof vi.fn>;
-    scrollToSpy.mockClear();
+    scrollTo.mockClear();
 
     let currentTop = scrollElement.scrollTop;
     let gestureDriven = false;
@@ -682,7 +667,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(0);
     expect(readVirtualizerHoldOffset(v)).toBe(900);
     expect(programmaticScrollTopWrites).toBe(0);
-    expect(scrollToSpy).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
 
     const anchorItem = v
       .getVirtualItems()

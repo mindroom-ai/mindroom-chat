@@ -24,9 +24,9 @@ const snapshot = (seq: number, md: string, sid = SID): LiveFrame => ({
   seq,
   snapshot: docs(md),
 });
-const append = (seq: number, before: string, ins: string, sid = SID): LiveFrame => ({
+const append = (seq: number, before: string, ins: string): LiveFrame => ({
   reply: REPLY,
-  sid,
+  sid: SID,
   seq,
   delta: { md: { at: before.length, del: 0, ins, len: before.length + ins.length } },
 });

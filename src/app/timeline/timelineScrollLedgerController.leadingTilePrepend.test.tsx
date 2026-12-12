@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   Virtualizer,
+  type VirtualItem,
   _resetIOSDetectionForTests,
   elementScroll,
   observeElementOffset,
@@ -25,6 +26,7 @@ import { asInternals } from './widthReflowAnchor';
 const ROW_HEIGHT = 100;
 const THREAD_LOAD_OLDER_PX = 40;
 const VIEWPORT_HEIGHT = 600;
+const estimateAnswer = (key: string, height: number) => (key === '$answer' ? ROW_HEIGHT : height);
 const rangeKeys = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${prefix}${i}`);
 type ActGlobal = { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -76,9 +78,7 @@ const useTileMeasurement = (
     [measureElement, onAttach]
   );
 const renderTiles = (
-  items: ReturnType<
-    ReturnType<typeof useTimelineScrollLedgerController>['virtualizer']['getVirtualItems']
-  >,
+  items: readonly VirtualItem[],
   measureElement: (node: HTMLDivElement | null) => void,
   heightFor: (key: string) => number
 ) =>
@@ -192,9 +192,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     let closed = new Set<string>();
     let virtualizer: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
     let boundary = false;
-    let explicitIntent: object | undefined;
-    function Harness({ keys, tick }: { keys: string[]; tick: number }) {
-      void tick;
+    function Harness({ keys }: { keys: string[] }) {
       const getScrollElement = useCallback(() => scrollElement, []);
       const tileHeight = (key: string) => {
         if (folded.has(key)) return 0;
@@ -212,7 +210,6 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         foldedRowKeys: folded,
         closedBreakKeys: closed,
         inlineBoundaryKey: boundary ? '$thread-root' : undefined,
-        explicitFoldIntent: explicitIntent,
         getItemKey: (index) => keys[index] ?? index,
         getScrollElement,
         itemCount: keys.length,
@@ -253,11 +250,9 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     }
 
     let currentKeys = initialKeys;
-    let tick = 0;
     const render = (nextKeys = currentKeys) => {
       currentKeys = nextKeys;
-      tick += 1;
-      flushSync(() => root.render(<Harness keys={currentKeys} tick={tick} />));
+      flushSync(() => root.render(<Harness keys={currentKeys} />));
     };
 
     render();
@@ -277,14 +272,12 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         fold?: string[];
         close?: string[];
         boundary?: boolean;
-        explicit?: boolean;
         onCommit?: () => void;
       }
     ) => {
       if (options?.fold) folded = new Set(options.fold);
       if (options?.close) closed = new Set(options.close);
       if (options?.boundary !== undefined) boundary = options.boundary;
-      if (options?.explicit) explicitIntent = {};
       render(nextKeys);
       options?.onCommit?.();
       await Promise.resolve();
@@ -380,7 +373,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
               : key === '$question'
                 ? 230
                 : ROW_HEIGHT,
-        estimateHeightFor: (key, height) => (key === '$answer' ? ROW_HEIGHT : height),
+        estimateHeightFor: estimateAnswer,
       });
       const before = view.getTileY('$reader');
       if (timing === 'delayed') {
@@ -430,7 +423,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       initialScrollTop: 140,
       thread: true,
       heightFor: (key) => (key === '$answer' ? answerHeight : ROW_HEIGHT),
-      estimateHeightFor: (key, height) => (key === '$answer' ? ROW_HEIGHT : height),
+      estimateHeightFor: estimateAnswer,
     });
     const answer = view.getTile('$answer');
     const before = view.getTileY('$reader');
@@ -467,7 +460,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       initialScrollTop: 80 * ROW_HEIGHT,
       thread: true,
       heightFor: (key) => (key === '$answer' ? ROW_HEIGHT + 54 : ROW_HEIGHT),
-      estimateHeightFor: (key, height) => (key === '$answer' ? ROW_HEIGHT : height),
+      estimateHeightFor: estimateAnswer,
     });
     const answer = view.getTile('$answer');
     view.scrollElement.scrollTop = 0;

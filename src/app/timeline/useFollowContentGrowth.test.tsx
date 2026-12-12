@@ -4,6 +4,7 @@ import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
 
 vi.mock('../ui/disclosureReveal', () => ({
   isDisclosureRevealActive: vi.fn(() => false),
@@ -22,7 +23,6 @@ const createScroller = () => {
   const scroller = {
     scrollHeight: 1000,
     clientHeight: 400,
-    offsetHeight: 400,
     scrollTop: 600,
     addEventListener: (type: string, listener: () => void) => listenersOf(type).add(listener),
     removeEventListener: (type: string, listener: () => void) => listenersOf(type).delete(listener),
@@ -36,7 +36,7 @@ const createScroller = () => {
   return scroller;
 };
 
-describe('useFollowContentGrowth', () => {
+describe('useTimelineLiveEnd streaming growth', () => {
   let resize: ResizeCallback | undefined;
   let renderer: ReactTestRenderer | undefined;
   const content = {} as HTMLElement;
@@ -46,6 +46,8 @@ describe('useFollowContentGrowth', () => {
   let seq: number;
   const atLiveEndRef = { current: true };
   let pendingShrink = 0;
+  const resizeContent = (height?: number) =>
+    act(() => resize?.(contentResizeEntries(content, height ?? scroller.scrollHeight)));
 
   beforeEach(() => {
     vi.stubGlobal(
@@ -84,7 +86,7 @@ describe('useFollowContentGrowth', () => {
     act(() => {
       renderer = create(<Harness />);
     });
-    act(() => resize?.([{ target: content, contentRect: { height: 1000 } } as never]));
+    resizeContent(1000);
   });
 
   afterEach(() => {
@@ -94,24 +96,7 @@ describe('useFollowContentGrowth', () => {
   });
 
   const applyFrame = (roomId = ROOM, reply = '$reply') => {
-    liveReplies.ingest(
-      roomId,
-      '@agent:example',
-      {
-        reply,
-        sid: '1761858000123-0a1b2c3d',
-        seq,
-        snapshot: {
-          md: 'x'.repeat(seq + 1),
-          reasoning: '',
-          tools: [],
-          status: 'streaming',
-          activity: '',
-          segments: [],
-        },
-      },
-      Date.now()
-    );
+    ingestLiveFrame(liveReplies, roomId, seq, reply);
     seq += 1;
   };
 
@@ -119,9 +104,7 @@ describe('useFollowContentGrowth', () => {
     if (frame) applyFrame();
     scroller.scrollHeight += px;
     scroller.scrollTop += correction;
-    act(() =>
-      resize?.([{ target: content, contentRect: { height: scroller.scrollHeight } } as never])
-    );
+    resizeContent();
   };
 
   it('keeps a reader who was at the bottom there while the content grows', () => {
@@ -180,9 +163,7 @@ describe('useFollowContentGrowth', () => {
     scroller.scrollHeight += 150;
     scroller.scrollTop -= 36;
     scroller.scroll();
-    act(() =>
-      resize?.([{ target: content, contentRect: { height: scroller.scrollHeight } } as never])
-    );
+    resizeContent();
 
     expect(scroller.scrollTop).toBe(750);
   });
@@ -194,16 +175,6 @@ describe('useFollowContentGrowth', () => {
     grow(150);
 
     expect(scroller.scrollTop).toBe(688);
-  });
-
-  it('leaves a reader who scrolled up where they are', () => {
-    scroller.scrollTop = 500;
-    scroller.scroll();
-
-    grow(120);
-
-    expect(scroller.scrollTo).not.toHaveBeenCalled();
-    expect(scroller.scrollTop).toBe(500);
   });
 
   it('leaves a reader near the bottom whom a measurement correction moves with the growth', () => {
@@ -231,7 +202,7 @@ describe('useFollowContentGrowth', () => {
     expect(scroller.scrollTop).toBe(600);
   });
 
-  it.each([30, 60, 85, 140])(
+  it.each([30, 60, 85, 100, 140])(
     'does not follow a framed resize when the reader leaves a %dpx gap',
     (gap) => {
       scroller.scrollTop -= gap;
@@ -299,9 +270,7 @@ describe('useFollowContentGrowth', () => {
 
     // Reader closes it: scrollHeight shrinks back to 1000 with no scroll event (600 is in range).
     scroller.scrollHeight -= 150;
-    act(() =>
-      resize?.([{ target: content, contentRect: { height: scroller.scrollHeight } } as never])
-    );
+    resizeContent();
 
     // Next live streaming frame resumes following from the bottom.
     grow(80, { frame: true });

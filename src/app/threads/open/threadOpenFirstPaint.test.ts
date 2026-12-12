@@ -22,6 +22,7 @@ import {
   threadSeedHasGap,
   warmThreadContentCache,
 } from './threadOpenFirstPaint';
+import { deferred } from './test-utils/deferred';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -55,14 +56,6 @@ const source = (name: string): LongTextSource => ({
   mxcUri: `mxc://example.org/${name}`,
   isV2ContentJson: true,
 });
-
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<Record<string, unknown>>((done) => {
-    resolve = () => done({});
-  });
-  return { promise, resolve };
-};
 
 const flush = async () => {
   for (let index = 0; index < 5; index += 1) await Promise.resolve();
@@ -110,8 +103,8 @@ describe('getTailLongTextSources', () => {
 
 describe('createThreadFirstPaintGate', () => {
   it('stays held while a long text that replaced the tail mid-load is still cold', async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = deferred<Record<string, unknown>>();
+    const second = deferred<Record<string, unknown>>();
     vi.mocked(hydrateCachedLongText)
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
@@ -127,19 +120,19 @@ describe('createThreadFirstPaintGate', () => {
     // The row is edited, or a live long reply arrives, while A loads.
     tail = [source('b')];
     gate.ready();
-    first.resolve();
+    first.resolve({});
     await flush();
     expect(onRelease).not.toHaveBeenCalled();
     expect(vi.mocked(hydrateCachedLongText).mock.calls.map(([, next]) => next.mxcUri)).toEqual([
       'mxc://example.org/a',
       'mxc://example.org/b',
     ]);
-    second.resolve();
+    second.resolve({});
     await vi.waitFor(() => expect(onRelease).toHaveBeenCalledTimes(1));
     gate.cancel();
   });
 
-  it('lets a sidecar that fails to load through once tried, without loading it again', async () => {
+  it('releases without retrying a long text that is still cold after hydration', async () => {
     const onRelease = vi.fn();
     createThreadFirstPaintGate({
       held: true,

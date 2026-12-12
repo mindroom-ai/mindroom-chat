@@ -6,12 +6,10 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useThreadPagination } from './useThreadPagination';
 import { useThreadPrependViewport } from '../../timeline/useThreadPrependViewport';
 import { useThreadBackPaginationController } from '../../timeline/threadBackPaginationController';
-import {
-  loadThreadCachedPaginationSnapshot,
-  loadThreadCachedSnapshot,
-} from '../../event-store/cache/eventRepository';
+import { loadThreadCachedPaginationSnapshot } from '../../event-store/cache/eventRepository';
 import { useThreadSession } from './useThreadSession';
 import { waitForScrollQuiescence } from '../../timeline/scrollQuiescence';
+import { deferred } from './test-utils/deferred';
 import type {
   ThreadOpenRuntime,
   ThreadRoute,
@@ -28,13 +26,6 @@ vi.mock('../../timeline/scrollQuiescence', () => ({
   waitForScrollQuiescence: vi.fn(async () => {}),
 }));
 
-const deferred = <T,>() => {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => {
-    resolve = yes;
-  });
-  return { promise, resolve };
-};
 type Page = Awaited<ReturnType<typeof loadThreadCachedPaginationSnapshot>>;
 const page = (id: string): Page => ({
   status: 'cache-hit',
@@ -82,8 +73,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   let withThread = false;
   const paginate = vi.spyOn(mx, 'paginateEventTimeline');
   let result: ThreadPagination & {
-    paginateBack(): Promise<void>;
-    pending: boolean;
     commands: ThreadSessionCommands;
     timelineRevision: number;
   };
@@ -122,7 +111,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       ...pagination,
       timelineRevision: session.snapshot.timelineRevision,
       commands: session.commands,
-      pending: pagination.snapshot.backward === 'pending',
     };
     return null;
   };
@@ -156,8 +144,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(loadThreadCachedPaginationSnapshot).mockReset();
-  vi.mocked(waitForScrollQuiescence).mockResolvedValue(undefined);
-  vi.mocked(loadThreadCachedSnapshot).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(waitForScrollQuiescence).mockReset();
 });
 describe('thread pagination request ownership', () => {
   it.each(['older', 'exhausted', 'repeated-cursor'] as const)(
@@ -372,7 +359,7 @@ describe('thread pagination request ownership', () => {
           expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
           expect(commit).not.toHaveBeenCalled();
         }
-        expect(f.current().pending).toBe(false);
+        expect(f.current().snapshot.backward).toBe('idle');
       } finally {
         f.unmount();
       }
@@ -454,13 +441,13 @@ describe('thread pagination request ownership', () => {
       a.resolve(page('$old'));
       await requestA;
     });
-    expect(f.current().pending).toBe(true);
+    expect(f.current().snapshot.backward).toBe('pending');
     expect(f.current().isPending('backward')).toBe(true);
     await act(async () => {
       b.resolve(page('$new'));
       await requestB;
     });
-    expect(f.current().pending).toBe(false);
+    expect(f.current().snapshot.backward).toBe('idle');
     f.unmount();
   });
   it('rejects an old A page after A/B/A navigation', async () => {
@@ -686,9 +673,6 @@ describe('pagination boundaries and commit ordering', () => {
     f.unmount();
   });
   it('preserves a stale backward network result for persistence without UI publication', async () => {
-    vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue({
-      status: 'cache-miss',
-    } as Page);
     const network = deferred<boolean>();
     const f = fixture();
     f.useNetwork();
@@ -735,41 +719,33 @@ describe('pagination boundaries and commit ordering', () => {
       quiet.resolve();
       await request;
     });
+    expect(f.current().snapshot.backward).toBe('idle');
+    expect(f.current().timelineRevision).toBe(1);
     expect(f.order).toEqual(['wait', 'append', 'publish']);
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1]).toBe(cached.events);
     expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
     f.unmount();
   });
-  it.each(['cache', 'network'] as const)(
-    '%s pages commit once scrolling rests, whether or not a row is visible',
-    async (source) => {
-      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue(
-        source === 'cache' ? page('$cached') : ({ status: 'cache-miss' } as Page)
-      );
-      const f = fixture();
-      if (source === 'network') f.useNetwork();
-      f.order.length = 0;
-      f.paginate.mockImplementation(async () => {
-        f.order.push('sdk');
-        return true;
-      });
-      vi.mocked(waitForScrollQuiescence).mockImplementation(async () => {
-        f.order.push('wait');
-      });
-      await act(async () => {
-        await f.current().paginateBack();
-      });
-      expect(f.current().snapshot.backward).toBe('idle');
-      expect(f.current().timelineRevision).toBe(1);
-      if (source === 'cache') {
-        expect(f.order).toEqual(['wait', 'append', 'publish']);
-      } else {
-        expect(f.order.indexOf('sdk')).toBeLessThan(f.order.indexOf('persist'));
-        expect(f.order.indexOf('persist')).toBeLessThan(f.order.indexOf('wait'));
-        expect(f.order.indexOf('wait')).toBeLessThan(f.order.indexOf('publish'));
-        expect(f.runtime.render.append).not.toHaveBeenCalled();
-      }
-      f.unmount();
-    }
-  );
+  it('persists the SDK page before scroll rest, then publishes it', async () => {
+    const f = fixture();
+    f.useNetwork();
+    f.order.length = 0;
+    f.paginate.mockImplementation(async () => {
+      f.order.push('sdk');
+      return true;
+    });
+    vi.mocked(waitForScrollQuiescence).mockImplementation(async () => {
+      f.order.push('wait');
+    });
+    await act(async () => {
+      await f.current().paginateBack();
+    });
+    expect(f.current().snapshot.backward).toBe('idle');
+    expect(f.current().timelineRevision).toBe(1);
+    expect(f.order.indexOf('sdk')).toBeLessThan(f.order.indexOf('persist'));
+    expect(f.order.indexOf('persist')).toBeLessThan(f.order.indexOf('wait'));
+    expect(f.order.indexOf('wait')).toBeLessThan(f.order.indexOf('publish'));
+    expect(f.runtime.render.append).not.toHaveBeenCalled();
+    f.unmount();
+  });
 });
