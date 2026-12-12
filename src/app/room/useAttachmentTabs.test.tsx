@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { createClient, KnownMembership, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { useLayoutEffect } from 'react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { describeAttachment } from '../messages/viewers/attachmentDock';
 import { MAX_DOCKED_TABS, useAttachmentTabs } from './useAttachmentTabs';
 
@@ -116,4 +123,56 @@ it('preserves mode through pop-out and re-dock, and evicts redacted or left-room
   expect(result.current.activeTab).toBeUndefined();
   unmount();
   expect(room.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(0);
+  expect(room.listenerCount(RoomEvent.Redaction)).toBe(0);
+});
+
+it.each([
+  ['docked tab', false],
+  ['popped-out attachment', true],
+] as const)('evicts a %s when the SDK redacts an initial-sync attachment', async (_, popOut) => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room('!initial-sync:example.org', mx, userId);
+  const descriptor = file(room, 1);
+  const map = mx.getEventMapper({ decrypt: false });
+  // Initial sync maps events before storing the room, so this event doesn't re-emit
+  // BeforeRedaction on the room.
+  const message = map({
+    event_id: '$file1',
+    room_id: room.roomId,
+    sender: userId,
+    type: 'm.room.message',
+    content: { msgtype: 'm.file', body: descriptor.name, url: descriptor.source.url },
+  });
+  mx.store.storeRoom(room);
+  await room.addLiveEvents([message], { addToState: false });
+  const beforeRedaction = vi.fn();
+  room.on(MatrixEventEvent.BeforeRedaction, beforeRedaction);
+  const { result } = renderHook(() => useAttachmentTabs(userId, room));
+  act(() => {
+    result.current.dock(descriptor);
+    if (popOut) result.current.popOutActive();
+  });
+  const shown = popOut ? result.current.poppedOut : result.current.activeTab;
+  expect(shown?.descriptor).toBe(descriptor);
+
+  await act(async () => {
+    await room.addLiveEvents(
+      [
+        map({
+          event_id: '$redaction',
+          room_id: room.roomId,
+          sender: userId,
+          type: 'm.room.redaction',
+          redacts: '$file1',
+          content: {},
+        }),
+      ],
+      { addToState: false }
+    );
+  });
+
+  expect(message.isRedacted()).toBe(true);
+  expect(beforeRedaction).not.toHaveBeenCalled();
+  expect(result.current.tabs).toEqual([]);
+  expect(result.current.poppedOut).toBeUndefined();
 });

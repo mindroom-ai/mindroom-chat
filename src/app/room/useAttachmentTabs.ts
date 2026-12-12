@@ -57,17 +57,24 @@ export function useAttachmentTabs(ownUserId: string, room: Room, enabled = true)
 
   useLayoutEffect(() => {
     if (!enabled) return undefined;
-    const onRedaction = (event: MatrixEvent) => {
+    const onBeforeRedaction = (event: MatrixEvent) => {
       const id = event.getId();
       if (id) evictEvent(id);
+    };
+    // Initial-sync events mapped before the room is stored don't forward BeforeRedaction.
+    const onRedaction = (event: MatrixEvent) => {
+      const targetId = event.getAssociatedId();
+      if (targetId) evictEvent(targetId);
     };
     const onMembership = (_room: Room, membership: string) => {
       if (!matchesEnum(membership, KnownMembership.Join)) clearAll();
     };
-    room.on(MatrixEventEvent.BeforeRedaction, onRedaction);
+    room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+    room.on(RoomEvent.Redaction, onRedaction);
     room.on(RoomEvent.MyMembership, onMembership);
     return () => {
-      room.removeListener(MatrixEventEvent.BeforeRedaction, onRedaction);
+      room.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+      room.removeListener(RoomEvent.Redaction, onRedaction);
       room.removeListener(RoomEvent.MyMembership, onMembership);
     };
   }, [clearAll, enabled, evictEvent, room]);
