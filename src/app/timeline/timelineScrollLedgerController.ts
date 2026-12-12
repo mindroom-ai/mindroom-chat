@@ -52,6 +52,7 @@ type RowReport = {
   activePass: number;
   held: boolean;
   windowMoved: boolean;
+  measureScrolledRows: boolean;
   releaseTimer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -218,6 +219,7 @@ export const useTimelineScrollLedgerController = ({
     activePass: 0,
     held: false,
     windowMoved: false,
+    measureScrolledRows: false,
     releaseTimer: null,
   });
   const enterPass = useCallback(() => {
@@ -236,6 +238,7 @@ export const useTimelineScrollLedgerController = ({
       if (tx.activePass === 0 && tx.held) {
         tx.held = false;
         tx.windowMoved = false;
+        tx.measureScrolledRows = false;
         requestCommit();
       }
     }, 0);
@@ -373,9 +376,11 @@ export const useTimelineScrollLedgerController = ({
     itemCount > 0 &&
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
+  const flushScrolledRowsRef = useRef<() => void>(undefined);
   const onExternalScroll = (offset: number, moving: boolean, timeMs: number, direction: ScrollDirection | null) => {
     const tx = rowReportRef.current;
-    const admitRows = moving && !tx.windowMoved && (tx.held || tx.activePass > 0);
+    tx.measureScrolledRows = moving && (tx.held || tx.activePass > 0);
+    const admitRows = tx.measureScrolledRows && !tx.windowMoved;
     if (admitRows) tx.windowMoved = true;
     const projectionChanged = threadId
       ? projector.sample(offset, timeMs, direction, virtualizerRef.current.scrollRect?.height ?? 0)
@@ -392,6 +397,14 @@ export const useTimelineScrollLedgerController = ({
       : {}),
     rangeExtractor,
     onExternalScroll,
+    onChange: (_instance, sync) => {
+      const tx = rowReportRef.current;
+      if (!sync || !tx.measureScrolledRows) return;
+      tx.measureScrolledRows = false;
+      // React Virtual just admitted cold rows. Drain their mount sizes before later
+      // scroll listeners see the new window at estimated positions.
+      flushScrolledRowsRef.current?.();
+    },
     activeOffsetSampling: !!threadId,
     holdExternalScrollFirstMeasurement: !!threadId,
     externalScrollKey: threadId ? viewKey : undefined,
@@ -423,10 +436,11 @@ export const useTimelineScrollLedgerController = ({
     commit(virtualizer, reflowPlan);
   });
   const reflowOwnsOffset = reflow.ownsOffset();
-  const measureElement = useMemo(
-    () => createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer)),
-    [virtualizer]
-  );
+  const mountMeasurement = useMemo(() => createScrollMountMeasurement(virtualizer), [virtualizer]);
+  const measureElement = useMemo(() => createBatchedMeasurementRef(mountMeasurement), [mountMeasurement]);
+  useInsertionEffect(() => {
+    flushScrolledRowsRef.current = mountMeasurement.flushAttached;
+  }, [mountMeasurement]);
 
   // Record the reader's row in newest-first Threads view at each commit and scroll.
   const roomLedgerViewRef = useRef<{
@@ -620,6 +634,7 @@ export const useTimelineScrollLedgerController = ({
     if (resettingView) {
       viewKeyRef.current = viewKey;
       rowReportRef.current.windowMoved = false;
+      rowReportRef.current.measureScrolledRows = false;
       roomLedgerAnchorRef.current = undefined;
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
