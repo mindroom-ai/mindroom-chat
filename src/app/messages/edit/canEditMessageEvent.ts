@@ -6,6 +6,7 @@ import {
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { getLongTextSource } from '../../matrix/protocol/longText';
 import {
   getPasteAttachmentFile,
@@ -45,7 +46,7 @@ export const canEditMessageEvent = (mx: MatrixClient, mEvent: MatrixEvent): bool
     mEvent.getSender() !== mx.getUserId() ||
     mEvent.isRedacted() ||
     mEvent.isDecryptionFailure?.() ||
-    mEvent.getType() !== MessageEvent.RoomMessage
+    !matchesEnum(mEvent.getType(), MessageEvent.RoomMessage)
   ) {
     return false;
   }
@@ -59,7 +60,8 @@ export const canEditMessageEvent = (mx: MatrixClient, mEvent: MatrixEvent): bool
   const replacing = mEvent.replacingEvent?.();
   if (
     replacing &&
-    (replacing.isDecryptionFailure?.() || replacing.getType() === EventType.RoomMessageEncrypted)
+    (replacing.isDecryptionFailure?.() ||
+      matchesEnum(replacing.getType(), EventType.RoomMessageEncrypted))
   ) {
     return false;
   }

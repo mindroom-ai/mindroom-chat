@@ -221,7 +221,7 @@ it('disables all actions during upload and send, then keeps the staging and capt
   save();
   const assertBusy = () => {
     for (const name of ['Save', 'Cancel', strings.replaceImage, strings.revert]) {
-      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true);
     }
     expect(caption.getAttribute('contenteditable')).toBe('false');
     press(caption, 'Escape', 27);

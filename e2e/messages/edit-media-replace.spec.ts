@@ -17,6 +17,9 @@ import {
   seedRoomOverviewState,
 } from '../helpers/matrix';
 
+// The tests use separate accounts and rooms, so they can run in separate workers.
+test.describe.configure({ mode: 'parallel' });
+
 test.beforeEach(async () => {
   test.skip(
     !(await disposableHomeserverIsUp()),
