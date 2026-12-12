@@ -3,6 +3,11 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  bindHomeserverReachability,
+  createHomeserverReachability,
+} from '../../matrix/client/homeserverReachability';
+import { stubCompactLayout, tickFrames } from '../overview/compactBlocks.test.shared';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import {
   effectiveIgnoredThreadsAtom,
@@ -85,6 +90,7 @@ afterEach(() => {
   cleanup();
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -105,6 +111,29 @@ describe('AllThreadsList', () => {
     rerenderProps({ entryKeys: [], sections: [], emptyKey: 'no-matching' });
     expect(container.querySelector('[data-space-threads-empty="no-matching"]')).not.toBeNull();
     expect(container.querySelector('[data-compact-section]')).toBeNull();
+  });
+
+  it.each(['$60', '$gone'])('places a cold list offline before exposing it (%s)', async (id) => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const offline = createHomeserverReachability(vi.fn().mockRejectedValue(new TypeError('offline')), mx.baseUrl);
+    bindHomeserverReachability(mx, offline);
+    await expect(offline.fetchFn('/sync')).rejects.toThrow('offline');
+    await vi.waitFor(() => expect(offline.isUnreachable()).toBe(true));
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const entries = Array.from({ length: 120 }, (_, i) => makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i));
+    const { container, rerenderProps } = renderAllThreadsList({
+      mx, rooms: [new Room(ROOM_A, mx, ME)], entries: [],
+      props: { appWide: true, isSettled: false, onViewport: vi.fn() },
+    });
+    rerenderProps({ entryKeys: entries.map(({ key }) => key), entryByKey: new Map(entries.map((entry) => [entry.key, entry])), checkpointRestored: true,
+      scrollMemory: new Map([['!space:example.org', { scrollTop: 6000, anchors: [{ key: getCrossRoomThreadIndexKey(ROOM_A, id), offset: 0 }] }]]) });
+    const view = container.querySelector('[data-space-threads-list]')!;
+    expect(layout.scrollTop).toBe(0);
+    expect(view.hasAttribute('inert')).toBe(true);
+    tickFrames(16);
+    expect(view.hasAttribute('inert')).toBe(false);
+    expect(layout.scrollTop).toBe(6000);
   });
 
   it('ignores in a read-only room, focuses the next card, and lets Show restore the thread', () => {

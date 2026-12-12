@@ -15,7 +15,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
-import { liveEntry, reply, root } from './test-utils/checkpointFixtures';
+import { decrypted, enableEncryption, liveEntry, reply, root } from './test-utils/checkpointFixtures';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
@@ -80,11 +80,12 @@ const setup = (paused = false, freeText = '') => {
   const noEntries = [] as const;
   const indexed = new Map();
   const searchRoomIds = freeText.trim() ? new Set([ORCHARD]) : undefined;
+  let invalidate: (() => void) | undefined;
   let reportViewport: ((snapshot: ScrollAnchorSnapshot) => void) | undefined;
   const frames: string[] = [];
   const List = ({ live }: { live: readonly CrossRoomThreadIndexEntry[] }) => {
     const { metaVersion } = useAllThreadsRooms(ALL_THREADS_SCOPE, paused);
-    const { entries, ready, roots, onViewport } = useAllThreadsCheckpoint({
+    const { entries, ready, roots, onListed, onViewport } = useAllThreadsCheckpoint({
       mx,
       roomById,
       live,
@@ -96,6 +97,7 @@ const setup = (paused = false, freeText = '') => {
       roomsVersion: metaVersion,
       searchRoomIds,
     });
+    invalidate = onListed;
     reportViewport = onViewport;
     const matched = freeText
       ? filterAndSortMultiRoomThreads({
@@ -130,6 +132,7 @@ const setup = (paused = false, freeText = '') => {
         data-waiting={waiting.join(',')}
         data-count={matched.length}
         data-tags={entries.flatMap(({ tags }) => tags).join(',')}
+        data-badge={entries[0]?.threadRecord.presentation.messageCount}
         data-preview={entries[0]?.threadRecord.presentation.latestReplyPreviewText}
       >
         {contents}
@@ -152,6 +155,7 @@ const setup = (paused = false, freeText = '') => {
     frames,
     roomById,
     scrollMemory,
+    invalidate: () => invalidate?.(),
     reportViewport: (s: ScrollAnchorSnapshot) => reportViewport?.(s),
   };
 };
@@ -450,6 +454,77 @@ it.each(['new', 'restored'] as const)(
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Orchard bench'));
   }
 );
+
+it.each(['unrelated listing', 'cold reopen'] as const)('keeps a confirmed 4→1 badge after %s', async (after) => {
+  const { page, roomById, invalidate } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const event = root();
+  const survivor = reply('$survivor', 300, 'Use the clay pot');
+  const title = reply('$title', 200, 'Planters', {
+    msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: 'Planters', message_count: 4 },
+  });
+  const bundle = (count: number) => ({ 'm.relations': { 'm.thread': { count, latest_event: survivor.event } } });
+  event.setUnsigned(bundle(4));
+  await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
+  expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
+  const { rerender, unmount } = render(page(false, [liveEntry(room)]));
+  expect((await screen.findByText('Planters')).dataset.badge).toBe('4');
+  await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root']));
+  room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(1) }]);
+  rerender(page(false, [liveEntry(room)]));
+  expect(screen.getByText('Planters').dataset.badge).toBe('1');
+  await waitFor(async () => expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]).toMatchObject({ replyCount: 1 }));
+  if (after === 'unrelated listing') act(invalidate);
+  else {
+    unmount();
+    render(setup().page(false));
+  }
+  expect((await screen.findByText('Planters')).dataset.badge).toBe('1');
+});
+
+it('keeps the newer encrypted reply across a short saved sync, scrolling and cold reopen', async () => {
+  const event = decrypted(root());
+  const older = decrypted(reply('$older', 200, 'Use the clay pot'));
+  const newer = reply('$newer', 300, 'Use the lavender planter');
+  const wire = decrypted(newer);
+  const start = () => {
+    const client = setup();
+    enableEncryption(client.roomById.get(ORCHARD)!);
+    vi.spyOn(client.mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof client.mx.getCrypto>>);
+    vi.spyOn(client.mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
+      if (e.getId() === '$newer') e['setClearData']({ clearEvent: newer.event });
+    });
+    return client;
+  };
+  const { page, roomById, reportViewport } = start();
+  const room = roomById.get(ORCHARD)!;
+  await room.addLiveEvents([event, older], { addToState: false, fromCache: true });
+  expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
+  const live = liveEntry(room);
+  expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
+  await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event]);
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { id: '$root', indexed: true, senderId: live.rootSenderId, unread: true, activity: 300, replyCount: 4, replyId: '$newer' },
+  ]);
+  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
+  const { unmount, rerender } = render(page(false, [live]));
+  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
+  await waitFor(async () => {
+    const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
+    expect(row?.replyId).toBe('$newer');
+    expect(JSON.stringify(row)).not.toMatch(/lavender|presentation|search/i);
+  });
+  const viewport = (id: string) => act(() => reportViewport({ scrollTop: 0, anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, id), offset: 0 }] }));
+  viewport('$root');
+  viewport('$offscreen');
+  rerender(page(false, [live]));
+  expect(screen.getByRole('status').dataset.preview).toBe('Use the clay pot');
+  viewport('$root');
+  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
+  unmount();
+  render(start().page(false));
+  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
+});
 
 it('does not blank a first passive pane with a usable live list', () => {
   const { page, roomById, frames } = setup(true);
