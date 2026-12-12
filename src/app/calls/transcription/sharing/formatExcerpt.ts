@@ -22,14 +22,20 @@ export type ExcerptContent = {
   'm.mentions': Record<string, never>;
 };
 
-// Match Matrix tokens at word boundaries, not the @ that separates the parts of an email.
+// Match standalone Matrix tokens, including those wrapped in Markdown underscores.
 const MATRIX_ID =
-  /(?<![\p{L}\p{N}._%+@-])[@!#][^:\s<>()[\]{}"'`,;!?@#]{1,255}:(?:\[[\da-f:.]+\]|[a-z\d-]+(?:\.[a-z\d-]+)*)(?::\d+)?/giu;
-const OPAQUE_ROOM_ID = /(?<![\p{L}\p{N}._%+@-])![A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/gu;
+  /(?<![\p{L}\p{N}.%+@-])[@!#][^:\s<>()[\]{}"'`,;!?@#]{1,255}:(?:\[[\da-f:.]+\]|[a-z\d-]+(?:\.[a-z\d-]+)*)(?::\d+)?/giu;
+const OPAQUE_ROOM_ID = /(?<![\p{L}\p{N}.%+@-])![A-Za-z0-9_-]{43}(?![A-Za-z0-9-])/gu;
 const MATRIX_LINK =
   /(?<![\p{L}\p{N}.@-])(?:(?:https?:\/\/)?(?:www\.)?matrix\.to(?=[/?#]|[\s<>()[\]{}"']|$)|matrix:(?:u|user|r|room|roomid)\/)[^\s<>()[\]{}"']*/giu;
 const WEB_LINK = /https?:\/\/[^\s<>(){}"'`]+/giu;
-const ADDRESS_TOKEN = /(?<![\p{L}\p{N}._%+@-])(?:[@!#]|%40|%21|%23)[^\s<>()[\]{}"'`,;!?@#]+/giu;
+const ADDRESS_TOKEN = /(?<![\p{L}\p{N}.%+@-])(?:[@!#]|%40|%21|%23)[^\s<>()[\]{}"'`,;!?@#]+/giu;
+
+const EMAIL =
+  /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}]+(?:[._%+-][\p{L}\p{N}]+)*@[a-zA-Z\d-]+(?:\.[a-zA-Z\d-]+)+/u;
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const atWordBoundary = (pattern: string): string =>
+  `(?<![\\p{L}\\p{N}.%+@-])(?:${pattern})(?![\\p{L}\\p{N}@-])`;
 
 const decodeAddress = (text: string): string => {
   try {
@@ -39,21 +45,18 @@ const decodeAddress = (text: string): string => {
   }
 };
 
-const roomRedactor = (room: Room) => {
+const addressRedactor = (room: Room) => {
   const altAliases: unknown = getStateEvent(room, EventType.RoomCanonicalAlias)?.getContent()
     .alt_aliases;
   const aliases = Array.isArray(altAliases)
     ? altAliases.filter((alias: unknown): alias is string => typeof alias === 'string')
     : [];
   const addresses = [room.roomId, room.getCanonicalAlias(), ...aliases];
-  const labels = [...addresses, room.name]
+  const labels = addresses
     .filter((label): label is string => typeof label === 'string' && label.trim() !== '')
     .sort((a, b) => b.length - a.length)
-    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const source = new RegExp(
-    `(?<![\\p{L}\\p{N}._%+@-])(?:${labels.join('|')})(?![\\p{L}\\p{N}_@-])`,
-    'giu'
-  );
+    .map(escapeRegex);
+  const source = new RegExp(atWordBoundary(labels.join('|')), 'giu');
   const isMatrixAddress = (text: string) => {
     const id = decodeAddress(text);
     return addresses.includes(id) || id.search(MATRIX_ID) === 0 || id.search(OPAQUE_ROOM_ID) === 0;
@@ -75,9 +78,19 @@ const roomRedactor = (room: Room) => {
       .replace(source, replacement);
 };
 
+const roomNameRedactor = (room: Room) => {
+  // A generated room title can be a participant's name, especially in DMs. Only redact the
+  // actual title from state, with its original casing so e.g. Design does not eat "design".
+  const name: unknown = getStateEvent(room, EventType.RoomName)?.getContent().name;
+  if (typeof name !== 'string' || !name.trim()) return (text: string) => text;
+  const pattern = new RegExp(`(${EMAIL.source})|${atWordBoundary(escapeRegex(name.trim()))}`, 'gu');
+  return (text: string) =>
+    text.replace(pattern, (_, email: string | undefined) => email ?? s.redacted);
+};
+
 /** The room's speaker name without a disambiguating ID, or just the sender's localpart. */
 export const excerptSpeakerResolver = (sourceRoom: Room) => {
-  const redact = roomRedactor(sourceRoom);
+  const redact = addressRedactor(sourceRoom);
   const names = new Map<string, string>();
   return (sender: string): string => {
     const cached = names.get(sender);
@@ -96,8 +109,7 @@ export const excerptSpeakerResolver = (sourceRoom: Room) => {
 
 // Keep ordinary email addresses intact in the Markdown fallback as well as the HTML.
 // Escape the composer's extensions too (math, table separators, spoilers and footnotes).
-const INLINE_LITERAL =
-  /(?<![\p{L}\p{N}._%+-])([\p{L}\p{N}]+(?:[._%+-][\p{L}\p{N}]+)*@[a-z\d-]+(?:\.[a-z\d-]+)+)|[\\`*_{}[\]()<>#|~^$&]/giu;
+const INLINE_LITERAL = new RegExp(`(${EMAIL.source})|${/[\\`*_{}[\]()<>#|~^$&]/u.source}`, 'gu');
 const literalMarkdown = (text: string): string =>
   text
     .replace(INLINE_LITERAL, (match, email: string | undefined) => email ?? `\\${match}`)
@@ -110,15 +122,16 @@ export const formatExcerpt = (
   transcript: CallTranscript,
   draft: Pick<ExcerptDraft, 'title' | 'note' | 'selectedIndices'>
 ): ExcerptContent => {
-  const redact = roomRedactor(sourceRoom);
-  const literal = (text: string) => literalMarkdown(redact(text, s.redacted));
+  const redactAddress = addressRedactor(sourceRoom);
+  const redactName = roomNameRedactor(sourceRoom);
+  const literal = (text: string) => literalMarkdown(redactName(redactAddress(text, s.redacted)));
   const speaker = excerptSpeakerResolver(sourceRoom);
   const title = literal(draft.title.trim().replace(/\s+/g, ' ')) || s.defaultTitle;
   const note = literal(draft.note.trim());
   const turns = getOrderedSelectedTurns(transcript.turns, draft.selectedIndices).map((turn) => {
     const time =
       turn.offsetSeconds === undefined ? '' : ` (${formatCallOffset(turn.offsetSeconds)})`;
-    return `**${literalMarkdown(speaker(turn.sender))}${time}:** ${literal(turn.text)}`;
+    return `**${literalMarkdown(redactName(speaker(turn.sender)))}${time}:** ${literal(turn.text)}`;
   });
   const body = [
     `### ${title}`,

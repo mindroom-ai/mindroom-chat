@@ -97,6 +97,44 @@ describe('excerpt formatting', () => {
     }
   });
 
+  it('keeps the speaker and speech in a DM whose display name is generated from the member', () => {
+    const room = makeRoom(makeClient(), SOURCE);
+    addSpeaker(room, AGENT, 'Helper');
+    room.recalculate();
+    expect(room.name).toBe('Helper');
+    const result = formatExcerpt(
+      room,
+      { ...transcript, turns: [{ sender: AGENT, text: 'Ask Helper to check the notes.' }] },
+      draft
+    );
+    expect(result.body).toContain('**Helper:** Ask Helper to check the notes.');
+    expect(result.formatted_body).toContain(
+      '<strong>Helper:</strong> Ask Helper to check the notes.'
+    );
+  });
+
+  it('redacts emphasized identifiers and exact room titles without redacting ordinary words or emails', () => {
+    const room = makeRoom(makeClient(), SOURCE, 'Design');
+    seedState(room, 'm.room.canonical_alias', { alias: '#desk:example.org' });
+    const result = formatExcerpt(
+      room,
+      {
+        ...transcript,
+        turns: [{ sender: ME, text: 'A design review for _#desk:example.org_ in _Design_.' }],
+      },
+      {
+        ...draft,
+        title: 'From _Design_ (_!source:example.org_)',
+        note: 'Ask _@reader:example.org_ or email Design_team+notes@example.org.',
+      }
+    );
+    for (const value of [result.body, result.formatted_body]) {
+      expect(value).not.toMatch(/[@!#][\w-]+:|Design(?!_team)/);
+      expect(value).toContain('A design review');
+      expect(value).toContain('Design_team+notes@example.org');
+    }
+  });
+
   it('removes hidden name disguises and falls back to a localpart, never a full ID', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private room');
     addSpeaker(room, AGENT, '\u200b@someone:example.org');

@@ -28,7 +28,7 @@ import {
   type ExcerptDraft,
   type ExcerptDelivery,
 } from './segments';
-import { sendTranscriptExcerpt, ShareTargetError } from './sendExcerpt';
+import { createExcerptSender, ShareTargetError } from './sendExcerpt';
 import { shareStrings as s } from './strings';
 import * as css from './CallTranscriptShareDialog.css';
 
@@ -43,6 +43,7 @@ type ShareItem = {
   id: number;
   room: ShareRoomCandidate;
   content: ExcerptContent;
+  send: ReturnType<typeof createExcerptSender>;
 };
 
 const idle: ExcerptDelivery = { status: 'idle' };
@@ -153,10 +154,12 @@ function ShareDialogSession({
     for (const item of drafts) {
       const room = readyRoom(item.destinationRoomId);
       if (!room || !item.title.trim() || !item.selectedIndices.size) return;
+      const content = formatExcerpt(sourceRoom, transcript, item);
       snapshot.push({
         id: item.id,
         room,
-        content: formatExcerpt(sourceRoom, transcript, item),
+        content,
+        send: createExcerptSender(mx, sourceRoom.roomId, room.roomId, content),
       });
     }
     setReview(snapshot);
@@ -175,13 +178,7 @@ function ShareDialogSession({
         if (!alive.current) break;
         update(item.id, { status: 'sending' });
         try {
-          const eventId = await sendTranscriptExcerpt(
-            mx,
-            sourceRoom.roomId,
-            item.room.roomId,
-            item.content,
-            () => alive.current
-          );
+          const eventId = await item.send(() => alive.current);
           update(item.id, { status: 'sent', eventId });
         } catch (error) {
           update(item.id, {

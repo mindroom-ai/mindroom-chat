@@ -48,11 +48,11 @@ export const makeClient = () => {
   return mx;
 };
 
-export const makeRoom = (mx: MatrixClient, roomId: string, name: string) => {
+export const makeRoom = (mx: MatrixClient, roomId: string, name?: string) => {
   const room = new Room(roomId, mx, ME);
   mx.store.storeRoom(room);
   seedState(room, 'm.room.create', { creator: ME, room_version: '10' });
-  seedState(room, 'm.room.name', { name });
+  if (name !== undefined) seedState(room, 'm.room.name', { name });
   addSpeaker(room, ME, 'Reader');
   room.updateMyMembership('join');
   room.recalculate();

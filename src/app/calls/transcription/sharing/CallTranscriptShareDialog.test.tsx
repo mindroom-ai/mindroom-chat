@@ -104,7 +104,14 @@ it('edits a split by turn index, holds the exact review until confirmation, and 
   expect(upload).not.toHaveBeenCalled();
 
   const first = deferred<{ event_id: string }>();
-  send.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('Network busy'));
+  const accepted = new Map<string, string>();
+  send.mockReturnValueOnce(first.promise).mockImplementation(async (_roomId, _content, txnId) => {
+    if (typeof txnId !== 'string') throw new Error('Missing transaction ID');
+    const eventId = accepted.get(txnId);
+    if (eventId) return { event_id: eventId };
+    accepted.set(txnId, '$second');
+    throw new Error('Response lost after accepting the event');
+  });
   click('Confirm and share');
   expect(screen.getByRole('dialog').getAttribute('data-close-disabled')).toBe('true');
   expect(button('Close').disabled).toBe(true);
@@ -121,6 +128,9 @@ it('edits a split by turn index, holds the exact review until confirmation, and 
   expect(screen.getAllByText('Sent')).toHaveLength(2);
   expect(send.mock.calls.map(([id]) => id)).toEqual([FIRST, SECOND, SECOND]);
   expect(send.mock.calls[1]?.[1]).toBe(send.mock.calls[2]?.[1]);
+  expect(send.mock.calls[1]?.[2]).not.toBe(send.mock.calls[0]?.[2]);
+  expect(send.mock.calls[2]?.[2]).toBe(send.mock.calls[1]?.[2]);
+  expect(accepted.size).toBe(1);
   expect(screen.queryByRole('button', { name: 'Open room' })).toBeNull();
 });
 

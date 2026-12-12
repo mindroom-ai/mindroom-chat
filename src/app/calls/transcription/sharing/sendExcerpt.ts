@@ -1,4 +1,10 @@
-import { EventType, SyncState, type IContent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  EventType,
+  SyncState,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { isClientClosed } from '../../../matrix/client/closeClient';
 import { buildLongTextPreview } from '../../../matrix/protocol/longText';
@@ -40,41 +46,69 @@ export const validateShareTarget = (mx: MatrixClient, sourceRoomId: string, dest
   return destination;
 };
 
-export const sendTranscriptExcerpt = async (
+/** One confirmed payload and transaction. Each attempt still checks live room policy. */
+export const createExcerptSender = (
   mx: MatrixClient,
   sourceRoomId: string,
   destRoomId: string,
-  content: ExcerptContent,
-  isCurrent: () => boolean = () => true
-): Promise<string> => {
-  const validate = () => {
-    if (!isCurrent()) throw new ShareTargetError(s.unavailable);
-    return validateShareTarget(mx, sourceRoomId, destRoomId);
-  };
-  let destination = validate();
-  let eventContent: IContent = content;
-  if (needsLongTextSidecar(content)) {
+  content: ExcerptContent
+) => {
+  let prepared:
+    | {
+        txnId: string;
+        encrypted: boolean;
+        eventContent: RoomMessageEventContent;
+        echo?: MatrixEvent;
+      }
+    | undefined;
+
+  return async function sendTranscriptExcerpt(
+    isCurrent: () => boolean = () => true
+  ): Promise<string> {
+    const validate = () => {
+      if (!isCurrent()) throw new ShareTargetError(s.unavailable);
+      return validateShareTarget(mx, sourceRoomId, destRoomId);
+    };
+    let destination = validate();
     const encrypted = destination.hasEncryptionStateEvent();
-    eventContent = await uploadLongTextSidecar(
-      mx,
-      destination,
-      content,
-      buildLongTextPreview(content)
-    );
-    destination = validate();
-    if (destination.hasEncryptionStateEvent() !== encrypted)
-      throw new ShareTargetError(s.unavailable);
-  }
-  const txnId = mx.makeTxnId();
-  try {
-    const { event_id: eventId } = await mx.sendMessage(
-      destination.roomId,
-      eventContent as RoomMessageEventContent,
-      txnId
-    );
-    return eventId;
-  } catch (error) {
-    discardFailedLocalEcho(mx, destination.getEventForTxnId(txnId));
-    throw error;
-  }
+    if (!prepared) {
+      let eventContent: IContent = content;
+      if (needsLongTextSidecar(content)) {
+        eventContent = await uploadLongTextSidecar(
+          mx,
+          destination,
+          content,
+          buildLongTextPreview(content)
+        );
+        destination = validate();
+        if (destination.hasEncryptionStateEvent() !== encrypted)
+          throw new ShareTargetError(s.unavailable);
+      }
+      prepared = {
+        txnId: mx.makeTxnId(),
+        encrypted,
+        eventContent: eventContent as RoomMessageEventContent,
+      };
+    }
+    const { txnId, eventContent, echo } = prepared;
+    const syncedId = echo?.status === null ? echo.getId() : undefined;
+    if (syncedId) return syncedId;
+    // A different encryption policy can change both the send endpoint and the sidecar.
+    if (prepared.encrypted !== encrypted) throw new ShareTargetError(s.unavailable);
+
+    try {
+      // SDK cancellation hides the echo but keeps its transaction registered for /sync.
+      // Reuse that event: sendMessage cannot register a second echo for the same transaction.
+      if (echo?.status === EventStatus.CANCELLED && destination.getEventForTxnId(txnId) === echo) {
+        echo.setStatus(EventStatus.NOT_SENT);
+        return (await mx.resendEvent(echo, destination)).event_id;
+      }
+      const send = mx.sendMessage(destination.roomId, eventContent, txnId);
+      prepared.echo = destination.getEventForTxnId(txnId);
+      return (await send).event_id;
+    } catch (error) {
+      discardFailedLocalEcho(mx, destination.getEventForTxnId(txnId));
+      throw error;
+    }
+  };
 };
