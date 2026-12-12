@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { Virtualizer, elementScroll, observeElementOffset } from '@tanstack/react-virtual';
+import {
+  Virtualizer,
+  _resetIOSDetectionForTests,
+  elementScroll,
+  observeElementOffset,
+} from '@tanstack/react-virtual';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   appendMeasuredRow,
@@ -9,6 +14,11 @@ import {
 import { readVirtualizerHoldOffset } from './timelineScrollLedgerController';
 
 let dispose: (() => void) | undefined;
+
+const simulateIOS = () => {
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15' });
+  _resetIOSDetectionForTests();
+};
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -21,6 +31,7 @@ afterEach(() => {
   dispose = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  _resetIOSDetectionForTests();
   document.body.replaceChildren();
 });
 
@@ -95,9 +106,15 @@ it('samples raw movement after stationary contact and through released-contact m
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(['touchend', 'touchcancel'])(
-  'retires sampling and the measurement hold after %s on a detached row',
-  (release) => {
+it.each([
+  ['touchend', 'desktop'],
+  ['touchcancel', 'desktop'],
+  ['touchend', 'iOS WebKit'],
+  ['touchcancel', 'iOS WebKit'],
+] as const)(
+  'retires sampling and the measurement hold after %s on a detached row (%s)',
+  (release, browser) => {
+    if (browser === 'iOS WebKit') simulateIOS();
     const { element, v, move, writes } = mount();
     const row = appendMeasuredRow(element, 10, 100);
     row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
@@ -129,7 +146,20 @@ it('retires each detached touch target without ending contact until the last fin
   const { element, v, move, writes } = mount();
   const row = appendMeasuredRow(element, 10, 100);
   const otherRow = appendMeasuredRow(element, 11, 100);
-  const otherTouch = { identifier: 2, target: otherRow } as Touch;
+  const otherTouch: Touch = {
+    identifier: 2,
+    target: otherRow,
+    clientX: 0,
+    clientY: 0,
+    pageX: 0,
+    pageY: 0,
+    screenX: 0,
+    screenY: 0,
+    force: 1,
+    radiusX: 1,
+    radiusY: 1,
+    rotationAngle: 0,
+  };
   const removeListener = vi.spyOn(row, 'removeEventListener');
   row.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
   otherRow.dispatchEvent(new TouchEvent('touchstart', { bubbles: true }));
@@ -153,6 +183,7 @@ it('retires each detached touch target without ending contact until the last fin
 it.each(['disconnect', 'disable sampling', 'replace', 'unmount'] as const)(
   'clears contact listeners and pending sampling on %s',
   (change) => {
+    if (change === 'disconnect') simulateIOS();
     const { element, v, move } = mount();
     const row = appendMeasuredRow(element, 10, 100);
     const removeListener = vi.spyOn(row, 'removeEventListener');
