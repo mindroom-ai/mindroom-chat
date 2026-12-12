@@ -1188,6 +1188,8 @@ vi.mock('../../matrix/protocol/threadSummary', async (importOriginal) => {
 vi.mock('../useThreadRenderState', () => ({
   useThreadRenderState: () => ({
     ...threadRenderStateMock,
+    getThreadRenderEvents: () =>
+      threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
       ? {

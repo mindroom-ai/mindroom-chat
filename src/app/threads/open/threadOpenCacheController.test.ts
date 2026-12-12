@@ -47,6 +47,7 @@ describe('refreshLatestThreadSlice', () => {
     const thread = {
       getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => timeline }),
       events: [replyEvent],
+      initialEventsFetched: true,
       rootEvent,
     };
     const room = {

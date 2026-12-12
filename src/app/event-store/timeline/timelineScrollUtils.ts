@@ -47,7 +47,7 @@ export const isTimelineAtLiveEnd = ({
 
 /**
  * How far above the end of its scroll range the timeline still counts as at the bottom: within
- * it, the view follows new rows and Jump to Latest stays hidden; beyond it, Jump to Latest shows.
+ * it, Jump to Latest stays hidden; beyond it, Jump to Latest shows.
  */
 export const TIMELINE_BOTTOM_THRESHOLD_PX = 96;
 
@@ -57,6 +57,20 @@ export const isScrollNearBottom = ({
   clientHeight,
   thresholdPx = TIMELINE_BOTTOM_THRESHOLD_PX,
 }: ScrollNearBottomOpts): boolean => scrollHeight - scrollTop - clientHeight <= thresholdPx;
+
+export const TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX = 2;
+
+export const isScrollAtFollowBottom = ({
+  scrollHeight,
+  scrollTop,
+  clientHeight,
+}: ScrollNearBottomOpts): boolean =>
+  scrollHeight - scrollTop - clientHeight <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
+
+export const isAtLatestEdge = (scroll: ScrollNearBottomOpts, latestAtTop = false): boolean =>
+  latestAtTop
+    ? scroll.scrollTop <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX
+    : isScrollAtFollowBottom(scroll);
 
 export const shouldAutoScrollThreadOnLiveEvent = ({
   relationType,

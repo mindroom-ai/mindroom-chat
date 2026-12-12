@@ -8,7 +8,12 @@ import {
 } from 'react';
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
 import { shouldPinThreadToBottomOnOpen } from '../event-store/threads/threadRenderUtils';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import {
+  isAtLatestEdge,
+  TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
+} from '../event-store/timeline/timelineScrollUtils';
+import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
+import { asInternals } from './widthReflowAnchor';
 import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
@@ -28,8 +33,6 @@ import {
   type WidthReflowControl,
 } from './timelineScrollLedgerController';
 
-/** How much further from the newest row a scroll must leave the reader to count as theirs. */
-const LEFT_LATEST_ROW_PX = 32;
 /** How near the end a held list will have a reader counts as there (rows measure in whole px). */
 const AT_HELD_LIST_END_PX = 2;
 
@@ -319,8 +322,9 @@ export type TimelineLiveEndOptions = {
   contentRef?: RefObject<HTMLElement | null>;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
-  /** Live viewport bottom check for streaming-growth follow pinning. */
-  isViewportAtBottomNow?: () => boolean;
+  bottomFollow?: BottomFollowOwner;
+  shouldApplyBottomPin?: (count: number) => boolean;
+  matchesReply?: (replyId: string) => boolean;
   /** Whether the timeline is currently at its live end (not scrolled into older history). */
   atLiveEndRef?: MutableRefObject<boolean>;
   /** Live streaming reply frame store for the current client. */
@@ -353,32 +357,56 @@ export const useTimelineLiveEnd = ({
   pendingListShrinkPx,
   contentRef,
   footerProbeRef,
-  isViewportAtBottomNow,
+  bottomFollow: sharedBottomFollow,
+  shouldApplyBottomPin,
+  matchesReply,
   atLiveEndRef,
   liveReplies,
 }: TimelineLiveEndOptions): void => {
-  const requestRef = useRef(opensAtLatest && !focusItem?.scrollTo);
+  const fallbackOwner = useRef<BottomFollowOwner>(undefined);
+  fallbackOwner.current ??= createBottomFollowOwner(() => scrollToBottomRef?.current.count ?? 0);
+  const bottomFollow = sharedBottomFollow ?? fallbackOwner.current;
+  const openingRef = useRef(opensAtLatest && !focusItem?.scrollTo);
+  const pinCountRef = useRef<number>(undefined);
+  const initialOpenRef = useRef(true);
   const seenCountRef = useRef(scrollToBottomRef?.current.count ?? 0);
   const seenFocusRef = useRef(focusItem);
   const internalViewStateRef = useRef<TimelineLiveEndViewState>({ view: committedView, roomId });
   const activeViewStateRef = viewStateRef ?? internalViewStateRef;
   const latestRef = useLatestRef({
-    surface,
     virtualizer,
     onReaderGesture,
     latestAtTop,
     pendingListShrinkPx,
     scrollToBottomRef,
     widthReflowRef,
+    matchesReply,
   });
 
   useLayoutEffect(() => {
-    if (activeViewStateRef.current.view === committedView) return;
-    const sameRoom = activeViewStateRef.current.roomId === roomId;
-    activeViewStateRef.current = { view: committedView, roomId };
-    // Another room opens as the first one did; another view of the same room at its newest row.
-    requestRef.current = (sameRoom && sameRoomOpensAtLatest) || opensAtLatest;
-  }, [activeViewStateRef, committedView, opensAtLatest, roomId, sameRoomOpensAtLatest]);
+    if (activeViewStateRef.current.view !== committedView) {
+      const sameRoom = activeViewStateRef.current.roomId === roomId;
+      activeViewStateRef.current = { view: committedView, roomId };
+      openingRef.current =
+        ((sameRoom && sameRoomOpensAtLatest) || opensAtLatest) && !focusItem?.scrollTo;
+      pinCountRef.current = undefined;
+      if (!openingRef.current) bottomFollow.disarm();
+      initialOpenRef.current = true;
+    }
+    if (initialOpenRef.current && surface === 'room') {
+      initialOpenRef.current = false;
+      if (openingRef.current) bottomFollow.arm();
+    }
+  }, [
+    activeViewStateRef,
+    bottomFollow,
+    committedView,
+    focusItem,
+    opensAtLatest,
+    roomId,
+    sameRoomOpensAtLatest,
+    surface,
+  ]);
 
   // Every commit compares the count as it is then: a render that React bails out of keeps the
   // count it read without running its effects, so effect dependencies would miss that pin.
@@ -387,7 +415,9 @@ export const useTimelineLiveEnd = ({
     const { count } = scrollToBottomRef.current;
     if (count === seenCountRef.current) return;
     seenCountRef.current = count;
-    requestRef.current = true;
+    pinCountRef.current = (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count)
+      ? count
+      : undefined;
   });
 
   useLayoutEffect(() => {
@@ -399,9 +429,11 @@ export const useTimelineLiveEnd = ({
       focusItem &&
       (prevFocus?.eventId !== focusItem.eventId || focusItem.scrollTo || focusItem.highlight)
     ) {
-      requestRef.current = false;
+      openingRef.current = false;
+      pinCountRef.current = undefined;
+      bottomFollow.disarm();
     }
-  }, [focusItem]);
+  }, [bottomFollow, focusItem]);
 
   // A thread's request starts with the reader's own scrolling: what was asked before belongs to
   // the pin the thread opened with.
@@ -409,11 +441,21 @@ export const useTimelineLiveEnd = ({
   useLayoutEffect(() => {
     if (surfaceAtLastCommitRef.current === surface) return;
     surfaceAtLastCommitRef.current = surface;
-    if (surface === 'thread') requestRef.current = false;
+    if (surface === 'thread') openingRef.current = false;
   });
 
   useLayoutEffect(() => {
-    if (!surface || !requestRef.current || itemCount === 0) return;
+    const count = pinCountRef.current;
+    if (
+      !surface ||
+      itemCount === 0 ||
+      !(
+        (openingRef.current && bottomFollow.isArmed()) ||
+        (count !== undefined && (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count))
+      )
+    )
+      return;
+    if (!bottomFollow.isArmed()) pinCountRef.current = undefined;
     // Leave the automatic request armed, but do not clear a hold owned by the reflow or core.
     if (widthReflowRef?.current.ownsHeldOffset?.()) return;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
@@ -437,86 +479,102 @@ export const useTimelineLiveEnd = ({
       scrollElement.scrollHeight -
       scrollElement.clientHeight -
       (latestRef.current.pendingListShrinkPx?.() ?? 0);
-    const release = () => {
-      const cur = latestRef.current;
-      requestRef.current = false;
-      if (cur.scrollToBottomRef) seenCountRef.current = cur.scrollToBottomRef.current.count;
-      cur.virtualizer?.cancelScroll();
-      if (cur.surface === 'room') cur.onReaderGesture?.();
-    };
-    // Capture-phase scroll detection runs ahead of the virtualizer, whose scroll handler renders
-    // synchronously and would re-pin before seeing a scrollbar/script/AT scroll away from latest.
-    const roomBelow = () => Math.max(0, listEnd() - scrollElement.scrollTop);
-    let lastTop = scrollElement.scrollTop;
-    let lastBelow = roomBelow();
-    let lastHeight = scrollElement.clientHeight;
-    const followScroll = () => {
-      const top = scrollElement.scrollTop;
-      const below = roomBelow();
-      const height = scrollElement.clientHeight;
-      const lowerEdgeRose = top < lastTop && top + height < lastTop + lastHeight;
-      const leftLatest = latestRef.current.latestAtTop
-        ? top > lastTop + LEFT_LATEST_ROW_PX
-        : lowerEdgeRose && below > lastBelow + LEFT_LATEST_ROW_PX;
-      if (leftLatest) release();
-      lastTop = top;
-      lastBelow = below;
-      lastHeight = height;
-    };
-
     const content = contentRef?.current ?? null;
     const probe = footerProbeRef?.current ?? null;
-    const follow =
-      content && liveReplies && isViewportAtBottomNow && atLiveEndRef && roomId !== undefined
-        ? { content, liveReplies, isViewportAtBottomNow, atLiveEndRef, roomId }
-        : undefined;
-    let pinned = follow ? follow.isViewportAtBottomNow() : false;
+    const follow = content && liveReplies && atLiveEndRef && roomId !== undefined;
+    const frames = () => liveReplies?.frameCountFor(roomId!, latestRef.current.matchesReply) ?? 0;
+    const followsNow = () => bottomFollow.isFollowing(scrollElement, latestRef.current.latestAtTop);
+    let pinned = followsNow();
     let contentHeight: number | undefined;
-    let framesAtGesture = follow ? follow.liveReplies.frameCount(follow.roomId) : 0;
+    let framesAtGesture = frames();
+    let followRevision = bottomFollow.readRevision();
     let seenScrollHeight = scrollElement.scrollHeight;
-
-    const onReaderIntent = () => {
-      if (follow) framesAtGesture = follow.liveReplies.frameCount(follow.roomId);
-      release();
+    let lastTop = scrollElement.scrollTop;
+    let lastViewportHeight = scrollElement.clientHeight;
+    let atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
+    const resetGrowthFollow = () => {
+      followRevision = bottomFollow.readRevision();
+      pinned = false;
+      atObservedEdge = false;
+      framesAtGesture = frames();
     };
-    const onPassiveScroll = follow
-      ? () => {
-          // The browser's own scroll when the end shrinks (the composer's typing line going) can
-          // be reported after the content grew again, before this observed the growth: judge the
-          // reader against the content as last observed, or the growth would leave them behind.
-          if (scrollElement.scrollHeight > seenScrollHeight) {
-            pinned = isScrollNearBottom({
-              scrollHeight: seenScrollHeight,
-              scrollTop: scrollElement.scrollTop,
-              clientHeight: scrollElement.clientHeight,
-            });
-            return;
-          }
-          seenScrollHeight = scrollElement.scrollHeight;
-          pinned = follow.isViewportAtBottomNow();
-        }
-      : undefined;
+    const release = () => {
+      const cur = latestRef.current;
+      bottomFollow.disarm();
+      openingRef.current = false;
+      pinCountRef.current = undefined;
+      if (cur.scrollToBottomRef) seenCountRef.current = cur.scrollToBottomRef.current.count;
+      cur.virtualizer?.cancelScroll();
+      cur.onReaderGesture?.();
+      resetGrowthFollow();
+    };
+    // Run before the virtualizer's synchronous scroll render can replay a pin. Only an already
+    // pinned reader can be clamped by the composer shrinking in the same pass as a live frame.
+    const followScroll = () => {
+      if (followRevision !== bottomFollow.readRevision()) resetGrowthFollow();
+      const { scrollTop: top, scrollHeight, clientHeight } = scrollElement;
+      const { latestAtTop: atTop } = latestRef.current;
+      const atEdge = isAtLatestEdge({ scrollHeight, scrollTop: top, clientHeight }, atTop);
+      const grew = scrollElement.scrollHeight > seenScrollHeight;
+      const clampedInGrowth = !atTop && pinned && grew && frames() > framesAtGesture;
+      const away = atTop ? top > lastTop : top < lastTop;
+      const max = scrollHeight - clientHeight;
+      // A list/footer shrink or core's correction can move scrollTop away from its previous
+      // value without reader intent. A same-layout scroll away has no such explanation.
+      const internal = asInternals(latestRef.current.virtualizer);
+      const ownedWrite = internal?._liveClassificationOffset?.() === null;
+      const pendingShrink =
+        !atTop &&
+        pinned &&
+        max > listEnd() &&
+        Math.abs(top - listEnd()) <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
+      const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
+      if (!atEdge && away && !clampedInGrowth && !layoutScroll) release();
+      if (!grew) atObservedEdge = atEdge;
+      lastTop = top;
+      lastViewportHeight = clientHeight;
+    };
+    const onPassiveScroll = () => {
+      // Never acquire follow permission from a scroll report (including browser clamps).
+      if (pinned && scrollElement.scrollHeight <= seenScrollHeight) pinned = followsNow();
+    };
 
     let observer: ResizeObserver | undefined;
     if (content && (follow || probe) && typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver((entries) => {
+        if (followRevision !== bottomFollow.readRevision()) resetGrowthFollow();
         const held = latestRef.current.widthReflowRef?.current.ownsHeldOffset?.();
         if (follow) {
-          const entry = entries.find(({ target }) => target === follow.content);
+          const entry = entries.find(({ target }) => target === content);
           if (entry) {
             const grew = contentHeight !== undefined && entry.contentRect.height > contentHeight;
             const shrank = contentHeight !== undefined && entry.contentRect.height < contentHeight;
-            const framed = follow.liveReplies.frameCount(follow.roomId) !== framesAtGesture;
+            const framed = frames() > framesAtGesture;
             contentHeight = entry.contentRect.height;
             seenScrollHeight = scrollElement.scrollHeight;
+            lastViewportHeight = scrollElement.clientHeight;
             if (isDisclosureRevealActive(scrollElement)) {
-              framesAtGesture = follow.liveReplies.frameCount(follow.roomId);
-              pinned = follow.isViewportAtBottomNow();
-            } else if (grew && framed && pinned && follow.atLiveEndRef.current && !held) {
-              scrollElement.scrollTo({ top: Math.max(0, listEnd()), behavior: 'instant' });
-            } else if (shrank || (grew && !framed)) {
-              pinned = follow.isViewportAtBottomNow();
+              framesAtGesture = frames();
+              pinned = followsNow();
+            } else if (
+              grew &&
+              (bottomFollow.isArmed() || (framed && (pinned || atObservedEdge))) &&
+              atLiveEndRef.current &&
+              !held
+            ) {
+              scrollElement.scrollTo({
+                top: latestRef.current.latestAtTop ? 0 : Math.max(0, listEnd()),
+                behavior: 'instant',
+              });
+              if (framed) {
+                bottomFollow.onSettledAtEnd();
+                openingRef.current = false;
+              }
+              pinned = true;
+            } else if (shrank || grew) {
+              pinned = followsNow();
             }
+            atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
           }
         }
         if (probe && !held) {
@@ -529,25 +587,23 @@ export const useTimelineLiveEnd = ({
     }
 
     READER_INTENT_EVENTS.forEach((name) =>
-      scrollElement.addEventListener(name, onReaderIntent, { passive: true })
+      scrollElement.addEventListener(name, release, { passive: true })
     );
     scrollElement.addEventListener('scroll', followScroll, { capture: true, passive: true });
-    if (onPassiveScroll) {
+    if (follow) {
       scrollElement.addEventListener('scroll', onPassiveScroll, { passive: true });
     }
     return () => {
       observer?.disconnect();
-      READER_INTENT_EVENTS.forEach((name) =>
-        scrollElement.removeEventListener(name, onReaderIntent)
-      );
+      READER_INTENT_EVENTS.forEach((name) => scrollElement.removeEventListener(name, release));
       scrollElement.removeEventListener('scroll', followScroll, { capture: true });
-      if (onPassiveScroll) scrollElement.removeEventListener('scroll', onPassiveScroll);
+      if (follow) scrollElement.removeEventListener('scroll', onPassiveScroll);
     };
   }, [
     atLiveEndRef,
     contentRef,
     footerProbeRef,
-    isViewportAtBottomNow,
+    bottomFollow,
     latestRef,
     liveReplies,
     roomId,

@@ -18,6 +18,7 @@ import {
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
@@ -82,6 +83,7 @@ export type RoomFocusScrollControllerOptions = {
   scrollRef: MutableRefObject<HTMLDivElement | null>;
   /** Runs before an explicit bottom/top pin writes scrollTop (clears held virtualizer offset). */
   onBottomPin?: () => void;
+  bottomFollow?: BottomFollowOwner;
   /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
   scrollThreadToEnd?: (smooth?: boolean) => void;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
@@ -429,6 +431,7 @@ const useRoomFocusJump = ({
 const useThreadJumpTarget = (o: Options) => {
   const {
     cancelThreadBottomSettle,
+    bottomFollow,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
@@ -443,6 +446,7 @@ const useThreadJumpTarget = (o: Options) => {
       threadTargets.discard(requestId);
       return;
     }
+    bottomFollow?.disarm();
     const index = o.threadEventIndexMapRef.current.get(eventId);
     if (index !== undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
@@ -462,6 +466,7 @@ const useThreadJumpTarget = (o: Options) => {
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
+    bottomFollow,
     cancelThreadBottomSettle,
     o.pendingThreadOpenTick,
     o.scrollRef,
@@ -654,6 +659,10 @@ const useLiveEndAtBottom = (o: Options) => {
  */
 export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControllerInput): void => {
   const options: Options = { ...DEFAULT_BRANCH_OPTIONS, ...rawOptions };
+  const { bottomFollow, focusItem } = options;
+  useLayoutEffect(() => {
+    if (focusItem?.scrollTo) bottomFollow?.disarm();
+  }, [bottomFollow, focusItem]);
   // Before paint.
   const endMarkerOpening = useUnreadMarkerOpening(options);
   useRoomFocusJump(options);

@@ -1,4 +1,5 @@
 import { createElement, useEffect, useReducer, useRef } from 'react';
+import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -53,6 +54,7 @@ type ThreadProps = {
   scroller: ReturnType<typeof fakeThreadScroller>['element'];
   pins: { current: ScrollToBottomState };
   rows: number;
+  bottomFollow?: BottomFollowOwner;
   /** Whether a render shows the session's open as pending. */
   openPending: boolean;
   /** Whether the request that keeps the newest row in view takes over once the reader scrolls. */
@@ -68,6 +70,7 @@ function OpenThread({
   scroller,
   pins,
   rows,
+  bottomFollow,
   openPending,
   followsLatest = false,
   onPort,
@@ -88,6 +91,7 @@ function OpenThread({
     scrollToBottomRef: pins,
     readerScrolledRef,
     onFirstGesture: rerender,
+    bottomFollow,
   });
   useRoomFocusScrollController({
     alive: () => true,
@@ -108,6 +112,7 @@ function OpenThread({
     requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
     cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
     shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
+    bottomFollow,
     threadEventIndexMapRef: { current: new Map() },
     threadEventsLength: rows,
     threadFilteredEvents: [],
@@ -130,7 +135,8 @@ function OpenThread({
     scrollToBottomRef: pins,
     committedView: '!room|$thread|threaded',
     focusItem: undefined,
-    onReaderGesture: gesturePins.onRoomGesture,
+    onReaderGesture: gesturePins.onThreadGesture,
+    bottomFollow,
   });
   return null;
 }
@@ -139,8 +145,16 @@ function OpenThread({
 const openAtLatest = (followsLatest = false) => {
   const { element, fire } = fakeThreadScroller();
   const pins = { current: { count: 0, smooth: false } };
+  const bottomFollow = createBottomFollowOwner(() => pins.current.count);
   const render = (rows: number, openPending: boolean) =>
-    createElement(OpenThread, { scroller: element, pins, rows, openPending, followsLatest });
+    createElement(OpenThread, {
+      scroller: element,
+      pins,
+      rows,
+      openPending,
+      followsLatest,
+      bottomFollow,
+    });
   let renderer: ReactTestRenderer | undefined;
   act(() => {
     renderer = create(render(20, true));
@@ -164,7 +178,7 @@ const openAtLatest = (followsLatest = false) => {
   const followNewRow = () => {
     pins.current.count += 1;
   };
-  return { element, fire, pins, showRows, followNewRow };
+  return { element, fire, pins, showRows, followNewRow, bottomFollow };
 };
 
 describe('useThreadOpenedAtLatest', () => {
@@ -639,7 +653,8 @@ describe('useLatestRowPin in an open thread the reader has scrolled', () => {
   it('keeps the bottom after a send while the rows below grow, until the reader scrolls', () => {
     const thread = scrolledThread();
 
-    // The reader sends at the bottom: the local echo asks once, with a smooth scroll.
+    // The reader sends at the bottom: the local echo arms follow and asks once.
+    thread.bottomFollow.arm('own-send');
     thread.pins.current.count += 1;
     thread.pins.current.smooth = true;
     thread.showRows(21);

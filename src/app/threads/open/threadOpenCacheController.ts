@@ -18,6 +18,7 @@ import {
   isCompleteFetchedThreadSnapshot,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
@@ -99,10 +100,12 @@ export const hydrateThreadFromCache = async (
     snapshotComplete: cachedSnapshotComplete,
     tailLoaded,
   });
+  // An incomplete snapshot can still carry a stale root-start token from an old open.
+  const beforeToken = cachedPage.beforeToken ?? (snapshotComplete ? null : undefined);
   const cacheCoverage = buildThreadCacheCoverage({
     eventCount: cachedEvents.length + (cachedRootMatrixEvent ? 1 : 0),
-    backwardToken: cachedPage.beforeToken,
-    hasMoreBackward: cachedPage.hasMoreBefore || typeof cachedPage.beforeToken === 'string',
+    backwardToken: beforeToken,
+    hasMoreBackward: cachedPage.hasMoreBefore || (snapshotComplete ? false : undefined),
     expectedReplyCount: authoritativeExpectedReplyCount,
     relationSnapshotComplete: cachedRelationSnapshotComplete,
     snapshotComplete,
@@ -115,6 +118,7 @@ export const hydrateThreadFromCache = async (
     });
     return {
       ...cachedPage,
+      beforeToken,
       cacheCoverage,
       expectedReplyCount: authoritativeExpectedReplyCount,
       relationSnapshotComplete: cachedRelationSnapshotComplete,
@@ -141,6 +145,7 @@ export const hydrateThreadFromCache = async (
   // for the repair to become visible. See engine/reconciler.ts.
   return {
     ...cachedPage,
+    beforeToken,
     cacheCoverage,
     expectedReplyCount: authoritativeExpectedReplyCount,
     hydratedEvents: cachedEvents,
@@ -150,7 +155,11 @@ export const hydrateThreadFromCache = async (
     tailLoaded,
   };
 };
-export type ThreadLatestSlice = { events: MatrixEvent[]; hasMoreCachedBack?: boolean };
+export type ThreadLatestSlice = {
+  events: MatrixEvent[];
+  hasMoreCachedBack?: boolean;
+  backwardBoundaryConfirmed?: boolean;
+};
 export const refreshLatestThreadSlice = async (
   {
     mx,
@@ -201,14 +210,18 @@ export const refreshLatestThreadSlice = async (
   const allEvents = getThreadTimelineEvents(currentThread);
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
-  const backwardToken = firstThreadTimeline?.getPaginationToken(Direction.Backward) ?? null;
-  const snapshotComplete = isCompleteFetchedThreadSnapshot(
-    room,
-    expectedThreadId,
-    rootEvent,
-    rootEvent ? [rootEvent, ...allEvents] : allEvents,
-    backwardToken
-  );
+  const backwardToken =
+    firstThreadTimeline?.getPaginationToken(Direction.Backward) ??
+    (hasLoadedFirstThreadPage(currentThread) ? null : undefined);
+  const snapshotComplete =
+    backwardToken !== undefined &&
+    isCompleteFetchedThreadSnapshot(
+      room,
+      expectedThreadId,
+      rootEvent,
+      rootEvent ? [rootEvent, ...allEvents] : allEvents,
+      backwardToken
+    );
 
   if (allEvents.length > 0) {
     saveThreadOpenSeedSnapshot(room, expectedThreadId, allEvents);
@@ -236,5 +249,9 @@ export const refreshLatestThreadSlice = async (
     threadId: expectedThreadId,
     backwardTokenPresent: typeof backwardToken === 'string',
   });
-  return { events: allEvents, hasMoreCachedBack };
+  return {
+    events: allEvents,
+    hasMoreCachedBack,
+    backwardBoundaryConfirmed: backwardToken === null,
+  };
 };

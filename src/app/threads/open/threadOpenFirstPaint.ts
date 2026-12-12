@@ -2,7 +2,10 @@ import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-j
 import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { getAuthoritativeCachedThreadReplyCount } from '../../event-store/cache/threadCacheSnapshot';
+import { hasUnloadedOlderThreadSlice } from '../../event-store/cache/threadCacheCoverage';
+import { getThreadReplyEventsForRoot } from '../../event-store/threads/threadUtils';
+import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import {
   getEventAttachmentOwner,
@@ -30,27 +33,28 @@ const FIRST_PAINT_LONG_TEXT_ROWS = 10;
 /** Do not speculatively retain every parsed sidecar in a large thread. */
 const MAX_WARM_LONG_TEXTS = 32;
 
-const isReplyRow = (mEvent: MatrixEvent, threadId: string): boolean =>
-  !!mEvent.getId() &&
-  mEvent.getId() !== threadId &&
-  !reactionOrEditEvent(mEvent) &&
-  !mEvent.isRedaction();
-
-/**
- * Whether the rows an open could paint now leave out replies the thread is known to have: before
- * its first page, a thread holds its root and the replies sync brought, often only the newest.
- */
-export const threadSeedHasGap = (room: Room, threadId: string, seed: MatrixEvent[]): boolean => {
+/** Whether the seed and SDK slice leave out known replies before the first page. */
+export const threadSeedHasGap = (
+  room: Room,
+  threadId: string,
+  seed: MatrixEvent[],
+  coverage?: ThreadCacheCoverage
+): boolean => {
   const thread = room.getThread(threadId);
-  if (thread && hasLoadedFirstThreadPage(thread)) return false;
-  const root = thread?.rootEvent ?? room.findEventById(threadId);
-  const known = thread?.length || (root ? getKnownThreadReplyCount(root) : undefined) || 0;
-  const replies = new Set(
-    [...seed, ...(thread ? getThreadTimelineEvents(thread) : [])]
-      .filter((mEvent) => isReplyRow(mEvent, threadId))
-      .map((mEvent) => mEvent.getId())
-  );
-  return replies.size < known;
+  return hasUnloadedOlderThreadSlice({
+    coverage,
+    loadedReplyCount: getThreadReplyEventsForRoot(
+      [...seed, ...(thread ? getThreadTimelineEvents(thread) : [])],
+      threadId
+    ).length,
+    expectedReplyCount: getAuthoritativeCachedThreadReplyCount({
+      rootEvent: thread?.rootEvent ?? room.findEventById(threadId),
+      expectedReplyCount: coverage?.expectedReplyCount ?? thread?.length,
+    }),
+    firstPageLoaded: !!thread && hasLoadedFirstThreadPage(thread),
+    loadError: false,
+    targetedOpen: false,
+  });
 };
 
 /** The long texts of the last rows the thread shows, read from their shown versions. */

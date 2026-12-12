@@ -19,12 +19,12 @@ type ThreadEventLike = {
   getSender?(): string | undefined;
   getContent?(): Record<string, unknown>;
   getRelation?(): { rel_type?: string } | null | undefined;
+  isRedaction?(): boolean;
 };
 
 type VisibleThreadEventLike = ThreadEventLike & {
   getType?(): string | undefined;
   isRedacted?(): boolean;
-  isRedaction?(): boolean;
 };
 
 export type VisibleThreadEventCollectionLike = {
@@ -242,7 +242,7 @@ const forEachThreadReplyEvent = <T extends ThreadEventLike>(
     }
     seenEventIds.add(eventId);
 
-    if (!isThreadRelation(event)) return;
+    if (event.isRedaction?.() || !isThreadRelation(event)) return;
     visit(event, threadRootId);
   });
 };

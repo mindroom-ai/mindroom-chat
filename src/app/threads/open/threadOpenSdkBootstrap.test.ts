@@ -1,4 +1,4 @@
-import { MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import { makeEvent, makeRoom } from '../../timeline/test-utils/RoomTimeline.test.shared';
@@ -11,6 +11,65 @@ const flushAsyncWork = async (cycles = 5) => {
 };
 
 describe('runThreadOpenSdkBootstrap', () => {
+  it.each([false, true])(
+    'requests a first page for a tiny live slice (error: %s)',
+    async (offline) => {
+      const root = makeEvent('$root', { isThreadRoot: true });
+      const replies = Array.from({ length: 8 }, (_, index) =>
+        makeEvent(`$reply-${index}`, {
+          relation: { rel_type: 'm.thread', event_id: '$root' },
+          threadRootId: '$root',
+        })
+      );
+      const timeline = {
+        getEvents: () => replies,
+        getNeighbouringTimeline: () => null,
+        getPaginationToken: (direction: Direction) =>
+          direction === Direction.Backward ? null : undefined,
+        setPaginationToken: vi.fn(),
+      };
+      const thread = {
+        id: '$root',
+        rootEvent: root,
+        events: replies,
+        length: 80,
+        initialEventsFetched: false,
+        initialize: () => undefined,
+        getUnfilteredTimelineSet: () => ({
+          getLiveTimeline: () => timeline,
+          getTimelines: () => [timeline],
+        }),
+      };
+      const room = makeRoom({ liveEvents: [root], threads: [thread] });
+      const paginateEventTimeline = offline
+        ? vi.fn().mockRejectedValue(new Error('offline'))
+        : vi.fn().mockResolvedValue(false);
+      const persistThreadEventCache = vi.fn();
+      const onBootstrap = vi.fn();
+      expect(
+        await runThreadOpenSdkBootstrap({
+          debugTraceId: undefined,
+          isMounted: () => true,
+          mx: { paginateEventTimeline } as never,
+          room: room as never,
+          threadId: '$root',
+          persistThreadEventCache,
+          pinThreadToBottomOnOpen: vi.fn(),
+          setSupplementalThreadEvents: vi.fn(),
+          onBootstrap,
+          shouldScrollToLatestOnOpen: true,
+        })
+      ).toBe(!offline);
+      expect(paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(timeline, { backwards: true });
+      if (offline) {
+        expect(onBootstrap).toHaveBeenCalledWith({ kind: 'load-error' });
+        expect(persistThreadEventCache).not.toHaveBeenCalled();
+      } else
+        expect(persistThreadEventCache).toHaveBeenCalledWith('$root', replies, root, undefined);
+      expect(timeline.setPaginationToken).not.toHaveBeenCalled();
+    }
+  );
+
   it('loads replies through relations without a context request when only the root is loaded', async () => {
     const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
     const reply = makeEvent('$reply', {

@@ -1,8 +1,8 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 
 vi.mock('../ui/disclosureReveal', () => ({
@@ -42,6 +42,7 @@ describe('useFollowContentGrowth', () => {
   const content = {} as HTMLElement;
   let scroller: ReturnType<typeof createScroller>;
   let liveReplies: LiveReplyStore;
+  let bottomFollow: ReturnType<typeof createBottomFollowOwner>;
   let seq: number;
   const atLiveEndRef = { current: true };
   let pendingShrink = 0;
@@ -62,19 +63,19 @@ describe('useFollowContentGrowth', () => {
     vi.mocked(isDisclosureRevealActive).mockReturnValue(false);
     scroller = createScroller();
     liveReplies = new LiveReplyStore();
+    bottomFollow = createBottomFollowOwner();
     seq = 0;
     pendingShrink = 0;
     atLiveEndRef.current = true;
-    // The timeline's live reading of its viewport bottom.
-    const isViewportAtBottomNow = () => isScrollNearBottom(scroller);
     const contentRef = { current: content };
     function Harness() {
       useTimelineLiveEnd({
         scrollElement: scroller as unknown as HTMLElement,
         contentRef,
-        isViewportAtBottomNow,
         atLiveEndRef,
+        bottomFollow,
         liveReplies,
+        matchesReply: (id) => id === '$reply',
         roomId: ROOM,
         pendingListShrinkPx: () => pendingShrink,
       });
@@ -92,12 +93,12 @@ describe('useFollowContentGrowth', () => {
     vi.unstubAllGlobals();
   });
 
-  const applyFrame = (roomId = ROOM) => {
+  const applyFrame = (roomId = ROOM, reply = '$reply') => {
     liveReplies.ingest(
       roomId,
       '@agent:example',
       {
-        reply: '$reply',
+        reply,
         sid: '1761858000123-0a1b2c3d',
         seq,
         snapshot: {
@@ -208,6 +209,35 @@ describe('useFollowContentGrowth', () => {
 
     expect(scroller.scrollTo).not.toHaveBeenCalled();
     expect(scroller.scrollTop).toBe(600);
+  });
+
+  it.each([30, 60, 85, 140])(
+    'does not follow a framed resize when the reader leaves a %dpx gap',
+    (gap) => {
+      scroller.scrollTop -= gap;
+      scroller.scroll();
+      grow(120);
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      expect(scroller.scrollTop).toBe(600 - gap);
+    }
+  );
+
+  it('keeps following the durable growth of an explicit own send, until takeover', () => {
+    scroller.scrollTop = 540;
+    scroller.scroll();
+    bottomFollow.arm('own-send');
+    grow(80);
+    grow(100, { frame: false });
+    expect(scroller.scrollTop).toBe(780);
+    bottomFollow.disarm();
+    grow(100);
+    expect(scroller.scrollTop).toBe(780);
+  });
+
+  it('does not follow growth after a frame for another thread in the same room', () => {
+    applyFrame(ROOM, '$other-reply');
+    grow(80, { frame: false });
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
   });
 
   it('does not follow growth after a live frame in another room', () => {

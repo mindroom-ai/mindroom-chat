@@ -73,10 +73,35 @@ export const isCompleteThreadCacheCoverage = ({
   coverage.tailLoaded &&
   hasThreadCacheKnownBackwardStart(coverage);
 
+export const hasUnloadedOlderThreadSlice = ({
+  coverage,
+  loadedReplyCount,
+  expectedReplyCount,
+  firstPageLoaded,
+  loadError,
+  targetedOpen,
+}: {
+  coverage?: ThreadCacheCoverage;
+  loadedReplyCount: number;
+  expectedReplyCount?: number;
+  firstPageLoaded: boolean;
+  loadError: boolean;
+  targetedOpen: boolean;
+}): boolean =>
+  !loadError &&
+  !targetedOpen &&
+  !firstPageLoaded &&
+  !(coverage && hasThreadCacheKnownBackwardStart(coverage)) &&
+  typeof expectedReplyCount === 'number' &&
+  expectedReplyCount > 0 &&
+  loadedReplyCount < expectedReplyCount;
+
 export const shouldShowThreadLoadOlderFromCoverage = ({
   coverage,
   sdkHasBackwardToken,
+  unloadedOlderSlice = false,
 }: {
   coverage: ThreadCacheCoverage;
   sdkHasBackwardToken: boolean;
-}): boolean => sdkHasBackwardToken || hasThreadCacheBackwardGap(coverage);
+  unloadedOlderSlice?: boolean;
+}): boolean => sdkHasBackwardToken || hasThreadCacheBackwardGap(coverage) || unloadedOlderSlice;

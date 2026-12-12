@@ -1,5 +1,5 @@
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 
 type VirtualItemKey = VirtualItem['key'];
 type RowMeasurement = Pick<VirtualItem, 'key' | 'index' | 'start' | 'end' | 'size'>;
@@ -209,11 +209,14 @@ export function captureWidthReflowSession({
   holdOffset = 0,
   scrollHeight,
   clientHeight: preClientHeight,
-  wasNearBottom = isScrollNearBottom({
-    scrollTop: preScrollTop,
-    scrollHeight,
-    clientHeight: preClientHeight,
-  }),
+  wasNearBottom = isAtLatestEdge(
+    {
+      scrollTop: preScrollTop,
+      scrollHeight,
+      clientHeight: preClientHeight,
+    },
+    latestAtTop
+  ),
   listTop,
   headerInset,
 }: ScrollGeometry & {
@@ -249,7 +252,7 @@ export function captureWidthReflowSession({
   }
   // On a short scrollable list, zero is the start even inside the bottom-follow threshold.
   const wasAtStart = preScrollTop <= 0 && scrollHeight > preClientHeight;
-  const atLiveEnd = latestAtTop ? preScrollTop <= 1 : wasNearBottom && !wasAtStart;
+  const atLiveEnd = wasNearBottom && (latestAtTop || !wasAtStart);
   if (atLiveEnd) return { kind: 'live-end', settled: false };
   if (preScrollTop <= 0) return { kind: 'start', settled: false };
   const logicalTop = preScrollTop + holdOffset;

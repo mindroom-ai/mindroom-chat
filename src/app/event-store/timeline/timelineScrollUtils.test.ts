@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getEventElementById,
+  isAtLatestEdge,
   isScrollNearBottom,
   isTimelineAtLiveEnd,
   shouldAutoScrollThreadOnLiveEvent,
@@ -77,6 +78,38 @@ describe('isScrollNearBottom', () => {
       })
     ).toBe(false);
   });
+});
+
+it.each([false, true])(
+  'uses a 2px follow edge independently of UI proximity (latest at top: %s)',
+  (reverse) => {
+    for (const gap of [0, 2, 3, 30, 60, 85, 96, 140]) {
+      const scroll = {
+        scrollHeight: 1000,
+        scrollTop: reverse ? gap : 600 - gap,
+        clientHeight: 400,
+      };
+      expect(isAtLatestEdge(scroll, reverse)).toBe(gap <= 2);
+      if (!reverse) expect(isScrollNearBottom(scroll)).toBe(gap <= 96);
+    }
+  }
+);
+
+it('reads latest-edge geometry from prototype accessors, as on a real scroll element', () => {
+  class ScrollArea {
+    get scrollHeight() {
+      return 1000;
+    }
+
+    get clientHeight() {
+      return 400;
+    }
+
+    get scrollTop() {
+      return 600;
+    }
+  }
+  expect(isAtLatestEdge(new ScrollArea())).toBe(true);
 });
 
 describe('shouldAutoScrollThreadOnLiveEvent', () => {

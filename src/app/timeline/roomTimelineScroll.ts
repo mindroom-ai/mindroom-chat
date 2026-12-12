@@ -1,3 +1,4 @@
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -233,6 +234,7 @@ export const useGestureBottomPins = ({
   readerScrolledRef,
   onFirstGesture,
   onThreadTakeover,
+  bottomFollow,
 }: {
   backController?: ThreadBackPaginationController;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
@@ -242,11 +244,13 @@ export const useGestureBottomPins = ({
   onFirstGesture: () => void;
   /** Cancels any active programmatic scroll when the reader gestures in a thread. */
   onThreadTakeover?: () => void;
+  bottomFollow?: BottomFollowOwner;
 }) => {
   // The request count when the reader last touched, scrolled or pressed a key.
   const countAtGestureRef = useRef<number | undefined>(undefined);
   const onThreadTakeoverRef = useLatestRef(onThreadTakeover);
   const onThreadGesture = useCallback(() => {
+    bottomFollow?.disarm();
     onThreadTakeoverRef.current?.();
     const { count } = scrollToBottomRef.current;
     backController?.cancelOpenBottomPin(count);
@@ -254,7 +258,14 @@ export const useGestureBottomPins = ({
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
-  }, [backController, onFirstGesture, onThreadTakeoverRef, readerScrolledRef, scrollToBottomRef]);
+  }, [
+    backController,
+    bottomFollow,
+    onFirstGesture,
+    onThreadTakeoverRef,
+    readerScrolledRef,
+    scrollToBottomRef,
+  ]);
   /** The room rows' gestures (`useTimelineLiveEnd`), which have no opening pin to end. */
   const onRoomGesture = useCallback(() => {
     countAtGestureRef.current = scrollToBottomRef.current.count;

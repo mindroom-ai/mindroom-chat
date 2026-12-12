@@ -1,5 +1,6 @@
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
+import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
 
 export type ThreadRoute = Readonly<{ roomId: string; threadId?: string; eventId?: string }>;
@@ -22,7 +23,16 @@ export type ThreadSessionSnapshot = Readonly<{
     firstPaintHeld: boolean;
     editResetEpoch: number;
   }>;
-  history: Readonly<{ hasMoreCachedBack: boolean; tailLoaded: boolean }>;
+  history: Readonly<{
+    hasMoreCachedBack: boolean;
+    /** Additional rows in IndexedDB, not merely a server cursor stored there. */
+    hasOlderCachedPages: boolean;
+    tailLoaded: boolean;
+    backwardBoundaryConfirmed: boolean;
+    loadError: boolean;
+    initialBackwardLoading: boolean;
+    cacheCoverage?: ThreadCacheCoverage;
+  }>;
   timelineRevision: number;
   targetRevision: number;
 }>;
@@ -69,8 +79,14 @@ export type ThreadOpenRuntime = {
   onThreadLoadError?: (threadId: string) => void;
 };
 export type ThreadPageCommit =
-  | { kind: 'back-cache'; events: MatrixEvent[]; hasMoreCachedBack: boolean }
-  | { kind: 'back-network'; hasMoreCachedBack: boolean }
+  | {
+      kind: 'back-cache';
+      events: MatrixEvent[];
+      hasMoreCachedBack: boolean;
+      hasOlderCachedPages: boolean;
+      backwardBoundaryConfirmed?: boolean;
+    }
+  | { kind: 'back-network'; hasMoreCachedBack: boolean; backwardBoundaryConfirmed?: boolean }
   | { kind: 'front-network'; tailLoaded: boolean };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;

@@ -219,6 +219,23 @@ describe('LiveReplyStore', () => {
     expect(store.frameCount('!quiet:example')).toBe(0);
   });
 
+  it('reports only applied frames for replies drawn by the surface', () => {
+    const matchesReply = (id: string) => id === REPLY;
+    store.ingest(ROOM, AGENT, snapshot(0, 'Placeholder'), 1000);
+    store.ingest(ROOM, AGENT, { ...snapshot(0, 'Neighbor'), reply: '$neighbor' }, 1000);
+    store.ingest('!other:example', AGENT, snapshot(0, 'Other room'), 1000);
+    store.ingest(ROOM, AGENT, snapshot(0, 'Duplicate'), 1100);
+    expect(store.frameCountFor(ROOM)).toBe(2);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(1);
+    store.ingest(ROOM, AGENT, snapshot(1, 'New frame'), 1200);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(3);
+    store.drop(ROOM, REPLY);
+    expect(store.get(ROOM, REPLY)).toBeUndefined();
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(3);
+    vi.advanceTimersByTime(LIVE_REPLY_FRESHNESS_MS);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(0);
+  });
+
   it('expires an entry after its last frame and tells subscribers', () => {
     const listener = vi.fn();
     store.subscribe(ROOM, REPLY, listener);

@@ -4,11 +4,43 @@ import {
   hasThreadCacheBackwardGap,
   hasThreadCacheKnownBackwardStart,
   hasUsableThreadCacheSnapshot,
+  hasUnloadedOlderThreadSlice,
   isCompleteThreadCacheCoverage,
   shouldShowThreadLoadOlderFromCoverage,
 } from './threadCacheCoverage';
 
 describe('threadCacheCoverage', () => {
+  it.each([
+    ['tiny sync slice', {}, true],
+    ['all replies present', { loadedReplyCount: 80 }, false],
+    ['complete including redacted or silent replies', { firstPageLoaded: true }, false],
+    ['empty', { expectedReplyCount: 0, loadedReplyCount: 0 }, false],
+    ['unknown count', { expectedReplyCount: undefined }, false],
+    ['offline', { loadError: true }, false],
+    ['targeted', { targetedOpen: true }, false],
+    [
+      'known cache start',
+      { coverage: buildThreadCacheCoverage({ eventCount: 8, backwardToken: null }) },
+      false,
+    ],
+  ] as const)('infers older replies only with positive evidence: %s', (_name, override, wanted) => {
+    const unloadedOlderSlice = hasUnloadedOlderThreadSlice({
+      loadedReplyCount: 8,
+      expectedReplyCount: 80,
+      firstPageLoaded: false,
+      loadError: false,
+      targetedOpen: false,
+      ...override,
+    });
+    expect(
+      shouldShowThreadLoadOlderFromCoverage({
+        coverage: buildThreadCacheCoverage({ eventCount: 8 }),
+        sdkHasBackwardToken: false,
+        unloadedOlderSlice,
+      })
+    ).toBe(wanted);
+  });
+
   it('treats a string backward token as an older-message gap', () => {
     const coverage = buildThreadCacheCoverage({
       eventCount: 3,

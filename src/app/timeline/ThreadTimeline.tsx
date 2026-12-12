@@ -78,12 +78,14 @@ import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
   getEventElementById,
-  isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import {
+  eventBelongsToThread,
+  getThreadReplyEventsForRoot,
+} from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
@@ -112,7 +114,7 @@ import {
 } from './useThreadTurnFolds';
 import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
 import { columnWrapCharsForWidth } from './timelineRowEstimate';
-import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
+import { showThreadLoadOlderMessages } from './roomTimelineWindowController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './timelineScrollLedgerController';
 import {
   focusReplyAboveTarget,
@@ -247,20 +249,39 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   // Scroll setup installs useFooterBottomPin BEFORE useTimelineScrollLedgerController.
   const scroll = useTimelineScrollSetup();
-  const { scrollRef, contentRef, scrollElement, getScrollElement, scrollToBottomRef } = scroll;
+  const {
+    scrollRef,
+    contentRef,
+    scrollElement,
+    getScrollElement,
+    scrollToBottomRef,
+    bottomFollow,
+  } = scroll;
+  const beginHistoryRead = useCallback(() => {
+    bottomFollow.disarm();
+    onPrependBegin();
+  }, [bottomFollow, onPrependBegin]);
   const prependViewport = useThreadPrependViewport({
     controller: backController,
     scrollRef,
-    onBegin: onPrependBegin,
+    onBegin: beginHistoryRead,
   });
-  const showThreadLoadOlder = useThreadLoadOlderMessages({
-    canPaginateThreadBack: threadState.canPaginateThreadBack,
-    lastThreadBackwardPaginationToken: threadState.threadBackwardPaginationToken,
-    threadEventsLength: ownThreadEvents.length,
-    threadHasMoreCachedBack,
-    threadTailLoaded,
+  const ownReplies = useMemo(
+    () => getThreadReplyEventsForRoot(ownThreadEvents, threadId),
+    [ownThreadEvents, threadId]
+  );
+  const showThreadLoadOlder = showThreadLoadOlderMessages({
+    token: threadState.threadBackwardPaginationToken,
+    history: session.snapshot.history,
+    thread: threadState.thread,
+    liveRoot: liveThreadRoot,
+    cachedRoot: cachedThreadRoot,
+    loadedReplyCount: ownReplies.length,
+    targetedOpen: !!eventId,
   });
-  const threadLeadingOffset = showThreadLoadOlder ? 1 : 0;
+  const ownRootIndex = threadEventIndexMap.get(threadId) ?? -1;
+  const threadLeadingOffset = showThreadLoadOlder && ownRootIndex < 0 ? 1 : 0;
+  const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
   const openAtLatest = useThreadOpenedAtLatest(viewKey, session.snapshot.open.latestPending);
@@ -330,7 +351,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         },
         resetAfterLeave: () => backController.reset(),
         requestLatestPin: () => {
-          if (backController.requestOpenBottomPin(scrollToBottomRef)) pinnedAtLatest();
+          if (backController.requestOpenBottomPin(scrollToBottomRef)) {
+            bottomFollow.arm();
+            pinnedAtLatest();
+          }
         },
       },
       debugTraceId: threadDebugTraceId,
@@ -339,6 +363,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [
       backController,
       beginThreadCacheWrite,
+      bottomFollow,
       engine.scheduler,
       mx,
       onThreadLoadErrorRef,
@@ -849,6 +874,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pinnedIds: pinnedRowIds,
     backgroundState,
   });
+  const closedBreakKeys = useMemo(
+    () => new Set([...turnFolds.view.breaks].flatMap(([key, { open }]) => (open ? [] : [key]))),
+    [turnFolds.view.breaks]
+  );
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -913,6 +942,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       compactLayout: env.compactLayout,
       threadEvents,
       hasThreadLoadOlder: showThreadLoadOlder,
+      ownRootIndex,
       turnFolds: turnFolds.view,
       silentRuns,
       hiddenIds: threadHiddenIds,
@@ -931,6 +961,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     feature.showUrlPreview,
     mx,
     pasteAttachments.byCaption,
+    ownRootIndex,
     rowDataRevision,
     timelineSetForRow,
     showThreadLoadOlder,
@@ -950,7 +981,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomId: room.roomId,
     threadId,
     opensAtLatest,
-    pinThreadLeadingItem: showThreadLoadOlder,
+    suspendThreadHistoryAnchor:
+      (opensAtLatest && !threadUserScrolled) ||
+      !!focusItem?.scrollTo ||
+      !!session.targets.getPending(),
+    foldedRowKeys: threadHiddenIds,
+    closedBreakKeys,
+    explicitFoldIntent: turnFolds.foldIntent,
+    inlineBoundaryKey: showThreadLoadOlder && ownRootIndex >= 0 ? threadId : undefined,
+    pinThreadLeadingItem: threadLeadingOffset > 0,
     minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
@@ -991,36 +1030,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEventIndexMapRef,
     threadLeadingOffsetRef,
   });
-  const cancelThreadBottomSettle = useCallback(
-    () => backController.suppressOpenBottomPin(),
-    [backController]
-  );
-  const requestThreadOpenBottomPin = useCallback(
-    () => backController.requestOpenBottomPin(scrollToBottomRef),
-    [backController, scrollToBottomRef]
-  );
+  const cancelThreadBottomSettle = useCallback(() => {
+    bottomFollow.disarm();
+    backController.suppressOpenBottomPin();
+  }, [backController, bottomFollow]);
+  const requestThreadOpenBottomPin = useCallback(() => {
+    if (!backController.requestOpenBottomPin(scrollToBottomRef)) return false;
+    bottomFollow.arm();
+    return true;
+  }, [backController, bottomFollow, scrollToBottomRef]);
   const requestBottomPinAfterEdit = useCallback(() => {
-    const element = scrollRef.current;
-    if (!atLiveEndRef.current || !element) return;
-    // Use fresh DOM geometry (ISSUE-031). Opening pins can still be canceled before commit.
-    if (!backController.isOpenBottomPinSuppressed()) {
-      if (isScrollNearBottom(element)) requestThreadOpenBottomPin();
-    } else if (
-      element.scrollHeight - element.scrollTop - element.clientHeight <= 1 &&
-      readVirtualizerHoldOffset(virtualizerRef.current) === 0 &&
-      canWriteScroll(virtualizerRef.current)
-    ) {
-      scrollToBottomRef.current.count += 1;
-      scrollToBottomRef.current.smooth = false;
-    }
-  }, [
-    atLiveEndRef,
-    backController,
-    requestThreadOpenBottomPin,
-    scrollRef,
-    scrollToBottomRef,
-    virtualizerRef,
-  ]);
+    if (!atLiveEndRef.current || !bottomFollow.isFollowing(scrollRef.current)) return;
+    if (
+      readVirtualizerHoldOffset(virtualizerRef.current) !== 0 ||
+      !canWriteScroll(virtualizerRef.current)
+    )
+      return;
+    scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
+  }, [atLiveEndRef, bottomFollow, scrollRef, scrollToBottomRef, virtualizerRef]);
   const scrollThreadToEnd = useCallback(
     (smooth = false) => {
       clearHoldOffset();
@@ -1140,7 +1167,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
   });
 
-  const { handleJumpToLatestTap, handleOpenReply, isViewportAtBottomNow } = useTimelineNavReceipts(
+  const { handleJumpToLatestTap, handleOpenReply } = useTimelineNavReceipts(
     env,
     room,
     scroll,
@@ -1218,6 +1245,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     notifyThreadEventsChanged: notifyEventsChanged,
     setTimeline: forceDataRender,
     threadEventIndexMapRef: ownThreadEventIndexMapRef,
+    newestRenderedThreadTs: ownReplies.at(-1)?.getTs(),
+    bottomFollow,
     threadId,
     timelineAtLiveEnd,
   });
@@ -1300,7 +1329,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollElement,
     virtualizerRef,
     threadId,
-    paginatingBack: threadPaginatingBack,
+    paginatingBack: threadPaginatingBack || initialBackwardLoading,
     showLoadOlder: showThreadLoadOlder,
     hasUserScrollIntent: threadUserScrolled && !find.open,
     leadingOffset: threadLeadingOffset,
@@ -1334,7 +1363,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
-    isViewportAtBottomNow,
+    onReaderGesture: gesturePins.onThreadGesture,
+    matchesReply: (id) =>
+      ownThreadEventIndexMapRef.current.has(id) ||
+      room.findEventById(id)?.threadRootId === threadId,
     atLiveEndRef,
   });
 
@@ -1462,9 +1494,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       tiles={{
         threadId,
         threadEvents,
+        ownRootIndex,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine
-            paginatingBack={threadPaginatingBack}
+            paginatingBack={threadPaginatingBack || initialBackwardLoading}
             onLoadOlder={handleLoadOlderThread}
           />
         ) : undefined,

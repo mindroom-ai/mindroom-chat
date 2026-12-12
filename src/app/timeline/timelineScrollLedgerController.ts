@@ -30,6 +30,7 @@ import {
   measureMountedRows,
 } from './batchedMeasurementRef';
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
+import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
@@ -44,6 +45,7 @@ export type { WidthReflowControl } from './useWidthReflowAnchor';
 export { canWriteScroll, readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
+const EMPTY_KEYS: ReadonlySet<VirtualItemKey> = new Set();
 
 type RowReport = {
   fromObserver: boolean;
@@ -72,11 +74,17 @@ export type TimelineScrollLedgerControllerOptions = {
   getScrollElement: () => HTMLDivElement | null;
   itemCount: number;
   widthReflowRef?: RefObject<WidthReflowControl>;
+  bottomFollow?: Parameters<typeof useWidthReflowAnchor>[0]['bottomFollow'];
   /** Whether the room's newest row sits at index 0 (Threads view sorted newest-first). */
   latestAtTop?: boolean;
   roomId: string;
   threadId?: string;
   opensAtLatest?: boolean;
+  suspendThreadHistoryAnchor?: boolean;
+  foldedRowKeys?: ReadonlySet<VirtualItemKey>;
+  closedBreakKeys?: ReadonlySet<VirtualItemKey>;
+  explicitFoldIntent?: object;
+  inlineBoundaryKey?: VirtualItemKey;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
   /** Skip leading controls when pinning a text selection. */
@@ -147,12 +155,18 @@ export const useTimelineScrollLedgerController = ({
   roomId,
   threadId,
   opensAtLatest = false,
+  suspendThreadHistoryAnchor = opensAtLatest,
+  foldedRowKeys = EMPTY_KEYS,
+  closedBreakKeys = EMPTY_KEYS,
+  explicitFoldIntent,
+  inlineBoundaryKey,
   pinThreadLeadingItem = false,
   minSelectableIndex = pinThreadLeadingItem ? 1 : 0,
   anchorSkipLeading = 0,
   canLoadOlder = false,
   automaticFill,
   widthReflowRef,
+  bottomFollow,
 }: TimelineScrollLedgerControllerOptions): TimelineScrollLedgerController => {
   const virtualInnerRef = useRef<HTMLDivElement>(null);
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
@@ -168,6 +182,7 @@ export const useTimelineScrollLedgerController = ({
     latestAtTop,
     resettingView,
     widthReflowRef,
+    bottomFollow,
     requestCommit,
   });
   // Pricing for newest-first Threads-view reorders uses the previous committed cache.
@@ -363,13 +378,95 @@ export const useTimelineScrollLedgerController = ({
     itemCount > 0 &&
     previousOptions.getItemKey(0) === getItemKey(0) &&
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
+  const committedFolds = useRef({
+    foldedRowKeys,
+    closedBreakKeys,
+    explicitFoldIntent,
+    inlineBoundaryKey,
+  });
+  const survivorAnchorKeyRef = useRef<VirtualItemKey>(undefined);
+  const before = committedFolds.current;
+  const explicitToggle = before.explicitFoldIntent !== explicitFoldIntent;
+  const boundaryChanged = before.inlineBoundaryKey !== inlineBoundaryKey;
+  const prev = virtualizerRef.current;
+  const staleKeys = new Set<VirtualItemKey>();
+  let survivingAnchor:
+    { key: VirtualItemKey; oldStart: number; anchorOffset: number; baseOffset: number } | undefined;
+  let replaceCoreAnchor = false;
+  if (
+    threadId &&
+    !reflowRebuild &&
+    !resettingView &&
+    !suspendThreadHistoryAnchor &&
+    !explicitToggle &&
+    prev?.measurementsCache.length &&
+    (prev.options.getItemKey !== getItemKey ||
+      prev.options.count !== itemCount ||
+      boundaryChanged ||
+      before.foldedRowKeys !== foldedRowKeys ||
+      before.closedBreakKeys !== closedBreakKeys)
+  ) {
+    const cached = prev.itemSizeCache;
+    for (const key of foldedRowKeys)
+      if (cached.has(key) && cached.get(key) !== 0) staleKeys.add(key);
+    for (const key of before.foldedRowKeys)
+      if (!foldedRowKeys.has(key) && cached.get(key) === 0) staleKeys.add(key);
+    for (const key of closedBreakKeys)
+      if (!before.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
+    for (const key of before.closedBreakKeys)
+      if (!closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
+    if (boundaryChanged) {
+      for (const key of [before.inlineBoundaryKey, inlineBoundaryKey]) {
+        if (key !== undefined && cached.has(key)) staleKeys.add(key);
+      }
+    }
+    const el = prev.scrollElement;
+    const baseOffset = prev.scrollOffset ?? el?.scrollTop ?? 0;
+    const first = prev.getVirtualItemForOffset(baseOffset);
+    const measurements = prev.measurementsCache;
+    const keys = new Set(Array.from({ length: itemCount }, (_, index) => getItemKey(index)));
+    const collapsing = (key: VirtualItemKey) =>
+      !keys.has(key) ||
+      foldedRowKeys.has(key) ||
+      (closedBreakKeys.has(key) && !before.closedBreakKeys.has(key));
+    // Match core's leading-prefix exceptions: a tall root is reading material, and an
+    // underfilled stub has no displaced reading position to recover.
+    const underfilled =
+      el &&
+      el.clientHeight > 0 &&
+      el.scrollHeight <= el.clientHeight &&
+      (measurements.at(-1)?.end ?? 0) <= el.clientHeight + 0.5 &&
+      readVirtualizerHoldOffset(prev) === 0;
+    let index = first?.index ?? 0;
+    while (
+      !underfilled &&
+      index < anchorSkipLeading &&
+      measurements[index]?.key === getItemKey(index) &&
+      (measurements[index + 1]?.start ?? Infinity) < baseOffset + (el?.clientHeight ?? 0) / 2
+    )
+      index += 1;
+    const defaultAnchor = measurements[index];
+    for (; index < measurements.length; index += 1) {
+      const { key, start, size } = measurements[index]!;
+      if (!size || collapsing(key)) continue;
+      survivingAnchor = { key, oldStart: start, anchorOffset: baseOffset - start, baseOffset };
+      break;
+    }
+    replaceCoreAnchor =
+      !!survivingAnchor &&
+      (staleKeys.size > 0 || (!!defaultAnchor && collapsing(defaultAnchor.key)));
+  }
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
     estimateSize,
     overscan: 10,
     ...(anchorToEnd
-      ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
+      ? {
+          anchorTo: reflowRebuild || replaceCoreAnchor ? 'start' : 'end',
+          scrollEndThreshold: -1,
+          anchorSkipLeading,
+        }
       : {}),
     rangeExtractor,
     ...(opensAtLatest && itemCount > 0
@@ -390,6 +487,62 @@ export const useTimelineScrollLedgerController = ({
     getItemKey,
   });
   virtualizerRef.current = virtualizer;
+  const internal = asInternals(virtualizer)!;
+  if (staleKeys.size && internal.itemSizeCacheVersion !== undefined) {
+    for (const key of staleKeys) virtualizer.itemSizeCache.delete(key);
+    internal.pendingMin = 0;
+    internal.itemSizeCacheVersion += 1;
+  }
+  if (replaceCoreAnchor && survivingAnchor) {
+    const { key, oldStart, baseOffset, anchorOffset } = survivingAnchor;
+    const anchor = internal.getMeasurements?.().find((item) => item.key === key);
+    if (anchor) {
+      survivorAnchorKeyRef.current = key;
+      const newOffset = Math.max(0, anchor.start + anchorOffset);
+      const delta = newOffset - baseOffset;
+      if (anchor.start !== oldStart && delta !== 0) {
+        if (canWriteScroll(virtualizer) && readVirtualizerHoldOffset(virtualizer) === 0) {
+          virtualizer.scrollOffset = newOffset;
+          internal.pendingScrollAnchor = { kind: 'anchor', delta };
+        } else internal.applyScrollAdjustment?.(delta);
+      }
+    }
+  }
+  useLayoutEffect(() => {
+    committedFolds.current = {
+      foldedRowKeys,
+      closedBreakKeys,
+      explicitFoldIntent,
+      inlineBoundaryKey,
+    };
+  });
+  useLayoutEffect(() => {
+    if (survivorAnchorKeyRef.current === undefined) return undefined;
+    // First paint and its ResizeObserver cascade can still measure prepended rows.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        survivorAnchorKeyRef.current = undefined;
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  useEffect(() => {
+    const element = getScrollElement();
+    if (!threadId || !element) return undefined;
+    const clear = () => {
+      survivorAnchorKeyRef.current = undefined;
+    };
+    const onScroll = () => {
+      if (asInternals(virtualizer)?._liveClassificationOffset?.() != null) clear();
+    };
+    for (const name of READER_INTENT_EVENTS)
+      element.addEventListener(name, clear, { passive: true });
+    element.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      for (const name of READER_INTENT_EVENTS) element.removeEventListener(name, clear);
+      element.removeEventListener('scroll', onScroll, true);
+    };
+  }, [getScrollElement, threadId, virtualizer]);
   const reflowPlan = plan(
     virtualizer,
     !(unrenderedInRowReportRef.current || rowReportRef.current.held) || unrenderedRewrapRef.current
@@ -589,6 +742,8 @@ export const useTimelineScrollLedgerController = ({
 
   // Configure only the committed virtualizer; abandoned renders must not mutate it.
   useInsertionEffect(() => {
+    if (resettingView || explicitToggle || suspendThreadHistoryAnchor)
+      survivorAnchorKeyRef.current = undefined;
     if (resettingView) {
       viewKeyRef.current = viewKey;
       roomLedgerAnchorRef.current = undefined;
@@ -623,9 +778,14 @@ export const useTimelineScrollLedgerController = ({
         if (fromObserver) tx.visibleInset = { scroll: scrollElement, top: visibleTop };
         foldOffset += visibleTop - listTop;
       }
-      const above = instance.itemSizeCache?.has(item.key)
-        ? item.end <= foldOffset
-        : item.start < foldOffset;
+      const survivor = survivorAnchorKeyRef.current;
+      const survivorIndex =
+        survivor === undefined
+          ? -1
+          : instance.measurementsCache.findIndex((row) => row.key === survivor);
+      const above =
+        item.index < survivorIndex ||
+        (instance.itemSizeCache?.has(item.key) ? item.end <= foldOffset : item.start < foldOffset);
       if (above) {
         if (delta < 0) measurementCorrectionPxRef.current += delta;
         if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;
@@ -672,7 +832,17 @@ export const useTimelineScrollLedgerController = ({
       if (rewrapped || (item.index ?? itemCount) < itemCount - 1) renderRowMoveBeforePaint();
       return false;
     };
-  }, [itemCount, reflow, renderRowMoveBeforePaint, resettingView, threadId, viewKey, virtualizer]);
+  }, [
+    explicitToggle,
+    itemCount,
+    reflow,
+    renderRowMoveBeforePaint,
+    resettingView,
+    suspendThreadHistoryAnchor,
+    threadId,
+    viewKey,
+    virtualizer,
+  ]);
 
   return {
     holdThreadBannerResize,

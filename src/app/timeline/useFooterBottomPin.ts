@@ -1,13 +1,7 @@
 import { type RefObject, useLayoutEffect } from 'react';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import type { WidthReflowControl } from './useWidthReflowAnchor';
-
-const nearBottom = (scroll: HTMLElement) =>
-  isScrollNearBottom({
-    scrollHeight: scroll.scrollHeight,
-    scrollTop: scroll.scrollTop,
-    clientHeight: scroll.clientHeight,
-  });
 
 /**
  * Keeps a reader at the bottom there while the composer grows and while the scroll area changes
@@ -23,30 +17,42 @@ export function useFooterBottomPin(
   scroll: HTMLElement | null,
   probeRef: RefObject<HTMLElement | null>,
   followLatestRows: () => void,
-  widthReflowRef?: RefObject<WidthReflowControl>
+  widthReflowRef?: RefObject<WidthReflowControl>,
+  bottomFollow?: BottomFollowOwner,
+  latestAtTop = false
 ): void {
   useLayoutEffect(() => {
     const probe = probeRef.current;
-    if (!scroll || !probe || typeof ResizeObserver === 'undefined') return undefined;
+    if (latestAtTop || !scroll || !probe || typeof ResizeObserver === 'undefined') return undefined;
     const reflow = widthReflowRef?.current;
     let inset = probe.offsetHeight;
     let viewHeight = scroll.clientHeight;
     let viewWidth = scroll.getBoundingClientRect().width;
     // Read before the sizes change: once they have, the gap they open is not the reader's.
-    let readerAtBottom = nearBottom(scroll);
+    let geometry = {
+      scrollTop: scroll.scrollTop,
+      scrollHeight: scroll.scrollHeight,
+      clientHeight: viewHeight,
+    };
+    const capture = () => {
+      geometry = {
+        scrollTop: scroll.scrollTop,
+        scrollHeight: scroll.scrollHeight,
+        clientHeight: scroll.clientHeight,
+      };
+    };
+    const follows = () => bottomFollow?.isFollowing(geometry) ?? isAtLatestEdge(geometry);
     const onScroll = () => {
       if (reflow?.isActive?.() || scroll.clientHeight !== viewHeight) return;
-      const atBottom = nearBottom(scroll);
       // A clamped scroll event can reach us before either width observer.
-      if (atBottom !== readerAtBottom && scroll.getBoundingClientRect().width === viewWidth)
-        readerAtBottom = atBottom;
+      if (scroll.getBoundingClientRect().width === viewWidth) capture();
     };
     if (reflow) {
-      reflow.readWasNearBottom = () => readerAtBottom;
+      reflow.readWasNearBottom = follows;
       reflow.onSettled = (clickOwned) => {
         // Return ownership at the actual end, without promoting a reader merely near it.
         if (clickOwned || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1)
-          readerAtBottom = nearBottom(scroll);
+          capture();
       };
     }
     const observer = new ResizeObserver(() => {
@@ -59,7 +65,7 @@ export function useFooterBottomPin(
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
       // Capture before a footer-first report can move the scroller.
-      const pinBottom = rewrapped ? (reflow?.onWidthChange?.() ?? readerAtBottom) : readerAtBottom;
+      const pinBottom = rewrapped ? (reflow?.onWidthChange?.() ?? follows()) : follows();
       const held = reflow?.ownsHeldOffset?.() ?? false;
       if (pinBottom && covered > 0 && !held) {
         const before = scroll.scrollTop;
@@ -70,8 +76,7 @@ export function useFooterBottomPin(
       const followsRows = pinBottom && (rewrapped || (covered > 0 && held));
       // Arm the request during a hold too; the consumers defer its scroll write.
       if (followsRows) followLatestRows();
-      if (reflow && rewrapped) readerAtBottom = followsRows;
-      else if (!reflow?.isActive?.() && !held) readerAtBottom = followsRows || nearBottom(scroll);
+      if (!reflow?.isActive?.() && !held) capture();
     });
     scroll.addEventListener('scroll', onScroll, { passive: true });
     observer.observe(probe);
@@ -84,5 +89,5 @@ export function useFooterBottomPin(
       scroll.removeEventListener('scroll', onScroll);
       observer.disconnect();
     };
-  }, [followLatestRows, probeRef, scroll, widthReflowRef]);
+  }, [bottomFollow, followLatestRows, latestAtTop, probeRef, scroll, widthReflowRef]);
 }

@@ -108,23 +108,26 @@ it.each([
       state.setSupplementalThreadEvents(id, events)
     );
     const notifyThreadEventsChanged = vi.fn();
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const gap = path === 'context' ? (count === 24 ? 60 : 140) : 0;
+    const scroller = { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 - gap };
     function Harness() {
       state = useThreadTimelineState({ room, threadId: ROOT, threadInitialCacheHydrated: true });
       useRoomLiveRenderController({
         room,
         mx,
         threadId: ROOT,
-        atBottomRef: { current: false },
-        atLiveEndRef: { current: false },
-        timelineAtLiveEnd: false,
+        atBottomRef: { current: true },
+        atLiveEndRef: { current: true },
+        timelineAtLiveEnd: true,
         hideActivity: false,
         hideMembershipEvents: false,
         hideNickAvatarEvents: false,
         ignoredUsersSet: new Set(),
         markLiveExpansionCandidate: () => {},
         onStoreThreadSummary: () => {},
-        scrollRef: { current: null },
-        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        scrollRef: { current: scroller as HTMLDivElement },
+        scrollToBottomRef,
         setTimeline: () => {},
         setSupplementalThreadEvents: append,
         notifyThreadEventsChanged,
@@ -180,6 +183,7 @@ it.each([
             .map((event) => event.getContent().body)
         ).toEqual(cached.map((_, i) => (!historyRoot && i === 0 ? 'new edit' : `edited ${i}`)));
       });
+      expect(scrollToBottomRef.current.count).toBe(0);
       expect(announced).toHaveLength(count + wakes.length);
       expect(announced.filter((event) => cached.includes(event))).toHaveLength(
         historyRoot ? count : 0

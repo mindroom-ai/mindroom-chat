@@ -10,6 +10,7 @@ import to from 'await-to-js';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
@@ -23,6 +24,7 @@ import {
 } from '../../event-store/timeline/linkedTimelines';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { getThreadCursorAnchor } from '../../event-store/cache/eventRepository';
+import { threadSeedHasGap } from './threadOpenFirstPaint';
 import { isThreadNotFoundError } from './threadBootstrap';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import {
@@ -44,12 +46,14 @@ type PersistThreadEventCache = (
 ) => void;
 
 export type ThreadBootstrapObservation =
-  | { kind: 'root-ready' }
+  | { kind: 'root-ready'; empty?: boolean }
   | { kind: 'load-error' }
-  | { kind: 'backward-availability'; hasMoreCachedBack: boolean };
+  | { kind: 'backward-availability'; hasMoreCachedBack: boolean; confirmed?: boolean };
 type RunThreadOpenSdkBootstrapOptions = {
   debugTraceId: string | undefined;
   isMounted: () => boolean;
+  hasCompleteCache?: () => boolean;
+  missingKnownReplies?: () => boolean;
   mx: MatrixClient;
   onThreadLoadError?: (threadId: string) => void;
   persistThreadEventCache: PersistThreadEventCache;
@@ -72,6 +76,8 @@ const mapBootstrapRelations = (mx: MatrixClient, chunk: IEvent[]): MatrixEvent[]
 export const runThreadOpenSdkBootstrap = async ({
   debugTraceId,
   isMounted,
+  hasCompleteCache = () => false,
+  missingKnownReplies = () => threadSeedHasGap(room, threadId, []),
   mx,
   onThreadLoadError,
   persistThreadEventCache,
@@ -97,14 +103,16 @@ export const runThreadOpenSdkBootstrap = async ({
   let threadModel = room.getThread(threadId);
   const root = getThreadRootCandidate(room, threadId, threadModel ?? null);
   const knownEmptyRoot = () =>
-    root &&
-    (!threadModel || hasLoadedFirstThreadPage(threadModel) || room.getKnownEvent?.(threadId)) &&
-    hasNoKnownReplies(room, threadModel, root);
+    root && getKnownThreadReplyCount(root) === 0 && hasNoKnownReplies(room, threadModel, root);
   const newRoot =
-    !threadModel && isZeroReplyStandaloneThreadRootEvent(root, undefined, room) ? root : undefined;
+    !threadModel &&
+    !missingKnownReplies() &&
+    isZeroReplyStandaloneThreadRootEvent(root, undefined, room)
+      ? root
+      : undefined;
   if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
   if (newRoot || knownEmptyRoot()) {
-    onBootstrap({ kind: 'root-ready' });
+    onBootstrap(knownEmptyRoot() ? { kind: 'root-ready', empty: true } : { kind: 'root-ready' });
     logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
     });
@@ -157,10 +165,8 @@ export const runThreadOpenSdkBootstrap = async ({
         room.findEventById(threadId),
         relData.next_batch
       );
-      reconcileThreadBackwardPagination(
-        undefined,
-        relData.next_batch ?? null,
-        (hasMoreCachedBack) => onBootstrap({ kind: 'backward-availability', hasMoreCachedBack })
+      reconcileThreadBackwardPagination(undefined, relData.next_batch, (hasMoreCachedBack) =>
+        onBootstrap({ kind: 'backward-availability', hasMoreCachedBack })
       );
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-relations-fallback', {
         mappedCount: mappedEvents.length,
@@ -194,37 +200,56 @@ export const runThreadOpenSdkBootstrap = async ({
     if (!isMounted()) return false;
   }
   const loadedThreadTimelineSet = threadModel.getUnfilteredTimelineSet();
-  // Only a thread with no loaded events needs its first page, and the page goes into the live
-  // segment, as the SDK's own first page does: the root's context would start a new segment (no
-  // segment holds the root yet), and a reply /sync brings later, already known there, would never
-  // reach the live segment, which thread cards, unread state and read receipts read.
-  const firstPageRequested = loadedThreadTimelineSet
-    .getTimelines()
-    .every((timeline) => timeline.getEvents().length === 0);
+  // A live /sync slice isn't a first page. Start in the SDK's existing live segment, not
+  // in a new context segment, so subsequent live arrivals still extend this window.
+  const live = loadedThreadTimelineSet.getLiveTimeline();
+  const first = getLinkedTimelines(live)[0];
+  const firstPageLoaded = hasLoadedFirstThreadPage(threadModel);
+  const firstPageRequested =
+    !knownEmptyRoot() &&
+    (loadedThreadTimelineSet
+      .getTimelines()
+      .every((timeline) => timeline.getEvents().length === 0) ||
+      (shouldScrollToLatestOnOpen &&
+        !first?.getPaginationToken(Direction.Backward) &&
+        !live.getPaginationToken(Direction.Forward) &&
+        !firstPageLoaded &&
+        !hasCompleteCache() &&
+        missingKnownReplies()));
+  let firstPageFailed = false;
   if (firstPageRequested) {
     const [err] = await to(
-      mx.paginateEventTimeline(loadedThreadTimelineSet.getLiveTimeline(), { backwards: true })
+      Promise.resolve().then(() => mx.paginateEventTimeline(live, { backwards: true }))
     );
     if (!isMounted()) {
       return false;
     }
     if (err) {
+      firstPageFailed = true;
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-get-thread-timeline-error', {
-        error: err,
         threadId,
       });
+      // A newly created standalone model has no SDK history to preserve. Its existing
+      // relations fallback can still discover a reply and provide a real server cursor.
+      if (!newRoot && !knownEmptyRoot()) {
+        onBootstrap({ kind: 'load-error' });
+        return false;
+      }
     }
   }
 
   let firstThreadTimeline = getLinkedTimelines(loadedThreadTimelineSet.getLiveTimeline())[0];
 
   // A root is a renderable placeholder, not evidence that reply history loaded.
-  if (getThreadTimelineEvents(threadModel).every((event) => event.getId() === threadId)) {
+  if (
+    !knownEmptyRoot() &&
+    getThreadTimelineEvents(threadModel).every((event) => event.getId() === threadId)
+  ) {
     const [relErr, relData] = await to(fetchThreadBootstrapRelations(mx, room.roomId, threadId));
     if (!isMounted()) {
       return false;
     }
-    if (relErr) {
+    if (relErr || (firstPageFailed && !relData?.next_batch)) {
       if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
       return false;
     }
@@ -250,17 +275,21 @@ export const runThreadOpenSdkBootstrap = async ({
     sdkEventCount: getThreadTimelineEvents(threadModel).length,
     threadId,
   });
+  const token = firstThreadTimeline?.getPaginationToken(Direction.Backward);
+  const sdkBackwardToken = token ?? (hasLoadedFirstThreadPage(threadModel) ? null : undefined);
   persistThreadEventCache(
     threadId,
     getThreadTimelineEvents(threadModel),
     threadModel.rootEvent,
-    firstThreadTimeline?.getPaginationToken(Direction.Backward)
+    sdkBackwardToken
   );
-
   if (firstThreadTimeline) {
-    const sdkBackwardToken = firstThreadTimeline.getPaginationToken(Direction.Backward) ?? null;
     reconcileThreadBackwardPagination(firstThreadTimeline, sdkBackwardToken, (hasMoreCachedBack) =>
-      onBootstrap({ kind: 'backward-availability', hasMoreCachedBack })
+      onBootstrap({
+        kind: 'backward-availability',
+        hasMoreCachedBack,
+        confirmed: sdkBackwardToken === null,
+      })
     );
   }
 

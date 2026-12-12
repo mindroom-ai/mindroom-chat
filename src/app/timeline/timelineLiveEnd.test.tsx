@@ -3,7 +3,7 @@ import { useLayoutEffect, useReducer } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
@@ -161,6 +161,45 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     return { scroller, events, addCounts };
   };
 
+  it.each([30, 1])(
+    'disarms after scrolling away in %dpx steps and rejects the canceled generation',
+    (step) => {
+      const request = { current: { count: 0, smooth: false } };
+      const owner = createBottomFollowOwner(() => request.current.count);
+      const { scroller } = createTrackedScroller();
+      const scrollElement = scroller as unknown as HTMLElement;
+      function Harness() {
+        useTimelineLiveEnd({
+          surface: 'thread',
+          itemCount: 5,
+          bottomFollow: owner,
+          scrollElement,
+          scrollToBottomRef: request,
+        });
+        return null;
+      }
+      let renderer: ReactTestRenderer | undefined;
+      act(() => {
+        renderer = create(<Harness />);
+      });
+      owner.arm();
+      request.current.count = 1;
+      for (let distance = step; distance < 33; distance += step) {
+        scroller.setScrollTopSilent(600 - distance);
+        act(() => scroller.dispatch('scroll'));
+      }
+      expect(owner.isArmed()).toBe(false);
+      expect(owner.shouldApply(1)).toBe(false);
+      act(() => renderer?.update(<Harness />));
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      owner.arm();
+      request.current.count = 2;
+      act(() => renderer?.update(<Harness />));
+      expect(scroller.scrollTo).toHaveBeenCalledWith({ behavior: 'instant', top: 600 });
+      act(() => renderer?.unmount());
+    }
+  );
+
   it('runs streaming-growth follow before end clamp inside one shared ResizeObserver', () => {
     const ro = stubResizeObserver();
 
@@ -178,7 +217,6 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         scrollElement: scroller as unknown as HTMLElement,
         contentRef: { current: content },
         footerProbeRef: { current: probe },
-        isViewportAtBottomNow: () => isScrollNearBottom(scroller),
         atLiveEndRef,
         liveReplies,
         roomId: ROOM,
@@ -223,7 +261,6 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         scrollElement: scroller as unknown as HTMLElement,
         contentRef: { current: content },
         footerProbeRef: { current: probe },
-        isViewportAtBottomNow: () => isScrollNearBottom(scroller),
         atLiveEndRef,
         liveReplies,
         roomId: ROOM,
@@ -280,7 +317,6 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         committedView: '!room||classic',
         onReaderGesture,
         contentRef: { current: content },
-        isViewportAtBottomNow: () => isScrollNearBottom(scroller),
         atLiveEndRef,
         liveReplies,
         roomId: ROOM,

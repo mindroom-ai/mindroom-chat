@@ -325,7 +325,7 @@ export const EXPAND_ALL_START_COLUMN = `calc(${config.space.S400} + ${toRem(68)}
   config.space.S200
 })`;
 
-/** The Load Older Messages chip, rendered as a leading virtual item inside the thread list. */
+/** The boundary before the oldest loaded reply. */
 export function ThreadLoadOlderLine({
   paginatingBack,
   onLoadOlder,
@@ -347,7 +347,8 @@ export function ThreadLoadOlderLine({
             <Icon size="50" src={Icons.ArrowTop} />
           )
         }
-        onClick={onLoadOlder}
+        disabled={paginatingBack}
+        onClick={paginatingBack ? undefined : onLoadOlder}
       >
         <Text size="L400">
           {paginatingBack

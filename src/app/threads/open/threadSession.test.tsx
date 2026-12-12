@@ -10,6 +10,7 @@ import {
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi, type MockInstance } from 'vitest';
 import { useThreadSession } from './useThreadSession';
+import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import type { ThreadOpenRuntime, ThreadRoute, ThreadSession } from './threadSessionTypes';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import {
@@ -62,6 +63,7 @@ const openFixture = () => {
   const thread = {
     rootEvent: root,
     events: [reply],
+    initialEventsFetched: false,
     initialize: () => undefined,
     getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
   };
@@ -111,7 +113,7 @@ const openFixture = () => {
         expectedReplyCount: 1,
       },
     }) as unknown as ThreadCachedSnapshot;
-  return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread };
+  return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread, thread };
 };
 
 /** With `concurrent`, React renders state updates later, batched, as the app's root does. */
@@ -338,7 +340,7 @@ describe('thread session opening', () => {
     }
   );
 
-  it('keeps the server cursor when the complete cache starts after the loaded replies', async () => {
+  it('does not advertise a stale server cursor after a validated cache hit', async () => {
     const fixture = openFixture();
     const bootstrap = deferred<boolean>();
     fixture.bootstrap.mockReturnValue(bootstrap.promise);
@@ -364,7 +366,10 @@ describe('thread session opening', () => {
       await act(async () => undefined);
       await act(async () => bootstrap.resolve(false));
       expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('server-older');
-      expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
+      expect(view.session.snapshot.history).toMatchObject({
+        backwardBoundaryConfirmed: true,
+        hasMoreCachedBack: false,
+      });
     } finally {
       view.unmount();
     }
@@ -419,14 +424,18 @@ describe('thread session opening', () => {
           latestPending: false,
         });
         const history = view.session.snapshot.history;
-        expect(history).toEqual({ hasMoreCachedBack: true, tailLoaded: true });
+        expect(history).toMatchObject({ hasMoreCachedBack: true, tailLoaded: true });
         expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalledTimes(1);
 
         await act(async () => pending.resolve(fixture.cache(complete)));
         expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
         expect(view.session.snapshot.open.latestPending).toBe(false);
         expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('server-older');
-        expect(view.session.snapshot.history).toEqual(history);
+        expect(view.session.snapshot.history).toMatchObject({
+          tailLoaded: true,
+          backwardBoundaryConfirmed: complete,
+          hasMoreCachedBack: !complete,
+        });
         expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
 
         await act(async () => olderPage.resolve(false));
@@ -652,13 +661,20 @@ describe('thread session opening', () => {
           kind: 'back-cache',
           events: [fixture.reply],
           hasMoreCachedBack: true,
+          hasOlderCachedPages: true,
         })
       ).toBe(true);
     });
     expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
     expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
     act(() => view.session.commands.markBackwardExhausted(lease));
-    expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
+    expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+    fixture.thread.initialEventsFetched = true;
+    act(() => view.session.commands.markBackwardExhausted(lease));
+    expect(view.session.snapshot.history).toMatchObject({
+      backwardBoundaryConfirmed: true,
+      hasMoreCachedBack: false,
+    });
     view.rerender({ roomId: route.roomId });
     act(() => {
       expect(
@@ -753,7 +769,10 @@ describe('thread session opening', () => {
     await act(async () => pending.resolve(fixture.cache()));
     expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
     expect(view.session.snapshot.open.latestPending).toBe(false);
-    expect(view.session.snapshot.history).toEqual({ hasMoreCachedBack: false, tailLoaded: true });
+    expect(view.session.snapshot.history).toMatchObject({
+      hasMoreCachedBack: false,
+      tailLoaded: true,
+    });
     expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
     expect(fixture.runtime.reconcile).toHaveBeenCalledTimes(1);
     const args = vi.mocked(fixture.runtime.reconcile).mock.calls[0]![0];
@@ -825,7 +844,10 @@ describe('thread session opening', () => {
         await settle();
       });
       expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
-      expect(view.session.snapshot.history).toEqual({ hasMoreCachedBack: false, tailLoaded: true });
+      expect(view.session.snapshot.history).toMatchObject({
+        hasMoreCachedBack: false,
+        tailLoaded: true,
+      });
     } finally {
       view.unmount();
     }
@@ -866,6 +888,41 @@ describe('thread session opening', () => {
     }
   );
 
+  it.each([false, true])(
+    'shows only real older IDB pages after an open error (local pages: %s)',
+    async (hasMoreBefore) => {
+      const fixture = openFixture();
+      const partial = fixture.cache(false);
+      vi.mocked(loadThreadCachedSnapshot)
+        .mockReset()
+        .mockResolvedValue({
+          ...partial,
+          cachedPage: { ...partial.cachedPage, hasMoreBefore },
+        });
+      fixture.bootstrap.mockRejectedValue(new Error('Placeholder history error'));
+      const view = renderOpen(fixture.runtime, {
+        roomId: fixture.runtime.room.roomId,
+        threadId: '$a',
+      });
+      try {
+        await act(async () => undefined);
+        const { history } = view.session.snapshot;
+        expect(history).toMatchObject({ loadError: true, backwardBoundaryConfirmed: false });
+        expect(
+          showThreadLoadOlderMessages({
+            history,
+            token: 'cached-server-cursor',
+            targetedOpen: false,
+            thread: fixture.runtime.room.getThread('$a'),
+            loadedReplyCount: 1,
+          })
+        ).toBe(hasMoreBefore);
+      } finally {
+        view.unmount();
+      }
+    }
+  );
+
   it('leaves, reopens the same ID, and keeps event-only navigation in the same data lifetime', async () => {
     vi.mocked(loadThreadCachedSnapshot).mockReset();
     const fixture = openFixture();
@@ -878,7 +935,10 @@ describe('thread session opening', () => {
     const firstLease = view.session.commands.captureLease()!;
     view.rerender({ roomId: route.roomId });
     expect(view.session.snapshot.open.editResetEpoch).toBe(2);
-    expect(view.session.snapshot.history).toEqual({ hasMoreCachedBack: false, tailLoaded: false });
+    expect(view.session.snapshot.history).toMatchObject({
+      hasMoreCachedBack: false,
+      tailLoaded: false,
+    });
     expect(view.session.commands.isCurrent(firstLease)).toBe(false);
     expect(fixture.runtime.viewport.resetAfterLeave).toHaveBeenCalledTimes(1);
     view.rerender(route);
@@ -983,6 +1043,11 @@ describe('thread session first paint', () => {
         vi.advanceTimersByTime(1);
       });
       expect(view.session.snapshot.open.firstPaintHeld).toBe(false);
+      expect(view.session.snapshot.history).toMatchObject({
+        initialBackwardLoading: true,
+        loadError: false,
+        backwardBoundaryConfirmed: false,
+      });
     } finally {
       view.unmount();
       vi.useRealTimers();

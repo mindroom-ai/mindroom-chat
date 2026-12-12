@@ -37,6 +37,7 @@ import { useRoomCacheHydrationController } from './roomCacheHydrationController'
 import { useRoomCachedBackState } from './useRoomCachedBackState';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
 import {
@@ -98,6 +99,7 @@ type RoomRowsViewportApi = {
   scrollToItem: ScrollToItem;
   scrollToElement: ScrollToElement;
   followOwnSend: () => void;
+  isFollowing: BottomFollowOwner['isFollowing'];
 };
 
 function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: ThreadOverviewRefresh) {
@@ -370,6 +372,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       scrollToItem: (i, o) => viewportApiRef.current?.scrollToItem(i, o) ?? false,
       scrollToElement: (el, o) => viewportApiRef.current?.scrollToElement(el, o) ?? false,
       followOwnSend: () => viewportApiRef.current?.followOwnSend(),
+      isFollowing: (element, atTop) => viewportApiRef.current?.isFollowing(element, atTop) ?? false,
     }),
     []
   );
@@ -576,6 +579,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     markLiveExpansionCandidate: expansionState.liveExpansion.mark,
     latestAtTopRef,
     onOwnSend: viewportApi.followOwnSend,
+    bottomFollow: viewportApi,
     mx,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
     onStoreThreadSummary: props.onStoreThreadSummary,

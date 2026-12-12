@@ -14,6 +14,7 @@ import {
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import {
   appendMeasuredRow,
@@ -128,6 +129,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     };
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
     const initialKeys = coldStub
       ? STUB_KEYS
       : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
@@ -218,6 +220,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       });
 
       useTimelineLiveEnd({
+        bottomFollow,
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
         itemCount: keys.length,
         virtualizer: controller.virtualizer,
@@ -275,6 +278,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       scrollTo,
       writes,
       pins,
+      bottomFollow,
       initialKeys,
       firstRows,
       render,
@@ -358,11 +362,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it('follows live-reply growth while latest-row pin holds, then unfolds in place after a click', async () => {
-    const { scrollElement, pins, getVirtualizer, render } = await mountThread();
+    const { scrollElement, pins, getVirtualizer, render, bottomFollow } = await mountThread();
     scrollElement.dispatchEvent(new Event('pointerdown'));
     render();
 
-    // A live reply / send activates the latest-row pin.
+    // A qualifying own send activates the latest-row pin.
+    bottomFollow.arm();
     pins.current = { count: pins.current.count + 1, smooth: false };
     render();
     expect(scrollElement.scrollTop).toBe(4640);

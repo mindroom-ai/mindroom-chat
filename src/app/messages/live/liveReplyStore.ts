@@ -100,18 +100,28 @@ export class LiveReplyStore {
 
   private readonly roomFrames = new Map<string, number>();
 
+  private readonly replyFrames = new Map<string, number>();
+
   public ingest(roomId: string, sender: string, frame: LiveFrame, receivedAt: number): void {
     const key = entryKey(roomId, frame.reply);
     const entry = this.entries.get(key);
     const next = nextLiveEntry(entry, sender, frame, receivedAt);
     if (!next) return;
     this.entries.set(key, next);
-    if (!next.stale) this.roomFrames.set(roomId, this.frameCount(roomId) + 1);
+    if (!next.stale) {
+      const frameNumber = this.frameCount(roomId) + 1;
+      this.roomFrames.set(roomId, frameNumber);
+      this.replyFrames.set(key, frameNumber);
+    }
     if (next.lastFrameAt !== entry?.lastFrameAt) {
       clearTimeout(this.expiries.get(key));
       this.expiries.set(
         key,
-        setTimeout(() => this.drop(roomId, frame.reply), LIVE_REPLY_FRESHNESS_MS)
+        setTimeout(() => {
+          this.replyFrames.delete(key);
+          this.expiries.delete(key);
+          this.drop(roomId, frame.reply);
+        }, LIVE_REPLY_FRESHNESS_MS)
       );
     }
     this.updatePendingMidTurn(roomId, entry?.docs.pending_mid_turn, next.docs.pending_mid_turn);
@@ -123,14 +133,26 @@ export class LiveReplyStore {
     return this.roomFrames.get(roomId) ?? 0;
   }
 
+  /** Latest applied frame's room sequence, restricted to replies the surface can show. */
+  public frameCountFor(roomId: string, matchesReply?: (replyId: string) => boolean): number {
+    if (!matchesReply) return this.frameCount(roomId);
+    const prefix = entryKey(roomId, '');
+    let newest = 0;
+    for (const [key, frame] of this.replyFrames) {
+      if (frame > newest && key.startsWith(prefix) && matchesReply(key.slice(prefix.length)))
+        newest = frame;
+    }
+    return newest;
+  }
+
   public get(roomId: string, replyId: string): LiveReplyEntry | undefined {
     return this.entries.get(entryKey(roomId, replyId));
   }
 
   public drop(roomId: string, replyId: string): void {
     const key = entryKey(roomId, replyId);
-    clearTimeout(this.expiries.get(key));
-    this.expiries.delete(key);
+    // A finishing edit can drop the ephemeral documents before the row measures. Keep
+    // the frame watermark until its normal expiry so that growth still belongs to this reply.
     const entry = this.entries.get(key);
     if (!entry) return;
     this.entries.delete(key);
@@ -179,6 +201,7 @@ export class LiveReplyStore {
     this.expiries.forEach((expiry) => clearTimeout(expiry));
     this.expiries.clear();
     this.entries.clear();
+    this.replyFrames.clear();
     this.pendingMidTurn.clear();
     pendingKeys.forEach((key) => emit(this.pendingListeners, key));
     keys.forEach((key) => this.notify(key));

@@ -93,6 +93,18 @@ it('defers a footer-only growth pin during a core hold without dropping bottom i
   expect(followLatestRows).toHaveBeenCalledOnce();
 });
 
+it.each([30, 60, 85, 140])('does not cover the footer or pin a reader with a %dpx gap', (gap) => {
+  const { followLatestRows, layout, resize, scroll, wheelTo } = mount();
+  wheelTo(2400 - gap);
+  layout.inset += 28;
+  scroll.scrollHeight += 28;
+  resize();
+  layout.width = 650;
+  resize();
+  expect(scroll.scrollTop).toBe(2400 - gap);
+  expect(followLatestRows).not.toHaveBeenCalled();
+});
+
 it('leaves a reader up in the history alone at a new width', () => {
   const { followLatestRows, layout, resize, wheelTo } = mount();
   wheelTo(1800);
@@ -128,5 +140,5 @@ it('does not follow or cover the footer during a link-owned rewrap at the live e
   reflow.onSettled?.(true);
   scroll.clientHeight = 500;
   resize();
-  expect(scroll.scrollTop).toBe(2450);
+  expect(scroll.scrollTop).toBe(2400);
 });

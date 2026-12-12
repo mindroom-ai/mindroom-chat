@@ -971,7 +971,7 @@ it.each([
   }
 );
 
-it('rearms live follow when the footer observes a held rewrap after the reader wheels to latest', async () => {
+it('defers a live-edge width correction through a hold without taking later growth', async () => {
   const timeline = mount({
     pinFooter: true,
     pinLiveEnd: true,
@@ -1008,7 +1008,7 @@ it('rearms live follow when the footer observes a held rewrap after the reader w
     flushSync(() => v.resizeItem(39, 360));
     timeline.commit();
     expect(scroll.scrollHeight - scroll.clientHeight).toBe(6780);
-    expect(scroll.scrollTop).toBe(6780);
+    expect(scroll.scrollTop).toBe(6600);
   } finally {
     timeline.unmount();
   }

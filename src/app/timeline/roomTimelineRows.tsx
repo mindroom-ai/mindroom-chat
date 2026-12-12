@@ -233,6 +233,7 @@ export const timelineRowSizing = (o: {
   threadEvents?: MatrixEvent[];
   /** Whether index 0 of the thread virtualizer is the Load Older chip. */
   hasThreadLoadOlder?: boolean;
+  ownRootIndex?: number;
   /** Whether index 0 of the room virtualizer is the room start intro. */
   hasRoomIntro?: boolean;
   roomWindowRows?: MatrixEvent[];
@@ -260,7 +261,8 @@ export const timelineRowSizing = (o: {
   urlPreviewCacheOwner?: object;
   matchMessageLink?: MessageRowEstimateOptions['matchMessageLink'];
 }) => {
-  const threadLeadingOffset = o.threadId && o.hasThreadLoadOlder ? 1 : 0;
+  const threadLeadingOffset =
+    o.threadId && o.hasThreadLoadOlder && (o.ownRootIndex ?? -1) < 0 ? 1 : 0;
   const roomLeadingOffset = !o.threadId && o.hasRoomIntro ? 1 : 0;
   const wrapChars = o.wrapChars ?? columnWrapCharsForWidth(o.columnWidth);
   const pastePx = (id: string) => (o.inlinePastesByCaption?.get(id)?.size ?? 0) * 155;
@@ -356,7 +358,9 @@ export const timelineRowSizing = (o: {
       urlPreviewCacheOwner: o.urlPreviewCacheOwner,
       matchMessageLink: o.matchMessageLink,
     });
-    return row + pastePx(id) + (open ? TURN_BREAK_ESTIMATE_PX : 0);
+    const boundaryPx =
+      o.hasThreadLoadOlder && eventIndex === o.ownRootIndex ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0;
+    return row + pastePx(id) + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
   };
   const getItemKey = (index: number): string | number => {
     if (threadLeadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
@@ -657,6 +661,7 @@ export const renderTimelineTiles = (p: {
   threadEvents?: MatrixEvent[];
   /** When set in a thread, index 0 renders this Load Older chip as a virtual tile. */
   threadLoadOlderNode?: ReactNode;
+  ownRootIndex?: number;
   /** When set in a room, index 0 renders the room start intro as a virtual tile. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
@@ -707,7 +712,12 @@ export const renderTimelineTiles = (p: {
   const now = new Date();
   const localDayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
   const unreadMarkerRef = p.unreadMarkerRef ?? null;
-  const leadingNode = threadId ? p.threadLoadOlderNode : p.roomIntroNode;
+  const ownRootIndex = p.ownRootIndex ?? -1;
+  const leadingNode = threadId
+    ? ownRootIndex < 0
+      ? p.threadLoadOlderNode
+      : undefined
+    : p.roomIntroNode;
   const leadingOffset = leadingNode ? 1 : 0;
   const getRowEvent = (index: number): MatrixEvent | undefined =>
     threadId ? p.threadEvents?.[index] : p.roomWindowRows?.[index];
@@ -849,6 +859,11 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
+        {eventIndex === ownRootIndex && p.threadLoadOlderNode && (
+          <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
+            {p.threadLoadOlderNode}
+          </div>
+        )}
       </VirtualTile>
     );
   };

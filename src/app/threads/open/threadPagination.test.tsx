@@ -73,6 +73,7 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
   };
   const thread = {
     events: [new MatrixEvent({ event_id: '$root' })],
+    initialEventsFetched: true,
     rootEvent: undefined,
     getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
   } as unknown as Thread;
@@ -264,6 +265,29 @@ describe('thread pagination request ownership', () => {
       expect(f.thread.events).toContain(reply);
       expect(completed).toBe(true);
       expect(f.current().snapshot.backward).toBe('idle');
+    } finally {
+      f.unmount();
+    }
+  });
+
+  it('requests an uninitialized first page without a cursor and persists no false start', async () => {
+    const f = fixture();
+    f.useNetwork();
+    Object.assign(f.thread, { initialEventsFetched: false });
+    f.room.getLiveTimeline().setPaginationToken(null, Direction.Backward);
+    f.paginate.mockResolvedValue(false);
+    try {
+      await act(async () => f.current().paginateBack());
+      expect(f.paginate).toHaveBeenCalledWith(
+        f.room.getLiveTimeline(),
+        expect.objectContaining({ backwards: true })
+      );
+      expect(f.runtime.beginCacheWrite()).toHaveBeenCalledWith(
+        '$a',
+        expect.any(Array),
+        undefined,
+        undefined
+      );
     } finally {
       f.unmount();
     }
