@@ -28,6 +28,7 @@ type Frame = {
   sections: string[];
   offset: number;
   geometry: [top: number, bottom: number, width: number];
+  ancestors?: unknown[];
   scrollTop: number;
 };
 
@@ -89,8 +90,29 @@ function recordFrames(selector: string) {
         }
       );
       if (cards.length) {
+        const ancestors = [];
+        if (width < 100) {
+          for (let el: Element | null = list; el && el !== document.body; el = el.parentElement) {
+            const style = getComputedStyle(el);
+            ancestors.push({
+              tag: el.tagName,
+              cls: el.className,
+              w: el.getBoundingClientRect().width,
+              flex: style.flex,
+              display: style.display,
+              padding: style.paddingInline,
+              position: style.position,
+              siblings: [...(el.parentElement?.children ?? [])].map((sibling) => [
+                sibling.className,
+                sibling.getBoundingClientRect().width,
+                getComputedStyle(sibling).display,
+              ]),
+            });
+          }
+        }
         const frame = {
-          geometry: [top, bottom, width],
+          ...(ancestors.length && { ancestors }),
+          geometry: [top, bottom, width] as Frame['geometry'],
           count: list.getAttribute('data-compact-card-count'),
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
