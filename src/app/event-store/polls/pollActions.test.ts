@@ -7,12 +7,7 @@ import { alice, bob, draft, pollId, setupPoll, vote } from './__tests__/pollTest
 const watch = () => {
   const context = setupPoll();
   const { mx, room, root } = context;
-  vi.spyOn(mx, 'relations').mockResolvedValue({
-    events: [],
-    nextBatch: null,
-    originalEvent: root,
-    prevBatch: null,
-  });
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
   vi.spyOn(room.currentState, 'maySendEvent').mockReturnValue(true);
   const stop = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);

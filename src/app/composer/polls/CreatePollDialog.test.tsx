@@ -7,7 +7,7 @@ import { CreatePollDialog } from './CreatePollDialog';
 
 const mocks = vi.hoisted(() => ({
   sendPollStart: vi.fn(),
-  client: { getUserId: () => '@me:example.org' },
+  client: { getUserId: (): string => '@me:example.org' },
 }));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mocks.client }));
@@ -64,6 +64,11 @@ const draft: PollDraft = {
   kind: 'disclosed',
   maxSelections: 1,
 };
+const plainReply = {
+  userId: '@other:example.org',
+  eventId: '$reply:example.org',
+  body: 'Earlier message',
+};
 
 beforeEach(() => mocks.sendPollStart.mockReset());
 afterEach(cleanup);
@@ -98,9 +103,7 @@ describe('CreatePollDialog', () => {
   it('keeps a poll reply in the original thread and relates it to the replied-to event', async () => {
     const room = makeRoom();
     const replyDraft = {
-      userId: '@other:example.org',
-      eventId: '$reply:example.org',
-      body: 'Earlier message',
+      ...plainReply,
       relation: {
         event_id: '$root:example.org',
         rel_type: 'm.thread',
@@ -130,6 +133,85 @@ describe('CreatePollDialog', () => {
       },
     });
   });
+
+  it('consumes a plain reply without notifying the timeline of a new room root', async () => {
+    const room = makeRoom();
+    const onClose = vi.fn();
+    const onRoomMessageSent = vi.fn();
+    const onReplyConsumed = vi.fn();
+    render(
+      <CreatePollDialog
+        room={room}
+        roomId={room.roomId}
+        threadingEnabled
+        replyDraft={plainReply}
+        onClose={onClose}
+        onRoomMessageSent={onRoomMessageSent}
+        onReplyConsumed={onReplyConsumed}
+      />
+    );
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Submit poll' })));
+
+    expect(mocks.sendPollStart).toHaveBeenCalledWith(mocks.client as MatrixClient, room, draft, {
+      threadId: null,
+      relation: { 'm.in_reply_to': { event_id: plainReply.eventId } },
+    });
+    expect(onReplyConsumed).toHaveBeenCalledExactlyOnceWith({
+      roomId: room.roomId,
+      replyDraft: plainReply,
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onRoomMessageSent).not.toHaveBeenCalled();
+  });
+
+  it.each(['unmount', 'destination change', 'account change'])(
+    'does not run send completion callbacks after %s',
+    async (change) => {
+      const room = makeRoom();
+      const onClose = vi.fn();
+      const onRoomMessageSent = vi.fn();
+      const onReplyConsumed = vi.fn();
+      let finishSend: (eventId: string) => void = () => undefined;
+      mocks.sendPollStart.mockReturnValueOnce(
+        new Promise<string>((resolve) => {
+          finishSend = resolve;
+        })
+      );
+      const props = {
+        room,
+        roomId: room.roomId,
+        threadingEnabled: true,
+        onClose,
+        onRoomMessageSent,
+        onReplyConsumed,
+      };
+      const client = mocks.client;
+      const view = render(
+        <CreatePollDialog
+          {...props}
+          {...(change === 'account change' ? { replyDraft: plainReply } : {})}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
+      expect(mocks.sendPollStart).toHaveBeenCalledOnce();
+
+      try {
+        if (change === 'unmount') view.unmount();
+        else if (change === 'destination change') {
+          view.rerender(<CreatePollDialog {...props} threadId="$elsewhere:example.org" />);
+        } else {
+          mocks.client = { getUserId: () => '@another-account:example.org' };
+          view.rerender(<CreatePollDialog {...props} replyDraft={plainReply} />);
+        }
+        await act(async () => finishSend('$poll:example.org'));
+      } finally {
+        mocks.client = client;
+      }
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onRoomMessageSent).not.toHaveBeenCalled();
+      expect(onReplyConsumed).not.toHaveBeenCalled();
+    }
+  );
 
   it('keeps the editor open and reports a send failure', async () => {
     const room = makeRoom();

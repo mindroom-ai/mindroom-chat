@@ -28,27 +28,25 @@ export const Label = style({
   fontSize: toRem(14),
 });
 export const Fieldset = style([Field, { border: 0, padding: 0, margin: 0 }]);
-export const Input = style([
-  chrome.InsetField,
-  {
-    boxSizing: 'border-box',
-    width: '100%',
-    minWidth: 0,
-    paddingBlock: toRem(9),
-    paddingInline: toRem(11),
-    border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-    borderRadius: config.radii.R300,
-    background: color.SurfaceVariant.Container,
-    color: color.SurfaceVariant.OnContainer,
-    font: 'inherit',
-    selectors: {
-      '&:focus-visible': {
-        outline: `${toRem(2)} solid ${color.Primary.Main}`,
-        outlineOffset: toRem(2),
-      },
+const controlLine = `color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`;
+export const Input = style({
+  boxSizing: 'border-box',
+  width: '100%',
+  minWidth: 0,
+  paddingBlock: toRem(9),
+  paddingInline: toRem(11),
+  border: `${config.borderWidth.B300} solid ${controlLine}`,
+  borderRadius: config.radii.R300,
+  background: color.SurfaceVariant.Container,
+  color: color.SurfaceVariant.OnContainer,
+  font: 'inherit',
+  selectors: {
+    '&:focus-visible': {
+      outline: `${toRem(2)} solid ${color.Primary.Main}`,
+      outlineOffset: toRem(2),
     },
   },
-]);
+});
 export const Answers = style({ display: 'flex', flexDirection: 'column', gap: toRem(8) });
 export const AnswerRow = style([
   chrome.SheetRow,
@@ -60,7 +58,7 @@ export const AnswerRow = style([
   },
 ]);
 export const Button = style({
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  border: `${config.borderWidth.B300} solid ${controlLine}`,
   borderRadius: config.radii.R300,
   background: color.Surface.Container,
   color: color.Surface.OnContainer,
@@ -68,7 +66,7 @@ export const Button = style({
   padding: `${toRem(7)} ${toRem(10)}`,
   cursor: 'pointer',
   selectors: {
-    '&:hover:not(:disabled)': { borderColor: color.Primary.Main },
+    '&:hover:not(:disabled)': { borderColor: color.Surface.OnContainer },
     '&:focus-visible': {
       outline: `${toRem(2)} solid ${color.Primary.Main}`,
       outlineOffset: toRem(2),

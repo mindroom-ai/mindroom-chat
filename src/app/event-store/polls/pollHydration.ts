@@ -1,23 +1,23 @@
 import {
   ClientEvent,
-  Direction,
   EventType,
   MatrixEventEvent,
-  PollEvent,
   RelationsEvent,
   RelationType,
   RoomEvent,
   type MatrixClient,
   type MatrixEvent,
-  type Poll,
   type Relations,
   type Room,
 } from 'matrix-js-sdk';
+import { abortDeadline } from '../../lib/combineAbortSignals';
+import { fetchThreadRelationPage } from '../engine/threadRelationsFetcher';
 import {
   POLL_RELATION_EVENT_TYPES,
   isPollEndEventType,
   isPollRelationEventType,
 } from './pollProtocol';
+import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isConfirmedPollEvent, referencesPoll } from './pollTally';
 
@@ -44,16 +44,21 @@ const MAX_PAGES = 50;
 
 export const findPollObserver = (room: Room, pollId: string) => observers.get(room)?.get(pollId);
 
-export class PollObserver {
-  private readonly listeners = new Set<() => void>();
+// Prefer a confirmed, decrypted copy of a relation over a pending or still-encrypted one.
+const preferEvent = (current: MatrixEvent | undefined, event: MatrixEvent): MatrixEvent => {
+  if (!current || event.isRedacted()) return event;
+  if (current.isRedacted() || event.status) return current;
+  return current.status || event.getType() !== 'm.room.encrypted' ? event : current;
+};
+
+class PollObserver {
+  private readonly listeners = new Map<() => void, () => void>();
   private readonly observedEvents = new Set<MatrixEvent>();
   private readonly collections = new Set<Relations>();
-  private readonly history = new Map<string, MatrixEvent>();
-  private readonly live = new Map<string, MatrixEvent>();
+  private readonly events = new Map<string, { event: MatrixEvent; live: boolean }>();
   private readonly redacted = new Set<string>();
   private request: AbortController | undefined;
-  private poll: Poll | undefined;
-  private sdkResponses: Relations | undefined;
+  private readonly unsubscribeClose: () => void;
   private scheduled = false;
   private disposed = false;
   private snapshot = idlePollSnapshot;
@@ -65,71 +70,61 @@ export class PollObserver {
     private room: Room,
     private pollId: string
   ) {
-    room.on(PollEvent.New, this.onPoll);
     room.on(RoomEvent.Timeline, this.onEvent);
     room.on(RoomEvent.LocalEchoUpdated, this.onEvent);
     room.on(RoomEvent.Redaction, this.onRedaction);
     room.on(RoomEvent.CurrentStateUpdated, this.refresh);
     mx.on(ClientEvent.Event, this.onEvent);
+    this.unsubscribeClose = onClientClose(mx, this.dispose);
   }
 
   getSnapshot = () => this.snapshot;
 
-  getCandidateEvents = () => {
-    const events = new Set([
-      ...this.history.values(),
-      ...this.live.values(),
-      ...this.room.relations.getAllChildEventsForEvent(this.pollId),
-    ]);
-    this.sdkResponses?.getRelations().forEach((event) => events.add(event));
-    const endId = this.poll?.endEventId;
-    const end = endId ? this.room.findEventById(endId) : undefined;
-    if (end) events.add(end);
-    return [...events].filter((event) => {
+  getCandidateEvents() {
+    const candidates = new Map<string, MatrixEvent>();
+    const add = (event: MatrixEvent) => {
       const id = event.getId();
-      return id && !this.redacted.has(id) && referencesPoll(event, this.pollId);
-    });
-  };
-
-  private bindPoll(poll: Poll | undefined) {
-    this.poll?.off(PollEvent.Responses, this.onResponses);
-    this.poll?.off(PollEvent.End, this.refresh);
-    this.poll?.off(PollEvent.UndecryptableRelations, this.refresh);
-    if (this.poll !== poll) this.sdkResponses = undefined;
-    this.poll = poll;
-    poll?.on(PollEvent.Responses, this.onResponses);
-    poll?.on(PollEvent.End, this.refresh);
-    poll?.on(PollEvent.UndecryptableRelations, this.refresh);
+      if (id && !this.redacted.has(id)) candidates.set(id, preferEvent(candidates.get(id), event));
+    };
+    this.events.forEach(({ event }) => add(event));
+    this.room.relations.getAllChildEventsForEvent(this.pollId).forEach(add);
+    return [...candidates.values()].filter((event) => referencesPoll(event, this.pollId));
   }
 
-  private onResponses = (responses: Relations) => {
-    this.sdkResponses = responses;
-    this.refresh();
-  };
-
-  private onPoll = (poll: Poll) => {
-    if (poll.pollId !== this.pollId) return;
-    this.bindPoll(poll);
-    this.refresh();
-  };
+  private remember(event: MatrixEvent, live: boolean) {
+    const id = event.getId();
+    if (
+      !id?.startsWith('$') ||
+      !referencesPoll(event, this.pollId) ||
+      !(event.isEncrypted() || isPollRelationEventType(event.getType()))
+    )
+      return undefined;
+    const current = this.events.get(id);
+    this.events.set(id, {
+      event:
+        current?.live && !live
+          ? preferEvent(event, current.event)
+          : preferEvent(current?.event, event),
+      live: live || !!current?.live,
+    });
+    return id;
+  }
 
   private onEvent = (event: MatrixEvent) => {
     if (event.getRoomId() !== this.room.roomId) return;
     if (event.isRedaction()) this.onRedaction(event);
     if (event.getId() === this.pollId || event.getType() === 'm.room.power_levels') this.refresh();
-    const id = event.getId();
-    if (!id?.startsWith('$') || !referencesPoll(event, this.pollId)) return;
-    if (event.isEncrypted() || isPollRelationEventType(event.getType())) {
-      this.live.set(id, event);
-      this.refresh();
-    }
+    if (this.remember(event, true)) this.refresh();
   };
 
   private onRedaction = (event: MatrixEvent) => {
     const id = event.getAssociatedId();
     const sender = event.getSender();
     if (!id || !sender || event.status !== null || this.redacted.has(id)) return;
-    const target = this.getCandidateEvents().find((candidate) => candidate.getId() === id);
+    const target =
+      this.events.get(id)?.event ??
+      this.snapshot.events.find((candidate) => candidate.getId() === id) ??
+      this.getCandidateEvents().find((candidate) => candidate.getId() === id);
     if (!target) return;
     if (!(target.isRedacted() || this.room.currentState.maySendRedactionForEvent(target, sender)))
       return;
@@ -145,7 +140,6 @@ export class PollObserver {
         relations.getChildEventsForEvent(this.pollId, RelationType.Reference, type)
       )
     );
-    next.add(this.sdkResponses);
     for (const collection of this.collections) {
       if (!next.has(collection)) this.unbindCollection(collection);
     }
@@ -197,7 +191,7 @@ export class PollObserver {
     if (echoed(this.end)) this.end = undefined;
     this.syncListeners(events);
     this.snapshot = { ...this.snapshot, ...status, events, vote: this.vote, end: this.end };
-    this.listeners.forEach((listener) => listener());
+    this.listeners.forEach((_detach, listener) => listener());
   }
 
   refresh = () => {
@@ -219,47 +213,44 @@ export class PollObserver {
     const { signal } = controller;
     this.publish({ responsesLoaded: false, loadFailed: false });
     try {
-      // PollEvent.Responses supplies SDK aggregates without touching its private cache.
-      // Calling getResponses() can start an unbounded detached page loop, wedge on
-      // errors, and miss valid ends. Scan all references directly instead.
+      // Read only the relation page, not the extra root fetch performed by mx.relations().
+      const map = this.mx.getEventMapper({ decrypt: false, preventReEmit: true });
       const visited = new Set<string>();
       const loadedIds = new Set<string>();
       let from: string | undefined;
       /* eslint-disable no-await-in-loop -- Page cursors are serial; decrypt one bounded page at a time. */
       for (let i = 0; i < MAX_PAGES && !signal.aborted; i += 1) {
-        const page = await this.mx.relations(
+        const pageDeadline = abortDeadline(15_000, signal);
+        const page = await fetchThreadRelationPage(
+          this.mx,
           this.room.roomId,
           this.pollId,
           RelationType.Reference,
-          undefined,
           {
-            dir: Direction.Backward,
             from,
             limit: PAGE_SIZE,
-            abortSignal: signal,
-            localTimeoutMs: 15_000,
+            signal: pageDeadline.signal,
           }
-        );
+        ).finally(pageDeadline.stop);
         if (signal.aborted) return;
-        await Promise.all(page.events.map((event) => this.mx.decryptEventIfNeeded(event)));
+        const events = page.chunk.map((raw) => map({ ...raw, room_id: this.room.roomId }));
+        await Promise.all(events.map((event) => this.mx.decryptEventIfNeeded(event)));
         if (signal.aborted) return;
-        page.events.forEach((event) => {
-          const id = event.getId();
-          if (!id || !referencesPoll(event, this.pollId)) return;
-          loadedIds.add(id);
-          this.history.set(id, event);
+        events.forEach((event) => {
+          const id = this.remember(event, false);
+          if (id) loadedIds.add(id);
         });
-        if (!page.nextBatch) {
-          this.history.forEach((_, id) => {
-            if (!loadedIds.has(id)) this.history.delete(id);
+        if (!page.next_batch) {
+          this.events.forEach(({ live }, id) => {
+            if (!live && !loadedIds.has(id)) this.events.delete(id);
           });
           this.publish({ responsesLoaded: true, loadFailed: false });
           return;
         }
         this.publish();
-        if (visited.has(page.nextBatch)) break;
-        visited.add(page.nextBatch);
-        from = page.nextBatch;
+        if (visited.has(page.next_batch)) break;
+        visited.add(page.next_batch);
+        from = page.next_batch;
       }
       /* eslint-enable no-await-in-loop */
       if (!signal.aborted) this.publish({ responsesLoaded: false, loadFailed: true });
@@ -271,18 +262,21 @@ export class PollObserver {
   }
 
   subscribe(root: MatrixEvent, listener: () => void) {
-    this.listeners.add(listener);
-    root.on(MatrixEventEvent.Replaced, this.refresh);
-    root.on(MatrixEventEvent.BeforeRedaction, this.refresh);
-    if (this.listeners.size === 1) {
-      this.bindPoll(this.room.polls.get(this.pollId));
-      if (!this.poll) void this.room.processPollEvents([root]);
-      if (!this.snapshot.responsesLoaded && !this.snapshot.loadFailed) this.retry();
-    }
+    const refresh = () => this.refresh();
+    root.on(MatrixEventEvent.Replaced, refresh);
+    root.on(MatrixEventEvent.BeforeRedaction, refresh);
+    root.on(MatrixEventEvent.RelationsCreated, refresh);
+    const detach = () => {
+      root.off(MatrixEventEvent.Replaced, refresh);
+      root.off(MatrixEventEvent.BeforeRedaction, refresh);
+      root.off(MatrixEventEvent.RelationsCreated, refresh);
+    };
+    this.listeners.set(listener, detach);
+    if (this.listeners.size === 1 && !this.snapshot.responsesLoaded && !this.snapshot.loadFailed)
+      this.retry();
     return () => {
-      this.listeners.delete(listener);
-      root.off(MatrixEventEvent.Replaced, this.refresh);
-      root.off(MatrixEventEvent.BeforeRedaction, this.refresh);
+      if (!this.listeners.delete(listener)) return;
+      detach();
       if (this.listeners.size === 0)
         queueMicrotask(() => {
           if (!this.listeners.size) this.dispose();
@@ -302,21 +296,25 @@ export class PollObserver {
     };
   }
 
-  private dispose() {
+  private dispose = () => {
     if (this.disposed) return;
     this.disposed = true;
     this.request?.abort();
-    this.room.off(PollEvent.New, this.onPoll);
+    this.unsubscribeClose();
     this.room.off(RoomEvent.Timeline, this.onEvent);
     this.room.off(RoomEvent.LocalEchoUpdated, this.onEvent);
     this.room.off(RoomEvent.Redaction, this.onRedaction);
     this.room.off(RoomEvent.CurrentStateUpdated, this.refresh);
     this.mx.off(ClientEvent.Event, this.onEvent);
-    this.bindPoll(undefined);
     this.collections.forEach((collection) => this.unbindCollection(collection));
     this.observedEvents.forEach((event) => this.unbindEvent(event));
     observers.get(this.room)?.delete(this.pollId);
-  }
+    this.listeners.forEach((detach, listener) => {
+      detach();
+      listener();
+    });
+    this.listeners.clear();
+  };
 }
 
 export const observePoll = (
@@ -326,6 +324,7 @@ export const observePoll = (
   root: MatrixEvent,
   listener: () => void
 ) => {
+  if (isClientClosed(mx)) return () => undefined;
   let entries = observers.get(room);
   if (!entries) {
     entries = new Map();

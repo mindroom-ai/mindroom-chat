@@ -85,17 +85,16 @@ export const derivePollResults = ({
   }
   const votes = new Map<string, string[] | undefined>();
   newest.forEach((event, sender) =>
-    votes.set(sender, parsePollResponseContent(event.getContent()))
+    votes.set(sender, parsePollResponseContent(event.getOriginalContent()))
   );
   if (optimisticVote && !end) votes.set(optimisticVote.sender, optimisticVote.answers);
   const voters = new Map(parsedStart.answers.map(({ id }) => [id, new Set<string>()]));
   let totalVoters = 0;
   let myAnswers: string[] = [];
   votes.forEach((vote, sender) => {
-    const ids = [...new Set(vote?.filter((id) => voters.has(id)))].slice(
-      0,
-      parsedStart.maxSelections
-    );
+    const ids = vote?.every((id) => voters.has(id))
+      ? [...new Set(vote)].slice(0, parsedStart.maxSelections)
+      : [];
     if (sender === viewerId) myAnswers = ids;
     if (!ids.length) return;
     totalVoters += 1;

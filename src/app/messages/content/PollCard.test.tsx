@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, within } from '@testing-library/react';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
 import { PollCard } from './PollCard';
@@ -50,7 +51,8 @@ vi.mock('../../event-store/polls/pollProtocol', () => ({
 }));
 vi.mock('../../event-store/polls/usePollState', () => ({ usePollState: () => fixtures.state }));
 vi.mock('../../event-store/polls/pollTally', () => ({
-  canClosePoll: () => false,
+  canClosePoll: ({ readOnly, results }: { readOnly?: boolean; results: { isEnded: boolean } }) =>
+    !readOnly && !results.isEnded,
   canEditPoll: () => false,
   canVoteInPoll: ({ readOnly }: { readOnly?: boolean }) => !readOnly,
 }));
@@ -75,6 +77,8 @@ describe('PollCard', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    fixtures.state.responsesLoaded = true;
+    fixtures.state.loadFailed = false;
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -122,6 +126,35 @@ describe('PollCard', () => {
     expect(container.textContent).toContain('100%');
     expect(container.textContent).toContain('Poll closed');
     expect(container.querySelector('[aria-label="Poll answers"]')).not.toBeNull();
+  });
+
+  it('disables voting and closing until poll history loads successfully', () => {
+    const view = within(container);
+    const checkDisabled = (disabled: boolean) => {
+      const controls = [
+        ...view.getAllByRole('radio'),
+        view.getByRole('button', { name: 'Close poll' }),
+      ];
+      for (const control of controls) expect(control.hasAttribute('disabled')).toBe(disabled);
+    };
+
+    fixtures.state.responsesLoaded = false;
+    render('disclosed');
+    expect(view.getByRole('status').textContent).toBe('Loading poll results…');
+    checkDisabled(true);
+
+    fixtures.state.loadFailed = true;
+    render('disclosed');
+    expect(view.getByRole('status').textContent).toContain('Results may be incomplete.');
+    fireEvent.click(view.getByRole('button', { name: 'Retry loading poll results' }));
+    expect(fixtures.state.retry).toHaveBeenCalledOnce();
+    checkDisabled(true);
+
+    fixtures.state.loadFailed = false;
+    fixtures.state.responsesLoaded = true;
+    render('disclosed');
+    expect(view.queryByRole('status')).toBeNull();
+    checkDisabled(false);
   });
 
   it('keeps voting controls out of read-only poll cards', () => {

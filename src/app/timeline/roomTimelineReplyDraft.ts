@@ -3,6 +3,7 @@ import type { IEventRelation, Room } from 'matrix-js-sdk';
 import { getQuotedContent } from '../matrix/quotedContent';
 import type { IReplyDraft } from '../composer/roomInputDrafts';
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
+import { isPollStartEventType, parsePollStartContent } from '../event-store/polls/pollProtocol';
 
 /** The composer's reply draft for a timeline message, and the thread that reply belongs to. */
 export type RoomTimelineReplyDraft = {
@@ -29,8 +30,15 @@ export const buildRoomTimelineReplyDraft = (
   if (!message || !userId) return undefined;
 
   const content = getQuotedContent(room, eventId, message);
-  const text: unknown = content.body;
-  if (typeof text !== 'string') return undefined;
+  const body: unknown = content.body;
+  let text: string;
+  if (typeof body === 'string') {
+    text = body;
+  } else {
+    const poll = parsePollStartContent(content);
+    if (!poll || !isPollStartEventType(message.getType())) return undefined;
+    text = poll.question;
+  }
 
   const threadRootId = message.threadRootId || eventId;
   const relation: IEventRelation | undefined = startThread

@@ -70,16 +70,18 @@ export function PollCard({
         readOnly: readOnly || pendingSend || failedSend,
       }
     : undefined;
-  const canVote = !!permission && canVoteInPoll(permission);
+  const historyReady = responsesLoaded && !loadFailed;
+  const canVote = historyReady && !!permission && canVoteInPoll(permission);
   const canEdit =
     !!permission && !voteUnconfirmed && canEditPoll({ ...permission, responsesLoaded, loadFailed });
-  const canClose = !!permission && canClosePoll(permission);
+  const mayClose = !!permission && canClosePoll(permission);
+  const canClose = historyReady && mayClose;
   const multi = parsed.maxSelections > 1;
   const selected = new Set(results.myAnswers);
   const visibleResults = results.showResults && (parsed.kind !== 'undisclosed' || results.isEnded);
   const showIncomplete = results.undecryptableCount > 0 || loadFailed;
   const submitVote = async (answers: string[]) => {
-    if (!room || !pollId) return;
+    if (!room || !pollId || !canVote) return;
     setVoteFailed(false);
     try {
       await sendPollVote(mx, room, pollId, answers);
@@ -114,7 +116,7 @@ export function PollCard({
     if (answer) choose(answer.id);
   };
   const closePoll = async () => {
-    if (!room || !pollId) return;
+    if (!room || !pollId || !canClose) return;
     setEndFailed(false);
     try {
       await sendPollEnd(mx, room, pollId);
@@ -226,6 +228,16 @@ export function PollCard({
         {parsed.kind === 'undisclosed' && !results.isEnded && (
           <p className={css.Status}>{s.hiddenResults}</p>
         )}
+        {pollId?.startsWith('$') &&
+          !pendingSend &&
+          !failedSend &&
+          !mEvent.isRedacted() &&
+          !historyReady &&
+          !loadFailed && (
+            <p className={css.Status} role="status">
+              {s.loading}
+            </p>
+          )}
         {showIncomplete && (
           <div className={css.Warning} role="status">
             {s.incomplete}
@@ -269,10 +281,11 @@ export function PollCard({
               {s.editTitle}
             </button>
           )}
-          {!readOnly && canClose && (
+          {mayClose && (
             <button
               className={css.Button}
               type="button"
+              disabled={!canClose}
               onClick={() => {
                 setEndFailed(false);
                 setConfirmEnd(true);

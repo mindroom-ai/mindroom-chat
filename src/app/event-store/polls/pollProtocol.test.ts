@@ -1,5 +1,7 @@
 import { M_POLL_START, M_POLL_RESPONSE, M_POLL_END, M_TEXT, RelationType } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { buildRoomTimelineReplyDraft } from '../../timeline/roomTimelineReplyDraft';
+import { event, pollId, setupPoll } from './__tests__/pollTestFixtures';
 import {
   buildPollEditContent,
   buildPollEndContent,
@@ -81,6 +83,34 @@ describe('poll wire format', () => {
       parsePollStartContent({ 'm.poll.start': { ...content['m.poll.start'], answers: [null] } })
     ).toBeUndefined();
     expect(parsePollStartContent(null)).toBeUndefined();
+  });
+
+  it.each([false, true])('quotes the question from a poll with no body (thread: %s)', (thread) => {
+    const { room } = setupPoll();
+    const poll = event({
+      event_id: pollId,
+      sender: '@sender:example.org',
+      type: 'm.poll.start',
+      content: {
+        'm.text': 'Which trail?\n1. North\n2. South',
+        'm.poll.start': {
+          question: { 'm.text': 'Which trail?' },
+          answers: [
+            { id: 'north', 'm.text': 'North' },
+            { id: 'south', 'm.text': 'South' },
+          ],
+        },
+      },
+    });
+    vi.spyOn(room, 'findEventById').mockReturnValue(poll);
+    expect(buildRoomTimelineReplyDraft(room, pollId, thread)).toMatchObject({
+      draft: {
+        body: 'Which trail?',
+        eventId: pollId,
+        relation: thread ? { rel_type: RelationType.Thread, event_id: pollId } : undefined,
+      },
+      threadRootId: pollId,
+    });
   });
 
   it('serializes an explicit retraction and distinguishes malformed responses', () => {

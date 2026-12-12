@@ -36,6 +36,7 @@ export const pollStrings = {
   closePollDescription: 'Closing the poll is permanent. Voters will no longer be able to vote.',
   confirmClose: 'Close poll',
   cancel: 'Cancel',
+  loading: 'Loading poll results…',
   retry: 'Retry loading poll results',
   incomplete: 'Some poll responses could not be loaded. Results may be incomplete.',
   viewVoters: 'View voters',

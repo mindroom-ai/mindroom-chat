@@ -1,5 +1,13 @@
-import { ClientEvent, MatrixEventEvent, RelationType, RoomEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEventEvent,
+  RelationsEvent,
+  RelationType,
+  RoomEvent,
+  type IEvent,
+} from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { closeClient } from '../../matrix/client/closeClient';
 import { findPollObserver, observePoll } from './pollHydration';
 import { derivePollResults } from './pollTally';
 import {
@@ -13,11 +21,9 @@ import {
   vote,
 } from './__tests__/pollTestFixtures';
 
-const page = (events: ReturnType<typeof event>[], nextBatch: string | null = null) => ({
-  events,
-  nextBatch,
-  originalEvent: null,
-  prevBatch: null,
+const page = (events: ReturnType<typeof event>[], nextBatch?: string) => ({
+  chunk: events.map(({ event: raw }) => raw as IEvent),
+  ...(nextBatch ? { next_batch: nextBatch } : {}),
 });
 
 it('shares one load, paints existing relations immediately, and inspects every end across pages', async () => {
@@ -25,24 +31,26 @@ it('shares one load, paints existing relations immediately, and inspects every e
   const local = vote('$local', bob, 2, ['hill']);
   room.relations.aggregateChildEvent(local);
   const request = vi
-    .spyOn(mx, 'relations')
+    .spyOn(mx, 'fetchRelations')
     .mockResolvedValueOnce(page([end('$unauthorized', bob, 4), end('$later', alice, 8)], 'next'))
     .mockResolvedValueOnce(page([end('$earliest', alice, 5), vote('$late', bob, 6, ['park'])]));
   const refresh = vi.fn();
   const close = observePoll(mx, room, pollId, root, refresh);
   const close2 = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
-  expect(observer?.getSnapshot().events).toContain(local);
+  expect(observer?.getSnapshot().events.map((candidate) => candidate.getId())).toContain(
+    local.getId()
+  );
   await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenLastCalledWith(
     room.roomId,
     pollId,
     RelationType.Reference,
-    undefined,
+    null,
     expect.objectContaining({ from: 'next' })
   );
-  expect(room.polls.has(pollId)).toBe(true);
+
   const candidateEvents = observer?.getSnapshot().events ?? [];
   expect(
     derivePollResults({ parsedStart: draft, rootEvent: root, room, viewerId: bob, candidateEvents })
@@ -61,14 +69,16 @@ it('retains partial data across a failure, retries, and cancels a later request 
   const { mx, room, root } = setupPoll();
   const local = vote('$local', bob, 2, ['hill']);
   const request = vi
-    .spyOn(mx, 'relations')
+    .spyOn(mx, 'fetchRelations')
     .mockResolvedValueOnce(page([local], 'next'))
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(page([local]));
   const closed = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
   await vi.waitFor(() => expect(observer?.getSnapshot().loadFailed).toBe(true));
-  expect(observer?.getSnapshot().events).toContain(local);
+  expect(observer?.getSnapshot().events.map((candidate) => candidate.getId())).toContain(
+    local.getId()
+  );
   observer?.retry();
   await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
   request.mockImplementationOnce(
@@ -85,14 +95,59 @@ it('retains partial data across a failure, retries, and cancels a later request 
   await vi.waitFor(() => expect(signal?.aborted).toBe(true));
 });
 
+it('aborts paging and detaches all listeners before stopping the client', async () => {
+  const { mx, room, root } = setupPoll();
+  const local = vote('$stored', bob, 2, ['hill']);
+  await room.relations.aggregateChildEvent(local, room.getUnfilteredTimelineSet(), root);
+  const collection = room.relations.getChildEventsForEvent(
+    pollId,
+    RelationType.Reference,
+    local.getType()
+  );
+  const request = vi.spyOn(mx, 'fetchRelations');
+  const sdkTimelineListeners = room.listenerCount(RoomEvent.Timeline);
+  let finishPage: (result: Awaited<ReturnType<typeof mx.fetchRelations>>) => void = () => undefined;
+  request.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishPage = resolve;
+      })
+  );
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded');
+  const unsubscribe = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  const signal = request.mock.calls[0]?.[4]?.abortSignal;
+  expect(signal?.aborted).toBe(false);
+  expect(collection?.listenerCount(RelationsEvent.Add)).toBe(1);
+  expect(local.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(2);
+  const stop = vi.spyOn(mx, 'stopClient').mockImplementation(() => {
+    expect(signal?.aborted).toBe(true);
+    expect(mx.listenerCount(ClientEvent.Event)).toBe(0);
+    expect(room.listenerCount(RoomEvent.Timeline)).toBe(sdkTimelineListeners);
+    expect(root.listenerCount(MatrixEventEvent.Replaced)).toBe(0);
+    expect(collection?.listenerCount(RelationsEvent.Add)).toBe(0);
+    expect(local.listenerCount(MatrixEventEvent.BeforeRedaction)).toBe(1);
+  });
+  closeClient(mx);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(findPollObserver(room, pollId)).toBeUndefined();
+
+  // Even a late response from a transport that ignored the abort cannot decrypt or page again.
+  finishPage(page([local], 'next'));
+  await Promise.resolve();
+  observer?.retry();
+  observePoll(mx, room, pollId, root, vi.fn())();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(decrypt).not.toHaveBeenCalled();
+  expect(findPollObserver(room, pollId)).toBeUndefined();
+  unsubscribe();
+});
+
 it('publishes SDK collection changes, live events and detached redactions', async () => {
   const { mx, room, root } = setupPoll();
   vi.spyOn(room.currentState, 'maySendRedactionForEvent').mockReturnValue(true);
   const former = vote('$previous', bob, 2, ['hill']);
-  vi.spyOn(mx, 'relations').mockResolvedValue(page([former]));
-  await room.processPollEvents([root]);
-  const poll = room.polls.get(pollId);
-  if (!poll) throw new Error('No SDK poll');
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([former]));
   const closed = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
   const results = () =>
@@ -104,7 +159,15 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
       candidateEvents: observer?.getSnapshot().events ?? [],
     });
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['hill']));
-  const responses = await poll.getResponses();
+  const first = vote('$first-live', bob, 1, ['hill']);
+  await room.relations.aggregateChildEvent(first, room.getUnfilteredTimelineSet(), root);
+  const responses = room.relations.getChildEventsForEvent(
+    pollId,
+    RelationType.Reference,
+    first.getType()
+  );
+  if (!responses) throw new Error('Missing room relations');
+  await vi.waitFor(() => expect(responses.listenerCount(RelationsEvent.Add)).toBe(1));
   const updated = vote('$updated', bob, 3, ['river']);
   await responses.addEvent(updated);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['river']));
@@ -113,6 +176,12 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
   const live = vote('$live', bob, 4, ['park']);
   mx.emit(ClientEvent.Event, live);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['park']));
+  vi.mocked(mx.fetchRelations).mockResolvedValue(page([live, former]));
+  observer?.retry();
+  await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+  expect(
+    observer?.getSnapshot().events.filter((candidate) => candidate.getId() === '$live')
+  ).toHaveLength(1);
   room.emit(
     RoomEvent.Redaction,
     event({ type: 'm.room.redaction', redacts: '$live', sender: bob }),
@@ -138,7 +207,8 @@ it('updates a currently undecryptable reference when its keys arrive', async () 
       throw new Error('missing key');
     },
   } as never);
-  vi.spyOn(mx, 'relations').mockResolvedValue(page([sealed]));
+  vi.spyOn(mx, 'getEventMapper').mockReturnValue(() => sealed);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([sealed]));
   const closed = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
   const results = () =>

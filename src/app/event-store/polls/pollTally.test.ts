@@ -29,7 +29,7 @@ describe('tally', () => {
     const { args } = setup();
     const candidateEvents = [
       vote('$a', bob, 5, ['hill']),
-      vote('$z', bob, 5, ['park', 'not-an-option', 'park', 'river', 'hill']),
+      vote('$z', bob, 5, ['park', 'park', 'river', 'hill']),
       vote('$c', chris, 6, ['hill']),
     ];
     const results = derivePollResults({ ...args, candidateEvents });
@@ -40,6 +40,44 @@ describe('tally', () => {
       { id: 'river', count: 1, percent: 50, voters: [bob] },
       { id: 'hill', count: 1, percent: 50, voters: [chris] },
     ]);
+  });
+
+  it.each(['unknown', 3])('spoils the entire latest response containing %s', (badAnswer) => {
+    const { args } = setup();
+    const spoiled = event({
+      event_id: '$spoiled',
+      sender: bob,
+      origin_server_ts: 3,
+      type: 'm.poll.response',
+      content: {
+        'm.poll.response': { answers: ['park', 'river', badAnswer] },
+        'm.relates_to': { rel_type: 'm.reference', event_id: pollId },
+      },
+    });
+    expect(
+      derivePollResults({ ...args, candidateEvents: [vote('$first', bob, 2, ['hill']), spoiled] })
+    ).toMatchObject({ hasResponses: true, totalVoters: 0, myAnswers: [] });
+  });
+
+  it('ignores a replacement sent after the poll closed for a vote sent before closure', () => {
+    const { args } = setup();
+    const original = vote('$before-close', bob, 2, ['park']);
+    original.makeReplaced(
+      event({
+        event_id: '$after-close',
+        sender: bob,
+        origin_server_ts: 4,
+        type: original.getType(),
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$before-close' },
+          'm.new_content': vote('$replacement', bob, 4, ['hill']).getContent(),
+        },
+      })
+    );
+    expect(original.getContent()).not.toEqual(original.getOriginalContent());
+    expect(
+      derivePollResults({ ...args, candidateEvents: [original, end('$end', alice, 3)] })
+    ).toMatchObject({ isEnded: true, myAnswers: ['park'], winnerIds: ['park'] });
   });
 
   it('applies retractions and spoiled latest votes before tallying, and restores the prior vote on redaction', () => {

@@ -26,15 +26,24 @@ test('poll creation and results have no serious axe findings in light or dark mo
   await waitForLoggedInShell(page);
   await page.goto(`/home/${encodeURIComponent(roomId)}`);
   await page.getByRole('button', { name: 'Create poll', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create poll' });
+  await expect(dialog).toBeVisible();
+  const schemes = ['light', 'dark'] as const;
+  for (const colorScheme of schemes) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
+    expect(await axeFindings(page), `${colorScheme} Create poll dialog`).toEqual([]);
+  }
+
   const question = `Accessible poll ${RUN}`;
-  await page.getByLabel('Question', { exact: true }).fill(question);
-  await page.getByLabel('Answer 1', { exact: true }).fill('First option');
-  await page.getByLabel('Answer 2', { exact: true }).fill('Second option');
-  await page.getByRole('button', { name: 'Create poll', exact: true }).last().click();
+  await dialog.getByLabel('Question', { exact: true }).fill(question);
+  await dialog.getByLabel('Answer 1', { exact: true }).fill('First option');
+  await dialog.getByLabel('Answer 2', { exact: true }).fill('Second option');
+  await dialog.getByRole('button', { name: 'Create poll', exact: true }).click();
   const poll = page.locator('[data-poll-card]').filter({ hasText: question });
   await expect(poll).toBeVisible({ timeout: 15_000 });
 
-  for (const colorScheme of ['light', 'dark'] as const) {
+  for (const colorScheme of schemes) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
     expect(await axeFindings(page), `${colorScheme} poll view`).toEqual([]);

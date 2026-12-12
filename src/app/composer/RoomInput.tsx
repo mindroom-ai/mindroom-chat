@@ -1298,6 +1298,7 @@ export function RoomInput({
             threadingEnabled={threadingEnabled}
             replyDraft={replyDraft}
             initialQuestion={pollRequest.initialQuestion}
+            onReplyConsumed={clearReplyDraft}
             onRoomMessageSent={onRoomMessageSent}
             onClose={() => setPollRequest(null)}
           />
