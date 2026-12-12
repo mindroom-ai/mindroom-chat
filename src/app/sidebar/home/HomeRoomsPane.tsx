@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
 import { useNavigate } from 'react-router-dom';
@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
 import { makeNavScrollMemoryKey, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
-import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
+import { revealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { findSelectedDescendantSection } from '../../spaces/spaceSectionTree';
 import {
@@ -93,7 +93,19 @@ export function HomeRoomsPane({
               : [...indexes, revealIndex].sort((a, b) => a - b);
           },
   });
-  useRevealCurrentNavLink(viewport, revealRoomId);
+  useLayoutEffect(() => {
+    if (revealRoomId === undefined) return;
+    const link = viewport.querySelector('a[aria-current="page"]');
+    if (!link) return;
+    revealCurrentNavLink(viewport);
+    if (revealIndex === -1) return;
+    // The first scroll brings the surrounding tiles into range. Their measurements may move
+    // the destination past the viewport edge before paint; reveal the same attached row again.
+    requestAnimationFrame(() => {
+      if (viewport.isConnected && viewport.contains(link) && link.matches('[aria-current="page"]'))
+        revealCurrentNavLink(viewport);
+    });
+  }, [revealIndex, revealRoomId, viewport]);
 
   const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();
   const createSpaceModalOpen = useCreateSpaceModalState() !== undefined;
