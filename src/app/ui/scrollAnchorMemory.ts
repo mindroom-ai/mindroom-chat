@@ -28,7 +28,10 @@ type RowKey = (row: Element) => string | undefined;
 const getAnchorKey: RowKey = (row) => row.getAttribute(SCROLL_ANCHOR_ATTRIBUTE) ?? undefined;
 
 // Rows render top to bottom, so the rows in view end at the first one below it.
-export const captureScrollAnchors = (view: HTMLElement, getRowId: RowKey): ScrollAnchorSnapshot => {
+export const captureScrollAnchors = (
+  view: HTMLElement,
+  getRowId: RowKey = getAnchorKey
+): ScrollAnchorSnapshot => {
   const { top, bottom } = view.getBoundingClientRect();
   const anchors: ScrollAnchor[] = [];
   for (const row of view.querySelectorAll(SCROLL_ANCHOR_SELECTOR)) {
