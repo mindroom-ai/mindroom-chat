@@ -87,21 +87,51 @@ it('does not grant purge to a writer and retries a conflicting restore only on e
   );
 });
 
-it('uses an explicit null parent when the original restore parent is missing', async () => {
+it.each([
+  [409, 'restore_parent_missing'],
+  [400, 'invalid_path'],
+] as const)(
+  'offers root recovery for an unusable original destination (%s/%s)',
+  async (statusCode, code) => {
+    const api = testApi();
+    api.restoreTrash.mockRejectedValueOnce(new RoomFilesError(statusCode, code));
+    view(api, true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Root', current: 'location' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Choose root' }));
+      await Promise.resolve();
+    });
+    expect(api.restoreTrash).toHaveBeenLastCalledWith(
+      trashed.entry_id,
+      trashed.etag,
+      { parent_id: null },
+      expect.any(AbortSignal)
+    );
+  }
+);
+
+it('shows an invalid custom restore name inline without opening the folder picker', async () => {
   const api = testApi();
-  api.restoreTrash.mockRejectedValueOnce(new RoomFilesError(409, 'restore_parent_missing'));
+  api.restoreTrash
+    .mockRejectedValueOnce(new RoomFilesError(409, 'name_conflict'))
+    .mockRejectedValueOnce(new RoomFilesError(400, 'invalid_path', 'The new path is too long.'));
   view(api, true);
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
-  const dialog = await screen.findByRole('dialog');
-  const roots = within(dialog).getAllByRole('button', { name: 'Root' });
-  await act(async () => {
-    fireEvent.click(roots.find((root) => !root.hasAttribute('aria-current'))!);
-    await Promise.resolve();
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Name' }), {
+    target: { value: 'Custom archive' },
   });
+  fireEvent.click(dialog.getByRole('button', { name: 'Restore with custom name' }));
+
+  expect((await screen.findByRole('alert')).textContent).toBe('The new path is too long.');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.entries).not.toHaveBeenCalled();
   expect(api.restoreTrash).toHaveBeenLastCalledWith(
     trashed.entry_id,
     trashed.etag,
-    { parent_id: null },
+    { name: 'Custom archive', on_conflict: undefined },
     expect.any(AbortSignal)
   );
 });

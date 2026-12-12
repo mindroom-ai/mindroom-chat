@@ -26,6 +26,7 @@ export const filesText = {
   rename: 'Rename',
   move: 'Move',
   destination: 'Destination folder',
+  chooseRoot: 'Choose root',
   chooseFolder: 'Choose this folder',
   back: 'Back',
   noFolders: 'No folders here.',
@@ -57,6 +58,7 @@ export const filesText = {
   reload: 'Reload room files',
   uncertain:
     'The change may have completed. Room files were refreshed. Check the result before trying again.',
+  dismiss: 'Dismiss',
   failed: 'The change could not be completed.',
   versions: 'Versions',
   versionsOf: (name: string) => `Versions of ${name}`,

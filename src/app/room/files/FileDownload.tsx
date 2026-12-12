@@ -52,7 +52,7 @@ function useFileDownloads(api: RoomFilesApi) {
       }
     }
   };
-  return { busy, failure, start };
+  return { busy, failure, start, dismissFailure: () => setFailure(undefined) };
 }
 
 type FileDownloads = ReturnType<typeof useFileDownloads>;
@@ -64,9 +64,12 @@ export function FileDownloadsProvider({ api, children }: { api: RoomFilesApi; ch
   return (
     <FileDownloadsContext value={downloads}>
       {downloads.failure && (
-        <Text role="alert" size="T300" className={css.notice}>
-          {s.downloadNamedFailed(downloads.failure.name)}
-        </Text>
+        <div role="alert" className={`${css.row} ${css.notice}`}>
+          <Text size="T300">{s.downloadNamedFailed(downloads.failure.name)}</Text>
+          <Chip type="button" onClick={downloads.dismissFailure}>
+            {s.dismiss}
+          </Chip>
+        </div>
       )}
       {children}
     </FileDownloadsContext>

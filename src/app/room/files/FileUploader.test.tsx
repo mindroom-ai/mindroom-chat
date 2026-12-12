@@ -13,6 +13,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileUploader } from './FileUploader';
 import { deferred, entry, testApi } from './fixtures.test.shared';
+import { filesText } from './strings';
 import { RoomFilesError } from './types';
 import { useRoomFilesMutations } from './useRoomFiles';
 
@@ -42,6 +43,7 @@ function Harness({ api, refresh }: { api: ReturnType<typeof testApi>; refresh: (
   const versionPicker = useRef(null);
   return (
     <section ref={panelRef} aria-label="Room files">
+      {changes.notice === 'uncertain' && <p role="alert">{filesText.uncertain}</p>}
       <FileUploader
         api={api}
         changes={changes}
@@ -92,32 +94,42 @@ it('prechecks size, shows a cancel button while uploading and reconciles without
   expect(screen.queryByRole('button', { name: 'Cancel upload of small.txt' })).toBeNull();
 });
 
-it('rejects additional drops visibly while busy or blocked by a stale etag', async () => {
+function drop(zone: HTMLElement, name: string, accepting: boolean) {
+  const dataTransfer = { types: ['Files'], files: [new File(['hello'], name)] };
+  fireEvent.dragEnter(zone, { dataTransfer });
+  expect(Boolean(screen.queryByText('Drop files to upload'))).toBe(accepting);
+  const event = createEvent.drop(zone, { dataTransfer });
+  fireEvent(zone, event);
+  expect(event.defaultPrevented).toBe(true);
+}
+
+it('rejects additional drops visibly while busy', async () => {
   const api = testApi();
   const pending = deferred<typeof entry>();
   api.upload.mockReturnValueOnce(pending.promise);
   render(<Harness api={api} refresh={vi.fn()} />);
   const zone = screen.getByRole('region', { name: 'Room files' });
-  const drop = (name: string, accepting: boolean) => {
-    const dataTransfer = { types: ['Files'], files: [new File(['hello'], name)] };
-    fireEvent.dragEnter(zone, { dataTransfer });
-    expect(Boolean(screen.queryByText('Drop files to upload'))).toBe(accepting);
-    const event = createEvent.drop(zone, { dataTransfer });
-    fireEvent(zone, event);
-    expect(event.defaultPrevented).toBe(true);
-  };
-
-  drop('first.txt', true);
+  drop(zone, 'first.txt', true);
   expect(screen.getByRole('button', { name: 'Cancel upload of first.txt' })).toBeTruthy();
-  drop('second.txt', false);
+  drop(zone, 'second.txt', false);
   expect(screen.getByRole('alert').textContent).toContain('Files were not added.');
+  expect(api.upload).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve(entry));
+});
 
-  await act(async () => {
-    pending.reject(new RoomFilesError(409, 'stale_etag'));
-    await pending.promise.catch(() => undefined);
+it('shows drop-blocked feedback when a stale etag is the only upload blocker', async () => {
+  const api = testApi();
+  api.upload.mockRejectedValueOnce(new RoomFilesError(409, 'stale_etag'));
+  render(<Harness api={api} refresh={vi.fn()} />);
+  const zone = screen.getByRole('region', { name: 'Room files' });
+  drop(zone, 'first.txt', true);
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Cancel upload of first.txt' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Upload files' })).toHaveProperty('disabled', true);
   });
-  expect(screen.queryByRole('button', { name: 'Cancel upload of first.txt' })).toBeNull();
-  drop('third.txt', false);
+  expect(screen.queryByRole('alert')).toBeNull();
+  drop(zone, 'second.txt', false);
+  expect(screen.getByRole('alert').textContent).toContain('Files were not added.');
   expect(api.upload).toHaveBeenCalledTimes(1);
 });
 
@@ -152,6 +164,40 @@ it('keeps the original file available to rename when the conflicting entry is a 
     'folder',
     expect.any(AbortSignal)
   );
+});
+
+it('does not reopen the conflict after cancelling a replacement with an uncertain outcome', async () => {
+  const api = testApi();
+  const refresh = vi.fn();
+  api.upload.mockRejectedValueOnce(new RoomFilesError(409, 'name_conflict'));
+  api.getEntry.mockResolvedValue({ ...entry, entry_id: 'folder', path: 'Drafts', kind: 'folder' });
+  api.resolve.mockResolvedValue({ ...entry, parent_id: 'folder' });
+  api.uploadVersion.mockImplementation(
+    (_id, _etag, _file, signal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => reject(new DOMException('cancelled', 'AbortError')),
+          {
+            once: true,
+          }
+        );
+      })
+  );
+  render(<Harness api={api} refresh={refresh} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  act(() => picker([new File(['hello'], 'notes.txt')]));
+
+  const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Replace as new version' }));
+  await waitFor(() => expect(api.uploadVersion).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel upload of notes.txt' }));
+
+  expect(await screen.findByText(filesText.uncertain)).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.uploadVersion.mock.lastCall?.[3].aborted).toBe(true);
+  expect(api.uploadVersion).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it.each([

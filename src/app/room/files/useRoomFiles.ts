@@ -144,7 +144,8 @@ export function useFolderPath() {
 }
 
 export type Mutation = (signal: AbortSignal) => Promise<unknown>;
-type MutationResult = { kind: 'done' | 'ignored' } | { kind: 'failed'; error: RoomFilesError };
+type MutationResult =
+  { kind: 'done' | 'ignored' | 'uncertain' } | { kind: 'failed'; error: RoomFilesError };
 
 export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
   // Folder move/trash and a descendant write can conflict even with different entry IDs.
@@ -163,6 +164,8 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     [api]
   );
 
+  const dismissNotice = () =>
+    setNotice((current) => (current === 'uncertain' ? undefined : current));
   const mutate = async (
     action: Mutation,
     uploadController?: AbortController
@@ -174,6 +177,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     try {
       await action(controller.signal);
       if (running.current !== controller) return { kind: 'ignored' };
+      dismissNotice();
       refresh();
       return { kind: 'done' };
     } catch (cause) {
@@ -186,7 +190,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
       } else if (controller.signal.aborted || error.outcomeUnknown || error.status === 0) {
         setNotice('uncertain');
         refresh();
-        return { kind: 'ignored' };
+        return { kind: 'uncertain' };
       } else if (error.code === 'write_forbidden' || error.code === 'purge_forbidden') refresh();
       return { kind: 'failed', error };
     } finally {
@@ -201,6 +205,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     mutate,
     busy,
     notice,
+    dismissNotice,
     reloading,
     disabled: busy || notice === 'stale' || reloading,
     // Give the caller a chance to drop stale dialog targets and refresh every mounted list.

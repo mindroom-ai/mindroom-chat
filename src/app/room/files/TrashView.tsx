@@ -74,7 +74,11 @@ function TrashRow({
       const { error: failure } = result;
       if (failure.status === 409 && failure.code === 'name_conflict') {
         setRecovery({ kind: 'conflict', options, suggested: suggestedName(failure) });
-      } else if (failure.code === 'restore_parent_missing' || failure.code === 'invalid_move') {
+      } else if (
+        failure.code === 'restore_parent_missing' ||
+        failure.code === 'invalid_move' ||
+        (failure.code === 'invalid_path' && options.name === undefined)
+      ) {
         setRecovery({ kind: 'parent', options });
       } else {
         setRecovery(undefined);

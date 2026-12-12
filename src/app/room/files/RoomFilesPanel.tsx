@@ -155,9 +155,13 @@ function RoomFilesContents({
       {changes.notice && (
         <div role="alert" className={`${css.row} ${css.notice}`}>
           <Text size="T300">{changes.notice === 'stale' ? s.stale : s.uncertain}</Text>
-          {changes.notice === 'stale' && (
+          {changes.notice === 'stale' ? (
             <Chip type="button" onClick={changes.reload}>
               {s.reload}
+            </Chip>
+          ) : (
+            <Chip type="button" onClick={changes.dismissNotice}>
+              {s.dismiss}
             </Chip>
           )}
         </div>

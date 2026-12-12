@@ -46,7 +46,7 @@ export function FolderPicker({
       <Breadcrumbs crumbs={crumbs} goTo={goTo} />
       <div className={css.row}>
         <Chip type="button" disabled={disabled} onClick={() => choose(null)}>
-          {s.root}
+          {s.chooseRoot}
         </Chip>
         {parent !== null && (
           <Chip

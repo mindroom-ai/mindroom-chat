@@ -184,18 +184,37 @@ it('serializes writes, reconciles a lost response, and blocks stale etags withou
     const running = result.current.mutate(first);
     await expect(result.current.mutate(second)).resolves.toEqual({ kind: 'ignored' });
     reject(new RoomFilesError(0, undefined, undefined, {}, true));
-    await running;
+    await expect(running).resolves.toEqual({ kind: 'uncertain' });
   });
   expect(result.current.notice).toBe('uncertain');
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(first).toHaveBeenCalledTimes(1);
   await act(async () => {
     await result.current.mutate(vi.fn().mockRejectedValue(new RoomFilesError(409, 'stale_etag')));
-    await result.current.mutate(second);
+    await expect(result.current.mutate(second)).resolves.toEqual({ kind: 'ignored' });
   });
+  act(result.current.dismissNotice);
   expect(result.current.notice).toBe('stale');
   expect(second).not.toHaveBeenCalled();
   expect(refresh).toHaveBeenCalledTimes(1);
   act(result.current.reload);
   expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it('clears the uncertain notice on the next successful mutation', async () => {
+  const api = testApi();
+  const { result } = renderHook(() => useRoomFilesMutations(api, vi.fn()));
+  await act(async () => {
+    await result.current.mutate(
+      vi.fn().mockRejectedValue(new RoomFilesError(504, undefined, undefined, {}, true))
+    );
+  });
+  expect(result.current.notice).toBe('uncertain');
+  expect(result.current.disabled).toBe(false);
+  await act(async () => {
+    await expect(result.current.mutate(vi.fn().mockResolvedValue(entry))).resolves.toEqual({
+      kind: 'done',
+    });
+  });
+  expect(result.current.notice).toBeUndefined();
 });

@@ -99,7 +99,7 @@ export function FileUploader({
           controller.signal.removeEventListener('abort', abort);
           if (controller.signal.aborted) return;
           setActive(undefined);
-          if (result.kind === 'done' && retry) {
+          if (retry && (result.kind === 'done' || result.kind === 'uncertain')) {
             setConflicts((items) => items.filter((item) => item !== retry.conflict));
           }
           if (result.kind === 'failed') {
