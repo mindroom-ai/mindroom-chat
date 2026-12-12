@@ -9,6 +9,10 @@ export const Filters = style({
   paddingBlock: space.S200,
   paddingInline: space.S300,
 });
+export const CancellationFeedback = style({
+  paddingBlock: space.S200,
+  paddingInline: space.S300,
+});
 export const Row = style({ display: 'flex', flexDirection: 'column', rowGap: space.S200 });
 export const Meta = style({
   display: 'flex',

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import { RemindersList } from './RemindersList';
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.useRealTimers();
 });
 
@@ -81,9 +82,37 @@ it('marks pending reminders overdue as time passes without refetching', async ()
   expect(send).toHaveBeenCalledOnce();
 });
 
-it.each([409, 404])(
-  'locks a cancellation until HTTP %i and refreshes the list without optimistic removal',
-  async (status) => {
+it('waits for reconnect before showing an empty result for an uncached filter', async () => {
+  const { send, mount } = setup();
+  send
+    .mockResolvedValueOnce(Response.json({ items: [reminder], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ items: [], next_cursor: null }));
+  mount();
+  await screen.findByText('Follow up');
+
+  const waiting = 'Waiting for a connection to load reminders…';
+  act(() => onlineManager.setOnline(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Delivered' }));
+  expect(screen.getByRole('status').textContent).toBe(waiting);
+  expect(screen.queryByText('No delivered reminders.')).toBeNull();
+  expect(send).toHaveBeenCalledOnce();
+
+  act(() => onlineManager.setOnline(true));
+  await screen.findByText('No delivered reminders.');
+  expect(screen.queryByText(waiting)).toBeNull();
+  expect(send.mock.calls.map(([path]) => path)).toEqual([
+    '/api/reminders?status=pending&limit=100',
+    '/api/reminders?status=delivered&limit=25',
+  ]);
+});
+
+it.each([
+  { status: 409, stillPending: true, feedback: /already being delivered/ },
+  { status: 409, stillPending: false, feedback: /already being delivered/ },
+  { status: 404, stillPending: false, feedback: /no longer available/ },
+])(
+  'locks a cancellation until HTTP $status and shows feedback (still pending: $stillPending)',
+  async ({ status, stillPending, feedback }) => {
     const { send, mount } = setup();
     let finish!: (response: Response) => void;
     send
@@ -94,7 +123,7 @@ it.each([409, 404])(
         })
       )
       .mockResolvedValueOnce(
-        Response.json({ items: status === 409 ? [reminder] : [], next_cursor: null })
+        Response.json({ items: stillPending ? [reminder] : [], next_cursor: null })
       );
     mount();
     const cancel = await screen.findByRole<HTMLButtonElement>('button', {
@@ -109,9 +138,12 @@ it.each([409, 404])(
     ).toBe(true);
     expect(screen.getByText('Follow up')).toBeTruthy();
     await act(async () => finish(Response.json({ detail: 'Do not display' }, { status })));
-    if (status === 409)
-      expect((await screen.findByRole('alert')).textContent).toMatch(/already being delivered/);
-    else await screen.findByText('No pending reminders.');
+    if (!stillPending) {
+      await screen.findByText('No pending reminders.');
+      expect(screen.queryByRole('listitem')).toBeNull();
+    }
+    expect((await screen.findByRole('alert')).textContent).toMatch(feedback);
+    expect(screen.queryByText('Do not display')).toBeNull();
     expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'DELETE', 'GET']);
   }
 );

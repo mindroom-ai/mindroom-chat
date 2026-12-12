@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { Box, Button, Chip, Input, Text } from 'folds';
+import { Box, Button, Chip, Input, Text, TextArea } from 'folds';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
@@ -96,7 +97,8 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
     }
   };
   const title = original ? strings.edit : strings.create;
-  const shownTime = mutation.data ? new Date(mutation.data.due_at) : dueTime;
+  const confirmedTime = mutation.data ? new Date(mutation.data.due_at) : undefined;
+  const shownTime = confirmedTime ?? dueTime;
   return (
     <Modal500
       requestClose={close}
@@ -143,7 +145,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
               type="datetime-local"
               size="400"
               className={chrome.InsetField}
-              value={time}
+              value={confirmedTime ? formatDateTimeLocalValue(confirmedTime) : time}
               disabled={locked}
               aria-invalid={!!timeError}
               aria-describedby={timeError ? timeErrorId : shownTime ? previewId : undefined}
@@ -163,9 +165,10 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                 {timeError}
               </Text>
             )}
-            <Input
+            <TextArea
               size="400"
-              className={chrome.InsetField}
+              rows={3}
+              className={classNames(chrome.InsetField, css.Note)}
               dir="auto"
               maxLength={500}
               aria-label={strings.note}

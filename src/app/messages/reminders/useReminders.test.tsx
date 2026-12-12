@@ -136,6 +136,7 @@ it('keeps all reminder hooks safe without a QueryClientProvider', async () => {
   expect(result.current.probe).toBeUndefined();
   expect(result.current.list).toMatchObject({
     isLoading: false,
+    isPaused: false,
     items: undefined,
     hasNextPage: false,
   });

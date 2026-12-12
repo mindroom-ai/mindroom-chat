@@ -40,6 +40,7 @@ it.each([null, '$thread/root'])(
               item={item}
               now={new Date(item.due_at).getTime() + 1}
               onEdit={onEdit}
+              onCancel={vi.fn()}
               onNavigate={onNavigate}
             />
           </MemoryRouter>

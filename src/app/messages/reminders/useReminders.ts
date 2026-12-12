@@ -137,6 +137,7 @@ export function useRemindersList(transport: MindroomTransport | undefined, statu
     items: query.data,
     error: query.error,
     isLoading: query.isLoading,
+    isPaused: query.isPaused,
     isFetching: query.isFetching,
     isFetchingNextPage: query.isFetchingNextPage,
     hasNextPage: route !== undefined && query.hasNextPage,
@@ -197,8 +198,6 @@ export function useCancelReminder(route: MindroomTransport, id: string) {
   );
   const filters = { mutationKey, exact: true };
   const cancelling = useIsMutating(filters, client) > 0;
-  const cancel = () => {
-    if (!client.isMutating(filters)) mutation.mutate(id);
-  };
-  return { cancel, cancelling, error: mutation.error };
+  const cancel = () => (client.isMutating(filters) ? undefined : mutation.mutateAsync(id));
+  return { cancel, cancelling };
 }

@@ -1578,7 +1578,7 @@ describe('Activity reminders', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
       const dialog = screen.getByRole('dialog', { name: 'Edit reminder' });
       expect(dialog.closest('[data-react-aria-top-layer]')).toBeTruthy();
-      const note = within(dialog).getByRole<HTMLInputElement>('textbox', {
+      const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
         name: 'Note (optional)',
       });
       note.focus();

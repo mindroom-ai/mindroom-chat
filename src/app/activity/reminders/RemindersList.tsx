@@ -24,6 +24,12 @@ export function RemindersList({
   const [status, setStatus] = useState<ReminderStatus>('pending');
   const list = useRemindersList(route, status);
   const [editing, setEditing] = useState<{ reminder: ReminderPublic; opener: HTMLElement }>();
+  const [cancelError, setCancelError] = useState<string>();
+  // Invalidation can remove the row before the cancellation promise settles.
+  const trackCancellation = (request: Promise<void>) => {
+    setCancelError(undefined);
+    void request.catch((error: unknown) => setCancelError(reminderErrorText(error)));
+  };
   // One clock for the visible list, not a timer in each row.
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -33,6 +39,7 @@ export function RemindersList({
     return () => clearInterval(timer);
   }, [status]);
   const items = list.items ?? [];
+  const waitingForNetwork = list.isPaused && list.items === undefined;
   return (
     <>
       <div className={css.Filters} role="group" aria-label={strings.filter}>
@@ -49,10 +56,15 @@ export function RemindersList({
           </Chip>
         ))}
       </div>
-      {list.isLoading && (
+      {cancelError && (
+        <Text size="T200" className={css.CancellationFeedback} role="alert">
+          {cancelError}
+        </Text>
+      )}
+      {(list.isLoading || waitingForNetwork) && (
         <div className={activity.Empty} role="status">
-          <Spinner size="400" variant="Secondary" />
-          <Text size="T200">{strings.loading}</Text>
+          {list.isLoading && <Spinner size="400" variant="Secondary" />}
+          <Text size="T200">{waitingForNetwork ? strings.waitingForNetwork : strings.loading}</Text>
         </div>
       )}
       {list.error && (
@@ -73,7 +85,7 @@ export function RemindersList({
           )}
         </div>
       )}
-      {!list.isLoading && !list.error && items.length === 0 && (
+      {!list.error && list.items?.length === 0 && (
         <div className={activity.Empty}>
           <Text size="T300">{strings.empty[status]}</Text>
         </div>
@@ -88,6 +100,7 @@ export function RemindersList({
               now={now}
               onNavigate={onNavigate}
               onEdit={(reminder, opener) => setEditing({ reminder, opener })}
+              onCancel={trackCancellation}
             />
           ))}
         </div>

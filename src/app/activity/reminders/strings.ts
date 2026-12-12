@@ -19,6 +19,7 @@ export const remindersListStrings = {
     failed: 'No failed reminders.',
   },
   loading: 'Loading reminders…',
+  waitingForNetwork: 'Waiting for a connection to load reminders…',
   more: 'Show more reminders',
   retry: 'Try again',
 } as const;

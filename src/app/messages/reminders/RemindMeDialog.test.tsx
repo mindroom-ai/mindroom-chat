@@ -7,7 +7,7 @@ import { installOverlayFocus } from '../../lib/overlayFocus';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeUiRoom } from '../../ui-actions/testUtils';
 import { matrixRoute, reminder } from './__tests__/fixtures';
-import { formatDateTimeLocalValue } from './reminderPresets';
+import { formatDateTimeLocalValue, formatReminderTime } from './reminderPresets';
 import { RemindMeDialog } from './RemindMeDialog';
 
 const now = new Date('2026-12-12T20:00:05Z');
@@ -72,11 +72,15 @@ function setup(mode: 'create' | 'edit' = 'create', original = reminder) {
 
 const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save reminder' });
 const time = () => screen.getByLabelText<HTMLInputElement>('Reminder time');
-const note = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Note (optional)' });
+const preview = () => document.getElementById(time().getAttribute('aria-describedby') ?? '');
+const note = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note (optional)' });
 
 it('creates from a relative preset and note, recomputes at submit, confirms and restores opener', async () => {
   const { send, opener } = setup();
-  send.mockResolvedValue(Response.json(reminder, { status: 201 }));
+  const due = new Date(now.getTime() + 25 * 60_000);
+  send.mockResolvedValue(
+    Response.json({ ...reminder, due_at: due.toISOString() }, { status: 201 })
+  );
   const preset = screen.getByRole('button', { name: 'In 20 min' });
   fireEvent.click(preset);
   expect(preset.getAttribute('aria-pressed')).toBe('true');
@@ -86,13 +90,15 @@ it('creates from a relative preset and note, recomputes at submit, confirms and 
   vi.setSystemTime(now.getTime() + 5 * 60_000);
   fireEvent.click(save());
   await screen.findByText('Reminder set.');
+  expect(time().value).toBe(formatDateTimeLocalValue(due));
+  expect(preview()?.textContent).toBe(formatReminderTime(due, 'en'));
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0]?.[1]?.body).toBe(
     JSON.stringify({
       room_id: reminder.room_id,
       event_id: reminder.event_id,
       thread_root_id: '$thread',
-      due_at: new Date(now.getTime() + 25 * 60_000).toISOString(),
+      due_at: due.toISOString(),
       note: 'Bring notes',
     })
   );
@@ -116,6 +122,18 @@ it('disables no-op edits and clears a note on an overdue reminder without sendin
   );
 });
 
+it('preserves existing line breaks when editing a multiline note', async () => {
+  const original = { ...reminder, note: 'First line\nSecond line' };
+  const { send } = setup('edit', original);
+  const edited = `${original.note}!`;
+  send.mockResolvedValue(Response.json({ ...original, note: edited }));
+  expect(note().value).toBe(original.note);
+  fireEvent.change(note(), { target: { value: `${note().value}!` } });
+  fireEvent.click(save());
+  await screen.findByText('Reminder updated.');
+  expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ note: edited }));
+});
+
 it('previews and saves the later instant when a preset repeats the original local time', async () => {
   vi.stubEnv('TZ', 'America/New_York');
   vi.setSystemTime(new Date('2026-11-01T05:50:00Z'));
@@ -123,7 +141,6 @@ it('previews and saves the later instant when a preset repeats the original loca
   const due_at = '2026-11-01T06:10:00.000Z';
   const { send } = setup('edit', original);
   send.mockResolvedValue(Response.json({ ...original, due_at }));
-  const preview = () => document.getElementById(time().getAttribute('aria-describedby') ?? '');
   const preset = screen.getByRole('button', { name: 'In 20 min' });
   expect(preview()?.textContent).toContain('EDT');
   expect(save().disabled).toBe(true);

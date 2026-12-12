@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import type { ReminderPublic } from '../../messages/reminders/api';
 import { formatReminderTime } from '../../messages/reminders/reminderPresets';
-import { reminderErrorText } from '../../messages/reminders/strings';
 import { useCancelReminder } from '../../messages/reminders/useReminders';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import * as activity from '../ActivityList.css';
@@ -13,48 +12,47 @@ import { remindersListStrings as strings } from './strings';
 import * as css from './RemindersList.css';
 
 type OpenEditor = (reminder: ReminderPublic, opener: HTMLElement) => void;
+type TrackCancellation = (request: Promise<void>) => void;
 
 function PendingActions({
   route,
   item,
   onEdit,
+  onCancel,
 }: {
   route: MindroomTransport;
   item: ReminderPublic;
   onEdit: OpenEditor;
+  onCancel: TrackCancellation;
 }) {
-  const { cancel, cancelling, error } = useCancelReminder(route, item.reminder_id);
+  const { cancel, cancelling } = useCancelReminder(route, item.reminder_id);
   return (
-    <>
-      <div className={css.Meta}>
-        <Button
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          disabled={cancelling}
-          aria-haspopup="dialog"
-          onClick={(event) => onEdit(item, event.currentTarget)}
-        >
-          <Text size="B300">{strings.edit}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="None"
-          disabled={cancelling}
-          onClick={cancel}
-        >
-          <Text size="B300">{cancelling ? strings.cancelling : strings.cancel}</Text>
-        </Button>
-      </div>
-      {error && (
-        <Text size="T200" role="alert">
-          {reminderErrorText(error)}
-        </Text>
-      )}
-    </>
+    <div className={css.Meta}>
+      <Button
+        type="button"
+        size="300"
+        variant="Secondary"
+        fill="Soft"
+        disabled={cancelling}
+        aria-haspopup="dialog"
+        onClick={(event) => onEdit(item, event.currentTarget)}
+      >
+        <Text size="B300">{strings.edit}</Text>
+      </Button>
+      <Button
+        type="button"
+        size="300"
+        variant="Secondary"
+        fill="None"
+        disabled={cancelling}
+        onClick={() => {
+          const request = cancel();
+          if (request) onCancel(request);
+        }}
+      >
+        <Text size="B300">{cancelling ? strings.cancelling : strings.cancel}</Text>
+      </Button>
+    </div>
   );
 }
 
@@ -63,12 +61,14 @@ export function ReminderRow({
   item,
   now,
   onEdit,
+  onCancel,
   onNavigate,
 }: {
   route: MindroomTransport;
   item: ReminderPublic;
   now: number;
   onEdit: OpenEditor;
+  onCancel: TrackCancellation;
   onNavigate?: () => void;
 }) {
   const { i18n } = useTranslation();
@@ -94,7 +94,7 @@ export function ReminderRow({
           {revealDirectionControls(item.note)}
         </Text>
       )}
-      {pending && <PendingActions route={route} item={item} onEdit={onEdit} />}
+      {pending && <PendingActions route={route} item={item} onEdit={onEdit} onCancel={onCancel} />}
     </div>
   );
 }
