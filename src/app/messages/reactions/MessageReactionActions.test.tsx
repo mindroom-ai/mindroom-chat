@@ -91,7 +91,10 @@ it('lazy-loads the original custom emoji to preserve animation and reacts with i
 
 it('does not fetch custom media when the narrow toolbar hides the quick reactions', async () => {
   mx.getAccountData.mockReturnValue(
-    new MatrixEvent({ type: 'io.element.recent_emoji', content: { recent_emoji: [[parrotMxc, 5]] } })
+    new MatrixEvent({
+      type: 'io.element.recent_emoji',
+      content: { recent_emoji: [[parrotMxc, 5]] },
+    })
   );
   imagePacks.useRelevantImagePacks.mockReturnValue([parrotPack]);
   // Without a controlling service worker, an eager authenticated image fetches in the renderer.
