@@ -351,16 +351,27 @@ export function useAllThreadsCheckpoint({
       if (matchesObservation(previous, entry, summary, memberVersion)) continue;
       const projection = row && projections.get(row.fact)?.result;
       const local = projection?.local;
-      const fact = checkpointFact(room, entry, indexed.has(entry.key) || row?.fact.indexed === true,
-        row?.fact, local, projection);
-      const thread = room.getThread(id);
-      const signals = (local || thread) && getThreadSignalsReader(mx).read(
-        room, projection?.entry ?? entry, userId, now, local
+      const fact = checkpointFact(
+        room,
+        entry,
+        indexed.has(entry.key) || row?.fact.indexed === true,
+        row?.fact,
+        local,
+        projection
       );
-      const waitingIds = signals ? [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId] : [];
+      const thread = room.getThread(id);
+      const signals =
+        (local || thread) &&
+        getThreadSignalsReader(mx).read(room, projection?.entry ?? entry, userId, now, local);
+      const waitingIds = signals
+        ? [signals.pendingQuestion?.eventId, signals.pendingApproval?.eventId]
+        : [];
       if (projection?.evidence?.keepPeople) {
         for (const id of row?.fact.waitingIds ?? [])
-          if (!thread?.findEventById(id) && !row?.local?.waiting?.some((event) => event.getId() === id))
+          if (
+            !thread?.findEventById(id) &&
+            !row?.local?.waiting?.some((event) => event.getId() === id)
+          )
             waitingIds.push(id);
       }
       fact.waitingIds = [...new Set(waitingIds.filter((id): id is string => !!id))].slice(0, 2);

@@ -16,7 +16,13 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
-import { decrypted, enableEncryption, liveEntry, reply, root } from './test-utils/checkpointFixtures';
+import {
+  decrypted,
+  enableEncryption,
+  liveEntry,
+  reply,
+  root,
+} from './test-utils/checkpointFixtures';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
@@ -456,88 +462,140 @@ it.each(['new', 'restored'] as const)(
   }
 );
 
-it.each(['unrelated listing', 'cold reopen'] as const)('keeps a confirmed 4→1 badge after %s', async (after) => {
-  const { page, roomById, invalidate } = setup();
-  const room = roomById.get(ORCHARD)!;
-  const event = root();
-  const survivor = reply('$survivor', 300, 'Use the clay pot');
-  const title = reply('$title', 200, 'Planters', {
-    msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: 'Planters', message_count: 4 },
-  });
-  const bundle = (count: number) => ({ 'm.relations': { 'm.thread': { count, latest_event: survivor.event } } });
-  event.setUnsigned(bundle(4));
-  await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
-  expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
-  const { rerender, unmount } = render(page(false, [liveEntry(room)]));
-  expect((await screen.findByText('Planters')).dataset.badge).toBe('4');
-  await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root']));
-  room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(1) }]);
-  rerender(page(false, [liveEntry(room)]));
-  expect(screen.getByText('Planters').dataset.badge).toBe('1');
-  await waitFor(async () => expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]).toMatchObject({ replyCount: 1 }));
-  if (after === 'unrelated listing') act(invalidate);
-  else {
-    unmount();
-    render(setup().page(false));
-  }
-  expect((await screen.findByText('Planters')).dataset.badge).toBe('1');
-});
-
-it.each(['reply', 'edit'])('keeps the newer encrypted %s across saved sync, scrolling and cold reopen', async (kind) => {
-  const event = decrypted(root());
-  const older = decrypted(reply('$older', 200, 'Use the clay pot'));
-  const edited = kind === 'edit';
-  const newer = edited ? reply('$edit', 300, '* Use the lavender planter', {
-    'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
-    'm.new_content': { msgtype: 'm.text', body: 'Use the lavender planter' },
-  }) : reply('$newer', 300, 'Use the lavender planter');
-  const wire = edited ? new MatrixEvent({ ...older.event, unsigned: { 'm.relations': { 'm.replace': decrypted(newer).event } } }) : decrypted(newer);
-  const pointer = wire.getId()!;
-  const start = () => {
-    const client = setup();
-    enableEncryption(client.roomById.get(ORCHARD)!);
-    vi.spyOn(client.mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof client.mx.getCrypto>>);
-    vi.spyOn(client.mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
-      const clear = e.getId() === newer.getId() ? newer : e.getId() === '$older' ? older : undefined;
-      if (clear) e['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+it.each(['unrelated listing', 'cold reopen'] as const)(
+  'keeps a confirmed 4→1 badge after %s',
+  async (after) => {
+    const { page, roomById, invalidate } = setup();
+    const room = roomById.get(ORCHARD)!;
+    const event = root();
+    const survivor = reply('$survivor', 300, 'Use the clay pot');
+    const title = reply('$title', 200, 'Planters', {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Planters', message_count: 4 },
     });
-    return client;
-  };
-  const { page, roomById, reportViewport } = start();
-  const room = roomById.get(ORCHARD)!;
-  await room.addLiveEvents([event, older], { addToState: false, fromCache: true });
-  const thread = room.getThread('$root')!;
-  expect(thread.listedThreadSummary).toBeUndefined();
-  thread.getUnfilteredTimelineSet().getLiveTimeline().setPaginationToken('limited', Direction.Backward);
-  const live = liveEntry(room);
-  expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
-  await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event]);
-  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    { id: '$root', indexed: true, senderId: live.rootSenderId, unread: true, activity: 300, replyCount: 4, replyId: pointer, ...(edited && { replyEdit: { eventId: '$edit', ts: 300 } }) },
-  ]);
-  await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
-  const { unmount, rerender } = render(page(false, [live]));
-  await waitFor(() => expect(screen.getByRole('status').dataset).toMatchObject({
-    preview: 'Use the lavender planter', badge: '4',
-  }));
-  await waitFor(async () => {
-    const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
-    expect(row?.rootTs).toBe(100); // Wait for the live observation to be saved.
-    expect(row?.replyId).toBe(pointer);
-    if (edited) expect(row?.replyEdit?.eventId).toBe('$edit');
-    expect(JSON.stringify(row)).not.toMatch(/lavender|presentation|search/i);
-  });
-  const viewport = (id: string) => act(() => reportViewport({ scrollTop: 0, anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, id), offset: 0 }] }));
-  viewport('$root');
-  viewport('$offscreen');
-  rerender(page(false, [live]));
-  expect(screen.getByRole('status').dataset.preview).toBe('Use the clay pot');
-  viewport('$root');
-  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
-  unmount();
-  render(start().page(false));
-  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter'));
-});
+    const bundle = (count: number) => ({
+      'm.relations': { 'm.thread': { count, latest_event: survivor.event } },
+    });
+    event.setUnsigned(bundle(4));
+    await room.addLiveEvents([event, title, survivor], { addToState: false, fromCache: true });
+    expect(room.getThread('$root')?.listedThreadSummary).toBeUndefined();
+    const { rerender, unmount } = render(page(false, [liveEntry(room)]));
+    expect((await screen.findByText('Planters')).dataset.badge).toBe('4');
+    await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root']));
+    room.processListedThreadRoots([event], true, [{ ...event.event, unsigned: bundle(1) }]);
+    rerender(page(false, [liveEntry(room)]));
+    expect(screen.getByText('Planters').dataset.badge).toBe('1');
+    await waitFor(async () =>
+      expect(
+        (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0]
+      ).toMatchObject({ replyCount: 1 })
+    );
+    if (after === 'unrelated listing') act(invalidate);
+    else {
+      unmount();
+      render(setup().page(false));
+    }
+    expect((await screen.findByText('Planters')).dataset.badge).toBe('1');
+  }
+);
+
+it.each(['reply', 'edit'])(
+  'keeps the newer encrypted %s across saved sync, scrolling and cold reopen',
+  async (kind) => {
+    const event = decrypted(root());
+    const older = decrypted(reply('$older', 200, 'Use the clay pot'));
+    const edited = kind === 'edit';
+    const newer = edited
+      ? reply('$edit', 300, '* Use the lavender planter', {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
+          'm.new_content': { msgtype: 'm.text', body: 'Use the lavender planter' },
+        })
+      : reply('$newer', 300, 'Use the lavender planter');
+    const wire = edited
+      ? new MatrixEvent({
+          ...older.event,
+          unsigned: { 'm.relations': { 'm.replace': decrypted(newer).event } },
+        })
+      : decrypted(newer);
+    const pointer = wire.getId()!;
+    const start = () => {
+      const client = setup();
+      enableEncryption(client.roomById.get(ORCHARD)!);
+      vi.spyOn(client.mx, 'getCrypto').mockReturnValue(
+        {} as NonNullable<ReturnType<typeof client.mx.getCrypto>>
+      );
+      vi.spyOn(client.mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
+        const clear =
+          e.getId() === newer.getId() ? newer : e.getId() === '$older' ? older : undefined;
+        if (clear)
+          e['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+      });
+      return client;
+    };
+    const { page, roomById, reportViewport } = start();
+    const room = roomById.get(ORCHARD)!;
+    await room.addLiveEvents([event, older], { addToState: false, fromCache: true });
+    const thread = room.getThread('$root')!;
+    expect(thread.listedThreadSummary).toBeUndefined();
+    thread
+      .getUnfilteredTimelineSet()
+      .getLiveTimeline()
+      .setPaginationToken('limited', Direction.Backward);
+    const live = liveEntry(room);
+    expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
+    await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event]);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        id: '$root',
+        indexed: true,
+        senderId: live.rootSenderId,
+        unread: true,
+        activity: 300,
+        replyCount: 4,
+        replyId: pointer,
+        ...(edited && { replyEdit: { eventId: '$edit', ts: 300 } }),
+      },
+    ]);
+    await saveLocation({
+      scrollTop: 0,
+      anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
+    });
+    const { unmount, rerender } = render(page(false, [live]));
+    await waitFor(() =>
+      expect(screen.getByRole('status').dataset).toMatchObject({
+        preview: 'Use the lavender planter',
+        badge: '4',
+      })
+    );
+    await waitFor(async () => {
+      const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
+      expect(row?.rootTs).toBe(100); // Wait for the live observation to be saved.
+      expect(row?.replyId).toBe(pointer);
+      if (edited) expect(row?.replyEdit?.eventId).toBe('$edit');
+      expect(JSON.stringify(row)).not.toMatch(/lavender|presentation|search/i);
+    });
+    const viewport = (id: string) =>
+      act(() =>
+        reportViewport({
+          scrollTop: 0,
+          anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, id), offset: 0 }],
+        })
+      );
+    viewport('$root');
+    viewport('$offscreen');
+    rerender(page(false, [live]));
+    expect(screen.getByRole('status').dataset.preview).toBe('Use the clay pot');
+    viewport('$root');
+    await waitFor(() =>
+      expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter')
+    );
+    unmount();
+    render(start().page(false));
+    await waitFor(() =>
+      expect(screen.getByRole('status').dataset.preview).toBe('Use the lavender planter')
+    );
+  }
+);
 
 it('does not blank a first passive pane with a usable live list', () => {
   const { page, roomById, frames } = setup(true);

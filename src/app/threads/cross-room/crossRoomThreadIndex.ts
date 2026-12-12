@@ -17,7 +17,11 @@ import {
   withDetachedReply,
 } from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { buildThreadRecord, getThreadResolutionStatus, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
+import {
+  buildThreadRecord,
+  getThreadResolutionStatus,
+  type ThreadCardEvidence,
+} from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -297,18 +301,25 @@ export const buildCrossRoomThreadIndexEntry = ({
   scheduledStatus ??= getRoomThreadSchedules(room).statusMap.get(threadRootId);
   const threadResolution =
     evidence || resolvedTagSnapshot || tagContent !== liveTagContent
-      ? { isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)), tags: tagContent.tags }
+      ? {
+          isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
+          tags: tagContent.tags,
+        }
       : undefined;
   if (reuse) {
     const { status } = reuse.threadRecord;
     const workflow = getThreadResolutionStatus(threadResolution);
-    if (reuse.roomName === (room.name || room.roomId) &&
+    if (
+      reuse.roomName === (room.name || room.roomId) &&
       status.isStreaming === isStreaming &&
       status.scheduledTaskCount === (scheduledStatus?.scheduledTaskCount ?? 0) &&
       status.nextScheduledTs === scheduledStatus?.nextScheduledTs &&
       status.cronDescription === scheduledStatus?.cronDescription &&
       reuse.resolvedTs === (workflow.isResolved ? resolvedTagSnapshot?.resolvedTs : undefined) &&
-      Object.entries(workflow).every(([key, value]) => arePlainValuesEqual(value, status[key as keyof typeof workflow])))
+      Object.entries(workflow).every(([key, value]) =>
+        arePlainValuesEqual(value, status[key as keyof typeof workflow])
+      )
+    )
       return reuse;
   }
   const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);

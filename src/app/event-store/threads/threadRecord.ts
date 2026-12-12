@@ -536,9 +536,10 @@ export const buildThreadRecord = ({
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
-    exactMessageCount: evidence?.exactReplyCount !== undefined || evidence?.confirmedCount
-      ? recordReplyCount
-      : undefined,
+    exactMessageCount:
+      evidence?.exactReplyCount !== undefined || evidence?.confirmedCount
+        ? recordReplyCount
+        : undefined,
     minimumMessageCount: evidence?.replyCount,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,

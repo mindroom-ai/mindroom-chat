@@ -196,8 +196,15 @@ export function CompactRoomVerticalBody({
 
   // Network discovery and local placement are separate: offline still measures the saved window.
   const placingCheckpoint =
-    onViewport && !passive && blocks.ids.length > 0 && !indexPending && !notice && !emptyContent &&
-    !pinError && !blocks.progress.placed && !blocks.placeReady;
+    onViewport &&
+    !passive &&
+    blocks.ids.length > 0 &&
+    !indexPending &&
+    !notice &&
+    !emptyContent &&
+    !pinError &&
+    !blocks.progress.placed &&
+    !blocks.placeReady;
 
   return (
     <Box

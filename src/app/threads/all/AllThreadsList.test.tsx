@@ -115,19 +115,38 @@ describe('AllThreadsList', () => {
 
   it.each(['$60', '$gone'])('places a cold list offline before exposing it (%s)', async (id) => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-    const offline = createHomeserverReachability(vi.fn().mockRejectedValue(new TypeError('offline')), mx.baseUrl);
+    const offline = createHomeserverReachability(
+      vi.fn().mockRejectedValue(new TypeError('offline')),
+      mx.baseUrl
+    );
     bindHomeserverReachability(mx, offline);
     await expect(offline.fetchFn('/sync')).rejects.toThrow('offline');
     await vi.waitFor(() => expect(offline.isUnreachable()).toBe(true));
     vi.useFakeTimers();
     const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
-    const entries = Array.from({ length: 120 }, (_, i) => makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i));
+    const entries = Array.from({ length: 120 }, (_, i) =>
+      makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
+    );
     const { container, rerenderProps } = renderAllThreadsList({
-      mx, rooms: [new Room(ROOM_A, mx, ME)], entries: [],
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries: [],
       props: { appWide: true, isSettled: false, onViewport: vi.fn() },
     });
-    rerenderProps({ entryKeys: entries.map(({ key }) => key), entryByKey: new Map(entries.map((entry) => [entry.key, entry])), checkpointRestored: true,
-      scrollMemory: new Map([['!space:example.org', { scrollTop: 6000, anchors: [{ key: getCrossRoomThreadIndexKey(ROOM_A, id), offset: 0 }] }]]) });
+    rerenderProps({
+      entryKeys: entries.map(({ key }) => key),
+      entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
+      checkpointRestored: true,
+      scrollMemory: new Map([
+        [
+          '!space:example.org',
+          {
+            scrollTop: 6000,
+            anchors: [{ key: getCrossRoomThreadIndexKey(ROOM_A, id), offset: 0 }],
+          },
+        ],
+      ]),
+    });
     const view = container.querySelector('[data-space-threads-list]')!;
     expect(layout.scrollTop).toBe(0);
     expect(view.hasAttribute('inert')).toBe(true);
@@ -244,7 +263,13 @@ describe('AllThreadsList', () => {
         { id: 'done', rootIds: [b.key] },
       ],
     });
-    expect(bandAndCardOrder(container)).toEqual(['needsYou', '$shared', '$other', 'done', '$shared']);
+    expect(bandAndCardOrder(container)).toEqual([
+      'needsYou',
+      '$shared',
+      '$other',
+      'done',
+      '$shared',
+    ]);
     expect(cards()).toEqual([
       shellOf(ROOM_A, '$shared'),
       shellOf(ROOM_A, '$other'),

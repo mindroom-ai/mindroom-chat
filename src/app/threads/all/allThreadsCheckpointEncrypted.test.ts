@@ -47,9 +47,13 @@ it.each(['readable', 'without its key'] as const)(
 );
 
 it('keeps the selected encrypted title when a weaker title replays before or outside the window', () => {
-  const title = (id: string, ts: number, body: string) => decrypted(reply(id, ts, body, {
-    msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: body },
-  }));
+  const title = (id: string, ts: number, body: string) =>
+    decrypted(
+      reply(id, ts, body, {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1, summary: body },
+      })
+    );
   const old = setup();
   enableEncryption(old);
   const newer = title('$new-title', 300, 'Planters');

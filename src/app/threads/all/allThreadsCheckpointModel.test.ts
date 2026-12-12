@@ -278,9 +278,7 @@ it('keeps a standalone root edit until live catches up and persists the newer re
     const live = snapshot(unedited);
     const merged = read(fact, live, local);
     expect(merged.entry?.summaryText).toBe('Plant the rosemary');
-    expect(
-      checkpointFact(room, live, false, fact, local, merged).presentation?.rootEdit
-    ).toEqual({
+    expect(checkpointFact(room, live, false, fact, local, merged).presentation?.rootEdit).toEqual({
       eventId: '$correction',
       ts: 200,
     });
