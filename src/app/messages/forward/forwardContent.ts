@@ -28,7 +28,11 @@ export class ForwardError extends Error {
   }
 }
 
-export type ForwardSource = { content: Record<string, unknown>; hasReply?: boolean } & (
+export type ForwardSource = {
+  content: Record<string, unknown>;
+  hasReply?: boolean;
+  encryptedEdit?: boolean;
+} & (
   { kind: 'text'; msgtype: TextType; longText?: boolean } | { kind: 'media'; msgtype: MediaType }
 );
 
@@ -53,16 +57,15 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
     return undefined;
   const root = event.threadRootId;
   const timeline = (root && room.getThread(root)?.timelineSet) || room.getUnfilteredTimelineSet();
-  const content: Record<string, unknown> = getLatestMessageContent(
-    event,
-    getEditedEvent(id, event, timeline)
-  );
+  const edited = getEditedEvent(id, event, timeline);
+  const content: Record<string, unknown> = getLatestMessageContent(event, edited);
   // Once the SDK applies an edit, getContent() can omit the original reply relation.
   const hasReply =
     hasReplyRelation(event.getContent()) ||
     hasReplyRelation(content) ||
     hasReplyRelation(event.getOriginalContent());
   const { msgtype } = content;
+  const shared = { content, hasReply, encryptedEdit: edited?.isEncrypted() };
   if (
     (listed(TEXT, msgtype) || msgtype === 'm.file') &&
     ('io.mindroom.long_text' in content || hasLongTextMetadata(content))
@@ -70,23 +73,23 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
     return {
       kind: 'text',
       msgtype: listed(TEXT, msgtype) ? msgtype : 'm.text',
-      content,
-      hasReply,
+      ...shared,
       longText: true,
     };
   }
   if (typeof content.body !== 'string') return undefined;
-  if (listed(TEXT, msgtype)) return { kind: 'text', msgtype, content, hasReply };
-  if (listed(MEDIA, msgtype)) return { kind: 'media', msgtype, content, hasReply };
+  if (listed(TEXT, msgtype)) return { kind: 'text', msgtype, ...shared };
+  if (listed(MEDIA, msgtype)) return { kind: 'media', msgtype, ...shared };
   return undefined;
 }
 
 export const isEncryptedForwardSource = (
   room: Room,
   event: MatrixEvent,
-  source?: ForwardSource
+  source: ForwardSource | undefined
 ): boolean => {
-  if (room.hasEncryptionStateEvent() || event.isEncrypted()) return true;
+  if (room.hasEncryptionStateEvent() || event.isEncrypted() || source?.encryptedEdit === true)
+    return true;
   if (!source) return false;
   if (source.kind === 'media') return source.content.file !== undefined;
   if (source.longText !== true) return false;
@@ -101,8 +104,30 @@ export const isEncryptedForwardSource = (
 };
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const stripBlockTags = (body: string) =>
-  body.replace(/<(think|debug|system|plan|analysis|research)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+const stripBlockTags = (body: string): string => {
+  const open: { name: string; start: number; keep: number }[] = [];
+  const blocks: [start: number, end: number][] = [];
+  for (const { index, 0: token, 1: closing, 2: name, 3: suffix } of body.matchAll(
+    /<(\/?)(think|debug|system|plan|analysis|research)(\s[^<>]*)?>/gi
+  )) {
+    if (closing ? suffix?.trim() : suffix?.trimEnd().endsWith('/')) continue;
+    const tag = name!.toLowerCase();
+    const block = open.at(-1);
+    if (!closing) open.push({ name: tag, start: index, keep: blocks.length });
+    else if (block?.name === tag) {
+      open.pop();
+      blocks.length = block.keep; // The outer block covers any completed inner ranges.
+      blocks.push([block.start, index + token.length]);
+    } else open.length = 0;
+  }
+  let offset = 0;
+  let visible = '';
+  for (const [start, end] of blocks) {
+    visible += body.slice(offset, start);
+    offset = end;
+  }
+  return visible + body.slice(offset);
+};
 const escapeNote = (note: string): string =>
   note
     .replaceAll('&', '&amp;')
@@ -171,7 +196,12 @@ export function buildForwardContent(
 ): ForwardContent {
   const caption = note.trim();
   const original = source.content;
-  const content: ForwardContent = { msgtype: source.msgtype, body: '', 'm.mentions': {} };
+  const content: ForwardContent = {
+    msgtype: source.msgtype,
+    body: '',
+    'm.mentions': {},
+    'io.mindroom.exact_mentions': true,
+  };
   if (source.kind === 'media') {
     const body = stripReply(original, source.hasReply);
     const existingFilename = text(original.filename);

@@ -75,6 +75,7 @@ it('sends one clean event, adding only the explicit destination-thread relation,
       msgtype: 'm.notice',
       body: 'Note\n\n> Source text',
       'm.mentions': {},
+      'io.mindroom.exact_mentions': true,
       'm.relates_to': {
         rel_type: 'm.thread',
         event_id: '$targetRoot',

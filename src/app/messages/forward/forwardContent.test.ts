@@ -11,6 +11,7 @@ import {
 } from './forwardContent';
 
 const plain = { sourceEncrypted: false };
+const noMentions = { 'm.mentions': {}, 'io.mindroom.exact_mentions': true };
 const get = (fields: Record<string, unknown>) =>
   getForwardSource(makeUiRoom().room, makeUiEvent({}, fields));
 
@@ -51,7 +52,7 @@ it('resolves the latest readable edit and forwards only cleaned content with an 
     body: 'a < b & c\n\n> Edited',
     format: 'org.matrix.custom.html',
     formatted_body: '<p>a &lt; b &amp; c</p><hr><p><b>Edited</b></p>',
-    'm.mentions': {},
+    ...noMentions,
   });
   expect(latest['m.mentions']).toEqual({ room: true });
 });
@@ -127,7 +128,7 @@ it.each(['LF', 'CRLF'])('strips an attributable plain-text reply fallback with %
   expect(buildForwardContent(source, plain)).toEqual({
     msgtype: 'm.text',
     body: 'My reply',
-    'm.mentions': {},
+    ...noMentions,
   });
 });
 
@@ -142,7 +143,7 @@ it.each([false, true])('preserves authored thread quotations (formatted: %s)', (
     msgtype: 'm.text',
     body,
     ...formatting,
-    'm.mentions': {},
+    ...noMentions,
   });
 });
 
@@ -166,7 +167,7 @@ it.each([
       body: 'I agree',
       format: 'org.matrix.custom.html',
       formatted_body: '<p>I agree</p>',
-      'm.mentions': {},
+      ...noMentions,
     });
   }
 );
@@ -185,8 +186,36 @@ it('strips internal reasoning and tool markers from both text and HTML', () => {
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
     body: 'Here is the result.',
-    'm.mentions': {},
+    ...noMentions,
   });
+});
+
+it.each([
+  '<think>outer <think>inner</think> trailing</think>',
+  '<THINK>outer <analysis mode="private">inner</ANALYSIS> trailing</think>',
+])('strips nested agent blocks from both text and HTML: %s', (block) => {
+  const source = get({
+    content: {
+      msgtype: 'm.text',
+      body: `${block} final`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `${block}<p>final</p>`,
+    },
+  })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
+    body: ' final',
+    formatted_body: '<p>final</p>',
+  });
+});
+
+it.each([
+  ['<think>visible <analysis>hidden</analysis> final', '<think>visible  final'],
+  ['<think><analysis>visible</think> final', '<think><analysis>visible</think> final'],
+  ['<think-tank>visible</think> final', '<think-tank>visible</think> final'],
+  ['<think /> visible </think> final', '<think /> visible </think> final'],
+])('keeps visible prose around malformed block tags: %s', (body, expected) => {
+  const source = get({ content: { msgtype: 'm.text', body } })!;
+  expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(expected);
 });
 
 it.each([false, true])(
@@ -231,7 +260,7 @@ it.each(Object.entries(backendBodies))(
     const forward = () => buildForwardContent(source, { ...plain, toolRows: true });
     const cleanedBody = cleanedBackendBodies[name as keyof typeof backendBodies];
     if (cleanedBody !== undefined) {
-      expect(forward()).toEqual({ msgtype: 'm.text', body: cleanedBody, 'm.mentions': {} });
+      expect(forward()).toEqual({ msgtype: 'm.text', body: cleanedBody, ...noMentions });
     } else {
       // Ambiguous fixtures include literal examples that would be corrupted by guessing.
       expect(forward).toThrow(
@@ -266,7 +295,7 @@ it('keeps ordinary formatted prose containing a wrench', () => {
     body,
     format: 'org.matrix.custom.html',
     formatted_body,
-    'm.mentions': {},
+    ...noMentions,
   });
 });
 
@@ -283,7 +312,7 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
   expect(buildForwardContent(source, { ...plain, hydrated: { body: 'whole message' } })).toEqual({
     msgtype: 'm.text',
     body: 'whole message',
-    'm.mentions': {},
+    ...noMentions,
   });
   expect(() =>
     buildForwardContent(source, { ...plain, hydrated: { body: '世'.repeat(14_000) } })
@@ -295,6 +324,41 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
     const text = get({ content: { msgtype, body: 'private' } })!;
     expect(() => buildForwardContent(text, { sourceEncrypted: true })).toThrow('encryptedText');
   }
+});
+
+it('blocks a decrypted edit of a plaintext message from being forwarded as text', async () => {
+  const { room } = makeUiRoom();
+  const event = makeUiEvent({}, { content: { msgtype: 'm.text', body: 'Public original' } });
+  const relation = { rel_type: 'm.replace', event_id: event.getId() };
+  const edit = makeUiEvent(
+    {},
+    {
+      event_id: '$edit',
+      type: 'm.room.encrypted',
+      origin_server_ts: event.getTs() + 1,
+      content: { ciphertext: 'ciphertext', 'm.relates_to': relation },
+    }
+  );
+  await edit.attemptDecryption({
+    decryptEvent: async () => ({
+      clearEvent: {
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.text',
+          body: '* Private edit',
+          'm.new_content': { msgtype: 'm.text', body: 'Private edit' },
+          'm.relates_to': relation,
+        },
+      },
+    }),
+  } as never);
+  event.makeReplaced(edit);
+
+  const source = getForwardSource(room, event)!;
+  expect(source.content.body).toBe('Private edit');
+  const sourceEncrypted = isEncryptedForwardSource(room, event, source);
+  expect(sourceEncrypted).toBe(true);
+  expect(() => buildForwardContent(source, { sourceEncrypted })).toThrow('encryptedText');
 });
 
 const encryptedLongTextSidecar = {
@@ -349,7 +413,7 @@ it('sets an MSC2530 caption while allowlisting media metadata and keeping the or
     body: 'Look at this',
     filename: 'picture.jpg',
     info: { w: 100, size: 123, mimetype: 'image/jpeg', 'xyz.amorgan.blurhash': 'LKO2?U' },
-    'm.mentions': {},
+    ...noMentions,
   });
   expect(buildForwardContent(source, plain)).toMatchObject({ body: 'picture.jpg' });
   expect(buildForwardContent(source, plain)).not.toHaveProperty('filename');
