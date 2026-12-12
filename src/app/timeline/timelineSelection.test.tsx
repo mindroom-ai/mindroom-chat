@@ -113,6 +113,7 @@ const mount = (thread = false) => {
   }
   const { rerender } = render(<Timeline rows={keys} />, { container: scroll });
   return {
+    scroll,
     scrollTo: (index: number) => {
       scroll.scrollTop = index * 100;
       scroll.dispatchEvent(new Event('scroll'));
@@ -229,18 +230,24 @@ it.each([true, false])('keeps rows selected on release outside the list (above: 
   act(() => {
     pointerdown(anchor);
     selection().setBaseAndExtent(anchor, 2, focus, 3);
-    scrollTo(above ? 0 : 156);
+    scrollTo(above ? 32 : 126);
   });
-  const selected = selection().toString();
-  expect(selected).toContain('row-70');
+  const bounds = getLedger().getPinnedSelectionRange();
+  expect(bounds).toEqual(above ? { start: 24, end: 142 } : { start: 2, end: 140 });
+  const crossed = selection().toString();
+  expect(crossed).toContain('row-70');
   act(() => {
     window.dispatchEvent(new Event('pointerup'));
   });
-  expect(getLedger().getPinnedSelectionRange()).toEqual(
-    above ? { start: 1, end: 142 } : { start: 2, end: 160 }
-  );
   expect(selection().anchorNode).toBe(anchor);
-  expect(selection().focusNode).toBe(focus);
+  expect(selection().focusNode).toBe(tile(above ? 'row-23' : 'row-139'));
+  const selected = selection().toString();
+  expect(selected).toBe(above ? crossed.replace(/^nerload/, '') : crossed.replace(/com$/, ''));
+
+  act(() => scrollTo(above ? 0 : 156));
+  expect(tile(above ? 'row-0' : 'row-159')).not.toBeNull(); // Now visible, but not selected.
+  expect(tile(above ? 'row-18' : 'row-142')).toBeNull(); // No bridge to the new window.
+  expect(getLedger().getPinnedSelectionRange()).toEqual(bounds);
   expect(selection().toString()).toBe(selected);
 
   act(() => {
@@ -253,30 +260,131 @@ it.each([true, false])('keeps rows selected on release outside the list (above: 
 it.each(['banner', 'composer'] as const)(
   'releasing on the %s does not select distant unmounted rows',
   (overlay) => {
-    const { text, tile, banner, composer, scrollTo } = mount(true);
+    const { text, tile, banner, composer, scrollTo, getLedger } = mount(true);
     const above = overlay === 'banner';
-    act(() => scrollTo(above ? 140 : 0));
-    const distant = above ? ['row-0', 'row-50'] : ['row-50', 'row-159'];
-    for (const key of distant) expect(tile(key)).toBeNull();
+    act(() => scrollTo(above ? 140 : 32));
+    const edge = above ? 'row-0' : 'row-159';
+    const gap = above ? 'row-50' : 'row-90';
+    expect(tile(edge)).toBeNull();
+    expect(tile(gap)).toBeNull();
 
-    const anchor = text(above ? 'row-140' : 'row-2');
+    const anchor = text(above ? 'row-140' : 'row-32');
     const focus = (above ? banner() : composer()).firstChild!;
     act(() => pointerdown(anchor));
     selection().setBaseAndExtent(anchor, 2, focus, 3);
-    const selected = selection().toString();
-    expect(selected).toContain(above ? 'row-139' : 'row-3');
     act(() => notifySelection());
+    const bounds = getLedger().getPinnedSelectionRange();
     act(() => {
       window.dispatchEvent(new Event('pointerup'));
     });
+    expect(getLedger().getPinnedSelectionRange()).toEqual(bounds);
+    const selected = selection().toString();
+    expect(selected).toContain(above ? 'row-139' : 'row-33');
+    expect(tile(edge)).toBeNull();
 
-    for (const key of distant) {
-      expect(tile(key)).toBeNull();
-      expect(selection().toString()).not.toContain(key);
-    }
+    act(() => scrollTo(above ? 0 : 157));
+    expect(tile(edge)).not.toBeNull();
+    expect(tile(gap)).toBeNull();
+    expect(getLedger().getPinnedSelectionRange()).toEqual(bounds);
     expect(selection().toString()).toBe(selected);
+    expect(selected).not.toContain(edge);
   }
 );
+
+it.each([true, false])(
+  'clamps a passive range with its anchor outside the list (above: %s)',
+  (above) => {
+    const { text, tile, banner, composer, scrollTo, getLedger } = mount();
+    const anchor = (above ? banner() : composer()).firstChild!;
+    act(() => {
+      selection().setBaseAndExtent(anchor, 1, anchor, 3);
+      scrollTo(80);
+    });
+    expect(selection().anchorNode).toBe(anchor);
+    expect(selection().focusNode).toBe(anchor);
+    expect(selection().anchorOffset).toBe(1);
+    expect(selection().focusOffset).toBe(3);
+
+    const focus = text('row-80');
+    selection().setBaseAndExtent(anchor, 3, focus, 2);
+    const crossed = selection().toString();
+    const bounds = getLedger().getPinnedSelectionRange();
+    expect(selection().anchorNode).toBe(anchor);
+    act(() => scrollTo(above ? 0 : 156)); // No pointerup or selectionchange before scroll.
+    expect(selection().anchorNode).toBe(tile(above ? 'row-70' : 'row-93'));
+    expect(selection().focusNode).toBe(focus);
+    expect(getLedger().getPinnedSelectionRange()).toEqual(bounds);
+    expect(selection().toString()).toBe(above ? crossed.slice(3) : crossed.slice(0, -3));
+  }
+);
+
+it('pauses a held edge drag until older rows prepend, then extends without pointermove', ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { scroll, list, text, scrollTo, prepend, paginateBack } = mount(true);
+  scroll.style.scrollPaddingTop = '100px';
+  scroll.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  list().getBoundingClientRect = () => new DOMRect(0, -scroll.scrollTop, 600, scroll.scrollHeight);
+  const hit = (_x: number, y: number) => {
+    const index = Math.floor((scroll.scrollTop + y) / 100);
+    return list().querySelector(`[data-index="${index}"] span`);
+  };
+  Object.assign(document, {
+    elementFromPoint: hit,
+    caretRangeFromPoint: (x: number, y: number) => {
+      const node = hit(x, y)?.firstChild;
+      if (!node) return null;
+      const range = document.createRange();
+      range.setStart(node, 0);
+      return range;
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document, 'elementFromPoint');
+    Reflect.deleteProperty(document, 'caretRangeFromPoint');
+  });
+
+  const frame = () =>
+    act(() => {
+      const before = scroll.scrollTop;
+      vi.advanceTimersToNextFrame();
+      if (scroll.scrollTop !== before) scroll.dispatchEvent(new Event('scroll'));
+    });
+  const anchor = text('row-2');
+  act(() => {
+    scrollTo(0.12); // Start 12 px from the upper scroll limit.
+    paginateBack.mockClear();
+    pointerdown(anchor);
+    selection().setBaseAndExtent(anchor, 2, text('row-1'), 1);
+    const move = new MouseEvent('pointermove', { buttons: 1, clientX: 30, clientY: 104 });
+    Object.defineProperty(move, 'pointerType', { value: 'mouse' });
+    window.dispatchEvent(move);
+  });
+  frame();
+  expect(scroll.scrollTop).toBe(0);
+  expect(paginateBack).toHaveBeenCalled();
+  frame(); // Finish extending into the current first row, then wait for the next page.
+  expect(selection().focusNode).toBe(text('row-0'));
+  expect(vi.getTimerCount()).toBe(0);
+  frame();
+  expect(vi.getTimerCount()).toBe(0);
+
+  prepend();
+  const restored = scroll.scrollTop;
+  expect(restored).toBeGreaterThan(0);
+  expect(vi.getTimerCount()).toBe(1);
+  frame();
+  expect(scroll.scrollTop).toBeLessThan(restored);
+  frame();
+  expect(selection().anchorNode).toBe(anchor);
+  expect(selection().focusNode).toBe(text('prepended-49'));
+  expect(selection().toString()).toContain('row-0');
+  expect(selection().toString()).toContain('prepended-49');
+});
 
 it.each([false, true])(
   'keeps the native text and direction when scrolling above list-level endpoints (backwards: %s)',

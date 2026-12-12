@@ -41,14 +41,17 @@ export const selectionEdgeScroll = (
 ) => {
   const edge = 24;
   let pending: number | undefined;
+  let paused = false;
   let x = 0;
   let y = 0;
   let previousTop: number | undefined;
-  const stop = () => {
+  const suspend = (atLimit: boolean) => {
     if (pending !== undefined) win.cancelAnimationFrame(pending);
     pending = undefined;
     previousTop = undefined;
+    paused = atLimit;
   };
+  const stop = () => suspend(false);
   const tick = () => {
     pending = undefined;
     const active = readDrag();
@@ -72,25 +75,31 @@ export const selectionEdgeScroll = (
         extendSelectionAtPoint(active, x, Math.max(firstY, Math.min(pointerY, lastY)));
       }
     }
-    // Stop at the end of the rows, not the far edge of the scroller's empty padding.
+    // Pause at the end of the loaded rows, not the far edge of the scroller's empty padding.
     // Scrolling the list past a stationary pointer can make WebKit snap the focus back.
     const remaining = delta > 0 ? rows.bottom - 1 - pointerY : pointerY - rows.top - 1;
     const step = Math.sign(delta) * Math.min(Math.abs(delta), Math.max(0, remaining));
     const next = Math.max(0, Math.min(current + step, scroll.scrollHeight - scroll.clientHeight));
-    if (next === current) return stop();
+    if (next === current) return suspend(true);
     // Do not add to any native autoscroll already moving the viewport.
     if (previousTop === undefined || current === previousTop) {
       scroll.scrollTop = next;
-      if (scroll.scrollTop === current) return stop();
+      if (scroll.scrollTop === current) return suspend(true);
     }
     previousTop = scroll.scrollTop;
     pending = win.requestAnimationFrame(tick);
   };
   const move = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse' || !(event.buttons & 1)) return stop();
+    paused = false;
     x = event.clientX;
     y = event.clientY;
     pending ??= win.requestAnimationFrame(tick);
   };
-  return { move, stop };
+  const wake = () => {
+    if (!paused || pending !== undefined) return;
+    paused = false;
+    pending = win.requestAnimationFrame(tick);
+  };
+  return { move, stop, wake };
 };

@@ -27,20 +27,53 @@ export const mergeSelectionIntoRange = (
 };
 
 type Endpoints = { anchor: Key; focus: Key };
-type Drag = { anchor: Key; extending: boolean };
+type Drag = {
+  anchor: Key;
+  extending: boolean;
+  shiftCaret?: { node: Node; offset: number; target: Key };
+};
 type CommittedList = SelectionList & { viewKey: string; indexes: ReadonlyMap<Key, number> };
 
-const mountedEdgeKey = (list: SelectionList, atEnd: boolean): Key | undefined => {
-  const { childNodes } = list.inner;
+const mountedEdgeTile = (list: SelectionList, atEnd: boolean) => {
+  const { inner } = list;
   for (
-    let i = atEnd ? childNodes.length - 1 : 0;
-    i >= 0 && i < childNodes.length;
-    i += atEnd ? -1 : 1
+    let element = atEnd ? inner.lastElementChild : inner.firstElementChild;
+    element;
+    element = atEnd ? element.previousElementSibling : element.nextElementSibling
   ) {
-    const key = tileKey(list, childNodes.item(i));
-    if (key !== undefined) return key;
+    const key = tileKey(list, element);
+    if (key !== undefined) return { element, key };
   }
   return undefined;
+};
+
+const overlayEdge = (
+  list: SelectionList,
+  selection: Selection,
+  { anchor, focus, backwards }: NonNullable<ReturnType<typeof liveEndpoints>>
+) => {
+  if (selection.isCollapsed || (anchor === undefined) === (focus === undefined)) return undefined;
+  const { inner } = list;
+  const outsideAnchor = anchor === undefined;
+  const atEnd = outsideAnchor ? backwards : !backwards;
+  if (selection.getRangeAt(0).comparePoint(inner, atEnd ? inner.childNodes.length : 0) !== 0)
+    return undefined;
+  const tile = mountedEdgeTile(list, atEnd);
+  return tile && { ...tile, outsideAnchor, atEnd };
+};
+
+const clampOverlayEndpoint = (list: SelectionList, selection: Selection | null) => {
+  if (!selection?.anchorNode || !selection.focusNode) return;
+  const endpoints = liveEndpoints(list, selection);
+  const edge = endpoints && overlayEdge(list, selection, endpoints);
+  if (!edge) return;
+  // Leave the inside endpoint and direction intact. New siblings must fall outside the range.
+  const offset = edge.atEnd ? edge.element.childNodes.length : 0;
+  if (edge.outsideAnchor) {
+    selection.setBaseAndExtent(edge.element, offset, selection.focusNode, selection.focusOffset);
+  } else {
+    selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, edge.element, offset);
+  }
 };
 
 const stabilizeBoundaries = (list: SelectionList, selection: Selection | null) => {
@@ -54,17 +87,10 @@ const selectionPins = (
   drag: Drag | undefined,
   selection = list.inner.ownerDocument.getSelection()
 ) => {
-  const { inner } = list;
-  const { anchor, focus, backwards = false } = liveEndpoints(list, selection) ?? {};
-  let edgeKey: Key | undefined;
-  if (selection && !selection.isCollapsed && (anchor === undefined) !== (focus === undefined)) {
-    // An endpoint in the sticky banner or footer can leave a range crossing the list edge.
-    // Pin only the mounted rows the range already crosses, not unseen rows beyond them.
-    const atEnd = anchor === undefined ? backwards : !backwards;
-    if (selection.getRangeAt(0).comparePoint(inner, atEnd ? inner.childNodes.length : 0) === 0) {
-      edgeKey = mountedEdgeKey(list, atEnd);
-    }
-  }
+  const endpoints = liveEndpoints(list, selection);
+  const { anchor, focus } = endpoints ?? {};
+  // An endpoint in the sticky banner or footer only pins the mounted rows it crosses.
+  const edgeKey = selection && endpoints ? overlayEdge(list, selection, endpoints)?.key : undefined;
   const anchorKey = anchor ?? edgeKey;
   const focusKey = focus ?? edgeKey;
   // Pointerdown precedes the browser's new caret. Keep an unrelated selection pinned as-is
@@ -116,7 +142,12 @@ export const useTimelineSelectionRange = ({
   const indexes = useMemo(() => new Map(keys.map((key, index) => [key, index])), [keys]);
   const committed = useRef<CommittedList>(undefined);
   const drag = useRef<Drag>(undefined);
-  const listener = useRef<{ scroll: HTMLDivElement; dispose: () => void }>(undefined);
+  const listener = useRef<{
+    scroll: HTMLDivElement;
+    wake: () => void;
+    stop: () => void;
+    dispose: () => void;
+  }>(undefined);
   const [revision, bump] = useState(0);
   const reported = useRef<{ pinned?: Endpoints; dragging: boolean }>({ dragging: false });
   const report = useCallback(() => {
@@ -143,13 +174,18 @@ export const useTimelineSelectionRange = ({
     const doc = inner?.ownerDocument;
     const win = doc?.defaultView;
     const previous = committed.current;
-    if (viewKey !== previous?.viewKey || inner !== previous.inner || scroll !== previous.scroll)
+    if (viewKey !== previous?.viewKey || inner !== previous.inner || scroll !== previous.scroll) {
       drag.current = undefined;
+      listener.current?.stop();
+    }
     committed.current =
       scroll && inner && win
         ? { scroll, inner, viewKey, keys, indexes, minSelectableIndex }
         : undefined;
-    if (scroll === listener.current?.scroll) return;
+    if (scroll === listener.current?.scroll) {
+      if (drag.current !== undefined && keys !== previous?.keys) listener.current.wake();
+      return;
+    }
     listener.current?.dispose();
     listener.current = undefined;
     if (!scroll || !doc || !win) return;
@@ -165,7 +201,6 @@ export const useTimelineSelectionRange = ({
         resolveRowKey: (node, offset) => resolveEndpoint(list, node, offset)?.key,
       };
     });
-    let shiftCaret: { node: Node; offset: number; target: Key } | undefined;
     const begin = (event: PointerEvent) => {
       const list = committed.current;
       if (
@@ -180,37 +215,42 @@ export const useTimelineSelectionRange = ({
       if (clicked === undefined) return;
       const selection = event.shiftKey ? doc.getSelection() : null;
       const extending = liveEndpoints(list, selection, true)?.anchor;
-      drag.current = { anchor: extending ?? clicked, extending: extending !== undefined };
-      shiftCaret =
+      const shiftCaret =
         extending !== undefined &&
         extending !== clicked &&
         selection?.isCollapsed &&
         selection.anchorNode
           ? { node: selection.anchorNode, offset: selection.anchorOffset, target: clicked }
           : undefined;
+      drag.current = {
+        anchor: extending ?? clicked,
+        extending: extending !== undefined,
+        shiftCaret,
+      };
       report();
     };
     const end = () => {
       assist.stop();
-      shiftCaret = undefined;
       if (drag.current === undefined) return;
       drag.current = undefined;
       report();
     };
     const release = () => {
       const list = committed.current;
-      const selection = shiftCaret && doc.getSelection();
+      const active = drag.current;
+      const shiftCaret = active?.shiftCaret;
+      const selection = active ? doc.getSelection() : null;
       // WebKit can move a scrolled-away caret to the Shift-click target instead of extending
       // it. Keep the browser's new caret as the focus, but restore the original native anchor.
       if (
         list &&
-        drag.current &&
+        active &&
         shiftCaret &&
         selection?.isCollapsed &&
         selection.focusNode &&
         resolveEndpoint(list, selection.focusNode, selection.focusOffset)?.key ===
           shiftCaret.target &&
-        resolveEndpoint(list, shiftCaret.node, shiftCaret.offset)?.key === drag.current.anchor
+        resolveEndpoint(list, shiftCaret.node, shiftCaret.offset)?.key === active.anchor
       ) {
         selection.setBaseAndExtent(
           shiftCaret.node,
@@ -219,6 +259,7 @@ export const useTimelineSelectionRange = ({
           selection.focusOffset
         );
       }
+      if (list && active) clampOverlayEndpoint(list, selection);
       end();
     };
     const controller = new win.AbortController();
@@ -237,7 +278,10 @@ export const useTimelineSelectionRange = ({
       'scroll',
       () => {
         const list = committed.current;
-        if (list) stabilizeBoundaries(list, doc.getSelection());
+        if (!list) return;
+        const selection = doc.getSelection();
+        stabilizeBoundaries(list, selection);
+        if (drag.current === undefined) clampOverlayEndpoint(list, selection);
       },
       { ...capture, passive: true }
     );
@@ -247,6 +291,8 @@ export const useTimelineSelectionRange = ({
     win.addEventListener('blur', end, { signal });
     listener.current = {
       scroll,
+      wake: assist.wake,
+      stop: assist.stop,
       dispose: () => {
         assist.stop();
         controller.abort();

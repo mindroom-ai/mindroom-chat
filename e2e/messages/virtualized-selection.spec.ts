@@ -211,11 +211,11 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
       .poll(() => banner.evaluate((el) => el.contains(document.getSelection()?.focusNode ?? null)))
       .toBe(true);
     await expectWholeThread(page);
-    const text = await selection(page);
     await page.mouse.up();
 
     await expect(last).toHaveCount(1);
-    await expect.poll(() => selection(page)).toBe(text);
+    await expectWholeThread(page);
+    const text = await selection(page);
     expect(normalize(await copiedText(page))).toBe(normalize(text));
   });
 
@@ -246,6 +246,9 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
 
     await expect(first).toHaveCount(0);
     const selected = await selection(page);
+    await scrollEnd(scroller, false);
+    await hit(first, before);
+    await expect.poll(() => selection(page)).toBe(selected);
     expect(selected).toContain(label(middle));
     expect(selected).not.toContain(label(1));
     expect(normalize(await copiedText(page))).toBe(normalize(selected));
