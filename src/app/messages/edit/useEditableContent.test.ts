@@ -53,11 +53,22 @@ const makeRoom = (
   getUnfilteredTimelineSet: vi.fn(() => mainSet),
 });
 
+it('exposes the original event ID when the message has not been edited', async () => {
+  const room = makeRoom();
+  const event = target(false);
+  const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
+  await waitFor(() =>
+    expect(result.current).toEqual({ content: base, revisionId: '$target', failed: false })
+  );
+});
+
 it('opens a thread reply from the relations in its thread timeline', async () => {
   const room = makeRoom(timelineSet(edit('$threadEdit', 2)));
   const event = target(true);
   const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
-  await waitFor(() => expect(result.current).toEqual({ content: latest, failed: false }));
+  await waitFor(() =>
+    expect(result.current).toEqual({ content: latest, revisionId: '$threadEdit', failed: false })
+  );
   expect(room.getThread).toHaveBeenCalledWith('$thread');
   expect(room.getTimelineForEvent).not.toHaveBeenCalled();
 });
@@ -69,7 +80,9 @@ it('opens a thread root from an unbundled edit in the main timeline', async () =
   const event = target(false);
   event.setThreadId('$target');
   const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
-  await waitFor(() => expect(result.current).toEqual({ content: latest, failed: false }));
+  await waitFor(() =>
+    expect(result.current).toEqual({ content: latest, revisionId: '$rootEdit', failed: false })
+  );
   expect(room.getThread).not.toHaveBeenCalled();
   expect(room.getTimelineForEvent).not.toHaveBeenCalled();
 });
@@ -78,7 +91,9 @@ it('finds a server bundle even without a thread or event timeline', async () => 
   const room = makeRoom();
   const event = target(true, edit('$bundle', 2));
   const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
-  await waitFor(() => expect(result.current).toEqual({ content: latest, failed: false }));
+  await waitFor(() =>
+    expect(result.current).toEqual({ content: latest, revisionId: '$bundle', failed: false })
+  );
   expect(room.getUnfilteredTimelineSet).toHaveBeenCalledOnce();
 });
 
@@ -99,5 +114,7 @@ it('does not block a readable edit because of an older undecrypted edit', async 
   const room = makeRoom(undefined, timelineSet(unreadable, edit('$readable', 3)));
   const event = target(false);
   const { result } = renderHook(() => useEditableContent(room as unknown as Room, event));
-  await waitFor(() => expect(result.current).toEqual({ content: latest, failed: false }));
+  await waitFor(() =>
+    expect(result.current).toEqual({ content: latest, revisionId: '$readable', failed: false })
+  );
 });

@@ -58,7 +58,7 @@ export const canEditMessageEvent = (mx: MatrixClient, mEvent: MatrixEvent): bool
   ) {
     return false;
   }
-  const replacing = getAppliedEdit(mEvent) ?? mEvent.replacingEvent?.();
+  const replacing = getAppliedEdit(mEvent);
   if (
     replacing &&
     (replacing.isDecryptionFailure?.() ||

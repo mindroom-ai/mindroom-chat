@@ -38,17 +38,7 @@ describe('edit eligibility', () => {
     { msgtype: MsgType.File, file: { url: 'mxc://example.org/encrypted' } },
     { ...media, 'io.mindroom.submission': { id: 'send', more: false } },
   ])('allows an own standalone attachment with an MXC source (%j)', (content) => {
-    expect(
-      canEditMessageEvent(
-        client,
-        new MatrixEvent({
-          event_id: '$media',
-          type: EventType.RoomMessage,
-          sender: me,
-          content,
-        })
-      )
-    ).toBe(true);
+    expect(canEditMessageEvent(client, message(content))).toBe(true);
   });
 
   it.each([

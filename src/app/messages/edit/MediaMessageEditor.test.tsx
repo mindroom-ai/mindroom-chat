@@ -179,6 +179,19 @@ const press = (node: HTMLElement, key: string, keyCode: number, extra?: object) 
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 const file = (name = replacement.filename, type = 'application/pdf') =>
   new File(['bytes'], name, { type });
+const replaceExternally = (event: MatrixEvent, content: IContent) =>
+  event.makeReplaced(
+    new MatrixEvent({
+      type: EventType.RoomMessage,
+      event_id: '$external-edit',
+      room_id: roomId,
+      sender: mocks.client.getUserId(),
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
+        'm.new_content': content,
+      },
+    })
+  );
 
 it('shows sanitized metadata and reverts the staged picture, revoking previews on change and unmount', async () => {
   const { container, stage, onDone, unmount } = await setup({
@@ -369,6 +382,72 @@ it('does not dispatch a detached replacement after a newer caption saves on the 
   );
 });
 
+it.each([
+  ['untouched caption', ''],
+  ['filename as caption', filename],
+])(
+  'does not supersede a detached replacement when a reopened editor saves with %s',
+  async (_, text) => {
+    const { stage, showEditor, onDone } = await setup(original, retainNoop);
+    const { promise, resolve } = deferred<IContent>();
+    vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
+    stage(file());
+    save();
+    expect(uploadReplacementMedia).toHaveBeenCalledOnce();
+    showEditor();
+    await act(async () => showEditor('second'));
+    if (text) await typeCaption(text);
+    save();
+    expect(onDone).toHaveBeenCalledOnce();
+    expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+    showEditor();
+
+    await act(async () => resolve(replacement));
+    expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      '$thread',
+      expect.objectContaining({
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
+        'm.new_content': expect.objectContaining(replacement),
+      }),
+      'txn-edit'
+    );
+  }
+);
+
+it('does not upload a staged attachment if the caption changed after opening the editor', async () => {
+  const { stage, event, onDone } = await setup();
+  stage(file());
+  replaceExternally(event, { ...original, body: 'Edited from another device' });
+
+  await act(async () => save());
+  expect(screen.getByRole('alert').textContent).toBe(strings.targetUnavailable);
+  expect(uploadReplacementMedia).not.toHaveBeenCalled();
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it('does not apply a caption if the attachment changed after opening the editor', async () => {
+  const { event, onDone } = await setup();
+  await typeCaption('Caption for the original');
+  replaceExternally(event, replacement);
+
+  await act(async () => save());
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toBe(strings.targetUnavailable);
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it('closes on an untouched Save even if the revision changed after opening the editor', async () => {
+  const { event, onDone } = await setup();
+  replaceExternally(event, replacement);
+
+  save();
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it.each([false, true])(
   'does not clobber a newer external revision that arrives mid-upload (detached: %s)',
   async (detached) => {
@@ -378,18 +457,7 @@ it.each([false, true])(
     stage(file());
     save();
     if (detached) showEditor();
-    event.makeReplaced(
-      new MatrixEvent({
-        type: EventType.RoomMessage,
-        event_id: '$external-edit',
-        room_id: roomId,
-        sender: mocks.client.getUserId(),
-        content: {
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
-          'm.new_content': { ...original, body: 'Edited from another device' },
-        },
-      })
-    );
+    replaceExternally(event, { ...original, body: 'Edited from another device' });
     await act(async () => resolve(replacement));
     expect(mocks.client.sendMessage).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();

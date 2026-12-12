@@ -1,19 +1,10 @@
-import { useAtomValue } from 'jotai';
 import { Box, Button, Text, color, config } from 'folds';
 import { MsgType } from 'matrix-js-sdk';
-import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { CustomEditor, useEditor } from '../../editor/Editor';
-import { EmoticonAutocomplete } from '../../editor/autocomplete/EmoticonAutocomplete';
-import {
-  AutocompletePrefix,
-  getAutocompleteQuery,
-  type AutocompleteQuery,
-} from '../../editor/autocomplete/autocompleteQuery';
-import { getPrevWorldRange } from '../../editor/utils';
-import { useImagePackRooms } from '../../emoji/useImagePackRooms';
 import { bytesToSize } from '../../lib/common';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { isRecord } from '../../lib/isRecord';
@@ -21,12 +12,11 @@ import { mobileOrTablet } from '../../lib/user-agent';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
-import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { matchesHotkey } from '../../shortcuts/shortcuts';
 import { revealDirectionControls } from '../../ui/directional';
-import { getMediaCaption } from '../content/bodyUrls';
+import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { EditorButtons } from './EditorButtons';
 import type { EditSession } from './MessageEditor';
 import { isEditableMediaContent, type EditableMediaContent } from './canEditMessageEvent';
@@ -37,14 +27,14 @@ import {
   buildCaptionOnlyMediaContent,
   buildMediaEditEnvelope,
   getMediaFilename,
+  isImageFile,
   uploadReplacementMedia,
   type MediaCaption,
 } from './mediaEdit';
 import { MediaEditScope } from './mediaEditScope';
 import { mediaEditStrings as strings } from './strings';
+import { useEditEmoticons } from './useEditEmoticons';
 import { resolveEditableRevisionState } from './useEditableContent';
-
-const isImageFile = (file: File) => file.type.startsWith('image/');
 
 function ReplacementPreview({ file, spoiler }: { file: File; spoiler: boolean }) {
   const [src, setSrc] = useState<string>();
@@ -76,58 +66,41 @@ const readMentions = (mentions: unknown): MediaCaption['mentions'] =>
       }
     : undefined;
 
-const originalCaption = (content: EditableMediaContent): MediaCaption => {
-  const plain = getMediaCaption(content) ?? '';
-  const html =
-    content.format === 'org.matrix.custom.html' && typeof content.formatted_body === 'string'
-      ? content.formatted_body
-      : undefined;
-  return {
-    plain,
-    html,
-    preserveHtml: true,
-    mentions: readMentions(content['m.mentions']),
-  };
-};
+const originalCaption = (content: EditableMediaContent): MediaCaption => ({
+  plain: getMediaCaption(content) ?? '',
+  html: getFormattedMessageBody(content),
+  preserveHtml: true,
+  mentions: readMentions(content['m.mentions']),
+});
 
 export function MediaMessageEditor({
   room,
   mEvent,
   content,
+  revisionId,
   onDone,
-}: EditSession & { content: EditableMediaContent }) {
+}: EditSession & { content: EditableMediaContent; revisionId?: string }) {
   const client = useMatrixClient();
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const composing = useComposingCheck();
-  const [startDocument] = useState(() => {
-    const caption = getMediaCaption(content);
-    return getEditorDocument(caption ? { ...content, body: caption } : {}, isMarkdown, linkSchemes);
-  });
+  const [startDocument] = useState(() =>
+    getEditorDocument(getMediaCaption(content) ? content : {}, isMarkdown, linkSchemes)
+  );
+  const [openedRevisionId] = useState(revisionId);
   const [startSnapshot] = useState(() => JSON.stringify(startDocument));
   const [stagedFile, setStagedFile] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [status, setStatus] = useState<'editing' | 'uploading' | 'saving' | 'failed'>('editing');
-  const [error, setError] = useState<string>();
-  const busy = status === 'uploading' || status === 'saving';
+  const [status, setStatus] = useState<'editing' | 'saving' | { failed: string }>('editing');
+  const busy = status === 'saving';
   const submitInFlight = useRef(false);
   const mounted = useRef(false);
   const editScope = useContext(MediaEditScope);
   const releaseRow = useRef<(() => void) | undefined>(undefined);
 
-  const packRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const [emoticonQuery, setEmoticonQuery] = useState<AutocompleteQuery<string>>();
-  const [emoticonsShown, setEmoticonsShown] = useState(false);
-  const closeEmoticons = useCallback(() => setEmoticonQuery(undefined), []);
-  const syncEmoticonQuery = useCallback(() => {
-    if (submitInFlight.current) return;
-    const range = getPrevWorldRange(editor);
-    setEmoticonQuery(
-      range ? getAutocompleteQuery(editor, range, [AutocompletePrefix.Emoticon]) : undefined
-    );
-  }, [editor]);
+  const emoticons = useEditEmoticons(editor, room.roomId);
 
   useEffect(() => {
     mounted.current = true;
@@ -143,11 +116,10 @@ export function MediaMessageEditor({
   const save = async () => {
     if (submitInFlight.current || !mounted.current) return;
     const eventId = mEvent.getId();
-    const saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
+    let saveHandle: ReturnType<NonNullable<typeof editScope>['beginSave']> | undefined;
     const editorIsActive = () => mounted.current && !saveHandle?.signal.aborted;
     submitInFlight.current = true;
     try {
-      if (!editorIsActive()) return;
       const sameDocument = JSON.stringify(editor.children) === startSnapshot;
       const original = originalCaption(content);
       const edited = sameDocument
@@ -164,16 +136,10 @@ export function MediaMessageEditor({
         (original.plain
           ? !!edited &&
             isUnchanged(
-              {
-                ...content,
-                body: original.plain,
-                ...(original.html
-                  ? { format: 'org.matrix.custom.html', formatted_body: original.html }
-                  : { format: undefined, formatted_body: undefined }),
-              },
+              { body: original.plain, format: content.format, formatted_body: original.html },
               edited
             )
-          : !edited || !(typeof edited.body === 'string' && edited.body.trim()));
+          : !edited);
       if (!stagedFile && untouched) {
         onDone();
         return;
@@ -181,25 +147,32 @@ export function MediaMessageEditor({
       const caption: MediaCaption = untouched
         ? original
         : {
-            plain: typeof edited?.body === 'string' ? edited.body : '',
-            html: typeof edited?.formatted_body === 'string' ? edited.formatted_body : undefined,
-            mentions: readMentions(edited?.['m.mentions']),
+            plain: edited?.body ?? '',
+            html: edited?.formatted_body,
+            mentions: edited?.['m.mentions'],
           };
       const originalContent = mEvent.getOriginalContent();
       const startRevision = resolveEditableRevisionState(room, mEvent);
-      if (!startRevision || !isEditableMediaContent(startRevision.content)) {
+      if (
+        !startRevision ||
+        (openedRevisionId !== undefined && startRevision.revisionId !== openedRevisionId) ||
+        !isEditableMediaContent(startRevision.content)
+      ) {
         throw new MediaEditError(strings.targetUnavailable);
       }
       const revision = startRevision.content;
 
-      const retainEditorRow = () => {
+      const beginActiveSave = () => {
+        saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
+        if (!editorIsActive()) return false;
         // Keep a rejected edit's draft so the user can scroll back to retry.
         if (eventId) releaseRow.current ??= editScope?.retainRow(eventId);
+        return true;
       };
       let newContent;
       if (stagedFile) {
-        retainEditorRow();
-        setStatus('uploading');
+        if (!beginActiveSave()) return;
+        setStatus('saving');
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
           preserveSpoiler: revision[MEDIA_SPOILER_PROPERTY] === true,
         });
@@ -224,11 +197,11 @@ export function MediaMessageEditor({
           onDone();
           return;
         }
-        retainEditorRow();
+        if (!beginActiveSave()) return;
       }
       if (editorIsActive()) {
         setStatus('saving');
-        closeEmoticons();
+        emoticons.close();
       }
       const envelope = buildMediaEditEnvelope(mEvent, newContent);
       const txnId = client.makeTxnId();
@@ -247,8 +220,7 @@ export function MediaMessageEditor({
       if (editorIsActive()) onDone();
     } catch (cause) {
       if (editorIsActive()) {
-        setStatus('failed');
-        setError(cause instanceof MediaEditError ? cause.message : strings.failed);
+        setStatus({ failed: cause instanceof MediaEditError ? cause.message : strings.failed });
       }
     } finally {
       saveHandle?.finish();
@@ -265,7 +237,7 @@ export function MediaMessageEditor({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (submitInFlight.current || composing(event.nativeEvent)) return;
-    if (emoticonQuery && emoticonsShown && matchesHotkey('enter', event.nativeEvent)) {
+    if (emoticons.open && matchesHotkey('enter', event.nativeEvent)) {
       event.preventDefault();
       return;
     }
@@ -351,15 +323,7 @@ export function MediaMessageEditor({
           </Button>
         )}
       </Box>
-      {!busy && emoticonQuery && (
-        <EmoticonAutocomplete
-          editor={editor}
-          query={emoticonQuery}
-          packRooms={packRooms}
-          onSuggestionsChange={setEmoticonsShown}
-          requestClose={closeEmoticons}
-        />
-      )}
+      {!busy && emoticons.menu}
       <CustomEditor
         editor={editor}
         initialValue={startDocument}
@@ -371,11 +335,13 @@ export function MediaMessageEditor({
         readOnly={busy}
         maxHeight="40vh"
         onKeyDown={handleKeyDown}
-        onKeyUp={syncEmoticonQuery}
+        onKeyUp={() => {
+          if (!submitInFlight.current) emoticons.sync();
+        }}
       />
-      {status === 'failed' && (
+      {typeof status === 'object' && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
-          {error}
+          {status.failed}
         </Text>
       )}
       <EditorButtons busy={busy} onSave={() => void save()} onCancel={onDone} />

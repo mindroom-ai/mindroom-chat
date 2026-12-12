@@ -1,25 +1,15 @@
 import { KeyboardEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAtomValue } from 'jotai';
 import { matchesHotkey } from '../../shortcuts/shortcuts';
 import { type MatrixEvent, RelationType, type Room } from 'matrix-js-sdk';
 import { Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { Box, Spinner, Text, color, config } from 'folds';
-import { getPrevWorldRange } from '../../editor/utils';
 import { CustomEditor, useEditor } from '../../editor/Editor';
-import {
-  AutocompletePrefix,
-  type AutocompleteQuery,
-  getAutocompleteQuery,
-} from '../../editor/autocomplete/autocompleteQuery';
-import { EmoticonAutocomplete } from '../../editor/autocomplete/EmoticonAutocomplete';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
-import { useImagePackRooms } from '../../emoji/useImagePackRooms';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSettingValue } from '../../preferences/useSettingValue';
 import { settingsAtom } from '../../preferences/settings';
-import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { EditorButtons } from './EditorButtons';
@@ -27,6 +17,7 @@ import { getEditorDocument, getEditedContent, isUnchanged } from './editorConten
 import { isEditableMediaContent } from './canEditMessageEvent';
 import { MediaMessageEditor } from './MediaMessageEditor';
 import { buildEditContent } from './longEdit';
+import { useEditEmoticons } from './useEditEmoticons';
 import { useEditableContent } from './useEditableContent';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
@@ -52,18 +43,7 @@ function LoadedMessageEditor({
   const client = useMatrixClient();
   const composing = useComposingCheck();
   const { t } = useTranslation();
-  // `:shortcode` suggestions, as in the composer: the room's, its spaces' and the server's packs.
-  const packRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const [emoticonQuery, setEmoticonQuery] = useState<AutocompleteQuery<string>>();
-  const [emoticonsShown, setEmoticonsShown] = useState(false);
-  const closeEmoticons = useCallback(() => setEmoticonQuery(undefined), []);
-  const syncEmoticonQuery = useCallback(() => {
-    const range = getPrevWorldRange(editor);
-    setEmoticonQuery(
-      range ? getAutocompleteQuery(editor, range, [AutocompletePrefix.Emoticon]) : undefined
-    );
-  }, [editor]);
-  const emoticonMenuOpen = emoticonQuery !== undefined && emoticonsShown;
+  const emoticons = useEditEmoticons(editor, room.roomId);
 
   // Typing moves here when the editor opens, with the caret after the text.
   useEffect(() => {
@@ -133,7 +113,7 @@ function LoadedMessageEditor({
         return;
       }
       // With suggestions open, Enter picks one (the menu listens for it) instead of saving.
-      if (emoticonMenuOpen && matchesHotkey('enter', evt.nativeEvent)) {
+      if (emoticons.open && matchesHotkey('enter', evt.nativeEvent)) {
         evt.preventDefault();
         return;
       }
@@ -143,20 +123,12 @@ function LoadedMessageEditor({
         void save();
       }
     },
-    [composing, emoticonMenuOpen, enterForNewline, onDone, save, saving]
+    [composing, emoticons.open, enterForNewline, onDone, save, saving]
   );
 
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
-      {emoticonQuery && (
-        <EmoticonAutocomplete
-          editor={editor}
-          query={emoticonQuery}
-          packRooms={packRooms}
-          onSuggestionsChange={setEmoticonsShown}
-          requestClose={closeEmoticons}
-        />
-      )}
+      {emoticons.menu}
       <CustomEditor
         editor={editor}
         initialValue={startDocument}
@@ -168,7 +140,7 @@ function LoadedMessageEditor({
         readOnly={saving}
         maxHeight="40vh"
         onKeyDown={handleKeyDown}
-        onKeyUp={syncEmoticonQuery}
+        onKeyUp={emoticons.sync}
       />
       {status === 'failed' && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
@@ -190,7 +162,13 @@ export function MessageEditor({ room, mEvent, onDone }: EditSession) {
   const editable = useEditableContent(room, mEvent);
   if (editable.content) {
     return isEditableMediaContent(editable.content) ? (
-      <MediaMessageEditor room={room} mEvent={mEvent} content={editable.content} onDone={onDone} />
+      <MediaMessageEditor
+        room={room}
+        mEvent={mEvent}
+        content={editable.content}
+        revisionId={editable.revisionId}
+        onDone={onDone}
+      />
     ) : (
       <LoadedMessageEditor room={room} mEvent={mEvent} content={editable.content} onDone={onDone} />
     );

@@ -23,6 +23,8 @@ import { mediaEditStrings } from './strings';
 /** Only these known errors can be shown verbatim in the editor. */
 export class MediaEditError extends Error {}
 
+export const isImageFile = (file: File): boolean => file.type.startsWith('image/');
+
 export const getMediaFilename = (content: Record<string, unknown>): string => {
   const { filename, body } = content;
   if (typeof filename === 'string' && filename) return filename;
@@ -99,7 +101,7 @@ export const uploadReplacementMedia = async (
   { preserveSpoiler }: { preserveSpoiler: boolean }
 ): Promise<IContent> => {
   const encrypted = room.hasEncryptionStateEvent();
-  const isImage = file.type.startsWith('image/');
+  const isImage = isImageFile(file);
   const [item] = await createRoomUploadItems([file], room, () => ({
     markedAsSpoiler: isImage && preserveSpoiler,
   }));

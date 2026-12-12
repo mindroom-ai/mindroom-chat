@@ -36,6 +36,14 @@ export const getEditorDocument = (
   return body.split('\n').map((line) => createParagraphElement(line));
 };
 
+type EditedContent = {
+  msgtype: string;
+  body: string;
+  format?: string;
+  formatted_body?: string;
+  'm.mentions': { user_ids?: string[]; room?: boolean };
+};
+
 /**
  * The `m.new_content` of an edit: the plain body, HTML only when it says more than the body,
  * and the people the text mentions (MSC3952). Undefined when no text is left.
@@ -46,12 +54,12 @@ export const getEditedContent = (
   msgtype: string,
   ownUserId?: string,
   linkSchemes?: readonly string[]
-): IContent | undefined => {
+): EditedContent | undefined => {
   const body = messageBody(toPlainText(editor.children), markdown);
   if (body === '') return undefined;
   const html = trimCustomHtml(toMatrixCustomHTML(editor.children, { markdown, linkSchemes }));
   const mentioned = getMentions(editor, ownUserId);
-  const mentions: { user_ids?: string[]; room?: boolean } = {};
+  const mentions: EditedContent['m.mentions'] = {};
   if (mentioned.users.size > 0) mentions.user_ids = [...mentioned.users];
   if (mentioned.room) mentions.room = true;
   const formatting = customHtmlEqualsPlainText(html, body)

@@ -15,15 +15,12 @@ export function useMediaEditScope(
   threadId: string | undefined,
   retainRow: Scope['retainRow']
 ): Scope {
-  const view = useRef<{ controller: AbortController; saves: Map<string, AbortController> }>(
-    undefined
-  );
+  const view = useRef<Map<string, AbortController> | undefined>(undefined);
   useLayoutEffect(() => {
-    const controller = new AbortController();
     const saves = new Map<string, AbortController>();
-    view.current = { controller, saves };
+    view.current = saves;
     return () => {
-      controller.abort();
+      view.current = undefined;
       for (const save of saves.values()) save.abort();
       saves.clear();
     };
@@ -33,18 +30,18 @@ export function useMediaEditScope(
     () => ({
       retainRow,
       beginSave: (eventId: string) => {
-        const owner = view.current;
+        const saves = view.current;
         const save = new AbortController();
-        if (owner && !owner.controller.signal.aborted) {
-          owner.saves.get(eventId)?.abort();
-          owner.saves.set(eventId, save);
+        if (saves) {
+          saves.get(eventId)?.abort();
+          saves.set(eventId, save);
         } else {
           save.abort();
         }
         return {
           signal: save.signal,
           finish: () => {
-            if (owner?.saves.get(eventId) === save) owner.saves.delete(eventId);
+            if (saves?.get(eventId) === save) saves.delete(eventId);
           },
         };
       },
