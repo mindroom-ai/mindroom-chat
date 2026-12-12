@@ -1413,8 +1413,8 @@ export function Message({
     );
 
     const collapsedTime =
-      !reading && !showHeader && rowActive ? (
-        <div className={css.CollapsedTime}>
+      !showHeader && rowActive && (!reading || grouped) ? (
+        <div className={css.CollapsedTime} style={reading ? { justifyContent: 'start' } : undefined}>
           <Time
             ts={mEvent.getTs()}
             compact
@@ -1439,10 +1439,11 @@ export function Message({
       <ModernLayout
         reading={reading}
         bodyInset={toolbarVisible ? clearance?.bodyInset : undefined}
-        before={showHeader ? renderAvatar() : collapsedTime}
+        before={showHeader ? renderAvatar() : !reading && collapsedTime}
         header={showHeader && header}
       >
         {body}
+        {reading && collapsedTime}
       </ModernLayout>
     );
 
