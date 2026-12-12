@@ -2,7 +2,7 @@ import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
 import { touchTarget } from '../../ui/styles/touchTarget';
-import { quietNavInk } from '../ListNavigation.css';
+import { listInset, quietNavInk } from '../ListNavigation.css';
 import { StackedCategoryButton } from '../room-nav/RoomNavCategoryButton.css';
 
 export const CategoryHeader = style({
@@ -149,7 +149,7 @@ export const RecentlyOpenedPanel = style({
       backgroundColor: color.Background.ContainerLine,
       pointerEvents: 'none',
     },
-    '&[data-live-dock]': { paddingInlineStart: toRem(11), paddingBlockStart: toRem(12) },
+    '&[data-live-dock]': { paddingInlineStart: listInset, paddingBlockStart: toRem(12) },
     '&[data-live-dock]::before': { insetInline: 0 },
     '&[data-collapsed=true]': {
       maxHeight: 'none',
@@ -215,9 +215,7 @@ export const RecentlyOpenedListViewport = style({
   selectors: { '[data-live-dock] &': { minHeight: toRem(36) } },
 });
 
-// No paddingInlineEnd: Scroll reserves an 8px gutter for its own scrollbar, and
-// the room list above pads to 0 on that side for the same reason. Adding more
-// here would step the two lists out of alignment.
+// Scroll reserves its own inline-end gutter.
 export const RecentlyOpenedList = style({
   overscrollBehavior: 'contain',
   paddingBottom: config.space.S200,
@@ -252,12 +250,14 @@ export const RecentlyOpenedEntry = style({
 });
 
 const liveSelection = `color-mix(in srgb, ${color.Primary.Container} 84%, ${color.Background.ContainerActive})`;
+const actionFill = createVar();
 export const Entry = style({
-  position: 'relative',
+  vars: { [actionFill]: color.Background.ContainerHover },
   selectors: {
-    '&&': { borderRadius: toRem(8), fontSize: toRem(13) },
+    '&&': { borderRadius: toRem(8) },
     '&&[data-selected=true]': {
-      backgroundColor: liveSelection,
+      vars: { [actionFill]: liveSelection },
+      backgroundColor: actionFill,
       color: `color-mix(in srgb, ${color.Primary.OnContainer} 65%, ${color.Background.OnContainer})`,
     },
   },
@@ -312,34 +312,16 @@ export const EntryUnreadDot = style({
   '@media': { '(forced-colors: active)': { border: '2px solid Highlight' } },
 });
 
+const actionDirection = createVar();
 export const EntryActions = style({
   position: 'absolute',
   insetBlock: 0,
   insetInlineEnd: 0,
   paddingInlineStart: config.space.S600,
-  opacity: 0,
-  visibility: 'hidden',
-  pointerEvents: 'none',
   borderRadius: 'inherit',
-  background: `linear-gradient(to right, transparent, ${color.Background.ContainerHover} 45%)`,
-  transition: transition(['opacity']),
-
-  selectors: {
-    [`.${Entry}:hover &, .${Entry}:focus-within &`]: {
-      opacity: 1,
-      visibility: 'visible',
-      pointerEvents: 'auto',
-    },
-    [`.${Entry}[data-selected='true'] &`]: {
-      background: `linear-gradient(to right, transparent, ${liveSelection} 45%)`,
-    },
-    'html[dir=rtl] &': {
-      background: `linear-gradient(to left, transparent, ${color.Background.ContainerHover} 45%)`,
-    },
-    [`html[dir=rtl] .${Entry}[data-selected='true'] &`]: {
-      background: `linear-gradient(to left, transparent, ${liveSelection} 45%)`,
-    },
-  },
+  background: `linear-gradient(${actionDirection}, transparent, ${actionFill} 45%)`,
+  vars: { [actionDirection]: 'to right' },
+  selectors: { 'html[dir=rtl] &': { vars: { [actionDirection]: 'to left' } } },
 });
 
 export const EntryPinButtonPinned = style({

@@ -5,7 +5,7 @@ import { touchTarget } from '../../ui/styles/touchTarget';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 import { NavSearchField } from '../../ui/SearchField.css';
 import { transition } from '../../ui/styles/transition';
-import { ListChrome } from '../ListNavigation.css';
+import { ListChrome, listInset } from '../ListNavigation.css';
 
 export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: toRem(4) }));
 
@@ -46,7 +46,7 @@ export const TopNavCategory = style([
     display: 'flex',
     flexDirection: 'column',
     gap: config.space.S100,
-    paddingInline: toRem(11),
+    paddingInline: listInset,
   },
 ]);
 

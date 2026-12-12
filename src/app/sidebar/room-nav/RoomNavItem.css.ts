@@ -1,6 +1,6 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ListNavigation, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
+import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
 export const roomLeadingInset = createVar();
@@ -10,6 +10,7 @@ export const RoomRow = style({
   selectors: {
     [resting]: { borderRadius: toRem(8) },
     [selected]: { backgroundColor: roomFill },
+    [`${selected}[data-menu-open=true]`]: { backgroundColor: fallbackVar(menuFill, roomFill) },
     [`${selected}::before`]: {
       content: '""',
       position: 'absolute',

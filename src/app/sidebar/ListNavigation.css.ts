@@ -8,6 +8,9 @@ const paper = `light-dark(${color.Surface.ContainerHover}, color-mix(in srgb, ${
 export const quietNavInk = 'color-mix(in srgb, currentColor 89%, transparent)';
 export const roomFill = createVar();
 export const roomNotch = createVar();
+export const menuFill = createVar();
+export const listInset = toRem(11);
+const notched = '&:has(> [data-live-dock] > [data-live-selection])';
 
 export const ListNavigation = style({
   backgroundColor: paper,
@@ -15,17 +18,19 @@ export const ListNavigation = style({
   selectors: {
     // Match only the adjacent live dock's own category. It knows whether the selected thread
     // actually made it into a shown group; no route or workflow logic is needed in room rows.
-    '&:has(> [data-live-dock] > [data-live-selection])': {
-      vars: { [roomFill]: 'transparent', [roomNotch]: color.Primary.Main },
+    [notched]: {
+      vars: {
+        [roomFill]: 'transparent',
+        [roomNotch]: color.Primary.Main,
+        [menuFill]: color.Background.ContainerHover,
+      },
     },
   },
   '@media': {
     '(forced-colors: active)': {
       vars: { [roomFill]: 'Highlight' },
       selectors: {
-        '&:has(> [data-live-dock] > [data-live-selection])': {
-          vars: { [roomNotch]: 'Highlight' },
-        },
+        [notched]: { vars: { [roomNotch]: 'Highlight', [menuFill]: roomFill } },
       },
     },
   },
@@ -43,9 +48,7 @@ export const ListHeaderAction = style([
   },
 ]);
 
-export const ListInset = style({
-  selectors: { '&&': { paddingInline: toRem(11) } },
-});
+export const ListInset = style({ selectors: { '&&': { paddingInlineStart: listInset } } });
 
 /** The existing flat glass samples the list, but tints to the same paper as the viewport. */
 export const ListChrome = style({

@@ -1,6 +1,6 @@
 import React from 'react';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { act, create, ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
@@ -204,9 +204,9 @@ const viewModel = {
   lastActivityTitle: 'July 15, 2026',
 };
 
-const getText = (renderer: ReactTestRenderer): string =>
-  renderer.root
-    .findAll(() => true)
+const getText = (root: ReactTestInstance): string =>
+  root
+    .findAll((node) => typeof node.type === 'string')
     .flatMap((node) => node.children)
     .filter((child): child is string => typeof child === 'string')
     .join(' ');
@@ -278,8 +278,11 @@ describe('ThreadNavItem', () => {
   it('keeps the row compact without an inline room icon or activity time', () => {
     renderItem();
 
-    expect(renderer!.root.findAllByProps({ 'data-icon-src': 'Thread' })).toHaveLength(0);
-    expect(renderer!.root.findAllByProps({ className: 'EntryMeta' })).toHaveLength(0);
+    const row = renderer!.root.find(
+      (node) => node.type === 'div' && node.props['data-scroll-anchor'] === entry.key
+    );
+    expect(row.findAllByProps({ 'data-icon-src': 'Thread' })).toHaveLength(0);
+    expect(getText(row)).toBe(viewModel.displayTitleText);
     expect(
       renderer!.root.findByProps({ className: 'EntryActions rowControlsShift' })
     ).toBeDefined();
@@ -347,7 +350,7 @@ describe('ThreadNavItem', () => {
 
   it('shows room, agent, message count, and activity in the hover details', () => {
     renderItem();
-    const text = getText(renderer!);
+    const text = getText(renderer!.root.findByProps({ className: 'EntryTooltipDetails' }));
     expect(text).toContain('Research');
     expect(text).toContain('Research Agent');
     expect(text).toContain('4 msgs');
