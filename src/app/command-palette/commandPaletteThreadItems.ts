@@ -72,7 +72,11 @@ export function buildCommandPaletteThreadItems({
   const threadItemId = (key: string) => `thread:${key}`;
   const visible = Array.from(index.values()).filter(({ roomId }) => isVisible(roomId));
   const items = new Map<string, Executable<CommandPaletteThreadItem>>();
-  for (const { entry, sortRank, boost } of rankCommandPaletteThreads(visible, selectedRoomId, selectedThreadId)) {
+  for (const { entry, sortRank, boost } of rankCommandPaletteThreads(
+    visible,
+    selectedRoomId,
+    selectedThreadId
+  )) {
     const id = threadItemId(entry.key);
     items.set(id, {
       id,
@@ -101,28 +105,32 @@ export function buildCommandPaletteThreadItems({
     visitIds.add(id);
     const indexed = items.get(id);
     // Read loaded roots when available, but never fetch or persist plaintext just to show history.
-    const title = indexed && !indexed.isFallbackSummary
-      ? indexed.summaryText
-      : resolveRecentThreadSummaryText({
-          room,
-          threadRootId: threadId,
-          rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
-          fallbackSummaryText: visit.summaryText,
-        });
+    const title =
+      indexed && !indexed.isFallbackSummary
+        ? indexed.summaryText
+        : resolveRecentThreadSummaryText({
+            room,
+            threadRootId: threadId,
+            rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
+            fallbackSummaryText: visit.summaryText,
+          });
     items.set(id, {
       ...indexed,
       id,
       kind: 'thread',
       roomId,
       threadId,
-      summaryText: title ? revealDirectionControls(title) : indexed?.summaryText ?? getRecentThreadFallbackSummary(room, room.name, t),
+      summaryText: title
+        ? revealDirectionControls(title)
+        : (indexed?.summaryText ?? getRecentThreadFallbackSummary(room, room.name, t)),
       isFallbackSummary: !title,
       roomName: indexed?.roomName ?? room.name,
       onSelect: () => onOpenRecentThread(roomId, threadId),
     });
   }
-  const openId = selectedRoomId && selectedThreadId
-    ? threadItemId(getCrossRoomThreadIndexKey(selectedRoomId, selectedThreadId))
-    : undefined;
+  const openId =
+    selectedRoomId && selectedThreadId
+      ? threadItemId(getCrossRoomThreadIndexKey(selectedRoomId, selectedThreadId))
+      : undefined;
   return withRecentVisits([...items.values()], [...visitIds], openId);
 }

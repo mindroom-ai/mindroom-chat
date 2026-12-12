@@ -75,8 +75,13 @@ test('the navigation panel keeps its scroll position across thread and room open
   const subRoomName = `Sidebar reveal target ${runTag}`;
   const subRoomId = await createPrivateRoom(homeserver, session.accessToken, { name: subRoomName });
   const via = [new URL(homeserver).host];
-  await sendStateEvent(homeserver, session.accessToken, roomIds[0]!, 'm.space.child', subRoomId, { via });
-  await sendStateEvent(homeserver, session.accessToken, subRoomId, 'm.space.parent', roomIds[0]!, { canonical: true, via });
+  await sendStateEvent(homeserver, session.accessToken, roomIds[0]!, 'm.space.child', subRoomId, {
+    via,
+  });
+  await sendStateEvent(homeserver, session.accessToken, subRoomId, 'm.space.parent', roomIds[0]!, {
+    canonical: true,
+    via,
+  });
   const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
     name: `Zz nav scroll ${runTag} space`,
   });
@@ -219,11 +224,16 @@ test('the navigation panel keeps its scroll position across thread and room open
 
   await test.step('palette history opens a Classic room at the event, not in Threads', async () => {
     const classic = threads[1]!;
-    await seedRoomOverviewState({ page, roomId: classic.roomId, userId: session.userId, viewMode: 'classic' });
+    await seedRoomOverviewState({
+      page,
+      roomId: classic.roomId,
+      userId: session.userId,
+      viewMode: 'classic',
+    });
     await openPaletteHistory(page);
     await paletteHistoryThread(page, classic.roomId, classic.rootId).click();
-    await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(classic.rootId)}/$`));
-    await expect(page.getByText(classic.body, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(classic.rootId)}/?$`));
+    await expect(page.getByRole('main').getByText(classic.body, { exact: true })).toBeVisible();
     // The mobile steps below exercise the same Live thread navigation in Threads again.
     await seedRoomOverviewState({ page, roomId: classic.roomId, userId: session.userId });
   });

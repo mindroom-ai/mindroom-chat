@@ -171,7 +171,8 @@ vi.mock('folds', async () => {
   };
 });
 
-vi.mock('@tanstack/react-virtual', () => ({
+vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-virtual')>()),
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 36,
     getVirtualItems: () =>
@@ -610,7 +611,9 @@ const renderHome = (
   act(() => {
     renderer = create(React.createElement(Provider, { store }, React.createElement(Home)), {
       createNodeMock: (element) =>
-        element.props['data-page-nav-content'] ? document.createElement('div') : null,
+        (element.props as { 'data-page-nav-content'?: boolean })['data-page-nav-content']
+        ? document.createElement('div')
+        : null,
     });
   });
   return { renderer, store };

@@ -118,14 +118,16 @@ export const getCommandPaletteLocalSections = (options: Options): CommandPalette
     .map((id) => ({ id, matches: matchSection(id, options) }));
   if (tab === 'all') {
     const dmRows = new Set(
-      sections.find(({ id }) => id === 'rooms')?.matches.flatMap(({ item }) =>
-        item.kind === 'room' && item.recentDirectRoom ? [item.id] : []
-      )
+      sections
+        .find(({ id }) => id === 'rooms')
+        ?.matches.flatMap(({ item }) =>
+          item.kind === 'room' && item.recentDirectRoom ? [item.id] : []
+        )
     );
     const people = sections.find(({ id }) => id === 'users');
     if (people && dmRows.size) {
-      people.matches = people.matches.filter(({ item }) =>
-        item.kind !== 'user' || !dmRows.has(`room:${item.existingDmRoomId}`)
+      people.matches = people.matches.filter(
+        ({ item }) => item.kind !== 'user' || !dmRows.has(`room:${item.existingDmRoomId}`)
       );
     }
   }

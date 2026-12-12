@@ -24,7 +24,12 @@ import { getHomeRoomPath } from '../../routes/pathUtils';
 import { THREADS_PATH } from '../../routes/paths';
 import { HomeAgentsSection, HomeDirectSection } from './HomeDirectAndAgentSections';
 import type { HomeSidebarAgent } from './homeDirectSections';
-import { HomeListTabs, HomePeopleFilter, type HomeList, type HomePeopleList } from './HomeListControls';
+import {
+  HomeListTabs,
+  HomePeopleFilter,
+  type HomeList,
+  type HomePeopleList,
+} from './HomeListControls';
 import { HomeActionRowContent } from './HomeSectionChrome';
 import * as homeSectionsCss from './HomeSections.css';
 import { HomeHeader } from './HomeHeader';
@@ -95,7 +100,10 @@ function HomeNavigation({ userId }: { userId: string }) {
           );
     },
   });
-  useNavScrollPosition(tab === 'rooms' || !viewport ? undefined : makeNavScrollMemoryKey(userId, `home-${tab}`), scrollRef);
+  useNavScrollPosition(
+    tab === 'rooms' || !viewport ? undefined : makeNavScrollMemoryKey(userId, `home-${tab}`),
+    scrollRef
+  );
   useLayoutEffect(() => {
     if (tab !== 'rooms' && revealRoomId) {
       viewport?.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
@@ -103,7 +111,8 @@ function HomeNavigation({ userId }: { userId: string }) {
   }, [tab, revealRoomId, viewport]);
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];
-  const visibleAgents = tab === 'agents' ? agents.filter((agent) => agentMatches(agent, query)) : [];
+  const visibleAgents =
+    tab === 'agents' ? agents.filter((agent) => agentMatches(agent, query)) : [];
   const activeRoomIds =
     tab === 'rooms'
       ? rooms.shortcutRoomIds
@@ -120,7 +129,12 @@ function HomeNavigation({ userId }: { userId: string }) {
   );
   useRoomListShortcuts(activeRoomIds, selectedRoomId, homeRoomPath);
   const people = (list: HomePeopleList) => {
-    const commonProps = { homeRoomPath, selectedRoomId, notificationPreferences, filtered: Boolean(query) };
+    const commonProps = {
+      homeRoomPath,
+      selectedRoomId,
+      notificationPreferences,
+      filtered: Boolean(query),
+    };
     return list === 'dms' ? (
       <HomeDirectSection visibleRooms={visibleDms} {...commonProps} />
     ) : (
@@ -152,10 +166,19 @@ function HomeNavigation({ userId }: { userId: string }) {
               {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
               <NavItem radii="400" variant="Background">
                 <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
-                  <HomeActionRowContent icon={Icons.Thread} label={t('home.recent.allThreads')} quiet={false} />
+                  <HomeActionRowContent
+                    icon={Icons.Thread}
+                    label={t('home.recent.allThreads')}
+                    quiet={false}
+                  />
                 </NavLink>
               </NavItem>
-              <HomeListTabs prefix={tabsId} active={tab} roomIds={tabRoomIds} onSelect={selectTab} />
+              <HomeListTabs
+                prefix={tabsId}
+                active={tab}
+                roomIds={tabRoomIds}
+                onSelect={selectTab}
+              />
               {tab !== 'rooms' && (
                 <HomePeopleFilter
                   list={tab}
@@ -177,18 +200,26 @@ function HomeNavigation({ userId }: { userId: string }) {
           aria-labelledby={`${tabsId}-${tab}`}
           className={homeSectionsCss.ListPanel}
         >
-          {viewport && (tab === 'rooms' ? (
-            <HomeRoomsPane
-              viewport={viewport}
-              rooms={rooms}
-              createSelected={createSelected}
-              isEmptyHome={rooms.unspaced.length === 0 && rooms.spaceGroups.length === 0 && humanDms.length === 0 && agents.length === 0}
-              selectedRoomId={selectedRoomId}
-              revealRoomId={revealRoomId}
-              homeRoomPath={homeRoomPath}
-              openJoin={(returnFocusTo) => setJoinPrompt({ returnFocusTo })}
-            />
-          ) : people(tab))}
+          {viewport &&
+            (tab === 'rooms' ? (
+              <HomeRoomsPane
+                viewport={viewport}
+                rooms={rooms}
+                createSelected={createSelected}
+                isEmptyHome={
+                  rooms.unspaced.length === 0 &&
+                  rooms.spaceGroups.length === 0 &&
+                  humanDms.length === 0 &&
+                  agents.length === 0
+                }
+                selectedRoomId={selectedRoomId}
+                revealRoomId={revealRoomId}
+                homeRoomPath={homeRoomPath}
+                openJoin={(returnFocusTo) => setJoinPrompt({ returnFocusTo })}
+              />
+            ) : (
+              people(tab)
+            ))}
         </div>
       </PageNavContent>
       <LiveThreadsDock chromeRef={chromeRef} />

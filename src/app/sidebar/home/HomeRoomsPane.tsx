@@ -21,7 +21,12 @@ import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
-import { HomeEmptyRoomAction, HomeNewSpaceRow, HomeSectionHeader, useHomeAddRoomsMenu } from './HomeSectionChrome';
+import {
+  HomeEmptyRoomAction,
+  HomeNewSpaceRow,
+  HomeSectionHeader,
+  useHomeAddRoomsMenu,
+} from './HomeSectionChrome';
 import { HomeUnspacedRoomsSection } from './HomeUnspacedRoomsSection';
 import type { useHomeRoomSections } from './useHomeRoomSections';
 
@@ -39,12 +44,32 @@ type HomeRoomsPaneProps = {
 };
 
 /** The Rooms pane owns its virtualizer and one sortable context across all its sections. */
-export function HomeRoomsPane({ viewport, rooms, isEmptyHome, createSelected, selectedRoomId, revealRoomId, homeRoomPath, openJoin }: HomeRoomsPaneProps) {
+export function HomeRoomsPane({
+  viewport,
+  rooms,
+  isEmptyHome,
+  createSelected,
+  selectedRoomId,
+  revealRoomId,
+  homeRoomPath,
+  openJoin,
+}: HomeRoomsPaneProps) {
   const client = useMatrixClient();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const notificationPreferences = useRoomsNotificationPreferencesContext();
-  const { roomsCategoryId, roomsClosed, listedRoomIds, unspacedShownRoomIds, tree, roomOrder, sections, spaceGroups, onCategoryClick, onReorder } = rooms;
+  const {
+    roomsCategoryId,
+    roomsClosed,
+    listedRoomIds,
+    unspacedShownRoomIds,
+    tree,
+    roomOrder,
+    sections,
+    spaceGroups,
+    onCategoryClick,
+    onReorder,
+  } = rooms;
   const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
   const { createSpace: canCreateSpace } = useOfferedRailButtons();
   const openCreateSpace = useOpenCreateSpaceModal();
@@ -66,13 +91,19 @@ export function HomeRoomsPane({ viewport, rooms, isEmptyHome, createSelected, se
     estimateSize: () => ROOM_ROW_HEIGHT,
     overscan: 10,
     // A sub-room lives inside its parent's tile. Render that tile for the reveal, even offscreen.
-    rangeExtractor: revealIndex === -1 ? defaultRangeExtractor : (range: Range) => {
-      const indexes = defaultRangeExtractor(range);
-      return indexes.includes(revealIndex) ? indexes : [...indexes, revealIndex].sort((a, b) => a - b);
-    },
+    rangeExtractor:
+      revealIndex === -1
+        ? defaultRangeExtractor
+        : (range: Range) => {
+            const indexes = defaultRangeExtractor(range);
+            return indexes.includes(revealIndex)
+              ? indexes
+              : [...indexes, revealIndex].sort((a, b) => a - b);
+          },
   });
   useLayoutEffect(() => {
-    if (revealRoomId) viewport.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
+    if (revealRoomId)
+      viewport.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [revealRoomId, viewport]);
 
   const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();
@@ -107,115 +138,115 @@ export function HomeRoomsPane({ viewport, rooms, isEmptyHome, createSelected, se
   return (
     <>
       {addRoomsMenu.popover}
-    <SortableRoomGroup canMoveRoom={rooms.canMoveRoom} onMoveRoom={rooms.onMoveRoom}>
-      {isEmptyHome ? (
-        <NavEmptyLayout
-          icon={<Icon size="600" src={Icons.Hash} />}
-          title={
-            <Text size="H5" align="Center">
-              {t('nav.noRooms')}
-            </Text>
-          }
-          content={
-            <Text size="T300" align="Center">
-              {t('nav.noRoomsDescription')}
-            </Text>
-          }
-          options={
-            <NavCategory>
-              <HomeEmptyRoomAction
-                action="create"
-                icon={Icons.Plus}
-                label={t('nav.createRoom')}
-                selected={createSelected}
-                onSelect={() => void navigate(getHomeCreatePath())}
-              />
-              <HomeEmptyRoomAction
-                action="join"
-                icon={Icons.Link}
-                label={t('sharedUi.joinAddressPrompt.joinARoom')}
-                onSelect={() => openJoin()}
-              />
-              {canCreateSpace && (
+      <SortableRoomGroup canMoveRoom={rooms.canMoveRoom} onMoveRoom={rooms.onMoveRoom}>
+        {isEmptyHome ? (
+          <NavEmptyLayout
+            icon={<Icon size="600" src={Icons.Hash} />}
+            title={
+              <Text size="H5" align="Center">
+                {t('nav.noRooms')}
+              </Text>
+            }
+            content={
+              <Text size="T300" align="Center">
+                {t('nav.noRoomsDescription')}
+              </Text>
+            }
+            options={
+              <NavCategory>
                 <HomeEmptyRoomAction
-                  action="create-space"
-                  icon={Icons.SpacePlus}
-                  label={t('nav.createSpace')}
-                  onSelect={() =>
-                    openCreateSpace(undefined, {
-                      navigateOnCreate: false,
-                      onCreated: setPendingCreatedSpaceId,
-                    })
-                  }
+                  action="create"
+                  icon={Icons.Plus}
+                  label={t('nav.createRoom')}
+                  selected={createSelected}
+                  onSelect={() => void navigate(getHomeCreatePath())}
                 />
-              )}
-            </NavCategory>
-          }
-        />
-      ) : (
-        <div className={spaceSectionCss.SpaceSectionStack}>
-          <HomeUnspacedRoomsSection
-            roomsCategoryId={roomsCategoryId}
-            roomsClosed={roomsClosed}
-            listedRoomIds={listedRoomIds}
-            shownRoomIds={unspacedShownRoomIds}
-            selectedRoomId={selectedRoomId}
-            tree={tree}
-            roomOrder={roomOrder}
-            virtualizer={virtualizer}
-            addRoomsMenu={addRoomsMenu}
-            onCategoryClick={onCategoryClick}
-            roomPath={homeRoomPath}
-          />
-          {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => (
-            <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
-              <HomeSectionHeader
-                label={
-                  kind === 'spaces'
-                    ? t('commandPalette.sections.spaces')
-                    : t('featureUi.homeNav.chatBridges')
-                }
-                categoryId={id}
-                closed={closed}
-                roomIds={roomIds}
-                selectedRoomId={selectedRoomId}
-                onCategoryClick={onCategoryClick}
-              />
-              {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
-                <RoomNavItem
-                  room={selectedRoom}
-                  selected
-                  linkPath={homeRoomPath(selectedRoom.roomId)}
-                  notificationMode={getRoomNotificationMode(
-                    notificationPreferences,
-                    selectedRoom.roomId
-                  )}
+                <HomeEmptyRoomAction
+                  action="join"
+                  icon={Icons.Link}
+                  label={t('sharedUi.joinAddressPrompt.joinARoom')}
+                  onSelect={() => openJoin()}
                 />
-              )}
-              {!closed &&
-                nodes.map((node) => (
-                  <SpaceRoomSection
-                    key={node.section.categoryId}
-                    section={node.section}
-                    childNodes={node.children}
-                    subtreeShownRoomIds={node.subtreeShownRoomIds}
-                    spaceId={node.section.spaceId}
-                    spaceIdOrAlias={node.section.spaceId}
-                    selectedRoomId={selectedRoomId}
-                    onCategoryClick={onCategoryClick}
-                    onReorder={onReorder}
-                    roomPath={getHomeRoomPath}
-                    showOverview
-                    quietUnread
-                    pinMode="toggle"
+                {canCreateSpace && (
+                  <HomeEmptyRoomAction
+                    action="create-space"
+                    icon={Icons.SpacePlus}
+                    label={t('nav.createSpace')}
+                    onSelect={() =>
+                      openCreateSpace(undefined, {
+                        navigateOnCreate: false,
+                        onCreated: setPendingCreatedSpaceId,
+                      })
+                    }
                   />
-                ))}
-            </NavCategory>
-          ))}
-          {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
-        </div>
-      )}
-    </SortableRoomGroup>
+                )}
+              </NavCategory>
+            }
+          />
+        ) : (
+          <div className={spaceSectionCss.SpaceSectionStack}>
+            <HomeUnspacedRoomsSection
+              roomsCategoryId={roomsCategoryId}
+              roomsClosed={roomsClosed}
+              listedRoomIds={listedRoomIds}
+              shownRoomIds={unspacedShownRoomIds}
+              selectedRoomId={selectedRoomId}
+              tree={tree}
+              roomOrder={roomOrder}
+              virtualizer={virtualizer}
+              addRoomsMenu={addRoomsMenu}
+              onCategoryClick={onCategoryClick}
+              roomPath={homeRoomPath}
+            />
+            {spaceGroups.map(({ id, kind, closed, roomIds, nodes }) => (
+              <NavCategory key={id} className={spaceSectionCss.SpaceSectionStack}>
+                <HomeSectionHeader
+                  label={
+                    kind === 'spaces'
+                      ? t('commandPalette.sections.spaces')
+                      : t('featureUi.homeNav.chatBridges')
+                  }
+                  categoryId={id}
+                  closed={closed}
+                  roomIds={roomIds}
+                  selectedRoomId={selectedRoomId}
+                  onCategoryClick={onCategoryClick}
+                />
+                {closed && selectedRoom && roomIds.includes(selectedRoom.roomId) && (
+                  <RoomNavItem
+                    room={selectedRoom}
+                    selected
+                    linkPath={homeRoomPath(selectedRoom.roomId)}
+                    notificationMode={getRoomNotificationMode(
+                      notificationPreferences,
+                      selectedRoom.roomId
+                    )}
+                  />
+                )}
+                {!closed &&
+                  nodes.map((node) => (
+                    <SpaceRoomSection
+                      key={node.section.categoryId}
+                      section={node.section}
+                      childNodes={node.children}
+                      subtreeShownRoomIds={node.subtreeShownRoomIds}
+                      spaceId={node.section.spaceId}
+                      spaceIdOrAlias={node.section.spaceId}
+                      selectedRoomId={selectedRoomId}
+                      onCategoryClick={onCategoryClick}
+                      onReorder={onReorder}
+                      roomPath={getHomeRoomPath}
+                      showOverview
+                      quietUnread
+                      pinMode="toggle"
+                    />
+                  ))}
+              </NavCategory>
+            ))}
+            {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
+          </div>
+        )}
+      </SortableRoomGroup>
     </>
   );
 }

@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { withRecentVisits } from './commandPaletteRecentVisits';
-import {
-  getCommandPaletteLocalSections,
-  rankCommandPalettePeople,
-} from './commandPaletteResults';
+import { getCommandPaletteLocalSections, rankCommandPalettePeople } from './commandPaletteResults';
 import type {
   CommandPaletteActionItem,
   CommandPaletteRoomItem,
@@ -198,9 +195,7 @@ describe('blank dedicated history tabs', () => {
         tab === 'rooms'
           ? {
               ...SOURCE,
-              rooms: items.filter(
-                (item): item is CommandPaletteRoomItem => item.kind === 'room'
-              ),
+              rooms: items.filter((item): item is CommandPaletteRoomItem => item.kind === 'room'),
             }
           : {
               ...SOURCE,
@@ -209,10 +204,7 @@ describe('blank dedicated history tabs', () => {
               ),
             };
       expect(sections('', tab, source)).toEqual([[tab, ...visits]]);
-      expect(sections('elsewhere-69', tab, source)[0]?.slice(0, 2)).toEqual([
-        tab,
-        'elsewhere-69',
-      ]);
+      expect(sections('elsewhere-69', tab, source)[0]?.slice(0, 2)).toEqual([tab, 'elsewhere-69']);
     }
   );
 });

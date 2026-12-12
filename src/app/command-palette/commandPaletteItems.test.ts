@@ -359,9 +359,7 @@ describe('buildCommandPaletteThreadItems', () => {
     const encrypted = room('!private:example.org', true);
     const left = room('!left:example.org', false, 'leave');
     const archived = room('!archived:example.org');
-    const rooms = new Map(
-      [plain, encrypted, left, archived].map((item) => [item.roomId, item])
-    );
+    const rooms = new Map([plain, encrypted, left, archived].map((item) => [item.roomId, item]));
     const onOpenRecentThread = vi.fn();
     const items = buildCommandPaletteThreadItems({
       index: new Map(),

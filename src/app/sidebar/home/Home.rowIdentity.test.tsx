@@ -215,7 +215,9 @@ const makeStore = (roomIds: string[]) => {
 const createHome = (element: React.ReactElement) =>
   create(element, {
     createNodeMock: (node) =>
-      node.props['data-page-nav-content'] ? document.createElement('div') : null,
+      (node.props as { 'data-page-nav-content'?: boolean })['data-page-nav-content']
+        ? document.createElement('div')
+        : null,
   });
 
 describe('Home room rows', () => {
