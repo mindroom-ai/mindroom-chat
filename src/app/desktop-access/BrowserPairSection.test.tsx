@@ -4,6 +4,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { relayPairToMac } from './browserPairRelay';
 import { BrowserPairSection } from './BrowserPairSection';
+import type { DesktopPairedComputer } from './desktopPairingProtocol';
 
 const mocks = vi.hoisted(() => ({ relay: vi.fn<typeof relayPairToMac>() }));
 vi.mock('./browserPairRelay', () => ({
@@ -11,11 +12,33 @@ vi.mock('./browserPairRelay', () => ({
   useRegisteredMacDevices: () => [
     { device_id: 'CHAT_STUDIO', label: 'Studio Mac', updated_at: 1 },
     { device_id: 'CHAT_TRAVEL', label: 'Travel Mac', updated_at: 2 },
+    { device_id: 'CHAT_SPARE', label: 'Spare Mac', updated_at: 3 },
   ],
 }));
 vi.mock('../native/macApp', () => ({ useMacAppDownloadUrl: () => '' }));
 
 afterEach(cleanup);
+
+const userId = '@alice:example.org';
+const mx = { getUserId: () => userId } as MatrixClient;
+const agent = { userId: '@mindroom_code:example.org', agentName: 'code', displayName: 'Code' };
+const computer = (deviceId: string, pairingUser = userId): DesktopPairedComputer => ({
+  device_id: deviceId,
+  device_user_id: pairingUser,
+  pairing_ref: `pair-${deviceId}`,
+  paired_at_ms: 1,
+  updated_at_ms: 1,
+  label: null,
+  hostname: null,
+  platform: null,
+});
+const makeRoster = (...computers: DesktopPairedComputer[]) => ({
+  computers,
+  disabled: false,
+  removeActionFor: () => 'forget' as const,
+  onRename: vi.fn(async () => false),
+  onRemove: vi.fn(async () => true),
+});
 
 it('pauses roster management during relay, refreshes it on success and can pair another Mac', async () => {
   let finish!: () => void;
@@ -30,16 +53,12 @@ it('pauses roster management during relay, refreshes it on success and can pair 
   const onPaired = vi.fn();
   render(
     <BrowserPairSection
-      mx={{} as MatrixClient}
-      agent={{ userId: '@mindroom_code:example.org', agentName: 'code', displayName: 'Code' }}
+      mx={mx}
+      agent={agent}
       onClose={vi.fn()}
       onRelayTargetChange={vi.fn()}
       onPaired={onPaired}
-      renderRoster={(relayBusy) => (
-        <button type="button" disabled={relayBusy}>
-          Forget
-        </button>
-      )}
+      roster={makeRoster(computer('CHAT_SPARE'))}
     />
   );
 
@@ -52,7 +71,6 @@ it('pauses roster management during relay, refreshes it on success and can pair 
   expect(onPaired).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Forget' })).toHaveProperty('disabled', false);
   fireEvent.click(screen.getByRole('button', { name: 'Pair another Mac' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Travel Mac' }));
   expect(screen.getByRole('button', { name: 'Send to Travel Mac' })).toBeTruthy();
 });
 
@@ -64,12 +82,7 @@ it('offers only Done after a legacy relay even when another Mac is registered', 
   });
   const onClose = vi.fn();
   render(
-    <BrowserPairSection
-      mx={{} as MatrixClient}
-      agent={{ userId: '@mindroom_code:example.org', agentName: 'code', displayName: 'Code' }}
-      onClose={onClose}
-      onRelayTargetChange={vi.fn()}
-    />
+    <BrowserPairSection mx={mx} agent={agent} onClose={onClose} onRelayTargetChange={vi.fn()} />
   );
 
   fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
@@ -77,4 +90,50 @@ it('offers only Done after a legacy relay even when another Mac is registered', 
   expect(screen.queryByRole('button', { name: 'Pair another Mac' })).toBeNull();
   fireEvent.click(done);
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('shows a roster mutation error even after a relay failed', async () => {
+  mocks.relay.mockRejectedValueOnce(new Error('Relay failed'));
+  const props = {
+    mx,
+    agent,
+    roster: makeRoster(computer('CHAT_TRAVEL')),
+    onClose: vi.fn(),
+    onRelayTargetChange: vi.fn(),
+  };
+  const { rerender } = render(<BrowserPairSection {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
+  expect(await screen.findByText('Relay failed')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Computer name' }), {
+    target: { value: 'New name' },
+  });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save' })));
+  rerender(<BrowserPairSection {...props} rosterError="Rename failed" />);
+  expect(screen.getByText('Rename failed').getAttribute('role')).toBe('alert');
+});
+
+it('preselects a different Mac not paired to this account when pairing another', async () => {
+  mocks.relay.mockResolvedValueOnce({
+    deviceId: 'HELPER_STUDIO',
+    deviceEd25519: 'key',
+    multiComputer: true,
+  });
+  render(
+    <BrowserPairSection
+      roster={makeRoster(computer('CHAT_TRAVEL'), computer('CHAT_SPARE', '@other:example.org'))}
+      mx={mx}
+      agent={agent}
+      onClose={vi.fn()}
+      onRelayTargetChange={vi.fn()}
+    />
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pair another Mac' }));
+  expect(screen.getByRole('radio', { name: 'Spare Mac' }).getAttribute('aria-checked')).toBe(
+    'true'
+  );
+  expect(screen.getByRole('button', { name: 'Send to Spare Mac' })).toBeTruthy();
 });

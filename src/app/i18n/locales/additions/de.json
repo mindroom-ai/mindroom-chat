@@ -1126,7 +1126,7 @@
         "empty": "Keine gekoppelten Computer in der Liste.",
         "forget": "Entfernen",
         "forgetHint": "Der Computer wird aus der Kopplungsliste dieses Agenten entfernt. Seine Einstellungen bleiben unverändert.",
-        "invalidName": "Verwende nur druckbare Zeichen (bis zu 128 Zeichen).",
+        "invalidName": "Verwende nur druckbare Zeichen (bis zu 128 Zeichen). Namen dürfen nicht mit „pair:“ beginnen.",
         "missingThisMac": "Dieser Mac ist nicht mehr mit diesem Agenten gekoppelt. Die lokalen Einstellungen sind weiterhin gespeichert.",
         "name": "Computername",
         "pairAnother": "Weiteren Mac koppeln",

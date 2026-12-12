@@ -14,21 +14,25 @@ const ComputerAction = (props: ComponentProps<typeof Button>) => (
   <Button type="button" size="300" variant="Secondary" fill="Soft" {...props} />
 );
 
+export type PairedComputersSectionProps = {
+  computers: DesktopPairedComputer[];
+  localPairingRef?: string;
+  disabled: boolean;
+  remoteDisabled?: boolean;
+  removeActionFor: (computer: DesktopPairedComputer) => 'disconnect' | 'forget' | undefined;
+  onRename: (computer: DesktopPairedComputer, label: string | null) => Promise<boolean>;
+  onRemove: (computer: DesktopPairedComputer) => Promise<boolean>;
+};
+
 export function PairedComputersSection({
   computers,
   localPairingRef,
   disabled,
+  remoteDisabled,
   removeActionFor,
   onRename,
   onRemove,
-}: {
-  computers: DesktopPairedComputer[];
-  localPairingRef?: string;
-  disabled: boolean;
-  removeActionFor: (computer: DesktopPairedComputer) => 'disconnect' | 'forget' | undefined;
-  onRename: (computer: DesktopPairedComputer, label: string | null) => Promise<boolean>;
-  onRemove: (computer: DesktopPairedComputer) => void;
-}) {
+}: PairedComputersSectionProps) {
   const dt = useDesktopT();
   const id = useId();
   const heading = `${id}-heading`;
@@ -36,6 +40,7 @@ export function PairedComputersSection({
   const validationId = `${id}-validation`;
   const [edit, setEdit] = useState<{ ref: string; value: string }>();
   const editedLabel = normalizeDesktopComputerLabel(edit?.value ?? null);
+  const rosterActionsDisabled = disabled || remoteDisabled;
   return (
     <Box as="section" direction="Column" gap="200" aria-labelledby={heading}>
       <Text as="h3" size="H5" id={heading}>
@@ -58,6 +63,19 @@ export function PairedComputersSection({
             const nameId = `${id}-name-${index}`;
             const isLocal = ref === localPairingRef;
             const removeAction = removeActionFor(computer);
+            const removeButton = removeAction && (
+              <ComputerAction
+                variant="Critical"
+                fill="None"
+                disabled={removeAction === 'disconnect' ? disabled : rosterActionsDisabled}
+                aria-describedby={removeAction === 'disconnect' ? nameId : `${nameId} ${hint}`}
+                onClick={() => void onRemove(computer)}
+              >
+                {removeAction === 'disconnect'
+                  ? dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')
+                  : dt('featureUi.desktopAccess.computers.forget', 'Forget')}
+              </ComputerAction>
+            );
             return (
               <li key={ref} className={css.PermissionItem}>
                 <Box direction="Column" gap="100" className={css.PairedComputerText}>
@@ -93,7 +111,7 @@ export function PairedComputersSection({
                     className={css.PairedComputerText}
                     onSubmit={(event) => {
                       event.preventDefault();
-                      if (disabled || editedLabel === undefined) return;
+                      if (rosterActionsDisabled || editedLabel === undefined) return;
                       void onRename(computer, editedLabel).then((ok) => {
                         if (ok) setEdit(undefined);
                       });
@@ -105,7 +123,7 @@ export function PairedComputersSection({
                       dir="auto"
                       size="300"
                       value={edit.value}
-                      disabled={disabled}
+                      disabled={rosterActionsDisabled}
                       aria-label={dt('featureUi.desktopAccess.computers.name', 'Computer name')}
                       aria-invalid={editedLabel === undefined}
                       aria-describedby={
@@ -122,7 +140,7 @@ export function PairedComputersSection({
                       >
                         {dt(
                           'featureUi.desktopAccess.computers.invalidName',
-                          'Use printable characters only (up to 128 characters).'
+                          'Use printable characters only (up to 128 characters). Names cannot start with "pair:".'
                         )}
                       </Text>
                     )}
@@ -130,7 +148,7 @@ export function PairedComputersSection({
                       <ComputerAction
                         type="submit"
                         variant="Primary"
-                        disabled={disabled || editedLabel === undefined}
+                        disabled={rosterActionsDisabled || editedLabel === undefined}
                       >
                         {dt('featureUi.desktopAccess.browserControl.save', 'Save')}
                       </ComputerAction>
@@ -141,32 +159,19 @@ export function PairedComputersSection({
                       >
                         {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
                       </ComputerAction>
+                      {removeAction === 'disconnect' && removeButton}
                     </Box>
                   </Box>
                 ) : (
                   <Box gap="100" wrap="Wrap">
                     <ComputerAction
-                      disabled={disabled}
+                      disabled={rosterActionsDisabled}
                       aria-describedby={nameId}
                       onClick={() => setEdit({ ref, value: label ?? '' })}
                     >
                       {dt('featureUi.desktopAccess.computers.rename', 'Rename')}
                     </ComputerAction>
-                    {removeAction && (
-                      <ComputerAction
-                        variant="Critical"
-                        fill="None"
-                        disabled={disabled}
-                        aria-describedby={
-                          removeAction === 'disconnect' ? nameId : `${nameId} ${hint}`
-                        }
-                        onClick={() => onRemove(computer)}
-                      >
-                        {removeAction === 'disconnect'
-                          ? dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')
-                          : dt('featureUi.desktopAccess.computers.forget', 'Forget')}
-                      </ComputerAction>
-                    )}
+                    {removeButton}
                   </Box>
                 )}
               </li>

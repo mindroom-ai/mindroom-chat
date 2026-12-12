@@ -22,12 +22,12 @@ import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
   activeDesktopAccountKey,
-  disconnectAgentFromThisMac,
   requireDesktopAccess,
   unwrapDesktopResult,
   updateDesktopAccessLimits,
   useDesktopAccessSnapshot,
 } from './desktopAccessController';
+import { disconnectAgentFromThisMac } from './desktopComputerManagement';
 import {
   controllerNeedsReconnectForFullAccess,
   desktopDisconnectCleanupWarning,

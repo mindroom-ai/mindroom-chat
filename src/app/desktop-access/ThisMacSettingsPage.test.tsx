@@ -19,7 +19,7 @@ import type {
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache, requireOwnedAgent } from './agentOwnership';
-import type { disconnectAgentFromThisMac } from './desktopAccessController';
+import type { disconnectAgentFromThisMac } from './desktopComputerManagement';
 
 const mocks = vi.hoisted(() => ({
   shellListeners: new Set<(event: DesktopShellEvent) => void>(),
@@ -58,13 +58,9 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mocks.mx,
 }));
 
-vi.mock('./desktopAccessController', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./desktopAccessController')>();
-  return {
-    ...actual,
-    disconnectAgentFromThisMac: mocks.disconnectAgentFromThisMac,
-  };
-});
+vi.mock('./desktopComputerManagement', () => ({
+  disconnectAgentFromThisMac: mocks.disconnectAgentFromThisMac,
+}));
 
 import { CHROME_WEB_STORE_URL, ExtensionSetupTile } from './ExtensionSetupTile';
 import { ThisMacSettingsPage } from './ThisMacSettingsPage';

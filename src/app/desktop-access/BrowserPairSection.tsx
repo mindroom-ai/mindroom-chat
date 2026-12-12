@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -9,20 +9,14 @@ import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { relayPairToMac, useRegisteredMacDevices, type RelayPairState } from './browserPairRelay';
 import { useDesktopT, type RoomMindroomAgent } from './desktopAccessHelpers';
-import {
-  matchesDesktopComputer,
-  type DesktopPairedComputer,
-  type MacDeviceEntry,
-} from './desktopPairingProtocol';
+import { matchesDesktopComputer, type MacDeviceEntry } from './desktopPairingProtocol';
+import { PairedComputersSection, type PairedComputersSectionProps } from './PairedComputersSection';
 import * as css from './desktopAccess.css';
 
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
-  renderRoster?: (
-    relayBusy: boolean,
-    onForgotten: (computer: DesktopPairedComputer) => void
-  ) => ReactNode;
+  roster?: PairedComputersSectionProps;
   rosterBusy?: boolean;
   rosterError?: string | null;
   onPaired?: () => void;
@@ -37,7 +31,7 @@ type BrowserPairState =
 export function BrowserPairSection({
   mx,
   agent,
-  renderRoster,
+  roster,
   rosterBusy,
   rosterError,
   onPaired,
@@ -77,6 +71,20 @@ export function BrowserPairSection({
     onRelayTargetChange(undefined);
   };
 
+  const pairAnotherMac = () => {
+    const userId = mx.getUserId();
+    // Exclude the last relay target even when its Chat and helper device IDs differ.
+    const unpairedMac = macDevices.find(
+      (mac) =>
+        mac.device_id !== selectedMac?.device_id &&
+        !roster?.computers.some((computer) =>
+          matchesDesktopComputer(computer, userId, mac.device_id)
+        )
+    );
+    if (unpairedMac) setSelectedDeviceId(unpairedMac.device_id);
+    resetRelay();
+  };
+
   const handleSendToMac = async () => {
     if (!selectedMac) return;
     abortRef.current?.abort();
@@ -107,21 +115,30 @@ export function BrowserPairSection({
     }
   };
 
-  const roster = renderRoster?.(
-    relayState !== null && relayState.phase !== 'paired',
-    (computer) => {
-      if (
-        relayState?.phase === 'paired' &&
-        matchesDesktopComputer(computer, mx.getUserId(), relayState.deviceId)
-      ) {
-        resetRelay();
-      }
-    }
+  const rosterView = roster && roster.computers.length > 0 && (
+    <PairedComputersSection
+      {...roster}
+      disabled={roster.disabled || (relayState !== null && relayState.phase !== 'paired')}
+      onRemove={async (computer) => {
+        const removed = await roster.onRemove(computer);
+        if (
+          removed &&
+          relayState?.phase === 'paired' &&
+          matchesDesktopComputer(computer, mx.getUserId(), relayState.deviceId)
+        ) {
+          resetRelay();
+        }
+        return removed;
+      }}
+    />
   );
-  const failure = (error ?? rosterError) && (
-    <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-      {error ?? rosterError}
-    </Text>
+  const failures = [error, rosterError].map(
+    (message, index) =>
+      message && (
+        <Text key={index} size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          {message}
+        </Text>
+      )
   );
 
   if (!selectedMac) {
@@ -193,8 +210,8 @@ export function BrowserPairSection({
               </Text>
             </Box>
           </Box>
-          {roster}
-          {failure}
+          {rosterView}
+          {failures}
         </div>
 
         <div className={css.ModalFooter}>
@@ -320,8 +337,8 @@ export function BrowserPairSection({
           </div>
         )}
 
-        {roster}
-        {failure}
+        {rosterView}
+        {failures}
       </div>
 
       <div className={css.ModalFooter}>
@@ -336,7 +353,7 @@ export function BrowserPairSection({
                   variant="Secondary"
                   fill="Soft"
                   disabled={rosterBusy}
-                  onClick={resetRelay}
+                  onClick={pairAnotherMac}
                 >
                   <Text size="B400">
                     {dt('featureUi.desktopAccess.computers.pairAnother', 'Pair another Mac')}

@@ -453,6 +453,7 @@ export function DesktopAccessManage({
 export function DesktopAccessConsent({
   agent,
   busy,
+  pairing,
   progressText,
   error,
   roster,
@@ -463,6 +464,7 @@ export function DesktopAccessConsent({
 }: {
   agent: string;
   busy: boolean;
+  pairing: boolean;
   progressText: string | null;
   error: string | null;
   roster?: ReactNode;
@@ -503,7 +505,7 @@ export function DesktopAccessConsent({
           variant="Primary"
           fill="Solid"
           disabled={busy}
-          pending={busy}
+          pending={pairing}
           onClick={onPair}
           label={dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')}
         />

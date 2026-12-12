@@ -152,16 +152,21 @@ const metadataText = (raw: unknown, limit = DESKTOP_COMPUTER_LABEL_LIMIT): strin
 /** Prepare an editable label for the wire: blank clears it, undefined means invalid. */
 export const normalizeDesktopComputerLabel = (label: string | null): string | null | undefined => {
   const value = label?.trim();
-  return value ? metadataText(value) : null;
+  if (!value) return null;
+  // The agent reserves this prefix for pairing references.
+  return /^pair:/i.test(value) ? undefined : metadataText(value);
 };
 
-const parseOptionalMetadata = (content: Fields): OptionalPairingMetadata | null => {
+const parseOptionalMetadata = (
+  content: Fields,
+  invalid: 'reject' | 'omit'
+): OptionalPairingMetadata | null => {
   const result: OptionalPairingMetadata = {};
   for (const key of METADATA_KEYS) {
     if (!Object.hasOwn(content, key)) continue;
     const value = metadataText(content[key]);
-    if (value === undefined) return null;
-    result[key] = value;
+    if (value !== undefined) result[key] = value;
+    else if (invalid === 'reject') return null;
   }
   return result;
 };
@@ -335,7 +340,7 @@ export const parseDesktopPairingConfirm = (raw: unknown): DesktopPairingConfirm 
   const found = strings(raw, { token: 256, ...CLAIMED });
   if (!nonce || !found) return null;
   const content = raw as Fields;
-  const metadata = parseOptionalMetadata(content);
+  const metadata = parseOptionalMetadata(content, 'reject');
   if (!metadata) return null;
   if (!Object.hasOwn(content, 'multi_computer')) return { v: 1, nonce, ...found, ...metadata };
   const { multi_computer } = content;
@@ -388,8 +393,9 @@ export const parseDesktopPairInviteResult = (raw: unknown): DesktopPairInviteRes
   const confirmed = parseDesktopPairInviteConfirmed(raw);
   if (!confirmed || !confirmed.ok) return confirmed;
   const claimed = strings(raw, CLAIMED);
-  const metadata = parseOptionalMetadata(raw as Fields);
-  return claimed && metadata ? { ...confirmed, ...claimed, ...metadata } : null;
+  if (!claimed) return null;
+  // Display metadata must not hold up the relay of a valid helper claim.
+  return { ...confirmed, ...claimed, ...parseOptionalMetadata(raw as Fields, 'omit') };
 };
 
 /** A fresh 32-character nonce that ties a reply to its request. */

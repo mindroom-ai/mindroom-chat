@@ -1146,7 +1146,7 @@
         "empty": "No hay ordenadores vinculados en la lista.",
         "forget": "Olvidar",
         "forgetHint": "Al olvidar un ordenador, se elimina de la lista de este agente sin cambiar la configuración de ese ordenador.",
-        "invalidName": "Usa solo caracteres imprimibles (hasta 128).",
+        "invalidName": "Usa solo caracteres imprimibles (hasta 128). Los nombres no pueden empezar con «pair:».",
         "missingThisMac": "Este Mac ya no está emparejado con este agente. Los ajustes locales siguen guardados.",
         "name": "Nombre del ordenador",
         "pairAnother": "Vincular otro Mac",

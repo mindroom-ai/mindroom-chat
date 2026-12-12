@@ -17,16 +17,18 @@ import type { DesktopLoginTokenResult } from './mintDesktopLoginToken';
 import type { AgentSetupOfferResult } from './desktopOlmTransport';
 import {
   connectDesktopBrowser,
-  disconnectAgentFromThisMac,
   disconnectDesktopBrowser,
-  forgetRemoteAgentComputer,
   openBrowserExtensionDir,
   pairAgentOnThisMac,
-  renameAgentComputerPairing,
   setDesktopBrowserConfig,
   useDesktopAccessSnapshot,
   type DesktopPairingStep,
 } from './desktopAccessController';
+import {
+  disconnectAgentFromThisMac,
+  forgetRemoteAgentComputer,
+  renameAgentComputerPairing,
+} from './desktopComputerManagement';
 
 const bridgeState = vi.hoisted(() => ({ current: undefined as DesktopBridge | undefined }));
 const olmMocks = vi.hoisted(() => ({

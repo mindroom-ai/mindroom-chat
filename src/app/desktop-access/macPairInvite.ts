@@ -44,6 +44,8 @@ import {
   sameHomeserver,
   type DesktopPairInvite,
 } from './desktopPairingProtocol';
+import { desktopRosterRevisionsFor } from './desktopRosterRevisions';
+import { incomingPairInviteAtom, type IncomingPairInvite } from './incomingPairInviteAtom';
 
 const isInviteAgentValid = (invite: DesktopPairInvite, viewerUserId: string): boolean =>
   invite.controller.user_id === invite.agent_user_id &&
@@ -73,8 +75,6 @@ type Store = ReturnType<typeof createStore>;
 
 /** How long the Mac waits for the browser to report the agent's answer. */
 const CONFIRM_TIMEOUT_MS = 60_000;
-
-import { incomingPairInviteAtom, type IncomingPairInvite } from './incomingPairInviteAtom';
 
 export { incomingPairInviteAtom, type IncomingPairInvite };
 
@@ -137,7 +137,7 @@ export const approveIncomingPairInvite = async (
       await answerFailure(mx, incoming, error);
       throw error;
     });
-    return await completeHelperPairing(
+    const snapshot = await completeHelperPairing(
       paired.controllerKey,
       { agentName: invite.agent_name, mode, limits },
       accountKey,
@@ -163,6 +163,12 @@ export const approveIncomingPairInvite = async (
         if (!confirmed.ok) throw new Error(confirmed.error);
       }
     );
+    store.set(desktopRosterRevisionsFor(mx), (current) => {
+      const next = new Map(current);
+      next.set(invite.agent_user_id, (current.get(invite.agent_user_id) ?? 0) + 1);
+      return next;
+    });
+    return snapshot;
   } finally {
     // The code is spent once the helper tried to claim it; a retry starts from the browser.
     forgetInvite(store, incoming);

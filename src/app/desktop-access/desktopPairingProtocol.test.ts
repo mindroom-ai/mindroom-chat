@@ -451,7 +451,7 @@ describe('multi-computer pairing wire formats', () => {
     code: 'computer_not_found',
   };
 
-  it('checks the optional capability on offers and the optional metadata on successful confirms and relays', () => {
+  it('checks the optional capability on offers and validates confirm metadata strictly', () => {
     const offer = {
       ...request,
       eligible: true,
@@ -472,17 +472,34 @@ describe('multi-computer pairing wire formats', () => {
     };
     const metadata = { label: '  Studio  ', hostname: 'Studio.local', platform: 'darwin' };
     const confirm = { ...claimed, token: 'code', multi_computer: true, ...metadata };
-    const inviteResult = { ...claimed, ok: true, error: null, ...metadata };
     expect(parseDesktopPairingConfirm(confirm)).toEqual({ ...confirm, label: 'Studio' });
-    expect(parseDesktopPairInviteResult(inviteResult)).toEqual({
-      ...inviteResult,
-      label: 'Studio',
-    });
     expect(parseDesktopPairingConfirm({ ...confirm, multi_computer: 1 })).toBeNull();
     for (const label of [' ', 'x'.repeat(129), 'Line\nbreak', null, 123]) {
       expect(parseDesktopPairingConfirm({ ...confirm, label })).toBeNull();
-      expect(parseDesktopPairInviteResult({ ...inviteResult, label })).toBeNull();
     }
+  });
+
+  it('drops invalid invite result metadata field by field without relaxing required fields', () => {
+    const claimed = {
+      v: 1,
+      nonce: VALID_NONCE,
+      ok: true,
+      device_id: computer.device_id,
+      device_ed25519: 'helper-key',
+      verification: 'ABCD',
+    };
+    expect(
+      parseDesktopPairInviteResult({
+        ...claimed,
+        label: '  Studio  ',
+        hostname: 'Line\nbreak',
+        platform: 'darwin',
+      })
+    ).toEqual({ ...claimed, error: null, label: 'Studio', platform: 'darwin' });
+    expect(
+      parseDesktopPairInviteResult({ ...claimed, label: 123, platform: 'x'.repeat(129) })
+    ).toEqual({ ...claimed, error: null });
+    expect(parseDesktopPairInviteResult({ ...claimed, device_ed25519: 123 })).toBeNull();
   });
 
   it('parses complete public roster rows, stripping unrecognized fields', () => {
@@ -549,6 +566,12 @@ describe('multi-computer pairing wire formats', () => {
     expect(parseDesktopDisconnectConfirmedV2(success)).toBeNull();
     expect(parseDesktopDeviceUpdateConfirmed(failure)).toEqual(failure);
     expect(parseDesktopDeviceUpdateConfirmed({ ...failure, code: false })).toBeNull();
+  });
+
+  it('rejects the reserved pair: prefix regardless of case or surrounding space', () => {
+    expect(normalizeDesktopComputerLabel('  PaIR:office  ')).toBeUndefined();
+    expect(normalizeDesktopComputerLabel('pair:')).toBeUndefined();
+    expect(normalizeDesktopComputerLabel(' Office pair: desktop ')).toBe('Office pair: desktop');
   });
 
   it('validates editable labels with the same printable and Unicode length rules as the wire', () => {

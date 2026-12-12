@@ -1146,7 +1146,7 @@
         "empty": "Nessun computer abbinato nell’elenco.",
         "forget": "Dimentica",
         "forgetHint": "Dimenticare un computer lo rimuove dall’elenco di questo agente senza modificarne le impostazioni.",
-        "invalidName": "Usa solo caratteri stampabili (al massimo 128).",
+        "invalidName": "Usa solo caratteri stampabili (al massimo 128). I nomi non possono iniziare con «pair:».",
         "missingThisMac": "Questo Mac non è più abbinato a questo agente. Le impostazioni locali sono ancora salvate.",
         "name": "Nome del computer",
         "pairAnother": "Abbina un altro Mac",

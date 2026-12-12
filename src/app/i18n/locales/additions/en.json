@@ -1126,7 +1126,7 @@
         "empty": "No paired computers listed.",
         "forget": "Forget",
         "forgetHint": "Forgetting a computer removes it from this agent’s paired list without changing settings on that computer.",
-        "invalidName": "Use printable characters only (up to 128 characters).",
+        "invalidName": "Use printable characters only (up to 128 characters). Names cannot start with \"pair:\".",
         "missingThisMac": "This Mac is no longer paired with this agent. Local settings are still saved.",
         "name": "Computer name",
         "pairAnother": "Pair another Mac",
