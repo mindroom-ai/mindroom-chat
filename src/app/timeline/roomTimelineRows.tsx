@@ -43,7 +43,6 @@ import { getShownHistoryReplies } from '../event-store/timeline/classicHistoryRe
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
 import {
-  columnWrapCharsForWidth,
   DAY_DIVIDER_ESTIMATE_PX,
   estimateRoomRowHeight,
   estimateThreadRowHeight,
@@ -76,7 +75,6 @@ import { MembershipBreak } from './MembershipBreak';
  * is measured, and the tiles the virtual list mounts, with their date and unread dividers.
  */
 
-const EMPTY_EVENTS: MatrixEvent[] = [];
 const NEVER_HIDDEN = () => false;
 
 /**
@@ -225,103 +223,129 @@ export const EXPAND_ALL_LINE_ESTIMATE_PX = 22;
 // Non-integer so virtual-core records the first DOM measurement on mount.
 const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
 
-export const timelineRowSizing = (o: {
-  threadId?: string;
+type SharedRowSizingOptions = Omit<
+  MessageRowEstimateOptions,
+  'compact' | 'expandAll' | 'timelineSet'
+> & {
   compactLayout: boolean;
   inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
-  showThreadRepliesInRoom?: boolean;
-  threadEvents?: MatrixEvent[];
-  /** Whether index 0 of the thread virtualizer is the Load Older chip. */
-  hasThreadLoadOlder?: boolean;
-  /** Whether index 0 of the room virtualizer is the room start intro. */
-  hasRoomIntro?: boolean;
-  roomWindowRows?: MatrixEvent[];
-  windowStart?: number;
-  roomRowsRef?: MutableRefObject<MatrixEvent[]>;
-  activeRangeRef?: MutableRefObject<Timeline['range']>;
-  threadRecordMapRef?: MutableRefObject<ReadonlyMap<string, ThreadRecord>>;
-  /** The open thread's folded turns: a break adds its height to its row, which it alone fills. */
-  turnFolds?: ThreadTurnFoldView;
-  silentRuns?: MembershipFoldView;
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
+};
+
+export type RoomRowSizingOptions = SharedRowSizingOptions & {
+  showThreadRepliesInRoom?: boolean;
+  /** Whether index 0 of the room virtualizer is the room start intro. */
+  hasRoomIntro?: boolean;
+  roomWindowRows?: readonly MatrixEvent[];
+  windowStart?: number;
+  roomRowsRef: MutableRefObject<MatrixEvent[]>;
+  activeRangeRef?: MutableRefObject<Timeline['range']>;
+  threadRecordMapRef?: MutableRefObject<ReadonlyMap<string, ThreadRecord>>;
   /** The room's folded membership runs, read through refs as the rows are. */
   membershipFoldsRef?: MutableRefObject<MembershipFoldView>;
   /** The room's list as it last rendered (`useMembershipFoldRowSizes`). */
   renderedRoomRowsRef?: MutableRefObject<RenderedRoomRows>;
-  columnWidth?: number;
-  wrapChars?: number;
-  coarsePointer?: boolean;
-  timelineSet?: Pick<EventTimelineSet, 'relations'>;
-  getRowTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
-  showToolCalls?: boolean;
+  timelineSet?: MessageRowEstimateOptions['timelineSet'];
   expandAll?: boolean;
-  longTextCacheOwner?: object;
-  urlPreviewCacheOwner?: object;
-  matchMessageLink?: MessageRowEstimateOptions['matchMessageLink'];
-}) => {
-  const threadLeadingOffset = o.threadId && o.hasThreadLoadOlder ? 1 : 0;
-  const roomLeadingOffset = !o.threadId && o.hasRoomIntro ? 1 : 0;
-  const wrapChars = o.wrapChars ?? columnWrapCharsForWidth(o.columnWidth);
-  const pastePx = (id: string) => (o.inlinePastesByCaption?.get(id)?.size ?? 0) * 155;
+};
+
+export type ThreadRowSizingOptions = SharedRowSizingOptions & {
+  threadEvents: readonly MatrixEvent[];
+  /** Whether index 0 of the thread virtualizer is the Load Older chip. */
+  hasThreadLoadOlder?: boolean;
+  /** The open thread's folded turns: a break adds its height to its row, which it alone fills. */
+  turnFolds?: ThreadTurnFoldView;
+  silentRuns?: MembershipFoldView;
+  getRowTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
+};
+
+export type TimelineRowSizing = {
+  estimateSize: (index?: number) => number;
+  getItemKey: (index: number) => string | number;
+};
+
+const inlinePastePx = (
+  byCaption: SharedRowSizingOptions['inlinePastesByCaption'],
+  id: string
+): number => (byCaption?.get(id)?.size ?? 0) * 155;
+
+const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
+  wrapChars: o.wrapChars,
+  coarsePointer: o.coarsePointer,
+  showToolCalls: o.showToolCalls,
+  longTextCacheOwner: o.longTextCacheOwner,
+  urlPreviewCacheOwner: o.urlPreviewCacheOwner,
+  matchMessageLink: o.matchMessageLink,
+});
+
+export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
+  const leadingOffset = o.hasRoomIntro ? 1 : 0;
+  const estimateOpts = {
+    ...sharedEstimateOptions(o),
+    expandAll: o.expandAll,
+    timelineSet: o.timelineSet,
+  };
   const estimateSize = (index?: number): number => {
-    if (!o.threadId) {
-      if (roomLeadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
-      const rows = o.roomRowsRef?.current ?? EMPTY_EVENTS;
-      const rowIndex = index === undefined ? undefined : index - roomLeadingOffset;
-      const position =
-        rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
-      const event = position === undefined ? undefined : rows[position];
-      const breaks = o.membershipFoldsRef?.current.breaks;
-      const membershipFold = event && breaks?.get(event.getId() ?? '');
-      if (event && position !== undefined && membershipFold?.open === false) {
-        const heldPx = o.renderedRoomRowsRef
-          ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
-          : 0;
-        return heldPx > 0
-          ? heldPx
-          : 'runs' in membershipFold.fold
-            ? estimateSilentBreak(
-                event,
-                previousVisible(
-                  (i) => rows[i],
-                  position,
-                  (candidate) =>
-                    !rowOwnsDate(candidate, isUndatedBreak(breaks?.get(candidate.getId() ?? '')))
-                )
-              )
-            : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
-      }
-      if (o.hiddenIds?.size && o.hiddenIds.has(event?.getId() ?? '')) return 0;
-      const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
-      if (o.compactLayout)
-        return ROOM_ROW_ESTIMATE_PX.compact + breakPx + pastePx(event?.getId() ?? '');
-      if (!event || position === undefined) {
-        return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
-      }
-      const threadBadge =
-        !o.showThreadRepliesInRoom &&
-        hasThreadReplies(o.threadRecordMapRef?.current.get(event.getId() ?? ''));
-      return (
-        estimateRoomRowHeight(event, rows[position - 1], {
-          threadBadge,
-          wrapChars,
-          coarsePointer: o.coarsePointer,
-          showToolCalls: o.showToolCalls,
-          expandAll: o.expandAll,
-          timelineSet: o.timelineSet,
-          longTextCacheOwner: o.longTextCacheOwner,
-          urlPreviewCacheOwner: o.urlPreviewCacheOwner,
-          matchMessageLink: o.matchMessageLink,
-        }) +
-        ROOM_ROW_UNMEASURED_PX +
-        breakPx +
-        pastePx(event.getId() ?? '')
+    if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
+    const rows = o.roomRowsRef.current;
+    const rowIndex = index === undefined ? undefined : index - leadingOffset;
+    const position =
+      rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
+    const event = position === undefined ? undefined : rows[position];
+    const id = event?.getId() ?? '';
+    const breaks = o.membershipFoldsRef?.current.breaks;
+    const membershipFold = event && breaks?.get(id);
+    if (event && position !== undefined && membershipFold?.open === false) {
+      const heldPx = o.renderedRoomRowsRef
+        ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
+        : 0;
+      if (heldPx > 0) return heldPx;
+      if (!isDatedFold(membershipFold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+      return estimateSilentBreak(
+        event,
+        previousVisible(
+          (i) => rows[i],
+          position,
+          (candidate) =>
+            !rowOwnsDate(candidate, isUndatedBreak(breaks?.get(candidate.getId() ?? '')))
+        )
       );
     }
-    if (threadLeadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
-    const eventIndex = index === undefined ? undefined : index - threadLeadingOffset;
-    const event = eventIndex === undefined ? undefined : o.threadEvents?.[eventIndex];
+    if (o.hiddenIds?.has(id)) return 0;
+    const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
+    if (o.compactLayout)
+      return ROOM_ROW_ESTIMATE_PX.compact + breakPx + inlinePastePx(o.inlinePastesByCaption, id);
+    if (!event || position === undefined) {
+      return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
+    }
+    const threadBadge =
+      !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
+    return (
+      estimateRoomRowHeight(event, rows[position - 1], { ...estimateOpts, threadBadge }) +
+      ROOM_ROW_UNMEASURED_PX +
+      breakPx +
+      inlinePastePx(o.inlinePastesByCaption, id)
+    );
+  };
+  const getItemKey = (index: number): string | number => {
+    if (leadingOffset && index === 0) return ROOM_INTRO_KEY;
+    const rowIndex = index - leadingOffset;
+    return o.roomWindowRows?.[rowIndex]?.getId() ?? (o.windowStart ?? 0) + rowIndex;
+  };
+  return { estimateSize, getItemKey };
+};
+
+export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowSizing => {
+  const leadingOffset = o.hasThreadLoadOlder ? 1 : 0;
+  const estimateOpts = {
+    ...sharedEstimateOptions(o),
+    compact: o.compactLayout,
+  };
+  const estimateSize = (index?: number): number => {
+    if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
+    const eventIndex = index === undefined ? undefined : index - leadingOffset;
+    const event = eventIndex === undefined ? undefined : o.threadEvents[eventIndex];
     if (!event) {
       return o.compactLayout
         ? THREAD_ONE_LINE_ESTIMATE_PX.compact
@@ -332,9 +356,9 @@ export const timelineRowSizing = (o: {
     if (o.hiddenIds?.has(id)) return 0;
     const open = o.turnFolds?.breaks.get(id)?.open;
     if (open === false) return TURN_BREAK_ESTIMATE_PX;
-    if (!silentFold && (reactionOrEditEvent(event) || isRowlessTimelineEvent(event))) return 0;
+    if (!silentFold && isRowlessTimelineEvent(event)) return 0;
     const above = previousVisible(
-      (i) => o.threadEvents?.[i],
+      (i) => o.threadEvents[i],
       eventIndex ?? 0,
       (candidate) => {
         const candidateId = candidate.getId() ?? '';
@@ -347,27 +371,15 @@ export const timelineRowSizing = (o: {
     );
     if (silentFold) return estimateSilentBreak(event, above);
     const row = estimateThreadRowHeight(event, above, {
-      compact: o.compactLayout,
-      wrapChars,
-      coarsePointer: o.coarsePointer,
-      showToolCalls: o.showToolCalls,
-      timelineSet: o.getRowTimelineSet ? o.getRowTimelineSet(event) : o.timelineSet,
-      longTextCacheOwner: o.longTextCacheOwner,
-      urlPreviewCacheOwner: o.urlPreviewCacheOwner,
-      matchMessageLink: o.matchMessageLink,
+      ...estimateOpts,
+      timelineSet: o.getRowTimelineSet?.(event),
     });
-    return row + pastePx(id) + (open ? TURN_BREAK_ESTIMATE_PX : 0);
+    return row + inlinePastePx(o.inlinePastesByCaption, id) + (open ? TURN_BREAK_ESTIMATE_PX : 0);
   };
   const getItemKey = (index: number): string | number => {
-    if (threadLeadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
-    if (roomLeadingOffset && index === 0) return ROOM_INTRO_KEY;
-    const event = o.threadId
-      ? o.threadEvents?.[index - threadLeadingOffset]
-      : o.roomWindowRows?.[index - roomLeadingOffset];
-    return (
-      event?.getId() ??
-      (o.threadId ? index - threadLeadingOffset : (o.windowStart ?? 0) + index - roomLeadingOffset)
-    );
+    if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
+    const eventIndex = index - leadingOffset;
+    return o.threadEvents[eventIndex]?.getId() ?? eventIndex;
   };
   return { estimateSize, getItemKey };
 };

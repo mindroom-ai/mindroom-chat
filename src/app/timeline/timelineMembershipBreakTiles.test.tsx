@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { cleanup, render } from '@testing-library/react';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
+import { renderTimelineTiles, roomTimelineRowSizing } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
@@ -407,7 +407,7 @@ describe('a window that the state starts at or after a closed fold', () => {
   });
 });
 
-describe('timelineRowSizing with membership folds', () => {
+describe('roomTimelineRowSizing with membership folds', () => {
   const fold = planMembershipFolds(events, { isSkipped: () => false, pinnedIds: new Set() })[0]!;
   const sizing = (compactLayout: boolean, open: boolean, held = new Map<string, number>()) => {
     const view = viewMembershipFolds([fold], () => open);
@@ -416,11 +416,9 @@ describe('timelineRowSizing with membership folds', () => {
       events.map((event, absoluteIndex) => ({ event, absoluteIndex })),
       view
     );
-    const { estimateSize, getItemKey } = timelineRowSizing({
-      threadId: undefined,
+    const { estimateSize, getItemKey } = roomTimelineRowSizing({
       compactLayout,
       showThreadRepliesInRoom: false,
-      threadEvents: [],
       roomWindowRows: rows,
       windowStart: 0,
       roomRowsRef: { current: rows },

@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { MatrixEvent } from 'matrix-js-sdk';
-import { Virtualizer } from '@tanstack/react-virtual';
 import { useThreadApprovals } from './ThreadApprovalProvider';
 import { planThreadApprovalTimeline } from './threadApprovalTimeline';
 
@@ -40,28 +39,4 @@ export const useThreadApprovalTimeline = (
     routeId,
     focusId,
   ]);
-};
-
-export const useThreadApprovalRowMeasurements = (
-  virtualizer: Virtualizer<HTMLDivElement, Element>,
-  events: readonly MatrixEvent[],
-  hidden: ReadonlySet<string>,
-  estimate: (index: number) => number,
-  indexOffset = 0
-) => {
-  const estimateRef = useRef(estimate);
-  estimateRef.current = estimate;
-  const previous = useRef<ReadonlySet<string>>(new Set());
-  useLayoutEffect(() => {
-    if (hidden.size === 0 && previous.current.size === 0) return;
-    events.forEach((event, index) => {
-      const id = event.getId();
-      if (!id) return;
-      const itemIndex = index + indexOffset;
-      if (hidden.has(id)) virtualizer.resizeItem(itemIndex, 0);
-      else if (previous.current.has(id))
-        virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
-    });
-    previous.current = hidden;
-  }, [virtualizer, events, hidden, indexOffset]);
 };

@@ -6,7 +6,7 @@ import {
   observeElementRect,
 } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 import {
   appendMeasuredRow,
   scrollGeometry,

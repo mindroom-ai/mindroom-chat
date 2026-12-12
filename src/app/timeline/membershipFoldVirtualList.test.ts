@@ -12,7 +12,7 @@ import {
   type RenderedRoomRows,
   type RoomRowProjection,
 } from './membershipFolds';
-import { timelineRowSizing } from './roomTimelineRows';
+import { roomTimelineRowSizing } from './roomTimelineRows';
 import {
   NO_RENDERED_ROOM_ROWS,
   forgetFormedFoldHeights,
@@ -169,11 +169,9 @@ const roomList = (initial: {
     activeRangeRef.current = range;
     membershipFoldsRef.current = view;
     forgetFormedFoldHeights(renderedRoomRowsRef.current, view);
-    const { estimateSize, getItemKey } = timelineRowSizing({
-      threadId: undefined,
+    const { estimateSize, getItemKey } = roomTimelineRowSizing({
       compactLayout: !!initial.compact,
       showThreadRepliesInRoom: false,
-      threadEvents: [],
       hasRoomIntro: leadingOffset > 0,
       roomWindowRows: windowRows,
       windowStart: range.start,

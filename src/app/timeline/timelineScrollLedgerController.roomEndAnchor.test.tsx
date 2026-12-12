@@ -7,10 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
-import {
-  readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from './timelineScrollLedgerController';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 
 const ROW_HEIGHT = 100;
 const INTRO_ESTIMATE_PX = 160.5;
@@ -331,7 +329,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
 
     // After wheel quiescence, _holdOffset flushes into scrollTop with visual position unchanged.
     vi.advanceTimersByTime(200);
-    expect((v as unknown as { _holdOffset: number })._holdOffset).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
     expect(scrollElement.scrollTop).toBe(1340);
     expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(visualBefore);
   });
@@ -431,11 +429,11 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     // Hold a +350px above-viewport resize during a live wheel.
     scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
     v.resizeItem(4, ROW_HEIGHT + 350);
-    expect((v as unknown as { _holdOffset: number })._holdOffset).toBe(350);
+    expect(readVirtualizerHoldOffset(v)).toBe(350);
 
     // Explicit jump clears _holdOffset and lands at the target index without post-quiescence drift.
     getJumps().scrollToItem(30, { align: 'start' });
-    expect((v as unknown as { _holdOffset: number })._holdOffset).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
     const landedAfterJump = scrollElement.scrollTop;
     vi.advanceTimersByTime(300);
     expect(scrollElement.scrollTop).toBe(landedAfterJump);
@@ -445,11 +443,11 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     scrollElement.dispatchEvent(new Event('scroll'));
     scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
     v.resizeItem(3, ROW_HEIGHT + 250);
-    expect((v as unknown as { _holdOffset: number })._holdOffset).toBe(250);
+    expect(readVirtualizerHoldOffset(v)).toBe(250);
 
     pins.current = { count: pins.current.count + 1, smooth: false };
     render();
-    expect((v as unknown as { _holdOffset: number })._holdOffset).toBe(0);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
     const landedAtEnd = scrollElement.scrollTop;
     expect(landedAtEnd).toBeGreaterThan(2500);
     vi.advanceTimersByTime(300);
@@ -515,7 +513,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     await Promise.resolve();
     expect(scrollElement.scrollHeight).toBe(4600);
     expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(240);
-    expect((v as unknown as { _canWriteScroll: () => boolean })._canWriteScroll()).toBe(true);
+    expect(canWriteScroll(v)).toBe(true);
     expect(scrollElement.querySelector('[data-index="39"]')).not.toBeNull();
 
     // Shrinking row 38 from 720px -> 120px (-600px) must clamp only by the 160px overshoot to the

@@ -15,10 +15,8 @@ import {
   ROOM_INTRO_KEY,
   THREAD_LOAD_OLDER_KEY,
 } from './roomTimelineRows';
-import {
-  readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from './timelineScrollLedgerController';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 import { useVirtualPaginator } from './useVirtualPaginator';
 
 const ROW_HEIGHT = 100;

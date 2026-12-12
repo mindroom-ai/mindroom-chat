@@ -1,5 +1,5 @@
-import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import type { VirtualItem } from '@tanstack/react-virtual';
+import { useMemo } from 'react';
 import {
   EventStatus,
   type EventTimeline,
@@ -436,40 +436,6 @@ export const usePluginGroupPlan = (
     const plan = planPluginMessageGroups({ ...rows, breakBeforeEventIds }, config);
     return plan.byAnchor.size ? plan : undefined;
   }, [breakBeforeEventIds, config, grouping, rows]);
-};
-
-/** Reset stale offscreen anchor sizes when their group changes. Mounted rows measure themselves. */
-export const usePluginGroupAnchorMeasurements = (
-  virtualizer: Virtualizer<HTMLDivElement, Element>,
-  events: readonly MatrixEvent[],
-  plan: PluginMessageGroupPlan | undefined,
-  hiddenIds: ReadonlySet<string>,
-  estimate: (index: number) => number,
-  indexOffset = 0
-): void => {
-  const estimateRef = useRef(estimate);
-  estimateRef.current = estimate;
-  const previous = useRef<PluginMessageGroupPlan['byAnchor']>(NO_PLUGIN_GROUPS.byAnchor);
-  useLayoutEffect(() => {
-    const before = previous.current;
-    const current = plan?.byAnchor ?? NO_PLUGIN_GROUPS.byAnchor;
-    previous.current = current;
-    if (before.size === 0 && current.size === 0) return;
-    events.forEach((event, index) => {
-      const id = event.getId();
-      if (!id || hiddenIds.has(id)) return;
-      const previousGroup = before.get(id);
-      const currentGroup = current.get(id);
-      if (
-        (previousGroup?.contentKey !== currentGroup?.contentKey ||
-          previousGroup?.Component !== currentGroup?.Component) &&
-        !virtualizer.elementsCache.get(id)?.isConnected
-      ) {
-        const itemIndex = index + indexOffset;
-        virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
-      }
-    });
-  }, [virtualizer, events, plan, hiddenIds, indexOffset]);
 };
 
 /** Turn detection uses normalized plugin content, including that of absorbed tails. */

@@ -60,10 +60,7 @@ import { useThreadEditBackfillController } from '../threads/open/threadEditBackf
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
 import { useThreadSummaryTimeline } from '../threads/summary/useThreadSummaryTimeline';
 import type { ReadConversationCost } from '../event-store/threads/useThreadConversationCost';
-import {
-  useThreadApprovalRowMeasurements,
-  useThreadApprovalTimeline,
-} from '../approvals/useThreadApprovalTimeline';
+import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
@@ -102,18 +99,14 @@ import {
   createGroupedReplyAboveVirtualizer,
   createGroupedTurnContentLookup,
   isSilentScheduledWake,
-  usePluginGroupAnchorMeasurements,
   usePluginGroupPlan,
 } from './pluginMessageGroups';
-import {
-  isTurnAnswer,
-  useThreadTurnFolds,
-  useTurnBreakRowMeasurements,
-} from './useThreadTurnFolds';
-import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
-import { columnWrapCharsForWidth } from './timelineRowEstimate';
+import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
+import { isTimelineRowHidden, pasteFileOwnsRow, threadTimelineRowSizing } from './roomTimelineRows';
+import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
+import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
-import { canWriteScroll, readVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import {
   focusReplyAboveTarget,
   ReplyAboveAction,
@@ -902,14 +895,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
 
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
-  const coarsePointer =
-    phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
+  const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
+    scrollElement?.clientWidth,
+    phone
+  );
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
-    return timelineRowSizing({
+    return threadTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
-      threadId,
       compactLayout: env.compactLayout,
       threadEvents,
       hasThreadLoadOlder: showThreadLoadOlder,
@@ -938,7 +931,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     silentRuns,
     threadEvents,
     threadHiddenIds,
-    threadId,
     turnFolds.view,
     wrapChars,
   ]);
@@ -962,28 +954,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset, gesturePins } = list;
   cancelThreadScrollRef.current = () => virtualizerRef.current.cancelScroll();
-  useThreadApprovalRowMeasurements(
+  useTimelineRowMeasurementResets({
     virtualizer,
-    threadEvents,
-    threadHiddenIds,
-    estimateSize,
-    threadLeadingOffset
-  );
-  useTurnBreakRowMeasurements(
-    virtualizer,
-    threadEvents,
-    turnFolds.view,
-    estimateSize,
-    threadLeadingOffset
-  );
-  usePluginGroupAnchorMeasurements(
-    virtualizer,
-    threadEvents,
-    pluginGroups,
-    threadHiddenIds,
-    estimateSize,
-    threadLeadingOffset
-  );
+    events: threadEvents,
+    estimate: estimateSize,
+    indexOffset: threadLeadingOffset,
+    hiddenIds: threadHiddenIds,
+    turnBreaks: turnFolds.view.breaks,
+    pluginAnchors: pluginGroups?.byAnchor,
+  });
 
   const { scrollToElement, scrollThreadEventIntoView } = useTimelineRowJumps({
     getScrollElement,

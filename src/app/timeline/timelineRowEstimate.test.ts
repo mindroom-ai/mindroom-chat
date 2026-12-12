@@ -13,13 +13,10 @@ import { INTERACTIVE_INSTRUCTION_TEXT } from '../matrix/protocol/interactiveQues
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../matrix/protocol/transcribingPlaceholder';
-import { estimateThreadEventRowHeight } from '../event-store/threads/threadRenderUtils';
 import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
 import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import {
   columnWrapCharsForWidth,
-  estimateFormattedBodyPx,
-  estimateMessageRowHeight,
   estimateRoomRowHeight,
   estimateThreadRowHeight,
 } from './timelineRowEstimate';
@@ -107,10 +104,13 @@ const editEv = (
     }),
   });
 
-type MsgOpts = Parameters<typeof estimateMessageRowHeight>[1];
+type ThreadOpts = Parameters<typeof estimateThreadRowHeight>[2];
 type RoomOpts = Parameters<typeof estimateRoomRowHeight>[2];
-const msgH = (e: MatrixEvent, o: MsgOpts = { compact: false }) => estimateMessageRowHeight(e, o);
-const threadH = (e: MatrixEvent, a?: MatrixEvent, o: MsgOpts = { compact: false }) =>
+const sameGroupAbove = (e: MatrixEvent) =>
+  ev({ id: '$prev-same-group', sender: e.getSender() ?? USER, ts: e.getTs() - 1_000 });
+const continuedH = (e: MatrixEvent, o: ThreadOpts = { compact: false }) =>
+  estimateThreadRowHeight(e, sameGroupAbove(e), o);
+const threadH = (e: MatrixEvent, a?: MatrixEvent, o: ThreadOpts = { compact: false }) =>
   estimateThreadRowHeight(e, a, o);
 const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) => estimateRoomRowHeight(e, a, o);
 
@@ -136,11 +136,13 @@ const redact = (target: MatrixEvent, id: string) =>
     new Room('!r:x', {} as MatrixClient, USER)
   );
 
-describe('estimateFormattedBodyPx', () => {
-  it('returns undefined for plain/empty HTML and prices inline HTML from visible text (not URLs)', () => {
-    expect(estimateFormattedBodyPx(text('plain'))).toBeUndefined();
-    expect(estimateFormattedBodyPx(html('   ', 'plain'))).toBeUndefined();
-    expect(estimateFormattedBodyPx(html('<p>one <strong>bold</strong> word</p>'))).toBe(22);
+describe('formatted HTML body estimation', () => {
+  it('falls back to plain body for empty HTML and prices inline HTML from visible text (not URLs)', () => {
+    expect(continuedH(agentEv('$plain', text('plain')))).toBe(8 + 22);
+    expect(continuedH(agentEv('$empty-html', html('   ', 'plain')))).toBe(8 + 22);
+    expect(continuedH(agentEv('$inline', html('<p>one <strong>bold</strong> word</p>')))).toBe(
+      8 + 22
+    );
 
     const urls = Array.from(
       { length: 9 },
@@ -150,8 +152,7 @@ describe('estimateFormattedBodyPx', () => {
     const linkHtml = `<p>Sources: ${urls.map((u, i) => `<a href="${u}">${i + 1}</a>`).join(' ')}</p>`;
     expect(mdBody.length).toBeGreaterThan(700);
     // Visible HTML text is 1 line ("Sources: 1 ... 9"), NOT 19 lines of raw Markdown URLs.
-    expect(estimateFormattedBodyPx(html(linkHtml, mdBody), 38)).toBe(22);
-    expect(msgH(agentEv('$links', html(linkHtml, mdBody)), PHONE)).toBe(8 + 22);
+    expect(continuedH(agentEv('$links', html(linkHtml, mdBody)), PHONE)).toBe(8 + 22);
   });
 
   it('prices code blocks (short, wrapped, >16-line collapsed), lists, and tables accurately', () => {
@@ -159,60 +160,121 @@ describe('estimateFormattedBodyPx', () => {
       '<p>Reply <strong>1</strong></p><pre><code>function step() {\n  return 1;\n}</code></pre>' +
         '<ul><li>first point</li><li>second point</li></ul>'
     );
-    expect(estimateFormattedBodyPx(codeAndList)).toBe(Math.round(52 + 3 * 19.5 + (3 + 0.8) * 22));
+    expect(continuedH(agentEv('$code-list', codeAndList))).toBe(
+      8 + Math.round(52 + 3 * 19.5 + (3 + 0.8) * 22)
+    );
 
     const tenWrapped = html(
       `<pre><code>${seq(10, (i) => `const item_${i} = computeSummaryValue(input_${i}, option_${i});`)}</code></pre>`
     );
-    const narrowCoarse = estimateFormattedBodyPx(tenWrapped, 38, true)!;
-    expect(narrowCoarse).toBeGreaterThan(estimateFormattedBodyPx(tenWrapped, 110, false)!);
-    expect(narrowCoarse).toBe(Math.round(71 + 20 * 19.5));
+    const tenEv = agentEv('$ten-wrapped', tenWrapped);
+    const narrowCoarse = continuedH(tenEv, PHONE);
+    expect(narrowCoarse).toBeGreaterThan(continuedH(tenEv, { ...FINE, wrapChars: 110 }));
+    expect(narrowCoarse).toBe(8 + Math.round(71 + 20 * 19.5));
 
-    const forty = html(`<pre><code>${seq(40, (i) => `line ${i}`)}</code></pre>`);
-    expect(estimateFormattedBodyPx(forty, 48, false)).toBe(36 + 270);
-    expect(estimateFormattedBodyPx(forty, 38, true)).toBe(53 + 270);
-
-    const simple = html(
-      '<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>'
+    const fortyEv = agentEv(
+      '$forty',
+      html(`<pre><code>${seq(40, (i) => `line ${i}`)}</code></pre>`)
     );
-    expect(estimateFormattedBodyPx(simple, 48)).toBe(2 * (17 + 22));
+    expect(continuedH(fortyEv, { ...FINE, wrapChars: 48 })).toBe(8 + 36 + 270);
+    expect(continuedH(fortyEv, PHONE)).toBe(8 + 53 + 270);
 
-    const wide = html(
-      '<table><tr><th>Stage</th><th>Target</th><th>Status</th></tr>' +
-        '<tr><td>Phase 1</td><td>Service X</td><td>Verified and rolled out across all nodes</td></tr></table>'
+    const simpleEv = agentEv(
+      '$simple-table',
+      html('<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>')
     );
-    expect(estimateFormattedBodyPx(wide, 38)!).toBe(estimateFormattedBodyPx(wide, 110)! + 66);
+    expect(continuedH(simpleEv, { ...FINE, wrapChars: 48 })).toBe(8 + 2 * (17 + 22));
+
+    const wideEv = agentEv(
+      '$wide-table',
+      html(
+        '<table><tr><th>Stage</th><th>Target</th><th>Status</th></tr>' +
+          '<tr><td>Phase 1</td><td>Service X</td><td>Verified and rolled out across all nodes</td></tr></table>'
+      )
+    );
+    expect(continuedH(wideEv, { ...FINE, wrapChars: 38 })).toBe(
+      continuedH(wideEv, { ...FINE, wrapChars: 110 }) + 66
+    );
   });
 });
 
-describe('estimateMessageRowHeight', () => {
+describe('message row estimation', () => {
   it('handles plain text, edits, reactions, human 9-line fold vs full agent replies, and media', () => {
-    const plain = ev({ content: text('one\ntwo\nthree') });
-    expect(msgH(plain)).toBe(estimateThreadEventRowHeight(plain, { compact: false }));
-    expect(msgH(editEv('$ed', '$e', text('a')))).toBe(0);
-    expect(msgH(rx('$rx', '$e', '👍'))).toBe(0);
+    const short = ev({ id: '$short', content: text('hello') });
+    expect(continuedH(short)).toBe(8 + 22);
+    expect(threadH(short, undefined, { compact: true })).toBe(6 + 22);
 
+    const plain = ev({ content: text('one\ntwo\nthree') });
+    expect(continuedH(plain)).toBe(8 + 3 * 22);
+    expect(threadH(editEv('$ed', '$e', text('a')))).toBe(0);
+    expect(threadH(rx('$rx', '$e', '👍'))).toBe(0);
+
+    expect(continuedH(ev({ id: '$long-human', content: text('x'.repeat(2000)) }))).toBe(8 + 9 * 22);
     const twenty = seq(20, (i) => `line ${i + 1}`);
-    expect(msgH(ev({ content: text(twenty) }))).toBe(8 + 9 * 22);
-    expect(msgH(agentEv('$a20', text(twenty)))).toBe(8 + 20 * 22);
+    expect(continuedH(ev({ content: text(twenty) }))).toBe(8 + 9 * 22);
+    expect(continuedH(agentEv('$a20', text(twenty)))).toBe(8 + 20 * 22);
+    const foreignAgent = ev({
+      id: '$foreign-agent',
+      sender: '@mindroom_dev:elsewhere.org',
+      content: text(twenty),
+    });
+    expect(continuedH(foreignAgent)).toBe(8 + 9 * 22);
+
+    const sixtyFive = seq(65, (i) => `Step ${i + 1}: verify Service X`);
+    expect(continuedH(agentEv('$a65', text(sixtyFive)))).toBe(8 + 65 * 22);
+
+    const longAgentBody = seq(
+      120,
+      (i) => `Item ${i + 1}: Service X passed verification check with nominal latency.`
+    );
+    expect(longAgentBody.length).toBeGreaterThan(4096);
+    expect(
+      continuedH(agentEv('$a-long', text(longAgentBody)), { compact: false, wrapChars: 38 })
+    ).toBe(8 + 240 * 22);
+
+    const summaryText = 'Service X rollout summary\n'.repeat(4);
+    const summaryMarker = ev({
+      id: '$summary-marker',
+      content: {
+        body: summaryText,
+        msgtype: 'm.notice',
+        [THREAD_SUMMARY_METADATA_KEY]: { version: 1, summary: summaryText, message_count: 21 },
+      },
+    });
+    expect(threadH(summaryMarker)).toBe(8 + 22);
+
+    const legacySummary = ev({
+      id: '$legacy-summary',
+      content: text(
+        seq(10, (i) => `answer line ${i}`),
+        { [THREAD_SUMMARY_METADATA_KEY]: true }
+      ),
+    });
+    expect(continuedH(legacySummary)).toBe(8 + 10 * 22);
+
+    const hugeLegacy = ev({
+      id: '$huge-legacy',
+      content: text('x\n'.repeat(10_000), { [THREAD_SUMMARY_METADATA_KEY]: true }),
+    });
+    expect(continuedH(hugeLegacy)).toBe(8 + 240 * 22);
 
     const sixty = html(
       `<ul>${seq(60, (i) => `<li>Item ${i + 1}: verify Service X</li>`, '')}</ul>`,
       seq(60, (i) => `- Item ${i + 1}: verify Service X`)
     );
-    expect(msgH(agentEv('$a60', sixty))).toBe(8 + 60 * 22);
+    expect(continuedH(agentEv('$a60', sixty))).toBe(8 + 60 * 22);
 
     const longCode = html(`<pre><code>${seq(30, (n) => `line ${n}`)}</code></pre>`);
-    expect(msgH(ev({ content: longCode }))).toBe(8 + 9 * 22);
-    expect(msgH(agentEv('$ac', longCode))).toBe(8 + 36 + 270);
+    expect(continuedH(ev({ content: longCode }))).toBe(8 + 9 * 22);
+    expect(continuedH(agentEv('$ac', longCode))).toBe(8 + 36 + 270);
 
     const img = ev({ content: { msgtype: 'm.image', body: 'a.png', info: { w: 800, h: 400 } } });
     const thumb = ev({
       id: '$t',
       content: { msgtype: 'm.image', body: '1\n2\n3\n4\n5\n6', info: { w: 20, h: 20 } },
     });
-    expect(msgH(img)).toBe(8 + 200);
-    expect(msgH(thumb)).toBe(8 + 6 * 22);
+    expect(continuedH(img)).toBe(8 + 200);
+    expect(continuedH(thumb)).toBe(8 + 6 * 22);
   });
 
   it.each([
@@ -223,24 +285,27 @@ describe('estimateMessageRowHeight', () => {
     const formatted =
       '<table><thead><tr><th>Fruit</th><th>Crates</th><th>Stage</th></tr></thead>' +
       '<tbody><tr><td>Pear</td><td>2</td><td>Packed</td></tr></tbody></table>';
-    const formattedPx = msgH(agentEv('$html-table', html(formatted, body)), layout);
+    const formattedPx = continuedH(agentEv('$html-table', html(formatted, body)), layout);
 
     expect(formattedPx).toBe(px);
-    expect(msgH(agentEv('$plain-table', text(body)), layout)).toBe(formattedPx);
-    expect(msgH(ev({ content: text(body) }), layout)).toBe(8 + 3 * 22);
+    expect(continuedH(agentEv('$plain-table', text(body)), layout)).toBe(formattedPx);
+    expect(continuedH(ev({ content: text(body) }), layout)).toBe(8 + 3 * 22);
   });
 
   it('matches formatMarkdownTextBodyAsHtml parity on fences and inline-marker budget fallback', () => {
     const eighty = seq(80, (i) => `const step_${i} = runStage(${i});`);
-    const htmlPx = msgH(agentEv('$h80', html(`<pre><code>${eighty}</code></pre>`, eighty)), PHONE);
+    const htmlPx = continuedH(
+      agentEv('$h80', html(`<pre><code>${eighty}</code></pre>`, eighty)),
+      PHONE
+    );
     expect(htmlPx).toBe(8 + 53 + 270);
     // Unindented backticks collapse via formatMarkdownTextBodyAsHtml; tilde, indented, unclosed do not.
-    expect(msgH(agentEv('$bt', text(`\`\`\`ts\n${eighty}\n\`\`\``)), PHONE)).toBe(htmlPx);
-    expect(msgH(agentEv('$ti', text(`~~~ts\n${eighty}\n~~~`)), PHONE)).toBe(8 + 82 * 22);
-    expect(msgH(agentEv('$in', text(`   \`\`\`ts\n${eighty}\n   \`\`\``)), PHONE)).toBe(
+    expect(continuedH(agentEv('$bt', text(`\`\`\`ts\n${eighty}\n\`\`\``)), PHONE)).toBe(htmlPx);
+    expect(continuedH(agentEv('$ti', text(`~~~ts\n${eighty}\n~~~`)), PHONE)).toBe(8 + 82 * 22);
+    expect(continuedH(agentEv('$in', text(`   \`\`\`ts\n${eighty}\n   \`\`\``)), PHONE)).toBe(
       8 + 82 * 22
     );
-    expect(msgH(agentEv('$op', text(`\`\`\`ts\n${eighty}`)), PHONE)).toBe(8 + 81 * 22);
+    expect(continuedH(agentEv('$op', text(`\`\`\`ts\n${eighty}`)), PHONE)).toBe(8 + 81 * 22);
 
     // ~6 KB body-only Python snippet with >512 underscores exceeds formatMarkdownTextBodyAsHtml's
     // inline-marker budget (returns '') and prices in full, NOT collapsed to 331 px.
@@ -249,13 +314,13 @@ describe('estimateMessageRowHeight', () => {
       (i) => `val_a_b_c_d_e_${i} = run_stage_check_value(${i}, max_retries_count)`
     );
     expect(heavyPy.length).toBeGreaterThan(5_000);
-    expect(msgH(agentEv('$bud', text(`\`\`\`python\n${heavyPy}\n\`\`\``)), PHONE)).toBeGreaterThan(
-      3_000
-    );
+    expect(
+      continuedH(agentEv('$bud', text(`\`\`\`python\n${heavyPy}\n\`\`\``)), PHONE)
+    ).toBeGreaterThan(3_000);
 
     const ten = seq(10, (i) => `const check_${i} = verifyServiceHealth("service-${i}", timeout);`);
-    expect(msgH(agentEv('$m10', text(`\`\`\`ts\n${ten}\n\`\`\``)), PHONE)).toBe(
-      msgH(agentEv('$h10', html(`<pre><code>${ten}</code></pre>`, ten)), PHONE)
+    expect(continuedH(agentEv('$m10', text(`\`\`\`ts\n${ten}\n\`\`\``)), PHONE)).toBe(
+      continuedH(agentEv('$h10', html(`<pre><code>${ten}</code></pre>`, ten)), PHONE)
     );
   });
 
@@ -281,9 +346,9 @@ describe('estimateMessageRowHeight', () => {
       },
     });
     await hydrateLongTextSource(getLongTextSource(preview)!, async () => sidecarJson, owner);
-    expect(msgH(agentEv('$v3', preview), { ...PHONE, longTextCacheOwner: owner })).toBe(
-      8 + 28 + 22
-    );
+    expect(
+      threadH(agentEv('$v3', preview), undefined, { ...PHONE, longTextCacheOwner: owner })
+    ).toBe(8 + 28 + 22 + 60);
   });
 
   it('folds finished work even with showToolCalls and opens pre-tool checklist only on expandAll', () => {
@@ -304,21 +369,28 @@ describe('estimateMessageRowHeight', () => {
         }
       )
     );
-    expect(msgH(reply, { compact: false, showToolCalls: false })).toBe(8 + 28 + 22);
-    expect(msgH(reply, SHOW_TOOLS)).toBe(8 + 28 + 22);
-    expect(msgH(reply, { compact: false, expandAll: true })).toBeGreaterThan(8 + 40 * 22);
+    expect(threadH(reply, undefined, { compact: false, showToolCalls: false })).toBe(
+      8 + 28 + 22 + 38
+    );
+    expect(threadH(reply, undefined, SHOW_TOOLS)).toBe(8 + 28 + 22 + 38);
+    expect(threadH(reply, undefined, { compact: false, expandAll: true })).toBeGreaterThan(
+      8 + 40 * 22 + 38
+    );
   });
 
   it('prices Reasoning, standalone ToolCallsFold cog, and consecutive vs separated visible tool runs', () => {
+    // Two-line answer clears the 94 px ModelBadge floor so fine-pointer assertions stay sensitive to the 26 px cog.
     const atStart = html(
-      '<p>🔧 <code>read_file</code> [1]</p><p>🔧 <code>shell</code> [2]</p><p>Summary ready.</p>',
-      '🔧 `read_file` [1]\n🔧 `shell` [2]\nSummary ready.',
+      '<p>🔧 <code>read_file</code> [1]</p><p>🔧 <code>shell</code> [2]</p><p>Summary ready.<br/>All clear.</p>',
+      '🔧 `read_file` [1]\n🔧 `shell` [2]\nSummary ready.\nAll clear.',
       { 'io.mindroom.ai_run': AI_RUN, 'io.mindroom.stream_status': 'completed' }
     );
     const noReason = agentEv('$t-only', atStart);
-    expect(msgH(noReason, { ...FINE, showToolCalls: false })).toBe(8 + 26 + 22);
-    expect(msgH(noReason, { ...COARSE, showToolCalls: false })).toBe(8 + 36 + 22);
-    expect(msgH(noReason, SHOW_TOOLS)).toBe(8 + 38 + 22);
+    expect(threadH(noReason, undefined, { ...FINE, showToolCalls: false })).toBe(8 + 26 + 44 + 38);
+    expect(threadH(noReason, undefined, { ...COARSE, showToolCalls: false })).toBe(
+      8 + 36 + 44 + 60
+    );
+    expect(threadH(noReason, undefined, SHOW_TOOLS)).toBe(8 + 38 + 44 + 38);
 
     const live = { 'io.mindroom.ai_run': AI_RUN, 'io.mindroom.stream_status': 'streaming' };
     const twelve = agentEv(
@@ -342,16 +414,18 @@ describe('estimateMessageRowHeight', () => {
       text('🔧 `read_file` [1]\n🔧 `grep` [2]\n\n🔧 `shell` [3]\nSummary.', live)
     );
     const twoPlain = agentEv('$t2p', text('🔧 `read_file` [1]\nChecking.\n🔧 `shell` [2]', live));
-    expect(msgH(twelve, SHOW_TOOLS)).toBe(8 + 38 + 22);
-    expect(msgH(twoHtml, SHOW_TOOLS)).toBe(8 + 2 * 38 + 22);
-    expect(msgH(onePlain, SHOW_TOOLS)).toBe(8 + 38 + 22);
-    expect(msgH(twoPlain, SHOW_TOOLS)).toBe(8 + 2 * 38 + 22);
+    expect(threadH(twelve, undefined, SHOW_TOOLS)).toBe(8 + 38 + 22 + 38);
+    expect(threadH(twoHtml, undefined, SHOW_TOOLS)).toBe(8 + 2 * 38 + 22 + 38);
+    expect(threadH(onePlain, undefined, SHOW_TOOLS)).toBe(8 + 38 + 22 + 38);
+    expect(threadH(twoPlain, undefined, SHOW_TOOLS)).toBe(8 + 2 * 38 + 22 + 38);
 
     const withReason = agentEv('$t-reason', {
       ...atStart,
       'io.mindroom.reasoning': { text: 'Check', duration_ms: 1200 },
     });
-    expect(msgH(withReason, { ...COARSE, showToolCalls: false })).toBe(8 + 28 + 22);
+    expect(threadH(withReason, undefined, { ...COARSE, showToolCalls: false })).toBe(
+      8 + 28 + 44 + 60
+    );
   });
 
   it('strips 80-line Matrix reply fallbacks and adds quote height only when a reply quote renders', () => {
@@ -366,13 +440,31 @@ describe('estimateMessageRowHeight', () => {
     const inReply = { 'm.relates_to': { 'm.in_reply_to': { event_id: '$target' } } };
 
     const genuine = agentEv('$rh', html(fbHtml, fbBody, inReply), BASE_TS + 2000);
-    expect(estimateThreadEventRowHeight(genuine, { compact: false })).toBe(8 + 22);
-    expect(msgH(genuine)).toBe(8 + 22);
+    expect(threadH(genuine, agentEv('$target', text('hi'), BASE_TS + 1000))).toBe(8 + 22);
     expect(threadH(genuine, other)).toBe(8 + 22 + 24 + 38);
     expect(threadH(genuine, target)).toBe(68);
 
     const bodyOnly = agentEv('$rp', text(fbBody, inReply), BASE_TS + 3000);
     expect(threadH(bodyOnly, other)).toBe(8 + 22 + 24 + 38);
+
+    const nestedReply = '> <@a:example.org> one\n\n> <@b:example.org> two\n\nanswer';
+    expect(continuedH(ev({ id: '$nested-plain', content: text(nestedReply) }))).toBe(8 + 3 * 22);
+    expect(
+      continuedH(
+        ev({
+          id: '$nested-media',
+          content: { msgtype: 'm.image', body: nestedReply, info: { w: 100, h: 40 } },
+        })
+      )
+    ).toBe(8 + 3 * 22);
+    const toolWithReplyTail = agentEv(
+      '$tool-reply-tail',
+      html('<p>fallback</p>', 'Checking.\n🔧 `shell` [1]\n> <@a:example.org> one\n\nanswer', {
+        'io.mindroom.ai_run': AI_RUN,
+        'io.mindroom.stream_status': 'completed',
+      })
+    );
+    expect(threadH(toolWithReplyTail)).toBe(8 + 28 + 22 + 38);
 
     const threadFb = agentEv(
       '$rt',
@@ -410,63 +502,65 @@ describe('estimateMessageRowHeight', () => {
       wrapChars: 48,
       timelineSet: relSet('$q6', 'm.annotation', 'm.reaction', rxs),
     };
-    const unanswered = msgH(plainQ, opts);
+    const unanswered = continuedH(plainQ, opts);
     expect(unanswered).toBe(8 + 22 + 30 + 6 * 42);
 
     // Swap 👍 -> answer reaction (active count stays 2) to verify exact answer-state invalidation.
     redact(rxs[1]!, '$r-like');
     const answer = rx('$ans', '$q6', keys[1]!, USER, BASE_TS + 3_000);
     rxs.push(answer);
-    const answered = msgH(plainQ, opts);
+    const answered = continuedH(plainQ, opts);
     expect(answered).toBe(8 + 22 + 30 + 42);
     expect(unanswered - answered).toBe(5 * 42);
 
     redact(answer, '$r-ans');
-    expect(msgH(plainQ, opts)).toBe(unanswered);
+    expect(continuedH(plainQ, opts)).toBe(unanswered);
 
-    const fbContent = html(
+    const fbBaseContent = html(
       `<p>${qText}</p><ol>${keys.map((k, i) => `<li>${k} ${labels[i]}</li>`).join('')}</ol><p>${INTERACTIVE_INSTRUCTION_TEXT}</p>`,
-      `${qText}\n${labels.map((l, i) => `${i + 1}. ${l}`).join('\n')}\n${INTERACTIVE_INSTRUCTION_TEXT}`,
-      { 'io.mindroom.interactive': interactive }
+      `${qText}\n${labels.map((l, i) => `${i + 1}. ${l}`).join('\n')}\n${INTERACTIVE_INSTRUCTION_TEXT}`
     );
-    const fbQ = agentEv('$q6-fb', fbContent);
+    const fbQ = agentEv('$q6-fb', { ...fbBaseContent, 'io.mindroom.interactive': interactive });
     const fbRxs: MatrixEvent[] = [];
     const fbOpts = {
       compact: false,
       wrapChars: 48,
       timelineSet: relSet('$q6-fb', 'm.annotation', 'm.reaction', fbRxs),
     };
-    const fbBodyPx = estimateFormattedBodyPx(fbContent, 48)!;
-    const unansweredFb = msgH(fbQ, fbOpts);
-    expect(unansweredFb).toBe(8 + fbBodyPx + 6 * 20);
+    const fbBasePx = continuedH(agentEv('$q6-fb-plain', fbBaseContent), {
+      compact: false,
+      wrapChars: 48,
+    });
+    const unansweredFb = continuedH(fbQ, fbOpts);
+    expect(unansweredFb).toBe(fbBasePx + 6 * 20);
 
     fbRxs.push(rx('$fb-ans', '$q6-fb', keys[2]!, USER, BASE_TS + 4_000));
-    const answeredFb = msgH(fbQ, fbOpts);
-    expect(answeredFb).toBe(8 + fbBodyPx + 20 - 5 * 22);
+    const answeredFb = continuedH(fbQ, fbOpts);
+    expect(answeredFb).toBe(fbBasePx + 20 - 5 * 22);
     expect(unansweredFb - answeredFb).toBe(5 * (20 + 22));
   });
 });
 
-describe('estimateMessageRowHeight reuse and edit awareness', () => {
+describe('row estimate reuse and edit awareness', () => {
   it('reuses WeakMap entries until content, edits, metadata, or redaction change', () => {
     const reply = ev({ content: text('one\ntwo') });
     const relation = vi.spyOn(reply, 'getRelation');
-    expect(msgH(reply)).toBe(8 + 2 * 22);
+    expect(continuedH(reply)).toBe(8 + 2 * 22);
     const reads = relation.mock.calls.length;
-    expect(msgH(reply)).toBe(8 + 2 * 22);
+    expect(continuedH(reply)).toBe(8 + 2 * 22);
     expect(relation.mock.calls.length).toBe(reads);
-    expect(msgH(reply, { compact: true })).toBe(6 + 2 * 22);
+    expect(continuedH(reply, { compact: true })).toBe(6 + 2 * 22);
 
     const twelve = seq(12, (i) => `line ${i + 1}`);
     reply.makeReplaced(editEv('$edit', '$e', text(twelve)));
-    expect(msgH(reply)).toBe(8 + 9 * 22);
+    expect(continuedH(reply)).toBe(8 + 9 * 22);
 
     reply.getContent()[THREAD_SUMMARY_METADATA_KEY] = true;
-    expect(msgH(reply)).toBe(8 + 12 * 22);
+    expect(continuedH(reply)).toBe(8 + 12 * 22);
 
     redact(reply, '$redaction');
-    expect(msgH(reply)).toBe(estimateThreadEventRowHeight(reply, { compact: false }));
-    expect(msgH(reply)).not.toBe(8 + 12 * 22);
+    expect(continuedH(reply)).toBe(8 + 22);
+    expect(continuedH(reply)).not.toBe(8 + 12 * 22);
   });
 
   it('resolves unapplied m.replace edits once and invalidates on in-place mutation or newer edit', () => {
@@ -625,44 +719,47 @@ describe('cached URL preview estimates', () => {
     async (_kind, url, raw, px) => {
       const { cache, opts } = setup();
       const message = ev({ content: text(url) });
-      const noPreview = msgH(message, PHONE);
-      expect(msgH(message, opts)).toBe(noPreview);
+      const noPreview = continuedH(message, PHONE);
+      expect(continuedH(message, opts)).toBe(noPreview);
       await cache(url, raw);
-      expect(msgH(message, opts)).toBe(noPreview + px);
-      expect(msgH(message, PHONE)).toBe(noPreview);
+      expect(continuedH(message, opts)).toBe(noPreview + px);
+      expect(continuedH(message, PHONE)).toBe(noPreview);
     }
   );
 
   it('estimates a text-only card below 96px for an HTML link with no URL in the plain body', async () => {
     const { cache, opts } = setup();
     const message = ev({ content: html(`<a href="${guide}">Field guide</a>`, 'Field guide') });
-    const noPreview = msgH(message, opts);
+    const noPreview = continuedH(message, opts);
     await cache(guide, { 'og:title': 'Field guide', 'og:description': 'Notes from the ridge.' });
-    expect(msgH(message, opts)).toBe(noPreview + 8 + 80);
+    expect(continuedH(message, opts)).toBe(noPreview + 8 + 80);
   });
 
   it('adds no preview height for a cached URL that appears only inside HTML code', async () => {
     const { cache, opts } = setup();
     await cache(guide, banner);
     const message = ev({ content: html(`<pre><code>${guide}</code></pre>`, guide) });
-    expect(msgH(message, opts)).toBe(msgH(message, PHONE));
+    expect(continuedH(message, opts)).toBe(continuedH(message, PHONE));
   });
 
   it('adds only the tallest compact card, including when the other link is still cold', async () => {
     const { cache, opts } = setup();
     const message = ev({ content: text(`${guide} ${film}`) });
-    const noPreview = msgH(message, PHONE);
-    expect(msgH(message, opts)).toBe(noPreview);
+    const noPreview = continuedH(message, PHONE);
+    expect(continuedH(message, opts)).toBe(noPreview);
     await cache(guide, banner);
-    expect(msgH(message, opts)).toBe(noPreview + 8 + 96);
+    expect(continuedH(message, opts)).toBe(noPreview + 8 + 96);
     await cache(film, {
       ...banner,
       'og:description': 'A view of the ridge from the annotated footpath on the reserve.',
     });
-    expect(msgH(message, opts)).toBe(noPreview + 8 + 98);
+    expect(continuedH(message, opts)).toBe(noPreview + 8 + 98);
     const pluginLink = { tag: 'test', Component: () => null };
     expect(
-      msgH(message, { ...opts, matchMessageLink: (url) => (url === film ? pluginLink : undefined) })
+      continuedH(message, {
+        ...opts,
+        matchMessageLink: (url) => (url === film ? pluginLink : undefined),
+      })
     ).toBe(noPreview + 258);
   });
 
@@ -689,11 +786,11 @@ describe('cached URL preview estimates', () => {
       const message = ev({ content: sidecar });
       const warm = { ...opts, longTextCacheOwner };
       const expandedPx = 8 + Math.min(lines * 22 + 258, 240 * 22);
-      expect(msgH(message, warm)).toBe(8 + 9 * 22);
-      expect(msgH(message, { ...warm, expandAll: true })).toBe(expandedPx);
-      expect(msgH(agentEv('$sidecar', sidecar), warm)).toBe(expandedPx);
-      expect(msgH(ev({ content: hydrated }), opts)).toBe(8 + 9 * 22 + 258);
-      expect(msgH(agentEv('$ordinary', hydrated), opts)).toBe(8 + lines * 22 + 258);
+      expect(continuedH(message, warm)).toBe(8 + 9 * 22);
+      expect(continuedH(message, { ...warm, expandAll: true })).toBe(expandedPx);
+      expect(continuedH(agentEv('$sidecar', sidecar), warm)).toBe(expandedPx);
+      expect(continuedH(ev({ content: hydrated }), opts)).toBe(8 + 9 * 22 + 258);
+      expect(continuedH(agentEv('$ordinary', hydrated), opts)).toBe(8 + lines * 22 + 258);
     }
   );
 
@@ -724,18 +821,18 @@ describe('cached URL preview estimates', () => {
     const { cache, opts } = setup();
     await cache(guide, banner);
     const message = ev({ content });
-    expect(msgH(message, opts)).toBe(msgH(message, PHONE));
+    expect(continuedH(message, opts)).toBe(continuedH(message, PHONE));
   });
 
   it('keeps the preview below the text fold and omits it while an agent streams', async () => {
     const { cache, opts } = setup();
     await cache(guide, banner);
     const folded = ev({ content: text(`${guide}\n${seq(20, (i) => `line ${i + 1}`)}`) });
-    expect(msgH(folded, opts)).toBe(8 + 9 * 22 + 258);
+    expect(continuedH(folded, opts)).toBe(8 + 9 * 22 + 258);
     const streaming = agentEv(
       '$streaming',
       text(guide, { 'io.mindroom.stream_status': 'streaming' })
     );
-    expect(msgH(streaming, opts)).toBe(msgH(streaming, PHONE));
+    expect(threadH(streaming, undefined, opts)).toBe(threadH(streaming, undefined, PHONE));
   });
 });

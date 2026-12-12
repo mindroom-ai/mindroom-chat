@@ -1,0 +1,195 @@
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
+import { flushSync } from 'react-dom';
+
+/**
+ * Single typed boundary around private and patched `@tanstack/virtual-core` instance fields.
+ * Typed patch options (such as `anchorSkipLeading`) are part of the public `useVirtualizer`
+ * options contract and stay directly at `useVirtualizer` call sites without an options wrapper.
+ */
+
+export type VirtualizerResizeBatch = { notify?: boolean; sync: boolean };
+
+type VirtualizerInternals = {
+  getMeasurements?: () => VirtualItem[];
+  pendingMin?: number | null;
+  itemSizeCacheVersion?: number;
+  _holdOffset?: number;
+  _externalScrollHold?: boolean;
+  _canWriteScroll?: () => boolean;
+  _liveClassificationOffset?: () => number | null;
+  applyScrollAdjustment?: (delta: number) => boolean;
+  pendingScrollAnchor?: unknown;
+  scrollState?: { phase?: string; toEnd?: boolean } | null;
+  notify?: (sync: boolean) => void;
+  _resizeBatch?: VirtualizerResizeBatch | null;
+  _wheelTimer?: number | null;
+  observer?: { observe: (el: Element) => void; unobserve: (el: Element) => void };
+  _noteClampMax?: () => void;
+  _flushHoldIfReady?: (sync: boolean) => void;
+  _retryClampedAdjustment?: () => void;
+  shouldMeasureDuringScroll?: (index: number) => boolean;
+};
+
+const readInternals = (virtualizer: unknown): VirtualizerInternals | undefined =>
+  (virtualizer as VirtualizerInternals | null | undefined) ?? undefined;
+
+export const readVirtualizerHoldOffset = (virtualizer: unknown): number =>
+  readInternals(virtualizer)?._holdOffset ?? 0;
+
+export const canWriteScroll = (virtualizer: unknown): boolean =>
+  readInternals(virtualizer)?._canWriteScroll?.() !== false;
+
+/** True across all smooth scroll phases (`smooth`, `smoothLanded`, `smoothFinishing`). */
+export const hasAnySmoothScrollPhase = (virtualizer: unknown): boolean =>
+  Boolean(readInternals(virtualizer)?.scrollState?.phase?.startsWith('smooth'));
+
+/** True only during active smooth flight (`phase === 'smooth'`), matching hold-flush guards. */
+export const isActiveSmoothScroll = (virtualizer: unknown): boolean =>
+  readInternals(virtualizer)?.scrollState?.phase === 'smooth';
+
+export const isProgrammaticTargetScroll = (virtualizer: unknown): boolean => {
+  const state = readInternals(virtualizer)?.scrollState;
+  return Boolean(state && !state.toEnd);
+};
+
+export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>
+  Boolean(readInternals(virtualizer)?.pendingScrollAnchor);
+
+export const clearPendingVirtualizerAnchor = (virtualizer: unknown): void => {
+  const internal = readInternals(virtualizer);
+  if (internal) internal.pendingScrollAnchor = null;
+};
+
+/**
+ * Wheel holds release before explicit commands, but touch and overscroll holds can survive
+ * even `cancelScroll()`. Clear those on jumps and pins so quiescence cannot shift the target.
+ */
+export const clearVirtualizerHoldOffset = (virtualizer: {
+  cancelScroll?: () => void;
+  scrollElement?: { scrollTop: number } | null;
+  scrollOffset?: number | null;
+}): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal) return;
+  if (internal._externalScrollHold) internal._externalScrollHold = false;
+  if (!internal._holdOffset) return;
+  internal._holdOffset = 0;
+  if (virtualizer.scrollElement) virtualizer.scrollOffset = virtualizer.scrollElement.scrollTop;
+  internal.notify?.(false);
+};
+
+export const readLiveClassificationOffset = (virtualizer: unknown): number | null | undefined =>
+  readInternals(virtualizer)?._liveClassificationOffset?.();
+
+/**
+ * Applies a scroll delta through patched virtual-core, writing immediately when allowed or banking
+ * it into `_holdOffset` during a wheel/gesture hold (returning `true` in both cases, or `false` if
+ * rejected). Returns `undefined` when the virtualizer lacks `applyScrollAdjustment` (for example a
+ * minimal test double), signaling callers to fall back to direct `scrollTop` writes.
+ */
+export const applyVirtualizerScrollAdjustment = (
+  virtualizer: unknown,
+  delta: number
+): boolean | undefined => {
+  const apply = readInternals(virtualizer)?.applyScrollAdjustment;
+  return typeof apply === 'function' ? apply.call(virtualizer, delta) : undefined;
+};
+
+export const readItemSizeCacheVersion = (virtualizer: unknown): number =>
+  readInternals(virtualizer)?.itemSizeCacheVersion ?? 0;
+
+export const markItemSizeCacheInvalidated = (virtualizer: unknown): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal) return;
+  internal.pendingMin = 0;
+  internal.itemSizeCacheVersion = (internal.itemSizeCacheVersion ?? 0) + 1;
+};
+
+export const readVirtualizerMeasurements = (
+  virtualizer: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache'>
+): VirtualItem[] =>
+  readInternals(virtualizer)?.getMeasurements?.() ?? virtualizer.measurementsCache;
+
+export const shouldMeasureVirtualizerIndex = (virtualizer: unknown, index: number): boolean =>
+  readInternals(virtualizer)?.shouldMeasureDuringScroll?.(index) !== false;
+
+export const flushVirtualizerResizeBatch = (
+  virtualizer: unknown,
+  batch: VirtualizerResizeBatch,
+  flush: boolean
+): void => {
+  const internal = readInternals(virtualizer);
+  const notify = internal?.notify;
+  if (!internal || !batch.notify || typeof notify !== 'function') return;
+  if (flush && !batch.sync) flushSync(() => notify.call(virtualizer, false));
+  else notify.call(virtualizer, batch.sync);
+  internal._noteClampMax?.();
+  internal._flushHoldIfReady?.(true);
+  internal._retryClampedAdjustment?.();
+};
+
+/** Coalesce a measurement pass without changing its caller's before-paint policy. */
+export const batchVirtualizerResize = (
+  virtualizer: unknown,
+  resize: () => void,
+  flush = false,
+  batch: VirtualizerResizeBatch = { sync: false }
+): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal || typeof internal.notify !== 'function' || internal._resizeBatch) {
+    if (flush) flushSync(resize);
+    else resize();
+    return;
+  }
+  internal._resizeBatch = batch;
+  try {
+    resize();
+  } finally {
+    internal._resizeBatch = null;
+    flushVirtualizerResizeBatch(virtualizer, batch, flush);
+  }
+};
+
+/**
+ * Capture notifications raised during synchronous ref measurement into a shared batch so the
+ * caller can flush all newly attached rows together before paint.
+ */
+export const deferVirtualizerResizeBatch = (
+  virtualizer: unknown,
+  batch: VirtualizerResizeBatch,
+  run: () => void,
+  onPendingNotify: () => void
+): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal || typeof internal.notify !== 'function' || internal._resizeBatch) {
+    run();
+    return;
+  }
+  internal._resizeBatch = batch;
+  try {
+    run();
+  } finally {
+    internal._resizeBatch = null;
+    if (batch.notify) onPendingNotify();
+  }
+};
+
+/**
+ * During a live wheel gesture or held prepend, register a mounted row with `elementsCache` and
+ * `ResizeObserver` without triggering an unbatched synchronous `resizeItem`.
+ */
+export const registerHeldRowElement = <T extends Element>(
+  virtualizer: Pick<Virtualizer<HTMLDivElement, T>, 'elementsCache'>,
+  key: VirtualItem['key'],
+  node: T
+): boolean => {
+  const internal = readInternals(virtualizer);
+  if (!internal?.observer || (!internal._holdOffset && internal._wheelTimer == null)) return false;
+  const prevNode = virtualizer.elementsCache.get(key);
+  if (prevNode !== node) {
+    if (prevNode) internal.observer.unobserve(prevNode);
+    internal.observer.observe(node);
+    virtualizer.elementsCache.set(key, node);
+  }
+  return true;
+};

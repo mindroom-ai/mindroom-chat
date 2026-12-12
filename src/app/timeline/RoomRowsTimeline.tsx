@@ -26,10 +26,7 @@ import {
 } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
-import {
-  useThreadApprovalRowMeasurements,
-  useThreadApprovalTimeline,
-} from '../approvals/useThreadApprovalTimeline';
+import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
@@ -38,7 +35,6 @@ import { usePluginClientConfig } from '../plugins/pluginConfig';
 import {
   collectRoomSilentWakeBreaks,
   isSilentScheduledWake,
-  usePluginGroupAnchorMeasurements,
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
@@ -72,8 +68,9 @@ import {
   useRoomRowWindow,
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
-import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
-import { columnWrapCharsForWidth } from './timelineRowEstimate';
+import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
+import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
+import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { ExpandAllLine, listTopSentinelStyle } from './RoomTimelineOverlays';
 import {
@@ -509,16 +506,17 @@ export function RoomRowsTimeline({
     activeTimelineRange.start > 0 || canPaginateRoomBack || state.roomHasMoreCachedBack;
   const showRoomFrontSentinel = activeTimelineRange.end < roomRows.length || canPaginateRoomFront;
   const [showToolCalls] = useToolCallsShown(room.roomId);
-  const coarsePointer =
-    phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
+  const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
+    scrollElement?.clientWidth,
+    phone
+  );
   const { estimateSize, getItemKey } = useMemo(() => {
     // The estimates read live refs; a change to their inputs still invalidates cached estimates.
     void roomRows;
     void threadIndex.threadRecordMap;
     void membershipFolds.view;
     void rowDataRevision;
-    return timelineRowSizing({
+    return roomTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
       compactLayout: env.compactLayout,
       showThreadRepliesInRoom,
@@ -588,21 +586,14 @@ export function RoomRowsTimeline({
     readerScrolledRef,
   });
   const { virtualizer, virtualizerRef, heldLayout } = list;
-  useThreadApprovalRowMeasurements(
+  useTimelineRowMeasurementResets({
     virtualizer,
-    roomWindowRows,
-    groupedTailIds ?? EMPTY_IDS,
-    estimateSize,
-    roomLeadingOffset
-  );
-  usePluginGroupAnchorMeasurements(
-    virtualizer,
-    roomWindowRows,
-    pluginGroups,
-    groupedTailIds ?? EMPTY_IDS,
-    estimateSize,
-    roomLeadingOffset
-  );
+    events: roomWindowRows,
+    estimate: estimateSize,
+    indexOffset: roomLeadingOffset,
+    hiddenIds: groupedTailIds ?? EMPTY_IDS,
+    pluginAnchors: pluginGroups?.byAnchor,
+  });
   useMembershipFoldRowSizes(
     virtualizer,
     roomWindowRows,

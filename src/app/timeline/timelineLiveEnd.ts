@@ -20,13 +20,15 @@ import type {
 } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
+import type {
+  TimelineScrollLedgerController,
+  WidthReflowControl,
+} from './timelineScrollLedgerController';
 import {
   clearVirtualizerHoldOffset,
   hasPendingVirtualizerAnchor,
   readVirtualizerHoldOffset,
-  type TimelineScrollLedgerController,
-  type WidthReflowControl,
-} from './timelineScrollLedgerController';
+} from './virtualizerPort';
 
 /** How much further from the newest row a scroll must leave the reader to count as theirs. */
 const LEFT_LATEST_ROW_PX = 32;

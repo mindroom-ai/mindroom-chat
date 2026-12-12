@@ -12,6 +12,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import { copyToClipboard } from '../../lib/dom';
+import { countWrappedLines } from '../../lib/textWrap';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
 import { revealDirectionControls } from '../../ui/directional';
 import * as css from '../CustomHtml.css';
@@ -37,13 +38,7 @@ const COPIED_FEEDBACK_MS = 2000;
 const CODE_BLOCK_CONTENT_ID = 'code-block-content';
 
 const countShownLines = (code: string, wrap: boolean): number =>
-  code
-    .split('\n')
-    .reduce(
-      (lines, line) =>
-        lines + (wrap ? Math.max(1, Math.ceil(line.length / WRAPPED_LINE_CHARACTERS)) : 1),
-      0
-    );
+  wrap ? countWrappedLines(code, WRAPPED_LINE_CHARACTERS) : code.split('\n').length;
 
 type CodeBlockLayout = {
   wrap: boolean;

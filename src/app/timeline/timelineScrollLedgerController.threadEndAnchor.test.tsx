@@ -3,10 +3,8 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  readVirtualizerHoldOffset,
-  useTimelineScrollLedgerController,
-} from './timelineScrollLedgerController';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
+import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import {
   useRoomFocusScrollController,
   type ScrollToBottomState,
@@ -448,12 +446,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   it('applies pastEndCorrection on iOS at rest, and skips it during an active touch gesture', async () => {
     const { scrollElement, getVirtualizer } = await mountIOSThread();
     const v = getVirtualizer();
-    const canWriteScroll = () =>
-      (v as unknown as { _canWriteScroll: () => boolean })._canWriteScroll();
 
     // At rest on iOS (_canWriteScroll() === true), newest-row shrink clamps scrollTop before paint.
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
-    expect(canWriteScroll()).toBe(true);
+    expect(canWriteScroll(v)).toBe(true);
     mountShrunkNewestTile(scrollElement, 50 * ROW_HEIGHT, 49, ROW_HEIGHT - 35);
     v.resizeItem(49, ROW_HEIGHT - 35);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM - 35);
@@ -465,7 +461,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     // instead of writing scrollTop or banking a negative _holdOffset.
     mountShrunkNewestTile(scrollElement, 50 * ROW_HEIGHT - 35, 49, ROW_HEIGHT - 65);
     dragTouchTo(scrollElement, REAL_BOTTOM - 35);
-    expect(canWriteScroll()).toBe(false);
+    expect(canWriteScroll(v)).toBe(false);
     v.resizeItem(49, ROW_HEIGHT - 65);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM - 35);
     expect(readVirtualizerHoldOffset(v)).toBe(0);

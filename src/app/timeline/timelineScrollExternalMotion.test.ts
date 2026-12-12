@@ -11,7 +11,7 @@ import {
   scrollGeometry,
   visualTopOf,
 } from './test-utils/virtualizerScrollFixture';
-import { readVirtualizerHoldOffset } from './timelineScrollLedgerController';
+import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 let dispose: (() => void) | undefined;
 

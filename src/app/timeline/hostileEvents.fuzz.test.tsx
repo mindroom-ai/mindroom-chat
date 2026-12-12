@@ -33,7 +33,7 @@ import { getThreadSummaryEventInfo } from '../matrix/protocol/threadSummary';
 import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
 import { getToolApprovalRenderContent } from '../matrix/protocol/toolApproval';
 import { getActiveAnnotationsByKey } from '../matrix/protocol/reactionAnnotations';
-import { estimateMessageRowHeight } from './timelineRowEstimate';
+import { estimateThreadRowHeight } from './timelineRowEstimate';
 
 // Every event from the network is untrusted input: a member can send any JSON in any field. This
 // feeds events of every kind (messages, edits, relations, reactions, state, MindRoom metadata)
@@ -208,8 +208,8 @@ const parse = (target: MatrixEvent, edit: MatrixEvent | undefined) => {
   void target.relationEventId;
   const edited = getEditedEvent(target.getId() ?? '', target, undefined, edit);
   const content = getLatestMessageContent(target, edited) as Record<string, unknown>;
-  estimateMessageRowHeight(target, { compact: false });
-  estimateMessageRowHeight(target, { compact: true });
+  estimateThreadRowHeight(target, undefined, { compact: false });
+  estimateThreadRowHeight(target, undefined, { compact: true });
   getAiRunInfo(content);
   isAiRunStreaming(content);
   getStreamStatusFromContent(content);
