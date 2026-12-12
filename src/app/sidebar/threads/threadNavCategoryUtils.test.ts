@@ -141,6 +141,22 @@ const dock = (
   );
 
 describe('Live threads dock order and counts', () => {
+  it('reserves room for older Working threads in both layouts without displacing pins', () => {
+    const idle = Array.from({ length: MAX_SIDEBAR_THREADS + 5 }, (_, i) =>
+      makeSectionEntry({ key: `idle-${i}`, lastActivityTs: i + 3 })
+    );
+    const pin = makeSectionEntry({ key: 'pin', lastActivityTs: 1 });
+    const job = makeSectionEntry({ key: 'job', lastActivityTs: 2 });
+    job.threadRecord.status.hasBackgroundJob = true;
+
+    const { flat, sections, totals } = dock([...idle, pin, job], { pins: [pin.key] });
+    expect(totals).toEqual({ idle: idle.length + 1, working: 1 });
+    expect(flat).toHaveLength(MAX_SIDEBAR_THREADS);
+    expect(flat[0]).toBe(pin);
+    expect(flat.at(-1)).toBe(job);
+    expect(new Set(sections.flatMap(({ entries }) => entries))).toEqual(new Set(flat));
+  });
+
   it('keeps pins first in saved order and sorts the others by latest activity in the flat list', () => {
     const oldestPin = makeSectionEntry({ key: 'old-pin', lastActivityTs: 1 });
     const newestPin = makeSectionEntry({
