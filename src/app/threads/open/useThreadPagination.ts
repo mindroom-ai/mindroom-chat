@@ -39,6 +39,7 @@ export type ThreadPaginationRuntime = {
   thread: Thread | null | undefined;
   threadEvents: MatrixEvent[];
   threadHasMoreCachedBack: boolean;
+  loadError?: boolean;
   viewport: ThreadPrependViewportPort;
 };
 
@@ -101,11 +102,14 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         let first = timelineSet ? getLinkedTimelines(timelineSet.getLiveTimeline())[0] : undefined;
         let paginatedWindow: typeof first;
         const serverCursor = first?.getPaginationToken(Direction.Backward);
-        // A server cursor is executable without storage. Failed/offline requests
-        // and cache-only history still use the persisted page below.
+        // After a failed open the boundary offers only cached pages. Otherwise
+        // an executable server cursor doesn't need to wait for storage.
         let networkError: Error | null = null;
         const canLoadNetwork =
-          thread && first && (serverCursor || !hasLoadedFirstThreadPage(thread));
+          !current.loadError &&
+          thread &&
+          first &&
+          (serverCursor || !hasLoadedFirstThreadPage(thread));
         if (thread && timelineSet && first && canLoadNetwork) {
           const renderedAnchor = getThreadCursorAnchor(
             findEarliestLoadedThreadReplyByCacheOrder(threadEvents, lease.threadId)?.event

@@ -961,6 +961,42 @@ describe('thread session opening', () => {
     }
   );
 
+  it('offers the replacement window cursor after limited sync even with zero known replies', () => {
+    const history = {
+      backwardBoundaryConfirmed: false,
+      loadError: false,
+      hasMoreCachedBack: false,
+      hasOlderCachedPages: false,
+      tailLoaded: false,
+      initialBackwardLoading: false,
+    };
+    const replacementWindow = {
+      history,
+      token: 'converted:limited-sync',
+      liveRoot: new MatrixEvent({
+        event_id: '$previously-empty',
+        unsigned: { 'm.relations': { 'm.thread': { count: 0 } } },
+      }),
+      thread: null,
+      loadedReplyCount: 0,
+      targetedOpen: false,
+    };
+    expect(showThreadLoadOlderMessages(replacementWindow)).toBe(true);
+    expect(showThreadLoadOlderMessages({ ...replacementWindow, token: null })).toBe(false);
+    expect(
+      showThreadLoadOlderMessages({
+        ...replacementWindow,
+        history: { ...history, backwardBoundaryConfirmed: true },
+      })
+    ).toBe(false);
+    expect(
+      showThreadLoadOlderMessages({
+        ...replacementWindow,
+        history: { ...history, loadError: true },
+      })
+    ).toBe(false);
+  });
+
   it('leaves, reopens the same ID, and keeps event-only navigation in the same data lifetime', async () => {
     vi.mocked(loadThreadCachedSnapshot).mockReset();
     const fixture = openFixture();

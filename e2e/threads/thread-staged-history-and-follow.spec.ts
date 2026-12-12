@@ -402,30 +402,53 @@ for (const source of ['relations', 'cache'] as const) {
 for (const mode of ['complete', 'empty', 'error', 'targeted'] as const) {
   test(`${mode} opens without a phantom older boundary @webkit`, async ({ page }) => {
     const f = await seed(0);
+    const matchesRelations = threadRelations(f.root);
+    let interceptedHistory: Promise<void> | undefined;
     if (mode === 'error' || mode === 'targeted') {
+      let fulfilled!: () => void;
+      interceptedHistory = new Promise<void>((resolve) => {
+        fulfilled = resolve;
+      });
       await hideOlderEvents(page, f.question);
       await page.route(
-        threadRelations(f.root),
-        teardownSafe(page, (route) =>
-          route.fulfill({
+        matchesRelations,
+        teardownSafe(page, async (route) => {
+          await route.fulfill({
             status: mode === 'error' ? 403 : 200,
             json:
               mode === 'error'
                 ? { errcode: 'M_FORBIDDEN', error: 'Placeholder history error' }
                 : { chunk: [] },
-          })
-        )
+          });
+          fulfilled();
+        })
       );
     }
     await login(page, f);
-    await page.goto(
-      path(
-        f.room,
-        mode === 'empty' ? f.empty : f.root,
-        mode === 'targeted' ? f.readerReply : undefined
-      )
-    );
-    await expect(row(page, mode === 'empty' ? f.empty : f.readerReply)).toBeVisible();
+    const historyResponse =
+      mode === 'complete'
+        ? page
+            .waitForResponse(
+              (response) => response.ok() && matchesRelations(new URL(response.url()))
+            )
+            .then((response) => response.finished())
+        : interceptedHistory;
+    // A known-empty thread can settle without fetching relations.
+    await Promise.all([
+      historyResponse,
+      page.goto(
+        path(
+          f.room,
+          mode === 'empty' ? f.empty : f.root,
+          mode === 'targeted' ? f.readerReply : undefined
+        )
+      ),
+    ]);
+    const visibleRow = row(page, mode === 'empty' ? f.empty : f.readerReply);
+    await expect(visibleRow).toBeVisible();
+    await settlePaint(page);
+    if (mode === 'targeted') await expect(visibleRow).toBeInViewport();
+    if (mode === 'error') await expect(row(page, f.question)).toHaveCount(0);
     await expect(boundary(page)).toHaveCount(0);
   });
 }

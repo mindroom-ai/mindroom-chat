@@ -34,16 +34,16 @@ export const showThreadLoadOlderMessages = (o: {
   targetedOpen: boolean;
 }): boolean => {
   const { backwardBoundaryConfirmed, loadError, cacheCoverage, hasMoreCachedBack } = o.history;
+  if (backwardBoundaryConfirmed) return false;
+  if (loadError) return o.history.hasOlderCachedPages;
+  if (o.token !== null) return true;
   const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent: o.liveRoot,
     cachedRootEvent: o.cachedRoot,
     expectedReplyCount: cacheCoverage?.expectedReplyCount ?? o.thread?.length,
   });
-  if (backwardBoundaryConfirmed || (expectedReplyCount === 0 && o.loadedReplyCount === 0))
-    return false;
-  if (loadError) return o.history.hasOlderCachedPages;
+  if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (
-    o.token !== null ||
     hasMoreCachedBack ||
     hasUnloadedOlderThreadSlice({
       ...o,

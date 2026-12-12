@@ -46,7 +46,7 @@ const scrollRoot = {
   getBoundingClientRect: () => ({ top: 100, bottom: 500 }),
 } as unknown as HTMLDivElement;
 
-const fixture = (renderedEvents: MatrixEvent[] = []) => {
+const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   const mx = createClient({ baseUrl: 'https://example.org' });
   vi.spyOn(mx, 'getEventTimeline').mockImplementation(() => new Promise(() => {}));
   const room = new Room('!room:example.org', mx, '@user:example.org');
@@ -112,6 +112,7 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
       thread: withThread ? thread : undefined,
       threadEvents: renderedEvents,
       threadHasMoreCachedBack: true,
+      loadError: failedOpen || session.snapshot.history.loadError,
       viewport,
     });
     useEffect(() => {
@@ -218,6 +219,30 @@ describe('thread pagination request ownership', () => {
       f.unmount();
     }
   });
+
+  it.each([null, 'cached-cursor'])(
+    'paginates only cached history after a failed open (%s)',
+    async (cursor) => {
+      const f = fixture([], true);
+      const cached = page('$older-cached-reply');
+      Object.assign(f.thread, { initialEventsFetched: false });
+      f.room.getLiveTimeline().setPaginationToken(cursor, Direction.Backward);
+      f.useNetwork();
+      f.paginate.mockReturnValue(new Promise<boolean>(() => {}));
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+      try {
+        await act(async () => {
+          void f.current().paginateBack();
+        });
+        expect(f.paginate).not.toHaveBeenCalled();
+        expect(loadThreadCachedPaginationSnapshot).toHaveBeenCalledOnce();
+        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+        expect(f.current().snapshot.backward).toBe('idle');
+      } finally {
+        f.unmount();
+      }
+    }
+  );
 
   it('keeps cache-only history retryable after a storage read failure', async () => {
     const cached = page('$retried-cache');
