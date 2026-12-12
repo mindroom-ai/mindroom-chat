@@ -6,6 +6,7 @@ import {
   matrixFetch,
   redactEvent,
   seedRoomOverviewState,
+  sendReaction,
   sendRoomMessage,
 } from '../helpers/matrix';
 import {
@@ -257,6 +258,20 @@ test('a grouped photo root in Threads pages through both images and counts only 
   await page.getByRole('dialog').getByRole('button', { name: 'Next image', exact: true }).click();
   const next = page.getByRole('dialog', { name: 'west.png', exact: true });
   await next.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const member = await eventByBody(world, 'west.png');
+  const reaction = await sendReaction(
+    HOMESERVER,
+    world.accessToken,
+    world.roomId,
+    member.event_id,
+    '👍'
+  );
+  await expect(row.getByRole('img', { name: 'west.png', exact: true })).toHaveCount(0);
+  await chip.click();
+  await expect(rowOf(page, member.event_id).getByRole('img', { name: 'west.png' })).toBeVisible();
+  await redactEvent(HOMESERVER, world.accessToken, world.roomId, reaction, 'Remove reaction');
+  await closeThread(page);
 
   await sendThreadReply(world, root.event_id, 'The photos are ready');
   await expect(chip.getByText('1 reply', { exact: true })).toBeVisible();

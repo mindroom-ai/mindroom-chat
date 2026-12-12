@@ -944,11 +944,12 @@ export const useTimelineMessageFeature = ({
       // without one, resolved or not, shows none (Reply in Thread on its toolbar starts one). An
       // open thread shows none, and neither does the classic view, which shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
+      // Unfolded upload children still need a link into their native thread.
+      const hasVisibleThreadReplies = attachmentSend
+        ? !!threadRecord && displayThreadReplyCount(threadRecord) > 0
+        : hasThreadReplies(threadRecord);
       const threadBadge =
-        threadId ||
-        showThreadRepliesInRoom ||
-        !threadRecord ||
-        displayThreadReplyCount(threadRecord) === 0
+        threadId || showThreadRepliesInRoom || !hasVisibleThreadReplies
           ? null
           : renderThreadBadge({
               eventId,
