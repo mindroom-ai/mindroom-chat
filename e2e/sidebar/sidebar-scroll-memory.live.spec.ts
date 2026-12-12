@@ -7,12 +7,15 @@ import {
 } from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
+  createDefaultThreadFilterState,
   createPrivateRoom,
   createPrivateSpace,
+  seedRoomOverviewState,
   sendRoomMessage,
   setAccountData,
   setDirectAccountData,
 } from '../helpers/matrix';
+import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
 const FILLER_ROOM_COUNT = 25;
@@ -107,26 +110,56 @@ test('the navigation panel keeps its scroll position across thread and room open
       .getByRole('button', { name: new RegExp(`^Open thread: ${thread.body}\\.`) });
   const roomLink = (index: number) =>
     panel.getByRole('link', { name: roomName(index), exact: true });
-  const openThreadFromNav = async (thread: ThreadSeed) => {
-    await expect(threadButton(thread)).toBeAttached();
+  const parkRoomsAtEnd = async () => {
     // Wait until the sync status has gone, so nothing floats over the list while it scrolls.
     await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 45_000 });
-    await threadButton(thread).scrollIntoViewIfNeeded();
     await panel.getByTestId('room-nav-category').evaluate((list) => {
       const viewport = list.closest<HTMLElement>('[data-y-scrollbar-width]');
       if (viewport) viewport.scrollTop = viewport.scrollHeight;
     });
     const before = await settledNavScrollTop(page);
     expect(before).toBeGreaterThan(100);
+    return before;
+  };
+  const openThreadFromNav = async (thread: ThreadSeed) => {
+    await expect(threadButton(thread)).toBeAttached();
+    await threadButton(thread).scrollIntoViewIfNeeded();
+    const before = await parkRoomsAtEnd();
     await threadButton(thread).click();
     await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(thread.rootId)}`));
     await expect(page.getByText(`Reply to ${thread.body}`, { exact: true })).toBeVisible();
     return before;
   };
 
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const current = threads[0]!;
+  await seedRoomOverviewState({
+    page,
+    roomId: current.roomId,
+    userId: session.userId,
+    viewMode: 'compact',
+    filterState: createDefaultThreadFilterState(),
+  });
+  await page.goto(`/home/${encodeURIComponent(current.roomId)}`);
+
+  await test.step('a main-pane thread open preserves Rooms, while a palette reopen reveals it', async () => {
+    const card = page.locator(
+      `[data-compact-room-view="true"] button[data-thread-root-id="${current.rootId}"]`
+    );
+    await expect(card).toBeVisible();
+    const before = await parkRoomsAtEnd();
+    await card.click();
+    await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(current.rootId)}`));
+    await expect(page.getByText(`Reply to ${current.body}`, { exact: true })).toBeVisible();
+    await expectNavScrollRestored(page, before);
+
+    await openPaletteHistory(page);
+    await paletteHistoryThread(page, current.roomId, current.rootId).click();
+    await expect.poll(() => navScrollTop(page)).toBeLessThan(before);
+    await expect(roomLink(0)).toBeInViewport();
+  });
+
   await test.step('desktop thread opens keep the shared navigation panel in place', async () => {
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(`/home/${encodeURIComponent(roomIds[0]!)}`);
     for (const thread of threads) {
       const before = await openThreadFromNav(thread);
       await expectNavScrollRestored(page, before);

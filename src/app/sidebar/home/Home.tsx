@@ -64,7 +64,7 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
-import { shouldPreserveHomeRoomsScroll } from '../../routes/roomNavigateState';
+import { shouldPreserveHomeRoomsScroll, shouldRevealHomeRoom } from '../../routes/roomNavigateState';
 import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
@@ -196,6 +196,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const navigate = useNavigate();
   const { key: routeKey, state: routeState } = useLocation();
   const preserveRoomsScroll = shouldPreserveHomeRoomsScroll(routeState);
+  const revealRoom = shouldRevealHomeRoom(routeState);
   const tabsId = useId();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const peopleScrollRef = useRef<HTMLDivElement>(null);
@@ -259,6 +260,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const [{ tab: savedTab, filters, destination }, setBrowsing] = useAtom(
     homeBrowsingAtom(client, userId)
   );
+  const sameRoom = selectedRoomId !== undefined && selectedRoomId === destination?.roomId;
   const navigated =
     !destination ||
     destination.routeKey !== routeKey ||
@@ -268,7 +270,12 @@ function HomeNavigation({ userId }: { userId: string }) {
   useLayoutEffect(() => {
     if (!navigated) return;
     if (selectedTab) {
-      const keepPosition = selectedTab === 'rooms' && savedTab === 'rooms' && preserveRoomsScroll;
+      // An in-room transition (like opening a thread) does not interrupt browsing the room list.
+      const keepPosition =
+        selectedTab === 'rooms' &&
+        savedTab === 'rooms' &&
+        !revealRoom &&
+        (sameRoom || preserveRoomsScroll);
       setRevealKey(keepPosition ? undefined : routeKey);
     }
     // A navigation (including the palette reopening the same URL) supersedes a query that
@@ -302,7 +309,9 @@ function HomeNavigation({ userId }: { userId: string }) {
     humanDms,
     navigated,
     preserveRoomsScroll,
+    revealRoom,
     routeKey,
+    sameRoom,
     savedTab,
     selectedRoomId,
     selectedTab,

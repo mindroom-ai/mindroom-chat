@@ -12,6 +12,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { useHomeSelected } from '../routes/useHomeSelected';
+import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useSelectedSpace } from '../navigation/useSelectedSpace';
 import { DarkTheme, LightTheme, ThemeKind, useTheme } from '../theme/useTheme';
@@ -335,7 +336,8 @@ export const useCommandPaletteSource = ({
           unreadTotal: unread?.total ?? 0,
           unreadHighlights: unread?.highlight ?? 0,
         }),
-        onSelect: () => (space ? navigateSpace(roomId) : navigateRoom(roomId)),
+        onSelect: () =>
+          space ? navigateSpace(roomId) : navigateRoom(roomId, undefined, revealHomeRoomOptions),
       });
     });
     return withRecentVisits(
@@ -364,7 +366,8 @@ export const useCommandPaletteSource = ({
         visits: recentThreads,
         getRoom,
         isVisible: (roomId) => isRoomVisible(roomId, archivedRooms),
-        onOpenThread: navigateRoomThread,
+        onOpenThread: (roomId, threadId) =>
+          navigateRoomThread(roomId, threadId, undefined, revealHomeRoomOptions),
         selectedRoomId,
         selectedThreadId,
         t,
@@ -568,7 +571,7 @@ export const useCommandPaletteSource = ({
           ),
           boost: (dmRoomId ? 10 : 0) + (currentRoomMemberIds.has(userId) ? 5 : 0),
           ...(dmRoomId
-            ? { onSelect: () => navigateRoom(dmRoomId) }
+            ? { onSelect: () => navigateRoom(dmRoomId, undefined, revealHomeRoomOptions) }
             : { startChat: () => startChat(userId) }),
         };
       });

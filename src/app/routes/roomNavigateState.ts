@@ -23,6 +23,12 @@ export const preserveHomeRoomsScrollState = { preserveHomeRoomsScroll: true } as
 export const shouldPreserveHomeRoomsScroll = (state: unknown): boolean =>
   isRecord(state) && state.preserveHomeRoomsScroll === true;
 
+/** A palette or search jump reveals its destination even if that room is already open. */
+export const revealHomeRoomOptions = { state: { revealHomeRoom: true } } as const;
+
+export const shouldRevealHomeRoom = (state: unknown): boolean =>
+  isRecord(state) && state.revealHomeRoom === true;
+
 const getHistoryEntryKey = (historyState: unknown): string | undefined => {
   if (!isRecord(historyState)) return undefined;
   const key = historyState.key;
