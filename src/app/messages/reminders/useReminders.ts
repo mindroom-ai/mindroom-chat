@@ -9,7 +9,8 @@ import {
   useQuery,
 } from '@tanstack/react-query';
 import type { MatrixClient } from 'matrix-js-sdk';
-import type { MindroomTransport } from '../../computer/mindroomTransport';
+import { clientSessions } from '../../computer/clientSessions';
+import { MindroomTransport } from '../../computer/mindroomTransport';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -84,13 +85,42 @@ async function duringClient<T>(
   }
 }
 
+async function probeRemindersIsolated(
+  mx: MatrixClient,
+  route: MindroomTransport,
+  signal: AbortSignal
+) {
+  const { key, directOrigin } = route;
+  if (!route.hasDirect || !directOrigin) return probeReminders(route, signal);
+
+  // Older servers can block reminder CORS while allowing other client routes. Share sign-in only.
+  const directProbe = new MindroomTransport(key, directOrigin, clientSessions(mx, directOrigin));
+  const unbind = onClientClose(mx, () => directProbe.dispose());
+  try {
+    return await probeReminders(directProbe, signal);
+  } catch (error) {
+    if (
+      signal.aborted ||
+      isClientClosed(mx) ||
+      (error instanceof ReminderApiError && error.kind === 'cancelled')
+    )
+      throw error;
+    if (route.hasMatrix) return probeReminders(route, signal, 'matrix');
+    throw error;
+  } finally {
+    unbind();
+    directProbe.dispose();
+  }
+}
+
 export function useRemindersAvailability(transport?: MindroomTransport) {
   const { mx, client, key, route } = useReminderQueryContext(transport);
   const query = useQuery(
     {
       queryKey: [...key, 'probe'],
       queryFn: route
-        ? ({ signal }) => duringClient(mx, client, (s) => probeReminders(route, s), signal)
+        ? ({ signal }) =>
+            duringClient(mx, client, (s) => probeRemindersIsolated(mx, route, s), signal)
         : skipToken,
       staleTime: 60_000,
       retry: false,

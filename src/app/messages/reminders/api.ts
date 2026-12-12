@@ -4,6 +4,7 @@ import {
   readMindroomBody,
   readMindroomResponse,
   STATUS_READ_TIMEOUTS,
+  type MindroomCarrierKind,
 } from '../../lib/mindroomHttp';
 import { isMindroomAbort, MindroomServerError } from '../../lib/mindroomRequestError';
 
@@ -116,7 +117,8 @@ async function request(
   endpoint: Endpoint,
   path: string,
   signal?: AbortSignal,
-  body?: object
+  body?: object,
+  carrier?: MindroomCarrierKind
 ): Promise<unknown> {
   const method = methods[endpoint];
   const idempotent = method === 'GET' || method === 'DELETE';
@@ -128,6 +130,7 @@ async function request(
       method,
       idempotent,
       signal,
+      ...(carrier && { carrier }),
       ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     },
     async (response) => ({
@@ -161,9 +164,13 @@ async function request(
   throw new ReminderApiError('unavailable');
 }
 
-export async function probeReminders(route: MindroomTransport, signal?: AbortSignal) {
+export async function probeReminders(
+  route: MindroomTransport,
+  signal?: AbortSignal,
+  carrier?: MindroomCarrierKind
+) {
   try {
-    await request(route, 'probe', `${PATH}?limit=1`, signal);
+    await request(route, 'probe', `${PATH}?limit=1`, signal, undefined, carrier);
     return 'available' as const;
   } catch (error) {
     if (
