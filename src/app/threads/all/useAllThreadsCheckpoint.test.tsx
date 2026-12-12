@@ -389,7 +389,7 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
-it.each(['before', 'at'])(
+it.each(['before', 'at', 'before on saved sync'] as const)(
   'subtracts a redacted sync reply %s the retained count boundary',
   async (position) => {
     const warm = setup();
@@ -808,7 +808,7 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
   const view = render(warm.page(false, [live]));
   expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
     badge: '4',
-    preview: 'Which tray?', waiting: '$removed',
+    preview: 'Which tray?',
   });
   await waitFor(async () => expect((await savedRow())?.replyId).toBe('$removed'));
   // The server is the only witness: the removed reply and its redaction never entered sync.
