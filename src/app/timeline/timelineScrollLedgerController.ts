@@ -331,6 +331,7 @@ export const useTimelineScrollLedgerController = ({
     count: itemCount,
     getItemKey,
     minSelectableIndex,
+    canLoadOlder,
   });
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;

@@ -205,17 +205,24 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     const first = await hit(target(rows, 1), before);
     await page.mouse.move(first.x, first.y);
     const banner = scroller.locator('[data-thread-context-root-title]');
-    const end = await hit(banner, ROOT_TITLE);
+    await expect(banner).toHaveText(ROOT_TITLE);
+    const end = await banner.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+    });
     await page.mouse.move(end.x, end.y);
     await expect
       .poll(() => banner.evaluate((el) => el.contains(document.getSelection()?.focusNode ?? null)))
       .toBe(true);
     await expectWholeThread(page);
+    const text = await selection(page);
+    expect(text).toContain(ROOT_TITLE);
     await page.mouse.up();
 
     await expect(last).toHaveCount(1);
-    await expectWholeThread(page);
-    const text = await selection(page);
+    await expect.poll(() => selection(page)).toBe(text);
     expect(normalize(await copiedText(page))).toBe(normalize(text));
   });
 

@@ -56,7 +56,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-const mount = (thread = false, leading = thread ? ['load'] : []) => {
+const mount = (thread = false, leading = thread ? ['load'] : [], canLoadOlder = false) => {
   const scroll = document.createElement('div');
   Object.defineProperties(scroll, {
     offsetWidth: { value: 600 },
@@ -84,9 +84,10 @@ const mount = (thread = false, leading = thread ? ['load'] : []) => {
       itemCount: rows.length,
       roomId: 'room',
       threadId: thread ? 'thread' : undefined,
-      pinThreadLeadingItem: thread,
+      pinThreadLeadingItem: thread && leadingOffset > 0,
       anchorSkipLeading: leadingOffset,
       minSelectableIndex: leadingOffset,
+      canLoadOlder,
     });
     ledger = controller;
     useThreadAutoPaginateBack({
@@ -259,7 +260,45 @@ it.each([true, false])('keeps rows selected on release outside the list (above: 
   expect(tile(startKey)).toBeNull();
 });
 
-it('keeps messages selected after releasing inside the room intro tile', () => {
+it.each([false, true])(
+  'keeps the sticky banner in the selection only at the true top (canLoadOlder: %s)',
+  (canLoadOlder) => {
+    const { text, tile, banner, scrollTo, prepend, getLedger } = mount(
+      true,
+      canLoadOlder ? ['load'] : [],
+      canLoadOlder
+    );
+    const anchor = text('row-2');
+    const focus = banner().firstChild!;
+    act(() => {
+      pointerdown(anchor);
+      selection().setBaseAndExtent(anchor, 2, focus, 0);
+      window.dispatchEvent(new Event('pointerup'));
+    });
+    const selected = `${canLoadOlder ? '' : 'banner'}row-0row-1ro`;
+    const start = canLoadOlder ? 1 : 0;
+    const expectedFocus = canLoadOlder ? tile('row-0') : focus;
+    expect(selection().focusNode).toBe(expectedFocus);
+    expect(selection().toString()).toBe(selected);
+    expect(getLedger().getPinnedSelectionRange()).toEqual({ start, end: start + 3 });
+
+    act(() => scrollTo(140));
+    expect(tile('row-70')).toBeNull();
+    expect(selection().anchorNode).toBe(anchor);
+    expect(selection().focusNode).toBe(expectedFocus);
+    expect(selection().toString()).toBe(selected);
+
+    if (canLoadOlder) {
+      prepend();
+      act(() => scrollTo(0));
+      expect(tile('prepended-0')).not.toBeNull();
+      expect(tile('prepended-25')).toBeNull();
+      expect(selection().toString()).toBe(selected);
+    }
+  }
+);
+
+it('keeps the room intro selected on release, then preserves the messages when it unmounts', () => {
   const { text, tile, scrollTo, getLedger } = mount(false, ['room intro']);
   act(() => scrollTo(100));
   const anchor = text('row-100');
@@ -269,19 +308,24 @@ it('keeps messages selected after releasing inside the room intro tile', () => {
     scrollTo(0);
   });
   expect(tile('room intro')?.getAttribute('data-index')).toBe('0');
+  const focus = text('room intro');
   act(() => {
-    selection().extend(text('room intro'), 5);
+    selection().extend(focus, 0);
     window.dispatchEvent(new Event('pointerup'));
   });
   expect(selection().anchorNode).toBe(anchor);
-  expect(selection().focusNode).toBe(tile('row-0'));
+  expect(selection().focusNode).toBe(focus);
+  const bounds = { start: 1, end: 102 };
   const selected = `${rowKeys('row', 100).join('')}ro`;
-  expect(selection().toString()).toBe(selected);
+  expect(selection().toString()).toBe(`room intro${selected}`);
+  expect(getLedger().getPinnedSelectionRange()).toEqual(bounds);
 
   act(() => scrollTo(150));
   expect(tile('room intro')).toBeNull();
   expect(tile('row-125')).toBeNull(); // No bridge to the new window.
-  expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 1, end: 102 });
+  expect(selection().anchorNode).toBe(anchor);
+  expect(selection().focusNode).toBe(tile('row-0'));
+  expect(getLedger().getPinnedSelectionRange()).toEqual(bounds);
   expect(selection().toString()).toBe(selected);
 });
 

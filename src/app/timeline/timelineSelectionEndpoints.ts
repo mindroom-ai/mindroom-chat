@@ -7,6 +7,7 @@ export type SelectionList = {
   scroll: HTMLDivElement;
   keys: readonly Key[];
   minSelectableIndex: number;
+  canLoadOlder?: boolean;
 };
 type ResolvedEndpoint = { key: Key; tileBoundary?: { node: Node; offset: number } };
 

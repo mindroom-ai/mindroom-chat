@@ -42,7 +42,8 @@ const mountedEdgeTile = (list: SelectionList, atEnd: boolean) => {
     element = atEnd ? element.previousElementSibling : element.nextElementSibling
   ) {
     const key = tileKey(list, element);
-    if (key !== undefined) return { element, key };
+    if (key !== undefined)
+      return { element, key, index: Number(element.getAttribute('data-index')) };
   }
   return undefined;
 };
@@ -64,14 +65,24 @@ const overlayEdge = (
   const insideNode = atEnd ? range.startContainer : range.endContainer;
   const insideOffset = atEnd ? range.startOffset : range.endOffset;
   if (insideNode === tile.element && insideOffset === offset) return undefined;
-  return { ...tile, outsideAnchor, offset };
+  return { ...tile, atEnd, outsideAnchor, offset };
 };
 
-const clampOverlayEndpoint = (list: SelectionList, selection: Selection | null) => {
+const clampOverlayEndpoint = (
+  list: SelectionList,
+  selection: Selection | null,
+  clampVirtualOutside = false
+) => {
   if (!selection?.anchorNode || !selection.focusNode) return;
   const endpoints = liveEndpoints(list, selection);
   const edge = endpoints && overlayEdge(list, selection, endpoints);
   if (!edge) return;
+  const hasUnmountedBeyond = edge.atEnd
+    ? edge.index < list.keys.length - 1
+    : edge.index > list.minSelectableIndex || Boolean(list.canLoadOlder);
+  const outsideNode = edge.outsideAnchor ? selection.anchorNode : selection.focusNode;
+  // Preserve readable overlay text unless rows may be inserted or scroll can unmount the endpoint.
+  if (!hasUnmountedBeyond && !(clampVirtualOutside && list.inner.contains(outsideNode))) return;
   // Leave the inside endpoint and direction intact. New siblings must fall outside the range.
   const { element, offset, outsideAnchor } = edge;
   if (outsideAnchor) {
@@ -132,6 +143,7 @@ export const useTimelineSelectionRange = ({
   count,
   getItemKey,
   minSelectableIndex,
+  canLoadOlder = false,
 }: {
   innerRef: RefObject<HTMLDivElement | null>;
   getScrollElement: () => HTMLDivElement | null;
@@ -139,6 +151,7 @@ export const useTimelineSelectionRange = ({
   count: number;
   getItemKey: (index: number) => Key;
   minSelectableIndex: number;
+  canLoadOlder?: boolean;
 }) => {
   const keys = useMemo(
     () => Array.from({ length: count }, (_, i) => getItemKey(i)),
@@ -185,7 +198,7 @@ export const useTimelineSelectionRange = ({
     }
     committed.current =
       scroll && inner && win
-        ? { scroll, inner, viewKey, keys, indexes, minSelectableIndex }
+        ? { scroll, inner, viewKey, keys, indexes, minSelectableIndex, canLoadOlder }
         : undefined;
     if (scroll === listener.current?.scroll) {
       if (drag.current !== undefined && keys !== previous?.keys) listener.current.wake();
@@ -264,7 +277,7 @@ export const useTimelineSelectionRange = ({
           selection.focusOffset
         );
       }
-      if (list && active) clampOverlayEndpoint(list, selection);
+      if (list && active) clampOverlayEndpoint(list, selection, false);
       end();
     };
     const controller = new win.AbortController();
@@ -291,7 +304,7 @@ export const useTimelineSelectionRange = ({
         if (!list) return;
         const selection = doc.getSelection();
         stabilizeBoundaries(list, selection);
-        if (drag.current === undefined) clampOverlayEndpoint(list, selection);
+        if (drag.current === undefined) clampOverlayEndpoint(list, selection, true);
       },
       { ...capture, passive: true }
     );
