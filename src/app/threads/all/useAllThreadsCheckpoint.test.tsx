@@ -819,7 +819,9 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
     })
   );
   await waitFor(async () => expect((await savedRow())?.replyCount).toBe(1));
-  expect((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))?.unsigned).toMatchObject(bundle(4, removed));
+  expect((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))?.unsigned).toMatchObject(
+    bundle(4, removed)
+  );
   expect.soft(await savedRow()).toMatchObject({ replyId: '$survivor', activity: 200 });
   view.unmount();
   const cold = setup();

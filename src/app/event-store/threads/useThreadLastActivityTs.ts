@@ -98,7 +98,9 @@ export const getThreadLastActivityTs = (
   ].filter(
     (event): event is MatrixEvent =>
       !!event &&
-      (evidence?.through === undefined || event.status !== null || event.getTs() <= evidence.through) &&
+      (evidence?.through === undefined ||
+        event.status !== null ||
+        event.getTs() <= evidence.through) &&
       isVisibleThreadReplyEvent(event, room)
   );
   const trackedEvents = [...replies, rootEvent];
