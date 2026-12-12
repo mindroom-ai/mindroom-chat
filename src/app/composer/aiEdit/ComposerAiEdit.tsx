@@ -1,7 +1,6 @@
 import {
   useCallback,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -26,6 +25,7 @@ import * as css from './ComposerAiEdit.css';
 type AiEdit = ReturnType<typeof useComposerAiEdit>;
 const keepSelection = (event: { preventDefault(): void }) => event.preventDefault();
 const selectionPress = { onPointerDown: keepSelection, onMouseDown: keepSelection };
+const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 function SelectionActions({ ai }: { ai: AiEdit }) {
@@ -345,60 +345,24 @@ function Review({
   );
 }
 
-// Both placements use the same refs. Capture focus before removal, then restore it only
-// if the replacement action mounts and nothing else (such as the editor) has focus.
-function statusActionRef(autoFocus = false, ref?: RefObject<HTMLButtonElement | null>) {
-  let restoreFocus = false;
-  return (node: HTMLButtonElement | null) => {
-    if (!node) return undefined;
-    const doc = node.ownerDocument;
-    if (ref) ref.current = node;
-    if (autoFocus) node.focus();
-    else if (restoreFocus && doc.activeElement === doc.body) node.focus({ preventScroll: true });
-    autoFocus = false;
-    return () => {
-      restoreFocus = doc.activeElement === node;
-      if (ref) ref.current = null;
-    };
-  };
-}
-
-export function useAiEditStatusActions(panel: AiEdit['panel']) {
-  const kind = panel?.kind;
-  const hasRetry = panel?.kind === 'error' && Boolean(panel.retry);
-  return useMemo(() => {
-    const cancel: RefObject<HTMLButtonElement | null> = { current: null };
-    return {
-      cancel: statusActionRef(false, cancel),
-      focusCancel: () => cancel.current?.focus(),
-      apply: statusActionRef(kind === 'listening'),
-      retry: hasRetry ? statusActionRef() : undefined,
-    };
-  }, [kind, hasRetry]);
-}
-
 export function ComposerAiEdit({
   ai,
   phone,
   floating = false,
-  statusActions,
 }: {
   ai: AiEdit;
   phone: boolean;
   floating?: boolean;
-  statusActions: ReturnType<typeof useAiEditStatusActions>;
 }) {
   const { t } = useTranslation();
   const prompt = useRef<HTMLInputElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const focusPrompt = useCallback((node: HTMLInputElement | null) => {
     prompt.current = node;
-    node?.focus();
+    focusInput(node);
   }, []);
   const { panel } = ai;
-  if (!panel) return null;
-  // Keep status out of the editor's flow while a phone selection can still be live.
-  const floats = phone && 'fromSelectionPill' in panel && panel.fromSelectionPill;
-  if (floating !== floats) return null;
+  if (!panel || floating !== ('floating' in panel && panel.floating)) return null;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
@@ -409,8 +373,8 @@ export function ComposerAiEdit({
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
       className={classNames(
-        floats ? css.PhoneSelection : css.Docked,
-        phone && css.Phone,
+        floating ? css.PhoneSelection : css.Docked,
+        (floating || phone) && css.Phone,
         panel.kind === 'prompt' && css.Prompt
       )}
       role="group"
@@ -512,21 +476,16 @@ export function ComposerAiEdit({
               : t(`composer.aiEdit.${panel.kind}`)}
           </Status>
           <div className={css.Actions}>
-            <button
-              type="button"
-              className={css.GhostPill}
-              ref={statusActions.cancel}
-              onClick={ai.close}
-            >
+            <button type="button" className={css.GhostPill} ref={cancel} onClick={ai.close}>
               {t(panel.kind === 'error' ? 'composer.aiEdit.dismiss' : 'composer.aiEdit.cancel')}
             </button>
             {panel.kind === 'listening' && (
               <button
                 type="button"
                 className={css.PrimaryPill}
-                ref={statusActions.apply}
+                ref={focusInput}
                 onClick={() => {
-                  statusActions.focusCancel();
+                  cancel.current?.focus();
                   ai.applyVoice();
                 }}
               >
@@ -534,12 +493,7 @@ export function ComposerAiEdit({
               </button>
             )}
             {panel.kind === 'error' && panel.retry && (
-              <button
-                type="button"
-                className={css.GhostPill}
-                ref={statusActions.retry}
-                onClick={ai.retry}
-              >
+              <button type="button" className={css.GhostPill} onClick={ai.retry}>
                 {t('composer.aiEdit.retry')}
               </button>
             )}

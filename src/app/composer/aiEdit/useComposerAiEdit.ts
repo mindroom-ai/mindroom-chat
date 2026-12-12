@@ -26,7 +26,7 @@ type StatusPanel =
   | { kind: 'error'; problem: Problem; retry?: 'voice' | 'rewrite'; keepOnDisable?: boolean };
 type Panel =
   | { kind: 'prompt'; selection: boolean; problem?: Validation }
-  | (StatusPanel & { fromSelectionPill: boolean })
+  | (StatusPanel & { floating: boolean })
   | { kind: 'review'; action: Action; selection: boolean; before: string; after: string };
 
 type Job = {
@@ -37,7 +37,7 @@ type Job = {
   batch?: ReturnType<typeof applyAiText>['batch'];
 };
 type Session = {
-  fromSelectionPill: boolean;
+  floating: boolean;
   selection: RangeRef | null;
   controller?: AbortController;
   expected?: Editor['children'];
@@ -52,6 +52,7 @@ export const useComposerAiEdit = ({
   recipientId,
   hidden,
   autocomplete,
+  phone,
   trackSelectionRange = true,
   onOpen,
   transcriber,
@@ -63,6 +64,7 @@ export const useComposerAiEdit = ({
   recipientId?: string;
   hidden: boolean;
   autocomplete: boolean;
+  phone: boolean;
   trackSelectionRange?: boolean;
   onOpen?: () => void;
   transcriber?: () => DictationTranscriber;
@@ -129,7 +131,8 @@ export const useComposerAiEdit = ({
     if (selectionOnly ? !range : !toPlainText(editor.children).trim()) return undefined;
     dispose();
     const session = {
-      fromSelectionPill: source === 'selectionPill',
+      // Keep a phone selection action out of the editor's flow until it applies, even on resize.
+      floating: phone && source === 'selectionPill',
       selection: range ? Editor.rangeRef(editor, range, { affinity: 'inward' }) : null,
     };
     active.current = session;
@@ -143,7 +146,7 @@ export const useComposerAiEdit = ({
     return true;
   };
   const showStatus = (session: Session, status: StatusPanel) =>
-    show({ ...status, fromSelectionPill: session.fromSelectionPill });
+    show({ ...status, floating: session.floating });
   const fail = (session: Session, problem: Problem, retry?: 'voice') =>
     showStatus(session, { kind: 'error', problem, retry });
   const validation = (session: Session, problem: Validation) => {
@@ -197,6 +200,8 @@ export const useComposerAiEdit = ({
       const applied = applyAiText(editor, job.range, result.text);
       job.batch = applied.batch;
       session.expected = editor.children;
+      // Review and any subsequent retries stay docked after the first successful apply.
+      session.floating = false;
       show({
         kind: 'review',
         action: job.action,
