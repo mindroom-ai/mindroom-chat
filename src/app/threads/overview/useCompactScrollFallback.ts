@@ -145,14 +145,6 @@ export const useCompactScrollFallback = (
   const latestRowsRef = useRef(rows);
   const rowsInViewRef = useRef<RowsInView>(undefined);
   const layoutRef = useRef<AnchorLayout>(undefined);
-  // A parked Activity disconnects effect lifetimes without discarding refs. Back owns the
-  // first placement on reveal; do not compensate against the pane's departed geometry.
-  useLayoutEffect(
-    () => () => {
-      layoutRef.current = rowsInViewRef.current = undefined;
-    },
-    []
-  );
   // Every commit: a card's thread that loads above the view changes its height without an order
   // change.
   useLayoutEffect(() => {
@@ -164,10 +156,7 @@ export const useCompactScrollFallback = (
     }
     const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
     const before = rowsInViewRef.current;
-    const viewTop = view.getBoundingClientRect().top;
-    // A moving viewport can expose a transient layout between commits (e.g. a phone Back
-    // reveal). Its old coordinates are not evidence that cards moved inside the scroller.
-    if (before && view.scrollTop === before.scrollTop && viewTop === before.viewTop) {
+    if (before && view.scrollTop === before.scrollTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
       const anchor = before.anchors
@@ -185,7 +174,14 @@ export const useCompactScrollFallback = (
     layoutRef.current = readAnchorLayout(view, elements);
     rowsInViewRef.current =
       view.scrollTop > 0 && elements.length > 0
-        ? rowsInView(view, layoutRef.current, viewTop, rows, sectionRowKey, getRowId)
+        ? rowsInView(
+            view,
+            layoutRef.current,
+            view.getBoundingClientRect().top,
+            rows,
+            sectionRowKey,
+            getRowId
+          )
         : undefined;
   });
   // The reader's own scrolling moves the rows; the next commit compares from there.
