@@ -312,6 +312,60 @@ it.each(['visible', 'parked'] as const)(
   }
 );
 
+it('keeps a checkpoint-only thread after its preview reply is redacted before listing', async () => {
+  const older = reply('$older', 200, 'Use the clay pot');
+  const latest = reply('$latest', 300, 'Use the wooden planter');
+  await saveRoomEventsToCache(SESSION, ORCHARD, [root().event, older.event, latest.event]);
+  const row = fact('$root', 'Plant the lavender');
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...row,
+      indexed: true,
+      activity: 300,
+      rootTs: 100,
+      replyCount: 2,
+      replyId: '$latest',
+      replyTs: 300,
+      confirmedCount: { eventId: '$latest', ts: 300 },
+      presentation: { ...row.presentation, preview: 'Use the wooden planter' },
+    },
+  ]);
+  await saveLocation({
+    scrollTop: 0,
+    anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }],
+  });
+  const { page, roomById, frames } = setup();
+  const { unmount } = render(page(false));
+  expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
+    badge: '2',
+    preview: 'Use the wooden planter',
+  });
+  expect(roomById.get(ORCHARD)?.getThread('$root')).toBeFalsy();
+  frames.length = 0;
+  await act(async () => {
+    await saveRoomEventsToCache(SESSION, ORCHARD, [
+      {
+        room_id: ORCHARD,
+        event_id: '$redaction',
+        origin_server_ts: 400,
+        sender: latest.getSender(),
+        type: 'm.room.redaction',
+        redacts: '$latest',
+        content: {},
+      },
+    ]);
+  });
+  expect(screen.getByText('Plant the lavender').dataset.badge).toBe('1');
+  expect(screen.getByRole('status').dataset.preview).toBeUndefined();
+  expect(frames.length).toBeGreaterThan(0);
+  expect(new Set(frames)).toEqual(new Set(['Plant the lavender']));
+  unmount();
+
+  render(setup().page(false));
+  expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('1');
+  expect(screen.getByRole('status').dataset.preview).toBeUndefined();
+});
+
 it('drops a deleted checkpoint question from workflow and the next save after listing', async () => {
   const now = Date.now();
   const root = new MatrixEvent({

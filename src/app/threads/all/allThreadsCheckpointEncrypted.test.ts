@@ -1,6 +1,8 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
   ME,
   WRITER,
@@ -102,6 +104,18 @@ it.each(['own reply', 'mention'] as const)(
     });
     const offscreen = read(saved, undefined, undefined).entry!;
     expect(offscreen.isForUser).toBe(kind === 'own reply');
+    expect(cold.getThread('$root')).toBeFalsy();
+    for (const filter of [{ people: [ME] }, { fromTerms: [{ state: 'include' as const, value: 'me' }] }]) {
+      expect(filterAndSortMultiRoomThreads({
+        entries: [offscreen],
+        roomsById: new Map([[ROOM, { name: 'Orchard', room: cold }]]),
+        allowedRoomIds: new Set([ROOM]),
+        filterState: { ...createDefaultThreadFilterState(), ...filter },
+        snoozeNow: 300,
+        hasMindroomAgents: false,
+        viewerUserId: ME,
+      }).orderedKeys).toEqual(kind === 'own reply' ? [offscreen.key] : []);
+    }
     expect(checkpointFact(cold, offscreen, true, saved)).toMatchObject({
       ownReplyId: kind === 'own reply' ? '$reply' : undefined,
     });
