@@ -12,6 +12,7 @@ import {
   RoomEvent,
   RoomStateEvent,
 } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { Activity, useLayoutEffect } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
@@ -393,6 +394,8 @@ it('subtracts a redacted sync reply before the retained count boundary', async (
   const warm = setup();
   const room = warm.roomById.get(ORCHARD)!;
   const stop = keepThreadReplyCounts(warm.mx);
+  const support = Thread.hasServerSideSupport;
+  Thread.setServerSideSupport(FeatureSupport.Stable);
   try {
     const event = root();
     const lastListed = reply('$listed', 150, 'Use the clay pot');
@@ -423,6 +426,7 @@ it('subtracts a redacted sync reply before the retained count boundary', async (
     render(setup().page(false));
     expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('51');
   } finally {
+    Thread.setServerSideSupport(support);
     stop();
   }
 });
