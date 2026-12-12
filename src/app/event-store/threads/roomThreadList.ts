@@ -314,7 +314,9 @@ export const isServerListedThreadRoot = (room: Room, id: string) =>
   !!room.threadsTimelineSets?.[0]?.findEventById(id);
 
 export const hasCompleteServerThreadList = (room: Room) =>
-  Thread.hasServerSideListSupport && !!getAllThreadsLiveTimeline(room) && roomThreadListIsListed(room);
+  Thread.hasServerSideListSupport &&
+  !!getAllThreadsLiveTimeline(room) &&
+  roomThreadListIsListed(room);
 
 const loadRoomThreadsOnce = async (
   room: Room,

@@ -10,7 +10,11 @@ import { useTranslation } from 'react-i18next';
 import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
-import { type ScrollAnchorSnapshot, type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import {
+  type ScrollAnchorSnapshot,
+  type ScrollAnchorMemory,
+  useScrollAnchorMemory,
+} from '../../ui/scrollAnchorMemory';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';

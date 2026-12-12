@@ -14,7 +14,11 @@ vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
 const SESSION = 'orchard-session';
 const ROOM = '!orchard:example.org';
 const ME = '@tester:example.org';
-const message = (id: string, body: string, relation?: Record<string, unknown>): Partial<IEvent> => ({
+const message = (
+  id: string,
+  body: string,
+  relation?: Record<string, unknown>
+): Partial<IEvent> => ({
   room_id: ROOM,
   event_id: id,
   sender: '@grower:example.org',
@@ -25,10 +29,14 @@ const message = (id: string, body: string, relation?: Record<string, unknown>): 
 const open = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   const room = new Room(ROOM, mx, ME);
-  const read = () => readCheckpointWindow(
-    mx, SESSION, new Map([[ROOM, room]]), [{ roomId: ROOM, rootId: '$bench', offset: -8 }],
-    () => ({ id: '$bench', indexed: false, activity: 100, replyId: '$reply' })
-  );
+  const read = () =>
+    readCheckpointWindow(
+      mx,
+      SESSION,
+      new Map([[ROOM, room]]),
+      [{ roomId: ROOM, rootId: '$bench', offset: -8 }],
+      () => ({ id: '$bench', indexed: false, activity: 100, replyId: '$reply' })
+    );
   return { room, read };
 };
 
@@ -57,9 +65,16 @@ it('reads only viewport roots and related previews, without changing the SDK roo
 it('never uses an old plaintext event for an encrypted viewport', async () => {
   const { room, read } = open();
   await saveRoomEventsToCache(SESSION, ROOM, [message('$bench', 'Old potting bench note')]);
-  room.currentState.setStateEvents([new MatrixEvent({
-    room_id: ROOM, event_id: '$encryption', sender: ME, origin_server_ts: 200,
-    type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' },
-  })]);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ROOM,
+      event_id: '$encryption',
+      sender: ME,
+      origin_server_ts: 200,
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
   expect((await read()).size).toBe(0);
 });

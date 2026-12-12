@@ -12,7 +12,11 @@ import {
   scrubAllThreadsPlaintext,
   type AllThreadsFact,
 } from './cacheStoreAllThreads';
-import { captureCacheStoreWriteLease, resetCacheStoreForTesting, revokeCacheStoreWrites } from './cacheStoreDb';
+import {
+  captureCacheStoreWriteLease,
+  resetCacheStoreForTesting,
+  revokeCacheStoreWrites,
+} from './cacheStoreDb';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
 import { deleteRoomEventsFromCache, saveRoomEventsToCache } from './cacheStoreEvents';
 import { readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
@@ -26,15 +30,26 @@ const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
 const GATE = 'Invented gate plans';
 const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
-  id, indexed, activity: 50,
+  id,
+  indexed,
+  activity: 50,
   presentation: {
-    rootTs: 10, replyCount: indexed ? 2 : 0, messageCount: indexed ? 2 : 0,
-    unread: indexed, involved: true, forUser: indexed,
-    participants: [], people: [], repliers: [], title: GATE, preview: 'Paint the gate green',
+    rootTs: 10,
+    replyCount: indexed ? 2 : 0,
+    messageCount: indexed ? 2 : 0,
+    unread: indexed,
+    involved: true,
+    forUser: indexed,
+    participants: [],
+    people: [],
+    repliers: [],
+    title: GATE,
+    preview: 'Paint the gate green',
     sources: indexed ? ['$reply', '$edit'] : [],
   },
 });
-const save = (roomId: string, ...facts: AllThreadsFact[]) => saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, roomId), facts);
+const save = (roomId: string, ...facts: AllThreadsFact[]) =>
+  saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, roomId), facts);
 const load = (...ids: string[]) => loadAllThreadsCheckpoint(SESSION, ids);
 
 beforeEach(() => {
@@ -49,8 +64,14 @@ afterEach(() => {
 describe('All threads checkpoint', () => {
   it('loads selected room facts and text-free location in one session, preserving provenance', async () => {
     await Promise.all([save(ORCHARD, fact()), save(GARDEN, fact('$bench', false))]);
-    const location = { scrollTop: 527, anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -12 }] };
-    await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), location);
+    const location = {
+      scrollTop: 527,
+      anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -12 }],
+    };
+    await saveAllThreadsLocation(
+      captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM),
+      location
+    );
     const { facts, location: loaded } = await load(GARDEN, '!absent:example.org');
     expect([...facts]).toEqual([[GARDEN, [fact('$bench', false)]]]);
     expect(loaded).toEqual(location);
@@ -61,22 +82,37 @@ describe('All threads checkpoint', () => {
     const position = {
       scrollTop: 0,
       anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -8, hidden: GATE }],
-      columns: { left: -72, panels: [{ id: 'needsYou', top: 910, limit: 80, note: GATE }, { id: GATE, top: 1 }] },
+      columns: {
+        left: -72,
+        panels: [
+          { id: 'needsYou', top: 910, limit: 80, note: GATE },
+          { id: GATE, top: 1 },
+        ],
+      },
     };
-    await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), position);
+    await saveAllThreadsLocation(
+      captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM),
+      position
+    );
     expect((await load(GARDEN)).location).toEqual({
       scrollTop: 0,
       anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -8 }],
       columns: { left: -72, panels: [{ id: 'needsYou', top: 910, limit: 80 }] },
     });
-    expect(JSON.stringify(await readMetaRecord(SESSION, ALL_THREADS_LOCATION_ROOM, SCOPE))).not.toContain(GATE);
+    expect(
+      JSON.stringify(await readMetaRecord(SESSION, ALL_THREADS_LOCATION_ROOM, SCOPE))
+    ).not.toContain(GATE);
   });
 
   it('ignores incompatible identity and schema, and falls back with no storage', async () => {
-    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => store.put({
-      metaKey: buildMetaKey(ORCHARD, SCOPE), roomId: GARDEN, scope: SCOPE,
-      allThreads: { v: 2, facts: [fact()] },
-    }));
+    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+      store.put({
+        metaKey: buildMetaKey(ORCHARD, SCOPE),
+        roomId: GARDEN,
+        scope: SCOPE,
+        allThreads: { v: 2, facts: [fact()] },
+      })
+    );
     expect((await load(ORCHARD)).facts.size).toBe(0);
     vi.stubGlobal('indexedDB', undefined);
     expect((await loadAllThreadsCheckpoint('no-idb', [ORCHARD])).facts.size).toBe(0);
@@ -100,10 +136,17 @@ describe('All threads checkpoint', () => {
   it('removes facts whose root, reply or edit incurred a cache redaction or removal', async () => {
     await save(ORCHARD, fact(), fact('$bench', false), fact('$path', false));
     const stale = captureAllThreadsWriteLease(SESSION, ORCHARD);
-    await saveRoomEventsToCache(SESSION, ORCHARD, [{
-      event_id: '$redaction', room_id: ORCHARD, type: 'm.room.redaction',
-      sender: '@reader:example.org', origin_server_ts: 200, redacts: '$edit', content: {},
-    }]);
+    await saveRoomEventsToCache(SESSION, ORCHARD, [
+      {
+        event_id: '$redaction',
+        room_id: ORCHARD,
+        type: 'm.room.redaction',
+        sender: '@reader:example.org',
+        origin_server_ts: 200,
+        redacts: '$edit',
+        content: {},
+      },
+    ]);
     expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
     await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench']);
     expect((await load(ORCHARD)).facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$path']);
@@ -111,17 +154,24 @@ describe('All threads checkpoint', () => {
 
   it('writes only pointers to encrypted rooms and scrubs a plaintext checkpoint on transition', async () => {
     let encrypted = false;
-    const unregister = registerEncryptedRoomCheck(SESSION, (roomId) => roomId === ORCHARD && encrypted);
+    const unregister = registerEncryptedRoomCheck(
+      SESSION,
+      (roomId) => roomId === ORCHARD && encrypted
+    );
     try {
       await save(ORCHARD, fact());
       expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).toContain(GATE);
       encrypted = true;
-      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([{ id: '$gate', indexed: true, activity: 50 }]);
+      expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([
+        { id: '$gate', indexed: true, activity: 50 },
+      ]);
       await scrubAllThreadsPlaintext(SESSION, ORCHARD);
       const read = () => readMetaRecord(SESSION, ORCHARD, SCOPE);
       expect(JSON.stringify(await read())).not.toContain(GATE);
       await save(ORCHARD, fact('$branch'));
-      expect((await read())?.allThreads?.facts).toEqual([{ id: '$branch', indexed: true, activity: 50 }]);
+      expect((await read())?.allThreads?.facts).toEqual([
+        { id: '$branch', indexed: true, activity: 50 },
+      ]);
       reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
       expect(await save(ORCHARD, fact())).toBe(false);
     } finally {

@@ -100,7 +100,12 @@ const mount = (
   act(() =>
     root.render(
       <Provider store={store}>
-        <Probe allPages={allPages} explicitRoomIds={explicitRoomIds} mode={mode} priority={priority} />
+        <Probe
+          allPages={allPages}
+          explicitRoomIds={explicitRoomIds}
+          mode={mode}
+          priority={priority}
+        />
       </Provider>
     )
   );
@@ -252,7 +257,6 @@ it('cancels the background pacing timer when the feature unmounts', async () => 
   expect(vi.getTimerCount()).toBe(0);
   expect(loads).toHaveLength(1);
 });
-
 
 it('gives the saved viewport and every first page a turn before going deeper', async () => {
   mount(['!a', '!b', '!c', '!d'], true, undefined, 'all-threads', ['!d']);

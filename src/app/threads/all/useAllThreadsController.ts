@@ -155,21 +155,42 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const liveEntries = useMemo(
     () =>
       measureDeepTracePhase('spaceThreads.collect', () =>
-        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, global ? undefined : ignoredUsersSet)
+        mergeMultiRoomThreadEntries(
+          indexSnapshot.entries,
+          standalone,
+          roomById,
+          global ? undefined : ignoredUsersSet
+        )
       ),
     [global, ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
   );
   const checkpoint = useAllThreadsCheckpoint({
-    mx, roomById, live: liveEntries, indexed: indexSnapshot.entries, paused, global,
-    scrollMemory, scopeKey, roomsVersion: metaVersion,
+    mx,
+    roomById,
+    live: liveEntries,
+    indexed: indexSnapshot.entries,
+    paused,
+    global,
+    scrollMemory,
+    scopeKey,
+    roomsVersion: metaVersion,
   });
-  const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !paused && checkpoint.ready,
-    global ? 'all-threads' : 'foreground', checkpoint.priority, checkpoint.onListed);
-  const mergedEntries = useMemo(() =>
-    global && ignoredUsersSet.size
-      ? checkpoint.entries.filter((entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId))
-      : checkpoint.entries,
-    [checkpoint.entries, global, ignoredUsersSet],
+  const threadListsSettled = useJoinedRoomThreadLists(
+    true,
+    orderedRoomIds,
+    !paused && checkpoint.ready,
+    global ? 'all-threads' : 'foreground',
+    checkpoint.priority,
+    checkpoint.onListed
+  );
+  const mergedEntries = useMemo(
+    () =>
+      global && ignoredUsersSet.size
+        ? checkpoint.entries.filter(
+            (entry) => !entry.rootSenderId || !ignoredUsersSet.has(entry.rootSenderId)
+          )
+        : checkpoint.entries,
+    [checkpoint.entries, global, ignoredUsersSet]
   );
   const triggers = useAllRoomTriggers(!paused);
   const snoozeNow = useSnoozeNow(

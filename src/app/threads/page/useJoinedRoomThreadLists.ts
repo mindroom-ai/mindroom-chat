@@ -109,7 +109,9 @@ export const useJoinedRoomThreadLists = (
           try {
             // Leave at first progress without waiting for a single-room subscriber's deep load.
             await Promise.race([
-              new Promise<void>((resolve) => page.signal.addEventListener('abort', () => resolve(), { once: true })),
+              new Promise<void>((resolve) =>
+                page.signal.addEventListener('abort', () => resolve(), { once: true })
+              ),
               loadRoomThreads(room, abort, page.signal),
             ]);
           } catch {
@@ -122,7 +124,9 @@ export const useJoinedRoomThreadLists = (
         };
         await Promise.all(Array.from({ length: PARALLEL_ROOMS }, firstNext));
       }
-      await Promise.all(Array.from({ length: background ? 1 : PARALLEL_ROOMS }, () => listNext(waiting)));
+      await Promise.all(
+        Array.from({ length: background ? 1 : PARALLEL_ROOMS }, () => listNext(waiting))
+      );
     };
     if (allPages) {
       // A refused list can finish without being listed. Settle this visit without changing

@@ -1,6 +1,11 @@
 import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { captureScrollAnchors, type ColumnViewport, type ScrollAnchorMemory, type ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
+import {
+  captureScrollAnchors,
+  type ColumnViewport,
+  type ScrollAnchorMemory,
+  type ScrollAnchorSnapshot,
+} from '../../ui/scrollAnchorMemory';
 import {
   compactCardNavigation,
   findCompactCard,
@@ -12,7 +17,11 @@ import {
   COMPACT_COLUMN_INITIAL_CARDS,
   getVisibleColumnCardIds,
 } from './compactColumnsLayout';
-import { COMPACT_THREAD_SECTION_ORDER, type CompactThreadSection, type CompactThreadSectionId } from './compactThreadSections';
+import {
+  COMPACT_THREAD_SECTION_ORDER,
+  type CompactThreadSection,
+  type CompactThreadSectionId,
+} from './compactThreadSections';
 import { useCompactFocusRecovery } from './useCompactFocusRecovery';
 
 type ScopeColumnsMemory = {
@@ -40,7 +49,11 @@ const getScopeColumnsMemory = (
 };
 
 /** Set only the existing board memory, before the first populated mount. */
-export const seedCompactColumnsPosition = (memory: ScrollAnchorMemory, scopeKey: string, position: ColumnViewport) => {
+export const seedCompactColumnsPosition = (
+  memory: ScrollAnchorMemory,
+  scopeKey: string,
+  position: ColumnViewport
+) => {
   const scope = getScopeColumnsMemory(memory, scopeKey);
   if (scope.scrollLeft !== undefined || scope.scrollTops.size || scope.limits.size) return false;
   scope.scrollLeft = position.left;
@@ -48,7 +61,8 @@ export const seedCompactColumnsPosition = (memory: ScrollAnchorMemory, scopeKey:
     const id = COMPACT_THREAD_SECTION_ORDER.find((section) => section === panel.id);
     if (!id) continue;
     scope.scrollTops.set(id, panel.top);
-    if (panel.limit && panel.limit > COMPACT_COLUMN_INITIAL_CARDS) scope.limits.set(id, panel.limit);
+    if (panel.limit && panel.limit > COMPACT_COLUMN_INITIAL_CARDS)
+      scope.limits.set(id, panel.limit);
   }
   return true;
 };
@@ -207,11 +221,14 @@ export const useCompactColumnsBoard = ({
         const anchors: ScrollAnchorSnapshot['anchors'] = [];
         const panels: ColumnViewport['panels'] = [];
         for (const body of bodies) {
-          const id = COMPACT_THREAD_SECTION_ORDER.find((section) => section === body.dataset.compactColumnBody);
+          const id = COMPACT_THREAD_SECTION_ORDER.find(
+            (section) => section === body.dataset.compactColumnBody
+          );
           if (!id) continue;
           panels.push({ id, top: body.scrollTop, limit: limits.get(id) });
           const rect = body.getBoundingClientRect();
-          if (rect.right > left && rect.left < right) anchors.push(...captureScrollAnchors(body, getRowId).anchors);
+          if (rect.right > left && rect.left < right)
+            anchors.push(...captureScrollAnchors(body, getRowId).anchors);
         }
         onViewport({ scrollTop: 0, anchors, columns: { left: board.scrollLeft, panels } });
       });

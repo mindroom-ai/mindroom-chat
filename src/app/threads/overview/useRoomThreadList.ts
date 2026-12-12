@@ -1,10 +1,4 @@
-import {
-  MatrixEvent,
-  Room,
-  RoomEvent,
-  type RoomEventHandlerMap,
-  type Thread,
-} from 'matrix-js-sdk';
+import { MatrixEvent, Room, RoomEvent, type RoomEventHandlerMap, type Thread } from 'matrix-js-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelRoomThreadListUpdate,
@@ -33,7 +27,11 @@ import {
   keepHeldThreadSummaries,
   readOnlyEventMapper,
 } from '../../event-store/sdk/readOnlyEventMapper';
-import { getRootRevision, getSavedRootRevisions, persistThreadListRoot } from './threadRootPersistence';
+import {
+  getRootRevision,
+  getSavedRootRevisions,
+  persistThreadListRoot,
+} from './threadRootPersistence';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 
 /**

@@ -37,7 +37,11 @@ function recordFrames(selector: string) {
   Object.assign(window, { reopenFrames: frames });
   const sample = () => {
     const list = document.querySelector(selector);
-    if (list && getComputedStyle(list).opacity !== '0' && getComputedStyle(list).visibility === 'visible') {
+    if (
+      list &&
+      getComputedStyle(list).opacity !== '0' &&
+      getComputedStyle(list).visibility === 'visible'
+    ) {
       const { top, bottom } = list.getBoundingClientRect();
       const cards = [...list.querySelectorAll<HTMLElement>('[data-thread-root-id]')].filter(
         (card) => {
@@ -50,9 +54,14 @@ function recordFrames(selector: string) {
           count: list.getAttribute('data-compact-card-count'),
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
-          badges: cards.map((card) => [card.dataset.threadUnread, card.dataset.attentionState,
-            !!card.querySelector('[data-compact-card-resolved-badge]'),
-            card.querySelector('[data-space-thread-room-badge]')?.textContent].join(':')),
+          badges: cards.map((card) =>
+            [
+              card.dataset.threadUnread,
+              card.dataset.attentionState,
+              !!card.querySelector('[data-compact-card-resolved-badge]'),
+              card.querySelector('[data-space-thread-room-badge]')?.textContent,
+            ].join(':')
+          ),
           sections: [...list.querySelectorAll('[data-compact-section]')].map(
             (section) => `${section.getAttribute('data-compact-section')}:${section.textContent}`
           ),
@@ -91,12 +100,19 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   const reader = await registerDisposableUser(`reopen_reader_${Date.now().toString(36)}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'orchard');
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
-    method: 'PUT', accessToken: agent.accessToken, body: JSON.stringify({ displayname: 'Orchard Helper' }),
+    method: 'PUT',
+    accessToken: agent.accessToken,
+    body: JSON.stringify({ displayname: 'Orchard Helper' }),
   });
-  const tag = (roomId: string, rootId: string, name: string) => sendStateEvent(
-    HOMESERVER, reader.accessToken, roomId, 'com.mindroom.thread.tags', JSON.stringify([rootId, name]),
-    { set_by: reader.userId, set_at: new Date().toISOString() },
-  );
+  const tag = (roomId: string, rootId: string, name: string) =>
+    sendStateEvent(
+      HOMESERVER,
+      reader.accessToken,
+      roomId,
+      'com.mindroom.thread.tags',
+      JSON.stringify([rootId, name]),
+      { set_by: reader.userId, set_at: new Date().toISOString() }
+    );
   const fixtures = new Map<string, { roomId: string; title: string }>();
   const send = (roomId: string, body: string, rootId?: string) =>
     sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
@@ -114,7 +130,10 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   const rooms = await Promise.all(
     REPLIES.map(async (size, roomIndex) => {
       const roomName = ['Orchard Workshop', 'Meadow Workshop'][roomIndex]!;
-      const roomId = await createPrivateRoom(HOMESERVER, reader.accessToken, { name: roomName, invite: [agent.userId] });
+      const roomId = await createPrivateRoom(HOMESERVER, reader.accessToken, {
+        name: roomName,
+        invite: [agent.userId],
+      });
       await joinRoom(HOMESERVER, agent.accessToken, roomId);
       await Promise.all(
         Array.from({ length: size }, async (_, index) => {
@@ -133,7 +152,10 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   );
 
   await page.addInitScript((userId) => {
-    localStorage.setItem(`compactRoomSections:${userId}`, JSON.stringify({ v: 3, on: true, folded: [] }));
+    localStorage.setItem(
+      `compactRoomSections:${userId}`,
+      JSON.stringify({ v: 3, on: true, folded: [] })
+    );
   }, reader.userId);
   await page.goto('/threads/');
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
@@ -142,7 +164,9 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   await expect(list).toHaveAttribute('data-compact-card-count', String(TOTAL), { timeout: 60_000 });
   await expect(list.locator('[data-compact-section="done"]')).toHaveText(/Done · 4/);
   await page.evaluate(recordFrames, LIST);
-  await list.evaluate((view) => { view.scrollTop = 2500; });
+  await list.evaluate((view) => {
+    view.scrollTop = 2500;
+  });
   await expect.poll(async () => (await readFrames(page)).at(-1)?.cards[0]).toContain('planting');
   // Includes SDK sync-store's normal save delay and the continuous viewport checkpoint.
   await page.waitForTimeout(2_000);
@@ -151,7 +175,8 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   expect(warm.scrollTop).toBeGreaterThan(2000);
   await shot(page, 'warm');
   const savedPosition = await page.evaluate(async () => {
-    const { name } = (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
+    const { name } =
+      (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
     if (!name) return undefined;
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const open = indexedDB.open(name);
@@ -160,29 +185,51 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     });
     try {
       return await new Promise<unknown>((resolve, reject) => {
-        const read = db.transaction('meta').objectStore('meta').get('__allThreadsLocation|__allThreads');
+        const read = db
+          .transaction('meta')
+          .objectStore('meta')
+          .get('__allThreadsLocation|__allThreads');
         read.onsuccess = () => resolve(read.result as unknown);
         read.onerror = () => reject(read.error);
       });
-    } finally { db.close(); }
+    } finally {
+      db.close();
+    }
   });
-  await test.info().attach('saved-position', { body: JSON.stringify(savedPosition ?? null), contentType: 'application/json' });
+  await test
+    .info()
+    .attach('saved-position', {
+      body: JSON.stringify(savedPosition ?? null),
+      contentType: 'application/json',
+    });
   await page.close();
 
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  await context.route((url) => url.origin === HOMESERVER && url.pathname.startsWith('/_matrix/'), async (route) => {
-    await held;
-    await route.continue().catch(() => undefined);
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
+  await context.route(
+    (url) => url.origin === HOMESERVER && url.pathname.startsWith('/_matrix/'),
+    async (route) => {
+      await held;
+      await route.continue().catch(() => undefined);
+    }
+  );
   try {
     const cold = await context.newPage();
     await cold.addInitScript(recordFrames, LIST);
     await cold.goto('/threads/');
-    await expect.poll(async () => (await readFrames(cold)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect
+      .poll(async () => (await readFrames(cold)).length, { timeout: 15_000 })
+      .toBeGreaterThan(0);
     const first = (await readFrames(cold))[0]!;
     await shot(cold, 'cold');
-    await test.info().attach('first-frame', { body: JSON.stringify({ warm, first }, null, 2), contentType: 'application/json' });
+    await test
+      .info()
+      .attach('first-frame', {
+        body: JSON.stringify({ warm, first }, null, 2),
+        contentType: 'application/json',
+      });
     expect(first.scrollTop, `saved offset near ${warm.scrollTop}`).toBeGreaterThan(2000);
     expect(first.count).toBe(warm.count);
     expect(first.keys).toEqual(warm.keys);
@@ -192,21 +239,40 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     expect(Math.abs(first.offset - warm.offset)).toBeLessThanOrEqual(2);
     const target = warm.keys[3]!;
     await cold.locator(`[data-thread-root-id="${target}"]`).tap();
-    await expect(cold.locator('[data-thread-context-root-title]')).toHaveText(fixtures.get(target)!.title);
+    await expect(cold.locator('[data-thread-context-root-title]')).toHaveText(
+      fixtures.get(target)!.title
+    );
     await shot(cold, 'offline-thread');
     await cold.locator('[data-thread-context-banner]').getByRole('button', { name: 'Back' }).tap();
     await expect(cold).toHaveURL(/\/threads\//);
     await expect(cold.locator(LIST)).toBeVisible();
-    await cold.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await cold.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done()))
+        )
+    );
     const returned = (await readFrames(cold)).at(-1)!;
-    await test.info().attach('offline-return', { body: JSON.stringify(returned, null, 2), contentType: 'application/json' });
-    const replied = cold.waitForResponse((response) => response.url().includes('/threads?') && response.ok());
+    await test
+      .info()
+      .attach('offline-return', {
+        body: JSON.stringify(returned, null, 2),
+        contentType: 'application/json',
+      });
+    const replied = cold.waitForResponse(
+      (response) => response.url().includes('/threads?') && response.ok()
+    );
     release();
     await replied;
     await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL));
     await cold.waitForTimeout(2_000);
     const frames = await readFrames(cold);
-    await test.info().attach('frame-transitions', { body: JSON.stringify({ warm, frames }, null, 2), contentType: 'application/json' });
+    await test
+      .info()
+      .attach('frame-transitions', {
+        body: JSON.stringify({ warm, frames }, null, 2),
+        contentType: 'application/json',
+      });
     expect([...new Set(frames.map(({ count }) => count))]).toEqual([warm.count]);
     expect(frames.at(-1)?.keys).toEqual(returned.keys);
     expect(frames.at(-1)?.sections).toEqual(returned.sections);
@@ -216,8 +282,12 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
     await expect(cold.locator(`${LIST} [data-compact-section="done"]`)).toHaveText(/Done · 5/);
     await send(rooms[0]!, 'New orchard notebook for tomorrow');
     await expect(cold.locator(LIST)).toHaveAttribute('data-compact-card-count', String(TOTAL + 1));
-    await cold.locator(LIST).evaluate((view) => { view.scrollTop = 0; });
-    await expect(cold.getByText('New orchard notebook for tomorrow', { exact: true })).toBeVisible();
+    await cold.locator(LIST).evaluate((view) => {
+      view.scrollTop = 0;
+    });
+    await expect(
+      cold.getByText('New orchard notebook for tomorrow', { exact: true })
+    ).toBeVisible();
     await shot(cold, 'changed-refresh');
   } finally {
     release();

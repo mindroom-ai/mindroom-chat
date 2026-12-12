@@ -10,7 +10,10 @@ const savedRootRevisions = new WeakMap<
 >();
 
 /** Root revisions saved under the room's cache write lease; a cleared room cache starts over. */
-export const getSavedRootRevisions = (room: Room, isCurrent: () => boolean): Map<string, number> => {
+export const getSavedRootRevisions = (
+  room: Room,
+  isCurrent: () => boolean
+): Map<string, number> => {
   const saved = savedRootRevisions.get(room);
   if (saved?.isCurrent()) return saved.revisions;
   const revisions = new Map<string, number>();
@@ -53,16 +56,20 @@ export const persistThreadListRoot = (
   threadId: string,
   rootEvent: MatrixEvent,
   mapper: (raw: IEvent) => MatrixEvent,
-  saved = getSavedRootRevisions(room, persist.isCurrent),
+  saved = getSavedRootRevisions(room, persist.isCurrent)
 ) => {
   if (!persist.isCurrent()) return;
   const revision = getRootRevision(room, rootEvent);
   if (saved.get(threadId) === revision) return;
   saved.set(threadId, revision);
   const latest = getSummaryLatestEvent(rootEvent.event);
-  const reply = latest && (!latest.room_id || latest.room_id === room.roomId)
-    ? mapper({ ...latest, room_id: room.roomId } as IEvent) : undefined;
-  const replies = reply && isVisibleThreadReplyEvent(reply, room) && reply.threadRootId === threadId
-    ? [reply] : [];
+  const reply =
+    latest && (!latest.room_id || latest.room_id === room.roomId)
+      ? mapper({ ...latest, room_id: room.roomId } as IEvent)
+      : undefined;
+  const replies =
+    reply && isVisibleThreadReplyEvent(reply, room) && reply.threadRootId === threadId
+      ? [reply]
+      : [];
   persist.persistThreadEventCache(threadId, replies, rootEvent);
 };

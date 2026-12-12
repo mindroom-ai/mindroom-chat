@@ -1034,7 +1034,8 @@ const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise
 };
 
 type RoomDelete =
-  { keys: string[]; ids: string[]; settle: () => void } | { eventId: string; settle: (scopes: string[]) => void };
+  | { keys: string[]; ids: string[]; settle: () => void }
+  | { eventId: string; settle: (scopes: string[]) => void };
 type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
@@ -1094,7 +1095,13 @@ const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoom
           }
         }
         // eslint-disable-next-line no-await-in-loop
-        scopes = await runRoomDeleteBatchTxn(db, roomId, scopedKeys, Array.from(eventIds), affectedIds);
+        scopes = await runRoomDeleteBatchTxn(
+          db,
+          roomId,
+          scopedKeys,
+          Array.from(eventIds),
+          affectedIds
+        );
       }
     } catch {
       // Best-effort redaction cleanup: settle waiters and keep draining other rooms.
@@ -1177,7 +1184,9 @@ const deleteScopedEventsFromCache = (
 ): Promise<void> => {
   if (eventIds.length === 0) return Promise.resolve();
   const keys = eventIds.map((id) => buildEventCacheKey(roomId, scope, id));
-  return new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { keys, ids: eventIds, settle }));
+  return new Promise((settle) =>
+    enqueueRoomDelete(sessionId, roomId, { keys, ids: eventIds, settle })
+  );
 };
 
 export const deleteRoomEventsFromCache = (

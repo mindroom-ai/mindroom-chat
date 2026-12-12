@@ -1,4 +1,4 @@
-import type { AllThreadsFact, AllThreadsLocation } from "./cacheStoreAllThreads";
+import type { AllThreadsFact, AllThreadsLocation } from './cacheStoreAllThreads';
 import type { IEvent } from 'matrix-js-sdk';
 import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 

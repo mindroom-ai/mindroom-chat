@@ -126,8 +126,12 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
           }
         : threadRecord;
     const liveRoot = getThreadRootCandidate(room, entry.threadRootId);
-    const localRoot = !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined;
-    const rootEvent = liveRoot && (!isUnreadableYet(liveRoot) || liveRoot.isRedacted()) ? liveRoot : localRoot ?? liveRoot;
+    const localRoot =
+      !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined;
+    const rootEvent =
+      liveRoot && (!isUnreadableYet(liveRoot) || liveRoot.isRedacted())
+        ? liveRoot
+        : (localRoot ?? liveRoot);
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,
