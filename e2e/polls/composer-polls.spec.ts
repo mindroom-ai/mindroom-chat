@@ -50,21 +50,20 @@ test('desktop composer creates a poll, records a vote, shows voters, and retract
   const question = `Choose a meetup spot ${RUN}`;
   const card = await fillPollEditor(page, question, ['Riverside park', 'Corner cafe']);
 
-  await card.getByRole('radio').filter({ hasText: 'Riverside park' }).click();
-  await expect(card.getByText('1 vote').first()).toBeVisible();
-  await card.getByRole('radio').filter({ hasText: 'Corner cafe' }).click();
-  await expect(card.getByRole('radio').filter({ hasText: 'Riverside park' })).toHaveAttribute(
-    'aria-checked',
-    'false'
-  );
-  await expect(card.getByText('1 vote').first()).toBeVisible();
+  const riverside = card.getByRole('radio', { name: 'Riverside park' });
+  const cafe = card.getByRole('radio', { name: 'Corner cafe' });
+  await riverside.click();
+  await expect(riverside).toHaveAccessibleDescription('1 vote · 100%');
+  await cafe.click();
+  await expect(riverside).toHaveAttribute('aria-checked', 'false');
+  await expect(cafe).toHaveAttribute('aria-checked', 'true');
+  await expect(cafe).toHaveAccessibleDescription('1 vote · 100%');
   await card.getByRole('button', { name: 'View voters' }).click();
-  await expect(card.locator('[aria-label="View voters"]')).toContainText('Riverside park');
+  await expect(card.getByRole('region', { name: 'View voters' })).toContainText('Corner cafe');
   await card.getByRole('button', { name: 'Remove vote' }).click();
-  await expect(card.getByRole('radio').filter({ hasText: 'Riverside park' })).toHaveAttribute(
-    'aria-checked',
-    'false'
-  );
+  await expect(cafe).toHaveAttribute('aria-checked', 'false');
+  await expect(cafe).toHaveAccessibleDescription('0 votes · 0%');
+  await expect(riverside).toHaveAttribute('aria-checked', 'false');
   await expect(composer).toBeVisible();
 });
 

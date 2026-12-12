@@ -8,14 +8,6 @@ import type { PollDraft } from '../../event-store/polls/pollTypes';
 vi.mock('../../ui/Modal500', () => ({
   Modal500: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
 }));
-vi.mock('../../ui/DialogChrome', () => ({
-  DialogCloseButton: ({ label, onClick }: { label: string; onClick: () => void }) => (
-    <button type="button" aria-label={label} onClick={onClick}>
-      Close
-    </button>
-  ),
-  SheetScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-}));
 
 const initial: PollDraft = {
   question: 'Which environment?',
@@ -85,6 +77,28 @@ describe('PollEditorDialog', () => {
     await act(async () => create?.click());
     expect(onSubmit).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('unique');
+  });
+
+  it('keeps the scroll viewport tabbable while submission disables the form controls', async () => {
+    let finishSubmission: () => void = () => undefined;
+    const submission = new Promise<void>((resolve) => {
+      finishSubmission = resolve;
+    });
+    const onSubmit = vi.fn(() => submission);
+    act(() =>
+      root.render(
+        <PollEditorDialog mode="edit" initial={initial} onSubmit={onSubmit} onClose={vi.fn()} />
+      )
+    );
+    const dialog = container.querySelector('[role="dialog"]');
+    act(() => dialog?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(dialog?.querySelector('button:not(:disabled), input:not(:disabled)')).toBeNull();
+    const scrollViewport = dialog?.querySelector<HTMLElement>('[tabindex="0"]');
+    expect(scrollViewport).toBeInstanceOf(HTMLElement);
+    scrollViewport?.focus();
+    expect(document.activeElement).toBe(scrollViewport);
+    await act(async () => finishSubmission());
   });
 
   it('adds options up to the ten-answer limit', () => {

@@ -2,6 +2,7 @@ import {
   ClientEvent,
   EventType,
   MatrixEventEvent,
+  M_POLL_START,
   RelationsEvent,
   RelationType,
   RoomEvent,
@@ -10,8 +11,10 @@ import {
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { closeClient } from '../../matrix/client/closeClient';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { findPollObserver, observePoll } from './pollHydration';
-import { derivePollResults } from './pollTally';
+import { buildPollEditContent } from './pollProtocol';
+import { canEditPoll, derivePollResults } from './pollTally';
 import {
   alice,
   bob,
@@ -192,6 +195,100 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['hill']));
   closed();
 });
+
+it('rehydrates a mounted poll after a limited sync resets the timeline', async () => {
+  const { mx, room, root } = setupPoll();
+  vi.spyOn(mx, 'fetchRelations')
+    .mockResolvedValueOnce(page([]))
+    .mockResolvedValueOnce(page([vote('$missed-during-gap', bob, 3, ['river'])]));
+  const existingResetListeners = room.listenerCount(RoomEvent.TimelineReset);
+  const close = observePoll(mx, room, pollId, root, vi.fn());
+  const observer = findPollObserver(room, pollId);
+  await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+  expect(observer?.getSnapshot().events).toHaveLength(0);
+
+  room.resetLiveTimeline();
+  await vi.waitFor(() =>
+    expect(observer?.getSnapshot().events.map((candidate) => candidate.getId())).toEqual([
+      '$missed-during-gap',
+    ])
+  );
+  close();
+  await vi.waitFor(() =>
+    expect(room.listenerCount(RoomEvent.TimelineReset)).toBe(existingResetListeners)
+  );
+});
+
+it.each(['undisclosed', 'disclosed'] as const)(
+  'hides results and blocks editing until the latest replacement decrypts to %s',
+  async (kind) => {
+    const { mx, room, root } = setupPoll();
+    const clear = buildPollEditContent(M_POLL_START.name, pollId, { ...draft, kind });
+    const sealed = event({
+      event_id: '$start-edit',
+      sender: alice,
+      origin_server_ts: 3,
+      type: EventType.RoomMessageEncrypted,
+      content: { 'm.relates_to': clear['m.relates_to'], ciphertext: 'sample' },
+    });
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([]));
+    const stopKeepingEdits = keepSyncedEdits(mx);
+    mx.emit(ClientEvent.Event, sealed);
+    const results = (candidateEvents: MatrixEvent[], optimisticEnd = false) =>
+      derivePollResults({
+        // The row can still have the old readable start when the observer first repaints.
+        parsedStart: draft,
+        rootEvent: root,
+        room,
+        viewerId: alice,
+        candidateEvents,
+        optimisticEnd,
+      });
+    const refresh = vi.fn();
+    const close = observePoll(mx, room, pollId, root, refresh);
+    const observer = findPollObserver(room, pollId);
+    try {
+      expect(results([]).showResults).toBe(false);
+      await vi.waitFor(() => expect(observer?.getSnapshot().responsesLoaded).toBe(true));
+      const current = () => results(observer?.getSnapshot().events ?? []);
+      const permission = {
+        rootEvent: root,
+        room,
+        viewerId: alice,
+        responsesLoaded: true,
+        loadFailed: false,
+      };
+      expect(current()).toMatchObject({ showResults: false, undecryptableCount: 1 });
+      expect(canEditPoll({ ...permission, results: current() })).toBe(false);
+      expect(results([], true)).toMatchObject({ isEnded: true, showResults: false });
+      expect(results([end('$confirmed-end', alice, 5)])).toMatchObject({
+        isEnded: true,
+        showResults: true,
+      });
+
+      await sealed.attemptDecryption({
+        decryptEvent: async () => {
+          throw new Error('missing key');
+        },
+      } as never);
+      expect(current().showResults).toBe(false);
+      refresh.mockClear();
+      await sealed.attemptDecryption(
+        {
+          decryptEvent: async () => ({ clearEvent: { type: root.getType(), content: clear } }),
+        } as never,
+        { isRetry: true }
+      );
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      expect(current()).toMatchObject({ showResults: kind === 'disclosed', undecryptableCount: 0 });
+      expect(canEditPoll({ ...permission, results: current() })).toBe(true);
+    } finally {
+      close();
+      stopKeepingEdits();
+    }
+    await vi.waitFor(() => expect(sealed.listenerCount(MatrixEventEvent.Decrypted)).toBe(0));
+  }
+);
 
 it.each(['live', 'history'] as const)(
   'prefers a decrypted vote over a failed %s copy',

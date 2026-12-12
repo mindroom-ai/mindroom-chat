@@ -19,7 +19,13 @@ import {
 } from './pollProtocol';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { isConfirmedPollEvent, referencesPoll } from './pollTally';
+import {
+  collectPollStartEdits,
+  isConfirmedPollEvent,
+  isUnreadablePollEvent,
+  referencesPoll,
+  replacesPollStart,
+} from './pollTally';
 
 type Mutation = { sender: string; answers?: string[]; eventId?: string };
 type Snapshot = {
@@ -48,14 +54,11 @@ export const findPollObserver = (room: Room, pollId: string) => observers.get(ro
 const preferEvent = (current: MatrixEvent | undefined, event: MatrixEvent): MatrixEvent => {
   if (!current || event.isRedacted()) return event;
   if (current.isRedacted() || event.status) return current;
-  const readable =
-    !event.isDecryptionFailure() &&
-    !(event.isEncrypted() && event.getType() === 'm.room.encrypted');
-  return current.status || readable ? event : current;
+  return current.status || !isUnreadablePollEvent(event) ? event : current;
 };
 
 class PollObserver {
-  private readonly listeners = new Map<() => void, () => void>();
+  private readonly listeners = new Map<() => void, { root: MatrixEvent; detach: () => void }>();
   private readonly observedEvents = new Set<MatrixEvent>();
   private readonly collections = new Set<Relations>();
   private readonly events = new Map<string, { event: MatrixEvent; live: boolean }>();
@@ -71,9 +74,11 @@ class PollObserver {
   constructor(
     private mx: MatrixClient,
     private room: Room,
-    private pollId: string
+    private pollId: string,
+    private root: MatrixEvent
   ) {
     room.on(RoomEvent.Timeline, this.onEvent);
+    room.on(RoomEvent.TimelineReset, this.retry);
     room.on(RoomEvent.LocalEchoUpdated, this.onEvent);
     room.on(RoomEvent.Redaction, this.onRedaction);
     room.on(RoomEvent.CurrentStateUpdated, this.refresh);
@@ -91,16 +96,24 @@ class PollObserver {
     };
     this.events.forEach(({ event }) => add(event));
     this.room.relations.getAllChildEventsForEvent(this.pollId).forEach(add);
-    return [...candidates.values()].filter((event) => referencesPoll(event, this.pollId));
+    this.listeners.forEach(({ root }) =>
+      collectPollStartEdits(root, this.room, this.pollId).forEach(add)
+    );
+    return [...candidates.values()].filter(
+      (event) => referencesPoll(event, this.pollId) || this.isStartEdit(event)
+    );
+  }
+
+  private isStartEdit(event: MatrixEvent) {
+    return event.getSender() === this.root.getSender() && replacesPollStart(event, this.pollId);
   }
 
   private remember(event: MatrixEvent, live: boolean) {
     const id = event.getId();
-    if (
-      !id?.startsWith('$') ||
-      !referencesPoll(event, this.pollId) ||
-      !(event.isEncrypted() || isPollRelationEventType(event.getType()))
-    )
+    const isPollResponseOrEnd =
+      referencesPoll(event, this.pollId) &&
+      (event.isEncrypted() || isPollRelationEventType(event.getType()));
+    if (!id?.startsWith('$') || !(isPollResponseOrEnd || (live && this.isStartEdit(event))))
       return undefined;
     const current = this.events.get(id);
     this.events.set(id, {
@@ -143,6 +156,13 @@ class PollObserver {
         relations.getChildEventsForEvent(this.pollId, RelationType.Reference, type)
       )
     );
+    for (const type of [
+      EventType.RoomMessage,
+      EventType.RoomMessageEncrypted,
+      this.root.getType(),
+    ]) {
+      next.add(relations.getChildEventsForEvent(this.pollId, RelationType.Replace, type));
+    }
     for (const collection of this.collections) {
       if (!next.has(collection)) this.unbindCollection(collection);
     }
@@ -274,7 +294,7 @@ class PollObserver {
       root.off(MatrixEventEvent.BeforeRedaction, refresh);
       root.off(MatrixEventEvent.RelationsCreated, refresh);
     };
-    this.listeners.set(listener, detach);
+    this.listeners.set(listener, { root, detach });
     if (this.listeners.size === 1 && !this.snapshot.responsesLoaded && !this.snapshot.loadFailed)
       this.retry();
     return () => {
@@ -305,6 +325,7 @@ class PollObserver {
     this.request?.abort();
     this.unsubscribeClose();
     this.room.off(RoomEvent.Timeline, this.onEvent);
+    this.room.off(RoomEvent.TimelineReset, this.retry);
     this.room.off(RoomEvent.LocalEchoUpdated, this.onEvent);
     this.room.off(RoomEvent.Redaction, this.onRedaction);
     this.room.off(RoomEvent.CurrentStateUpdated, this.refresh);
@@ -312,7 +333,7 @@ class PollObserver {
     this.collections.forEach((collection) => this.unbindCollection(collection));
     this.observedEvents.forEach((event) => this.unbindEvent(event));
     observers.get(this.room)?.delete(this.pollId);
-    this.listeners.forEach((detach, listener) => {
+    this.listeners.forEach(({ detach }, listener) => {
       detach();
       listener();
     });
@@ -335,7 +356,7 @@ export const observePoll = (
   }
   let observer = entries.get(pollId);
   if (!observer) {
-    observer = new PollObserver(mx, room, pollId);
+    observer = new PollObserver(mx, room, pollId, root);
     entries.set(pollId, observer);
   }
   return observer.subscribe(root, listener);

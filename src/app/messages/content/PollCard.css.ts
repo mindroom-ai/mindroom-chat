@@ -3,7 +3,7 @@ import { color, config, toRem } from 'folds';
 
 export const Card = style({
   boxSizing: 'border-box',
-  width: 'min(100%, 34rem)',
+  inlineSize: 'min(100%, 34rem)',
   marginBlock: config.space.S200,
   padding: config.space.S300,
   border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
@@ -47,8 +47,8 @@ export const Option = style({
   display: 'flex',
   alignItems: 'center',
   gap: toRem(9),
-  width: '100%',
-  minHeight: toRem(42),
+  inlineSize: '100%',
+  minBlockSize: toRem(42),
   boxSizing: 'border-box',
   paddingBlock: toRem(8),
   paddingInline: toRem(10),
@@ -84,7 +84,7 @@ export const Bar = style({
   '@media': { '(prefers-reduced-motion: reduce)': { transition: 'none' } },
   pointerEvents: 'none',
 });
-export const OptionText = style({ position: 'relative', zIndex: 1, flex: 1, minWidth: 0 });
+export const OptionText = style({ position: 'relative', zIndex: 1, flex: 1, minInlineSize: 0 });
 export const Tally = style({
   position: 'relative',
   zIndex: 1,
@@ -100,8 +100,8 @@ export const VoterAvatars = style({
   '@media': { '(max-width: 26rem)': { display: 'none' } },
 });
 export const Avatar = style({
-  width: toRem(22),
-  height: toRem(22),
+  inlineSize: toRem(22),
+  blockSize: toRem(22),
   marginInlineStart: toRem(-5),
   border: `${toRem(1)} solid ${color.Surface.Container}`,
   borderRadius: '50%',

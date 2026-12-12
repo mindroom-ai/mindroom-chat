@@ -1447,7 +1447,7 @@ export function RoomInput({
               {pollAllowed && (
                 <ComposerIconButton
                   label={pollComposerStrings.createButton}
-                  icon={Icons.PlusCircle}
+                  icon={Icons.UnorderList}
                   onPress={() => openPollEditor()}
                 />
               )}

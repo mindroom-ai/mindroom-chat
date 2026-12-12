@@ -38,7 +38,7 @@ export const pollStrings = {
   cancel: 'Cancel',
   loading: 'Loading poll results…',
   retry: 'Retry loading poll results',
-  incomplete: 'Some poll responses could not be loaded. Results may be incomplete.',
+  incomplete: 'Some poll events could not be loaded. Results may be incomplete.',
   viewVoters: 'View voters',
   hideVoters: 'Hide voters',
   voteError: 'Your vote could not be sent. Try again.',

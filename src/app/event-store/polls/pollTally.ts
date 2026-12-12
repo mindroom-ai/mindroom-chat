@@ -1,16 +1,20 @@
 import {
+  EventType,
   M_POLL_END,
   M_POLL_RESPONSE,
   RelationType,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { isEventOrderedAfter } from '../../matrix/editEvent';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isEventOrderedAfter, isSameSenderEditEvent } from '../../matrix/editEvent';
+import { collectMessageEdits, getLatestMessageContent, isReadableEdit } from '../../matrix/room';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import {
   isPollEndEventType,
   isPollResponseEventType,
   parsePollResponseContent,
+  parsePollStartContent,
 } from './pollProtocol';
 import type { ParsedPollStart, PollResults } from './pollTypes';
 
@@ -30,6 +34,21 @@ export const referencesPoll = (event: MatrixEvent, pollId: string) => {
   const relation = event.getRelation();
   return relation?.rel_type === RelationType.Reference && relation.event_id === pollId;
 };
+
+export const replacesPollStart = (event: MatrixEvent, pollId: string) => {
+  const relation = event.getRelation();
+  return relation?.rel_type === RelationType.Replace && relation.event_id === pollId;
+};
+
+export const isUnreadablePollEvent = (event: MatrixEvent) =>
+  event.isDecryptionFailure() || (event.isEncrypted() && event.getType() === 'm.room.encrypted');
+
+export const collectPollStartEdits = (root: MatrixEvent, room: Room, pollId: string) => [
+  ...collectMessageEdits(pollId, root, room, getSyncedEdit(pollId)),
+  ...(room.relations
+    .getChildEventsForEvent(pollId, RelationType.Replace, EventType.RoomMessageEncrypted)
+    ?.getRelations() ?? []),
+];
 
 const mayClose = (rootEvent: MatrixEvent, room: Room, userId: string) =>
   rootEvent.getSender() === userId || room.currentState.maySendRedactionForEvent(rootEvent, userId);
@@ -56,8 +75,31 @@ export const derivePollResults = ({
   const undecryptable = new Set<string | undefined>();
   const decrypted = new Set<string | undefined>();
   let end: MatrixEvent | undefined;
+  let readableStart = rootEvent;
+  let unreadableStartEdit: MatrixEvent | undefined;
+  const considerStartEdit = (edit: MatrixEvent) => {
+    if (
+      !pollId ||
+      !replacesPollStart(edit, pollId) ||
+      !isSameSenderEditEvent(rootEvent, edit) ||
+      !isConfirmedPollEvent(edit, room) ||
+      !isEventOrderedAfter(edit, readableStart)
+    )
+      return;
+    if (isUnreadablePollEvent(edit)) {
+      if (!unreadableStartEdit || isEventOrderedAfter(edit, unreadableStartEdit))
+        unreadableStartEdit = edit;
+    } else if (isReadableEdit(edit)) readableStart = edit;
+  };
+  // Also check before the observer subscribes, so a known unreadable edit never flashes results.
+  if (pollId) collectPollStartEdits(rootEvent, room, pollId).forEach(considerStartEdit);
   for (const event of candidateEvents) {
-    if (!pollId || !isConfirmedPollEvent(event, room) || !referencesPoll(event, pollId)) continue;
+    if (!pollId) continue;
+    if (!referencesPoll(event, pollId)) {
+      considerStartEdit(event);
+      continue;
+    }
+    if (!isConfirmedPollEvent(event, room)) continue;
     if (event.isDecryptionFailure()) {
       undecryptable.add(event.getId());
       continue;
@@ -110,14 +152,22 @@ export const derivePollResults = ({
     };
   });
   const highest = Math.max(0, ...answers.map(({ count }) => count));
+  const hasUnreadableStartEdit =
+    !!unreadableStartEdit && isEventOrderedAfter(unreadableStartEdit, readableStart);
+  // The observer can repaint before the row passes down the newly decrypted start content.
+  const latestKind =
+    readableStart === rootEvent
+      ? parsedStart.kind
+      : parsePollStartContent(getLatestMessageContent(rootEvent, readableStart))?.kind;
   return {
     isEnded: !!end || !!optimisticEnd,
-    // Never disclose an undisclosed count on a local end that has yet to arrive from sync.
-    showResults: !!end || parsedStart.kind === 'disclosed',
+    showResults:
+      !!end ||
+      (!hasUnreadableStartEdit && parsedStart.kind === 'disclosed' && latestKind === 'disclosed'),
     hasResponses: responses.length > 0,
     totalVoters,
     myAnswers,
-    undecryptableCount: undecryptable.size,
+    undecryptableCount: undecryptable.size + Number(hasUnreadableStartEdit),
     answers,
     winnerIds:
       end && highest ? answers.filter(({ count }) => count === highest).map(({ id }) => id) : [],

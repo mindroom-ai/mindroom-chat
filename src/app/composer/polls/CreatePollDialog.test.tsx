@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import type { IEventRelation, MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PollDraft } from '../../event-store/polls/pollTypes';
 import { CreatePollDialog } from './CreatePollDialog';
 
 const mocks = vi.hoisted(() => ({
@@ -12,42 +12,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mocks.client }));
 vi.mock('../../event-store/polls/pollActions', () => ({ sendPollStart: mocks.sendPollStart }));
-vi.mock('../../messages/content/PollEditorDialog', () => ({
-  PollEditorDialog: ({
-    onSubmit,
-    onClose,
-    initialQuestion,
-    submitError,
-  }: {
-    onSubmit(draft: PollDraft): Promise<void>;
-    onClose(): void;
-    initialQuestion?: string;
-    submitError?: string;
-  }) => (
-    <div>
-      <span>{initialQuestion}</span>
-      {submitError && <p role="alert">{submitError}</p>}
-      <button
-        type="button"
-        onClick={() =>
-          void onSubmit({
-            question: 'Where should we meet?',
-            answers: [
-              { id: 'answer-one', text: 'Park' },
-              { id: 'answer-two', text: 'Cafe' },
-            ],
-            kind: 'disclosed',
-            maxSelections: 1,
-          })
-        }
-      >
-        Submit poll
-      </button>
-      <button type="button" onClick={onClose}>
-        Cancel poll
-      </button>
-    </div>
-  ),
+vi.mock('../../ui/Modal500', () => ({
+  Modal500: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
 }));
 
 const makeRoom = () => {
@@ -55,14 +21,27 @@ const makeRoom = () => {
   return { roomId: '!room:example.org' } as Room;
 };
 
-const draft: PollDraft = {
-  question: 'Where should we meet?',
+const question = 'Where should we meet?';
+const draft = {
+  question,
   answers: [
-    { id: 'answer-one', text: 'Park' },
-    { id: 'answer-two', text: 'Cafe' },
+    { id: expect.any(String), text: 'Park' },
+    { id: expect.any(String), text: 'Cafe' },
   ],
   kind: 'disclosed',
   maxSelections: 1,
+};
+const submitPoll = () => {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Question' }), {
+    target: { value: question },
+  });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Answer 1' }), {
+    target: { value: 'Park' },
+  });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Answer 2' }), {
+    target: { value: 'Cafe' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Create poll' }));
 };
 const plainReply = {
   userId: '@other:example.org',
@@ -89,9 +68,7 @@ describe('CreatePollDialog', () => {
       />
     );
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
-    });
+    await act(async () => submitPoll());
 
     expect(mocks.sendPollStart).toHaveBeenCalledWith(mocks.client as MatrixClient, room, draft, {
       threadId: null,
@@ -119,9 +96,7 @@ describe('CreatePollDialog', () => {
       />
     );
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
-    });
+    await act(async () => submitPoll());
 
     expect(mocks.sendPollStart).toHaveBeenCalledWith(mocks.client as MatrixClient, room, draft, {
       threadId: '$root:example.org',
@@ -150,7 +125,7 @@ describe('CreatePollDialog', () => {
         onReplyConsumed={onReplyConsumed}
       />
     );
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Submit poll' })));
+    await act(async () => submitPoll());
 
     expect(mocks.sendPollStart).toHaveBeenCalledWith(mocks.client as MatrixClient, room, draft, {
       threadId: null,
@@ -192,7 +167,7 @@ describe('CreatePollDialog', () => {
           {...(change === 'account change' ? { replyDraft: plainReply } : {})}
         />
       );
-      fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
+      submitPoll();
       expect(mocks.sendPollStart).toHaveBeenCalledOnce();
 
       try {
@@ -221,9 +196,7 @@ describe('CreatePollDialog', () => {
       <CreatePollDialog room={room} roomId={room.roomId} threadingEnabled onClose={onClose} />
     );
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
-    });
+    await act(async () => submitPoll());
 
     expect(screen.getByRole('alert').textContent).toBe('The poll could not be created. Try again.');
     expect(onClose).not.toHaveBeenCalled();
@@ -241,9 +214,7 @@ describe('CreatePollDialog', () => {
       />
     );
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Submit poll' }));
-    });
+    await act(async () => submitPoll());
 
     expect(mocks.sendPollStart).toHaveBeenCalledWith(mocks.client as MatrixClient, room, draft, {
       threadId: '$root:example.org',

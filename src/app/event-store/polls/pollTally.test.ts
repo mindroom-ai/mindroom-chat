@@ -1,5 +1,6 @@
-import { EventStatus } from 'matrix-js-sdk';
+import { EventStatus, M_POLL_START } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { buildPollEditContent } from './pollProtocol';
 import { canClosePoll, canEditPoll, canVoteInPoll, derivePollResults } from './pollTally';
 import {
   alice,
@@ -145,6 +146,37 @@ describe('tally', () => {
       }),
     ];
     expect(derivePollResults({ ...args, candidateEvents }).hasResponses).toBe(false);
+  });
+
+  it('ignores unreadable replacements older than the readable revision, redacted or not from the author', () => {
+    const { args, room } = setup();
+    const readable = event({
+      event_id: '$readable',
+      sender: alice,
+      origin_server_ts: 3,
+      type: M_POLL_START.name,
+      content: buildPollEditContent(M_POLL_START.name, pollId, draft),
+    });
+    const raw = {
+      sender: alice,
+      type: 'm.room.encrypted',
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: pollId },
+        ciphertext: 'sample',
+      },
+    };
+    const older = event({ ...raw, event_id: '$older', origin_server_ts: 2 });
+    const otherSender = event({ ...raw, event_id: '$other', sender: bob, origin_server_ts: 4 });
+    const redacted = event({ ...raw, event_id: '$removed', origin_server_ts: 5 });
+    redacted.makeRedacted(event({ type: 'm.room.redaction' }), room);
+    const pending = event({ ...raw, event_id: '$pending', origin_server_ts: 6 });
+    pending.status = EventStatus.SENDING;
+    expect(
+      derivePollResults({
+        ...args,
+        candidateEvents: [older, otherSender, redacted, pending, readable],
+      })
+    ).toMatchObject({ showResults: true, undecryptableCount: 0 });
   });
 
   it('only discloses an undisclosed tally after confirmed closure', () => {

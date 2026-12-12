@@ -109,6 +109,7 @@ import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
+import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { genuineReplyEventId } from '../timelineRowFold';
 import {
@@ -791,7 +792,10 @@ export const useTimelineMessageFeature = ({
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
       const isAgentReply = isTrustedMindroomAgent(event.getSender(), userId, eventRoom);
       const collapseMode =
-        inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
+        inlinePastes ||
+        UNFOLDED_MEDIA_MSGTYPES.has(msgType) ||
+        kind === 'sticker' ||
+        isPollStartEventType(event.getType())
           ? 'always-expanded'
           : getCollapsibleMessageMode(eventId, content, liveExpansionIds, isAgentReply);
       // A text drawer owns its fold; keep the message fold on its caption, not the whole file.

@@ -16,8 +16,6 @@ import { pollStrings as s } from './pollStrings';
 type PollEditorDialogProps = {
   mode: 'create' | 'edit';
   initial?: PollDraft;
-  submitError?: string;
-  submitting?: boolean;
   disabledReason?: string;
   onSubmit(draft: PollDraft): Promise<void>;
   onClose(): void;
@@ -36,8 +34,6 @@ const newDraft = (question = ''): PollDraft => ({
 export function PollEditorDialog({
   mode,
   initial,
-  submitError,
-  submitting = false,
   disabledReason,
   onSubmit,
   onClose,
@@ -55,8 +51,7 @@ export function PollEditorDialog({
   );
   const [attempted, setAttempted] = useState(false);
   const [requestError, setRequestError] = useState<string>();
-  const [saving, setSaving] = useState(false);
-  const busy = submitting || saving;
+  const [busy, setBusy] = useState(false);
   const [multiple, setMultiple] = useState(draft.maxSelections > 1);
   const validation = useMemo(() => {
     const issue = multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft);
@@ -90,7 +85,7 @@ export function PollEditorDialog({
     setAttempted(true);
     if (validation || disabledReason || busy) return;
     setRequestError(undefined);
-    setSaving(true);
+    setBusy(true);
     try {
       await onSubmit({
         ...draft,
@@ -100,7 +95,7 @@ export function PollEditorDialog({
     } catch {
       setRequestError(mode === 'create' ? s.createError : s.editError);
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
   const heading = title ?? (mode === 'create' ? s.createTitle : s.editTitle);
@@ -119,7 +114,7 @@ export function PollEditorDialog({
           </h2>
           <DialogCloseButton label={s.editorClose} onClick={onClose} disabled={busy} />
         </header>
-        <SheetScrollArea>
+        <SheetScrollArea tabIndex={0}>
           <div className={css.Scroll}>
             <label className={css.Field}>
               <span className={css.Label}>{s.question}</span>
@@ -244,9 +239,9 @@ export function PollEditorDialog({
               </div>
               <p className={css.Note}>{s.visibilityNote(draft.kind)}</p>
             </fieldset>
-            {(error || disabledReason || submitError || requestError) && (
+            {(error || disabledReason || requestError) && (
               <p className={css.Error} role="alert">
-                {error ?? disabledReason ?? submitError ?? requestError}
+                {error ?? disabledReason ?? requestError}
               </p>
             )}
           </div>

@@ -78,7 +78,6 @@ export function PollCard({
   const canClose = historyReady && mayClose;
   const multi = parsed.maxSelections > 1;
   const selected = new Set(results.myAnswers);
-  const visibleResults = results.showResults && (parsed.kind !== 'undisclosed' || results.isEnded);
   const showIncomplete = results.undecryptableCount > 0 || loadFailed;
   const submitVote = async (answers: string[]) => {
     if (!room || !pollId || !canVote) return;
@@ -130,7 +129,7 @@ export function PollCard({
     await sendPollEdit(mx, room, mEvent, draft);
     setEditing(false);
   };
-  const voterGroups = visibleResults
+  const voterGroups = results.showResults
     ? parsed.answers.map((answer) => ({
         answer,
         ids: results.answers.find((row) => row.id === answer.id)?.voters ?? [],
@@ -162,7 +161,7 @@ export function PollCard({
         >
           {parsed.answers.map((answer, index) => {
             const isSelected = selected.has(answer.id);
-            const tally = visibleResults
+            const tally = results.showResults
               ? results.answers.find((row) => row.id === answer.id)
               : undefined;
             const isWinner = results.isEnded && results.winnerIds.includes(answer.id);
@@ -183,7 +182,7 @@ export function PollCard({
                 onKeyDown={(event) => arrowVote(event, index)}
                 onClick={() => choose(answer.id)}
               >
-                {visibleResults && tally && (
+                {tally && (
                   <span
                     aria-hidden="true"
                     className={css.Bar}
@@ -193,12 +192,12 @@ export function PollCard({
                 <span className={css.OptionText} id={labelId} {...ownDirectionLine}>
                   {revealDirectionControls(answer.text)}
                 </span>
-                {visibleResults && tally && (
+                {tally && (
                   <span className={css.Tally} id={`${labelId}-count`}>
                     {s.tally(tally.count, tally.percent, isWinner)}
                   </span>
                 )}
-                {visibleResults && tally && (
+                {tally && (
                   <span className={css.VoterAvatars} aria-hidden="true">
                     {tally.voters.slice(0, 3).map((userId) => {
                       const mxc = room?.getMember(userId)?.getMxcAvatarUrl();
@@ -265,7 +264,7 @@ export function PollCard({
               {s.removeVote}
             </button>
           )}
-          {visibleResults && results.totalVoters > 0 && (
+          {results.showResults && results.totalVoters > 0 && (
             <button
               className={css.Button}
               type="button"
@@ -305,7 +304,7 @@ export function PollCard({
             </span>
           )}
         </footer>
-        {votersOpen && visibleResults && (
+        {votersOpen && results.showResults && (
           <div id={votersId} className={css.VoterList} role="region" aria-label={s.viewVoters}>
             {voterGroups.map(({ answer, ids }) => (
               <div className={css.VoterGroup} key={answer.id}>

@@ -68,7 +68,7 @@ export function ComposerActionsMenu({
               role="menuitem"
               className={css.ComposerMenuItem}
               label={pollComposerStrings.createButton}
-              icon={Icons.PlusCircle}
+              icon={Icons.UnorderList}
               onSelect={choose(onCreatePoll)}
             />
           )}
