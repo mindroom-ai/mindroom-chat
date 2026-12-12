@@ -99,3 +99,10 @@ export function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+export const rejectOnAbort = (signal: AbortSignal) =>
+  new Promise<never>((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), {
+      once: true,
+    });
+  });

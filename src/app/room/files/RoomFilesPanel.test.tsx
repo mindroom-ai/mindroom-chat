@@ -2,14 +2,22 @@
 import { EventEmitter } from 'node:events';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { EventType, RoomStateEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { PanelFrameProvider, type PanelFrame } from '../../ui/panels/panelFrameContext';
 import { DOWNLOAD_TYPE } from './api';
-import { ACTOR, ORIGIN, ROOM_ID, deferred, entry, status, version } from './fixtures.test.shared';
+import {
+  ACTOR,
+  ORIGIN,
+  ROOM_ID,
+  deferred,
+  entry,
+  rejectOnAbort,
+  status,
+  version,
+} from './fixtures.test.shared';
 import { RoomFilesPanel } from './RoomFilesPanel';
 import { filesText } from './strings';
 
@@ -28,14 +36,7 @@ vi.mock('../../native/nativeFileSave', async (original) => ({
   ...(await original<typeof import('../../native/nativeFileSave')>()),
   saveFile: vi.fn(),
 }));
-vi.mock('../../ui/RoomDialogOverlay', () => ({
-  RoomDialogOverlay: ({ children }: { children: ReactNode }) => children,
-  RoomDialogFrame: ({ children, title }: { children: ReactNode; title: string }) => (
-    <div role="dialog" aria-label={title}>
-      {children}
-    </div>
-  ),
-}));
+vi.mock('../../ui/RoomDialogOverlay', () => import('./dialog.test.shared'));
 
 const makeRoom = (encrypted = false) =>
   Object.assign(new EventEmitter(), {
@@ -88,6 +89,61 @@ it('retries availability without showing file controls until it settles', async 
   expect(screen.queryByRole('button', { name: 'Create folder' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
 });
+
+it('offers downloads and version history but not preview when quota is missing', async () => {
+  request
+    .mockResolvedValueOnce({ ...status, quota: null })
+    .mockResolvedValueOnce({ entries: [entry], next_cursor: null });
+  request.mockImplementation((path: string) =>
+    Promise.resolve(path.endsWith('/versions') ? { versions: [version], next_cursor: null } : entry)
+  );
+  render(view());
+
+  expect(await screen.findByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Versions' }));
+  expect(await screen.findByRole('heading', { name: 'Version 1 · Current' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+});
+
+it.each(['Files', 'Versions'])(
+  'returns to %s when a refresh removes quota during preview',
+  async (from) => {
+    const currentVersion = { ...version, mime_type: 'application/octet-stream' };
+    const existing = { ...entry, name: 'archive.bin', current_version: currentVersion };
+    const upload = deferred<typeof entry>();
+    let currentStatus = status;
+    request.mockImplementation((path: string) => {
+      if (path.endsWith('/status')) return Promise.resolve(currentStatus);
+      if (path.includes('/upload?')) return upload.promise;
+      if (path.endsWith('/versions'))
+        return Promise.resolve({ versions: [currentVersion], next_cursor: null });
+      if (path.endsWith(`/${entry.entry_id}`)) return Promise.resolve(existing);
+      return Promise.resolve({ entries: [existing], next_cursor: null });
+    });
+    render(view());
+    await screen.findByText(existing.name);
+    fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+    act(() => picker([new File(['one'], 'unrelated.txt')]));
+    if (from === 'Versions') fireEvent.click(screen.getByRole('button', { name: 'Versions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText(filesText.binary)).toBeTruthy();
+
+    currentStatus = { ...status, quota: null };
+    await act(async () => upload.resolve(entry));
+
+    if (from === 'Versions') {
+      expect(
+        await screen.findByRole('heading', { name: `Versions of ${existing.name}` })
+      ).toBeTruthy();
+    } else {
+      expect(await screen.findByText(existing.name)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Upload files' })).toHaveProperty('disabled', true);
+    }
+    expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+  }
+);
 
 it('lets the user dismiss the uncertain mutation notice', async () => {
   request.mockImplementation((path: string) => {
@@ -206,13 +262,7 @@ it('keeps uploads across Preview, Versions and Trash and aborts on exit', async 
   const upload = vi
     .fn<(signal: AbortSignal) => Promise<typeof entry>>()
     .mockReturnValueOnce(first.promise)
-    .mockImplementationOnce(
-      (signal) =>
-        new Promise((_resolve, reject) => {
-          const abort = () => reject(new DOMException('cancelled', 'AbortError'));
-          signal.addEventListener('abort', abort, { once: true });
-        })
-    );
+    .mockImplementationOnce(rejectOnAbort);
   request.mockImplementation((path: string, { signal }: { signal: AbortSignal }) => {
     if (path.includes('/upload?')) return upload(signal);
     if (path.endsWith('/status')) return Promise.resolve(status);

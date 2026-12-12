@@ -18,7 +18,8 @@ import {
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { roomFilesApi, type RoomFilesApi } from './api';
-import { RoomFilesError, type RoomFilesStatus } from './types';
+import { RoomFilesError, type EntryInfo, type RoomFilesStatus } from './types';
+import { useCursorPage } from './useCursorPage';
 
 type Availability =
   | { kind: 'loading' | 'encrypted' | 'unavailable' | 'error' }
@@ -54,19 +55,18 @@ export function useRoomFiles(mx: MatrixClient, room: Room) {
   const encrypted = useEncrypted(room);
   const { pending, transport } = useRoomMindroomServer(mx, room.roomId, !encrypted);
   const userId = mx.getUserId();
-  const origin = transport?.directOrigin;
-  const eligible = !encrypted && !pending && Boolean(userId && transport?.hasDirect && origin);
+  const eligible =
+    !encrypted && !pending && Boolean(userId && transport?.hasDirect && transport.directOrigin);
   const scope = useMemo(
     () => ({
       mx,
       room,
       userId,
       transport,
-      origin,
       eligible,
       denial: undefined as RoomFilesError | undefined,
     }),
-    [mx, room, userId, transport, origin, eligible]
+    [mx, room, userId, transport, eligible]
   );
   const liveScope = useLatestRef(scope);
   const [result, setResult] = useState<{ scope: typeof scope; state: Availability }>();
@@ -113,8 +113,7 @@ export function useRoomFiles(mx: MatrixClient, room: Room) {
           denyAccess(new RoomFilesError(403, 'encrypted_room'));
         else update({ kind: 'ready', status });
       },
-      (error: RoomFilesError) =>
-        update({ kind: error.status === 404 ? 'unavailable' : 'error' })
+      (error: RoomFilesError) => update({ kind: error.status === 404 ? 'unavailable' : 'error' })
     );
     return () => controller.abort();
   }, [api, scope, revision, liveScope, denyAccess]);
@@ -143,6 +142,27 @@ export function useFolderPath() {
   };
 }
 
+export function useFolderEntries(
+  api: RoomFilesApi,
+  { parent, goTo }: ReturnType<typeof useFolderPath>,
+  revision: number,
+  filter?: (entry: EntryInfo) => boolean
+) {
+  const load = useCallback(
+    async (cursor: string | null, signal: AbortSignal) => {
+      const { entries, next_cursor } = await api.entries(parent, cursor, signal);
+      return { items: filter ? entries.filter(filter) : entries, next: next_cursor };
+    },
+    [api, parent, filter]
+  );
+  const page = useCursorPage(load, revision);
+  useEffect(() => {
+    if (parent !== null && page.error instanceof RoomFilesError && page.error.status === 404)
+      goTo(0);
+  }, [parent, page.error, goTo]);
+  return page;
+}
+
 export type Mutation = (signal: AbortSignal) => Promise<unknown>;
 type MutationResult =
   { kind: 'done' | 'ignored' | 'uncertain' } | { kind: 'failed'; error: RoomFilesError };
@@ -163,6 +183,12 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     },
     [api]
   );
+  useEffect(() => {
+    if (!reloading) return;
+    blocked.current = false;
+    setNotice(undefined);
+    setReloading(false);
+  }, [reloading]);
 
   const dismissNotice = () =>
     setNotice((current) => (current === 'uncertain' ? undefined : current));
@@ -203,21 +229,13 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
 
   return {
     mutate,
-    busy,
     notice,
     dismissNotice,
-    reloading,
     disabled: busy || notice === 'stale' || reloading,
     // Give the caller a chance to drop stale dialog targets and refresh every mounted list.
     reload: () => {
       setReloading(true);
       refresh();
-    },
-    finishReload: () => {
-      if (!reloading) return;
-      blocked.current = false;
-      setNotice(undefined);
-      setReloading(false);
     },
   };
 }

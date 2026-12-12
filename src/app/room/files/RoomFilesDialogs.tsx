@@ -69,13 +69,6 @@ export function RoomFilesDialogs({
     if (result.kind === 'failed' && result.error.code !== 'stale_etag') setError(result.error);
     else onClose();
   };
-  const submitName = () => {
-    if (kind === 'create') void submit((signal) => api.createFolder(name, parent, signal));
-    else if (kind === 'rename') {
-      const { entry_id, etag } = dialog.entry;
-      void submit((signal) => api.changeEntry(entry_id, etag, { name }, signal));
-    }
-  };
   return (
     <FileDialog title={title} onClose={onClose}>
       <ChangeError error={error} />
@@ -106,7 +99,12 @@ export function RoomFilesDialogs({
               void submit((signal) =>
                 api.trashEntry(dialog.entry.entry_id, dialog.entry.etag, signal)
               );
-            else submitName();
+            else if (kind === 'create')
+              void submit((signal) => api.createFolder(name, parent, signal));
+            else if (kind === 'rename') {
+              const { entry_id, etag } = dialog.entry;
+              void submit((signal) => api.changeEntry(entry_id, etag, { name }, signal));
+            }
           }}
         >
           {kind === 'trash' ? (

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useRef, type ReactNode } from 'react';
+import { useRef } from 'react';
 import {
   act,
   cleanup,
@@ -12,7 +12,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileUploader } from './FileUploader';
-import { deferred, entry, testApi } from './fixtures.test.shared';
+import { deferred, entry, rejectOnAbort, testApi } from './fixtures.test.shared';
 import { filesText } from './strings';
 import { RoomFilesError } from './types';
 import { useRoomFilesMutations } from './useRoomFiles';
@@ -23,14 +23,7 @@ vi.mock('../../lib/hooks/useFilePicker', () => ({
     if (multiple) picker.mockImplementation(select);
   },
 }));
-vi.mock('../../ui/RoomDialogOverlay', () => ({
-  RoomDialogOverlay: ({ children }: { children: ReactNode }) => children,
-  RoomDialogFrame: ({ children, title }: { children: ReactNode; title: string }) => (
-    <div role="dialog" aria-label={title}>
-      {children}
-    </div>
-  ),
-}));
+vi.mock('../../ui/RoomDialogOverlay', () => import('./dialog.test.shared'));
 
 afterEach(() => {
   cleanup();
@@ -50,7 +43,7 @@ function Harness({ api, refresh }: { api: ReturnType<typeof testApi>; refresh: (
         enabled
         browsing
         maxBytes={7}
-        target={{ parent: 'folder' }}
+        parent="folder"
         panelRef={panelRef}
         versionPicker={versionPicker}
       />
@@ -61,16 +54,7 @@ function Harness({ api, refresh }: { api: ReturnType<typeof testApi>; refresh: (
 it('prechecks size, shows a cancel button while uploading and reconciles without retrying', async () => {
   const api = testApi();
   const refresh = vi.fn();
-  api.upload.mockImplementation(
-    (_file, _name, _parent, signal) =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => reject(new DOMException('cancelled', 'AbortError')),
-          { once: true }
-        );
-      })
-  );
+  api.upload.mockImplementation((_file, _name, _parent, signal) => rejectOnAbort(signal));
   render(<Harness api={api} refresh={refresh} />);
   fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
   const small = new File(['hello'], 'small.txt');
@@ -133,6 +117,29 @@ it('shows drop-blocked feedback when a stale etag is the only upload blocker', a
   expect(api.upload).toHaveBeenCalledTimes(1);
 });
 
+it('resets the rename field when cancelling the first of two same-name conflicts', async () => {
+  const api = testApi();
+  api.upload
+    .mockRejectedValueOnce(
+      new RoomFilesError(409, 'name_conflict', undefined, { suggested_name: 'notes (1).txt' })
+    )
+    .mockRejectedValueOnce(new RoomFilesError(409, 'name_conflict'));
+  render(<Harness api={api} refresh={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  act(() => picker([new File(['one'], 'notes.txt'), new File(['two'], 'notes.txt')]));
+
+  const first = within(await screen.findByRole('dialog', { name: 'Upload files' }));
+  expect(api.upload).toHaveBeenCalledTimes(2);
+  const name = first.getByRole('textbox', { name: 'Name' });
+  expect(name).toHaveProperty('value', 'notes (1).txt');
+  fireEvent.change(name, { target: { value: 'discarded.txt' } });
+  expect(name).toHaveProperty('value', 'discarded.txt');
+  fireEvent.click(first.getByRole('button', { name: 'Cancel' }));
+
+  const second = within(screen.getByRole('dialog', { name: 'Upload files' }));
+  expect(second.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'notes.txt');
+});
+
 it('keeps the original file available to rename when the conflicting entry is a folder', async () => {
   const api = testApi();
   api.upload.mockRejectedValueOnce(
@@ -172,18 +179,7 @@ it('does not reopen the conflict after cancelling a replacement with an uncertai
   api.upload.mockRejectedValueOnce(new RoomFilesError(409, 'name_conflict'));
   api.getEntry.mockResolvedValue({ ...entry, entry_id: 'folder', path: 'Drafts', kind: 'folder' });
   api.resolve.mockResolvedValue({ ...entry, parent_id: 'folder' });
-  api.uploadVersion.mockImplementation(
-    (_id, _etag, _file, signal) =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => reject(new DOMException('cancelled', 'AbortError')),
-          {
-            once: true,
-          }
-        );
-      })
-  );
+  api.uploadVersion.mockImplementation((_id, _etag, _file, signal) => rejectOnAbort(signal));
   render(<Harness api={api} refresh={refresh} />);
   fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
   act(() => picker([new File(['hello'], 'notes.txt')]));

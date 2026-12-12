@@ -137,8 +137,7 @@ import { lazyPart } from '../lib/lazyPart';
 import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
 import { usePluginPanel } from './usePluginPanel';
-import { RoomFilesPanelPart, RoomFilesHost, useRoomFilesPanel } from './files/useRoomFilesPanel';
-import { roomFilesWidthStorageKey } from './files/storageKeys';
+import { RoomFilesPanelPart, useRoomFilesPanel } from './files/useRoomFilesPanel';
 import { filesText } from './files/strings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -678,7 +677,7 @@ function RoomContent() {
       render: () => (
         <ResizablePanel
           side="end"
-          storageKey={roomFilesWidthStorageKey(ownUserId)}
+          storageKey={pluginPanelWidthStorageKey(ownUserId, 'room-files')}
           defaultWidth={CALL_DEFAULT_WIDTH}
           minContentWidth={CONVERSATION_MIN_WIDTH}
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
@@ -1352,6 +1351,7 @@ function RoomContent() {
     openCanvasId,
     onCanvasOpen,
     onCanvasClose: closeCanvas,
+    filesPanelRoomId: roomId,
     shownPanel: folded ? undefined : shown?.id,
     onPanelToggle,
     pluginPanels,
@@ -1404,7 +1404,7 @@ function RoomContent() {
           inlineSize: `min(${visibleWidthRef.current}px, 100%)`,
         };
 
-  const roomContent = (
+  return (
     <PowerLevelsContextProvider value={powerLevels}>
       <ChatUiActionContext value={uiActions}>
         <PluginPanelControlsContext value={pluginPanelControls}>
@@ -1473,5 +1473,4 @@ function RoomContent() {
       </ChatUiActionContext>
     </PowerLevelsContextProvider>
   );
-  return <RoomFilesHost value={roomId}>{roomContent}</RoomFilesHost>;
 }

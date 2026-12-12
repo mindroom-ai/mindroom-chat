@@ -4,7 +4,7 @@ import type { Room } from 'matrix-js-sdk';
 import { bytesToSize } from '../../lib/common';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { RoomFilesApi } from './api';
-import { PageMore } from './controls';
+import { PageMore, RetryAlert } from './controls';
 import { FileDownload } from './FileDownload';
 import { ChangeError } from './RoomFilesDialogs';
 import { filesText as s } from './strings';
@@ -30,7 +30,7 @@ export function VersionsView({
   revision: number;
   changes: RoomFilesMutations;
   onBack: () => void;
-  onPreview: (entry: EntryInfo, version: VersionInfo) => void;
+  onPreview?: (entry: EntryInfo, version: VersionInfo) => void;
 }) {
   const { entry_id: id } = entry;
   const [metadata, setMetadata] = useState<{ revision: number; entry: EntryInfo }>();
@@ -82,14 +82,7 @@ export function VersionsView({
       </div>
       <ChangeError error={error} />
       {metadataError && (
-        <div className={css.row}>
-          <Text role="alert" size="T300">
-            {s.loadError}
-          </Text>
-          <Chip type="button" onClick={() => setRetry((value) => value + 1)}>
-            {s.retry}
-          </Chip>
-        </div>
+        <RetryAlert message={s.loadError} onRetry={() => setRetry((value) => value + 1)} />
       )}
       <ul className={css.list}>
         {page.items.map((version) => {
@@ -110,9 +103,11 @@ export function VersionsView({
                 <Text size="L400">{s.restoredFrom(version.restored_from_version)}</Text>
               )}
               <div className={css.row}>
-                <Chip type="button" onClick={() => onPreview(current ?? entry, version)}>
-                  {s.preview}
-                </Chip>
+                {onPreview && (
+                  <Chip type="button" onClick={() => onPreview(current ?? entry, version)}>
+                    {s.preview}
+                  </Chip>
+                )}
                 <FileDownload id={id} name={name} version={version} />
                 {canWrite && !isCurrent && (
                   <Chip

@@ -141,6 +141,19 @@ export function RoomFilePreview(props: PreviewProps) {
   return <PreviewContents key={key} {...props} />;
 }
 
+function PreviewFailure({ retry }: { retry: () => void }) {
+  return (
+    <>
+      <Text role="alert" size="T300">
+        {s.previewFailed}
+      </Text>
+      <Chip type="button" onClick={retry}>
+        {s.retry}
+      </Chip>
+    </>
+  );
+}
+
 function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
   const folded = usePanelFrame()?.layout === 'folded';
   const { entry_id: id, name } = entry;
@@ -159,6 +172,7 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
   const tabId = useId();
   const choices = kind === 'html' ? [s.raw, s.rendered] : [s.rendered, s.raw];
   const rich = kind === 'markdown' || kind === 'html';
+  const retry = () => setAttempt((value) => value + 1);
 
   useLayoutEffect(() => {
     setLoaded(undefined);
@@ -285,22 +299,12 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
         id={id}
         number={number}
         video={kind === 'video'}
-        retry={() => setAttempt((value) => value + 1)}
+        retry={retry}
       />
     );
   else if (kind === 'binary' || loaded?.kind === 'binary')
     content = <Text size="T300">{s.binary}</Text>;
-  else if (loaded?.kind === 'error')
-    content = (
-      <>
-        <Text role="alert" size="T300">
-          {s.previewFailed}
-        </Text>
-        <Chip type="button" onClick={() => setAttempt((value) => value + 1)}>
-          {s.retry}
-        </Chip>
-      </>
-    );
+  else if (loaded?.kind === 'error') content = <PreviewFailure retry={retry} />;
   else
     content = (
       <Text role="status" size="T300">
@@ -378,40 +382,19 @@ function MediaPreview({
       setRenewing(true);
     } else setFailed(true);
   };
-  if (failed)
-    return (
-      <>
-        <Text role="alert" size="T300">
-          {s.previewFailed}
-        </Text>
-        <Chip type="button" onClick={retry}>
-          {s.retry}
-        </Chip>
-      </>
-    );
+  if (failed) return <PreviewFailure retry={retry} />;
   const props = {
     controls: true,
     preload: 'metadata',
     crossOrigin: 'anonymous' as const,
     onError,
     className: css.media,
+    ref: (node: HTMLMediaElement | null) => {
+      media.current = node;
+    },
   };
   // User-uploaded media has no separate caption resource. Native playback exposes embedded tracks.
   /* eslint-disable jsx-a11y/media-has-caption */
-  return video ? (
-    <video
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
-  ) : (
-    <audio
-      {...props}
-      ref={(node) => {
-        media.current = node;
-      }}
-    />
-  );
+  return video ? <video {...props} /> : <audio {...props} />;
   /* eslint-enable jsx-a11y/media-has-caption */
 }

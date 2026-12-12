@@ -91,6 +91,19 @@ export function Breadcrumbs({
   );
 }
 
+export function RetryAlert({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className={css.row}>
+      <Text role="alert" size="T300">
+        {message}
+      </Text>
+      <Chip type="button" onClick={onRetry}>
+        {s.retry}
+      </Chip>
+    </div>
+  );
+}
+
 export function PageMore({
   busy,
   error,
@@ -108,17 +121,7 @@ export function PageMore({
         {s.loadingItems}
       </Text>
     );
-  if (error)
-    return (
-      <div className={css.row}>
-        <Text role="alert" size="T300">
-          {s.loadError}
-        </Text>
-        <Chip type="button" onClick={more}>
-          {s.retry}
-        </Chip>
-      </div>
-    );
+  if (error) return <RetryAlert message={s.loadError} onRetry={more} />;
   return next !== null ? (
     <Chip type="button" onClick={more}>
       {s.more}
@@ -148,13 +151,11 @@ export function FileDialog({
 
 export function ConfirmButtons({
   label,
-  busy,
   disabled,
   onClose,
   destructive,
 }: {
   label: string;
-  busy?: boolean;
   disabled?: boolean;
   onClose: () => void;
   destructive?: boolean;
@@ -164,11 +165,7 @@ export function ConfirmButtons({
       <Button type="button" variant="Secondary" fill="None" onClick={onClose}>
         {s.cancel}
       </Button>
-      <Button
-        type="submit"
-        variant={destructive ? 'Critical' : 'Primary'}
-        disabled={disabled || busy}
-      >
+      <Button type="submit" variant={destructive ? 'Critical' : 'Primary'} disabled={disabled}>
         {label}
       </Button>
     </div>

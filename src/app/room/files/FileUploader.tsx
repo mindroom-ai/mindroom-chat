@@ -15,9 +15,9 @@ import { RoomFilesError, type EntryInfo } from './types';
 import { roomFilesAccessDenial, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
-type Target = { parent: string | null };
-type Upload = { file: File; target: Target; name: string; entry?: EntryInfo };
+type Upload = { file: File; parent: string | null; name: string; entry?: EntryInfo };
 type Conflict = {
+  id: number;
   upload: Upload;
   error: RoomFilesError;
   replaceDisabled?: boolean;
@@ -27,7 +27,7 @@ type Conflict = {
 export function FileUploader({
   api,
   changes,
-  target,
+  parent,
   enabled,
   browsing,
   maxBytes,
@@ -36,7 +36,7 @@ export function FileUploader({
 }: {
   api: RoomFilesApi;
   changes: RoomFilesMutations;
-  target: Target;
+  parent: string | null;
   enabled: boolean;
   browsing: boolean;
   maxBytes: number;
@@ -50,7 +50,8 @@ export function FileUploader({
   const [working, setWorking] = useState(false);
   const alive = useAlive();
   const batch = useRef<AbortController | null>(null);
-  const latest = useLatestRef({ api, changes, target, enabled, browsing, maxBytes });
+  const nextConflictId = useRef(0);
+  const latest = useLatestRef({ api, changes, parent, enabled, browsing, maxBytes });
 
   useLayoutEffect(() => () => batch.current?.abort(), []);
 
@@ -66,7 +67,7 @@ export function FileUploader({
       setMessages([]);
       try {
         for (const upload of uploads) {
-          const { file, name, target: destination, entry } = upload;
+          const { file, name, parent: destination, entry } = upload;
           const { api: currentApi, maxBytes: limit } = latest.current;
           if (controller.signal.aborted || !latest.current.enabled) break;
           if (file.size > limit) {
@@ -79,22 +80,19 @@ export function FileUploader({
           setActive({ file, controller: single });
           const result = await latest.current.changes.mutate(async (signal) => {
             const folderPath =
-              replace && destination.parent !== null
-                ? (await currentApi.getEntry(destination.parent, signal)).path
+              replace && destination !== null
+                ? (await currentApi.getEntry(destination, signal)).path
                 : '';
             const existing = replace
               ? await currentApi.resolve([folderPath, name].filter(Boolean).join('/'), signal)
               : entry;
             if (existing) {
               // IDs, not paths, own upload destinations. Resolve is only for an explicit replace.
-              if (
-                existing.kind !== 'file' ||
-                (replace && existing.parent_id !== destination.parent)
-              ) {
+              if (existing.kind !== 'file' || (replace && existing.parent_id !== destination)) {
                 throw new RoomFilesError(409, 'not_a_file');
               }
               await currentApi.uploadVersion(existing.entry_id, existing.etag, file, signal);
-            } else await currentApi.upload(file, name, destination.parent, signal);
+            } else await currentApi.upload(file, name, destination, signal);
           }, single);
           controller.signal.removeEventListener('abort', abort);
           if (controller.signal.aborted) return;
@@ -110,7 +108,11 @@ export function FileUploader({
               !entry &&
               !replace
             ) {
-              const next = { upload, error: result.error };
+              const next = {
+                id: retry?.conflict.id ?? nextConflictId.current++,
+                upload,
+                error: result.error,
+              };
               setConflicts((items) =>
                 retry
                   ? items.map((item) =>
@@ -150,12 +152,12 @@ export function FileUploader({
   const select = useCallback(
     (files: File[]) => {
       if (!latest.current.browsing) return;
-      const { changes: currentChanges, target: destination } = latest.current;
+      const { changes: currentChanges, parent: destination } = latest.current;
       if (batch.current || currentChanges.disabled) {
         setMessages((items) => (items.includes(s.dropBlocked) ? items : [...items, s.dropBlocked]));
         return;
       }
-      void run(files.map((file) => ({ file, target: destination, name: file.name })));
+      void run(files.map((file) => ({ file, parent: destination, name: file.name })));
     },
     [latest, run]
   );
@@ -165,7 +167,7 @@ export function FileUploader({
       (file: File) => {
         const entry = versionTarget.current;
         if (entry && latest.current.browsing)
-          void run([{ file, entry, target: latest.current.target, name: entry.name }]);
+          void run([{ file, entry, parent: latest.current.parent, name: entry.name }]);
       },
       [run, latest]
     )
@@ -221,10 +223,12 @@ export function FileUploader({
       <ChangeError error={error} />
       {conflict && !working && !changes.disabled && (
         <UploadConflict
-          key={conflict.upload.name}
+          key={conflict.id}
           conflict={conflict}
           onClose={dismiss}
-          onChoose={(name, replace) => void run([{ ...conflict.upload, name }], { conflict, replace })}
+          onChoose={(name, replace) =>
+            void run([{ ...conflict.upload, name }], { conflict, replace })
+          }
         />
       )}
     </div>

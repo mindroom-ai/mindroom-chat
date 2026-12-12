@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useId, useRef, useState, type RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { bytesToSize } from '../../lib/common';
@@ -9,7 +9,7 @@ import { PanelHeaderControls } from '../../ui/panels/PanelFrame';
 import { usePanelPresence } from '../../ui/panels/panelPresence';
 import { Header, Panel } from '../../ui/panels/SidePanel.css';
 import type { RoomFilesApi } from './api';
-import { FileTabs } from './controls';
+import { FileTabs, RetryAlert } from './controls';
 import { FileBrowser } from './FileBrowser';
 import { FileDownloadsProvider } from './FileDownload';
 import { FileUploader } from './FileUploader';
@@ -73,14 +73,7 @@ function RoomFilesAccess({
   return (
     <PageScroll contentClassName={css.body}>
       {state.kind === 'error' ? (
-        <div className={css.row}>
-          <Text role="alert" size="T300">
-            {s.statusError}
-          </Text>
-          <Chip type="button" onClick={refresh}>
-            {s.retry}
-          </Chip>
-        </div>
+        <RetryAlert message={s.statusError} onRetry={refresh} />
       ) : (
         <Text role="status" size="T300">
           {state.kind === 'encrypted'
@@ -120,10 +113,16 @@ function RoomFilesContents({
   const pickVersion = useRef<((entry: EntryInfo) => void) | null>(null);
   const path = useFolderPath();
   const changes = useRoomFilesMutations(api, refresh);
-  const { finishReload } = changes;
-  useEffect(finishReload, [finishReload, revision]);
   const { quota } = status;
-  const preview = view?.kind === 'preview' && quota;
+  const quotaLabel = quota
+    ? s.quota(bytesToSize(quota.used_bytes), bytesToSize(quota.max_room_bytes))
+    : undefined;
+  const stale = changes.notice === 'stale';
+  const previewParent: SubView | undefined =
+    view?.kind === 'preview' && view.fromVersions
+      ? { kind: 'versions', entry: view.entry }
+      : undefined;
+  const activeView = view?.kind === 'preview' && !quota ? previewParent : view;
 
   return (
     <>
@@ -141,38 +140,30 @@ function RoomFilesContents({
       </div>
       {quota && (
         <div className={css.quota}>
-          <Text size="L400">
-            {s.quota(bytesToSize(quota.used_bytes), bytesToSize(quota.max_room_bytes))}
-          </Text>
+          <Text size="L400">{quotaLabel}</Text>
           <progress
             className={css.progress}
             value={quota.used_bytes}
             max={quota.max_room_bytes}
-            aria-label={s.quota(bytesToSize(quota.used_bytes), bytesToSize(quota.max_room_bytes))}
+            aria-label={quotaLabel}
           />
         </div>
       )}
       {changes.notice && (
         <div role="alert" className={`${css.row} ${css.notice}`}>
-          <Text size="T300">{changes.notice === 'stale' ? s.stale : s.uncertain}</Text>
-          {changes.notice === 'stale' ? (
-            <Chip type="button" onClick={changes.reload}>
-              {s.reload}
-            </Chip>
-          ) : (
-            <Chip type="button" onClick={changes.dismissNotice}>
-              {s.dismiss}
-            </Chip>
-          )}
+          <Text size="T300">{stale ? s.stale : s.uncertain}</Text>
+          <Chip type="button" onClick={stale ? changes.reload : changes.dismissNotice}>
+            {stale ? s.reload : s.dismiss}
+          </Chip>
         </div>
       )}
       {status.enabled && status.can_write && (
         <FileUploader
           api={api}
           changes={changes}
-          target={{ parent: path.parent }}
+          parent={path.parent}
           enabled={quota !== null}
-          browsing={tab === s.files && !view}
+          browsing={tab === s.files && !activeView}
           maxBytes={quota?.max_file_bytes ?? 0}
           panelRef={panelRef}
           versionPicker={pickVersion}
@@ -184,16 +175,14 @@ function RoomFilesContents({
         id={`${tabId}-panel`}
         aria-labelledby={`${tabId}-${TABS.indexOf(tab)}`}
       >
-        {preview ? (
+        {activeView?.kind === 'preview' && quota ? (
           <RoomFilePreview
             roomId={room.roomId}
             api={api}
-            entry={view.entry}
-            version={view.version}
+            entry={activeView.entry}
+            version={activeView.version}
             quota={quota}
-            onBack={() =>
-              setView(view.fromVersions ? { kind: 'versions', entry: view.entry } : undefined)
-            }
+            onBack={() => setView(previewParent)}
           />
         ) : (
           <PageScroll contentClassName={css.body}>
@@ -205,17 +194,20 @@ function RoomFilesContents({
                 revision={revision}
                 changes={changes}
               />
-            ) : view?.kind === 'versions' ? (
+            ) : activeView?.kind === 'versions' ? (
               <VersionsView
                 api={api}
                 room={room}
-                entry={view.entry}
+                entry={activeView.entry}
                 canWrite={status.can_write}
                 revision={revision}
                 changes={changes}
                 onBack={() => setView(undefined)}
-                onPreview={(entry, version) =>
-                  setView({ kind: 'preview', entry, version, fromVersions: true })
+                onPreview={
+                  quota
+                    ? (entry, version) =>
+                        setView({ kind: 'preview', entry, version, fromVersions: true })
+                    : undefined
                 }
               />
             ) : (
@@ -227,8 +219,11 @@ function RoomFilesContents({
                 changes={changes}
                 onUploadVersion={(entry) => pickVersion.current?.(entry)}
                 onVersions={(entry) => setView({ kind: 'versions', entry })}
-                onPreview={(entry, version) =>
-                  setView({ kind: 'preview', entry, version, fromVersions: false })
+                onPreview={
+                  quota
+                    ? (entry, version) =>
+                        setView({ kind: 'preview', entry, version, fromVersions: false })
+                    : undefined
                 }
               />
             )}

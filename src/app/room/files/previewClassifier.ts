@@ -29,16 +29,6 @@ const TEXT_LANGUAGES: Record<string, string> = {
   cs: 'csharp',
   diff: 'diff',
 };
-const RASTER_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'image/avif',
-  'image/bmp',
-  'image/x-icon',
-  'image/tiff',
-]);
 const RASTER_EXTS: Record<string, string> = {
   png: 'image/png',
   jpeg: 'image/jpeg',
@@ -51,6 +41,7 @@ const RASTER_EXTS: Record<string, string> = {
   tif: 'image/tiff',
   tiff: 'image/tiff',
 };
+const RASTER_MIMES = new Set(Object.values(RASTER_EXTS));
 const MAX_BLOB_PREVIEW_BYTES = 16 * 1024 * 1024;
 
 export type PreviewKind =

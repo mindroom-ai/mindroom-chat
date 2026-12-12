@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Icon, Icons, Input, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { RoomFilesApi } from './api';
@@ -7,9 +7,8 @@ import { FileDownload } from './FileDownload';
 import { RoomFilesDialogs, type EntryDialog } from './RoomFilesDialogs';
 import { FolderIcon } from './RoomFilesIcons';
 import { filesText as s } from './strings';
-import { RoomFilesError, type EntryInfo, type RoomFilesStatus, type VersionInfo } from './types';
-import { useCursorPage } from './useCursorPage';
-import type { RoomFilesMutations, useFolderPath } from './useRoomFiles';
+import type { EntryInfo, RoomFilesStatus, VersionInfo } from './types';
+import { useFolderEntries, type RoomFilesMutations, type useFolderPath } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
 export function FileBrowser({
@@ -28,27 +27,15 @@ export function FileBrowser({
   path: ReturnType<typeof useFolderPath>;
   changes: RoomFilesMutations;
   onUploadVersion: (entry: EntryInfo) => void;
-  onPreview: (entry: EntryInfo, version: VersionInfo) => void;
+  onPreview?: (entry: EntryInfo, version: VersionInfo) => void;
   onVersions: (entry: EntryInfo) => void;
 }) {
-  const { parent, goTo } = path;
   const [filter, setFilter] = useState('');
   const [dialog, setDialog] = useState<EntryDialog>();
   const canWrite = status.enabled && status.can_write;
-  const load = useCallback(
-    async (cursor: string | null, signal: AbortSignal) => {
-      const { entries, next_cursor } = await api.entries(parent, cursor, signal);
-      return { items: entries, next: next_cursor };
-    },
-    [api, parent]
-  );
-  const page = useCursorPage(load, revision);
+  const page = useFolderEntries(api, path, revision);
   const needle = filter.trim().toLocaleLowerCase();
   const shown = page.items.filter((item) => item.name.toLocaleLowerCase().includes(needle));
-  useEffect(() => {
-    if (parent !== null && page.error instanceof RoomFilesError && page.error.status === 404)
-      goTo(0);
-  }, [page.error, parent, goTo]);
 
   return (
     <>
@@ -99,15 +86,12 @@ export function FileBrowser({
               <div className={css.row}>
                 {version && (
                   <>
-                    <Chip type="button" onClick={() => onPreview(entry, version)}>
-                      {s.preview}
-                    </Chip>
-                    <FileDownload
-                      key={version.version_number}
-                      id={entry.entry_id}
-                      name={entry.name}
-                      version={version}
-                    />
+                    {onPreview && (
+                      <Chip type="button" onClick={() => onPreview(entry, version)}>
+                        {s.preview}
+                      </Chip>
+                    )}
+                    <FileDownload id={entry.entry_id} name={entry.name} version={version} />
                     <Chip type="button" onClick={() => onVersions(entry)}>
                       {s.versions}
                     </Chip>
@@ -157,7 +141,7 @@ export function FileBrowser({
         <RoomFilesDialogs
           dialog={dialog}
           api={api}
-          parent={parent}
+          parent={path.parent}
           revision={revision}
           changes={changes}
           onClose={() => setDialog(undefined)}

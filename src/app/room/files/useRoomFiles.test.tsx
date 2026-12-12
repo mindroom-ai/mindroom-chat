@@ -199,6 +199,13 @@ it('serializes writes, reconciles a lost response, and blocks stale etags withou
   expect(refresh).toHaveBeenCalledTimes(1);
   act(result.current.reload);
   expect(refresh).toHaveBeenCalledTimes(2);
+  expect(result.current.notice).toBeUndefined();
+  expect(result.current.disabled).toBe(false);
+  expect(second).not.toHaveBeenCalled();
+  await act(async () => {
+    await expect(result.current.mutate(second)).resolves.toEqual({ kind: 'done' });
+  });
+  expect(second).toHaveBeenCalledTimes(1);
 });
 
 it('clears the uncertain notice on the next successful mutation', async () => {

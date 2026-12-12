@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,15 +7,7 @@ import { TrashView } from './TrashView';
 import { RoomFilesError } from './types';
 import { useRoomFilesMutations } from './useRoomFiles';
 
-// The real focus trap and glass frame are exercised in Playwright.
-vi.mock('../../ui/RoomDialogOverlay', () => ({
-  RoomDialogOverlay: ({ children }: { children: ReactNode }) => children,
-  RoomDialogFrame: ({ children, title }: { children: ReactNode; title: string }) => (
-    <div role="dialog" aria-label={title}>
-      {children}
-    </div>
-  ),
-}));
+vi.mock('../../ui/RoomDialogOverlay', () => import('./dialog.test.shared'));
 
 const room = { getMember: () => null } as unknown as Room;
 const refresh = vi.fn();

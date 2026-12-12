@@ -21,7 +21,6 @@ import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
 import { filesText } from './files/strings';
-import { useRoomFilesPanelMounted } from './files/useRoomFilesPanel';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useIsDirectRoom, useRoom } from '../matrix/hooks/useRoom';
@@ -134,6 +133,8 @@ export type RoomViewHeaderProps = {
   onCanvasClose?: () => void;
   /** The call controls, which the room provides (`HeaderCallButtons`) for where they go. */
   calls?: ReactElement;
+  /** The room whose native files panel is hosted, if any. */
+  filesPanelRoomId?: string;
   /**
    * The side panel beside the room or across it, by id (src/app/ui/panels/roomPanels.ts); none
    * while the one open is folded to its tab.
@@ -262,6 +263,7 @@ export function RoomViewHeader({
   onCanvasOpen,
   onCanvasClose,
   calls,
+  filesPanelRoomId,
   shownPanel,
   onPanelToggle,
   pluginPanels = [],
@@ -375,8 +377,7 @@ export function RoomViewHeader({
     if (!topic) setTopicOpener(undefined);
   }, [topic]);
 
-  const showFiles =
-    useRoomFilesPanelMounted(room.roomId) && hasMindroomAgents && Boolean(onPanelToggle);
+  const showFiles = filesPanelRoomId === room.roomId && hasMindroomAgents && Boolean(onPanelToggle);
   const membersVisible = shownPanel === 'members';
   const toggleMembers = () => onPanelToggle?.('members');
   useShortcut(

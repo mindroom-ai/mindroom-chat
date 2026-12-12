@@ -45,13 +45,13 @@ it('filters loaded entries only and follows the returned opaque cursor', async (
     .mockResolvedValueOnce({ entries: [folder], next_cursor: null });
   render(<Browser revision={0} />);
   await screen.findByText(entry.name);
+  expect(screen.queryByRole('button', { name: 'Upload new version' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'fold' } });
   expect(screen.queryByText(entry.name)).toBeNull();
   expect(api.entries).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   expect(await screen.findByRole('button', { name: 'Folder' })).toBeTruthy();
   expect(api.entries).toHaveBeenLastCalledWith(null, 'opaque+/=', expect.any(AbortSignal));
-  expect(screen.queryByRole('button', { name: 'Upload new version' })).toBeNull();
 });
 
 it('navigates by ID, aborts the old cursor chain and falls back to root on a deleted folder', async () => {

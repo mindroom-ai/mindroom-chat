@@ -1,13 +1,12 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { Icon, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { RoomFilesApi } from './api';
 import { Breadcrumbs, PageMore } from './controls';
 import { FolderIcon } from './RoomFilesIcons';
 import { filesText as s } from './strings';
-import { RoomFilesError } from './types';
-import { useCursorPage } from './useCursorPage';
-import { useFolderPath } from './useRoomFiles';
+import type { EntryInfo } from './types';
+import { useFolderEntries, useFolderPath } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
 export function FolderPicker({
@@ -23,23 +22,14 @@ export function FolderPicker({
   disabled: boolean;
   choose: (parent: string | null) => void;
 }) {
-  const { crumbs, parent, enter, goTo } = useFolderPath();
-  const load = useCallback(
-    async (cursor: string | null, signal: AbortSignal) => {
-      const { entries, next_cursor } = await api.entries(parent, cursor, signal);
-      // Never allow entering the excluded folder, so its descendants cannot be selected either.
-      return {
-        items: entries.filter((item) => item.kind === 'folder' && item.entry_id !== exclude),
-        next: next_cursor,
-      };
-    },
-    [api, parent, exclude]
+  const path = useFolderPath();
+  const { crumbs, parent, enter, goTo } = path;
+  // Never allow entering the excluded folder, so its descendants cannot be selected either.
+  const keep = useCallback(
+    (item: EntryInfo) => item.kind === 'folder' && item.entry_id !== exclude,
+    [exclude]
   );
-  const page = useCursorPage(load, revision);
-  useEffect(() => {
-    if (parent !== null && page.error instanceof RoomFilesError && page.error.status === 404)
-      goTo(0);
-  }, [parent, page.error, goTo]);
+  const page = useFolderEntries(api, path, revision, keep);
 
   return (
     <div className={css.stack} aria-label={s.destination}>

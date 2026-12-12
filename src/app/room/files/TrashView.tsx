@@ -63,6 +63,7 @@ function TrashRow({
   const canPurge = status.enabled && entry.can_purge;
   const size = s.trashSize(entry.item_count, bytesToSize(entry.total_bytes));
   const actor = room.getMember(entry.trashed_by)?.name ?? entry.trashed_by;
+  const initialName = recovery?.suggested ?? recovery?.options.name ?? entry.name;
 
   const restore = async (options: RestoreOptions) => {
     if (!canRestore) return;
@@ -126,9 +127,9 @@ function TrashRow({
       <ChangeError error={error} />
       {canRestore && recovery?.kind === 'conflict' && (
         <RestoreConflict
-          key={recovery.suggested ?? recovery.options.name ?? entry.name}
+          key={initialName}
           recovery={recovery}
-          entry={entry}
+          initialName={initialName}
           onClose={() => setRecovery(undefined)}
           restore={(options) => void restore(options)}
           disabled={changes.disabled}
@@ -172,18 +173,18 @@ function TrashRow({
 
 function RestoreConflict({
   recovery,
-  entry,
+  initialName,
   onClose,
   restore,
   disabled,
 }: {
   recovery: Recovery;
-  entry: TrashedEntryInfo;
+  initialName: string;
   onClose: () => void;
   restore: (options: RestoreOptions) => void;
   disabled: boolean;
 }) {
-  const [name, setName] = useState(recovery.suggested ?? recovery.options.name ?? entry.name);
+  const [name, setName] = useState(initialName);
   return (
     <FileDialog title={s.restore} onClose={onClose}>
       <Text size="T300">{s.restoreConflict}</Text>

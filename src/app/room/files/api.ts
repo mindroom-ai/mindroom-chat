@@ -94,19 +94,14 @@ export function roomFilesApi(
   const origin = transport.directOrigin;
   if (!origin) throw new RoomFilesError(0);
 
-  const request = async <T>(path: string, signal: AbortSignal, init?: MindroomRequestInit) => {
+  const guarded = async <T>(signal: AbortSignal, mode: 'direct' | 'raw', run: () => Promise<T>) => {
     try {
       if (signal.aborted) throw new RoomFilesError(0);
       guard();
-      return await transport.request<T>(`${base}${path}`, {
-        timeoutMs: TIMEOUT_MS,
-        ...init,
-        signal,
-        carrier: 'direct',
-      });
+      return await run();
     } catch (error) {
       const failure =
-        error instanceof MindroomServerError
+        mode === 'direct' && error instanceof MindroomServerError
           ? responseError(error.status, error.body, error.outcomeUnknown)
           : error instanceof RoomFilesError
             ? error
@@ -115,6 +110,15 @@ export function roomFilesApi(
       throw failure;
     }
   };
+  const request = <T>(path: string, signal: AbortSignal, init?: MindroomRequestInit) =>
+    guarded(signal, 'direct', () =>
+      transport.request<T>(`${base}${path}`, {
+        timeoutMs: TIMEOUT_MS,
+        ...init,
+        signal,
+        carrier: 'direct',
+      })
+    );
   const json = <T>(path: string, method: string, body: object, signal: AbortSignal) =>
     request<T>(path, signal, {
       method,
@@ -145,41 +149,37 @@ export function roomFilesApi(
     const { ticket } = await mintRawTicket(id, versionNumber, signal);
     const deadline = abortDeadline(TRANSFER_TIMEOUT_MS, signal);
     try {
-      if (signal.aborted) throw new RoomFilesError(0);
-      guard();
-      const response = await fetch(rawUrl(id, ticket), {
-        signal: deadline.signal,
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-      });
-      if (!response.ok) {
-        const body: unknown = await response.json().catch(() => undefined);
-        throw responseError(response.status, body);
-      }
-      const reader = response.body?.getReader();
-      const chunks: BlobPart[] = [];
-      let remaining = size;
-      if (reader) {
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            remaining -= value.byteLength;
-            if (remaining < 0) throw new RoomFilesError(0);
-            chunks.push(Uint8Array.from(value));
-          }
-        } finally {
-          void reader.cancel().catch(() => undefined);
+      return await guarded(signal, 'raw', async () => {
+        const response = await fetch(rawUrl(id, ticket), {
+          signal: deadline.signal,
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+        });
+        if (!response.ok) {
+          const body: unknown = await response.json().catch(() => undefined);
+          throw responseError(response.status, body);
         }
-      }
-      if (remaining !== 0) throw new RoomFilesError(0);
-      return new Blob(chunks, { type: DOWNLOAD_TYPE });
-    } catch (error) {
-      const failure = error instanceof RoomFilesError ? error : new RoomFilesError(0);
-      if (!signal.aborted) onError(failure);
-      throw failure;
+        const reader = response.body?.getReader();
+        const chunks: BlobPart[] = [];
+        let remaining = size;
+        if (reader) {
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              remaining -= value.byteLength;
+              if (remaining < 0) throw new RoomFilesError(0);
+              chunks.push(new Uint8Array(value));
+            }
+          } finally {
+            void reader.cancel().catch(() => undefined);
+          }
+        }
+        if (remaining !== 0) throw new RoomFilesError(0);
+        return new Blob(chunks, { type: DOWNLOAD_TYPE });
+      });
     } finally {
       deadline.stop();
     }
