@@ -1,6 +1,7 @@
 import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
+import { resolveThreadPresentationSnapshot } from '../../event-store/threads/threadPresentation';
 import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 
@@ -159,4 +160,152 @@ it('does not reconstruct earlier plaintext in a room that is now encrypted', () 
   expect(
     createCheckpointRoomReader(room, ME)(saved, undefined, { root: event }).entry?.rootPreviewText
   ).toBeUndefined();
+});
+
+it('names the earlier reply and its edit when a newer title notice is not the preview', () => {
+  const room = setup();
+  const event = root();
+  room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  const makeReply = (id: string, ts: number, body: string, extra = {}) =>
+    new MatrixEvent({
+      ...event.event,
+      event_id: id,
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        ...extra,
+      },
+    });
+  const reply = makeReply('$reply', 200, 'Set out a tray');
+  reply.makeReplaced(
+    makeReply('$edit', 250, '* Use two trays', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: 'Use two trays' },
+    })
+  );
+  const title = makeReply('$title', 300, 'Potting plans', {
+    'io.mindroom.thread_summary': { version: 1, summary: 'Potting plans' },
+  });
+  const live = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: event,
+    currentUserId: ME,
+  })!;
+  Object.assign(
+    live.threadRecord.presentation,
+    resolveThreadPresentationSnapshot({
+      room,
+      threadRootId: '$root',
+      rootEvent: event,
+      thread: { events: [reply, title], replyToEvent: title, room },
+      visibleReplyEvents: [reply, title],
+    })
+  );
+  const fact = checkpointFact(room, live, true);
+  expect(fact).toMatchObject({
+    replyId: '$reply',
+    titleId: '$title',
+    presentation: {
+      preview: 'Use two trays',
+      replyEdit: { eventId: '$edit', ts: 250 },
+    },
+  });
+  const cold = createCheckpointRoomReader(room, ME);
+  expect(
+    cold(fact, undefined, undefined).entry?.threadRecord.presentation.latestReplyPreviewText
+  ).toBe('Use two trays');
+  for (const id of ['$reply', '$edit'])
+    expect(cold(fact, undefined, undefined, new Set([id]))).toEqual({ retire: true });
+});
+
+it('keeps a standalone root edit until live catches up and persists the newer revision again', () => {
+  const makeEdit = (eventId: string, ts: number, body: string) =>
+    new MatrixEvent({
+      ...root().event,
+      event_id: eventId,
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${body}`,
+        'm.new_content': { msgtype: 'm.text', body },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      },
+    });
+  const room = setup();
+  const unedited = root();
+  room.getUnfilteredTimelineSet().addLiveEvent(unedited, { addToState: false });
+  const edited = root();
+  edited.makeReplaced(makeEdit('$correction', 200, 'Plant the rosemary'));
+  const snapshot = (threadRootEvent: MatrixEvent) =>
+    buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      threadRootEvent,
+      currentUserId: ME,
+    })!;
+  const fact = checkpointFact(room, snapshot(edited), false);
+  const read = createCheckpointRoomReader(room, ME);
+  for (const local of [undefined, { root: edited }]) {
+    const merged = read(fact, snapshot(unedited), local);
+    expect(merged.retire).toBe(false);
+    expect(merged.entry?.summaryText).toBe('Plant the rosemary');
+    expect(checkpointFact(room, merged.entry!, false).presentation?.rootEdit).toEqual({
+      eventId: '$correction',
+      ts: 200,
+    });
+  }
+  unedited.makeReplaced(makeEdit('$new', 400, 'Plant the thyme'));
+  expect(read(fact, snapshot(unedited), { root: edited }).entry?.summaryText).toBe(
+    'Plant the thyme'
+  );
+});
+
+it('keeps text-free unread and sender evidence outside the viewport until the current receipts read it', () => {
+  const room = setup();
+  const event = root();
+  room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...event.event,
+      state_key: '',
+      type: 'm.room.encryption',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const live = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: event,
+    currentUserId: ME,
+  })!;
+  const fact = checkpointFact(room, live, false);
+  expect(fact).toMatchObject({ senderId: WRITER, rootTs: 100, unread: true });
+  expect(JSON.stringify(fact)).not.toContain('lavender');
+  const cold = setup();
+  expect(createCheckpointRoomReader(cold, ME)(fact, undefined, undefined).entry).toMatchObject({
+    rootSenderId: WRITER,
+    isUnread: true,
+  });
+  expect(
+    createCheckpointRoomReader(cold, ME)(
+      { id: '$root', activity: 100, indexed: true },
+      undefined,
+      undefined
+    ).entry
+  ).toBeUndefined();
+  cold.addReceipt(
+    new MatrixEvent({
+      room_id: ROOM,
+      type: 'm.receipt',
+      content: {
+        $last: { 'm.read': { [ME]: { ts: 300 } } },
+      },
+    })
+  );
+  expect(createCheckpointRoomReader(cold, ME)(fact, undefined, undefined).entry?.isUnread).toBe(
+    false
+  );
 });
