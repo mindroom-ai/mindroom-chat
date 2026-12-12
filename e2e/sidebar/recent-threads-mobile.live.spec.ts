@@ -470,8 +470,9 @@ test.describe('persistent thread navigation', () => {
         await expect(liveResizeHandle(page)).toHaveCount(0);
         await dock(page).getByRole('link', { name: 'Anderswo gefragt 1', exact: true }).click({
           trial: true,
+          timeout: 8_000,
         });
-        await room.click({ trial: true });
+        await room.click({ trial: true, timeout: 8_000 });
         await expect(room).toBeInViewport({ ratio: 0.9 });
         await page.evaluate(() => localStorage.setItem('i18nextLng', 'en'));
       });
