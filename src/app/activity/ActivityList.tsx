@@ -31,7 +31,13 @@ import {
 import { markActivityRowsRead } from './activityActions';
 import { activityShowAutomationsAtom, activityUnreadOnlyAtom } from './activityState';
 import { useActivityRows } from './useActivityRows';
-import { ACTIVITY_TABS, ActivityListHeader, ActivityListTabs } from './ActivityListChrome';
+import {
+  ACTIVITY_TABS,
+  ActivityListHeader,
+  ActivityListTabs,
+  type ActivityView,
+} from './ActivityListChrome';
+import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
 import * as css from './ActivityList.css';
@@ -70,7 +76,8 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
-  const [tab, setTab] = useState<ActivityTab>('all');
+  const [view, setView] = useState<ActivityView>('all');
+  const tab = view === 'saved' ? 'all' : view;
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
@@ -105,7 +112,7 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // The window over the ordinary rows belongs to one filter: a tab or Unread change, automation
   // runs shown or hidden, and the loaded index each start it again at one page, from the first
   // render on. The last two come with the rows, which arrive a commit after their switch.
-  const filterKey = `${tab}:${unreadOnly}:${result.showAutomations}:${loading}`;
+  const filterKey = `${view}:${unreadOnly}:${result.showAutomations}:${loading}`;
   const [paged, setPaged] = useState({ filterKey, limit: PAGE_SIZE });
   if (paged.filterKey !== filterKey) setPaged({ filterKey, limit: PAGE_SIZE });
   const limit = paged.filterKey === filterKey ? paged.limit : PAGE_SIZE;
@@ -144,7 +151,9 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
   // Senders are named from the member lists, which a room the user has not opened lacks.
   const namesVersion = useLoadedRoomMembers(
     mx,
-    visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
+    view === 'saved'
+      ? []
+      : visibleRows.map((row) => (row.type === 'thread' ? row.entry.roomId : row.roomId))
   );
 
   // Show more appends a page when it is activated and when it nears the view. Its focus then
@@ -222,69 +231,43 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
     <div className={css.List} data-activity-list={variant}>
       <ActivityListHeader
         variant={variant}
+        view={view}
         unreadOnly={unreadOnly}
         onUnreadOnlyChange={setUnreadOnly}
         onMarkAllRead={() => void markActivityRowsRead(mx, rows, hideActivity)}
         onExpand={onExpand}
       />
-      <ActivityListTabs tab={tab} unreadByTab={unreadByTab} onSelectTab={setTab} />
-      {shown.length === 0 ? (
-        <div className={css.Empty}>
-          {/* Before the index scanned the rooms, an empty list says nothing yet. */}
-          {loading ? (
-            <>
-              <Spinner size="400" variant="Secondary" />
-              <Text size="T200" priority="300">
-                {t('sharedUi.threadsView.loadingThreads')}
-              </Text>
-            </>
-          ) : (
-            <>
-              <Icon size="400" src={Icons.Bell} />
-              <Text size="H6">{t('activity.caughtUp')}</Text>
-              <Text size="T200" priority="300">
-                {t('activity.caughtUpDescription')}
-              </Text>
-            </>
-          )}
-        </div>
+      <ActivityListTabs tab={view} unreadByTab={unreadByTab} onSelectTab={setView} />
+      {view === 'saved' ? (
+        <SavedList onNavigate={onNavigate} />
       ) : (
         <>
-          <div ref={rowsRef} role="list" className={css.Rows}>
-            {listMotion}
-            {waitingRows.map((row) => (
-              <div role="listitem" key={row.key} data-motion-row={row.key}>
-                <ActivityRowItem
-                  row={row}
-                  onOpen={open}
-                  namesVersion={namesVersion}
-                  current={isCurrent(row)}
-                />
-              </div>
-            ))}
-            {gathered && (
-              <div role="listitem" data-motion-row="invites">
-                <ActivityInvitesRow invites={invites} onOpen={openInvites} />
-              </div>
-            )}
-            {visibleRest.map((row, index) => {
-              const day = activityDay(row.ts, now);
-              const previous = visibleRest[index - 1];
-              const divider = !previous || activityDay(previous.ts, now) !== day;
-              return (
-                <Fragment key={row.key}>
-                  {divider && (
-                    <Text
-                      size="L400"
-                      priority="300"
-                      className={css.Divider}
-                      role="presentation"
-                      data-motion-row={`day:${day}`}
-                    >
-                      {t(`activity.days.${day}`)}
-                    </Text>
-                  )}
-                  <div role="listitem" data-motion-row={row.key}>
+          {shown.length === 0 ? (
+            <div className={css.Empty}>
+              {/* Before the index scanned the rooms, an empty list says nothing yet. */}
+              {loading ? (
+                <>
+                  <Spinner size="400" variant="Secondary" />
+                  <Text size="T200" priority="300">
+                    {t('sharedUi.threadsView.loadingThreads')}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Icon size="400" src={Icons.Bell} />
+                  <Text size="H6">{t('activity.caughtUp')}</Text>
+                  <Text size="T200" priority="300">
+                    {t('activity.caughtUpDescription')}
+                  </Text>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              <div ref={rowsRef} role="list" className={css.Rows}>
+                {listMotion}
+                {waitingRows.map((row) => (
+                  <div role="listitem" key={row.key} data-motion-row={row.key}>
                     <ActivityRowItem
                       row={row}
                       onOpen={open}
@@ -292,65 +275,104 @@ export function ActivityList({ variant, onNavigate, onExpand }: ActivityListProp
                       current={isCurrent(row)}
                     />
                   </div>
-                </Fragment>
-              );
-            })}
-          </div>
-          {hasMore && (
-            <div ref={moreRef} className={css.ShowMore}>
-              <Button size="300" variant="Secondary" fill="None" radii="300" onClick={appendPage}>
-                <Text size="B300">{t('threadsPage.showMore')}</Text>
+                ))}
+                {gathered && (
+                  <div role="listitem" data-motion-row="invites">
+                    <ActivityInvitesRow invites={invites} onOpen={openInvites} />
+                  </div>
+                )}
+                {visibleRest.map((row, index) => {
+                  const day = activityDay(row.ts, now);
+                  const previous = visibleRest[index - 1];
+                  const divider = !previous || activityDay(previous.ts, now) !== day;
+                  return (
+                    <Fragment key={row.key}>
+                      {divider && (
+                        <Text
+                          size="L400"
+                          priority="300"
+                          className={css.Divider}
+                          role="presentation"
+                          data-motion-row={`day:${day}`}
+                        >
+                          {t(`activity.days.${day}`)}
+                        </Text>
+                      )}
+                      <div role="listitem" data-motion-row={row.key}>
+                        <ActivityRowItem
+                          row={row}
+                          onOpen={open}
+                          namesVersion={namesVersion}
+                          current={isCurrent(row)}
+                        />
+                      </div>
+                    </Fragment>
+                  );
+                })}
+              </div>
+              {hasMore && (
+                <div ref={moreRef} className={css.ShowMore}>
+                  <Button
+                    size="300"
+                    variant="Secondary"
+                    fill="None"
+                    radii="300"
+                    onClick={appendPage}
+                  >
+                    <Text size="B300">{t('threadsPage.showMore')}</Text>
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+          {(hiddenAutomations > 0 || showAutomations) && (
+            <div className={css.Footer}>
+              <Icon size="100" src={Icons.Thread} />
+              {showAutomations ? (
+                <Button
+                  size="300"
+                  variant="Secondary"
+                  fill="None"
+                  radii="300"
+                  className={css.ActionButton}
+                  onClick={() => setShowAutomations(false)}
+                >
+                  <Text size="B300">{t('activity.hideAutomations')}</Text>
+                </Button>
+              ) : (
+                <>
+                  <Text size="T200" className={css.FooterText}>
+                    {t('activity.automationsHidden', { count: hiddenAutomations })}
+                  </Text>
+                  <Button
+                    size="300"
+                    variant="Primary"
+                    fill="None"
+                    radii="300"
+                    className={css.ActionButton}
+                    onClick={() => setShowAutomations(true)}
+                  >
+                    <Text size="B300">{t('activity.showAutomations')}</Text>
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {hasInvites && (
+            <div className={css.Footer}>
+              <Button
+                size="300"
+                variant="Secondary"
+                fill="None"
+                radii="300"
+                className={css.ActionButton}
+                onClick={openInvites}
+              >
+                <Text size="B300">{t('activity.allInvites')}</Text>
               </Button>
             </div>
           )}
         </>
-      )}
-      {(hiddenAutomations > 0 || showAutomations) && (
-        <div className={css.Footer}>
-          <Icon size="100" src={Icons.Thread} />
-          {showAutomations ? (
-            <Button
-              size="300"
-              variant="Secondary"
-              fill="None"
-              radii="300"
-              className={css.ActionButton}
-              onClick={() => setShowAutomations(false)}
-            >
-              <Text size="B300">{t('activity.hideAutomations')}</Text>
-            </Button>
-          ) : (
-            <>
-              <Text size="T200" className={css.FooterText}>
-                {t('activity.automationsHidden', { count: hiddenAutomations })}
-              </Text>
-              <Button
-                size="300"
-                variant="Primary"
-                fill="None"
-                radii="300"
-                className={css.ActionButton}
-                onClick={() => setShowAutomations(true)}
-              >
-                <Text size="B300">{t('activity.showAutomations')}</Text>
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-      {hasInvites && (
-        <div className={css.Footer}>
-          <Button
-            size="300"
-            variant="Secondary"
-            fill="None"
-            radii="300"
-            className={css.ActionButton}
-            onClick={openInvites}
-          >
-            <Text size="B300">{t('activity.allInvites')}</Text>
-          </Button>
-        </div>
       )}
     </div>
   );

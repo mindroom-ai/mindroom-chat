@@ -17,9 +17,12 @@ import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { TooltipProvider, ownDirectionLine } from '../ui/directional';
 import type { ActivityKind, ActivityTab } from './activityRows';
+import { savedListStrings } from './saved/strings';
 import * as css from './ActivityList.css';
 
 export const ACTIVITY_TABS: readonly ActivityTab[] = ['all', 'mentions', 'replies', 'needsYou'];
+
+export type ActivityView = ActivityTab | 'saved';
 
 const ACTIVITY_KIND_ICONS: Record<ActivityKind, { icon: IconSrc; className?: string }> = {
   approval: { icon: Icons.Lock, className: css.KindAttention },
@@ -35,6 +38,7 @@ const noop = () => undefined;
 
 export type ActivityListHeaderProps = {
   variant: 'popover' | 'page' | 'sheet';
+  view?: ActivityView;
   unreadOnly?: boolean;
   onUnreadOnlyChange?: (value: boolean) => void;
   onMarkAllRead?: () => void;
@@ -44,6 +48,7 @@ export type ActivityListHeaderProps = {
 /** Activity list header: title (when not in a sheet), Unread switch, Mark all read, Open as page. */
 export function ActivityListHeader({
   variant,
+  view = 'all',
   unreadOnly = false,
   onUnreadOnlyChange = noop,
   onMarkAllRead = noop,
@@ -65,26 +70,34 @@ export function ActivityListHeader({
           {t('activity.title')}
         </Text>
       )}
-      {/* The label names the switch and toggles it too; its title says what it does. */}
-      <label className={css.Toggle} title={t('activity.unreadOnlyHint')}>
-        <Text as="span" size="T200">
-          {t('activity.unreadOnly')}
-        </Text>
-        <Switch value={unreadOnly} onChange={onUnreadOnlyChange} />
-      </label>
-      <TooltipProvider position="Bottom" offset={4} tooltip={tooltip(t('activity.markAllRead'))}>
-        {(triggerRef) => (
-          <IconButton
-            ref={triggerRef}
-            size="300"
-            radii="300"
-            aria-label={t('activity.markAllRead')}
-            onClick={onMarkAllRead}
+      {view !== 'saved' && (
+        <>
+          {/* The label names the switch and toggles it too; its title says what it does. */}
+          <label className={css.Toggle} title={t('activity.unreadOnlyHint')}>
+            <Text as="span" size="T200">
+              {t('activity.unreadOnly')}
+            </Text>
+            <Switch value={unreadOnly} onChange={onUnreadOnlyChange} />
+          </label>
+          <TooltipProvider
+            position="Bottom"
+            offset={4}
+            tooltip={tooltip(t('activity.markAllRead'))}
           >
-            <Icon size="100" src={Icons.CheckTwice} />
-          </IconButton>
-        )}
-      </TooltipProvider>
+            {(triggerRef) => (
+              <IconButton
+                ref={triggerRef}
+                size="300"
+                radii="300"
+                aria-label={t('activity.markAllRead')}
+                onClick={onMarkAllRead}
+              >
+                <Icon size="100" src={Icons.CheckTwice} />
+              </IconButton>
+            )}
+          </TooltipProvider>
+        </>
+      )}
       {onExpand && (
         <TooltipProvider position="Bottom" offset={4} tooltip={tooltip(t('activity.openAsPage'))}>
           {(triggerRef) => (
@@ -105,33 +118,35 @@ export function ActivityListHeader({
 }
 
 export type ActivityListTabsProps = {
-  tab: ActivityTab;
+  tab: ActivityView;
   unreadByTab: Record<ActivityTab, number>;
-  onSelectTab?: (tab: ActivityTab) => void;
+  onSelectTab?: (tab: ActivityView) => void;
 };
 
-/** Filter tabs (All, Mentions, Replies, Needs you) with unread counts. */
-export function ActivityListTabs({ tab, unreadByTab, onSelectTab = noop }: ActivityListTabsProps) {
+/** Filter tabs with unread counts, plus an optional Saved tab. */
+export function ActivityListTabs({ tab, unreadByTab, onSelectTab }: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
+  const renderTab = (id: ActivityView, label: string, count = 0) => (
+    <Chip
+      key={id}
+      role="tab"
+      aria-selected={tab === id}
+      variant={tab === id ? 'Primary' : 'Background'}
+      radii="Pill"
+      onClick={() => onSelectTab?.(id)}
+    >
+      <Text size="T200">{label}</Text>
+      {count > 0 && (
+        <Text as="span" size="L400" aria-hidden>
+          {localDigits(`${count}`, i18n.language)}
+        </Text>
+      )}
+    </Chip>
+  );
   return (
     <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
-      {ACTIVITY_TABS.map((id) => (
-        <Chip
-          key={id}
-          role="tab"
-          aria-selected={tab === id}
-          variant={tab === id ? 'Primary' : 'Background'}
-          radii="Pill"
-          onClick={() => onSelectTab(id)}
-        >
-          <Text size="T200">{t(`activity.tabs.${id}`)}</Text>
-          {unreadByTab[id] > 0 && (
-            <Text as="span" size="L400" aria-hidden>
-              {localDigits(`${unreadByTab[id]}`, i18n.language)}
-            </Text>
-          )}
-        </Chip>
-      ))}
+      {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
+      {onSelectTab && renderTab('saved', savedListStrings.tab)}
     </div>
   );
 }

@@ -89,8 +89,8 @@ import {
   useMessageControls,
 } from './MessageControls';
 import { AiRunDetailsTarget as aiRunDetailsTarget } from './MessageControls.css';
-import { isCopyTextMessageContent } from './messageCopyText';
-import { MessageToolbarCopyButton, resolveMessageCopyTexts } from './MessageToolbarCopyButton';
+import { isCopyTextMessageContent, resolveMessageCopyTexts } from './messageCopyText';
+import { MessageToolbarCopyButton } from './MessageToolbarCopyButton';
 import {
   MessageAllReactionItem,
   MessageQuickReactions,
@@ -101,6 +101,11 @@ import { MessageReadReceiptItem, MessageSourceCodeItem } from './MessageInspecti
 import * as css from './styles.css';
 import * as copyCss from './MessageCopyActions.css';
 import * as stateCss from './roomStateChange.css';
+import { MessageSaveItem } from './saved/MessageSaveItem';
+import { SavedIndicator } from './saved/SavedIndicator';
+import { ForwardMessageDialog } from './forward/ForwardMessageDialog';
+import { getForwardSource } from './forward/forwardContent';
+import { forwardStrings } from './forward/strings';
 
 type ToolbarActionProps = {
   label: string;
@@ -605,6 +610,7 @@ type MessageMenuContentProps = Pick<
   canEdit: boolean;
   imagePackRooms: Room[];
   onOpenAiRun?: () => void;
+  onForward: () => void;
   onAddReaction: () => void;
   onEdit: () => void;
   onClose: () => void;
@@ -685,6 +691,27 @@ function MessageMenuContent(props: MessageMenuContentProps) {
             updating={pinning.updating}
             onTogglePin={pinning.setPinned}
             onClose={onClose}
+          />
+        ),
+        confirmed && !mEvent.status && !mEvent.isRedacted() && (
+          <MessageSaveItem
+            key="save"
+            reference={{
+              room_id: room.roomId,
+              event_id: eventId,
+              thread_root_id: mEvent.threadRootId === eventId ? undefined : mEvent.threadRootId,
+            }}
+            onClose={onClose}
+          />
+        ),
+        getForwardSource(room, mEvent) && (
+          <MenuEntry
+            key="forward"
+            label={forwardStrings.action}
+            icon={Icons.ArrowRight}
+            directional
+            aria-haspopup="dialog"
+            onSelect={props.onForward}
           />
         ),
       ],
@@ -906,6 +933,8 @@ export function Message({
   const grouped = Boolean(groupedEventIds?.length);
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
+  const menuOpener = useRef<HTMLElement>(undefined);
+  const [forwardOpen, setForwardOpen] = useState(false);
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
@@ -1025,7 +1054,8 @@ export function Message({
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
-  const rowActive = !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor);
+  const rowActive =
+    !edit && (pointerInside || focusInside || !!menuAnchor || !!emojiAnchor || forwardOpen);
   const toolbarVisible = !grouped && rowActive && !hasInlineCanvas;
   const useAuthentication = useMediaAuthentication();
   const baseRef = useRef<HTMLDivElement | null>(null);
@@ -1086,6 +1116,7 @@ export function Message({
     evt.preventDefault();
     // The word the click selected would stay highlighted under the menu.
     if (hasSelectedText()) document.getSelection()?.removeAllRanges();
+    menuOpener.current = evt.currentTarget;
     setMenuAnchor(pointRect(evt.clientX, evt.clientY));
   };
   // Handle the menu shortcuts directly: Chromium on macOS does not emit contextmenu for Shift+F10.
@@ -1104,6 +1135,7 @@ export function Message({
     evt.stopPropagation();
     document.getSelection()?.removeAllRanges();
     const row = evt.currentTarget;
+    menuOpener.current = row;
     const rect = row.getBoundingClientRect();
     const end = getComputedStyle(row).direction === 'rtl' ? rect.left : rect.right;
     const top = Math.min(window.innerHeight, Math.max(0, rect.top));
@@ -1117,7 +1149,10 @@ export function Message({
   // A tap shows the toolbar, whose More Options opens the menu too. Text selected before does
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
-    (x, y) => setMenuAnchor(pointRect(x, y)),
+    (x, y) => {
+      menuOpener.current = baseRef.current ?? undefined;
+      setMenuAnchor(pointRect(x, y));
+    },
     (evt) =>
       !edit &&
       evt.currentTarget.contains(evt.target as Node) &&
@@ -1214,6 +1249,7 @@ export function Message({
               })
             }
           />
+          {!grouped && confirmed && <SavedIndicator eventId={eventId} />}
         </Box>
       </Box>
     );
@@ -1290,6 +1326,10 @@ export function Message({
             imagePackRooms={imagePackRooms}
             relations={relations}
             onOpenAiRun={controls ? openAiRun : undefined}
+            onForward={() => {
+              dismissMenu();
+              setForwardOpen(true);
+            }}
             onReactionToggle={onReactionToggle}
             onAddReaction={() => {
               setEmojiAnchor(menuAnchor);
@@ -1442,7 +1482,10 @@ export function Message({
               label={t('mindroomUi.messages.mindroomMessage.moreOptions')}
               icon={Icons.VerticalDots}
               pressed={!!menuAnchor}
-              onClick={(evt: MouseEvent<HTMLButtonElement>) => setMenuAnchor(getAnchor(evt))}
+              onClick={(evt: MouseEvent<HTMLButtonElement>) => {
+                menuOpener.current = evt.currentTarget;
+                setMenuAnchor(getAnchor(evt));
+              }}
             />
           </Box>
         </Menu>
@@ -1512,6 +1555,24 @@ export function Message({
         {toolbarVisible && options}
         {menuPopOut}
         {emojiBoard}
+        {forwardOpen && (
+          <ForwardMessageDialog
+            room={room}
+            event={mEvent}
+            opener={menuOpener.current}
+            onClose={() => {
+              setFocusInside(true);
+              setForwardOpen(false);
+              requestAnimationFrame(() => {
+                const opener = menuOpener.current;
+                (opener?.isConnected ? opener : baseRef.current)?.focus({ preventScroll: true });
+              });
+            }}
+          />
+        )}
+        {!grouped && confirmed && (embedded || (!showHeader && !compactLayout)) && (
+          <SavedIndicator eventId={eventId} floating />
+        )}
         <MessageInlineCanvasContext value={setInlineCanvasCount}>
           {layout}
         </MessageInlineCanvasContext>
