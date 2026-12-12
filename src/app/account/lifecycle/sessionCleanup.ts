@@ -32,7 +32,7 @@ import {
 } from '../../preferences/accountStorageKeys';
 import { listSessions } from '../../matrix/session/sessions';
 import { clearSeenThreadRoots } from '../../matrix/seenThreadRoots';
-import { clearNavScrollMemory } from '../../ui/nav/navScrollMemory';
+import { clearNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { clearClosedNavCategoriesStore } from '../../ui/nav/closedNavCategories';
 import { clearSyncFilterIds } from '../../matrix/client/clientSyncPolicy';
 import { clearNotified } from '../../notifications/notifiedOnce';

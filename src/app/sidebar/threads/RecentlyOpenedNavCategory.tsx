@@ -11,7 +11,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemory';
+import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   makeRecentThreadsAtom,

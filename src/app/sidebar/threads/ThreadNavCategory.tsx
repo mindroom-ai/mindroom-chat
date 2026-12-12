@@ -22,7 +22,7 @@ import {
   makeNavCategoryId,
   type ClosedNavCategoriesAction,
 } from '../../ui/nav/closedNavCategories';
-import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemory';
+import { getThreadNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { buildLiveThreadDockRows, type SidebarThreadSectionId } from './threadNavCategoryUtils';
 import { ThreadNavItem } from './ThreadNavItem';

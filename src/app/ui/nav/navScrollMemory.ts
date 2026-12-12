@@ -1,34 +1,13 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react';
-import { type VirtualItem, useVirtualizer } from '@tanstack/react-virtual';
-import type { ScrollAnchorMemory } from '../scrollAnchorMemory';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { getNavScrollMemory, saveNavScrollMemory } from './navScrollMemoryState';
 
-type NavScrollMemory = {
-  scrollOffset: number;
-  measurements: VirtualItem[];
-};
+export { makeNavScrollMemoryKey } from './navScrollMemoryState';
 
 type NavVirtualizerOptions<TScrollElement extends Element, TItemElement extends Element> = Omit<
   Parameters<typeof useVirtualizer<TScrollElement, TItemElement>>[0],
   'initialOffset' | 'initialMeasurementsCache'
 >;
-
-// Navigation panels unmount on mobile room opens and when another panel takes
-// their place, so their position must outlive the virtualizer.
-const navScrollMemory = new Map<string, NavScrollMemory>();
-const threadScrollMemory = new Map<string, ScrollAnchorMemory>();
-
-/** Anchored positions for the thread lists that sit outside the main navigation viewport. */
-export function getThreadNavScrollMemory(userId: string): ScrollAnchorMemory {
-  let memory = threadScrollMemory.get(userId);
-  if (!memory) {
-    memory = new Map();
-    threadScrollMemory.set(userId, memory);
-  }
-  return memory;
-}
-
-export const makeNavScrollMemoryKey = (userId: string, navId: string): string =>
-  `${userId}|${navId}`;
 
 /**
  * A navigation list virtualizer that reopens where the reader left it.
@@ -40,7 +19,7 @@ export function useNavVirtualizer<TScrollElement extends Element, TItemElement e
   memoryKey: string,
   options: NavVirtualizerOptions<TScrollElement, TItemElement>
 ) {
-  const restoredRef = useRef(navScrollMemory.get(memoryKey));
+  const restoredRef = useRef(getNavScrollMemory(memoryKey));
   const virtualizer = useVirtualizer<TScrollElement, TItemElement>({
     ...options,
     initialOffset: restoredRef.current?.scrollOffset ?? 0,
@@ -61,7 +40,7 @@ export function useNavVirtualizer<TScrollElement extends Element, TItemElement e
 
   useLayoutEffect(
     () => () => {
-      navScrollMemory.set(memoryKey, {
+      saveNavScrollMemory(memoryKey, {
         scrollOffset: virtualizer.scrollOffset ?? 0,
         measurements: virtualizer.takeSnapshot(),
       });
@@ -80,19 +59,11 @@ export function useNavScrollPosition(
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!memoryKey || !scroll) return undefined;
-    scroll.scrollTop = navScrollMemory.get(memoryKey)?.scrollOffset ?? 0;
+    scroll.scrollTop = getNavScrollMemory(memoryKey)?.scrollOffset ?? 0;
     // Save on scroll as the pane may already be detached when it unmounts.
     const remember = () =>
-      navScrollMemory.set(memoryKey, { scrollOffset: scroll.scrollTop, measurements: [] });
+      saveNavScrollMemory(memoryKey, { scrollOffset: scroll.scrollTop, measurements: [] });
     scroll.addEventListener('scroll', remember, { passive: true });
     return () => scroll.removeEventListener('scroll', remember);
   }, [memoryKey, scrollRef]);
-}
-
-export function clearNavScrollMemory(userId: string) {
-  threadScrollMemory.delete(userId);
-  const prefix = makeNavScrollMemoryKey(userId, '');
-  for (const key of navScrollMemory.keys()) {
-    if (key.startsWith(prefix)) navScrollMemory.delete(key);
-  }
 }
