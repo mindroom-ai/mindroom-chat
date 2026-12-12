@@ -68,6 +68,8 @@ export type CommandPaletteRoomItem = CommandPaletteBaseItem & {
   tag?: string;
   unreadCount?: number;
   unreadHighlight?: boolean;
+  /** A direct chat surfaced by room history rather than the ordinary rooms source. */
+  recentDirectRoom?: boolean;
   /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
   /** Newest visit is zero; the dedicated tab exposes the whole history. */

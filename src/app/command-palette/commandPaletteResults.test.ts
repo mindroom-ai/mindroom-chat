@@ -119,6 +119,20 @@ describe('getCommandPaletteLocalSections', () => {
     expect(sections('zoom', 'rooms')).toEqual([]);
   });
 
+  it('keeps a visited DM in Rooms without repeating the same destination in All', () => {
+    const source = {
+      ...SOURCE,
+      rooms: [room('room:!dm', 'Alice chat', { recentDirectRoom: true })],
+      getUsers: () => [{ ...user('alice', 'Alice'), existingDmRoomId: '!dm' }],
+    };
+    for (const text of ['', 'alice']) {
+      expect(sections(text, 'all', source).flat()).toContain('room:!dm');
+      expect(sections(text, 'all', source).flat()).not.toContain('alice');
+    }
+    expect(sections('alice', 'rooms', source)).toEqual([['rooms', 'room:!dm']]);
+    expect(sections('alice', 'users', source)).toEqual([['users', 'alice']]);
+  });
+
   it('lists nothing local on the Messages tab', () => {
     expect(sections('dark', 'messages')).toEqual([]);
   });

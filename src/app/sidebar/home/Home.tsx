@@ -181,6 +181,7 @@ function HomeNavigation({ userId }: { userId: string }) {
             <HomeRoomsPane
               viewport={viewport}
               rooms={rooms}
+              createSelected={createSelected}
               isEmptyHome={rooms.unspaced.length === 0 && rooms.spaceGroups.length === 0 && humanDms.length === 0 && agents.length === 0}
               selectedRoomId={selectedRoomId}
               revealRoomId={revealRoomId}

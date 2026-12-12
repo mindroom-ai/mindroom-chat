@@ -229,10 +229,12 @@ const EMPTY_TRIGGERS: ReadonlyMap<string, readonly RoomTrigger[]> = new Map();
 
 /** Watch each room's routed server, never trusting a response's room attribution on its own. */
 export const useAllRoomTriggers = (
-  enabled: boolean
+  enabled: boolean,
+  roomIds?: readonly string[]
 ): ReadonlyMap<string, readonly RoomTrigger[]> => {
   const mx = useMatrixClient();
-  const routes = useRoomMindroomServerMap(mx, enabled);
+  const watching = enabled && roomIds?.length !== 0;
+  const routes = useRoomMindroomServerMap(mx, watching, roomIds);
   const servers = useMemo(() => {
     const byRoom = new Map<string, MindroomTransport | undefined>();
     const byServer = new Map<MindroomTransport, MindroomTransport[]>();
@@ -246,11 +248,11 @@ export const useAllRoomTriggers = (
     }
     return { byRoom, direct: [...byServer] };
   }, [mx, routes]);
-  useTriggerInvalidation(mx, enabled);
+  useTriggerInvalidation(mx, watching);
   const directResults = useQueries({
     queries: servers.direct.map(([server, rooms]) => ({
       ...clientTriggersOptions(mx, server, () => rooms.every((route) => route.hasMatrixPeer)),
-      enabled,
+      enabled: watching,
     })),
     combine: (results) =>
       results.map((result) => ({
@@ -270,7 +272,7 @@ export const useAllRoomTriggers = (
       return {
         ...triggerCacheOptions,
         queryKey: sidebarRoomTriggersQueryKey(mx, route.key, roomId),
-        enabled: enabled && (!direct || result?.failed === true),
+        enabled: watching && (!direct || result?.failed === true),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),
       };

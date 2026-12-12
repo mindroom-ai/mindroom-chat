@@ -36,16 +36,17 @@ export function reconcileHomeBrowsing(
 ): { browsing: HomeBrowsingState; revealRoomId?: string } {
   const { routeKey, roomId, tab } = destination;
   const previous = saved.destination;
-  const sameDestination = !!previous && previous.roomId === roomId && previous.tab === tab;
-  if (sameDestination && previous.routeKey === routeKey) return { browsing: saved };
+  const sameDestination = previous?.roomId === roomId && previous?.tab === tab;
+  if (sameDestination && previous?.routeKey === routeKey) return { browsing: saved };
+  if (sameDestination && intent !== 'reveal') return { browsing: { ...saved, destination } };
 
   // Navigation supersedes a query that hides its destination. Browsing alone never does.
-  const clearFilter = tab && tab !== 'rooms' && !matchesFilter(tab, saved.filters[tab]);
-  const filters = clearFilter && tab ? { ...saved.filters, [tab]: '' } : saved.filters;
-  const reveal = intent === 'reveal' || (intent === 'default' && (!sameDestination || clearFilter));
+  const filters = tab && tab !== 'rooms' && !matchesFilter(tab, saved.filters[tab])
+    ? { ...saved.filters, [tab]: '' }
+    : saved.filters;
   return {
     browsing: { tab: tab ?? saved.tab, filters, destination },
-    revealRoomId: reveal ? roomId : undefined,
+    revealRoomId: intent === 'preserve' ? undefined : roomId,
   };
 }
 

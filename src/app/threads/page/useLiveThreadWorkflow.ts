@@ -56,22 +56,22 @@ export function useLiveThreadWorkflow(
       );
     });
   }, [enabled, ignored, ignoredUserIds, index.entries, involvedOnly, mx, pins, visibleRoomIds]);
-  const triggers = useAllRoomTriggers(enabled && watch);
+  // Status and activity updates frequently replace entries without changing which rooms to watch.
+  const watchedRoomsKey = useMemo(
+    () => [...new Set(visible.map(({ roomId }) => roomId))].sort().join('\0'),
+    [visible]
+  );
+  const watchedRoomIds = useMemo(
+    () => (watchedRoomsKey ? watchedRoomsKey.split('\0') : []),
+    [watchedRoomsKey]
+  );
+  const triggers = useAllRoomTriggers(enabled && watch, watchedRoomIds);
   const minuteNow = useMinuteClock();
   const snoozeNow = useSnoozeNow(
     useMemo(() => collectWorkflowWakeTimes(visible, triggers), [visible, triggers])
   );
   const now = Math.max(minuteNow, snoozeNow);
-  // Status and activity updates frequently replace entries without changing which rooms to watch.
-  const signalRoomsKey = useMemo(
-    () => [...new Set(visible.map(({ roomId }) => roomId))].sort().join('\0'),
-    [visible]
-  );
-  const signalRoomIds = useMemo(
-    () => (signalRoomsKey ? signalRoomsKey.split('\0') : []),
-    [signalRoomsKey]
-  );
-  const { version, refresh } = useRoomSignalsVersion(mx, signalRoomIds, {
+  const { version, refresh } = useRoomSignalsVersion(mx, watchedRoomIds, {
     enabled: enabled && watch,
   });
   const { scoped, outsideNeedsYou, nextExpiryTs } = useMemo(() => {

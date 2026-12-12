@@ -12,6 +12,7 @@ import {
   createPrivateSpace,
   seedRoomOverviewState,
   sendRoomMessage,
+  sendStateEvent,
   setAccountData,
   setDirectAccountData,
 } from '../helpers/matrix';
@@ -71,6 +72,11 @@ test('the navigation panel keeps its scroll position across thread and room open
       await createPrivateRoom(homeserver, session.accessToken, { name: roomName(index) })
     );
   }
+  const subRoomName = `Sidebar reveal target ${runTag}`;
+  const subRoomId = await createPrivateRoom(homeserver, session.accessToken, { name: subRoomName });
+  const via = [new URL(homeserver).host];
+  await sendStateEvent(homeserver, session.accessToken, roomIds[0]!, 'm.space.child', subRoomId, { via });
+  await sendStateEvent(homeserver, session.accessToken, subRoomId, 'm.space.parent', roomIds[0]!, { canonical: true, via });
   const spaceId = await createPrivateSpace(homeserver, session.accessToken, {
     name: `Zz nav scroll ${runTag} space`,
   });
@@ -199,6 +205,27 @@ test('the navigation panel keeps its scroll position across thread and room open
     await expect(dmsTab).toHaveAttribute('aria-selected', 'true');
     await panel.getByRole('tab', { name: 'Rooms' }).click();
     await expectNavScrollRestored(page, before);
+  });
+
+  await test.step('a palette jump reveals the sub-room inside an offscreen tile', async () => {
+    await parkRoomsAtEnd();
+    const link = panel.getByRole('link', { name: subRoomName, exact: true });
+    await expect(link).toHaveCount(0);
+    const palette = await openPaletteHistory(page, 'Rooms');
+    await palette.getByRole('combobox').fill(subRoomName);
+    await palette.getByRole('option', { name: new RegExp(subRoomName) }).click();
+    await expect(link).toBeInViewport();
+  });
+
+  await test.step('palette history opens a Classic room at the event, not in Threads', async () => {
+    const classic = threads[1]!;
+    await seedRoomOverviewState({ page, roomId: classic.roomId, userId: session.userId, viewMode: 'classic' });
+    await openPaletteHistory(page);
+    await paletteHistoryThread(page, classic.roomId, classic.rootId).click();
+    await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(classic.rootId)}/$`));
+    await expect(page.getByText(classic.body, { exact: true })).toBeVisible();
+    // The mobile steps below exercise the same Live thread navigation in Threads again.
+    await seedRoomOverviewState({ page, roomId: classic.roomId, userId: session.userId });
   });
 
   await test.step('mobile thread opens return to the same navigation position', async () => {

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
+import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
@@ -15,7 +16,6 @@ import {
   useOpenCreateSpaceModal,
 } from '../../navigation/useCreateSpaceModal';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
-import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
@@ -31,6 +31,7 @@ type HomeRoomsPaneProps = {
   viewport: HTMLDivElement;
   rooms: ReturnType<typeof useHomeRoomSections>;
   isEmptyHome: boolean;
+  createSelected: boolean;
   selectedRoomId?: string;
   revealRoomId?: string;
   homeRoomPath: (roomId: string) => string;
@@ -38,11 +39,10 @@ type HomeRoomsPaneProps = {
 };
 
 /** The Rooms pane owns its virtualizer and one sortable context across all its sections. */
-export function HomeRoomsPane({ viewport, rooms, isEmptyHome, selectedRoomId, revealRoomId, homeRoomPath, openJoin }: HomeRoomsPaneProps) {
+export function HomeRoomsPane({ viewport, rooms, isEmptyHome, createSelected, selectedRoomId, revealRoomId, homeRoomPath, openJoin }: HomeRoomsPaneProps) {
   const client = useMatrixClient();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const createSelected = useHomeCreateSelected();
   const notificationPreferences = useRoomsNotificationPreferencesContext();
   const { roomsCategoryId, roomsClosed, listedRoomIds, unspacedShownRoomIds, tree, roomOrder, sections, spaceGroups, onCategoryClick, onReorder } = rooms;
   const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
@@ -55,23 +55,24 @@ export function HomeRoomsPane({ viewport, rooms, isEmptyHome, selectedRoomId, re
     onCreateSpace: canCreateSpace ? handleCreateSpace : undefined,
   });
 
+  const includesRevealRoom = (roomId: string): boolean =>
+    roomId === revealRoomId || (tree.children.get(roomId)?.some(includesRevealRoom) ?? false);
+  const revealIndex = revealRoomId ? listedRoomIds.findIndex(includesRevealRoom) : -1;
   const virtualizer = useNavVirtualizer(makeNavScrollMemoryKey(client.getSafeUserId(), 'home'), {
     getScrollElement: () => viewport,
+    initialRect: { width: viewport.clientWidth, height: viewport.clientHeight },
     count: listedRoomIds.length,
     getItemKey: (index) => listedRoomIds[index] ?? index,
     estimateSize: () => ROOM_ROW_HEIGHT,
     overscan: 10,
+    // A sub-room lives inside its parent's tile. Render that tile for the reveal, even offscreen.
+    rangeExtractor: revealIndex === -1 ? defaultRangeExtractor : (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      return indexes.includes(revealIndex) ? indexes : [...indexes, revealIndex].sort((a, b) => a - b);
+    },
   });
-  useEffect(() => {
-    if (!revealRoomId) return;
-    const row = viewport.querySelector('a[aria-current="page"]');
-    if (row) row.scrollIntoView?.({ block: 'nearest' });
-    else {
-      const index = listedRoomIds.indexOf(revealRoomId);
-      if (index !== -1) virtualizer.scrollToIndex(index, { align: 'start' });
-    }
-    // Sort and sync must not replay a route's reveal while the user is browsing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (revealRoomId) viewport.querySelector('a[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [revealRoomId, viewport]);
 
   const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();

@@ -116,6 +116,19 @@ export const getCommandPaletteLocalSections = (options: Options): CommandPalette
   const sections = getCommandPaletteSectionOrder(tab, typed)
     .filter((id): id is LocalSectionId => id !== 'messages')
     .map((id) => ({ id, matches: matchSection(id, options) }));
+  if (tab === 'all') {
+    const dmRows = new Set(
+      sections.find(({ id }) => id === 'rooms')?.matches.flatMap(({ item }) =>
+        item.kind === 'room' && item.recentDirectRoom ? [item.id] : []
+      )
+    );
+    const people = sections.find(({ id }) => id === 'users');
+    if (people && dmRows.size) {
+      people.matches = people.matches.filter(({ item }) =>
+        item.kind !== 'user' || !dmRows.has(`room:${item.existingDmRoomId}`)
+      );
+    }
+  }
   if (tab === 'all' && typed) {
     // Array sort is stable: equal grades keep the order above.
     sections.sort((left, right) => gradeOf(right.matches) - gradeOf(left.matches));

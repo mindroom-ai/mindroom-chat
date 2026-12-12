@@ -6,7 +6,7 @@ import { EventType, MatrixEvent } from 'matrix-js-sdk';
 import {
   buildCommandPaletteThreadItems,
   rankCommandPaletteThreads,
-} from './commandPaletteItems';
+} from './commandPaletteThreadItems';
 import { withRecentVisits } from './commandPaletteRecentVisits';
 import {
   buildCommandPaletteDmRoomMap,
@@ -362,7 +362,7 @@ describe('buildCommandPaletteThreadItems', () => {
     const rooms = new Map(
       [plain, encrypted, left, archived].map((item) => [item.roomId, item])
     );
-    const onOpenThread = vi.fn();
+    const onOpenRecentThread = vi.fn();
     const items = buildCommandPaletteThreadItems({
       index: new Map(),
       t: translateFromEn as unknown as TFunction,
@@ -374,7 +374,8 @@ describe('buildCommandPaletteThreadItems', () => {
       ],
       getRoom: (id) => rooms.get(id),
       isVisible: (id) => id !== archived.roomId,
-      onOpenThread,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread,
     });
     expect(
       items.map(({ threadId, summaryText, isFallbackSummary }) => ({
@@ -387,7 +388,7 @@ describe('buildCommandPaletteThreadItems', () => {
       { threadId: '$encrypted', summaryText: 'Encrypted thread', isFallbackSummary: true },
     ]);
     items[1]?.onSelect?.();
-    expect(onOpenThread).toHaveBeenCalledWith(encrypted.roomId, '$encrypted');
+    expect(onOpenRecentThread).toHaveBeenCalledWith(encrypted.roomId, '$encrypted');
   });
 
   it('uses an in-memory encrypted root title and canonical thread ID when available', () => {
@@ -416,6 +417,7 @@ describe('buildCommandPaletteThreadItems', () => {
       getRoom: () => room,
       isVisible: () => true,
       onOpenThread: vi.fn(),
+      onOpenRecentThread: vi.fn(),
     });
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({

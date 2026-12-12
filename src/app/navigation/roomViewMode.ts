@@ -38,7 +38,9 @@ const getLegacyRoomViewModeStorageKey = (roomId: string): string => `${ROOM_VIEW
 export const getRoomViewModeStorageKey = (sessionId: string, roomId: string): string =>
   `${ROOM_VIEW_MODE}:${sessionId}:${roomId}`;
 
-const getStoredRoomViewMode = (key: string, legacyKey: string): RoomViewMode => {
+export const getStoredRoomViewMode = (sessionId: string, roomId: string): RoomViewMode => {
+  const key = getRoomViewModeStorageKey(sessionId, roomId);
+  const legacyKey = getLegacyRoomViewModeStorageKey(roomId);
   const storage = getSafeLocalStorage();
   if (getStorageItemSafe(storage, key) !== null) {
     return sanitizeRoomViewMode(getLocalStorageItem<unknown>(key, DEFAULT_ROOM_VIEW_MODE));
@@ -74,7 +76,7 @@ const createRoomViewModeAtomFamily = (sessionId: string) =>
     const storageKey = getRoomViewModeStorageKey(sessionId, roomId);
     return atomWithLocalStorage<RoomViewMode>(
       storageKey,
-      (key) => getStoredRoomViewMode(key, getLegacyRoomViewModeStorageKey(roomId)),
+      () => getStoredRoomViewMode(sessionId, roomId),
       setLocalStorageItem
     );
   });
