@@ -11,6 +11,7 @@ import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import * as cacheDb from '../../../event-store/cache/db';
+import * as eventRepository from '../../../event-store/cache/eventRepository';
 import * as historyStack from '../../../routes/historyStack';
 import { getHomeRoomPath } from '../../../routes/pathUtils';
 import { makeRecentThreadsAtom } from '../../../event-store/threads/recentThreads';
@@ -1072,7 +1073,7 @@ describe('useCrossRoomThreadIndex', () => {
     room.findEventById.mockImplementation((id) => replies.find((reply) => reply.getId() === id));
     vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(new Map());
     await ensureThreadSummaryStateLoaded('session', room.roomId);
-    const readRoots = vi.spyOn(cacheDb, 'loadCachedThreadRootsByIds').mockResolvedValue(
+    const readRoots = vi.spyOn(eventRepository, 'loadCachedThreadRootsByIds').mockResolvedValue(
       ids.map((event_id, i) => ({
         rootEvent: { event_id, sender: i === 0 ? '@me:example.org' : '@alice:example.org' },
       }))

@@ -8,7 +8,8 @@ import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../.
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
-import { loadCachedThreadRootsByIds } from '../../event-store/cache/db';
+import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { decryptLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { createIsKnownRedacted } from '../../matrix/eventRevision';
@@ -72,17 +73,21 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, showCachedRo
   const [cached, setCached] = useState<{ request: typeof request; preview: ThreadPreview }>();
   useEffect(() => {
     if (!request) return undefined;
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     void loadCachedThreadRootsByIds(request.sessionId, request.room.roomId, [request.threadRootId])
       .then(async ([saved]) => {
-        if (!current || saved?.rootEvent.sender !== request.userId) return;
+        if (signal.aborted || saved?.rootEvent.sender !== request.userId) return;
         // The SDK mapper may reuse a live event. Keep this copy private to the row.
         const root = new MatrixEvent({ ...saved.rootEvent, room_id: request.room.roomId });
         const edit = getSerializedReplacementEvent(root);
         const isRedacted = createIsKnownRedacted(request.room, new Set());
         const edits = isSameSenderEditEvent(root, edit) && !isRedacted(edit) ? [edit] : [];
-        await Promise.all([root, ...edits].map((event) => decryptLoadedEvent(request.mx, event)));
-        if (!current || isRedacted(root)) return;
+        const copies = [root, ...edits].filter((event) => event.isEncrypted());
+        const decryptions = copies.map((event) => decryptLoadedEvent(request.mx, event));
+        if (copies.length) releaseDetachedDecryptionsOnAbort(request.mx, copies, signal);
+        await Promise.all(decryptions);
+        if (signal.aborted || isRedacted(root)) return;
         const content = resolveMessageEdits(
           root,
           edits.filter((event) => !isRedacted(event))
@@ -90,9 +95,7 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, showCachedRo
         setCached({ request, preview: resolveThreadPreview(content) });
       })
       .catch(() => {});
-    return () => {
-      current = false;
-    };
+    return () => controller.abort();
   }, [request]);
   const preview = cached && cached.request === request ? cached.preview : undefined;
   const viewModel = useMemo(() => {

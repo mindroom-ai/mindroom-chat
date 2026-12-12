@@ -23,7 +23,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
-import { loadCachedThreadRootsByIds } from '../../event-store/cache/db';
+import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isNestedThreadReplyEvent } from '../../event-store/threads/compactThreadRootData';
 import {

@@ -8,7 +8,8 @@ import {
   type SyncEngineProviderProps,
 } from '../../event-store/engine/engineContext';
 import type { SyncEngine } from '../../event-store/engine/types';
-import * as cacheDb from '../../event-store/cache/db';
+import * as eventRepository from '../../event-store/cache/eventRepository';
+import * as detachedEventDecryption from '../../matrix/client/detachedEventDecryption';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { ThreadNavItem } from './ThreadNavItem';
 
@@ -114,6 +115,7 @@ const engine = { sessionId: 'session', persist: {} } as unknown as SyncEngine;
 const mxMock = {
   getRoom: vi.fn(() => room),
   getUserId: vi.fn(() => '@me:example.org'),
+  getCrypto: vi.fn(() => undefined),
 };
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mxMock }));
@@ -290,13 +292,25 @@ describe('ThreadNavItem', () => {
       typeof import('../../threads/overview/compactThreadCardViewModel')
     >('../../threads/overview/compactThreadCardViewModel');
     buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
-    vi.spyOn(cacheDb, 'loadCachedThreadRootsByIds').mockResolvedValue([
+    const release = vi.spyOn(detachedEventDecryption, 'releaseDetachedDecryptionsOnAbort');
+    vi.spyOn(eventRepository, 'loadCachedThreadRootsByIds').mockResolvedValue([
       {
         rootEvent: {
           event_id: entry.threadRootId,
           sender: mxMock.getUserId(),
           type: 'm.room.message',
           content: { msgtype: 'm.text', body: 'Saved title' },
+          unsigned: {
+            'm.relations': {
+              'm.replace': {
+                event_id: '$edit',
+                origin_server_ts: 123,
+                sender: mxMock.getUserId(),
+                type: 'm.room.encrypted',
+                content: { session_id: 'key' },
+              },
+            },
+          },
         },
       },
     ]);
@@ -322,6 +336,10 @@ describe('ThreadNavItem', () => {
       renderer = create(tree('display'));
     });
     expect(getOpenButton().props['aria-label']).toContain('Saved title');
+    expect(release).toHaveBeenCalledOnce();
+    const [, copies, signal] = release.mock.calls[0]!;
+    expect(copies.map((copy) => copy.getId())).toEqual(['$edit']);
+    expect(signal.aborted).toBe(false);
     expect(buildViewModelMock).toHaveLastReturnedWith(
       expect.objectContaining({
         participants: [
@@ -343,6 +361,7 @@ describe('ThreadNavItem', () => {
     shown = { ...shown, threadRecord: record };
     act(() => renderer?.update(tree('none')));
     expect(getOpenButton().props['aria-label']).not.toContain('Saved title');
+    expect(signal.aborted).toBe(true);
     expect(requestCachedThreadRootMock).not.toHaveBeenCalled();
   });
 
