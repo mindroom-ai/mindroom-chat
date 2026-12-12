@@ -102,6 +102,7 @@ export function FileUploader({
           }
           if (result.kind === 'uncertain') break;
           if (result.kind === 'failed') {
+            if (result.error.code === 'write_forbidden') setConflicts([]);
             if (isPanelNoticeError(result.error) || roomFilesAccessDenial(result.error)) break;
             if (
               result.error.status === 409 &&

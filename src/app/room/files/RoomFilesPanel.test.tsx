@@ -312,6 +312,42 @@ it('stops a batch at the first write denial and keeps the alert when the uploade
   expect(within(screen.getByRole('alert')).getByText(detail)).toBeTruthy();
 });
 
+it('keeps the conflict dialog closed after a denied replacement even when status cannot refresh', async () => {
+  const detail = 'You can no longer replace files.';
+  const refetch = deferred<typeof status>();
+  const loadStatus = vi
+    .fn<() => Promise<typeof status>>()
+    .mockResolvedValueOnce(status)
+    .mockReturnValue(refetch.promise);
+  request.mockImplementation((path: string) => {
+    if (path.endsWith('/status')) return loadStatus();
+    if (path.includes('/resolve?')) return Promise.resolve(entry);
+    if (path.includes(`/entries/${entry.entry_id}/upload?`))
+      return Promise.reject(forbidden(detail));
+    if (path.includes('/upload?'))
+      return Promise.reject(
+        new MindroomServerError('Name already used', 409, { code: 'name_conflict' })
+      );
+    return listFiles(entry);
+  });
+  render(view());
+  fireEvent.click(await screen.findByRole('button', { name: 'Upload files' }));
+  act(() => picker([new File(['hello'], entry.name)]));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Upload files' }));
+  await act(async () =>
+    fireEvent.click(dialog.getByRole('button', { name: 'Replace as new version' }))
+  );
+
+  expect(loadStatus).toHaveBeenCalledTimes(2);
+  expect(within(screen.getByRole('alert')).getByText(detail)).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  await act(async () => refetch.reject(new MindroomServerError('Unavailable', 503)));
+  expect(screen.getByRole('button', { name: 'Upload files' })).toBeTruthy();
+  expect(within(screen.getByRole('alert')).getByText(detail)).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('lets the user dismiss the failure of a list download', async () => {
   request
     .mockResolvedValueOnce(status)
