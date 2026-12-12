@@ -617,6 +617,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       } else {
         expect(view.getTileY('$reply-0')).toBe(before);
         expect(view.scrollElement.scrollTop).toBe(960 - THREAD_LOAD_OLDER_PX);
+        expect(readVirtualizerHoldOffset(virtualizer)).toBe(0);
       }
     }
   );

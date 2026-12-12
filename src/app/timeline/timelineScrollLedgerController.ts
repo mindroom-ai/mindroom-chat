@@ -364,10 +364,13 @@ export const useTimelineScrollLedgerController = ({
     minSelectableIndex,
     canLoadOlder,
   });
-  const holdExternalScrollFirstMeasurement = useCallback(
-    () => !!threadId && !isSelectionDragging(),
-    [threadId, isSelectionDragging]
-  );
+  const staleKeysRef = useRef<ReadonlySet<VirtualItemKey> | undefined>(undefined);
+  const suppressExternalHoldRef = useRef(false);
+  const holdExternalScrollFirstMeasurement = useCallback(() => {
+    const suppress = suppressExternalHoldRef.current;
+    suppressExternalHoldRef.current = false;
+    return !!threadId && !isSelectionDragging() && !suppress;
+  }, [threadId, isSelectionDragging]);
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = readItemSizeCacheVersion(virtualizerRef.current);
   const threadSizeVersion = threadId ? sizeVersion : 0;
@@ -408,7 +411,6 @@ export const useTimelineScrollLedgerController = ({
   const committedFolds = useRef(currentFolds);
   const survivorAnchorKeyRef = useRef<VirtualItemKey>(undefined);
   const prependAnchorKeyRef = useRef<VirtualItemKey>(undefined);
-  const remeasuringStaleRef = useRef(false);
   const clearHistoryAnchors = useCallback(() => {
     survivorAnchorKeyRef.current = undefined;
     prependAnchorKeyRef.current = undefined;
@@ -550,13 +552,15 @@ export const useTimelineScrollLedgerController = ({
     if (prependAnchorKey !== undefined) prependAnchorKeyRef.current = prependAnchorKey;
     committedFolds.current = currentFolds;
   });
+  useInsertionEffect(() => {
+    staleKeysRef.current = staleKeys?.size ? staleKeys : undefined;
+  }, [staleKeys]);
   useLayoutEffect(() => {
     if (!staleKeys?.size) return;
     // A surviving row may neither reattach its ref nor report a resize. Use core's
     // measurement path (including measureRow and scroll compensation), without the
     // public ref's isScrolling guard or a flushSync notification from this effect.
     // Re-render the corrected positions before paint; core checks holds and clamps on update.
-    remeasuringStaleRef.current = true;
     try {
       deferVirtualizerResizeBatch(
         virtualizer,
@@ -574,7 +578,8 @@ export const useTimelineScrollLedgerController = ({
         requestCommit
       );
     } finally {
-      remeasuringStaleRef.current = false;
+      staleKeysRef.current = undefined;
+      suppressExternalHoldRef.current = false;
     }
   }, [getItemKey, requestCommit, staleKeys, virtualizer]);
   useLayoutEffect(() => {
@@ -814,6 +819,7 @@ export const useTimelineScrollLedgerController = ({
       roomLedgerAnchorRef.current = undefined;
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
+      suppressExternalHoldRef.current = false;
       const tx = rowReportRef.current;
       const fromObserver = tx.fromObserver;
       if (fromObserver) unrenderedInRowReportRef.current = true;
@@ -847,10 +853,12 @@ export const useTimelineScrollLedgerController = ({
         survivor === undefined
           ? -1
           : instance.measurementsCache.findIndex((row) => row.key === survivor);
+      const staleKey = Boolean(staleKeysRef.current?.has(item.key));
+      suppressExternalHoldRef.current = staleKey;
       const above =
         item.index < survivorIndex ||
         (item.index !== survivorIndex &&
-          (remeasuringStaleRef.current
+          (staleKey
             ? item.end + delta <= foldOffset
             : instance.itemSizeCache?.has(item.key)
               ? item.end <= foldOffset
