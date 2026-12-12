@@ -194,6 +194,8 @@ export default function ProfilesDialog({
                 <Button
                   type="button"
                   size="300"
+                  variant="Secondary"
+                  fill="Soft"
                   disabled={busy}
                   onClick={() =>
                     void run(profiles.chooseImage, (image) => {
@@ -228,6 +230,7 @@ export default function ProfilesDialog({
                     type="button"
                     size="300"
                     variant="Critical"
+                    fill="Soft"
                     disabled={busy}
                     onClick={() => {
                       closeInline();
@@ -237,7 +240,14 @@ export default function ProfilesDialog({
                     {t(`${PREFIX}.delete`)}
                   </Button>
                 )}
-                <Button type="button" size="300" disabled={busy} onClick={closeInline}>
+                <Button
+                  type="button"
+                  size="300"
+                  variant="Secondary"
+                  fill="Soft"
+                  disabled={busy}
+                  onClick={closeInline}
+                >
                   {t(`${PREFIX}.cancel`)}
                 </Button>
                 <Button type="submit" variant="Primary" size="300" disabled={busy || !name.trim()}>
@@ -250,7 +260,14 @@ export default function ProfilesDialog({
             <div className={css.Panel} ref={confirmPanel}>
               <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
               <div className={css.Actions}>
-                <Button ref={confirmCancel} size="300" disabled={busy} onClick={closeInline}>
+                <Button
+                  ref={confirmCancel}
+                  size="300"
+                  variant="Secondary"
+                  fill="Soft"
+                  disabled={busy}
+                  onClick={closeInline}
+                >
                   {t(`${PREFIX}.cancel`)}
                 </Button>
                 <Button
@@ -282,7 +299,13 @@ export default function ProfilesDialog({
         </div>
       </SheetScrollArea>
       <div className={SheetFooter}>
-        <Button size="300" disabled={!list || busy} onClick={() => startEditing()}>
+        <Button
+          size="300"
+          variant={draft ? 'Secondary' : 'Primary'}
+          fill={draft ? 'Soft' : 'Solid'}
+          disabled={!list || busy}
+          onClick={() => startEditing()}
+        >
           {t(`${PREFIX}.create`)}
         </Button>
       </div>
