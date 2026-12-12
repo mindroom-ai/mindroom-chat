@@ -46,6 +46,7 @@ const ABNORMAL_EVENT_STORE = 'abnormal_events';
 const ABNORMAL_META_STORE = 'abnormal_meta';
 const ABNORMAL_SNAPSHOT_KEY = 'snapshot';
 const ABNORMAL_WINDOW_PAD_MS = 5_000;
+const DB_OPEN_TIMEOUT_MS = 1_000;
 const FLUSH_INTERVAL_MS = 500;
 const FLUSH_BATCH_SIZE = 50;
 const FLUSH_RETRY_DELAY_MS = 1_000;
@@ -216,7 +217,7 @@ const EMPTY_STATS: DeepTraceStats = {
 };
 
 let databasePromise: Promise<IDBPDatabase<DeepTraceDB>> | undefined;
-let databaseUpgradeBlocked = false;
+let databaseOpenDelayed = false;
 let pendingClearInMemory = false;
 let clearPromise: Promise<void> | undefined;
 let runtime: Runtime | undefined;
@@ -432,9 +433,12 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
 
 const openDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
   if (!databasePromise) {
-    let rejectBlocked!: (error: DOMException) => void;
-    const blocked = new Promise<never>((_resolve, reject) => {
-      rejectBlocked = reject;
+    let failOpenWait!: (message: string) => void;
+    const delayed = new Promise<never>((_resolve, reject) => {
+      failOpenWait = (message) => {
+        if (databasePromise === ready) databaseOpenDelayed = true;
+        reject(new DOMException(message, 'InvalidStateError'));
+      };
     });
     const request = openDB<DeepTraceDB>(DEEP_TRACE_DB_NAME, DEEP_TRACE_DB_VERSION, {
       upgrade(db, oldVersion) {
@@ -450,10 +454,7 @@ const openDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
         }
       },
       blocked() {
-        if (databasePromise === ready) databaseUpgradeBlocked = true;
-        rejectBlocked(
-          new DOMException('Deep trace database upgrade is blocked', 'InvalidStateError')
-        );
+        failOpenWait('Deep trace database upgrade is blocked');
       },
     });
     const opening: Promise<IDBPDatabase<DeepTraceDB>> = request.then(
@@ -467,22 +468,27 @@ const openDatabase = (): Promise<IDBPDatabase<DeepTraceDB>> => {
           if (databasePromise === opening) databasePromise = undefined;
         });
         databasePromise = opening;
-        if (databaseUpgradeBlocked) {
-          databaseUpgradeBlocked = false;
-          // Finish a deferred Clear after the upgrade even if recording is disabled.
-          void resumeAfterUpgrade();
+        if (databaseOpenDelayed) {
+          databaseOpenDelayed = false;
+          // Finish a deferred Clear even if recording is disabled.
+          void resumeAfterOpen();
         }
         return db;
       },
       (error: unknown) => {
         if (databasePromise === ready) {
           databasePromise = undefined;
-          databaseUpgradeBlocked = false;
+          databaseOpenDelayed = false;
         }
         throw error;
       }
     );
-    const ready = Promise.race([opening, blocked]);
+    const ready = Promise.race([opening, delayed]).finally(() => clearTimeout(timer));
+    // Only the open at the head of the IndexedDB queue receives `blocked`.
+    const timer = setTimeout(
+      () => failOpenWait('Deep trace database open timed out'),
+      DB_OPEN_TIMEOUT_MS
+    );
     databasePromise = ready;
   }
   return databasePromise;
@@ -495,7 +501,7 @@ const getDatabase = async (): Promise<IDBPDatabase<DeepTraceDB>> => {
   return db;
 };
 
-const resumeAfterUpgrade = async (): Promise<void> => {
+const resumeAfterOpen = async (): Promise<void> => {
   try {
     await getDatabase();
   } catch {
@@ -1264,9 +1270,9 @@ const stopCapture = (target: Runtime): void => {
 };
 
 const releaseDatabase = (): void => {
-  // The blocked open cannot be canceled. Reuse its rejection until it settles rather
+  // A delayed open cannot be canceled. Reuse its rejection until it settles rather
   // than queue another open behind it on each export or Clear.
-  if (databaseUpgradeBlocked) return;
+  if (databaseOpenDelayed) return;
   const released = databasePromise;
   databasePromise = undefined;
   void released?.then((database) => database.close()).catch(() => undefined);

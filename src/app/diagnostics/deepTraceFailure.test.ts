@@ -170,6 +170,61 @@ describe('deep diagnostic trace storage failure', () => {
     }
   });
 
+  it('settles an open queued behind a blocked upgrade', async () => {
+    const actual = await vi.importActual<typeof import('idb')>('idb');
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const oldTab = await actual.openDB(trace.DEEP_TRACE_DB_NAME, 1, {
+      upgrade(db) {
+        db.createObjectStore('events', { autoIncrement: true });
+        db.createObjectStore('meta');
+      },
+    });
+    const storage = window.localStorage;
+    storage.clear();
+    const stopFirst = trace.initializeDeepTraceRecorder(storage);
+    let stopSecond: (() => void) | undefined;
+    let enabling: Promise<boolean> | undefined;
+    try {
+      expect(await trace.setDeepTraceEnabled(true, storage)).toBe(true);
+      expect(trace.getDeepTraceRuntimeStatus()).toBe('memory-only');
+
+      vi.resetModules();
+      const second = await import('./deepTrace');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      // This activation has its own module state but shares the same IndexedDB queue.
+      stopSecond = second.initializeDeepTraceRecorder(storage);
+      enabling = second.setDeepTraceEnabled(true, storage);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(second.getDeepTraceRuntimeStatus()).toBe('memory-only');
+      expect(await enabling).toBe(true);
+      await expect(second.readDeepTraceSnapshot()).rejects.toMatchObject({
+        name: 'InvalidStateError',
+      });
+      expect(mocks.openDB).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+
+      oldTab.close();
+      vi.useRealTimers();
+      await vi.waitFor(() => {
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+        expect(second.getDeepTraceRuntimeStatus()).toBe('recording');
+      });
+      second.recordDeepTraceEvent('test.after_queued_upgrade');
+      expect((await second.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.after_queued_upgrade' })
+      );
+      expect(mocks.openDB).toHaveBeenCalledTimes(2);
+    } finally {
+      oldTab.close();
+      vi.useRealTimers();
+      await enabling;
+      stopSecond?.();
+      await trace.setDeepTraceEnabled(false, storage);
+      stopFirst();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([false, true])(
     'wipes the stored trace after Debug Mode is turned off during a blocked upgrade (reload: %s)',
     async (reload) => {
