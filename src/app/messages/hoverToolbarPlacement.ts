@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
-import { readTopInset } from '../ui/styles/threadHeaderInset';
+import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -241,9 +241,11 @@ export const useToolbarClearance = (
         contentActions
       );
       // Place against the unpadded row, so adding space cannot change the next decision.
-      // Once the row scrolls under the banner, the pill travels over the body as before.
+      // Only the painted header edge matters here, not the toolbar's extra clearance gap.
       const bodyInset =
-        readingBody && covered <= 0 && offset !== undefined
+        readingBody &&
+        offset !== undefined &&
+        rowRect.top >= scroller.getBoundingClientRect().top + readVisibleTopInset(scroller)
           ? Math.max(
               0,
               Math.ceil(rowRect.top + offset + bar.height - readingBody.getBoundingClientRect().top)

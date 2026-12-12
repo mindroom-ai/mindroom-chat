@@ -148,16 +148,19 @@ const checkToolbar = async (row: Locator, text: string, label: string, sticky = 
       const scroll = node.closest<HTMLElement>('[data-thread-header-scroller]');
       if (!scroll) throw new Error('Missing thread scroller');
       const boundary =
-        scroll.getBoundingClientRect().top + parseFloat(getComputedStyle(scroll).scrollPaddingTop);
-      const gap = node.getBoundingClientRect().top - boundary;
-      if (Math.abs(gap - 16) > 0.5) {
+        scroll.getBoundingClientRect().top +
+        parseFloat(getComputedStyle(scroll).scrollPaddingTop) -
+        Number(scroll.getAttribute('data-thread-header-bottom-gap'));
+      // Round down so the row lands on or just below the painted edge, never behind it.
+      const gap = Math.floor(node.getBoundingClientRect().top - boundary);
+      if (gap !== 0) {
         scroll.dispatchEvent(new Event('pointerdown', { bubbles: true }));
         scroll.dispatchEvent(new Event('pointerup', { bubbles: true }));
-        scroll.scrollTop += gap - 16;
+        scroll.scrollTop += gap;
       }
       return gap;
     });
-  if (sticky) await expect.poll(headerGap).toBeCloseTo(16, 0);
+  if (sticky) await expect.poll(headerGap).toBe(0);
   await message.tap();
   await expect(row.locator('[data-message-toolbar]')).toBeVisible();
   const placement = await row.evaluate((node) => {
@@ -221,7 +224,7 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
   expect((await time.boundingBox())?.height).toBeLessThan(56);
   await time.tap();
   await expect(time).not.toHaveAttribute('data-open');
-  await checkToolbar(reply, AGENT, 'thread-16px-below-sticky-header', true);
+  await checkToolbar(reply, AGENT, 'thread-flush-with-sticky-header', true);
 
   await page.setViewportSize({ width: 360, height: 844 });
   await page.evaluate(() => {
