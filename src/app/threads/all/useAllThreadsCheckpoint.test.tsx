@@ -449,28 +449,49 @@ it('drops People and For Me after an older participation reply is redacted', asy
   const row = fact('$root', 'Plant the lavender');
   const senderId = root().getSender()!;
   await saveRoomEventsToCache(SESSION, ORCHARD, [older.event]);
-  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [{
-    ...row, senderId, indexed: true, replyCount: 2, replyId: '$latest', replyTs: 300,
-    confirmedCount: { eventId: '$latest', ts: 300, viewerParticipated: true },
-    presentation: {
-      ...row.presentation, involved: false, latestSender, preview: 'Surviving reply',
-      people: [senderId, ME, latestSender], participants: [senderId, ME, latestSender],
-      replyParticipation: { eventId: '$older' },
+  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...row,
+      senderId,
+      indexed: true,
+      replyCount: 2,
+      replyId: '$latest',
+      replyTs: 300,
+      confirmedCount: { eventId: '$latest', ts: 300, viewerParticipated: true },
+      presentation: {
+        ...row.presentation,
+        involved: false,
+        latestSender,
+        preview: 'Surviving reply',
+        people: [senderId, ME, latestSender],
+        participants: [senderId, ME, latestSender],
+        replyParticipation: { eventId: '$older' },
+      },
     },
-  }]);
+  ]);
   const mount = async () => {
     const client = setup();
     const view = render(client.page(false));
     await screen.findByText('Plant the lavender');
-    return { view, matches: () => viewerMatches(client.roomById.get(ORCHARD)!, client.entry(ORCHARD)!) };
+    return {
+      view,
+      matches: () => viewerMatches(client.roomById.get(ORCHARD)!, client.entry(ORCHARD)!),
+    };
   };
   const warm = await mount();
   expect(warm.matches().slice(0, 2)).toEqual([true, true]);
   await act(async () => {
-    await saveRoomEventsToCache(SESSION, ORCHARD, [{
-      room_id: ORCHARD, event_id: '$redaction', origin_server_ts: 400, sender: ME,
-      type: 'm.room.redaction', redacts: '$older', content: {},
-    }]);
+    await saveRoomEventsToCache(SESSION, ORCHARD, [
+      {
+        room_id: ORCHARD,
+        event_id: '$redaction',
+        origin_server_ts: 400,
+        sender: ME,
+        type: 'm.room.redaction',
+        redacts: '$older',
+        content: {},
+      },
+    ]);
   });
   expect.soft(warm.matches().slice(0, 2)).toEqual([false, false]);
   warm.view.unmount();
@@ -1774,7 +1795,10 @@ it.each([
       try {
         render(cold.page(false));
         await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('restoring'));
-        expect(screen.getByRole('status').dataset).toMatchObject({ count: expectedCount, localRoots: '0' });
+        expect(screen.getByRole('status').dataset).toMatchObject({
+          count: expectedCount,
+          localRoots: '0',
+        });
         expect(cold.entry(ORCHARD)?.isForUser).toBe(mentions);
         expect(cold.entry(ORCHARD)?.rootPreviewText).toBe(expectedPreview);
         if (hydrated) {
@@ -1794,11 +1818,17 @@ it.each([
               checkpointModel.checkpointFact(coldRoom, staleLive, indexed, retained, projection)
             )
             .toMatchObject({ rootEdit: retained.rootEdit, presentation: { involved: mentions } });
-          sdkRoot.makeReplaced(edit('$sdk-edit', 400, body === '---' ? body : 'Harvest the apples', !mentions));
+          sdkRoot.makeReplaced(
+            edit('$sdk-edit', 400, body === '---' ? body : 'Harvest the apples', !mentions)
+          );
           const correctedLive = liveEntry(coldRoom, sdkRoot);
-          const prior = body === '---' ? {
-            ...retained, presentation: { ...retained.presentation!, root: 'Move the lavender' },
-          } : retained;
+          const prior =
+            body === '---'
+              ? {
+                  ...retained,
+                  presentation: { ...retained.presentation!, root: 'Move the lavender' },
+                }
+              : retained;
           expect(read(prior, correctedLive, undefined).entry).toMatchObject({
             rootPreviewText: body === '---' ? undefined : 'Harvest the apples',
             isForUser: !mentions,

@@ -285,11 +285,12 @@ export const scrubAllThreadsFact = (
     delete next.titleEditId;
   }
   const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
-  if (gone(fact.ownReplyId)) {
-    delete next.ownReplyId;
-    if (counted?.viewerParticipated)
-      next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
-  }
+  const source = fact.presentation?.replyParticipation?.eventId;
+  const participationGone = gone(source);
+  const ownReplyGone = gone(fact.ownReplyId);
+  if (ownReplyGone) delete next.ownReplyId;
+  if ((ownReplyGone || participationGone) && counted?.viewerParticipated)
+    next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
   const countedGone = !!counted && gone(counted.eventId);
   if (countedGone && fact.replyCount !== undefined) {
     next.confirmedCount = { ts: counted.ts };
@@ -311,9 +312,8 @@ export const scrubAllThreadsFact = (
   }
   if (fact.presentation) {
     const p = { ...fact.presentation };
-    const source = p.replyParticipation?.eventId;
     if (
-      gone(source) ||
+      participationGone ||
       (replyChanged && source === fact.replyId) ||
       (titleChanged && source === fact.titleId)
     )
@@ -324,10 +324,17 @@ export const scrubAllThreadsFact = (
       p.forUser = false;
     }
     if (replyChanged) delete p.preview;
-    if (replyGone) {
-      const independent = (id: string) => id !== p.latestSender || id === fact.senderId;
+    if (replyGone || participationGone) {
+      // With the source gone, only the root and surviving latest reply still identify senders.
+      const independent = (id: string) =>
+        id === fact.senderId ||
+        (participationGone
+          ? !replyGone && !!fact.replyId && id === p.latestSender
+          : id !== p.latestSender);
       p.people = p.people.filter(independent);
       p.participants = p.participants.filter(independent);
+    }
+    if (replyGone) {
       delete p.latestSender;
       delete p.senderName;
     }

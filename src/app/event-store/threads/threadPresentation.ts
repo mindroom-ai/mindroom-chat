@@ -104,18 +104,20 @@ const resolveRootPreview = ({
     return { rootPreviewText: preferredPreviewText };
   }
   const compact = getCompactThreadRootPreviewInfo(rootEvent, { eventId: threadRootId, room });
+  const edit =
+    compact?.editedEvent ??
+    (!compact && rootEvent
+      ? getEditedEvent(threadRootId, rootEvent, room.getUnfilteredTimelineSet?.())
+      : undefined);
   const fallbackPreviewText =
-    compact?.previewText ?? getVisibleThreadEventBodyPreviewText(rootEvent);
+    compact?.previewText ?? (edit ? undefined : getVisibleThreadEventBodyPreviewText(rootEvent));
   const rootPreviewText = pickPreferredThreadRootPreviewText({
     preferredPreviewText,
     fallbackPreviewText,
   });
   return {
     rootPreviewText,
-    rootEdit:
-      rootPreviewText && rootPreviewText === fallbackPreviewText
-        ? revisionOf(compact?.editedEvent ?? rootEvent?.replacingEvent?.() ?? undefined)
-        : undefined,
+    rootEdit: rootPreviewText === fallbackPreviewText ? revisionOf(edit) : undefined,
   };
 };
 
@@ -413,8 +415,9 @@ export const resolveThreadPresentationSnapshot = ({
   });
   const storedRoot = evidence?.root;
   if (
-    storedRoot?.text !== undefined &&
-    (!primary.rootPreviewText || compareReplacementRevision(storedRoot.edit, primary.rootEdit) > 0)
+    storedRoot &&
+    (compareReplacementRevision(storedRoot.edit, primary.rootEdit) > 0 ||
+      (!primary.rootEdit && !primary.rootPreviewText && storedRoot.text !== undefined))
   ) {
     primary.rootPreviewText = storedRoot.text;
     primary.rootEdit = storedRoot.edit;

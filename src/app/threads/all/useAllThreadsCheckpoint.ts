@@ -186,7 +186,6 @@ export function useAllThreadsCheckpoint({
       )
         return;
       const root = getThreadMessagePreviewText(edit.getContent());
-      if (!root) return;
       const involved = senderId === room.myUserId || directlyMentions(edit, room.myUserId);
       row.fact = { ...fact, rootEdit, presentation: { ...presentation, root, involved } };
       visit.dirty.add(room.roomId);

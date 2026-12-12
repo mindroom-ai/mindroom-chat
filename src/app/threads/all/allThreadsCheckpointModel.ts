@@ -477,7 +477,7 @@ export const createCheckpointRoomReader = (
     );
     const retained = evidence.keepPeople ? saved : undefined;
     // Identity and removal still come from the root; content needs its applied revision.
-    const expected = saved?.root ? fact.rootEdit : undefined;
+    const expected = saved && fact.rootEdit;
     const applied =
       expected && root && getReplacementRevision(root.getSender(), root.replacingEvent()?.event);
     const staleRoot = compareReplacementRevision(expected, applied) > 0;
