@@ -151,8 +151,14 @@ it('updates a currently undecryptable reference when its keys arrive', async () 
     });
   await vi.waitFor(() => expect(results().undecryptableCount).toBe(1));
   const clear = vote('$sealed', bob, 3, ['river']);
-  sealed.setClearData({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
-  sealed.emit(MatrixEventEvent.Decrypted, sealed);
+  await sealed.attemptDecryption(
+    {
+      decryptEvent: async () => ({
+        clearEvent: { type: clear.getType(), content: clear.getContent() },
+      }),
+    } as never,
+    { isRetry: true }
+  );
   await vi.waitFor(() =>
     expect(results()).toMatchObject({ undecryptableCount: 0, myAnswers: ['river'] })
   );

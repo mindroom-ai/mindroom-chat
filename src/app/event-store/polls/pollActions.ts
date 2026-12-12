@@ -22,7 +22,7 @@ import {
 import { canEditPoll, derivePollResults } from './pollTally';
 import type { PollDraft } from './pollTypes';
 
-// The SDK's TimelineEvents map does not include the stable and unstable poll event types.
+// TimelineEvents omits stable poll starts and both response namespaces.
 const send = async (
   mx: MatrixClient,
   room: Room,
