@@ -277,7 +277,7 @@ vi.mock('../../command-palette/CommandPaletteSearchField', () => ({
   CommandPaletteSearchField: ({ className }: { className?: string }) =>
     React.createElement('button', { className, 'data-find-anything': true }, 'Find anything'),
 }));
-vi.mock('../../ui/SearchField.css', () => ({ NavSearchField: 'nav' }));
+vi.mock('../../ui/SearchField.css', () => ({ NavSearchField: 'nav', SearchField: 'search' }));
 const mockClient = vi.hoisted(() => ({
   instance: null as EventEmitter | null,
 }));

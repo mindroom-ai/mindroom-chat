@@ -118,6 +118,7 @@ vi.mock('../../routes/useNavToActivePathMapper', () => ({
 }));
 vi.mock('../../ui/nav/navScrollMemory', () => ({
   makeNavScrollMemoryKey: () => 'home',
+  useNavScrollPosition: () => undefined,
   // Every row is on screen.
   useNavVirtualizer: (
     _key: string,
