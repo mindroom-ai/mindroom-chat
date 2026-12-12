@@ -183,6 +183,7 @@ export function buildCommandPaletteThreadItems({
     boost,
     onSelect: () => onOpenThread(entry.roomId, entry.threadRootId),
   }));
+  const itemIndexes = new Map(items.map(({ id }, index) => [id, index]));
   const visitKeys = new Set<string>();
   for (const visit of visits) {
     const { roomId } = visit;
@@ -193,8 +194,8 @@ export function buildCommandPaletteThreadItems({
     const key = getCrossRoomThreadIndexKey(roomId, threadId);
     if (visitKeys.has(key)) continue;
     visitKeys.add(key);
-    const itemIndex = index.has(key) ? items.findIndex((item) => item.id === threadItemId(key)) : -1;
-    const indexed = items[itemIndex];
+    const itemIndex = itemIndexes.get(threadItemId(key));
+    const indexed = itemIndex === undefined ? undefined : items[itemIndex];
     if (indexed && !indexed.isFallbackSummary) continue;
     // Read loaded roots when available, but never fetch or persist plaintext just to show history.
     const title = resolveRecentThreadSummaryText({
@@ -203,7 +204,7 @@ export function buildCommandPaletteThreadItems({
       rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
       fallbackSummaryText: visit.summaryText,
     });
-    if (indexed) {
+    if (indexed && itemIndex !== undefined) {
       if (title) items[itemIndex] = { ...indexed, summaryText: revealDirectionControls(title), isFallbackSummary: false };
       continue;
     }

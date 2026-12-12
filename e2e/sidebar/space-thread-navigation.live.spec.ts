@@ -11,6 +11,7 @@ import {
   seedRoomOverviewState,
   setAccountData,
 } from '../helpers/matrix';
+import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
 test('thread navigation retains the selected space', async ({ page }, testInfo) => {
@@ -83,14 +84,8 @@ test('thread navigation retains the selected space', async ({ page }, testInfo) 
     await assertSpace();
 
     await page.goto(roomPath);
-    const recentlyOpened = page.locator('button[data-category-id="mindroom|recently-opened"]');
-    if ((await recentlyOpened.getAttribute('aria-expanded')) !== 'true') {
-      await recentlyOpened.click();
-    }
-    await page
-      .getByTestId('recently-opened-nav-list')
-      .getByRole('button', { name: /^Open thread: Keep this thread in its space/ })
-      .click();
+    await openPaletteHistory(page);
+    await paletteHistoryThread(page, fixture.roomId, fixture.rootId).click();
     await assertSpace();
     await page.screenshot({ path: testInfo.outputPath('space-retained.png') });
   } finally {

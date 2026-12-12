@@ -8,6 +8,10 @@ import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
 import { useRelativeTime } from '../i18n/useRelativeTime';
+import type { Room } from 'matrix-js-sdk';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useRecentThreadViewModel } from '../event-store/threads/recentThreadViewModel';
+import { useInitializeShownThread } from '../threads/useInitializeShownThread';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
 import type { TextRange } from '../lib/fuzzyMatch';
@@ -17,6 +21,7 @@ import type {
   CommandPaletteMessageItem,
   CommandPaletteSectionId,
   CommandPaletteStartChatItem,
+  CommandPaletteThreadItem,
   CommandPaletteUserItem,
 } from './commandPaletteTypes';
 import * as css from './CommandPalette.css';
@@ -316,6 +321,18 @@ function ActionRowEnd({ item }: { item: CommandPaletteActionItem }) {
 
 const NO_MARKS: CommandPaletteMarks = {};
 
+/** Like the old history rows, only a shown fallback warms the thread and reads its title. */
+function RecentThreadTitle({ room, item }: { room: Room; item: CommandPaletteThreadItem }) {
+  const model = useRecentThreadViewModel(room, item.threadId, 0);
+  const shown = useInitializeShownThread(room.roomId, model.id.threadRootId);
+  return <span ref={shown}>{model.summaryText}</span>;
+}
+
+function HistoryThreadTitle({ item }: { item: CommandPaletteThreadItem }) {
+  const room = useMatrixClient().getRoom(item.roomId);
+  return room ? <RecentThreadTitle room={room} item={item} /> : item.summaryText;
+}
+
 function ItemText({
   item,
   marks = NO_MARKS,
@@ -341,10 +358,13 @@ function ItemText({
       <span className={css.RowHeading}>
         <span
           className={css.RowTitle}
+          data-palette-title
           {...ownDirectionLine}
           lang={item.kind === 'action' ? item.lang : undefined}
         >
-          {markField(getItemTitle(item, t), getTitleField(item, marks))}
+          {item.kind === 'thread' && item.isFallbackSummary && item.recentVisitRank !== undefined
+            ? <HistoryThreadTitle item={item} />
+            : markField(getItemTitle(item, t), getTitleField(item, marks))}
         </span>
         {item.kind === 'action' && item.tag && <span className={css.Tag}>{item.tag}</span>}
         {item.kind === 'space' && <span className={css.Tag}>{t('commandPalette.space')}</span>}
@@ -435,6 +455,8 @@ export function CommandPaletteList({
                   className={css.Row}
                   data-item-id={item.id}
                   data-kind={item.kind}
+                  data-thread-room={item.kind === 'thread' ? item.roomId : undefined}
+                  data-thread-root={item.kind === 'thread' ? item.threadId : undefined}
                   data-selected={isSelected}
                   data-resolved={item.kind === 'thread' && item.isResolved ? 'true' : undefined}
                   onPointerMove={(event) => {
