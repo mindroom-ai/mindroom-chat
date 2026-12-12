@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as chrome from '../../ui/DialogChrome.css';
+import { controlLine, errorPanel, focusVisible } from './PollCard.css';
 
 export const TitleBar = style([chrome.SheetTitleBar, { display: 'flex', alignItems: 'center' }]);
 export const Title = style({ flex: 1, margin: 0, fontSize: toRem(18) });
@@ -28,7 +29,6 @@ export const Label = style({
   fontSize: toRem(14),
 });
 export const Fieldset = style([Field, { border: 0, padding: 0, margin: 0 }]);
-const controlLine = `color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`;
 export const Input = style({
   boxSizing: 'border-box',
   inlineSize: '100%',
@@ -41,10 +41,7 @@ export const Input = style({
   color: color.SurfaceVariant.OnContainer,
   font: 'inherit',
   selectors: {
-    '&:focus-visible': {
-      outline: `${toRem(2)} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(2),
-    },
+    '&:focus-visible': focusVisible,
   },
 });
 export const Answers = style({ display: 'flex', flexDirection: 'column', gap: toRem(8) });
@@ -67,10 +64,7 @@ export const Button = style({
   cursor: 'pointer',
   selectors: {
     '&:hover:not(:disabled)': { borderColor: color.Surface.OnContainer },
-    '&:focus-visible': {
-      outline: `${toRem(2)} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(2),
-    },
+    '&:focus-visible': focusVisible,
     '&:disabled': { opacity: 0.55, cursor: 'default' },
   },
 });
@@ -87,11 +81,7 @@ export const Note = style({
 });
 export const Error = style({
   margin: 0,
-  background: color.Critical.Container,
-  color: color.Critical.OnContainer,
-  padding: toRem(7),
-  borderRadius: config.radii.R300,
-  fontSize: toRem(13),
+  ...errorPanel,
 });
 export const Footer = style([
   chrome.SheetFooter,

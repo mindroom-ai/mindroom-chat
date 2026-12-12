@@ -1,5 +1,5 @@
 import { useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
-import type { PollDraft, PollKind } from '../../event-store/polls/pollTypes';
+import type { PollDraft } from '../../event-store/polls/pollTypes';
 import {
   MAX_POLL_ANSWERS,
   MIN_POLL_ANSWERS,
@@ -19,8 +19,6 @@ type PollEditorDialogProps = {
   disabledReason?: string;
   onSubmit(draft: PollDraft): Promise<void>;
   onClose(): void;
-  title?: string;
-  submitLabel?: string;
   initialQuestion?: string;
 };
 
@@ -48,18 +46,9 @@ export function PollEditorDialog({
   disabledReason,
   onSubmit,
   onClose,
-  title,
-  submitLabel,
   initialQuestion,
 }: PollEditorDialogProps) {
-  const [draft, setDraft] = useState<PollDraft>(() =>
-    initial
-      ? {
-          ...initial,
-          answers: initial.answers.map((answer) => ({ ...answer })),
-        }
-      : newDraft(initialQuestion)
-  );
+  const [draft, setDraft] = useState<PollDraft>(() => initial ?? newDraft(initialQuestion));
   const [attempted, setAttempted] = useState(false);
   const [requestError, setRequestError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -87,7 +76,6 @@ export function PollEditorDialog({
     [answers[index], answers[target]] = [second, first];
     update({ answers });
   };
-  const setKind = (kind: PollKind) => update({ kind });
   const changeMultiple = (value: boolean) => {
     if (value !== multiple) update({ maxSelections: value ? 2 : 1 });
     setMultiple(value);
@@ -110,7 +98,7 @@ export function PollEditorDialog({
       setBusy(false);
     }
   };
-  const heading = title ?? (mode === 'create' ? s.createTitle : s.editTitle);
+  const heading = mode === 'create' ? s.createTitle : s.editTitle;
 
   return (
     <Modal500 requestClose={onClose} narrow fitContent fillPhoneScreen closeDisabled={busy}>
@@ -247,7 +235,7 @@ export function PollEditorDialog({
                     aria-checked={draft.kind === kind}
                     tabIndex={draft.kind === kind ? 0 : -1}
                     onKeyDown={arrowToggle}
-                    onClick={() => setKind(kind)}
+                    onClick={() => update({ kind })}
                   >
                     {kind === 'disclosed' ? s.disclosed : s.undisclosed}
                   </button>
@@ -267,7 +255,7 @@ export function PollEditorDialog({
             {s.cancel}
           </button>
           <button className={css.Button} type="submit" disabled={busy || !!disabledReason}>
-            {submitLabel ?? (mode === 'create' ? s.createSubmit : s.editSubmit)}
+            {mode === 'create' ? s.createTitle : s.editSubmit}
           </button>
         </footer>
       </form>

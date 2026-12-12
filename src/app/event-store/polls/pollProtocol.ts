@@ -13,9 +13,9 @@ import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/lon
 import type { ParsedPollStart, PollDraft, PollDraftValidation } from './pollTypes';
 
 export const POLL_START_EVENT_TYPES = [M_POLL_START.name, M_POLL_START.altName] as const;
-export const POLL_RESPONSE_EVENT_TYPES = [M_POLL_RESPONSE.name, M_POLL_RESPONSE.altName] as const;
-export const POLL_END_EVENT_TYPES = [M_POLL_END.name, M_POLL_END.altName] as const;
-export const POLL_RELATION_EVENT_TYPES = [...POLL_RESPONSE_EVENT_TYPES, ...POLL_END_EVENT_TYPES];
+export const POLL_RELATION_EVENT_TYPES = [M_POLL_RESPONSE, M_POLL_END].flatMap(
+  ({ name, altName }) => [name, altName]
+);
 
 export const isPollStartEventType = (
   type: string | undefined
@@ -31,31 +31,35 @@ export const MAX_POLL_ANSWERS = 10;
 
 const readText = (content: unknown): string | undefined => {
   if (!isRecord(content)) return undefined;
-  const text = M_TEXT.findIn(content);
-  if (typeof text === 'string' && text.trim()) return text.trim();
+  const rawText: unknown = M_TEXT.findIn(content);
+  const text = typeof rawText === 'string' ? rawText.trim() : undefined;
+  if (text) return text;
   const messages: unknown = M_MESSAGE.findIn(content);
   if (!Array.isArray(messages)) return undefined;
   for (const message of messages) {
     if (
       isRecord(message) &&
       (message.mimetype === undefined || message.mimetype === 'text/plain') &&
-      typeof message.body === 'string' &&
-      message.body.trim()
+      typeof message.body === 'string'
     ) {
-      return message.body.trim();
+      const body = message.body.trim();
+      if (body) return body;
     }
   }
   return undefined;
 };
 
-export const readPollQuestionText = (content: unknown): string | undefined => {
+const readPollStartRecord = (content: unknown) => {
   const start: unknown = isRecord(content) ? M_POLL_START.findIn(content) : undefined;
-  return isRecord(start) ? readText(start.question) : undefined;
+  return isRecord(start) ? start : undefined;
 };
 
+export const readPollQuestionText = (content: unknown): string | undefined =>
+  readText(readPollStartRecord(content)?.question);
+
 export const parsePollStartContent = (content: unknown): ParsedPollStart | undefined => {
-  const start: unknown = isRecord(content) ? M_POLL_START.findIn(content) : undefined;
-  if (!isRecord(start) || !Array.isArray(start.answers) || !start.answers.length) return undefined;
+  const start = readPollStartRecord(content);
+  if (!Array.isArray(start?.answers) || !start.answers.length) return undefined;
   const question = readText(start.question);
   if (!question) return undefined;
   const answers = [];
@@ -175,8 +179,8 @@ export const buildPollResponseContent = (pollId: string, answerIds: string[]) =>
   'm.relates_to': reference(pollId),
 });
 
-export const buildPollEndContent = (pollId: string, closingMessage = 'Poll closed.') => ({
-  ...fallback(closingMessage),
+export const buildPollEndContent = (pollId: string) => ({
+  ...fallback('Poll closed.'),
   [M_POLL_END.name]: {},
   'm.relates_to': reference(pollId),
 });

@@ -9,6 +9,7 @@ import {
   RoomEvent,
   type IEvent,
   type MatrixEvent,
+  type Room,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { closeClient } from '../../matrix/client/closeClient';
@@ -31,6 +32,9 @@ const page = (events: ReturnType<typeof event>[], nextBatch?: string) => ({
   chunk: events.map(({ event: raw }) => raw as IEvent),
   ...(nextBatch ? { next_batch: nextBatch } : {}),
 });
+
+const tallyOf = (rootEvent: MatrixEvent, room: Room, candidateEvents: MatrixEvent[] = []) =>
+  derivePollResults({ parsedStart: draft, rootEvent, room, viewerId: bob, candidateEvents });
 
 it('shares one load, paints existing relations immediately, and inspects every end across pages', async () => {
   const { mx, room, root } = setupPoll();
@@ -57,10 +61,7 @@ it('shares one load, paints existing relations immediately, and inspects every e
     expect.objectContaining({ from: 'next' })
   );
 
-  const candidateEvents = observer?.getSnapshot().events ?? [];
-  expect(
-    derivePollResults({ parsedStart: draft, rootEvent: root, room, viewerId: bob, candidateEvents })
-  ).toMatchObject({
+  expect(tallyOf(root, room, observer?.getSnapshot().events)).toMatchObject({
     isEnded: true,
     myAnswers: ['hill'],
   });
@@ -156,14 +157,7 @@ it('publishes SDK collection changes, live events and detached redactions', asyn
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([former]));
   const closed = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
-  const results = () =>
-    derivePollResults({
-      parsedStart: draft,
-      rootEvent: root,
-      room,
-      viewerId: bob,
-      candidateEvents: observer?.getSnapshot().events ?? [],
-    });
+  const results = () => tallyOf(root, room, observer?.getSnapshot().events);
   await vi.waitFor(() => expect(results().myAnswers).toEqual(['hill']));
   const first = vote('$first-live', bob, 1, ['hill']);
   await room.relations.aggregateChildEvent(first, room.getUnfilteredTimelineSet(), root);
@@ -393,15 +387,10 @@ it.each(['live', 'history'] as const)(
         mx.emit(ClientEvent.Event, live);
       }
       await vi.waitFor(() =>
-        expect(
-          derivePollResults({
-            parsedStart: draft,
-            rootEvent: root,
-            room,
-            viewerId: bob,
-            candidateEvents: observer?.getSnapshot().events ?? [],
-          })
-        ).toMatchObject({ undecryptableCount: 0, myAnswers: ['river'] })
+        expect(tallyOf(root, room, observer?.getSnapshot().events)).toMatchObject({
+          undecryptableCount: 0,
+          myAnswers: ['river'],
+        })
       );
     } finally {
       close();
@@ -429,14 +418,7 @@ it('updates a currently undecryptable reference when its keys arrive', async () 
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue(page([sealed]));
   const closed = observePoll(mx, room, pollId, root, vi.fn());
   const observer = findPollObserver(room, pollId);
-  const results = () =>
-    derivePollResults({
-      parsedStart: draft,
-      rootEvent: root,
-      room,
-      viewerId: bob,
-      candidateEvents: observer?.getSnapshot().events ?? [],
-    });
+  const results = () => tallyOf(root, room, observer?.getSnapshot().events);
   await vi.waitFor(() => expect(results().undecryptableCount).toBe(1));
   const clear = vote('$sealed', bob, 3, ['river']);
   await sealed.attemptDecryption(

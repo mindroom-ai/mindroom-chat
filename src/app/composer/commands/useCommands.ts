@@ -207,7 +207,8 @@ export const buildDesktopCommandOverride = (
  * The slash commands for `room`, by name: each with its description in the person's language,
  * and for commands that act, `run` with the text typed after the name. Chat built-ins and bare
  * native Mac `/desktop` win over Chat plugins, then MindRoom commands sent as typed to the
- * room's agents. A Chat plugin's command runs in `threadId`, if any.
+ * room's agents. A Chat plugin's command runs in `threadId`, if any. `/poll` opens the editor in
+ * the current composer when `onCreatePoll` is provided.
  */
 export const useCommands = (
   room: Room,
@@ -249,7 +250,6 @@ export const useCommands = (
         source: 'app',
         description: pollComposerStrings.commandDescription,
         run: async (args) => onCreatePoll(args.trim()),
-        inThread: true,
       };
     }
     pluginCommands.forEach(({ name, description, run }) => {

@@ -40,11 +40,12 @@ export type VisibleThreadEventCollectionLike = {
   initialEventsFetched?: boolean;
 };
 
-const VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES = new Set<string>([
+export const THREAD_MESSAGE_EVENT_TYPES = [
   MessageEvent.RoomMessage,
   MessageEvent.RoomMessageEncrypted,
   ...POLL_START_EVENT_TYPES,
-]);
+] as const;
+const VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES = new Set<string>(THREAD_MESSAGE_EVENT_TYPES);
 
 const VISIBLE_THREAD_REPLY_EVENT_TYPES = new Set<string>([
   ...VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES,

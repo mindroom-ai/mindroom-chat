@@ -13,7 +13,8 @@ export type RoomTimelineReplyDraft = {
 
 /**
  * The reply draft for the message `eventId` of `room`, or undefined when the room does not have
- * that message, the message has no sender, or its text is not a string.
+ * that message, the message has no sender, or it has no text body. A poll start without a
+ * text body falls back to its question.
  *
  * With `startThread` the reply relates to the root of the message's thread, which is the message
  * itself when it is in no thread. Otherwise the reply keeps the message's own relation, read from
@@ -31,14 +32,9 @@ export const buildRoomTimelineReplyDraft = (
 
   const content = getQuotedContent(room, eventId, message);
   const body: unknown = content.body;
-  let text: string;
-  if (typeof body === 'string') {
-    text = body;
-  } else {
-    const poll = parsePollStartContent(content);
-    if (!poll || !isPollStartEventType(message.getType())) return undefined;
-    text = poll.question;
-  }
+  const text = typeof body === 'string' ? body : parsePollStartContent(content)?.question;
+  if (text === undefined || (typeof body !== 'string' && !isPollStartEventType(message.getType())))
+    return undefined;
 
   const threadRootId = message.threadRootId || eventId;
   const relation: IEventRelation | undefined = startThread

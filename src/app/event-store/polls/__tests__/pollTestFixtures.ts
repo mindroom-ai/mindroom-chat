@@ -24,7 +24,7 @@ export const draft: PollDraft = {
 };
 export const event = (raw: Partial<IEvent>) =>
   new MatrixEvent({ room_id: roomId, origin_server_ts: 1, ...raw });
-export const start = () =>
+const start = () =>
   event({
     event_id: pollId,
     sender: alice,

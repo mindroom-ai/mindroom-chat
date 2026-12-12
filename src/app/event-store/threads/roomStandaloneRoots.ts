@@ -1,4 +1,3 @@
-import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
 import {
   ClientEvent,
   Direction,
@@ -35,7 +34,7 @@ import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootCandidate } from './compactThreadRootData';
-import { isVisibleThreadTextMessageEventType } from './threadUtils';
+import { THREAD_MESSAGE_EVENT_TYPES, isVisibleThreadTextMessageEventType } from './threadUtils';
 import type { SyncEngine } from '../engine/types';
 import { createThreadListRetry } from './threadListRetry';
 import { getRoomPinnedEventIds } from './threadPinning';
@@ -277,7 +276,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   }
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
     room: {
-      timeline: { types: ['m.room.message', 'm.room.encrypted', ...POLL_START_EVENT_TYPES] },
+      timeline: { types: [...THREAD_MESSAGE_EVENT_TYPES] },
     },
   });
   const { pendingEdits } = catalog; // Carry unmatched edits forward with the filtered cursor.

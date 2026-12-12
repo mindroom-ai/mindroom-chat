@@ -16,12 +16,13 @@ import {
   parsePollResponseContent,
   parsePollStartContent,
 } from './pollProtocol';
+import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 import type { ParsedPollStart, PollResults } from './pollTypes';
 
 export const isConfirmedPollEvent = (event: MatrixEvent, room: Room): boolean => {
   const id = event.getId();
   return (
-    !!id?.startsWith('$') &&
+    isConfirmedMatrixEventId(id) &&
     event.getRoomId() === room.roomId &&
     !event.isState() &&
     event.status === null &&
@@ -30,15 +31,16 @@ export const isConfirmedPollEvent = (event: MatrixEvent, room: Room): boolean =>
   );
 };
 
-export const referencesPoll = (event: MatrixEvent, pollId: string) => {
+const relatesToPoll = (event: MatrixEvent, relType: RelationType, pollId: string) => {
   const relation = event.getRelation();
-  return relation?.rel_type === RelationType.Reference && relation.event_id === pollId;
+  return relation?.rel_type === relType && relation.event_id === pollId;
 };
 
-export const replacesPollStart = (event: MatrixEvent, pollId: string) => {
-  const relation = event.getRelation();
-  return relation?.rel_type === RelationType.Replace && relation.event_id === pollId;
-};
+export const referencesPoll = (event: MatrixEvent, pollId: string) =>
+  relatesToPoll(event, RelationType.Reference, pollId);
+
+export const replacesPollStart = (event: MatrixEvent, pollId: string) =>
+  relatesToPoll(event, RelationType.Replace, pollId);
 
 export const isUnreadablePollEvent = (event: MatrixEvent) =>
   event.isDecryptionFailure() || (event.isEncrypted() && event.getType() === 'm.room.encrypted');
@@ -77,44 +79,43 @@ export const derivePollResults = ({
   let end: MatrixEvent | undefined;
   let readableStart = rootEvent;
   let unreadableStartEdit: MatrixEvent | undefined;
-  const considerStartEdit = (edit: MatrixEvent) => {
-    if (
-      !pollId ||
-      !replacesPollStart(edit, pollId) ||
-      !isSameSenderEditEvent(rootEvent, edit) ||
-      !isConfirmedPollEvent(edit, room) ||
-      !isEventOrderedAfter(edit, readableStart)
-    )
-      return;
-    if (isUnreadablePollEvent(edit)) {
-      if (!unreadableStartEdit || isEventOrderedAfter(edit, unreadableStartEdit))
-        unreadableStartEdit = edit;
-    } else if (isReadableEdit(edit)) readableStart = edit;
-  };
-  // Also check before the observer subscribes, so a known unreadable edit never flashes results.
-  if (pollId) collectPollStartEdits(rootEvent, room, pollId).forEach(considerStartEdit);
-  for (const event of candidateEvents) {
-    if (!pollId) continue;
-    if (!referencesPoll(event, pollId)) {
-      considerStartEdit(event);
-      continue;
+  if (pollId) {
+    const considerStartEdit = (edit: MatrixEvent) => {
+      if (
+        !replacesPollStart(edit, pollId) ||
+        !isSameSenderEditEvent(rootEvent, edit) ||
+        !isConfirmedPollEvent(edit, room) ||
+        !isEventOrderedAfter(edit, readableStart)
+      )
+        return;
+      if (isUnreadablePollEvent(edit)) {
+        if (!unreadableStartEdit || isEventOrderedAfter(edit, unreadableStartEdit))
+          unreadableStartEdit = edit;
+      } else if (isReadableEdit(edit)) readableStart = edit;
+    };
+    // Also check before the observer subscribes, so a known unreadable edit never flashes results.
+    collectPollStartEdits(rootEvent, room, pollId).forEach(considerStartEdit);
+    for (const event of candidateEvents) {
+      if (!referencesPoll(event, pollId)) {
+        considerStartEdit(event);
+        continue;
+      }
+      if (!isConfirmedPollEvent(event, room)) continue;
+      if (isUnreadablePollEvent(event)) {
+        if (event.isDecryptionFailure()) undecryptable.add(event.getId());
+        continue;
+      }
+      decrypted.add(event.getId());
+      const sender = event.getSender();
+      if (!sender) continue;
+      if (isPollResponseEventType(event.getType())) responses.push(event);
+      if (
+        isPollEndEventType(event.getType()) &&
+        mayClose(rootEvent, room, sender) &&
+        (!end || isEventOrderedAfter(end, event))
+      )
+        end = event;
     }
-    if (!isConfirmedPollEvent(event, room)) continue;
-    if (event.isDecryptionFailure()) {
-      undecryptable.add(event.getId());
-      continue;
-    }
-    if (event.isEncrypted() && event.getType() === 'm.room.encrypted') continue;
-    decrypted.add(event.getId());
-    const sender = event.getSender();
-    if (!sender) continue;
-    if (isPollResponseEventType(event.getType())) responses.push(event);
-    if (
-      isPollEndEventType(event.getType()) &&
-      mayClose(rootEvent, room, sender) &&
-      (!end || isEventOrderedAfter(end, event))
-    )
-      end = event;
   }
   decrypted.forEach((id) => undecryptable.delete(id));
 
@@ -182,17 +183,16 @@ type Permission = {
   readOnly?: boolean | undefined;
 };
 
-const mayAct = ({ rootEvent, room, viewerId, results, readOnly }: Permission): boolean =>
-  !!viewerId && !readOnly && !results.isEnded && isConfirmedPollEvent(rootEvent, room);
+const mayAct = (args: Permission): args is Permission & { viewerId: string } => {
+  const { rootEvent, room, viewerId, results, readOnly } = args;
+  return !!viewerId && !readOnly && !results.isEnded && isConfirmedPollEvent(rootEvent, room);
+};
 
 export const canVoteInPoll = (args: Permission): boolean =>
-  mayAct(args) &&
-  !!args.viewerId &&
-  args.room.currentState.maySendEvent(M_POLL_RESPONSE.name, args.viewerId);
+  mayAct(args) && args.room.currentState.maySendEvent(M_POLL_RESPONSE.name, args.viewerId);
 
 export const canClosePoll = (args: Permission): boolean =>
   mayAct(args) &&
-  !!args.viewerId &&
   mayClose(args.rootEvent, args.room, args.viewerId) &&
   args.room.currentState.maySendEvent(M_POLL_END.name, args.viewerId);
 
@@ -200,7 +200,6 @@ export const canEditPoll = (
   args: Permission & { responsesLoaded: boolean; loadFailed: boolean }
 ): boolean =>
   mayAct(args) &&
-  !!args.viewerId &&
   args.viewerId === args.rootEvent.getSender() &&
   args.responsesLoaded &&
   !args.loadFailed &&

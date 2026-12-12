@@ -9,6 +9,7 @@ import {
 import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
+import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 import { findPollObserver } from './pollHydration';
 import {
   buildPollEditContent,
@@ -107,7 +108,7 @@ const mutate = async (
   answers?: string[]
 ) => {
   const sender = mx.getUserId();
-  if (!sender || !pollId.startsWith('$')) throw new Error('Invalid poll relation');
+  if (!sender || !isConfirmedMatrixEventId(pollId)) throw new Error('Invalid poll relation');
   const settle = findPollObserver(room, pollId)?.startMutation(kind, {
     sender,
     ...(answers && { answers }),
@@ -130,9 +131,5 @@ const mutate = async (
 export const sendPollVote = (mx: MatrixClient, room: Room, pollId: string, answers: string[]) =>
   mutate(mx, room, pollId, 'vote', buildPollResponseContent(pollId, answers), answers);
 
-export const sendPollEnd = (
-  mx: MatrixClient,
-  room: Room,
-  pollId: string,
-  closingMessage?: string
-) => mutate(mx, room, pollId, 'end', buildPollEndContent(pollId, closingMessage));
+export const sendPollEnd = (mx: MatrixClient, room: Room, pollId: string) =>
+  mutate(mx, room, pollId, 'end', buildPollEndContent(pollId));

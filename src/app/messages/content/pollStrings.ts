@@ -1,9 +1,10 @@
 import type { PollDraftValidation, PollKind } from '../../event-store/polls/pollTypes';
 
+const singleChoice = 'Single choice';
+
 export const pollStrings = {
-  createTitle: 'Create a poll',
+  createTitle: 'Create poll',
   editTitle: 'Edit poll',
-  createSubmit: 'Create poll',
   editSubmit: 'Save changes',
   poll: 'Poll',
   pollAnswers: 'Poll answers',
@@ -18,7 +19,7 @@ export const pollStrings = {
   removeAnswer: (number: number) => `Remove answer ${number}`,
   moveUp: (number: number) => `Move answer ${number} up`,
   moveDown: (number: number) => `Move answer ${number} down`,
-  singleChoice: 'Single choice',
+  singleChoice,
   multipleChoice: 'Multiple choice',
   maxSelections: 'Maximum selections',
   disclosed: 'Disclosed',
@@ -34,7 +35,6 @@ export const pollStrings = {
   closePoll: 'Close poll',
   closePollTitle: 'Close this poll?',
   closePollDescription: 'Closing the poll is permanent. Voters will no longer be able to vote.',
-  confirmClose: 'Close poll',
   cancel: 'Cancel',
   loading: 'Loading poll results…',
   retry: 'Retry loading poll results',
@@ -51,7 +51,7 @@ export const pollStrings = {
   createError: 'The poll could not be created. Try again.',
   tally: (count: number, percent: number, winner: boolean) =>
     `${count} ${count === 1 ? 'vote' : 'votes'} · ${Math.round(percent)}%${winner ? ' · Winner' : ''}`,
-  choices: (max: number) => (max === 1 ? 'Single choice' : `Up to ${max} choices`),
+  choices: (max: number) => (max === 1 ? singleChoice : `Up to ${max} choices`),
   validation: {
     question: 'Enter a question.',
     answerCount: 'Add between 2 and 10 answers.',

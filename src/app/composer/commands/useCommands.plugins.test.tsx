@@ -63,7 +63,6 @@ describe('useCommands with plugin commands', () => {
     expect(result.current.poll).toMatchObject({
       name: 'poll',
       source: 'app',
-      inThread: true,
     });
     await result.current.poll?.run?.('  Where should we meet?  ');
     expect(onCreatePoll).toHaveBeenCalledExactlyOnceWith('Where should we meet?');

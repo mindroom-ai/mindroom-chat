@@ -1,6 +1,6 @@
+import { pollStrings } from '../../messages/content/pollStrings';
+
 export const pollComposerStrings = {
   commandDescription: 'Create a poll in this room',
-  createButton: 'Create poll',
-  dialogTitle: 'Create poll',
-  submitLabel: 'Create poll',
+  createButton: pollStrings.createTitle,
 } as const;

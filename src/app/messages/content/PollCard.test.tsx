@@ -88,7 +88,7 @@ describe('PollCard', () => {
     vi.clearAllMocks();
   });
 
-  const render = (kind: 'disclosed' | 'undisclosed', ended = false) => {
+  const renderCard = (kind: 'disclosed' | 'undisclosed', ended = false, readOnly = false) => {
     fixtures.parsed.kind = kind;
     fixtures.state.results = {
       ...fixtures.state.results,
@@ -106,14 +106,14 @@ describe('PollCard', () => {
     act(() =>
       root.render(
         <MatrixClientProvider value={mx}>
-          <PollCard mEvent={event} content={{}} roomId={ROOM_ID} />
+          <PollCard mEvent={event} content={{}} roomId={ROOM_ID} readOnly={readOnly} />
         </MatrixClientProvider>
       )
     );
   };
 
   it('does not mount disclosed tally details for an open undisclosed poll', () => {
-    render('undisclosed');
+    renderCard('undisclosed');
     expect(container.textContent).toContain('Results hidden until poll ends.');
     expect(container.textContent).not.toContain('2 votes');
     expect(container.textContent).not.toContain('100%');
@@ -123,7 +123,7 @@ describe('PollCard', () => {
   });
 
   it('shows tallies after a disclosed poll ends', () => {
-    render('disclosed', true);
+    renderCard('disclosed', true);
     expect(container.textContent).toContain('2 votes');
     expect(container.textContent).toContain('100%');
     expect(container.textContent).toContain('Poll closed');
@@ -141,12 +141,12 @@ describe('PollCard', () => {
     };
 
     fixtures.state.responsesLoaded = false;
-    render('disclosed');
+    renderCard('disclosed');
     expect(view.getByRole('status').textContent).toBe('Loading poll results…');
     checkDisabled(true);
 
     fixtures.state.loadFailed = true;
-    render('disclosed');
+    renderCard('disclosed');
     expect(view.getByRole('status').textContent).toContain('Results may be incomplete.');
     fireEvent.click(view.getByRole('button', { name: 'Retry loading poll results' }));
     expect(fixtures.state.retry).toHaveBeenCalledOnce();
@@ -154,7 +154,7 @@ describe('PollCard', () => {
 
     fixtures.state.loadFailed = false;
     fixtures.state.responsesLoaded = true;
-    render('disclosed');
+    renderCard('disclosed');
     expect(view.queryByRole('status')).toBeNull();
     checkDisabled(false);
   });
@@ -167,42 +167,27 @@ describe('PollCard', () => {
       })
     );
     const view = within(container);
-    render('disclosed');
+    renderCard('disclosed');
     fireEvent.click(view.getByRole('button', { name: 'Close poll' }));
     const confirmation = () => within(screen.getByRole('dialog'));
     fireEvent.click(confirmation().getByRole('button', { name: 'Close poll' }));
     expect(sendPollEnd).toHaveBeenCalledOnce();
 
     fixtures.state.endPending = true;
-    render('disclosed');
+    renderCard('disclosed');
     fireEvent.click(confirmation().getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeNull();
 
     fixtures.state.endPending = false;
     await act(async () => failSend(new Error('offline')));
-    render('disclosed');
+    renderCard('disclosed');
     expect(confirmation().getByRole('alert').textContent).toContain('could not be closed');
     fireEvent.click(confirmation().getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('keeps voting controls out of read-only poll cards', () => {
-    fixtures.parsed.kind = 'disclosed';
-    const event = new MatrixEvent({
-      event_id: '$poll',
-      room_id: ROOM_ID,
-      sender: '@author:example.org',
-      type: 'm.poll.start',
-      origin_server_ts: 1,
-      content: {},
-    });
-    act(() =>
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <PollCard mEvent={event} content={{}} roomId={ROOM_ID} readOnly />
-        </MatrixClientProvider>
-      )
-    );
+    renderCard('disclosed', false, true);
     expect(container.querySelector('button[role="radio"]')?.hasAttribute('disabled')).toBe(true);
     expect(container.textContent).not.toContain('Remove vote');
   });

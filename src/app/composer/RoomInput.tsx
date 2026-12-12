@@ -1293,7 +1293,7 @@ export function RoomInput({
         <React.Suspense fallback={null}>
           <CreatePollDialog
             room={room}
-            roomId={roomId}
+            destination={pollDestination}
             threadId={threadId}
             threadingEnabled={threadingEnabled}
             replyDraft={replyDraft}

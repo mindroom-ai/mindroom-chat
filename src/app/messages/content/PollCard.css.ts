@@ -41,7 +41,18 @@ export const Badge = style({
   color: color.Surface.OnContainer,
 });
 export const Options = style({ display: 'flex', flexDirection: 'column', gap: toRem(7) });
-const controlLine = `color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`;
+export const controlLine = `color-mix(in srgb, ${color.Surface.OnContainer} 75%, ${color.Surface.Container})`;
+export const focusVisible = {
+  outline: `${toRem(2)} solid ${color.Primary.Main}`,
+  outlineOffset: toRem(2),
+};
+export const errorPanel = {
+  background: color.Critical.Container,
+  color: color.Critical.OnContainer,
+  padding: toRem(7),
+  borderRadius: config.radii.R300,
+  fontSize: toRem(13),
+};
 export const Option = style({
   position: 'relative',
   display: 'flex',
@@ -62,10 +73,7 @@ export const Option = style({
   overflow: 'hidden',
   selectors: {
     '&:hover:not(:disabled)': { borderColor: color.Primary.Main },
-    '&:focus-visible': {
-      outline: `${toRem(2)} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(2),
-    },
+    '&:focus-visible': focusVisible,
     '&:disabled': { cursor: 'default' },
   },
 });
@@ -125,10 +133,7 @@ export const Button = style({
   cursor: 'pointer',
   selectors: {
     '&:hover:not(:disabled)': { borderColor: color.Primary.Main },
-    '&:focus-visible': {
-      outline: `${toRem(2)} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(2),
-    },
+    '&:focus-visible': focusVisible,
     '&:disabled': { opacity: 0.55, cursor: 'default' },
   },
 });
@@ -147,11 +152,7 @@ export const Warning = style({
 });
 export const Error = style({
   marginBlock: toRem(8),
-  background: color.Critical.Container,
-  color: color.Critical.OnContainer,
-  padding: toRem(7),
-  borderRadius: config.radii.R300,
-  fontSize: toRem(13),
+  ...errorPanel,
 });
 export const VoterList = style({
   display: 'flex',

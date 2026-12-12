@@ -4,6 +4,7 @@ import { UserAvatar } from '../../avatars/UserAvatar';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
+import { getMemberAvatarMxc } from '../../matrix/room';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { ActionDialog } from '../../ui/ActionDialog';
 import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
@@ -11,6 +12,7 @@ import { parsePollStartContent } from '../../event-store/polls/pollProtocol';
 import { canClosePoll, canEditPoll, canVoteInPoll } from '../../event-store/polls/pollTally';
 import { sendPollEnd, sendPollEdit, sendPollVote } from '../../event-store/polls/pollActions';
 import { usePollState } from '../../event-store/polls/usePollState';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { PollEditorDialog } from './PollEditorDialog';
 import * as css from './PollCard.css';
 import { pollStrings as s } from './pollStrings';
@@ -25,10 +27,13 @@ type PollCardProps = {
   failedSend?: boolean;
 };
 
-const asText = (id: string, room: Room | undefined) => {
-  const member = room?.getMember(id);
-  return member?.name ?? id;
-};
+const memberName = (id: string, room: Room) => room.getMember(id)?.name ?? id;
+const ARROW_STEP = new Map([
+  ['ArrowRight', 1],
+  ['ArrowDown', 1],
+  ['ArrowLeft', -1],
+  ['ArrowUp', -1],
+]);
 
 export function PollCard({
   mEvent,
@@ -41,8 +46,8 @@ export function PollCard({
 }: PollCardProps) {
   const mx = useMatrixClient();
   const viewerId = mx.getUserId() ?? undefined;
-  const id = mEvent.getRoomId() ?? roomId;
-  const room = id ? (mx.getRoom(id) ?? undefined) : undefined;
+  const eventRoomId = mEvent.getRoomId() ?? roomId;
+  const room = eventRoomId ? (mx.getRoom(eventRoomId) ?? undefined) : undefined;
   const authenticateMedia = useMediaAuthentication();
   const parsed = useMemo(() => parsePollStartContent(content), [content]);
   const { results, responsesLoaded, loadFailed, retry, voteUnconfirmed, votePending, endPending } =
@@ -54,33 +59,30 @@ export function PollCard({
   const [votersOpen, setVotersOpen] = useState(false);
   const votersId = useId();
   const pollId = mEvent.getId();
-  if (!parsed || !results) {
+  if (!room || !parsed || !results) {
     return (
       <section className={css.Card} aria-label={s.poll}>
         <p className={css.Warning}>{s.unavailable}</p>
       </section>
     );
   }
-  const permission = room
-    ? {
-        rootEvent: mEvent,
-        room,
-        viewerId,
-        results,
-        readOnly: readOnly || pendingSend || failedSend,
-      }
-    : undefined;
+  const permission = {
+    rootEvent: mEvent,
+    room,
+    viewerId,
+    results,
+    readOnly: readOnly || pendingSend || failedSend,
+  };
   const historyReady = responsesLoaded && !loadFailed;
-  const canVote = historyReady && !!permission && canVoteInPoll(permission);
-  const canEdit =
-    !!permission && !voteUnconfirmed && canEditPoll({ ...permission, responsesLoaded, loadFailed });
-  const mayClose = !!permission && canClosePoll(permission);
+  const canVote = historyReady && canVoteInPoll(permission);
+  const canEdit = !voteUnconfirmed && canEditPoll({ ...permission, responsesLoaded, loadFailed });
+  const mayClose = canClosePoll(permission);
   const canClose = historyReady && mayClose;
   const multi = parsed.maxSelections > 1;
-  const selected = new Set(results.myAnswers);
+  const selected = results.myAnswers;
   const showIncomplete = results.undecryptableCount > 0 || loadFailed;
   const submitVote = async (answers: string[]) => {
-    if (!room || !pollId || !canVote) return;
+    if (!pollId || !canVote) return;
     setVoteFailed(false);
     try {
       await sendPollVote(mx, room, pollId, answers);
@@ -91,22 +93,15 @@ export function PollCard({
   const choose = (answerId: string) => {
     if (!canVote || votePending) return;
     if (!multi) {
-      if (!selected.has(answerId)) void submitVote([answerId]);
+      if (!selected.includes(answerId)) void submitVote([answerId]);
       return;
     }
-    const next = new Set(selected);
-    if (next.has(answerId)) next.delete(answerId);
-    else if (next.size < parsed.maxSelections) next.add(answerId);
-    else return;
-    void submitVote([...next]);
+    if (selected.includes(answerId)) void submitVote(selected.filter((id) => id !== answerId));
+    else if (selected.length < parsed.maxSelections) void submitVote([...selected, answerId]);
   };
   const arrowVote = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (multi || !canVote || votePending) return;
-    const offset = ['ArrowRight', 'ArrowDown'].includes(event.key)
-      ? 1
-      : ['ArrowLeft', 'ArrowUp'].includes(event.key)
-        ? -1
-        : 0;
+    const offset = ARROW_STEP.get(event.key);
     if (!offset) return;
     event.preventDefault();
     const next = (index + offset + parsed.answers.length) % parsed.answers.length;
@@ -115,7 +110,7 @@ export function PollCard({
     if (answer) choose(answer.id);
   };
   const closePoll = async () => {
-    if (!room || !pollId || !canClose) return;
+    if (!pollId || !canClose) return;
     setEndFailed(false);
     try {
       await sendPollEnd(mx, room, pollId);
@@ -125,16 +120,13 @@ export function PollCard({
     }
   };
   const saveEdit = async (draft: ParsedPollStart) => {
-    if (!room) return;
     await sendPollEdit(mx, room, mEvent, draft);
     setEditing(false);
   };
-  const voterGroups = results.showResults
-    ? parsed.answers.map((answer) => ({
-        answer,
-        ids: results.answers.find((row) => row.id === answer.id)?.voters ?? [],
-      }))
-    : [];
+  const rows = parsed.answers.map((answer) => ({
+    answer,
+    tally: results.showResults ? results.answers.find((row) => row.id === answer.id) : undefined,
+  }));
 
   return (
     <>
@@ -159,13 +151,10 @@ export function PollCard({
           role={multi ? 'group' : 'radiogroup'}
           aria-label={s.pollAnswers}
         >
-          {parsed.answers.map((answer, index) => {
-            const isSelected = selected.has(answer.id);
-            const tally = results.showResults
-              ? results.answers.find((row) => row.id === answer.id)
-              : undefined;
+          {rows.map(({ answer, tally }, index) => {
+            const isSelected = selected.includes(answer.id);
             const isWinner = results.isEnded && results.winnerIds.includes(answer.id);
-            const atLimit = multi && selected.size >= parsed.maxSelections && !isSelected;
+            const atLimit = multi && selected.length >= parsed.maxSelections && !isSelected;
             const labelId = `${votersId}-answer-${index}`;
             return (
               <button
@@ -178,7 +167,7 @@ export function PollCard({
                 aria-labelledby={labelId}
                 aria-describedby={tally ? `${labelId}-count` : undefined}
                 disabled={!canVote || atLimit}
-                tabIndex={multi || isSelected || (!selected.size && index === 0) ? undefined : -1}
+                tabIndex={multi || isSelected || (!selected.length && index === 0) ? undefined : -1}
                 onKeyDown={(event) => arrowVote(event, index)}
                 onClick={() => choose(answer.id)}
               >
@@ -200,7 +189,7 @@ export function PollCard({
                 {tally && (
                   <span className={css.VoterAvatars} aria-hidden="true">
                     {tally.voters.slice(0, 3).map((userId) => {
-                      const mxc = room?.getMember(userId)?.getMxcAvatarUrl();
+                      const mxc = getMemberAvatarMxc(room, userId);
                       return (
                         <UserAvatar
                           key={userId}
@@ -213,7 +202,7 @@ export function PollCard({
                                 undefined)
                               : undefined
                           }
-                          renderFallback={() => asText(userId, room).slice(0, 1).toUpperCase()}
+                          renderFallback={() => memberName(userId, room).slice(0, 1).toUpperCase()}
                         />
                       );
                     })}
@@ -227,11 +216,11 @@ export function PollCard({
         {parsed.kind === 'undisclosed' && !results.isEnded && (
           <p className={css.Status}>{s.hiddenResults}</p>
         )}
-        {pollId?.startsWith('$') &&
+        {isConfirmedMatrixEventId(pollId) &&
           !pendingSend &&
           !failedSend &&
           !mEvent.isRedacted() &&
-          !historyReady &&
+          !responsesLoaded &&
           !loadFailed && (
             <p className={css.Status} role="status">
               {s.loading}
@@ -254,7 +243,7 @@ export function PollCard({
         )}
 
         <footer className={css.Actions}>
-          {!readOnly && canVote && selected.size > 0 && (
+          {canVote && selected.length > 0 && (
             <button
               className={css.Button}
               type="button"
@@ -275,7 +264,7 @@ export function PollCard({
               {votersOpen ? s.hideVoters : s.viewVoters}
             </button>
           )}
-          {!readOnly && canEdit && (
+          {canEdit && (
             <button className={css.Button} type="button" onClick={() => setEditing(true)}>
               {s.editTitle}
             </button>
@@ -306,17 +295,17 @@ export function PollCard({
         </footer>
         {votersOpen && results.showResults && (
           <div id={votersId} className={css.VoterList} role="region" aria-label={s.viewVoters}>
-            {voterGroups.map(({ answer, ids }) => (
+            {rows.map(({ answer, tally }) => (
               <div className={css.VoterGroup} key={answer.id}>
                 <strong {...ownDirectionLine}>{revealDirectionControls(answer.text)}:</strong>
-                {ids.length === 0 ? (
-                  <span>{s.noVoters}</span>
-                ) : (
-                  ids.map((id) => (
+                {tally?.voters.length ? (
+                  tally.voters.map((id) => (
                     <span key={id} {...ownDirectionLine}>
-                      {revealDirectionControls(asText(id, room))}
+                      {revealDirectionControls(memberName(id, room))}
                     </span>
                   ))
+                ) : (
+                  <span>{s.noVoters}</span>
                 )}
               </div>
             ))}
@@ -361,7 +350,7 @@ export function PollCard({
               disabled={endPending || !canClose}
               onClick={() => void closePoll()}
             >
-              {s.confirmClose}
+              {s.closePoll}
             </button>
           </div>
         </ActionDialog>

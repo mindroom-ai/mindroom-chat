@@ -1,54 +1,27 @@
-import { expect, test, type Page } from '@playwright/test';
-import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
-import { createRoom } from '../helpers/createRoom';
-import {
-  DISPOSABLE_HOMESERVER,
-  disposableHomeserverIsUp,
-  registerDisposableUser,
-} from '../helpers/disposableAccounts';
+import { expect, test } from '@playwright/test';
+import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import {
+  fillPollEditor,
+  openPollRoom,
+  pollEventId,
+  pollReferences,
+  skipIfNoDisposableHomeserver,
+  submitPollEditor,
+} from '../helpers/polls';
 
-const PASSWORD = 'native-polls-e2e-password';
 const RUN = Date.now().toString(36);
-const VIEWPORT = { width: 1280, height: 800 };
-
-test.use({ viewport: VIEWPORT });
-test.beforeEach(async () => {
-  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${DISPOSABLE_HOMESERVER}`);
-});
-
-const openRoom = async (page: Page, name: string, encrypted = false) => {
-  const user = await registerDisposableUser(`poll_${name}_${RUN}`, PASSWORD);
-  const roomId = await createRoom(DISPOSABLE_HOMESERVER, user.accessToken, {
-    name: `Poll room ${name}`,
-    encrypted,
-  });
-  await loginWithPassword(page, { homeserver: DISPOSABLE_HOMESERVER, ...user });
-  await waitForLoggedInShell(page);
-  await page.goto(`/home/${encodeURIComponent(roomId)}`);
-  const composer = page.locator('[data-editable-name="RoomInput"]');
-  await expect(composer).toBeVisible({ timeout: 30_000 });
-  return { user, roomId, composer };
-};
-
-const fillPollEditor = async (page: Page, question: string, answers: string[]) => {
-  await page.getByLabel('Question', { exact: true }).fill(question);
-  for (const [index, answer] of answers.entries()) {
-    await page.getByLabel(`Answer ${index + 1}`, { exact: true }).fill(answer);
-  }
-  await page.getByRole('button', { name: 'Create poll', exact: true }).last().click();
-  const card = page.locator('[data-poll-card]').filter({ hasText: question });
-  await expect(card).toBeVisible({ timeout: 15_000 });
-  return card;
-};
+test.use({ viewport: { width: 1280, height: 800 } });
+test.beforeEach(skipIfNoDisposableHomeserver);
 
 test('desktop composer creates a poll, records a vote, shows voters, and retracts the vote', async ({
   page,
 }) => {
-  const { composer } = await openRoom(page, 'desktop');
+  const { composer } = await openPollRoom(page, 'desktop');
   await page.getByRole('button', { name: 'Create poll', exact: true }).click();
   const question = `Choose a meetup spot ${RUN}`;
-  const card = await fillPollEditor(page, question, ['Riverside park', 'Corner cafe']);
+  await fillPollEditor(page, question, ['Riverside park', 'Corner cafe']);
+  const card = await submitPollEditor(page, question);
 
   const riverside = card.getByRole('radio', { name: 'Riverside park' });
   const cafe = card.getByRole('radio', { name: 'Corner cafe' });
@@ -69,14 +42,14 @@ test('desktop composer creates a poll, records a vote, shows voters, and retract
 
 test('the phone actions menu opens the poll composer', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openRoom(page, 'phone');
+  await openPollRoom(page, 'phone');
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Create poll', exact: true }).click();
   await expect(page.getByRole('form', { name: 'Create poll' })).toBeVisible();
 });
 
 test('the /poll command prefills the question and creates a thread poll', async ({ page }) => {
-  const { user, roomId } = await openRoom(page, 'thread');
+  const { user, roomId } = await openPollRoom(page, 'thread');
   const composer = page.locator('[data-footer-of="thread"] [data-editable-name="RoomInput"]');
   const rootId = await sendRoomMessage(DISPOSABLE_HOMESERVER, user.accessToken, roomId, {
     msgtype: 'm.text',
@@ -93,48 +66,39 @@ test('the /poll command prefills the question and creates a thread poll', async 
   await page.keyboard.press('Enter');
   await expect(page.getByRole('form', { name: 'Create poll' })).toBeVisible();
   await expect(page.getByLabel('Question', { exact: true })).toHaveValue(question);
-  const card = await fillPollEditor(page, question, ['Library', 'Market']);
+  await fillPollEditor(page, question, ['Library', 'Market']);
+  const card = await submitPollEditor(page, question);
   await card.getByRole('radio', { name: 'Market' }).click();
   await expect(card.getByRole('radio', { name: 'Market' })).toHaveAttribute('aria-checked', 'true');
-  const startId = await card
-    .locator('xpath=ancestor::*[@data-message-id][1]')
-    .getAttribute('data-message-id');
-  expect(startId).toMatch(/^\$/);
+  const startId = await pollEventId(card);
   const start = await matrixFetch<{ content: unknown }>(
     DISPOSABLE_HOMESERVER,
-    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(startId ?? '')}`,
+    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(startId)}`,
     { accessToken: user.accessToken }
   );
   expect(start.content).toMatchObject({
     'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
   });
-  const getVotes = () =>
-    matrixFetch<{ chunk: { event_id: string; content: unknown }[] }>(
-      DISPOSABLE_HOMESERVER,
-      `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(startId ?? '')}/m.reference`,
-      { apiVersion: 'v1', accessToken: user.accessToken }
-    );
+  const getVotes = () => pollReferences(roomId, startId, user.accessToken);
   await expect
-    .poll(async () => (await getVotes()).chunk)
+    .poll(getVotes)
     .toMatchObject([
       { content: { 'm.relates_to': { rel_type: 'm.reference', event_id: startId } } },
     ]);
-  const { chunk } = await getVotes();
+  const chunk = await getVotes();
   await expect(page.locator(`[data-message-id="${chunk[0]?.event_id ?? ''}"]`)).toHaveCount(0);
 });
 
 test('undisclosed results stay out of the DOM until the author closes the poll', async ({
   page,
 }) => {
-  await openRoom(page, 'undisclosed');
+  await openPollRoom(page, 'undisclosed');
   await page.getByRole('button', { name: 'Create poll', exact: true }).click();
   const question = `Select a workshop ${RUN}`;
-  await page.getByLabel('Question', { exact: true }).fill(question);
-  await page.getByLabel('Answer 1', { exact: true }).fill('Printmaking');
-  await page.getByLabel('Answer 2', { exact: true }).fill('Pottery');
+  await fillPollEditor(page, question, ['Printmaking', 'Pottery']);
   await page.getByRole('radio', { name: 'Multiple choice' }).click();
   await page.getByRole('radio', { name: 'Undisclosed' }).click();
-  const card = await fillPollEditor(page, question, ['Printmaking', 'Pottery']);
+  const card = await submitPollEditor(page, question);
 
   await expect(card.getByText('Results hidden until poll ends.').first()).toBeVisible();
   await expect(card.locator('[aria-hidden="true"]')).toHaveCount(0);

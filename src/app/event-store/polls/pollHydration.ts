@@ -20,6 +20,8 @@ import {
 } from './pollProtocol';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { isSameSenderEditEvent } from '../../matrix/editEvent';
+import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 import {
   collectPollStartEdits,
   isConfirmedPollEvent,
@@ -48,6 +50,17 @@ export const idlePollSnapshot: Snapshot = {
 const observers = new WeakMap<Room, Map<string, PollObserver>>();
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
+const ROOM_EVENT_UPDATES = [RoomEvent.Timeline, RoomEvent.LocalEchoUpdated] as const;
+const COLLECTION_UPDATES = [
+  RelationsEvent.Add,
+  RelationsEvent.Remove,
+  RelationsEvent.Redaction,
+] as const;
+const ROOT_UPDATES = [
+  MatrixEventEvent.Replaced,
+  MatrixEventEvent.BeforeRedaction,
+  MatrixEventEvent.RelationsCreated,
+] as const;
 
 export const findPollObserver = (room: Room, pollId: string) => observers.get(room)?.get(pollId);
 
@@ -78,16 +91,17 @@ class PollObserver {
     private pollId: string,
     private root: MatrixEvent
   ) {
-    room.on(RoomEvent.Timeline, this.onEvent);
+    ROOM_EVENT_UPDATES.forEach((type) => room.on(type, this.onEvent));
     room.on(RoomEvent.TimelineReset, this.onTimelineReset);
-    room.on(RoomEvent.LocalEchoUpdated, this.onEvent);
     room.on(RoomEvent.Redaction, this.onRedaction);
     room.on(RoomEvent.CurrentStateUpdated, this.refresh);
     mx.on(ClientEvent.Event, this.onEvent);
     this.unsubscribeClose = onClientClose(mx, this.dispose);
   }
 
-  getSnapshot = () => this.snapshot;
+  getSnapshot() {
+    return this.snapshot;
+  }
 
   getCandidateEvents() {
     const candidates = new Map<string, MatrixEvent>();
@@ -106,7 +120,7 @@ class PollObserver {
   }
 
   private isStartEdit(event: MatrixEvent) {
-    return event.getSender() === this.root.getSender() && replacesPollStart(event, this.pollId);
+    return isSameSenderEditEvent(this.root, event) && replacesPollStart(event, this.pollId);
   }
 
   private remember(event: MatrixEvent, live: boolean) {
@@ -114,7 +128,10 @@ class PollObserver {
     const isPollResponseOrEnd =
       referencesPoll(event, this.pollId) &&
       (event.isEncrypted() || isPollRelationEventType(event.getType()));
-    if (!id?.startsWith('$') || !(isPollResponseOrEnd || (live && this.isStartEdit(event))))
+    if (
+      !isConfirmedMatrixEventId(id) ||
+      !(isPollResponseOrEnd || (live && this.isStartEdit(event)))
+    )
       return undefined;
     const current = this.events.get(id);
     this.events.set(id, {
@@ -177,9 +194,7 @@ class PollObserver {
     for (const collection of next) {
       if (!collection || this.collections.has(collection)) continue;
       this.collections.add(collection);
-      collection.on(RelationsEvent.Add, this.refresh);
-      collection.on(RelationsEvent.Remove, this.refresh);
-      collection.on(RelationsEvent.Redaction, this.refresh);
+      COLLECTION_UPDATES.forEach((type) => collection.on(type, this.refresh));
     }
     const watched = new Set(events);
     for (const event of this.observedEvents) {
@@ -201,9 +216,7 @@ class PollObserver {
 
   private unbindCollection(collection: Relations) {
     this.collections.delete(collection);
-    collection.off(RelationsEvent.Add, this.refresh);
-    collection.off(RelationsEvent.Remove, this.refresh);
-    collection.off(RelationsEvent.Redaction, this.refresh);
+    COLLECTION_UPDATES.forEach((type) => collection.off(type, this.refresh));
   }
 
   private publish(status?: Pick<Snapshot, 'responsesLoaded' | 'loadFailed'>) {
@@ -222,10 +235,10 @@ class PollObserver {
     if (echoed(this.end)) this.end = undefined;
     this.syncListeners(events);
     this.snapshot = { ...this.snapshot, ...status, events, vote: this.vote, end: this.end };
-    this.listeners.forEach((_detach, listener) => listener());
+    this.listeners.forEach((_entry, listener) => listener());
   }
 
-  refresh = () => {
+  private refresh = () => {
     if (this.scheduled || this.disposed) return;
     this.scheduled = true;
     queueMicrotask(() => {
@@ -294,14 +307,8 @@ class PollObserver {
 
   subscribe(root: MatrixEvent, listener: () => void) {
     const refresh = () => this.refresh();
-    root.on(MatrixEventEvent.Replaced, refresh);
-    root.on(MatrixEventEvent.BeforeRedaction, refresh);
-    root.on(MatrixEventEvent.RelationsCreated, refresh);
-    const detach = () => {
-      root.off(MatrixEventEvent.Replaced, refresh);
-      root.off(MatrixEventEvent.BeforeRedaction, refresh);
-      root.off(MatrixEventEvent.RelationsCreated, refresh);
-    };
+    ROOT_UPDATES.forEach((type) => root.on(type, refresh));
+    const detach = () => ROOT_UPDATES.forEach((type) => root.off(type, refresh));
     this.listeners.set(listener, { root, detach });
     if (this.listeners.size === 1 && !this.snapshot.responsesLoaded && !this.snapshot.loadFailed)
       this.retry();
@@ -332,9 +339,8 @@ class PollObserver {
     this.disposed = true;
     this.request?.abort();
     this.unsubscribeClose();
-    this.room.off(RoomEvent.Timeline, this.onEvent);
+    ROOM_EVENT_UPDATES.forEach((type) => this.room.off(type, this.onEvent));
     this.room.off(RoomEvent.TimelineReset, this.onTimelineReset);
-    this.room.off(RoomEvent.LocalEchoUpdated, this.onEvent);
     this.room.off(RoomEvent.Redaction, this.onRedaction);
     this.room.off(RoomEvent.CurrentStateUpdated, this.refresh);
     this.mx.off(ClientEvent.Event, this.onEvent);

@@ -345,20 +345,21 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 
 importBeforeTests(() => import('./RoomInput'));
 
+const findPollButton = () =>
+  renderer?.root
+    .findAllByType(ComposerIconButton)
+    .find((button) => button.props.label === 'Create poll');
+
 describe('composer', () => {
   it('opens the thread poll editor and hides creation for an unconfirmed root', async () => {
     const store = createStore();
-    const pollButton = () =>
-      renderer?.root
-        .findAllByType(ComposerIconButton)
-        .find((button) => button.props.label === 'Create poll');
     const room = {
       roomId: '!room:example.org',
       name: 'Room',
       findEventById: () => undefined,
     } as unknown as Room;
     await mountComposer([], { store, room, threadId: '$poll-thread:example.org' });
-    const button = pollButton();
+    const button = findPollButton();
     expect(button).toBeDefined();
     await act(async () => {
       button?.props.onPress();
@@ -367,7 +368,7 @@ describe('composer', () => {
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(1);
     await mountComposer([], { store, room, threadId: '~pending-thread' });
-    expect(pollButton()).toBeUndefined();
+    expect(findPollButton()).toBeUndefined();
     expect(
       renderer?.root.findAllByProps({ 'data-open-poll-for': '$poll-thread:example.org' })
     ).toHaveLength(0);
@@ -383,10 +384,7 @@ describe('composer', () => {
       const next = { ...replyDraft, eventId: '$next' };
       store.set(atom, replyDraft);
       await mountComposer([], { store });
-      const createPoll = renderer?.root
-        .findAllByType(ComposerIconButton)
-        .find((button) => button.props.label === 'Create poll');
-      await act(async () => createPoll?.props.onPress());
+      await act(async () => findPollButton()?.props.onPress());
       const { CreatePollDialog } = await import('./polls/CreatePollDialog');
       const onReplyConsumed = renderer!.root.findByType(CreatePollDialog).props
         .onReplyConsumed as React.ComponentProps<typeof CreatePollDialog>['onReplyConsumed'];

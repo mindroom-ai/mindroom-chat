@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { RelationType, type Room } from 'matrix-js-sdk';
 import { getRoomMessageSentNotificationEventId } from '../../event-store/timeline/roomMessageSent';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -7,11 +7,10 @@ import type { IReplyDraft } from '../roomInputDrafts';
 import { PollEditorDialog } from '../../messages/content/PollEditorDialog';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
 import { sendPollStart } from '../../event-store/polls/pollActions';
-import { pollComposerStrings } from './strings';
 
 type CreatePollDialogProps = {
   room: Room;
-  roomId: string;
+  destination: string;
   threadId?: string;
   threadingEnabled: boolean;
   replyDraft?: IReplyDraft;
@@ -24,7 +23,7 @@ type CreatePollDialogProps = {
 /** Creates a poll in this composer's room, thread, or explicit reply context. */
 export function CreatePollDialog({
   room,
-  roomId,
+  destination,
   threadId,
   threadingEnabled,
   replyDraft,
@@ -47,42 +46,37 @@ export function CreatePollDialog({
     return () => {
       session.current = undefined;
     };
-  }, [mx, roomId, threadId, threadingEnabled]);
+  }, [mx, destination]);
 
-  const handleSubmit = useCallback(
-    async (draft: PollDraft) => {
-      const submittedSession = session.current;
-      if (!submittedSession) return;
-      const relation = getMessageRelation(replyDraft?.eventId, replyDraft?.relation, threadId, {
-        allowThreadRelation: threadingEnabled,
-      });
-      const destinationThread =
-        relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
-      const eventId = await sendPollStart(mx, room, draft, {
-        threadId: destinationThread ?? null,
-        ...(relation ? { relation } : {}),
-      });
-      if (session.current !== submittedSession) return;
-      const sentId = getRoomMessageSentNotificationEventId({
-        eventId,
-        relation,
-        replyDraft,
-        ...(threadId ? { threadId } : {}),
-      });
-      callbacks.current.onClose();
-      if (replyDraft) callbacks.current.onReplyConsumed?.({ roomId, replyDraft });
-      if (sentId) callbacks.current.onRoomMessageSent?.(sentId);
-    },
-    [mx, replyDraft, room, roomId, threadingEnabled, threadId]
-  );
+  const handleSubmit = async (draft: PollDraft) => {
+    const submittedSession = session.current;
+    if (!submittedSession) return;
+    const relation = getMessageRelation(replyDraft?.eventId, replyDraft?.relation, threadId, {
+      allowThreadRelation: threadingEnabled,
+    });
+    const destinationThread =
+      relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
+    const eventId = await sendPollStart(mx, room, draft, {
+      threadId: destinationThread ?? null,
+      relation,
+    });
+    if (session.current !== submittedSession) return;
+    const sentId = getRoomMessageSentNotificationEventId({
+      eventId,
+      relation,
+      replyDraft,
+      threadId,
+    });
+    callbacks.current.onClose();
+    if (replyDraft) callbacks.current.onReplyConsumed?.({ roomId: room.roomId, replyDraft });
+    if (sentId) callbacks.current.onRoomMessageSent?.(sentId);
+  };
 
   return (
     <PollEditorDialog
-      key={`${mx.getUserId()}:${roomId}:${threadId ?? 'room'}:${threadingEnabled}:${replyDraft?.eventId ?? ''}`}
+      key={`${mx.getUserId()}:${destination}`}
       mode="create"
       initialQuestion={initialQuestion}
-      title={pollComposerStrings.dialogTitle}
-      submitLabel={pollComposerStrings.submitLabel}
       onSubmit={handleSubmit}
       onClose={onClose}
     />

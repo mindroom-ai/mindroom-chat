@@ -6,8 +6,8 @@ import {
   reactionOrEditEvent,
 } from '../../matrix/room';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-import { POLL_START_EVENT_TYPES, isPollRelationEventType } from '../polls/pollProtocol';
-import { isThreadReplyEvent } from '../threads/threadUtils';
+import { isPollRelationEventType } from '../polls/pollProtocol';
+import { THREAD_MESSAGE_EVENT_TYPES, isThreadReplyEvent } from '../threads/threadUtils';
 import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
@@ -28,10 +28,8 @@ export type TimelineEventEntry = {
 
 const KNOWN_EVENT_TYPES = new Set<string>([
   // Messages and stickers (spec: Instant Messaging module), including their encrypted form.
-  MessageEvent.RoomMessageEncrypted,
-  MessageEvent.RoomMessage,
+  ...THREAD_MESSAGE_EVENT_TYPES,
   MessageEvent.Sticker,
-  ...POLL_START_EVENT_TYPES,
   MINDROOM_TOOL_APPROVAL_EVENT,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   StateEvent.RoomMember,

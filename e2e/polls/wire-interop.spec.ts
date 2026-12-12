@@ -1,14 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
-import { createRoom } from '../helpers/createRoom';
-import {
-  DISPOSABLE_HOMESERVER,
-  disposableHomeserverIsUp,
-  registerDisposableUser,
-} from '../helpers/disposableAccounts';
+import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { matrixFetch } from '../helpers/matrix';
+import {
+  fillPollEditor,
+  openPollRoom,
+  skipIfNoDisposableHomeserver,
+  submitPollEditor,
+} from '../helpers/polls';
 
-const PASSWORD = 'native-polls-wire-e2e-password';
 const RUN = Date.now().toString(36);
 
 type RoomEvent = {
@@ -18,24 +17,13 @@ type RoomEvent = {
 };
 
 test('renders a stable m.poll.start event alongside unstable polls', async ({ page }) => {
-  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${DISPOSABLE_HOMESERVER}`);
-  const user = await registerDisposableUser(`poll_wire_${RUN}`, PASSWORD);
-  const roomId = await createRoom(DISPOSABLE_HOMESERVER, user.accessToken, {
-    name: `Poll wire ${RUN}`,
-  });
-  await loginWithPassword(page, { homeserver: DISPOSABLE_HOMESERVER, ...user });
-  await waitForLoggedInShell(page);
-  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  await skipIfNoDisposableHomeserver();
+  const { user, roomId } = await openPollRoom(page, 'wire');
 
   const question = `Unstable poll ${RUN}`;
   await page.getByRole('button', { name: 'Create poll', exact: true }).click();
-  await page.getByLabel('Question', { exact: true }).fill(question);
-  await page.getByLabel('Answer 1', { exact: true }).fill('First response');
-  await page.getByLabel('Answer 2', { exact: true }).fill('Second response');
-  await page.getByRole('button', { name: 'Create poll', exact: true }).last().click();
-  await expect(page.locator('[data-poll-card]').filter({ hasText: question })).toBeVisible({
-    timeout: 15_000,
-  });
+  await fillPollEditor(page, question, ['First response', 'Second response']);
+  await submitPollEditor(page, question);
 
   const { chunk } = await matrixFetch<{ chunk: RoomEvent[] }>(
     DISPOSABLE_HOMESERVER,

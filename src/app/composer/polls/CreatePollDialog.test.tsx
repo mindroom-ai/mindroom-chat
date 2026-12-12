@@ -16,10 +16,8 @@ vi.mock('../../ui/Modal500', () => ({
   Modal500: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
 }));
 
-const makeRoom = () => {
-  mocks.sendPollStart.mockResolvedValue('$poll:example.org');
-  return { roomId: '!room:example.org' } as Room;
-};
+const room = { roomId: '!room:example.org' } as Room;
+const destination = 'room-composer';
 
 const question = 'Where should we meet?';
 const draft = {
@@ -49,18 +47,17 @@ const plainReply = {
   body: 'Earlier message',
 };
 
-beforeEach(() => mocks.sendPollStart.mockReset());
+beforeEach(() => mocks.sendPollStart.mockReset().mockResolvedValue('$poll:example.org'));
 afterEach(cleanup);
 
 describe('CreatePollDialog', () => {
   it('sends a room poll and notifies the room timeline of its event', async () => {
-    const room = makeRoom();
     const onClose = vi.fn();
     const onRoomMessageSent = vi.fn();
     render(
       <CreatePollDialog
         room={room}
-        roomId={room.roomId}
+        destination={destination}
         threadingEnabled
         initialQuestion="Where should we meet?"
         onRoomMessageSent={onRoomMessageSent}
@@ -72,13 +69,13 @@ describe('CreatePollDialog', () => {
 
     expect(mocks.sendPollStart).toHaveBeenCalledWith(mocks.client as MatrixClient, room, draft, {
       threadId: null,
+      relation: undefined,
     });
     expect(onRoomMessageSent).toHaveBeenCalledWith('$poll:example.org');
     expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('keeps a poll reply in the original thread and relates it to the replied-to event', async () => {
-    const room = makeRoom();
     const replyDraft = {
       ...plainReply,
       relation: {
@@ -89,7 +86,7 @@ describe('CreatePollDialog', () => {
     render(
       <CreatePollDialog
         room={room}
-        roomId={room.roomId}
+        destination={destination}
         threadingEnabled
         replyDraft={replyDraft}
         onClose={() => undefined}
@@ -110,14 +107,13 @@ describe('CreatePollDialog', () => {
   });
 
   it('consumes a plain reply without notifying the timeline of a new room root', async () => {
-    const room = makeRoom();
     const onClose = vi.fn();
     const onRoomMessageSent = vi.fn();
     const onReplyConsumed = vi.fn();
     render(
       <CreatePollDialog
         room={room}
-        roomId={room.roomId}
+        destination={destination}
         threadingEnabled
         replyDraft={plainReply}
         onClose={onClose}
@@ -142,7 +138,6 @@ describe('CreatePollDialog', () => {
   it.each(['unmount', 'destination change', 'account change'])(
     'does not run send completion callbacks after %s',
     async (change) => {
-      const room = makeRoom();
       const onClose = vi.fn();
       const onRoomMessageSent = vi.fn();
       const onReplyConsumed = vi.fn();
@@ -154,7 +149,7 @@ describe('CreatePollDialog', () => {
       );
       const props = {
         room,
-        roomId: room.roomId,
+        destination,
         threadingEnabled: true,
         onClose,
         onRoomMessageSent,
@@ -173,7 +168,13 @@ describe('CreatePollDialog', () => {
       try {
         if (change === 'unmount') view.unmount();
         else if (change === 'destination change') {
-          view.rerender(<CreatePollDialog {...props} threadId="$elsewhere:example.org" />);
+          view.rerender(
+            <CreatePollDialog
+              {...props}
+              destination="other-thread"
+              threadId="$elsewhere:example.org"
+            />
+          );
         } else {
           mocks.client = { getUserId: () => '@another-account:example.org' };
           view.rerender(<CreatePollDialog {...props} replyDraft={plainReply} />);
@@ -189,11 +190,10 @@ describe('CreatePollDialog', () => {
   );
 
   it('keeps the editor open and reports a send failure', async () => {
-    const room = makeRoom();
     const onClose = vi.fn();
     mocks.sendPollStart.mockRejectedValueOnce(new Error('M_FORBIDDEN: poll cannot be sent'));
     render(
-      <CreatePollDialog room={room} roomId={room.roomId} threadingEnabled onClose={onClose} />
+      <CreatePollDialog room={room} destination={destination} threadingEnabled onClose={onClose} />
     );
 
     await act(async () => submitPoll());
@@ -203,11 +203,10 @@ describe('CreatePollDialog', () => {
   });
 
   it('attaches a thread relation to a poll created in a thread', async () => {
-    const room = makeRoom();
     render(
       <CreatePollDialog
         room={room}
-        roomId={room.roomId}
+        destination={destination}
         threadId="$root:example.org"
         threadingEnabled
         onClose={() => undefined}
