@@ -261,7 +261,7 @@ it.each(['own reply', 'mention'] as const)(
     });
     // Re-listing the same reply in a summary isn't the same as loading it in the timeline.
     const thread = cold.createThread('$root', decrypted(root()), [], false);
-    thread.replyToEvent = detached;
+    vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(detached);
     expect(read(previewOnly, undefined, { root: event, reply: detached }).entry?.isForUser).toBe(
       true
     );
