@@ -22,6 +22,7 @@ const SOURCE = `<!doctype html>
     body { background: #152238; color: white; }
     h1 { color: rgb(128, 216, 255); }
   </style>
+  <script>document.documentElement.dataset.peerConnection = typeof RTCPeerConnection;</script>
 </head>
 <body>
   <h1>Project metrics</h1>
@@ -128,10 +129,21 @@ test('opens HTML attachments in an offline sandbox with source and original down
     'blocked'
   );
   await expect(document.locator('#fetch-status')).toHaveText('Blocked');
+  await expect(document.locator('html')).toHaveAttribute('data-peer-connection', 'undefined');
 
   const details = document.getByText('Exports are ready.');
+  const toggle = document.getByRole('button', { name: 'Toggle details' });
   await expect(details).toBeHidden();
-  await document.getByRole('button', { name: 'Toggle details' }).click();
+  await toggle.click();
+  await expect(details).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(viewer).toBeHidden();
+  await expect(open(FILENAME)).toBeFocused();
+
+  await open(FILENAME).click();
+  await expect(details).toBeHidden();
+  await toggle.click();
   await expect(details).toBeVisible();
   await viewer.getByRole('button', { name: 'Reload', exact: true }).click();
   await expect(document.getByRole('heading', { name: 'Project metrics' })).toBeVisible();

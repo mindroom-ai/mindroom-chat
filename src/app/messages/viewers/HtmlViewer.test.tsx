@@ -13,6 +13,7 @@ import {
   CANVAS_ESCAPE_MESSAGE,
   CANVAS_PERMISSIONS,
   CANVAS_WRAPPER_SANDBOX,
+  HTML_ATTACHMENT_CLOSE_MESSAGE,
   canvasPolicy,
 } from '../canvas/canvasDocument';
 import { CANVAS_FRAME_READY, CANVAS_FRAME_SRC } from '../canvas/canvasFrame';
@@ -32,10 +33,10 @@ const client = createClient({ baseUrl: 'https://matrix.example.org' });
 const name = 'quarterly-report.html';
 const source = { url: 'mxc://example.org/report', mimeType: 'text/html' };
 const text = '<h1>Project metrics</h1>';
-const view = (html = text, config?: ClientConfig, filename = name) => (
+const view = (html = text, config?: ClientConfig, filename = name, requestClose = vi.fn()) => (
   <ClientConfigProvider value={config}>
     <MatrixClientProvider value={client}>
-      <HtmlViewer name={filename} text={html} source={source} requestClose={vi.fn()} />
+      <HtmlViewer name={filename} text={html} source={source} requestClose={requestClose} />
     </MatrixClientProvider>
   </ClientConfigProvider>
 );
@@ -79,11 +80,13 @@ it.each([
     expect(doc.indexOf(policy)).toBeLessThan(doc.indexOf('<script>'));
     expect(doc.split('</script>')).toHaveLength(2);
     const inner = JSON.parse(/frame\.srcdoc = ("(?:[^"\\]|\\.)*");/.exec(doc)![1]!) as string;
-    expect(inner).toBe(
+    expect(inner).toContain(
       `<!doctype html><html><head><meta charset="utf-8">${policy}` +
-        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-        `</head><body>${markup}</body></html>`
+        '<meta name="viewport" content="width=device-width, initial-scale=1"><script>'
     );
+    expect(inner.indexOf('RTCPeerConnection')).toBeGreaterThan(inner.indexOf(policy));
+    expect(inner.indexOf('RTCPeerConnection')).toBeLessThan(inner.indexOf(markup));
+    expect(inner).toContain(`</script></head><body>${markup}</body></html>`);
     expect(doc).not.toMatch(/mindroom\.submit|mindroom\.saveState|mindroom\.canvas\.submit/);
   }
 );
@@ -118,6 +121,26 @@ it('accepts escape reports only from its opaque wrapper and reloads a fresh fram
   expect(frame().srcdoc).toBe(first.srcdoc);
   await post(sender, data);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('closes only on a request from the current focused opaque wrapper', async () => {
+  const close = vi.fn();
+  render(view(text, undefined, name, close));
+  const stale = frame().contentWindow;
+  fireEvent.click(button('Reload'));
+  const current = frame();
+  const sender = current.contentWindow;
+  const data = { type: HTML_ATTACHMENT_CLOSE_MESSAGE };
+  await post(sender, data); // No focus in the preview.
+  current.focus();
+  expect(document.activeElement).toBe(current);
+  await post(window, data);
+  await post(stale, data);
+  await post(sender, data, 'https://example.org');
+  expect(close).not.toHaveBeenCalled();
+
+  await post(sender, data);
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 it('switches from the sandbox to a focusable highlighted source panel and back', () => {

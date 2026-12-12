@@ -11,12 +11,21 @@ import {
   CANVAS_ESCAPE_MESSAGE,
   CANVAS_PERMISSIONS,
   CANVAS_WRAPPER_SANDBOX,
+  HTML_ATTACHMENT_CLOSE_MESSAGE,
 } from '../canvas/canvasDocument';
 import { useCanvasFrame } from '../canvas/canvasFrame';
 import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
 import * as css from './HtmlViewer.css';
 
-function HtmlAttachmentFrame({ doc, title }: { doc: string; title: string }) {
+function HtmlAttachmentFrame({
+  doc,
+  title,
+  requestClose,
+}: {
+  doc: string;
+  title: string;
+  requestClose: () => void;
+}) {
   const { t } = useTranslation();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loaded = useRef(false);
@@ -29,17 +38,16 @@ function HtmlAttachmentFrame({ doc, title }: { doc: string; title: string }) {
   const { generation, ...frameProps } = useCanvasFrame(doc, frameRef, handleLoad);
   useLayoutEffect(() => {
     const receive = (event: MessageEvent) => {
-      if (
-        event.source === frameRef.current?.contentWindow &&
-        event.origin === 'null' &&
-        event.data?.type === CANVAS_ESCAPE_MESSAGE
-      ) {
-        setEscaped(true);
+      const frame = frameRef.current;
+      if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return;
+      if (event.data?.type === CANVAS_ESCAPE_MESSAGE) setEscaped(true);
+      if (event.data?.type === HTML_ATTACHMENT_CLOSE_MESSAGE && document.activeElement === frame) {
+        requestClose();
       }
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, []);
+  }, [requestClose]);
 
   return escaped ? (
     <div className={css.Escape}>
@@ -61,7 +69,11 @@ function HtmlAttachmentFrame({ doc, title }: { doc: string; title: string }) {
   );
 }
 
-function HtmlAttachmentPage({ name, text }: { name: string; text: string }) {
+function HtmlAttachmentPage({
+  name,
+  text,
+  requestClose,
+}: Pick<TextAttachmentSourceProps, 'name' | 'text' | 'requestClose'>) {
   const config = useOptionalClientConfig();
   const libraries = config?.mindroom?.canvas?.libraries === true;
   const remote = config?.mindroom?.canvas?.remoteAssets === true;
@@ -71,7 +83,7 @@ function HtmlAttachmentPage({ name, text }: { name: string; text: string }) {
     return { doc: document, key: canvasDocumentKey(document) };
   }, [libraries, remote, text, title]);
 
-  return <HtmlAttachmentFrame key={key} doc={doc} title={title} />;
+  return <HtmlAttachmentFrame key={key} doc={doc} title={title} requestClose={requestClose} />;
 }
 
 export function HtmlViewer(props: TextAttachmentSourceProps) {
@@ -83,7 +95,14 @@ export function HtmlViewer(props: TextAttachmentSourceProps) {
       langName="html"
       tooLargeToRender={props.text.length > MAX_CANVAS_DOCUMENT_BYTES}
       renderedScrollable={false}
-      renderedBody={<HtmlAttachmentPage key={reloads} name={props.name} text={props.text} />}
+      renderedBody={
+        <HtmlAttachmentPage
+          key={reloads}
+          name={props.name}
+          text={props.text}
+          requestClose={props.requestClose}
+        />
+      }
       renderedAction={
         <Chip
           before={<Icon src={Icons.Reload} size="50" />}

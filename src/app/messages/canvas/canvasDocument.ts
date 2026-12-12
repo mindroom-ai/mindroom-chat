@@ -6,6 +6,7 @@ export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';
 export const CANVAS_ESCAPE_MESSAGE = 'mindroom.canvas.escaped';
+export const HTML_ATTACHMENT_CLOSE_MESSAGE = 'mindroom.htmlAttachment.close';
 export const CANVAS_ERROR_MESSAGE = 'mindroom.canvas.error';
 export const CANVAS_STATE_MESSAGE = 'mindroom.canvas.state';
 export const CANVAS_SIZE_MESSAGE = 'mindroom.canvas.size';
@@ -369,11 +370,18 @@ const mediaScript = `
   addEventListener('load', queueMedia);
 `;
 
+/** Run before untrusted scripts. CSP cannot block WebRTC's STUN traffic. */
+export const WEBRTC_LOCKDOWN_SCRIPT = `
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate'].forEach((name) => {
+    try { delete window[name]; } catch {}
+    try { Object.defineProperty(window, name, { value: undefined, configurable: false }); } catch {}
+  });
+`;
+
 // Runs before any agent script. Forms are captured here because the sandbox
 // cannot submit them anywhere; everything else calls window.mindroom.submit,
 // which only offers a snapshot to the host. The host decides whether to send it.
 // Errors, failed loads, and loads the policy blocks are reported so the user can pass them on.
-// Removing WebRTC constructors is defense in depth: CSP cannot block STUN traffic.
 const bridgeScript = (
   colorScheme: CanvasColorScheme,
   lineOffset: number,
@@ -383,11 +391,7 @@ const bridgeScript = (
 ): string => `(() => {
   // Whether the user has clicked or typed in this page, which no script can fake; undefined where unknown.
   const userActive = () => navigator.userActivation ? navigator.userActivation.hasBeenActive : undefined;
-  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate'].forEach((name) => {
-    try { delete window[name]; } catch (error) {}
-    try { Object.defineProperty(window, name, { value: undefined, configurable: false }); } catch (error) {}
-  });
-${inline ? sizeScript : ''}${mediaScript}  const post = (data, options) => {
+${WEBRTC_LOCKDOWN_SCRIPT}${inline ? sizeScript : ''}${mediaScript}  const post = (data, options) => {
     const label = options && typeof options.label === 'string' ? options.label : undefined;
     // Submissions go through the host-owned wrapper frame, which attests user activation.
     parent.postMessage({ type: '${CANVAS_SUBMIT_MESSAGE}', version: 1, data, label }, '*');
@@ -547,13 +551,33 @@ const SUBMIT_RELAY = [
   '});',
 ].join('');
 
+// A key pressed inside the opaque preview does not bubble to the viewer's document.
+const ATTACHMENT_CLOSE_ON_ESCAPE = `
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !event.isTrusted) return;
+    event.preventDefault();
+    event.stopPropagation();
+    parent.postMessage({ type: '${HTML_ATTACHMENT_CLOSE_MESSAGE}' }, '*');
+  }, true);
+`;
+
+// Only the focused attachment frame can ask its own viewer to close.
+const ATTACHMENT_CLOSE_RELAY = `
+  window.addEventListener('message', (event) => {
+    if (event.source !== frame.contentWindow || event.origin !== 'null' || document.activeElement !== frame) return;
+    if (event.data?.type === '${HTML_ATTACHMENT_CLOSE_MESSAGE}') {
+      parent.postMessage({ type: '${HTML_ATTACHMENT_CLOSE_MESSAGE}' }, '*');
+    }
+  });
+`;
+
 /** The wrapper stops inner-frame navigation and reports any second load to the host. */
 const wrapCanvasPage = (
   page: string,
   title: string,
   policy: string,
   colorScheme: CanvasColorScheme | typeof RAW_COLOR_SCHEME,
-  { suppressScroll = false, relaySubmissions = false } = {}
+  { suppressScroll = false, relayScript = '' } = {}
 ): string =>
   [
     canvasDocumentHead(policy),
@@ -574,7 +598,7 @@ const wrapCanvasPage = (
     '  loads += 1;',
     `  if (loads > 1) parent.postMessage({ type: '${CANVAS_ESCAPE_MESSAGE}' }, '*');`,
     '});',
-    relaySubmissions ? SUBMIT_RELAY : '',
+    relayScript,
     `frame.srcdoc = ${scriptLiteral(page)};`,
     'document.body.append(frame);',
     '})();</script></body></html>',
@@ -599,7 +623,7 @@ export const buildCanvasDocument = (
     {
       // A fitted page whose height is off by a pixel must not take the thread's wheel in WebKit.
       suppressScroll: display.inline && !display.raw && display.width === undefined,
-      relaySubmissions: true,
+      relayScript: SUBMIT_RELAY,
     }
   );
 
@@ -612,8 +636,13 @@ export const buildHtmlAttachmentDocument = (
   const policy = canvasPolicy(libraries, remote);
   // The browser parses even a full uploaded document in this body. Its styles and scripts work,
   // but the trusted policy is processed before the first byte of the attachment.
-  const page = `${canvasDocumentHead(policy)}${VIEWPORT_META}</head><body>${html}</body></html>`;
-  return wrapCanvasPage(page, title, policy, RAW_COLOR_SCHEME);
+  const page =
+    `${canvasDocumentHead(policy)}${VIEWPORT_META}` +
+    `<script>${WEBRTC_LOCKDOWN_SCRIPT}${ATTACHMENT_CLOSE_ON_ESCAPE}</script>` +
+    `</head><body>${html}</body></html>`;
+  return wrapCanvasPage(page, title, policy, RAW_COLOR_SCHEME, {
+    relayScript: ATTACHMENT_CLOSE_RELAY,
+  });
 };
 
 /** Hash a document so a changed canvas remounts its frame and drops stale script state. */
