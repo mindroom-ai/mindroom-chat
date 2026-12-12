@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decryptAllTimelineEvent } from '../matrix/room';
 import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
 import { paginateRoomHistory } from '../event-store/sdk/roomHistoryPageSdk';
+import { event, ids, setup } from './test-utils/matrixSdkContextTimelineFixture';
 import { useEventTimelineLoader, useTimelinePagination } from './timelinePaginationController';
 
 vi.mock('../matrix/room', async (importOriginal) => ({
@@ -534,6 +535,82 @@ describe('useEventTimelineLoader', () => {
 
       expect(decryptMock).toHaveBeenLastCalledWith(client, sdk(live));
       expect(onLoad).toHaveBeenCalledExactlyOnceWith('$target', [sdk(live)], 1, undefined);
+      expect(onError).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([false, true])(
+    'waits for the live batch that trimmed the context (superseded: %s)',
+    async (superseded) => {
+      const { mx, room, set, mockContext } = await setup();
+      const live = set.getLiveTimeline();
+      const first = event('$a', 3);
+      const target = event('$target', 5);
+      mockContext(target, [first]);
+      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const initialDecryption = defer();
+      decryptMock.mockReturnValueOnce(initialDecryption.promise);
+      const reaction = new MatrixEvent({
+        ...event('$reaction', 4).event,
+        type: 'm.reaction',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$parent', key: '+1' } },
+      });
+      const parentReady = defer();
+      const fetchParent = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async () => {
+        await parentReady.promise;
+        // The parent is an unresolved edit, so the reaction adds no live row.
+        return {
+          ...event('$parent', 1).event,
+          content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$original' } },
+        };
+      });
+      const waitForBatch = vi.spyOn(room, 'waitForLiveEventBatch');
+      const onLoad = vi.fn<LoadHandler>();
+      const onError = vi.fn();
+      const { view } = mountLoader({ client: mx, room, onLoad, onError });
+
+      let load: Promise<void> | undefined;
+      await act(async () => {
+        load = view.load('$target');
+      });
+      const holder = set.getTimelineForEvent('$target');
+      expect(holder && ids(holder)).toEqual(['$a', '$target']);
+      expect(holder).not.toBe(live);
+      expect(decryptMock).toHaveBeenCalledExactlyOnceWith(mx, holder);
+
+      let batch: Promise<void> | undefined;
+      await act(async () => {
+        batch = room.addLiveEvents([first, reaction, target], { addToState: false });
+      });
+      expect(fetchParent).toHaveBeenCalledExactlyOnceWith(room.roomId, '$parent');
+      expect(ids(live)).toEqual(['$old1', '$old2', '$a']);
+      expect(holder?.getEvents()).toEqual([]);
+      expect(set.getTimelineForEvent('$target')).toBeNull();
+
+      await act(async () => {
+        initialDecryption.resolve();
+      });
+      expect(waitForBatch).toHaveBeenCalledOnce();
+      expect(onLoad).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+
+      if (superseded) await act(() => view.load('$old1'));
+      await act(async () => {
+        parentReady.resolve();
+        await batch;
+        await load;
+      });
+
+      expect(set.getTimelineForEvent('$target')).toBe(live);
+      expect(decryptMock).toHaveBeenCalledTimes(2);
+      expect(decryptMock).toHaveBeenLastCalledWith(mx, live);
+      expect(onLoad).toHaveBeenCalledExactlyOnceWith(
+        superseded ? '$old1' : '$target',
+        [live],
+        superseded ? 0 : 3,
+        undefined
+      );
       expect(onError).not.toHaveBeenCalled();
     }
   );

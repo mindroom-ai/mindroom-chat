@@ -88,37 +88,50 @@ export const useEventTimelineLoader = (
       const fetched = await fetchEventContext(mx, room, eventId);
       if (!isCurrent()) return;
       const timelineSet = room.getUnfilteredTimelineSet();
-      const holder = timelineSet.getTimelineForEvent(eventId) ?? fetched;
+      const findHolder = () => timelineSet.getTimelineForEvent(eventId) ?? undefined;
+      let holder = findHolder() ?? fetched;
       if (!holder) {
-        handlersRef.current.onError();
-        return;
+        await room.waitForLiveEventBatch?.();
+        if (!isCurrent()) return;
+        holder = findHolder();
+        if (!holder) {
+          handlersRef.current.onError();
+          return;
+        }
       }
       // The caller counts rows in what it gets, so decrypt before using the timeline.
       if (room.hasEncryptionStateEvent()) await decryptQuietly(mx, holder);
       if (!isCurrent()) return;
       const filterOpts = filterOptsRef.current;
-      if (filterOpts) {
-        await loadRowsAround(
-          mx,
-          room,
-          timelineSet.getTimelineForEvent(eventId) ?? holder,
-          filterOpts
-        );
-      }
+      if (filterOpts) await loadRowsAround(mx, room, findHolder() ?? holder, filterOpts);
       if (!isCurrent()) return;
-      // Live sync may have moved the event out of the returned context during either await.
-      const currentHolder = timelineSet.getTimelineForEvent(eventId) ?? holder;
-      if (currentHolder !== holder && room.hasEncryptionStateEvent()) {
-        await decryptQuietly(mx, currentHolder);
-        if (!isCurrent()) return;
-      }
-      const chain = getLinkedTimelines(currentHolder);
-      const absoluteIndex = getEventIdAbsoluteIndex(chain, currentHolder, eventId);
-      if (absoluteIndex === undefined) {
-        handlersRef.current.onError();
+
+      const locate = (fallback: EventTimeline) => {
+        const timeline = findHolder() ?? fallback;
+        const chain = getLinkedTimelines(timeline);
+        const absoluteIndex = getEventIdAbsoluteIndex(chain, timeline, eventId);
+        return absoluteIndex === undefined ? undefined : { timeline, chain, absoluteIndex };
+      };
+      // Decrypt a moved holder and allow one further handoff without chasing sync indefinitely.
+      for (let decryptionsLeft = 2; decryptionsLeft >= 0; decryptionsLeft -= 1) {
+        let location = locate(holder);
+        if (!location) {
+          // Sync can trim the detached context, then pause before inserting the target in live.
+          await room.waitForLiveEventBatch?.();
+          if (!isCurrent()) return;
+          location = locate(holder);
+          if (!location) break;
+        }
+        if (location.timeline !== holder && decryptionsLeft > 0 && room.hasEncryptionStateEvent()) {
+          holder = location.timeline;
+          await decryptQuietly(mx, holder);
+          if (!isCurrent()) return;
+          continue;
+        }
+        handlersRef.current.onLoad(eventId, location.chain, location.absoluteIndex, context);
         return;
       }
-      handlersRef.current.onLoad(eventId, chain, absoluteIndex, context);
+      handlersRef.current.onError();
     },
     [filterOptsRef, handlersRef, mx, room, roomRef]
   );
