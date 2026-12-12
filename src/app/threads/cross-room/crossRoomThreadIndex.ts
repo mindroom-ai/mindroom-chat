@@ -281,7 +281,9 @@ export const buildCrossRoomThreadIndexEntry = ({
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
   const resolvedRootEvent =
-    threadRootEvent === null ? undefined : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
+    threadRootEvent === null
+      ? undefined
+      : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   if (!resolvedRootEvent && !thread && !evidence) return undefined;
 
   const resolvedTagSnapshot =
@@ -299,7 +301,9 @@ export const buildCrossRoomThreadIndexEntry = ({
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
-    ...(evidence && { cacheCoverage: { eventCount: 0, tailLoaded: false, relationSnapshotComplete: false } }),
+    ...(evidence && {
+      cacheCoverage: { eventCount: 0, tailLoaded: false, relationSnapshotComplete: false },
+    }),
     threadResolution:
       evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {

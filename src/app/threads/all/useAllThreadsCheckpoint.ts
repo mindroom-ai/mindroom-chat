@@ -72,7 +72,10 @@ const createCheckpointVisit = (sessionId: string | undefined) => ({
     : undefined,
 });
 
-const storeWindow = (rooms: Map<string, { snapshot: RoomSnapshot }>, events: Map<string, CheckpointEvents>) => {
+const storeWindow = (
+  rooms: Map<string, { snapshot: RoomSnapshot }>,
+  events: Map<string, CheckpointEvents>
+) => {
   let changed = false;
   events.forEach((local, key) => {
     const id = parseCrossRoomThreadIndexKey(key);
@@ -110,7 +113,8 @@ export function useAllThreadsCheckpoint({
   }, [mx, sessionId]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const needsRead =
-    !!sessionId &&
+    !!visit.locationLease &&
+    isCacheStoreWriteLeaseCurrent(visit.locationLease) &&
     [...roomById.values()].some((room) => visit.rooms.get(room.roomId)?.room !== room);
   const ready = !needsRead || !!visit.placement;
   const userId = mx.getSafeUserId();
@@ -120,16 +124,13 @@ export function useAllThreadsCheckpoint({
       sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
     [sessionId]
   );
-  const invalidation = useSyncExternalStore(subscribe, () => sessionId && getAllThreadsRevision(sessionId));
+  const invalidation = useSyncExternalStore(
+    subscribe,
+    () => sessionId && getAllThreadsRevision(sessionId)
+  );
 
   useEffect(() => {
-    if (
-      !sessionId ||
-      paused ||
-      !needsRead ||
-      (visit.locationLease && !isCacheStoreWriteLeaseCurrent(visit.locationLease))
-    )
-      return undefined;
+    if (!sessionId || paused || !needsRead) return undefined;
     const leases = [...roomById.values()]
       .filter((room) => visit.rooms.get(room.roomId)?.room !== room)
       .map((room) => [room, captureAllThreadsWriteLease(sessionId, room.roomId)] as const);
@@ -145,10 +146,19 @@ export function useAllThreadsCheckpoint({
         : saved && !location?.columns
           ? checkpointLocation(saved)
           : location;
-      const events = await readCheckpointWindow(mx, sessionId, reading, window?.anchors ?? [], (id) => facts.get(id) ?? []);
+      const events = await readCheckpointWindow(
+        mx,
+        sessionId,
+        reading,
+        window?.anchors ?? [],
+        (id) => facts.get(id) ?? []
+      );
       if (cancelled) return;
       leases.forEach(([room, lease]) => {
-        visit.rooms.set(room.roomId, { room, snapshot: createAllThreadsRoomSnapshot(lease, facts.get(room.roomId)) });
+        visit.rooms.set(room.roomId, {
+          room,
+          snapshot: createAllThreadsRoomSnapshot(lease, facts.get(room.roomId)),
+        });
       });
       storeWindow(visit.rooms, events);
       if (!visit.placement && window) {
@@ -227,7 +237,10 @@ export function useAllThreadsCheckpoint({
       if (visit.rooms.get(roomId)?.snapshot.read().size) refresh();
     });
     const onReceipt = (event: MatrixEvent, room: Room) => {
-      if (visit.rooms.get(room.roomId)?.snapshot.read().size && receiptThreadIds(event, userId)?.length !== 0)
+      if (
+        visit.rooms.get(room.roomId)?.snapshot.read().size &&
+        receiptThreadIds(event, userId)?.length !== 0
+      )
         refresh();
     };
     const onState = (event: MatrixEvent) => {
@@ -303,19 +316,21 @@ export function useAllThreadsCheckpoint({
   }, [indexed, latest, merged, mx, paused, ready, sessionId, userId, visit]);
 
   const onViewport = useCallback(
-    (snapshot: ScrollAnchorSnapshot) => {
+    (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
       if (
         !sessionId ||
-        current.current.paused ||
-        !current.current.ready ||
+        (!departing && (current.current.paused || !current.current.ready)) ||
         (!snapshot.anchors.length && !snapshot.columns)
       )
         return;
       const location = checkpointLocation(snapshot);
-      if (JSON.stringify(visit.viewport) === JSON.stringify(location)) return;
       const previous = visit.viewport;
-      visit.viewport = location;
-      if (visit.locationLease) void saveAllThreadsLocation(visit.locationLease, location);
+      if (JSON.stringify(previous) !== JSON.stringify(location)) {
+        visit.viewport = location;
+        if (visit.locationLease) void saveAllThreadsLocation(visit.locationLease, location);
+      }
+      if (departing) return;
+      const applied = visit.viewport;
       const readers = new Map<Room, (raw: IEvent) => MatrixEvent>();
       const visible = new Set(
         location.anchors.map(({ roomId, rootId }) => getCrossRoomThreadIndexKey(roomId, rootId))
@@ -325,7 +340,10 @@ export function useAllThreadsCheckpoint({
       );
       visit.rooms.forEach(({ room, snapshot }) =>
         snapshot.read().forEach((row, id) => {
-          if (!row.local?.waiting?.length && !visible.has(getCrossRoomThreadIndexKey(room.roomId, id)))
+          if (
+            !row.local?.waiting?.length &&
+            !visible.has(getCrossRoomThreadIndexKey(room.roomId, id))
+          )
             row.local = undefined;
         })
       );
@@ -352,9 +370,7 @@ export function useAllThreadsCheckpoint({
           return false;
         }
         return (
-          row &&
-          !row.local?.root &&
-          !preceding.has(getCrossRoomThreadIndexKey(roomId, rootId))
+          row && !row.local?.root && !preceding.has(getCrossRoomThreadIndexKey(roomId, rootId))
         );
       });
       if (!missing.length) return;
@@ -368,7 +384,7 @@ export function useAllThreadsCheckpoint({
         false
       )
         .then((events) => {
-          if (visit.viewport !== location) return;
+          if (visit.viewport !== applied) return;
           if (storeWindow(visit.rooms, events)) refresh();
         })
         .catch(() => {});

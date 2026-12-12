@@ -11,7 +11,7 @@ import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
 import {
-  type ScrollAnchorSnapshot,
+  type ReportScrollViewport,
   type ScrollAnchorMemory,
   useScrollAnchorMemory,
 } from '../../ui/scrollAnchorMemory';
@@ -59,7 +59,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
-  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
+  onViewport?: ReportScrollViewport;
   unreachable?: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;

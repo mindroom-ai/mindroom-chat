@@ -2,6 +2,8 @@ import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import {
   captureScrollAnchors,
+  watchScrollViewport,
+  type ReportScrollViewport,
   type ColumnViewport,
   type ScrollAnchorMemory,
   type ScrollAnchorSnapshot,
@@ -74,7 +76,7 @@ export type UseCompactColumnsBoardOptions = {
   folded: readonly CompactThreadSectionId[];
   scrollMemory: ScrollAnchorMemory;
   idOf?: (card: HTMLElement) => string | undefined;
-  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
+  onViewport?: ReportScrollViewport;
   getRowId?: (row: Element) => string | undefined;
 };
 
@@ -207,44 +209,34 @@ export const useCompactColumnsBoard = ({
     };
   }, [allOpenIds, idOf, revealCard, viewRef, visibleIds]);
 
+  const hasCards = visibleIds.length > 0;
+  const limitsRef = useLatestRef(limits);
   useLayoutEffect(() => {
     const board = boardRef.current;
-    if (!onViewport || !board || !visibleIds.length) return undefined;
-    let frame = 0;
-    const bodies = Array.from(board.querySelectorAll<HTMLElement>('[data-compact-column-body]'));
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const { left, right, height } = board.getBoundingClientRect();
-        if (height <= 0) return;
-        const anchors: ScrollAnchorSnapshot['anchors'] = [];
-        const panels: ColumnViewport['panels'] = [];
-        for (const body of bodies) {
-          const id = COMPACT_THREAD_SECTION_ORDER.find(
-            (section) => section === body.dataset.compactColumnBody
-          );
-          if (!id) continue;
-          panels.push({ id, top: body.scrollTop, limit: limits.get(id) });
-          const rect = body.getBoundingClientRect();
-          if (rect.right > left && rect.left < right)
-            anchors.push(...captureScrollAnchors(body, getRowId).anchors);
-        }
-        onViewport({ scrollTop: 0, anchors, columns: { left: board.scrollLeft, panels } });
-      });
+    if (!onViewport || !board || !hasCards) return undefined;
+    const read = (departing = false) => {
+      const { left, right, height } = board.getBoundingClientRect();
+      if (height <= 0) return;
+      const anchors: ScrollAnchorSnapshot['anchors'] = [];
+      const panels: ColumnViewport['panels'] = [];
+      for (const body of board.querySelectorAll<HTMLElement>('[data-compact-column-body]')) {
+        const id = COMPACT_THREAD_SECTION_ORDER.find(
+          (section) => section === body.dataset.compactColumnBody
+        );
+        if (!id) continue;
+        panels.push({ id, top: body.scrollTop, limit: limitsRef.current.get(id) });
+        const rect = body.getBoundingClientRect();
+        if (rect.right > left && rect.left < right)
+          anchors.push(...captureScrollAnchors(body, getRowId).anchors);
+      }
+      onViewport({ scrollTop: 0, anchors, columns: { left: board.scrollLeft, panels } }, departing);
     };
-    const observer = new ResizeObserver(schedule);
-    observer.observe(board);
-    bodies.forEach((body) => observer.observe(body));
-    // Scroll doesn't bubble from the independently scrolled column bodies.
-    board.addEventListener('scroll', schedule, { capture: true, passive: true });
-    schedule();
+    const stop = watchScrollViewport(board, read);
     return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      board.removeEventListener('scroll', schedule, true);
+      stop();
+      read(true);
     };
-  }, [getRowId, limits, onViewport, visibleIds]);
+  }, [getRowId, hasCards, limitsRef, onViewport, scopeState]);
 
   const focusSnapshot = useCompactFocusRecovery({ viewRef, ids: allOpenIds, idOf });
   return {

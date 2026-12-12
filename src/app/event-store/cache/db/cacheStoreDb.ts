@@ -330,6 +330,6 @@ export const resetCacheStoreForTesting = (): void => {
   revocationListeners.clear();
   revocationVersions.clear();
   dbPromiseByName.clear();
-  writeGenerationBySession.clear();
+  // Do not let a retained lease alias a fresh cache after test reset.
   writeGenerationByRoom.clear();
 };

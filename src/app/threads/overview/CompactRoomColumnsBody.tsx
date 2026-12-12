@@ -1,7 +1,7 @@
 import { type ComponentPropsWithoutRef, useLayoutEffect, useMemo, useRef } from 'react';
 import { Box } from 'folds';
 import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
-import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
+import type { ReportScrollViewport } from '../../ui/scrollAnchorMemory';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { CompactTimeBandId } from './compactTimeBands';
 import type { CompactListBodyProps } from './CompactRoomVerticalBody';
@@ -20,7 +20,7 @@ export type CompactRoomColumnsBodyProps = CompactListBodyProps & {
   sectionOrder?: readonly CompactThreadSectionId[];
   getRecord: (id: string) => ThreadRecord | undefined;
   boardProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
-  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
+  onViewport?: ReportScrollViewport;
   onReorder: (order: CompactThreadSectionId[]) => void;
 };
 

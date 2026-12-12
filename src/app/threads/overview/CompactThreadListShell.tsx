@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
-import type { ScrollAnchorSnapshot, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
@@ -82,7 +82,7 @@ type CompactThreadListShellProps = {
   filterBarShown?: boolean;
   unreachable?: boolean;
   indexPending?: boolean;
-  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
+  onViewport?: ReportScrollViewport;
   scrollbarClassName?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;

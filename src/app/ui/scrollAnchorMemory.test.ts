@@ -2,7 +2,11 @@
 import React, { Activity, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from './scrollAnchorMemory';
+import {
+  type ScrollAnchorMemory,
+  type ReportScrollViewport,
+  useScrollAnchorMemory,
+} from './scrollAnchorMemory';
 
 const ROW_HEIGHT = 40;
 const VIEWPORT_HEIGHT = 200;
@@ -53,6 +57,7 @@ function AnchoredList({
   ready,
   passive,
   progress,
+  onViewport,
 }: {
   memory: ScrollAnchorMemory;
   memoryKey: string;
@@ -60,6 +65,7 @@ function AnchoredList({
   ready: boolean;
   passive?: boolean;
   progress?: { placed: boolean; left: boolean };
+  onViewport?: ReportScrollViewport;
 }) {
   useScrollAnchorMemory({
     memory,
@@ -69,6 +75,7 @@ function AnchoredList({
     ready,
     passive,
     progress,
+    onViewport,
   });
   return null;
 }
@@ -386,6 +393,29 @@ describe('useScrollAnchorMemory', () => {
     act(() => renderer?.update(list(false)));
     expect(layout.offsetOf('row-8')).toBe(before);
     expect(progress).toEqual({ placed: true, left: false });
+  });
+
+  it('reports the final visible location on departure before the next sample', () => {
+    const memory: ScrollAnchorMemory = new Map();
+    const layout = createLayout(rowKeys(20));
+    const refs = refsOf(layout);
+    const samples: number[] = [];
+    const onViewport: ReportScrollViewport = ({ scrollTop }) => samples.push(scrollTop);
+    const list = (passive: boolean) =>
+      React.createElement(AnchoredList, {
+        memory,
+        memoryKey: 'list',
+        layout: refs,
+        ready: true,
+        passive,
+        onViewport: passive ? undefined : onViewport,
+      });
+    act(() => {
+      renderer = create(list(false));
+    });
+    scrollReaderTo(layout, 280);
+    act(() => renderer?.update(list(true)));
+    expect(samples).toEqual([280]);
   });
 
   it('keeps the previous position when it unmounts before its rows render', () => {

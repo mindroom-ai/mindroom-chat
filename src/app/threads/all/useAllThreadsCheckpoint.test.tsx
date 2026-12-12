@@ -59,7 +59,9 @@ const setup = () => {
       roomsVersion: 0,
     });
     reportViewport = onViewport;
-    const contents = ready ? entries.map(({ summaryText }) => summaryText).join(',') || 'empty' : 'restoring';
+    const contents = ready
+      ? entries.map(({ summaryText }) => summaryText).join(',') || 'empty'
+      : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
     });
@@ -155,53 +157,56 @@ it.each(['clear', 'remove event'] as const)(
   }
 );
 
-it.each(['visible', 'parked'] as const)('keeps the unaffected same-room card in every committed frame (%s)', async (mode) => {
-  await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    fact('$root', 'Orchard bench'),
-    fact('$gate', 'Orchard gate'),
-  ]);
-  const { page, roomById, frames } = setup();
-  const { rerender } = render(page(false));
-  await screen.findByText('Orchard bench,Orchard gate');
-  if (mode === 'parked') rerender(page(true));
-  frames.length = 0;
-  await act(async () => {
-    await saveRoomEventsToCache(SESSION, ORCHARD, [
-      {
-        room_id: ORCHARD,
-        event_id: '$redaction',
-        origin_server_ts: 11,
-        sender: ME,
-        type: 'm.room.redaction',
-        redacts: '$root',
-        content: {},
-      },
+it.each(['visible', 'parked'] as const)(
+  'keeps the unaffected same-room card in every committed frame (%s)',
+  async (mode) => {
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      fact('$root', 'Orchard bench'),
+      fact('$gate', 'Orchard gate'),
     ]);
-  });
-  if (mode === 'parked') rerender(page(false));
-  await screen.findByText('Orchard gate');
-  expect(frames.length).toBeGreaterThan(0);
-  expect(frames).toEqual(frames.map(() => 'Orchard gate'));
-  const newRoot = new MatrixEvent({
-    room_id: ORCHARD,
-    event_id: '$path',
-    origin_server_ts: 12,
-    sender: ME,
-    type: 'm.room.message',
-    content: { msgtype: 'm.text', body: 'Orchard path' },
-  });
-  const live = buildCrossRoomThreadIndexEntry({
-    room: roomById.get(ORCHARD)!,
-    threadRootId: '$path',
-    threadRootEvent: newRoot,
-    currentUserId: ME,
-  })!;
-  rerender(page(false, [live]));
-  await waitFor(async () => {
-    const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
-    expect(facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$path', '$gate']);
-  });
-});
+    const { page, roomById, frames } = setup();
+    const { rerender } = render(page(false));
+    await screen.findByText('Orchard bench,Orchard gate');
+    if (mode === 'parked') rerender(page(true));
+    frames.length = 0;
+    await act(async () => {
+      await saveRoomEventsToCache(SESSION, ORCHARD, [
+        {
+          room_id: ORCHARD,
+          event_id: '$redaction',
+          origin_server_ts: 11,
+          sender: ME,
+          type: 'm.room.redaction',
+          redacts: '$root',
+          content: {},
+        },
+      ]);
+    });
+    if (mode === 'parked') rerender(page(false));
+    await screen.findByText('Orchard gate');
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames).toEqual(frames.map(() => 'Orchard gate'));
+    const newRoot = new MatrixEvent({
+      room_id: ORCHARD,
+      event_id: '$path',
+      origin_server_ts: 12,
+      sender: ME,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Orchard path' },
+    });
+    const live = buildCrossRoomThreadIndexEntry({
+      room: roomById.get(ORCHARD)!,
+      threadRootId: '$path',
+      threadRootEvent: newRoot,
+      currentUserId: ME,
+    })!;
+    rerender(page(false, [live]));
+    await waitFor(async () => {
+      const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+      expect(facts.get(ORCHARD)?.map(({ id }) => id)).toEqual(['$path', '$gate']);
+    });
+  }
+);
 
 it('keeps the last viewport across a quick tap, Back without scrolling, and cold reopen', async () => {
   await save(ORCHARD, 'Orchard bench');

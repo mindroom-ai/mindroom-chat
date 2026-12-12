@@ -228,7 +228,10 @@ export const allThreadsFactReferences = (
 
 // Removal revisions order reads and writes without revoking unrelated cache writers. A room
 // clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
-const roomFences = new Map<string, { lease: CacheStoreWriteLease; removed: Set<string>; version: number }>();
+const roomFences = new Map<
+  string,
+  { lease: CacheStoreWriteLease; removed: Set<string>; version: number }
+>();
 const roomFence = (lease: CacheStoreWriteLease) => {
   const key = JSON.stringify([lease.sessionId, lease.roomId]);
   const current = roomFences.get(key);
@@ -313,7 +316,9 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
     const row = read(id);
     if (!row) return;
     const encrypted = isEncryptedRoom(sessionId, id);
-    const valid = normalizeFacts(row.facts, encrypted).filter((fact) => !dependsOn(fact, lease.fence.removed));
+    const valid = normalizeFacts(row.facts, encrypted).filter(
+      (fact) => !dependsOn(fact, lease.fence.removed)
+    );
     if (valid.length) facts.set(id, valid);
     if (encrypted && Array.isArray(row.facts) && (row.facts as unknown[]).some(hasPlaintext))
       void scrubAllThreadsPlaintext(sessionId, id);
@@ -416,13 +421,17 @@ export const createAllThreadsRoomSnapshot = (
   facts: readonly AllThreadsFact[] = []
 ) => {
   const { fence, sessionId, roomId } = lease;
-  const rows = new Map(facts.map((fact) => [fact.id, { fact, local: undefined as AllThreadsLocalEvents | undefined }]));
+  const rows = new Map(
+    facts.map((fact) => [fact.id, { fact, local: undefined as AllThreadsLocalEvents | undefined }])
+  );
   let version = lease.version;
   let saved: string | undefined = JSON.stringify(facts);
   const current = () => isCacheStoreWriteLeaseCurrent(lease);
   const affected = (local: AllThreadsLocalEvents) =>
     [local.root, local.reply, local.title, ...(local.waiting ?? [])].some(
-      (event) => event && [event.getId(), event.replacingEvent()?.getId()].some((id) => id && fence.removed.has(id))
+      (event) =>
+        event &&
+        [event.getId(), event.replacingEvent()?.getId()].some((id) => id && fence.removed.has(id))
     );
   const read = () => {
     if (!current()) rows.clear();
@@ -450,7 +459,11 @@ export const createAllThreadsRoomSnapshot = (
       const value = JSON.stringify(valid);
       if (saved === value) return;
       saved = value;
-      void saveAllThreadsFacts(captureAllThreadsWriteLease(sessionId, roomId), valid, canWrite).then((ok) => {
+      void saveAllThreadsFacts(
+        captureAllThreadsWriteLease(sessionId, roomId),
+        valid,
+        canWrite
+      ).then((ok) => {
         if (!ok && saved === value) saved = undefined;
       });
     },

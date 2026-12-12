@@ -153,7 +153,10 @@ export const resolveThreadInvolvement = ({
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
   const input = { room, rootEvent, thread, userId, visibleReplies, bundledPreviews };
-  const isInvolved = (!!userId && rootSenderId === userId) || pendingOwnFirstReplyTs !== undefined || isUserInvolvedInThread(input);
+  const isInvolved =
+    (!!userId && rootSenderId === userId) ||
+    pendingOwnFirstReplyTs !== undefined ||
+    isUserInvolvedInThread(input);
   // After redacting your only reply, the SDK may still count you until it rereads the root.
   const isForUser =
     isInvolved ||

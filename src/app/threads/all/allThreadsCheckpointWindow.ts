@@ -93,8 +93,7 @@ export const readCheckpointWindow = async (
   anchors.forEach(({ roomId, rootId }) => want(roomId, rootId, true));
   if (includeOffscreenSignals)
     rooms.forEach((_room, roomId) => {
-      for (const fact of facts(roomId))
-        if (fact.waitingIds?.length) want(roomId, fact.id, false);
+      for (const fact of facts(roomId)) if (fact.waitingIds?.length) want(roomId, fact.id, false);
     });
   const restored = new Map<string, CheckpointEvents>();
   await Promise.all(

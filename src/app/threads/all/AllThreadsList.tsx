@@ -22,7 +22,7 @@ import type {
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
-import type { ScrollAnchorSnapshot, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
@@ -92,7 +92,7 @@ export type AllThreadsListProps = {
   isSettled: boolean;
   cachedRoots?: ReadonlyMap<string, CheckpointEvents>;
   checkpointRestored?: boolean;
-  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
+  onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;

@@ -470,7 +470,9 @@ export const buildThreadRecord = ({
   // change in place between updates through edits, decryption and redaction.
   const visibleReplyEvents = getPreferredVisibleThreadReplyEvents(thread);
   const resolvedThreadRootEvent =
-    threadRootEvent === null ? undefined : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
+    threadRootEvent === null
+      ? undefined
+      : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
     : false;
@@ -510,9 +512,17 @@ export const buildThreadRecord = ({
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
   const preferredSummaryInfo = pickLatestThreadSummaryInfo(summaryInfo, fallbackSummaryInfo);
-  const replyParticipantIds = getThreadReplyParticipantIds(room, resolvedThreadRootEvent, fallbackParticipantIds);
-  if (evidence?.repliers)
-    replyParticipantIds.splice(0, replyParticipantIds.length, ...collectThreadPeopleIds(undefined, [...replyParticipantIds, ...evidence.repliers]).slice(0, THREAD_PARTICIPANT_LIMIT));
+  const knownRepliers = getThreadReplyParticipantIds(
+    room,
+    resolvedThreadRootEvent,
+    fallbackParticipantIds
+  );
+  const replyParticipantIds = evidence?.repliers
+    ? collectThreadPeopleIds(undefined, [...knownRepliers, ...evidence.repliers]).slice(
+        0,
+        THREAD_PARTICIPANT_LIMIT
+      )
+    : knownRepliers;
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
   const presentation = resolveThreadPresentationSnapshot({
@@ -527,9 +537,10 @@ export const buildThreadRecord = ({
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
     fallbackLastSenderId,
-    fallbackMessageCount: serverCounted || evidence?.exactReplyCount !== undefined
-      ? recordReplyCount
-      : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
+    fallbackMessageCount:
+      serverCounted || evidence?.exactReplyCount !== undefined
+        ? recordReplyCount
+        : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
@@ -558,11 +569,13 @@ export const buildThreadRecord = ({
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
   const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId) ?? 0;
   const lastActivityTs =
-    evidence?.activity ?? (Math.max(
+    evidence?.activity ??
+    (Math.max(
       liveLastActivityTs,
       fallbackLastActivityTs ?? 0,
       getEffectiveThreadRootActivityTs(resolvedThreadRootEvent)
-    ) || undefined);
+    ) ||
+      undefined);
   // An unread root counts toward the room's unread badge, so its thread is unread too.
   let isUnread = false;
   if (currentUserId) {
