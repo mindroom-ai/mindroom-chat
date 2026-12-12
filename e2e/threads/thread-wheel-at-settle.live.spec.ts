@@ -212,6 +212,7 @@ test.describe('wheel movement after older thread history lands', () => {
           Math.abs(beforeWheel.rowTop - anchor.rowTop),
           'prepend kept the anchor pinned'
         ).toBeLessThanOrEqual(1);
+        expect(beforeWheel.scrollTop, `landing ${landing}: history landed above`).toBeGreaterThan(anchor.scrollTop);
         expect(beforeWheel.scrollTop, 'there is room for the wheel to move up').toBeGreaterThan(
           WHEEL_PX
         );
