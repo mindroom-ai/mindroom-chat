@@ -27,6 +27,7 @@ type Frame = {
   badges: string[];
   sections: string[];
   offset: number;
+  geometry: [top: number, bottom: number, width: number];
   scrollTop: number;
 };
 
@@ -37,6 +38,32 @@ function recordFrames(selector: string) {
   const counts: { text: string; label: string; width: number }[] = [];
   Object.assign(window, { reopenFrames: frames, reopenCounts: counts });
 
+  const writes: unknown[] = [];
+  Object.assign(window, { reopenWrites: writes });
+  const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  if (native?.set && native.get)
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      ...native,
+      set(this: Element, to: number) {
+        const from: unknown = native.get!.call(this);
+        native.set!.call(this, to);
+        if (from !== to && this.matches('[data-space-threads-list]')) {
+          const { top, bottom, width } = this.getBoundingClientRect();
+          writes.push({
+            from,
+            to,
+            actual: this.scrollTop,
+            top,
+            bottom,
+            width,
+            height: this.scrollHeight,
+            active: !this.closest('[aria-hidden="true"]'),
+            time: performance.now(),
+            stack: new Error().stack?.split('\n').slice(0, 4),
+          });
+        }
+      },
+    });
   const sample = () => {
     const count = document.querySelector<HTMLElement>(
       '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-thread-count]'
@@ -54,7 +81,7 @@ function recordFrames(selector: string) {
       getComputedStyle(list).opacity !== '0' &&
       getComputedStyle(list).visibility === 'visible'
     ) {
-      const { top, bottom } = list.getBoundingClientRect();
+      const { top, bottom, width } = list.getBoundingClientRect();
       const cards = [...list.querySelectorAll<HTMLElement>('[data-thread-root-id]')].filter(
         (card) => {
           const rect = card.getBoundingClientRect();
@@ -63,6 +90,7 @@ function recordFrames(selector: string) {
       );
       if (cards.length) {
         const frame = {
+          geometry: [top, bottom, width],
           count: list.getAttribute('data-compact-card-count'),
           keys: cards.map((card) => card.dataset.threadRootId!),
           cards: cards.map((card) => card.innerText.replace(/\s+/g, ' ').trim()),
@@ -262,7 +290,9 @@ test(
       expect(first.sections).toEqual(warm.sections);
       expect(Math.abs(first.offset - warm.offset)).toBeLessThanOrEqual(2);
       const target = warm.keys[3]!;
-      await cold.locator(`[data-thread-root-id="${target}"]`).tap();
+      const targetCard = cold.locator(`${LIST} [data-thread-root-id="${target}"]`);
+      const tap = (await targetCard.boundingBox())!;
+      await cold.touchscreen.tap(tap.x + tap.width / 2, tap.y + tap.height / 2);
       await expect(cold.locator('[data-thread-context-root-title]')).toHaveText(
         fixtures.get(target)!.title
       );
@@ -281,12 +311,22 @@ test(
       );
       const beforeRefresh = await readFrames(cold);
       const returned = beforeRefresh.at(-1)!;
-      expect(returned.keys).toEqual(first.keys);
-      expect(Math.abs(returned.offset - first.offset)).toBeLessThanOrEqual(2);
       await test.info().attach('offline-return', {
-        body: JSON.stringify(returned, null, 2),
+        body: JSON.stringify(
+          {
+            returned,
+            beforeRefresh,
+            writes: await cold.evaluate(
+              () => (window as unknown as { reopenWrites: unknown[] }).reopenWrites
+            ),
+          },
+          null,
+          2
+        ),
         contentType: 'application/json',
       });
+      expect(returned.keys).toEqual(first.keys);
+      expect(Math.abs(returned.offset - first.offset)).toBeLessThanOrEqual(2);
       const replied = cold.waitForResponse(
         (response) => response.url().includes('/threads?') && response.ok()
       );
