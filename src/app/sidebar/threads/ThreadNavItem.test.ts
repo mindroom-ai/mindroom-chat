@@ -255,7 +255,12 @@ describe('ThreadNavItem', () => {
 
     await act(() => getOpenButton().props.onClick());
 
-    expect(navigateRoomThreadDirectMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId);
+    expect(navigateRoomThreadDirectMock).toHaveBeenCalledWith(
+      entry.roomId,
+      entry.threadRootId,
+      undefined,
+      { state: { fromLiveThreadDock: true } }
+    );
   });
 
   it('keeps the row summary-first without an inline thread icon or activity time', () => {
@@ -304,7 +309,9 @@ describe('ThreadNavItem', () => {
 
     await act(() => getOpenButton().props.onClick());
 
-    expect(navigateRoomMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId);
+    expect(navigateRoomMock).toHaveBeenCalledWith(entry.roomId, entry.threadRootId, {
+      state: { fromLiveThreadDock: true },
+    });
   });
 
   it.each([

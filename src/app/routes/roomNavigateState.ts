@@ -17,6 +17,12 @@ const roomThreadExitTargetMemory = new Map<string, RoomThreadExitTarget>();
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
+/** Opening from the dock leaves the independent Rooms list where it was. */
+export const liveThreadDockNavigateState = { fromLiveThreadDock: true } as const;
+
+export const isLiveThreadDockNavigation = (state: unknown): boolean =>
+  isRecord(state) && state.fromLiveThreadDock === true;
+
 const getHistoryEntryKey = (historyState: unknown): string | undefined => {
   if (!isRecord(historyState)) return undefined;
   const key = historyState.key;

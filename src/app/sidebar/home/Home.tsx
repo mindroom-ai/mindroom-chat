@@ -64,7 +64,7 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
-import { getRoomSearchParams } from '../../routes/pathSearchParam';
+import { isLiveThreadDockNavigation } from '../../routes/roomNavigateState';
 import { THREADS_PATH } from '../../routes/paths';
 import { useOfferedRailButtons } from '../../settings/railButtons';
 import { SpaceRoomSection } from '../space/SpaceRoomSection';
@@ -194,7 +194,8 @@ function HomeNavigation({ userId }: { userId: string }) {
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { key: routeKey, search } = useLocation();
+  const { key: routeKey, state: routeState } = useLocation();
+  const fromLiveDock = isLiveThreadDockNavigation(routeState);
   const tabsId = useId();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const peopleScrollRef = useRef<HTMLDivElement>(null);
@@ -267,12 +268,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   useLayoutEffect(() => {
     if (!navigated) return;
     if (selectedTab) {
-      // A thread open in the already-visible Rooms list (e.g. from the dock) shouldn't
-      // scroll that independent list back to the thread's room.
-      const keepPosition =
-        selectedTab === 'rooms' &&
-        savedTab === 'rooms' &&
-        getRoomSearchParams(new URLSearchParams(search)).threadId !== undefined;
+      const keepPosition = selectedTab === 'rooms' && savedTab === 'rooms' && fromLiveDock;
       setRevealKey(keepPosition ? undefined : routeKey);
     }
     // A navigation (including the palette reopening the same URL) supersedes a query that
@@ -303,11 +299,11 @@ function HomeNavigation({ userId }: { userId: string }) {
   }, [
     agents,
     filters,
+    fromLiveDock,
     humanDms,
     navigated,
     routeKey,
     savedTab,
-    search,
     selectedRoomId,
     selectedTab,
     setBrowsing,
@@ -336,7 +332,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   });
   useEffect(() => {
     const scroll = tab === 'rooms' ? listScrollRef.current : peopleScrollRef.current;
-    if (!scroll || !selectedRoomId || !revealKey) return;
+    if (!scroll || !selectedRoomId || !revealKey || revealKey !== routeKey) return;
     const row = scroll.querySelector('a[aria-current="page"]');
     if (row) row.scrollIntoView?.({ block: 'nearest' });
     else if (tab === 'rooms') {
@@ -345,7 +341,7 @@ function HomeNavigation({ userId }: { userId: string }) {
     }
     // A sort or sync does not move the viewport while the user is browsing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, selectedRoomId, revealKey]);
+  }, [tab, selectedRoomId, revealKey, routeKey]);
   const selectedRoom = selectedRoomId ? client.getRoom(selectedRoomId) : undefined;
   const query = tab === 'rooms' ? '' : normalizeFilter(filters[tab]);
   const visibleDms = tab === 'dms' ? humanDms.filter((room) => dmMatches(room, query)) : [];

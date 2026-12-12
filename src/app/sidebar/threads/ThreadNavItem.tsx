@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Room } from 'matrix-js-sdk';
+import type { NavigateOptions } from 'react-router-dom';
 import { Box, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
@@ -12,6 +13,7 @@ import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/c
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { liveThreadDockNavigateState } from '../../routes/roomNavigateState';
 import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/threads/useThreadPinning';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
@@ -38,7 +40,7 @@ type ThreadNavItemProps = {
  * What a row of one thread shows and does, in the sidebar and on Home: its room, its card's model,
  * its age, and opening it, as the room's view mode opens a thread.
  */
-export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
+export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry, options?: NavigateOptions) => {
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
@@ -63,8 +65,8 @@ export const useThreadEntryRow = (entry: CrossRoomThreadIndexEntry) => {
     [entry.threadRecord, i18n.language, mx, room, t, useAuthentication]
   );
   const open = () => {
-    if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId);
-    else navigateRoomThreadDirect(entry.roomId, entry.threadRootId);
+    if (viewMode === 'classic') navigateRoom(entry.roomId, entry.threadRootId, options);
+    else navigateRoomThreadDirect(entry.roomId, entry.threadRootId, undefined, options);
   };
   return { room, viewModel, relativeTime, shownRef, open };
 };
@@ -78,7 +80,9 @@ export const ThreadNavItem = memo(
   ({ entry, pinned, onTogglePin, selected }: ThreadNavItemProps) => {
     const { t } = useTranslation();
     const mx = useMatrixClient();
-    const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry);
+    const { room, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(entry, {
+      state: liveThreadDockNavigateState,
+    });
     const [pinHovered, setPinHovered] = useState(false);
     const engine = useSyncEngine();
 

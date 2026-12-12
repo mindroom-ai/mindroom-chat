@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { activeAccountButtonNamePattern } from '../helpers/auth';
 import { buildLoginPath } from '../env';
-import { createPrivateRoom, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
+import { createPrivateRoom, sendRoomMessage, sendStateEvent, sendThreadInRoom } from '../helpers/matrix';
+import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -41,6 +42,72 @@ const signIn = async (page: Page, username: string) => {
     timeout: 120_000,
   });
 };
+
+test('a palette thread jump reveals its room without disturbing the list for dock opens', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  test.skip(
+    !(await disposableHomeserverIsUp()),
+    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
+  );
+  const username = `sidebar_palette_${Date.now().toString(36)}`;
+  const { accessToken } = await registerDisposableUser(username, PASSWORD);
+  const roomName = 'Palette destination';
+  const rootBody = 'A thread far down the Rooms list';
+  const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: roomName });
+  // Enough preceding rows that overscan cannot render the destination at the top.
+  const precedingRooms = await Promise.all(
+    Array.from({ length: 42 }, (_, i) =>
+      createPrivateRoom(HOMESERVER, accessToken, { name: `Fixture ${String(i).padStart(2, '0')}` })
+    )
+  );
+  const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+    rootBody,
+    replyBody: 'Make the thread appear in the Live dock.',
+  });
+  const nearbyTitle = 'A nearby thread';
+  const nearby = await sendThreadInRoom(HOMESERVER, accessToken, precedingRooms[5]!, {
+    rootBody: nearbyTitle,
+    replyBody: 'Keep the room list at the top while opening another conversation.',
+  });
+  await page.setViewportSize({ width: 1200, height: 680 });
+  await signIn(page, username);
+  await openThreadsCategory(page);
+  const home = page.getByRole('navigation', { name: 'Home', exact: true });
+  const scroll = home.locator('[data-y-scrollbar-width]').first();
+  const destination = home.getByRole('link', { name: roomName, exact: true });
+  const dockThread = (title: string) =>
+    home.getByTestId('live-threads-dock').getByRole('button', { name: `Open thread: ${title}` });
+  await expect(dockThread(rootBody)).toBeVisible({ timeout: 60_000 });
+  await scroll.evaluate((el) => {
+    el.scrollTop = 36;
+  });
+  const offset = await scroll.evaluate((el) => el.scrollTop);
+  expect(offset).toBeGreaterThan(0);
+  await expect(destination).toHaveCount(0);
+  await dockThread(rootBody).click();
+  const threadSelected = () => new URL(page.url()).searchParams.get('threadId');
+  await expect.poll(threadSelected).toBe(rootId);
+  await expect(destination).toHaveCount(0);
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(offset);
+
+  await dockThread(nearbyTitle).click();
+  await expect.poll(threadSelected).toBe(nearby.rootId);
+  await expect(destination).toHaveCount(0);
+  await openPaletteHistory(page);
+  await paletteHistoryThread(page, roomId, rootId).click();
+  await expect.poll(threadSelected).toBe(rootId);
+  await expect(destination).toHaveAttribute('aria-current', 'page');
+  await expect(destination).toBeInViewport();
+  expect(
+    await destination.evaluate((link) => {
+      const viewport = link.closest('[data-y-scrollbar-width]')!;
+      return link.getBoundingClientRect().top >=
+        viewport.getBoundingClientRect().top + parseFloat(getComputedStyle(viewport).scrollPaddingTop);
+    })
+  ).toBe(true);
+});
 
 test('startup finds Live and resolved threads without opening their room', async ({ page }) => {
   test.setTimeout(360_000);
