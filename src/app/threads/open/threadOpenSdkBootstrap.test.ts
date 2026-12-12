@@ -142,11 +142,30 @@ describe('runThreadOpenSdkBootstrap', () => {
   });
 
   it.each([
-    { nextBatch: undefined, expectedToken: null, expectedHasMore: false },
-    { nextBatch: 'older', expectedToken: 'older', expectedHasMore: true },
+    {
+      hasChunk: true,
+      nextBatch: undefined,
+      expectedToken: null,
+      expectedHasMore: false,
+      expectedConfirmed: null,
+    },
+    {
+      hasChunk: false,
+      nextBatch: undefined,
+      expectedToken: null,
+      expectedHasMore: false,
+      expectedConfirmed: null,
+    },
+    {
+      hasChunk: true,
+      nextBatch: 'older',
+      expectedToken: 'older',
+      expectedHasMore: true,
+      expectedConfirmed: undefined,
+    },
   ])(
-    'reconciles backward availability and cache token in no-model relations fallback (next_batch=$nextBatch)',
-    async ({ nextBatch, expectedToken, expectedHasMore }) => {
+    'reconciles backward availability and confirmation in no-model relations fallback (hasChunk=$hasChunk, next_batch=$nextBatch)',
+    async ({ hasChunk, nextBatch, expectedToken, expectedHasMore, expectedConfirmed }) => {
       const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
       const reply = makeEvent('$reply', {
         relation: { rel_type: 'm.thread', event_id: '$root' },
@@ -156,7 +175,9 @@ describe('runThreadOpenSdkBootstrap', () => {
       const room = makeRoom({ liveEvents: [root], threads: [] });
       const mx = {
         getEventTimeline: vi.fn().mockResolvedValue(null),
-        fetchRelations: vi.fn().mockResolvedValue({ chunk: [reply.event], next_batch: nextBatch }),
+        fetchRelations: vi
+          .fn()
+          .mockResolvedValue({ chunk: hasChunk ? [reply.event] : [], next_batch: nextBatch }),
         getEventMapper: () => () => reply,
       };
       const actualPagination = await vi.importActual<
@@ -185,16 +206,22 @@ describe('runThreadOpenSdkBootstrap', () => {
       );
 
       expect(result).toBe(true);
-      expect(setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith('$root', [reply]);
-      expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
-        '$root',
-        [reply],
-        root,
-        expectedToken
-      );
+      if (hasChunk) {
+        expect(setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith('$root', [reply]);
+        expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+          '$root',
+          [reply],
+          root,
+          expectedToken
+        );
+      } else {
+        expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
+        expect(persistThreadEventCache).not.toHaveBeenCalled();
+      }
       expect(onBootstrap).toHaveBeenCalledWith({
         kind: 'backward-availability',
         hasMoreCachedBack: expectedHasMore,
+        confirmedBackwardStart: expectedConfirmed,
       });
       expect(hasMoreCachedBack).toBe(expectedHasMore);
     }

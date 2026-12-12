@@ -17,7 +17,7 @@ import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
-import { readVirtualizerHoldOffset } from './virtualizerPort';
+import { applyVirtualizerScrollAdjustment, readVirtualizerHoldOffset } from './virtualizerPort';
 
 type Options = RoomFocusScrollControllerOptions;
 
@@ -957,25 +957,31 @@ describe('bottom-pin requests', () => {
       const coreWrite = vi.fn((top: number) => {
         area.scrollTop = top;
       });
+      let reportOffset!: (offset: number, isScrolling: boolean) => void;
       const viewport = new Virtualizer<HTMLDivElement, HTMLElement>({
         count: 10,
         estimateSize: () => 100,
         getScrollElement: () => area,
         initialOffset: 600,
         observeElementRect: () => undefined,
-        observeElementOffset: () => undefined,
+        observeElementOffset: (_instance, cb) => {
+          reportOffset = cb;
+          return undefined;
+        },
         scrollToFn: coreWrite,
       });
       const stop = viewport._didMount();
       viewport._willUpdate();
       coreWrite.mockClear();
       const scrollToIndex = vi.spyOn(viewport, 'scrollToIndex');
-      // Seed a banked adjustment; run the actual patched core's release, not a mocked notify.
-      const core = viewport as unknown as {
-        _holdOffset: number;
-        _flushHoldIfReady: (sync: boolean) => void;
+      // Bank and release through the patched core's real overscroll hold path.
+      const bankHold = (delta: number) => {
+        reportOffset(-1, false);
+        expect(applyVirtualizerScrollAdjustment(viewport, delta)).toBe(true);
+        expect(readVirtualizerHoldOffset(viewport)).toBe(delta);
       };
-      core._holdOffset = 30;
+      const releaseHold = () => reportOffset(area.scrollTop, false);
+      bankHold(30);
       const ownsHeldOffset = () => readVirtualizerHoldOffset(viewport) !== 0;
       const widthReflowRef = { current: { ownsHeldOffset } };
       const { options } = setup(area, { ownsHeldOffset });
@@ -1012,7 +1018,7 @@ describe('bottom-pin requests', () => {
           act(() => renderer.update(<FooterHarness />));
         });
         viewport.setOptions({ ...viewport.options, onChange: notify });
-        core._flushHoldIfReady(true);
+        releaseHold();
         expect(notify).toHaveBeenCalledOnce();
         if (roomOpening) {
           expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(9, { align: 'end' });
@@ -1033,7 +1039,7 @@ describe('bottom-pin requests', () => {
           // Change only the generation to exercise its guard independently of object identity.
           options.scrollToBottomRef.current.count++;
         } else if (result === 'hold re-engages') {
-          core._holdOffset = 10;
+          bankHold(10);
         } else if (result === 'held list end') {
           options.listHeightHeld = true;
           options.pendingListShrinkPx = () => 40;
@@ -1044,7 +1050,7 @@ describe('bottom-pin requests', () => {
           expect(area.scrollTop).toBe(630);
           expect(scrollTo).not.toHaveBeenCalled();
           coreWrite.mockClear();
-          core._flushHoldIfReady(true);
+          releaseHold();
           expect(area.scrollTop).toBe(640);
           await Promise.resolve();
         }

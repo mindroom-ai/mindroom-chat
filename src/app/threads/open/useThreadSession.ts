@@ -455,25 +455,36 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               const completeForWindow = cacheCompleteForWindow();
               const cacheHasTail = completeForWindow && !liveProgressed;
               const reviseTimeline = complete || cacheChangedRows;
-              publish((current) => ({
-                ...current,
-                timelineRevision: current.timelineRevision + Number(reviseTimeline),
-                open: {
-                  ...current.open,
-                  initialCacheHydrated: true,
-                  latestPending: cacheHasTail ? false : current.open.latestPending,
-                },
-                history: {
-                  ...current.history,
-                  cacheCoverage: coverage,
-                  failedBackward: completeForWindow ? undefined : current.history.failedBackward,
-                  hasOlderCachedPages,
-                  tailLoaded: current.history.tailLoaded || cacheHasTail,
-                  completeCacheRoomWindow: confirmed ? cacheRoomWindow : undefined,
-                  hasMoreCachedBack:
-                    !completeForWindow && (current.history.hasMoreCachedBack || hasMoreCachedBack),
-                },
-              }));
+              publish((current) => {
+                const openBackwardStart = readOpenBackwardStart();
+                const hasOpenBackwardCursor =
+                  typeof openBackwardStart?.getPaginationToken(Direction.Backward) === 'string';
+                const boundaryAlreadyConfirmed =
+                  !hasOpenBackwardCursor &&
+                  (current.history.confirmedBackwardStart === null ||
+                    current.history.confirmedBackwardStart === openBackwardStart);
+                return {
+                  ...current,
+                  timelineRevision: current.timelineRevision + Number(reviseTimeline),
+                  open: {
+                    ...current.open,
+                    initialCacheHydrated: true,
+                    latestPending: cacheHasTail ? false : current.open.latestPending,
+                  },
+                  history: {
+                    ...current.history,
+                    cacheCoverage: coverage,
+                    failedBackward: completeForWindow ? undefined : current.history.failedBackward,
+                    hasOlderCachedPages,
+                    tailLoaded: current.history.tailLoaded || cacheHasTail,
+                    completeCacheRoomWindow: confirmed ? cacheRoomWindow : undefined,
+                    hasMoreCachedBack:
+                      !completeForWindow &&
+                      !boundaryAlreadyConfirmed &&
+                      (current.history.hasMoreCachedBack || hasMoreCachedBack),
+                  },
+                };
+              });
             },
           }).then((result) => {
             cacheResult = result;
@@ -529,14 +540,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   }));
                 } else {
                   const start = observation.confirmedBackwardStart;
-                  if (start) sdkBackwardStart = start;
+                  if (start !== undefined) sdkBackwardStart = start;
                   const complete = cacheCompleteForWindow();
                   publish((current) => ({
                     ...current,
                     history: {
                       ...current.history,
                       hasMoreCachedBack: !complete && observation.hasMoreCachedBack,
-                      confirmedBackwardStart: start ?? current.history.confirmedBackwardStart,
+                      confirmedBackwardStart:
+                        start !== undefined ? start : current.history.confirmedBackwardStart,
                     },
                   }));
                 }
@@ -707,17 +719,23 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       thread.removeListener(ThreadEvent.Update, acceptFirstPage);
     };
   }, [failedBackward, thread]);
-  // Bind a known-empty root to its first observed SDK window if the model arrived later.
+  const hasSdkBackwardCursor =
+    typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
+  // Bind a confirmed no-model open to its first observed SDK window (or reopen if it has a cursor).
   useLayoutEffect(() => {
     if (confirmedBackwardStart !== null || !backwardStart) return;
     publish((current) =>
       current.history.confirmedBackwardStart === null
-        ? { ...current, history: { ...current.history, confirmedBackwardStart: backwardStart } }
+        ? {
+            ...current,
+            history: {
+              ...current.history,
+              confirmedBackwardStart: hasSdkBackwardCursor ? undefined : backwardStart,
+            },
+          }
         : current
     );
-  }, [backwardStart, confirmedBackwardStart]);
-  const hasSdkBackwardCursor =
-    typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
+  }, [backwardStart, confirmedBackwardStart, hasSdkBackwardCursor]);
   const retryableLoadError =
     !!failedBackward?.retryableCursor &&
     failedBackward.start === backwardStart &&

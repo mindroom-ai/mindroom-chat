@@ -546,6 +546,81 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     }
   );
 
+  it.each([
+    { estimateDelta: -100, held: false, suspended: false },
+    { estimateDelta: 100, held: false, suspended: false },
+    { estimateDelta: -100, held: true, suspended: false },
+    { estimateDelta: 100, held: true, suspended: false },
+    { estimateDelta: -100, held: false, suspended: true },
+    { estimateDelta: 100, held: false, suspended: true },
+  ])(
+    'keeps a reader partway through a tall root steady when inline boundary ends (estimateDelta=$estimateDelta, held=$held, suspended=$suspended)',
+    async ({ estimateDelta, held, suspended }) => {
+      if (held) {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+      }
+      const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
+      const view = await mountTimeline({
+        initialKeys,
+        initialScrollTop: 150,
+        initialBoundary: true,
+        suspendThreadHistoryAnchor: suspended,
+        rootHeight: 900,
+        thread: true,
+        estimateHeightFor: (key, height) =>
+          key === '$thread-root' ? height + estimateDelta : height,
+      });
+      const virtualizer = view.getVirtualizer();
+      expect(view.getTileY('$thread-root')).toBe(-150);
+      if (held) {
+        view.scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
+      }
+      await view.flushKeys(initialKeys, { boundary: false });
+      expect(view.getTileY('$thread-root')).toBe(-150);
+      expect(view.scrollElement.scrollTop).toBe(150);
+      expect(readVirtualizerHoldOffset(virtualizer)).toBe(0);
+    }
+  );
+
+  it.each([
+    { estimateDelta: -100, held: false },
+    { estimateDelta: 100, held: false },
+    { estimateDelta: -100, held: true },
+    { estimateDelta: 100, held: true },
+  ])(
+    'still compensates a tall root strictly above the reader when inline boundary ends (estimateDelta=$estimateDelta, held=$held)',
+    async ({ estimateDelta, held }) => {
+      if (held) {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
+      }
+      const initialKeys = ['$thread-root', ...rangeKeys('$reply-', 20)];
+      const view = await mountTimeline({
+        initialKeys,
+        initialScrollTop: 960,
+        initialBoundary: true,
+        rootHeight: 900,
+        thread: true,
+        estimateHeightFor: (key, height) =>
+          key === '$thread-root' ? height + estimateDelta : height,
+      });
+      const virtualizer = view.getVirtualizer();
+      const before = view.getTileY('$reply-0');
+      expect(before).toBe(-20);
+      if (held) {
+        view.scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
+      }
+      await view.flushKeys(initialKeys, { boundary: false });
+      if (held) {
+        expect(readVirtualizerHoldOffset(virtualizer)).toBe(-THREAD_LOAD_OLDER_PX);
+      } else {
+        expect(view.getTileY('$reply-0')).toBe(before);
+        expect(view.scrollElement.scrollTop).toBe(960 - THREAD_LOAD_OLDER_PX);
+      }
+    }
+  );
+
   it.each([0, 2])(
     'evicts the offscreen root cached size when the inline boundary ends under suspended anchoring (prepended=%i)',
     async (prependedCount) => {

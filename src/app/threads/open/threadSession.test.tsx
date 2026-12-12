@@ -1035,6 +1035,82 @@ describe('thread session opening', () => {
       view.unmount();
     }
   });
+
+  it.each([1, 0])(
+    'confirms exhaustion immediately on terminal no-model /relations (%i returned vs 2 known), resists late partial cache, and reopens on a new SDK cursor',
+    async (returnedReplies) => {
+      vi.useFakeTimers();
+      const fixture = openFixture();
+      fixture.root.setUnsigned({
+        'm.relations': {
+          'm.thread': { count: 2, latest_event: fixture.reply.event },
+        },
+      });
+      fixture.getThread.mockReturnValue(undefined);
+      fixture.context.mockResolvedValue(null);
+      vi.mocked(fixture.runtime.mx.fetchRelations).mockResolvedValue({
+        chunk: returnedReplies === 1 ? [fixture.reply.event] : [],
+      });
+      const lateCache = deferred<ReturnType<typeof fixture.cache>>();
+      vi.mocked(loadThreadCachedSnapshot).mockReturnValue(lateCache.promise);
+
+      const view = renderOpen(fixture.runtime);
+      try {
+        expect(view.session.snapshot.open.firstPaintHeld).toBe(true);
+        await act(async () => undefined);
+        // Released by terminal /relations confirmation, without waiting for the 600ms cap.
+        expect(view.session.snapshot.open.firstPaintHeld).toBe(false);
+        expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+        expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
+        expect(
+          showThreadLoadOlderMessages({
+            token: null,
+            history: view.session.snapshot.history,
+            thread: null,
+            liveRoot: fixture.root,
+            loadedReplyCount: returnedReplies,
+            targetedOpen: false,
+          })
+        ).toBe(false);
+
+        // A late partial cache hydration must not resurrect a dead Load Older control.
+        await act(async () => lateCache.resolve(fixture.cache(false)));
+        expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+        expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
+        expect(
+          showThreadLoadOlderMessages({
+            token: null,
+            history: view.session.snapshot.history,
+            thread: null,
+            liveRoot: fixture.root,
+            loadedReplyCount: returnedReplies,
+            targetedOpen: false,
+          })
+        ).toBe(false);
+
+        // A genuinely new SDK thread model with a backward cursor reopens pagination.
+        act(() => {
+          fixture.timeline.setPaginationToken('older', Direction.Backward);
+          fixture.getThread.mockReturnValue(fixture.thread as never);
+          view.session.commands.notifyEventsChanged();
+        });
+        expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+        expect(
+          showThreadLoadOlderMessages({
+            token: 'older',
+            history: view.session.snapshot.history,
+            thread: fixture.thread as never,
+            liveRoot: fixture.root,
+            loadedReplyCount: returnedReplies,
+            targetedOpen: false,
+          })
+        ).toBe(true);
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+      }
+    }
+  );
 });
 
 describe('thread session first paint', () => {

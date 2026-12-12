@@ -41,7 +41,7 @@ type ThreadBootstrapObservation =
   | {
       kind: 'backward-availability';
       hasMoreCachedBack: boolean;
-      confirmedBackwardStart?: EventTimeline;
+      confirmedBackwardStart?: EventTimeline | null;
     };
 type RunThreadOpenSdkBootstrapOptions = {
   debugTraceId: string | undefined;
@@ -157,19 +157,32 @@ export const runThreadOpenSdkBootstrap = async ({
     if (relErr) return failMissingModel(relErr, 'relations');
 
     threadModel = room.getThread(threadId);
-    if (!threadModel && relData?.chunk?.length) {
-      const mappedEvents = mapBootstrapRelations(mx, relData.chunk);
-      const backwardToken = relData.next_batch ?? null;
-      setSupplementalThreadEvents(threadId, mappedEvents);
-      persistThreadEventCache(threadId, mappedEvents, room.findEventById(threadId), backwardToken);
+    if (!threadModel) {
+      const backwardToken = relData?.next_batch ?? null;
+      const mappedEvents = relData?.chunk?.length ? mapBootstrapRelations(mx, relData.chunk) : [];
+      if (mappedEvents.length) {
+        setSupplementalThreadEvents(threadId, mappedEvents);
+        persistThreadEventCache(
+          threadId,
+          mappedEvents,
+          room.findEventById(threadId),
+          backwardToken
+        );
+      }
       reconcileThreadBackwardPagination(undefined, backwardToken, (hasMoreCachedBack) =>
-        onBootstrap({ kind: 'backward-availability', hasMoreCachedBack })
+        onBootstrap({
+          kind: 'backward-availability',
+          hasMoreCachedBack,
+          confirmedBackwardStart: backwardToken === null ? null : undefined,
+        })
       );
-      logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-relations-fallback', {
-        mappedCount: mappedEvents.length,
-        nextBatchPresent: typeof relData.next_batch === 'string',
-        threadId,
-      });
+      if (mappedEvents.length) {
+        logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-relations-fallback', {
+          mappedCount: mappedEvents.length,
+          nextBatchPresent: typeof relData?.next_batch === 'string',
+          threadId,
+        });
+      }
     }
   }
 

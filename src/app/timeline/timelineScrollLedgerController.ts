@@ -408,6 +408,7 @@ export const useTimelineScrollLedgerController = ({
   const committedFolds = useRef(currentFolds);
   const survivorAnchorKeyRef = useRef<VirtualItemKey>(undefined);
   const prependAnchorKeyRef = useRef<VirtualItemKey>(undefined);
+  const remeasuringStaleRef = useRef(false);
   const clearHistoryAnchors = useCallback(() => {
     survivorAnchorKeyRef.current = undefined;
     prependAnchorKeyRef.current = undefined;
@@ -555,21 +556,26 @@ export const useTimelineScrollLedgerController = ({
     // measurement path (including measureRow and scroll compensation), without the
     // public ref's isScrolling guard or a flushSync notification from this effect.
     // Re-render the corrected positions before paint; core checks holds and clamps on update.
-    deferVirtualizerResizeBatch(
-      virtualizer,
-      { sync: false },
-      () => {
-        for (const key of staleKeys) {
-          if (virtualizer.itemSizeCache.has(key)) continue; // A newly attached ref measured it.
-          const row = virtualizer.elementsCache.get(key);
-          if (!row?.isConnected) continue;
-          const index = virtualizer.indexFromElement(row);
-          if (index >= 0 && index < virtualizer.options.count && getItemKey(index) === key)
-            measureVirtualizerElement(virtualizer, row, index);
-        }
-      },
-      requestCommit
-    );
+    remeasuringStaleRef.current = true;
+    try {
+      deferVirtualizerResizeBatch(
+        virtualizer,
+        { sync: false },
+        () => {
+          for (const key of staleKeys) {
+            if (virtualizer.itemSizeCache.has(key)) continue; // A newly attached ref measured it.
+            const row = virtualizer.elementsCache.get(key);
+            if (!row?.isConnected) continue;
+            const index = virtualizer.indexFromElement(row);
+            if (index >= 0 && index < virtualizer.options.count && getItemKey(index) === key)
+              measureVirtualizerElement(virtualizer, row, index);
+          }
+        },
+        requestCommit
+      );
+    } finally {
+      remeasuringStaleRef.current = false;
+    }
   }, [getItemKey, requestCommit, staleKeys, virtualizer]);
   useLayoutEffect(() => {
     if (survivorAnchorKeyRef.current === undefined) return undefined;
@@ -843,7 +849,12 @@ export const useTimelineScrollLedgerController = ({
           : instance.measurementsCache.findIndex((row) => row.key === survivor);
       const above =
         item.index < survivorIndex ||
-        (instance.itemSizeCache?.has(item.key) ? item.end <= foldOffset : item.start < foldOffset);
+        (item.index !== survivorIndex &&
+          (remeasuringStaleRef.current
+            ? item.end + delta <= foldOffset
+            : instance.itemSizeCache?.has(item.key)
+              ? item.end <= foldOffset
+              : item.start < foldOffset));
       if (above) {
         if (delta < 0) measurementCorrectionPxRef.current += delta;
         if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;
