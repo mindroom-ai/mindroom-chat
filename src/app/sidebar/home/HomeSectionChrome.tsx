@@ -102,7 +102,7 @@ export function HomeSectionHeader({
   addAction,
 }: HomeSectionHeaderProps) {
   return (
-    <NavCategoryHeader style={COMPACT_HEADER_STYLE}>
+    <NavCategoryHeader className={spaceHeaderCss.HomeHeader} style={COMPACT_HEADER_STYLE}>
       <SectionHeaderButton
         label={label}
         categoryId={categoryId}
@@ -110,7 +110,6 @@ export function HomeSectionHeader({
         shownRoomIds={roomIds}
         selectedRoomId={selectedRoomId}
         quietUnread
-        stacked
         onClick={onCategoryClick}
       />
       {addAction && (

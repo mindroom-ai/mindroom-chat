@@ -459,24 +459,29 @@ test.describe('persistent thread navigation', () => {
         ] as const;
         for (const [name, button] of folds) {
           // eslint-disable-next-line no-await-in-loop
-          await test.step(`the ${name} fold owns only its row`, async () => {
+          await test.step(`the ${name} fold keeps taps inside its bounds`, async () => {
             if ((await button.getAttribute('aria-expanded')) === 'true') await button.click();
             await expect(button).toHaveAttribute('aria-expanded', 'false');
             await expect
               .poll(() =>
-                button.evaluate((element) => {
+                button.evaluate((element, flush) => {
                   const { left, width, top, bottom } = element.getBoundingClientRect();
                   const hits = (y: number) =>
                     element.contains(document.elementFromPoint(left + width / 2, y));
-                  return hits(top + 1) && hits(bottom - 1) && !hits(top - 2) && !hits(bottom + 2);
-                })
+                  // Check each Home fold's own edges, not a point within its gap to the next fold.
+                  return (
+                    hits(top + 1) &&
+                    hits(bottom - 1) &&
+                    (!flush || (!hits(top - 2) && !hits(bottom + 2)))
+                  );
+                }, button === liveGroup)
               )
               .toBe(true);
           });
         }
       });
 
-      await test.step('Home header buttons meet horizontal touch areas folded and expanded', async () => {
+      await test.step('Home header buttons reach the middle of their gaps folded and expanded', async () => {
         // At default zoom, the 32px action buttons need the extra hit area across the gap.
         await page.evaluate(() => {
           const settings = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
@@ -485,30 +490,26 @@ test.describe('persistent thread navigation', () => {
         await page.reload();
         const home = page.getByRole('navigation', { name: 'Home', exact: true });
         const names = ['Outside spaces', 'Add rooms', 'Spaces', 'New Space'];
-        const expectHeaderHorizontalHitAreas = async () => {
+        const controls = new Set(names.map((name) => `button "${name}"`));
+        const expectHeaderHitAreas = async () => {
           await Promise.all(
             names.map((name) =>
               expect(home.getByRole('button', { name, exact: true })).toBeInViewport()
             )
           );
           const { misses } = await measureHitAreas(page);
-          expect(
-            misses.filter(
-              ({ axis, control }) =>
-                axis === 'horizontal' && names.some((name) => control === `button "${name}"`)
-            )
-          ).toEqual([]);
+          expect(misses.filter(({ control }) => controls.has(control))).toEqual([]);
         };
         const outsideSpaces = getRoomsCategoryButton(page);
         const spaces = page.locator('button[data-category-id="home|spaces"]');
         await expect(outsideSpaces).toHaveAttribute('aria-expanded', 'false');
         await expect(spaces).toHaveAttribute('aria-expanded', 'false');
-        await expectHeaderHorizontalHitAreas();
+        await expectHeaderHitAreas();
         await outsideSpaces.tap();
         await spaces.tap();
         await expect(outsideSpaces).toHaveAttribute('aria-expanded', 'true');
         await expect(spaces).toHaveAttribute('aria-expanded', 'true');
-        await expectHeaderHorizontalHitAreas();
+        await expectHeaderHitAreas();
       });
     });
   });

@@ -217,6 +217,14 @@ export const ActionButton = style([
   },
 ]);
 
+export const HomeHeader = style({});
+// Home groups have a 4px gap at default zoom; unlike the flush Live folds, share that gap.
+globalStyle(`${HomeHeader} > ${HeaderButton}.${HeaderButton}[aria-expanded]::after`, {
+  '@media': {
+    '(pointer: coarse)': { insetBlock: `min(0px, max(calc((100% - 44px) / 2), -${toRem(2)}))` },
+  },
+});
+
 export const GroupActions = style({ display: 'flex', flexShrink: 0 });
 // The wider Home action stays clear of the scroll gutter and meets the fold button without overlap.
 globalStyle(`${GroupActions} > ${ActionButton}`, {
