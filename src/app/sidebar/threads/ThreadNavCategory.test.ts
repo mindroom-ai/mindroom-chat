@@ -217,7 +217,10 @@ describe('LiveThreadsDock', () => {
         React.createElement(
           MemoryRouter,
           { initialEntries: ['/'] },
-          React.createElement(LiveThreadsDock, { spaceId, chromeRef: React.createRef<HTMLElement>() }),
+          React.createElement(LiveThreadsDock, {
+            spaceId,
+            chromeRef: React.createRef<HTMLElement>(),
+          }),
           React.createElement(CurrentLocation)
         )
       )
@@ -440,10 +443,7 @@ describe('LiveThreadsDock', () => {
 
   it.each([
     ['Group', 'Group live threads by status'],
-    [
-      'For me',
-      'Only threads you take part in, that an agent posted for you, or that you pinned',
-    ],
+    ['For me', 'Only threads you take part in, that an agent posted for you, or that you pinned'],
   ])('gives %s an accessible toggle name and a separate reveal label', (name, description) => {
     render(categoryTree());
     const toggle = screen.getByRole('button', { name, description });
