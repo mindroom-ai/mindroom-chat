@@ -130,6 +130,7 @@ export const resolveThreadInvolvement = ({
   thread = room.getThread(threadRootId),
   fallbackRootEvent,
   rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId) ?? fallbackRootEvent,
+  rootSenderId,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
@@ -138,6 +139,7 @@ export const resolveThreadInvolvement = ({
   room: Room;
   threadRootId: string;
   fallbackRootEvent?: MatrixEvent;
+  rootSenderId?: string;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   replyCount?: number;
 }) => {
@@ -151,7 +153,7 @@ export const resolveThreadInvolvement = ({
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
   const input = { room, rootEvent, thread, userId, visibleReplies, bundledPreviews };
-  const isInvolved = pendingOwnFirstReplyTs !== undefined || isUserInvolvedInThread(input);
+  const isInvolved = (!!userId && rootSenderId === userId) || pendingOwnFirstReplyTs !== undefined || isUserInvolvedInThread(input);
   // After redacting your only reply, the SDK may still count you until it rereads the root.
   const isForUser =
     isInvolved ||

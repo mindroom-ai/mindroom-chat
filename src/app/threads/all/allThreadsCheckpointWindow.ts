@@ -5,6 +5,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   loadCachedEventsAcrossRoomScopes,
   type AllThreadsFact,
+  type AllThreadsLocalEvents,
   type AllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
 import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
@@ -24,7 +25,6 @@ import {
   parseCrossRoomThreadIndexKey,
 } from '../cross-room/crossRoomThreadIndex';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 
 export const checkpointLocation = ({
   scrollTop,
@@ -54,7 +54,7 @@ export const scrollSnapshot = (
     })),
 });
 
-export type CheckpointEvents = LocalThreadSignalEvents & { title?: MatrixEvent };
+export type CheckpointEvents = AllThreadsLocalEvents;
 
 /** Detached data may fill a hole or upgrade an older saved-sync copy, never a redaction. */
 export const preferCheckpointEvent = (
@@ -79,7 +79,7 @@ export const readCheckpointWindow = async (
   sessionId: string,
   rooms: ReadonlyMap<string, Room>,
   anchors: AllThreadsLocation['anchors'],
-  facts: ReadonlyMap<string, ReadonlyMap<string, AllThreadsFact>>,
+  facts: (roomId: string) => Iterable<AllThreadsFact>,
   includeOffscreenSignals = true
 ): Promise<Map<string, CheckpointEvents>> => {
   const wanted = new Map<Room, Map<string, boolean>>();
@@ -92,17 +92,17 @@ export const readCheckpointWindow = async (
   };
   anchors.forEach(({ roomId, rootId }) => want(roomId, rootId, true));
   if (includeOffscreenSignals)
-    facts.forEach((facts, roomId) =>
-      facts.forEach((fact) => {
+    rooms.forEach((_room, roomId) => {
+      for (const fact of facts(roomId))
         if (fact.waitingIds?.length) want(roomId, fact.id, false);
-      })
-    );
+    });
   const restored = new Map<string, CheckpointEvents>();
   await Promise.all(
     [...wanted].map(async ([room, ids]) => {
       const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
+      const byId = new Map(Array.from(facts(room.roomId), (fact) => [fact.id, fact]));
       const pointers = [...ids].flatMap(([id, visible]) => {
-        const fact = facts.get(room.roomId)?.get(id);
+        const fact = byId.get(id);
         return [
           id,
           ...(fact?.waitingIds ?? []),
@@ -131,7 +131,7 @@ export const readCheckpointWindow = async (
       };
       await Promise.all(
         [...ids].map(async ([id, visible]) => {
-          const fact = facts.get(room.roomId)?.get(id);
+          const fact = byId.get(id);
           const [root, localReply, localTitle, waiting] = await Promise.all([
             hydrate(related.get(id)),
             hydrate(visible && fact?.replyId ? related.get(fact.replyId) : undefined),

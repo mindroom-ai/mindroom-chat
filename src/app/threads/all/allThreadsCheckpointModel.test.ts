@@ -31,7 +31,11 @@ const reply = (id: string, ts: number, body: string) =>
       'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
     },
   });
-const listRoot = (room: Room, event: MatrixEvent, latestReply?: MatrixEvent) => {
+const listRoot = (room: Room, event: MatrixEvent, latestReply?: MatrixEvent, count = Number(!!latestReply)) => {
+  event.setUnsigned({
+    'm.relations': { 'm.thread': { count, latest_event: latestReply?.event } },
+  });
+  if (latestReply) room.createThread('$root', event, [latestReply], false);
   const list = new EventTimelineSet(room);
   list.addLiveEvent(event, { addToState: false });
   const sets: EventTimelineSet[] = room.threadsTimelineSets;
@@ -41,7 +45,6 @@ const listRoot = (room: Room, event: MatrixEvent, latestReply?: MatrixEvent) => 
     threadRootId: '$root',
     threadRootEvent: event,
     currentUserId: ME,
-    localPreviews: { reply: latestReply },
   })!;
 };
 const saved: AllThreadsFact = {
@@ -103,10 +106,7 @@ it('keeps an indexed fact through absent or weaker live evidence without claimin
 it('takes a server-listed decrease and replaces a promoted standalone under the same key', () => {
   const room = setup();
   const event = root();
-  const live = listRoot(room, event);
-  live.threadRecord.status.replyCount = 1;
-  live.threadRecord.presentation.messageCount = 1;
-  live.lastActivityTs = 200;
+  const live = listRoot(room, event, reply('$other', 200, 'Try a different pot'));
   const read = createCheckpointRoomReader(room, ME);
   const lower = read(saved, live, undefined);
   expect(lower.entry?.lastActivityTs).toBe(200);
@@ -134,7 +134,6 @@ it('takes the surviving server preview instead of a detached reply after a count
   const event = root();
   const survivor = reply('$survivor', 200, 'Use the clay pot');
   const live = listRoot(room, event, survivor);
-  live.threadRecord.status.replyCount = 1;
   const detached = reply('$reply', 300, 'Use the wooden planter');
   const read = createCheckpointRoomReader(room, ME);
   const merged = read(saved, live, { root: event, reply: detached }).entry!;
@@ -143,14 +142,11 @@ it('takes the surviving server preview instead of a detached reply after a count
     replyId: '$survivor',
     presentation: { replyCount: 1, preview: 'Use the clay pot' },
   });
-  const empty = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: event,
-    currentUserId: ME,
-  })!;
-  const afterLastReply = read(saved, empty, { root: event, reply: detached }).entry!;
-  expect(checkpointFact(room, afterLastReply, true, saved).replyId).toBeUndefined();
+  const emptyRoom = setup();
+  const emptyRoot = root();
+  const empty = listRoot(emptyRoom, emptyRoot);
+  const afterLastReply = createCheckpointRoomReader(emptyRoom, ME)(saved, empty, { root: emptyRoot, reply: detached }).entry!;
+  expect(checkpointFact(emptyRoom, afterLastReply, true, saved).replyId).toBeUndefined();
   expect(matchesThreadPeopleFilter(afterLastReply.threadRecord, [ME])).toBe(false);
 });
 
@@ -186,17 +182,15 @@ it('takes the older surviving server reply over a removed detached encrypted pre
   const detached = decrypted(reply('$reply', 300, 'Use the wooden planter'));
   const warm = setup();
   enableEncryption(warm);
-  const bundle = (count: number) => event.setUnsigned({ 'm.relations': { 'm.thread': { count } } });
-  bundle(4);
-  const saved = checkpointFact(warm, listRoot(warm, event, detached), true);
+  const saved = checkpointFact(warm, listRoot(warm, event, detached, 4), true);
   expect(saved.replyId).toBe('$reply');
   expect(saved).not.toHaveProperty('presentation');
 
   const room = setup();
   enableEncryption(room);
-  bundle(1);
+  const refreshed = decrypted(root());
   const survivor = decrypted(reply('$survivor', 200, 'Use the clay pot'));
-  const live = listRoot(room, event, survivor);
+  const live = listRoot(room, refreshed, survivor);
   expect(live.threadRecord.status.replyCount).toBe(1);
   const merged = createCheckpointRoomReader(room, ME)(saved, live, { root: event, reply: detached });
   expect(merged.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
@@ -220,9 +214,7 @@ it('keeps known People and For Me when the server only rediscovers the latest re
   const room = setup();
   const event = root();
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
-  const live = listRoot(room, event, reply('$reply', 300, 'Use the wooden planter'));
-  live.threadRecord.status.replyCount = 4;
-  live.lastActivityTs = 300;
+  const live = listRoot(room, event, reply('$reply', 300, 'Use the wooden planter'), 4);
   expect(matchesThreadPeopleFilter(live.threadRecord, [ME])).toBe(false);
   const fromPartial = checkpointFact(room, live, true);
   const fromWarm = {

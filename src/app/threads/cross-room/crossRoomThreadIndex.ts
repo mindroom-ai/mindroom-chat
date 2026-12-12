@@ -14,7 +14,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { buildThreadRecord, type ThreadCardEvidence } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -265,10 +265,11 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot,
   scheduledStatus,
   activeRunThreads,
+  evidence,
 }: {
   room: Room;
   threadRootId: string;
-  threadRootEvent?: MatrixEvent;
+  threadRootEvent?: MatrixEvent | null;
   summaryInfo?: ThreadSummaryInfo;
   localPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   currentUserId?: string;
@@ -276,11 +277,12 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot?: ThreadTagSnapshot | null;
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
+  evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
   const resolvedRootEvent =
-    threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId);
-  if (!resolvedRootEvent && !thread) return undefined;
+    threadRootEvent === null ? undefined : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
+  if (!resolvedRootEvent && !thread && !evidence) return undefined;
 
   const resolvedTagSnapshot =
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
@@ -291,13 +293,15 @@ export const buildCrossRoomThreadIndexEntry = ({
   const record = buildThreadRecord({
     room,
     threadRootId,
-    threadRootEvent: resolvedRootEvent,
+    threadRootEvent: resolvedRootEvent ?? (evidence ? null : undefined),
+    evidence,
     bundledPreviews,
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
+    ...(evidence && { cacheCoverage: { eventCount: 0, tailLoaded: false, relationSnapshotComplete: false } }),
     threadResolution:
-      resolvedTagSnapshot || tagContent !== liveTagContent
+      evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {
             isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
             tags: tagContent.tags,
@@ -307,16 +311,18 @@ export const buildCrossRoomThreadIndexEntry = ({
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
-  const { isInvolved, isForUser, pendingOwnFirstReplyTs } = resolveThreadInvolvement({
+  const involvement = resolveThreadInvolvement({
     room,
     threadRootId,
     thread,
     rootEvent: resolvedRootEvent,
+    rootSenderId: evidence?.rootSender,
     userId: currentUserId,
     visibleReplies,
     bundledPreviews,
     replyCount: record.status.replyCount,
   });
+  const { pendingOwnFirstReplyTs } = involvement;
   const threadRecord = {
     ...record,
     status: {
@@ -339,7 +345,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     pendingOwnFirstReplyTs !== undefined
       ? Math.max(baseLastActivityTs, pendingOwnFirstReplyTs)
       : baseLastActivityTs;
-  const rootTs = resolvedRootEvent?.getTs?.();
+  const rootTs = resolvedRootEvent?.getTs?.() ?? evidence?.rootTs;
   const isResolved = threadRecord.status.isResolved;
   const resolvedTs = isResolved ? resolvedTagSnapshot?.resolvedTs : undefined;
   const hasAttention =
@@ -362,7 +368,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     threadRootId,
     indexedEventIds: Array.from(indexedEventIds),
     threadRecord,
-    rootSenderId: resolvedRootEvent?.getSender?.(),
+    rootSenderId: resolvedRootEvent?.getSender?.() ?? evidence?.rootSender,
     ...(rootTs !== undefined ? { rootTs } : {}),
     lastActivityTs,
     isUnread: threadRecord.status.isUnread,
@@ -375,8 +381,8 @@ export const buildCrossRoomThreadIndexEntry = ({
       : {}),
     ...(resolvedTs !== undefined ? { resolvedTs } : {}),
     hasAttention,
-    isInvolved,
-    isForUser,
+    isInvolved: involvement.isInvolved || evidence?.involved === true,
+    isForUser: involvement.isForUser || evidence?.involved === true || evidence?.forUser === true,
     summaryText,
     rootPreviewText,
     searchableText: normalizeThreadSearchText(

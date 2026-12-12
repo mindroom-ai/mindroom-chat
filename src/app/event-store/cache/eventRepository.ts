@@ -85,14 +85,15 @@ export {
   THREAD_CATALOGUE_LIMIT,
   allThreadsFactReferences,
   captureAllThreadsWriteLease,
-  countAllThreadsWriteLeaseRevocations,
-  isAllThreadsWriteLeaseCurrent,
+  createAllThreadsRoomSnapshot,
+  getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
   type AllThreadsFact,
   type AllThreadsLocation,
+  type AllThreadsLocalEvents,
 } from './db/cacheStoreAllThreads';
 export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
 

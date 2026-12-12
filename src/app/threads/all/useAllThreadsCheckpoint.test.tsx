@@ -203,7 +203,7 @@ it.each(['visible', 'parked'] as const)('keeps the unaffected same-room card in 
   });
 });
 
-it('saves an unchanged Back sample when the scroll write was canceled on tap', async () => {
+it('keeps the last viewport across a quick tap, Back without scrolling, and cold reopen', async () => {
   await save(ORCHARD, 'Orchard bench');
   const anchor = { roomId: ORCHARD, rootId: '$root', offset: 12 };
   await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
@@ -221,9 +221,7 @@ it('saves an unchanged Back sample when the scroll write was canceled on tap', a
     reportViewport(position);
     rerender(page(true));
   });
-  expect((await loadAllThreadsCheckpoint(SESSION, [])).location?.scrollTop).toBe(600);
   rerender(page(false));
-  act(() => reportViewport(position));
   await waitFor(async () => {
     expect((await loadAllThreadsCheckpoint(SESSION, [])).location?.scrollTop).toBe(950);
   });

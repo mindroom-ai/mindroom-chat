@@ -258,6 +258,13 @@ export type CacheStoreWriteLease = {
 
 const writeGenerationByRoom = new Map<string, number>();
 type RevocationListener = (roomId?: string) => void;
+const revocationVersions = new Map<string, number>();
+export const getCacheStoreRevocationVersion = (sessionId: string) =>
+  revocationVersions.get(sessionId) ?? 0;
+const notifyRevocation = (sessionId: string, roomId?: string) => {
+  revocationVersions.set(sessionId, getCacheStoreRevocationVersion(sessionId) + 1);
+  revocationListeners.get(sessionId)?.forEach((listener) => listener(roomId));
+};
 const revocationListeners = new Map<string, Set<RevocationListener>>();
 
 /** Synchronous notification after the affected write leases have been invalidated. */
@@ -299,19 +306,19 @@ export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): bool
 export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
   const key = roomLeaseKey(sessionId, roomId);
   writeGenerationByRoom.set(key, (writeGenerationByRoom.get(key) ?? 0) + 1);
-  revocationListeners.get(sessionId)?.forEach((listener) => listener(roomId));
+  notifyRevocation(sessionId, roomId);
 };
 
 export const revokeCacheStoreWrites = (sessionId: string): void => {
   writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
-  revocationListeners.get(sessionId)?.forEach((listener) => listener());
+  notifyRevocation(sessionId);
 };
 
 export const revokeAllCacheStoreWrites = (): void => {
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
+    notifyRevocation(sessionId);
   });
-  revocationListeners.forEach((listeners) => listeners.forEach((listener) => listener()));
 };
 
 /**
@@ -321,6 +328,7 @@ export const revokeAllCacheStoreWrites = (): void => {
 export const resetCacheStoreForTesting = (): void => {
   revokeAllCacheStoreWrites();
   revocationListeners.clear();
+  revocationVersions.clear();
   dbPromiseByName.clear();
   writeGenerationBySession.clear();
   writeGenerationByRoom.clear();

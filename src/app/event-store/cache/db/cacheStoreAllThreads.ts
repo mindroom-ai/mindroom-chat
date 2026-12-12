@@ -1,9 +1,11 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
 import type { ReplacementRevision } from '../../../matrix/eventRevision';
 import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
 import { isRecord } from '../../../lib/isRecord';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   captureCacheStoreWriteLease,
+  getCacheStoreRevocationVersion,
   isCacheStoreWriteLeaseCurrent,
   subscribeCacheStoreRevocation,
   type CacheStoreWriteLease,
@@ -23,6 +25,8 @@ export type AllThreadsPointer = {
   replyId?: string;
   titleId?: string;
   waitingIds?: string[];
+  editIds?: string[];
+  replyCount?: number;
   /** Wire sender and read facts only, never decrypted presentation. */
   senderId?: string;
   rootTs?: number;
@@ -100,6 +104,9 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
   const waitingIds = Array.isArray(raw.waitingIds)
     ? (raw.waitingIds as unknown[]).filter(isEventId).slice(0, 2)
     : [];
+  const editIds = Array.isArray(raw.editIds)
+    ? (raw.editIds as unknown[]).filter(isEventId).slice(0, 3)
+    : [];
   const pointer = {
     id,
     indexed,
@@ -107,6 +114,8 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     ...(isEventId(raw.replyId) && { replyId: raw.replyId }),
     ...(isEventId(raw.titleId) && { titleId: raw.titleId }),
     ...(waitingIds.length > 0 && { waitingIds }),
+    ...(editIds.length > 0 && { editIds }),
+    ...(isNonnegative(raw.replyCount) && { replyCount: raw.replyCount }),
     ...(isUserId(raw.senderId) && { senderId: raw.senderId }),
     ...(isNonnegative(raw.rootTs) && { rootTs: raw.rootTs }),
     ...(typeof raw.unread === 'boolean' && { unread: raw.unread }),
@@ -204,22 +213,34 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
 };
 
 export const allThreadsFactReferences = (
-  { id, replyId, titleId, waitingIds, presentation }: AllThreadsFact,
+  { id, replyId, titleId, waitingIds, editIds, presentation }: AllThreadsFact,
   has: (eventId: string) => boolean
 ) =>
   has(id) ||
   (!!replyId && has(replyId)) ||
   (!!titleId && has(titleId)) ||
   waitingIds?.some(has) === true ||
+  editIds?.some(has) === true ||
   (!!presentation?.rootEdit && has(presentation.rootEdit.eventId)) ||
   (!!presentation?.replyEdit && has(presentation.replyEdit.eventId)) ||
   (!!presentation?.title?.eventId && has(presentation.title.eventId)) ||
   (!!presentation?.title?.replacingEventId && has(presentation.title.replacingEventId));
 
-// Event removal must fence already captured checkpoint writes without revoking the engine's
-// independent room/history writers. The IDB removal then filters the same room record.
-const mutations = new Map<string, number>();
+// Removal revisions order reads and writes without revoking unrelated cache writers. A room
+// clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
+const roomFences = new Map<string, { lease: CacheStoreWriteLease; removed: Set<string>; version: number }>();
+const roomFence = (lease: CacheStoreWriteLease) => {
+  const key = JSON.stringify([lease.sessionId, lease.roomId]);
+  const current = roomFences.get(key);
+  if (current && isCacheStoreWriteLeaseCurrent(current.lease)) return current;
+  const next = { lease, removed: new Set<string>(), version: 0 };
+  if (isCacheStoreWriteLeaseCurrent(lease)) roomFences.set(key, next);
+  return next;
+};
+const versions = new Map<string, number>();
 const subscribers = new Map<string, Set<() => void>>();
+export const getAllThreadsRevision = (sessionId: string) =>
+  `${getCacheStoreRevocationVersion(sessionId)}:${versions.get(sessionId) ?? 0}`;
 export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () => void) => {
   const listeners = subscribers.get(sessionId) ?? new Set<() => void>();
   subscribers.set(sessionId, listeners);
@@ -231,23 +252,14 @@ export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () =>
     if (!listeners.size) subscribers.delete(sessionId);
   };
 };
-const mutationKey = (sessionId: string, roomId: string) => JSON.stringify([sessionId, roomId]);
 export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) => {
-  const key = mutationKey(sessionId, roomId);
-  return {
-    ...captureCacheStoreWriteLease(sessionId, roomId),
-    checkpointRevision: mutations.get(key) ?? 0,
-  };
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const fence = roomFence(lease);
+  return { ...lease, fence, version: fence.version };
 };
-export const countAllThreadsWriteLeaseRevocations = (
-  lease: ReturnType<typeof captureAllThreadsWriteLease>
-) =>
-  (mutations.get(mutationKey(lease.sessionId, lease.roomId!)) ?? 0) -
-  lease.checkpointRevision +
-  Number(!isCacheStoreWriteLeaseCurrent(lease));
-export const isAllThreadsWriteLeaseCurrent = (
-  lease: ReturnType<typeof captureAllThreadsWriteLease>
-) => countAllThreadsWriteLeaseRevocations(lease) === 0;
+
+const dependsOn = (fact: AllThreadsFact, ids: ReadonlySet<string>) =>
+  allThreadsFactReferences(fact, (id) => ids.has(id));
 
 /** Part of the existing event removal transaction, including removal of bundled relations. */
 export const removeAllThreadsFactsForEvents = (
@@ -259,8 +271,10 @@ export const removeAllThreadsFactsForEvents = (
   if (!ids.size) return;
   // Revoke at the transaction boundary. A write that already made it to IDB is scrubbed here;
   // a new reader under a fresh lease is ordered after this transaction.
-  const mutation = mutationKey(sessionId, roomId);
-  mutations.set(mutation, (mutations.get(mutation) ?? 0) + 1);
+  const fence = roomFence(captureCacheStoreWriteLease(sessionId, roomId));
+  ids.forEach((id) => fence.removed.add(id));
+  fence.version++;
+  versions.set(sessionId, (versions.get(sessionId) ?? 0) + 1);
   subscribers.get(sessionId)?.forEach((notify) => notify());
   const key = buildMetaKey(roomId, ALL_THREADS_CHECKPOINT_SCOPE);
   const get = meta.get(key);
@@ -268,7 +282,7 @@ export const removeAllThreadsFactsForEvents = (
     const row = get.result as CachedMetaRecord | undefined;
     if (row?.allThreads?.v !== 2 || !Array.isArray(row.allThreads.facts)) return;
     const facts = normalizeFacts(row.allThreads.facts, false).filter(
-      (fact) => !allThreadsFactReferences(fact, (id) => ids.has(id))
+      (fact) => !dependsOn(fact, ids)
     );
     if (!facts.length) meta.delete(key);
     else if (facts.length !== row.allThreads.facts.length)
@@ -295,11 +309,12 @@ export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: reado
       : undefined;
   };
   leases.forEach((lease, id) => {
-    if (!isRoomId(id) || !isAllThreadsWriteLeaseCurrent(lease)) return;
+    if (!isRoomId(id) || !isCacheStoreWriteLeaseCurrent(lease)) return;
     const row = read(id);
     if (!row) return;
     const encrypted = isEncryptedRoom(sessionId, id);
-    facts.set(id, normalizeFacts(row.facts, encrypted));
+    const valid = normalizeFacts(row.facts, encrypted).filter((fact) => !dependsOn(fact, lease.fence.removed));
+    if (valid.length) facts.set(id, valid);
     if (encrypted && Array.isArray(row.facts) && (row.facts as unknown[]).some(hasPlaintext))
       void scrubAllThreadsPlaintext(sessionId, id);
   });
@@ -354,8 +369,13 @@ export const saveAllThreadsFacts = (
 ) =>
   write(
     lease,
-    () => ({ v: 2, facts: normalizeFacts(facts, isEncryptedRoom(lease.sessionId, lease.roomId!)) }),
-    () => isAllThreadsWriteLeaseCurrent(lease) && (canWrite?.() ?? true)
+    () => ({
+      v: 2,
+      facts: normalizeFacts(facts, isEncryptedRoom(lease.sessionId, lease.roomId!)).filter(
+        (fact) => !dependsOn(fact, lease.fence.removed)
+      ),
+    }),
+    () => lease.version === lease.fence.version && (canWrite?.() ?? true)
   );
 
 export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: AllThreadsLocation) =>
@@ -381,4 +401,58 @@ export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string
     },
     lease
   ).catch((error: unknown) => reportCacheWriteError('allThreadsCheckpoint.scrub', error));
+};
+
+export type AllThreadsLocalEvents = {
+  root?: MatrixEvent;
+  reply?: MatrixEvent;
+  title?: MatrixEvent;
+  waiting?: MatrixEvent[];
+};
+
+/** One lease for the retained facts and their detached events, including while the view is parked. */
+export const createAllThreadsRoomSnapshot = (
+  lease: ReturnType<typeof captureAllThreadsWriteLease>,
+  facts: readonly AllThreadsFact[] = []
+) => {
+  const { fence, sessionId, roomId } = lease;
+  const rows = new Map(facts.map((fact) => [fact.id, { fact, local: undefined as AllThreadsLocalEvents | undefined }]));
+  let version = lease.version;
+  let saved: string | undefined = JSON.stringify(facts);
+  const current = () => isCacheStoreWriteLeaseCurrent(lease);
+  const affected = (local: AllThreadsLocalEvents) =>
+    [local.root, local.reply, local.title, ...(local.waiting ?? [])].some(
+      (event) => event && [event.getId(), event.replacingEvent()?.getId()].some((id) => id && fence.removed.has(id))
+    );
+  const read = () => {
+    if (!current()) rows.clear();
+    else if (version !== fence.version) {
+      version = fence.version;
+      rows.forEach(({ fact, local }, id) => {
+        if (dependsOn(fact, fence.removed)) rows.delete(id);
+        else if (local && affected(local)) rows.set(id, { fact, local: undefined });
+      });
+      saved = undefined;
+    }
+    return rows;
+  };
+  return {
+    read,
+    setLocal(id: string, local: AllThreadsLocalEvents) {
+      const row = read().get(id);
+      if (!row || affected(local)) return false;
+      row.local = local;
+      return true;
+    },
+    save(facts: readonly AllThreadsFact[], canWrite: () => boolean) {
+      if (!current() || !roomId || !canWrite()) return;
+      const valid = facts.filter((fact) => !dependsOn(fact, fence.removed));
+      const value = JSON.stringify(valid);
+      if (saved === value) return;
+      saved = value;
+      void saveAllThreadsFacts(captureAllThreadsWriteLease(sessionId, roomId), valid, canWrite).then((ok) => {
+        if (!ok && saved === value) saved = undefined;
+      });
+    },
+  };
 };

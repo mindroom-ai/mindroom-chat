@@ -17,6 +17,7 @@ import { getEffectiveThreadRootActivityTs } from './threadRouteUtils';
 import {
   getThreadPrimarySummaryText,
   resolveThreadPresentationSnapshot,
+  type ThreadPreviewEvidence,
 } from './threadPresentation';
 import {
   buildVisibleThreadParticipantMap,
@@ -55,7 +56,8 @@ type ThreadResolutionLike = {
 type BuildThreadRecordOptions = {
   room: Room;
   threadRootId: string;
-  threadRootEvent?: MatrixEvent;
+  threadRootEvent?: MatrixEvent | null;
+  evidence?: ThreadCardEvidence;
   /** Reuse the bundle if the caller already read it. */
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   summaryInfo?: ThreadSummaryInfo;
@@ -76,6 +78,19 @@ type BuildThreadRecordOptions = {
   isStreaming?: boolean;
   cacheCoverage?: ThreadCacheCoverage;
   absoluteIndex?: number;
+};
+
+export type ThreadCardEvidence = {
+  preview?: ThreadPreviewEvidence;
+  rootSender?: string;
+  indexed?: boolean;
+  replyCount?: number;
+  exactReplyCount?: number;
+  people?: readonly string[];
+  participants?: readonly string[];
+  repliers?: readonly string[];
+  unread?: boolean;
+  activity?: number;
 };
 
 export type ThreadRecordBuildStats = NonNullable<RoomReceiptLookup['stats']> & {
@@ -439,6 +454,7 @@ export const buildThreadRecord = ({
   fallbackParticipantIds,
   threadResolution,
   currentUserId,
+  evidence,
   scheduledStatus = EMPTY_THREAD_SCHEDULED_STATUS,
   isStreaming: providedIsStreaming,
   cacheCoverage,
@@ -454,7 +470,7 @@ export const buildThreadRecord = ({
   // change in place between updates through edits, decryption and redaction.
   const visibleReplyEvents = getPreferredVisibleThreadReplyEvents(thread);
   const resolvedThreadRootEvent =
-    threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId);
+    threadRootEvent === null ? undefined : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
     : false;
@@ -470,7 +486,9 @@ export const buildThreadRecord = ({
       ? undefined
       : Math.max(fallbackReplyCount ?? 0, fallbackMessageCount ?? 0);
   let recordReplyCount: number | undefined;
-  if (serverCounted) {
+  if (evidence?.exactReplyCount !== undefined) {
+    recordReplyCount = evidence.exactReplyCount;
+  } else if (serverCounted) {
     const serverReplyCount = getVisibleThreadMessageCount(thread, undefined, visibleReplyEvents);
     recordReplyCount = serverReplyCount > 0 || zeroReplyThreadRoot ? serverReplyCount : undefined;
   } else {
@@ -484,16 +502,17 @@ export const buildThreadRecord = ({
           )
         : undefined) ?? resolvedFallbackReplyCount;
   }
+  if (evidence?.replyCount !== undefined && evidence.exactReplyCount === undefined)
+    recordReplyCount = Math.max(recordReplyCount ?? 0, evidence.replyCount);
   const isKnownThreadRoot =
+    evidence?.indexed === true ||
     (typeof recordReplyCount === 'number' && (recordReplyCount > 0 || zeroReplyThreadRoot)) ||
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
   const preferredSummaryInfo = pickLatestThreadSummaryInfo(summaryInfo, fallbackSummaryInfo);
-  const replyParticipantIds = getThreadReplyParticipantIds(
-    room,
-    resolvedThreadRootEvent,
-    fallbackParticipantIds
-  );
+  const replyParticipantIds = getThreadReplyParticipantIds(room, resolvedThreadRootEvent, fallbackParticipantIds);
+  if (evidence?.repliers)
+    replyParticipantIds.splice(0, replyParticipantIds.length, ...collectThreadPeopleIds(undefined, [...replyParticipantIds, ...evidence.repliers]).slice(0, THREAD_PARTICIPANT_LIMIT));
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
   const presentation = resolveThreadPresentationSnapshot({
@@ -508,17 +527,18 @@ export const buildThreadRecord = ({
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
     fallbackLastSenderId,
-    fallbackMessageCount: serverCounted
+    fallbackMessageCount: serverCounted || evidence?.exactReplyCount !== undefined
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
+    evidence: evidence?.preview,
   });
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
-  const rootSenderId = resolvedThreadRootEvent?.getSender();
+  const rootSenderId = resolvedThreadRootEvent?.getSender() ?? evidence?.rootSender;
   const participantIds = collectThreadPeopleIds(undefined, [
     presentation.lastSenderId,
     ...getVisibleThreadParticipantIds(
@@ -528,6 +548,7 @@ export const buildThreadRecord = ({
       visibleReplyEvents
     ),
     ...(fallbackParticipantIds ?? []),
+    ...(evidence?.participants ?? []),
     rootSenderId,
   ]).slice(0, THREAD_PARTICIPANT_LIMIT);
   const resolvedScheduledTaskCount = scheduledStatus.scheduledTaskCount;
@@ -537,11 +558,11 @@ export const buildThreadRecord = ({
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
   const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId) ?? 0;
   const lastActivityTs =
-    Math.max(
+    evidence?.activity ?? (Math.max(
       liveLastActivityTs,
       fallbackLastActivityTs ?? 0,
       getEffectiveThreadRootActivityTs(resolvedThreadRootEvent)
-    ) || undefined;
+    ) || undefined);
   // An unread root counts toward the room's unread badge, so its thread is unread too.
   let isUnread = false;
   if (currentUserId) {
@@ -624,13 +645,14 @@ export const buildThreadRecord = ({
         ...(fallbackParticipantIds ?? []),
         presentation.lastSenderId,
         currentUserParticipated ? currentUserId : undefined,
+        ...(evidence?.people ?? []),
       ]),
     },
     status: {
       isKnownThreadRoot,
       replyCount: recordReplyCount ?? 0,
       ...getThreadResolutionStatus(threadResolution),
-      isUnread,
+      isUnread: evidence?.unread ?? isUnread,
       isStreaming,
       hasPendingSend,
       hasFailedSend,

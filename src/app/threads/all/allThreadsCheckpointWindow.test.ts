@@ -35,12 +35,7 @@ const open = () => {
       SESSION,
       new Map([[ROOM, room]]),
       [{ roomId: ROOM, rootId: '$bench', offset: -8 }],
-      new Map([
-        [
-          ROOM,
-          new Map([['$bench', { id: '$bench', indexed: false, activity: 100, replyId: '$reply' }]]),
-        ],
-      ])
+      () => [{ id: '$bench', indexed: false, activity: 100, replyId: '$reply' }]
     );
   return { room, read };
 };
