@@ -1,20 +1,28 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import i18next, { createInstance } from 'i18next';
 import { Provider, createStore } from 'jotai';
 import { createClient, MatrixEvent, Room, type IContent } from 'matrix-js-sdk';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
+import {
+  clearThreadSummarySharedState,
+  forgetRedactedThreadSummaries,
+  storeThreadSummaryInState,
+} from '../event-store/threads/threadSummaryState';
 import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
+import { putSession, removeSession } from '../matrix/session/sessions';
 import { tourAtom } from '../navigation/tourState';
 import {
   buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteSource } from './commandPaletteItems';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
@@ -132,4 +140,75 @@ it('keeps Arabic tool count isolates while revealing a control in thread prose',
   );
   const count = new Intl.NumberFormat('ar').format(1);
   expect(screen.getByRole('option').textContent).toContain(`🔧 ⁨${count}⁩ أداة · Item<U+202E>.txt`);
+});
+
+it('matches a title published after opening an ID-only encrypted visit', () => {
+  const userId = client.getSafeUserId();
+  const room = new Room('!history:example.org', client, userId);
+  room.updateMyMembership('join');
+  vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+  client.store.storeRoom(room);
+  const { roomId } = room;
+  const threadId = '$missing-root';
+  const store = createStore();
+  store.set(makeRecentThreadsAtom(userId), { type: 'BUMP', roomId, threadId });
+  const { sessionId } = putSession({
+    baseUrl: client.baseUrl,
+    userId,
+    deviceId: 'test-device',
+    accessToken: 'test-token',
+  });
+  const Palette = () => (
+    <CommandPalette
+      initialTab="threads"
+      requestClose={vi.fn()}
+      source={useCommandPaletteSource()}
+      useMessages={() => ({
+        status: 'idle',
+        items: [],
+        encryptedRooms: true,
+        openSearchPage: vi.fn(),
+      })}
+      usePeople={() => ({ status: 'idle', items: [] })}
+    />
+  );
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  try {
+    render(
+      <Provider store={store}>
+        <MemoryRouter>
+          <Palette />
+        </MemoryRouter>
+      </Provider>
+    );
+    const option = () => screen.queryByRole('option');
+    expect(option()?.textContent).toContain('Encrypted thread');
+
+    const title = 'Recovering the observatory';
+    const summary = { summaryText: title, eventId: '$title' };
+    act(() => {
+      storeThreadSummaryInState('another-session', roomId, threadId, summary);
+    });
+    expect(option()?.textContent).toContain('Encrypted thread');
+    act(() => {
+      storeThreadSummaryInState(sessionId, roomId, threadId, summary);
+    });
+    expect(option()?.textContent).toContain(title);
+
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'no match' } });
+    expect(option()).toBeNull();
+    fireEvent.change(input, { target: { value: title } });
+    expect(option()?.querySelector('mark')?.textContent).toBe(title);
+    act(() => forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$title'])));
+    expect(option()).toBeNull();
+  } finally {
+    cleanup();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    store.set(makeRecentThreadsAtom(userId), { type: 'REMOVE', roomId, threadId });
+    client.store.removeRoom(roomId);
+    removeSession(sessionId);
+    clearThreadSummarySharedState();
+  }
 });
