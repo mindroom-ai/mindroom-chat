@@ -132,10 +132,11 @@ it.each([false, true])(
   }
 );
 
-it('does not move the approval receipt boundary back to the unread text in a limited sync', async () => {
+it('keeps the approval boundary across a limited sync and a later edit to earlier text', async () => {
   const fact = await captureApproval(true);
   const partial = setup();
-  await partial.addLiveEvents([ownRoot(), text()], { addToState: false, fromCache: true });
+  const replay = text();
+  await partial.addLiveEvents([ownRoot(), replay], { addToState: false, fromCache: true });
   partial
     .getThread('$root')!
     .getUnfilteredTimelineSet()
@@ -144,11 +145,26 @@ it('does not move the approval receipt boundary back to the unread text in a lim
   const live = liveEntry(partial);
   expect(live.isUnread).toBe(true);
   const saved = createCheckpointRoomReader(partial, ME)(fact, live).next!.fact;
-  const cold = setup();
-  readThrough(cold, 200);
-  expect.soft(createCheckpointRoomReader(cold, ME)(saved).entry?.isUnread).toBe(true);
-  readThrough(cold, 300);
-  expect(createCheckpointRoomReader(cold, ME)(saved).entry?.isUnread).toBe(false);
+
+  readThrough(partial, 200);
+  replay.makeReplaced(
+    reply('$edit', 400, '* Water the thyme', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$text' },
+      'm.new_content': { msgtype: 'm.text', body: 'Water the thyme' },
+    })
+  );
+  const edited = liveEntry(partial);
+  expect(edited.isUnread).toBe(false);
+  expect(edited.threadRecord.presentation.latestReplyTs).toBe(400);
+  const refreshed = createCheckpointRoomReader(partial, ME)(saved, edited);
+  expect.soft(refreshed.entry?.isUnread).toBe(true);
+  for (const row of [saved, refreshed.next!.fact]) {
+    const cold = setup();
+    readThrough(cold, 200);
+    expect.soft(createCheckpointRoomReader(cold, ME)(row).entry?.isUnread).toBe(true);
+    readThrough(cold, 300);
+    expect(createCheckpointRoomReader(cold, ME)(row).entry?.isUnread).toBe(false);
+  }
 });
 
 it.each([false, true])(
