@@ -72,6 +72,8 @@ import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk'
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { MINDROOM_THREAD_TAGS_EVENT, RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { StateEvent } from '../../matrix/types/room';
+import * as meta from '../../event-store/cache/db/cacheStoreMeta';
+import * as detached from '../../matrix/client/detachedEventDecryption';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import * as windowReader from './allThreadsCheckpointWindow';
 import * as checkpointModel from './allThreadsCheckpointModel';
@@ -210,6 +212,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     frames,
     roomById,
     scrollMemory,
+    entries: () => projected,
     entry: (roomId: string) => projected.find((entry) => entry.roomId === roomId),
     invalidate: (roomId: string) => invalidate?.(roomById.get(roomId)!),
     reportViewport: (s: ScrollAnchorSnapshot, departing?: boolean) =>
@@ -805,20 +808,6 @@ it('keeps the last viewport across a quick tap, Back without scrolling, and cold
   expect(cold.scrollMemory.get('all')).toEqual(position);
 });
 
-it('settles the initial handoff when optional viewport hydration rejects', async () => {
-  await save(ORCHARD, 'Orchard bench');
-  await saveLocation({
-    scrollTop: 600,
-    anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 12 }],
-  });
-  const read = vi
-    .spyOn(windowReader, 'readCheckpointWindow')
-    .mockRejectedValueOnce(new Error('IDB read failed'));
-  render(setup().page(false));
-  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('empty'));
-  expect(read).toHaveBeenCalledOnce();
-});
-
 const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
   const event = new MatrixEvent({
     room_id: room.roomId,
@@ -831,6 +820,70 @@ const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
   return liveEntry(room, event);
 };
+
+it.each(['catalogue', 'viewport'])(
+  'keeps the last good checkpoint through a failed %s read and another offline restart',
+  async (failure) => {
+    await save(ORCHARD, 'Orchard bench');
+    await saveLocation({
+      scrollTop: 600,
+      anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 12 }],
+    });
+    const error = new Error('IDB read failed');
+    if (failure === 'viewport') vi.spyOn(windowReader, 'readCheckpointWindow').mockRejectedValueOnce(error);
+    else vi.spyOn(meta, 'readMetaRecords').mockRejectedValueOnce(error);
+    const warm = setup();
+    const live = liveBench(warm.roomById.get(ORCHARD)!, '$gate', 'Garden gate');
+    const view = render(warm.page(false, [live]));
+    await screen.findByText(/Garden gate/);
+    if (failure === 'viewport') {
+      expect.soft(warm.entries()).toHaveLength(2);
+      expect.soft(warm.scrollMemory.get('all')?.scrollTop).toBe(600);
+    } else warm.reportViewport({ scrollTop: 0, anchors: [{ key: live.key, offset: 0 }] });
+    view.unmount();
+    expect.soft(await savedIds(ORCHARD)).toEqual(failure === 'viewport' ? ['$gate', '$root'] : ['$root']);
+    const cold = setup();
+    render(cold.page(false));
+    await screen.findByText(/Orchard bench/);
+    expect(cold.scrollMemory.get('all')?.scrollTop).toBe(600);
+  }
+);
+
+it('starts live discovery while a cold catalogue read is blocked', async () => {
+  const client = setup();
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
+  const fetch = vi.spyOn(client.roomById.get(ORCHARD)!, 'fetchRoomThreads').mockResolvedValue(undefined);
+  renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), { wrapper: controllerWrapper(client) });
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+});
+
+it('keeps all 5001 live cards but saves the latest visible oldest card and position', async () => {
+  const warm = setup();
+  const first = liveBench(warm.roomById.get(ORCHARD)!);
+  const live = Array.from({ length: 5001 }, (_, i) => ({
+    ...first,
+    threadRootId: `$item${i}`,
+    key: getCrossRoomThreadIndexKey(ORCHARD, `$item${i}`),
+    lastActivityTs: i + 10,
+  }));
+  const view = render(warm.page(false, live));
+  await waitFor(() => expect(warm.entries()).toHaveLength(5001));
+  const position = (i: number) => ({ scrollTop: 600, anchors: [{ key: live[i]!.key, offset: 12 }] });
+  act(() => warm.reportViewport(position(1)));
+  view.rerender(warm.page(false, [...live]));
+  expect(warm.entries()).toHaveLength(5001);
+  act(() => warm.reportViewport(position(0), true));
+  view.unmount();
+  const ids = await savedIds(ORCHARD);
+  expect(ids).toHaveLength(5000);
+  expect.soft(ids?.includes('$item0')).toBe(true);
+  expect.soft(ids?.includes('$item1')).toBe(false);
+  const cold = setup();
+  render(cold.page(false));
+  await waitFor(() => expect(cold.entries()).toHaveLength(5000));
+  expect(cold.scrollMemory.get('all')).toEqual(position(0));
+  expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
+}, 15000);
 
 it('refreshes sender labels and capture only in the room whose members loaded', async () => {
   const { mx, page, entry, roomById } = setup(false, '', true);
@@ -1934,7 +1987,8 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
     const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
       if (event.getId() === first || mode !== 'missing keys') giveKey(event);
     });
-    const { rerender } = render(page(false));
+    const release = vi.spyOn(detached, 'releaseDetachedDecryptionsOnAbort');
+    const { rerender, unmount } = render(page(false));
     if (mode === 'unfiltered') {
       await waitFor(() =>
         expect(screen.getByRole('status').textContent).toContain('Orchard bench')
@@ -1961,6 +2015,10 @@ it.each(['offline root', 'offline reply', 'offline title', 'missing keys', 'unfi
       expect(screen.getByRole('status').textContent).toBe(key);
     }
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
+    unmount();
+    expect(release.mock.calls.some(([, copies, signal]) =>
+      signal.aborted && copies.some((event) => event.getId() === first)
+    )).toBe(true);
   }
 );
 
