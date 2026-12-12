@@ -2,7 +2,10 @@ import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isClientClosed } from '../../matrix/client/closeClient';
-import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import {
+  hasActiveRoomMindroomAgent,
+  isTrustedMindroomAgent,
+} from '../../matrix/protocol/agentTrustStore';
 import { readEncryptedFile } from '../../matrix/protocol/encryptedFile';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
@@ -30,6 +33,7 @@ export async function sendForward(
     targetRoomId,
     targetThreadRootId,
     note,
+    allowAgentTrigger,
     uploadLimit,
     getActiveClient,
     signal,
@@ -38,6 +42,7 @@ export async function sendForward(
     targetRoomId: string;
     targetThreadRootId?: string;
     note?: string;
+    allowAgentTrigger?: boolean;
     uploadLimit?: number;
     getActiveClient: () => MatrixClient | undefined;
     signal?: AbortSignal;
@@ -62,6 +67,8 @@ export async function sendForward(
     if (sourceEncrypted && source.kind === 'text') throw new ForwardError('encryptedText');
     const target = mx.getRoom(targetRoomId);
     if (!isForwardTarget(target, userId)) throw new ForwardError('invalidTarget');
+    if (allowAgentTrigger !== true && hasActiveRoomMindroomAgent(target))
+      throw new ForwardError('agentConfirmationRequired');
     if (targetThreadRootId) {
       if (!isConfirmedMatrixEventId(targetThreadRootId)) throw new ForwardError('invalidTarget');
       const thread = target.getThread(targetThreadRootId);
@@ -82,6 +89,13 @@ export async function sendForward(
   inFlight.set(mx, pending);
   try {
     let current = validate();
+    // An agent who hasn't spoken recently may be missing from a lazy-loaded member list.
+    if (!current.target.membersLoaded()) {
+      const { target } = current;
+      await target.loadMembersIfNeeded();
+      current = validate();
+      if (current.target !== target) throw new ForwardError('invalidTarget');
+    }
     const txnId = mx.makeTxnId();
     let content = buildForwardContent(current.source, { ...current, note });
     if (current.source.kind === 'media') {

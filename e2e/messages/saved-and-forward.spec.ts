@@ -245,9 +245,9 @@ test('forwards cleanly to a cold room thread, a room timeline, and a DM', async 
     );
     expect(content).toEqual({
       msgtype: 'm.text',
-      body: note ? `${note}\n\n> ${REPLY}` : REPLY,
+      body: note ? `${note}\n\n> ${REPLY}` : `> ${REPLY}`,
       format: 'org.matrix.custom.html',
-      formatted_body: `${note ? '<p>Delivery &amp; dispatch</p><hr>' : ''}<p>${REPLY}</p>`,
+      formatted_body: `${note ? '<p>Delivery &amp; dispatch</p>' : ''}<blockquote><p>${REPLY}</p></blockquote>`,
       'm.mentions': {},
       'io.mindroom.exact_mentions': true,
       ...(threadId && {

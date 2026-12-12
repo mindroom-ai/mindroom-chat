@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { MatrixEvent, MatrixEventEvent, Room, type IEvent, type Thread } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomMemberEvent,
+  type IEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { flushSync } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 import { ForwardMessageDialog } from './ForwardMessageDialog';
 import { sendForward } from './sendForward';
 
@@ -27,6 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(loadRoomThreads).mockClear();
   vi.mocked(sendForward).mockReset();
+  setKnownMindroomAgents(viewerId, new Set());
 });
 
 function setup(encrypted = false, liveEvent?: MatrixEvent) {
@@ -46,6 +55,7 @@ function setup(encrypted = false, liveEvent?: MatrixEvent) {
     ]);
     vi.spyOn(target, 'getMyMembership').mockReturnValue('join');
     vi.spyOn(target, 'hasEncryptionStateEvent').mockReturnValue(index === 1);
+    vi.spyOn(target, 'loadMembersIfNeeded').mockReturnValue(new Promise(() => undefined));
     return target;
   });
   vi.spyOn(targets[1]!, 'getThreads').mockReturnValue([
@@ -69,6 +79,102 @@ function setup(encrypted = false, liveEvent?: MatrixEvent) {
   );
   return { mx, event, onClose, unmount };
 }
+
+const agentConfirmationLabel = 'Allow agents in this destination to respond';
+
+function changeMembership(
+  mx: ReturnType<typeof makeUiRoom>['mx'],
+  room: Room,
+  id: string,
+  membership: 'join' | 'leave'
+) {
+  const event = new MatrixEvent({
+    room_id: room.roomId,
+    sender: id,
+    state_key: id,
+    type: 'm.room.member',
+    content: { membership },
+  });
+  act(() => {
+    const previous = room.getMember(id)?.membership;
+    room.currentState.setStateEvents([event]);
+    mx.emit(RoomMemberEvent.Membership, event, room.getMember(id)!, previous);
+  });
+}
+
+it('shows a quoted preview and lets ordinary destinations send without confirmation', async () => {
+  const { mx, onClose } = setup();
+  expect(screen.getByLabelText('Message to forward').textContent).toBe('> Forward me');
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  vi.mocked(sendForward).mockResolvedValue('$forwarded');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+  expect(sendForward).toHaveBeenCalledWith(
+    mx,
+    expect.objectContaining({ targetRoomId: '!plain', allowAgentTrigger: false })
+  );
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('requires informed opt-in per destination and thread, and resets it when an agent leaves', async () => {
+  const { mx } = setup();
+  const room = mx.getRoom('!encrypted')!;
+  changeMembership(mx, room, agentId, 'join');
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+  const chooseRoom = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const checkbox = () =>
+    screen.getByRole<HTMLInputElement>('checkbox', { name: agentConfirmationLabel });
+  const expectConfirmationRequired = () => {
+    expect(checkbox().checked).toBe(false);
+    expect(send.disabled).toBe(true);
+  };
+  chooseRoom('Secure chat');
+  expectConfirmationRequired();
+  expect(screen.getByText(/AI agent in this destination may automatically reply/)).toBeTruthy();
+  fireEvent.click(send);
+  expect(sendForward).not.toHaveBeenCalled();
+  fireEvent.click(checkbox());
+  expect(send.disabled).toBe(false);
+  chooseRoom('Plain room');
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  chooseRoom('Secure chat');
+  expectConfirmationRequired();
+  fireEvent.click(checkbox());
+  fireEvent.change(screen.getByRole('combobox', { name: 'Send to' }), {
+    target: { value: '$root' },
+  });
+  expectConfirmationRequired();
+  fireEvent.click(checkbox());
+  changeMembership(mx, room, agentId, 'leave');
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(send.disabled).toBe(false);
+  changeMembership(mx, room, agentId, 'join');
+  expectConfirmationRequired();
+  fireEvent.click(checkbox());
+  vi.mocked(sendForward).mockResolvedValue('$forwarded');
+  await act(async () => fireEvent.click(send));
+  expect(sendForward).toHaveBeenCalledWith(
+    mx,
+    expect.objectContaining({
+      targetRoomId: '!encrypted',
+      targetThreadRootId: '$root',
+      allowAgentTrigger: true,
+    })
+  );
+});
+
+it('refreshes consent when a member becomes a trusted agent', () => {
+  const { mx } = setup();
+  const member = '@research:example.org';
+  changeMembership(mx, mx.getRoom('!plain')!, member, 'join');
+  fireEvent.click(screen.getByRole('button', { name: 'Plain room' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  act(() => setKnownMindroomAgents(viewerId, new Set([member])));
+  expect(
+    screen.getByRole<HTMLInputElement>('checkbox', { name: agentConfirmationLabel }).checked
+  ).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+});
 
 it('explains why encrypted text cannot be sent even after selecting an encrypted room', () => {
   setup(true);

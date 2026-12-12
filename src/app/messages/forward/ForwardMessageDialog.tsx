@@ -1,17 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { Avatar, Box, Button, Icon, Icons, Input, Text } from 'folds';
+import { Avatar, Box, Button, Checkbox, Icon, Icons, Input, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
+import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
 import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
-import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import {
+  hasActiveRoomMindroomAgent,
+  isTrustedMindroomAgent,
+} from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -78,6 +83,8 @@ export function ForwardMessageDialog({
   const [roomId, setRoomId] = useState<string>();
   const [threadId, setThreadId] = useState('');
   const [note, setNote] = useState('');
+  const [agentConsent, setAgentConsent] = useState<{ room: Room; threadId: string }>();
+  const agentDisclosureId = useId();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const attempt = useRef<AbortController>(undefined);
@@ -133,6 +140,13 @@ export function ForwardMessageDialog({
     [mx, roomIds, dmIds, sourceEncrypted, query]
   );
   const selected = filtered.find((target) => target.room.roomId === roomId);
+  const targetRoom = selected?.room;
+  const members = useRoomMembers(mx, targetRoom?.roomId);
+  useAgentTrustVersion(targetRoom?.roomId, mx);
+  const agentRoom = hasActiveRoomMindroomAgent(targetRoom, members) ? targetRoom : undefined;
+  const allowAgentTrigger =
+    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
+  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
   const selectRoom = (id?: string) => {
     setRoomId(id);
     setThreadId('');
@@ -141,8 +155,7 @@ export function ForwardMessageDialog({
   if (roomId && !selected) selectRoom();
   const [threadRevision, setThreadRevision] = useState(0);
   useEffect(() => {
-    if (!selected?.room || selected.blockedReason) return undefined;
-    const targetRoom = selected.room;
+    if (!targetRoom || selected?.blockedReason) return undefined;
     const controller = new AbortController();
     const refresh = () => {
       if (!controller.signal.aborted) setThreadRevision((value) => value + 1);
@@ -164,14 +177,16 @@ export function ForwardMessageDialog({
       clearTimeout(decryptedBump);
       mx.removeListener?.(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [mx, selected?.room, selected?.blockedReason]);
+  }, [mx, targetRoom, selected?.blockedReason]);
   const threads = useMemo(() => {
     void threadRevision;
     return selected ? getForwardThreads(selected.room) : undefined;
   }, [selected, threadRevision]);
   const unavailableThread = !!threadId && !threads?.some(({ id }) => id === threadId);
   const sendTarget =
-    !warning && !unavailableThread && selected && !selected.blockedReason ? selected : undefined;
+    !warning && !unavailableThread && !selected?.blockedReason && (!agentRoom || allowAgentTrigger)
+      ? selected
+      : undefined;
   const send = async () => {
     if (attempt.current || !sendTarget) return;
     const controller = new AbortController();
@@ -184,6 +199,7 @@ export function ForwardMessageDialog({
         targetRoomId: sendTarget.room.roomId,
         targetThreadRootId: threadId || undefined,
         note,
+        allowAgentTrigger,
         uploadLimit: mediaConfig['m.upload.size'],
         getActiveClient: () => active.current,
         signal: controller.signal,
@@ -322,6 +338,29 @@ export function ForwardMessageDialog({
             disabled={sending}
             onChange={(e) => setNote(e.target.value)}
           />
+          {agentRoom && (
+            <Box direction="Column" gap="100">
+              <Text id={agentDisclosureId} size="T200">
+                {strings.agentDisclosure}
+              </Text>
+              <Box as="label" alignItems="Center" gap="200">
+                <Checkbox
+                  variant="Primary"
+                  size="200"
+                  checked={allowAgentTrigger}
+                  disabled={sending}
+                  aria-describedby={agentDisclosureId}
+                  readOnly
+                  onClick={() =>
+                    setAgentConsent(allowAgentTrigger ? undefined : { room: agentRoom, threadId })
+                  }
+                />
+                <Text as="span" size="T200">
+                  {strings.allowAgentTrigger}
+                </Text>
+              </Box>
+            </Box>
+          )}
           {error && (
             <Text size="T200" role="alert" className={css.Warning}>
               {error}

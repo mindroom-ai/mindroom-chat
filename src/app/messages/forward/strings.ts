@@ -14,6 +14,10 @@ export const forwardStrings = {
   timeline: 'Room timeline',
   untitledThread: 'Untitled thread',
   note: 'Add a note (optional)',
+  agentDisclosure: 'An AI agent in this destination may automatically reply to forwarded messages.',
+  allowAgentTrigger: 'Allow agents in this destination to respond',
+  agentConfirmationRequired:
+    'Confirm that agents may respond before forwarding to this destination.',
   send: 'Send',
   sending: 'Sending…',
   encrypted_to_plaintext: 'Messages from an encrypted room can only go to an encrypted room.',

@@ -205,6 +205,9 @@ const escapeNote = (note: string): string =>
     .replaceAll('>', '&gt;')
     .replace(/\r\n?|\n/g, '<br>');
 
+const quoteText = (body: string): string => `> ${body.replace(/\r\n|[\r\n\u2028\u2029]/g, '$&> ')}`;
+const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
+
 function stripReply(content: Record<string, unknown>, hasReply?: boolean): string {
   const body = text(content.body);
   const hasMxReply =
@@ -314,15 +317,17 @@ export function buildForwardContent(
       }
       if (!body.trim()) throw new ForwardError('noShareableText');
     }
-    content.body = caption ? `${caption}\n\n${body.replace(/^/gm, '> ')}` : body;
+    const quoted = quoteText(body);
+    // Forward is not the command composer. Treat command-like tokens in a note as literal too.
+    const quoteNote = /(?:^|\s)[!/](?=\S|$)/.test(caption);
+    content.body = caption ? `${quoteNote ? quoteText(caption) : caption}\n\n${quoted}` : quoted;
     // A sidecar is forwarded as text, never as its original file or nested content.
     if (html && !source.longText) {
       const formatted = sanitizeComposedHtml(html);
       if (formatted) {
         content.format = 'org.matrix.custom.html';
-        content.formatted_body = caption
-          ? `<p>${escapeNote(caption)}</p><hr>${formatted}`
-          : formatted;
+        const noteHtml = caption ? `<p>${escapeNote(caption)}</p>` : '';
+        content.formatted_body = `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted)}`;
       }
     }
   }

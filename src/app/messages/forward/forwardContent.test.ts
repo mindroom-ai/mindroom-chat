@@ -14,8 +14,36 @@ import {
 
 const plain = { sourceEncrypted: false };
 const noMentions = { 'm.mentions': {}, 'io.mindroom.exact_mentions': true };
+const quotedLines = (body: string) => `> ${body.replace(/\r?\n/g, '$&> ')}`;
 const get = (fields: Record<string, unknown>) =>
   getForwardSource(makeUiRoom().room, makeUiEvent({}, fields));
+
+it.each([
+  ['m.text', '/cancel_job all'],
+  ['m.text', '!schedule tomorrow'],
+  ['m.notice', '!cancel_job all'],
+  ['m.emote', '/goal finish this'],
+  ['m.text', '🎤 /cancel_job all'],
+])('quotes a forwarded %s that looks like a command: %s', (msgtype, body) => {
+  const source = get({ content: { msgtype, body } })!;
+  expect(buildForwardContent(source, plain).body).toBe(`> ${body}`);
+});
+
+it('quotes a command-shaped note as well as the forwarded text and preserves CRLF', () => {
+  const source = get({
+    content: {
+      msgtype: 'm.text',
+      body: '\r\nForward me\r\nSecond line',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>Forward me<br>Second line</p>',
+    },
+  })!;
+  expect(buildForwardContent(source, { ...plain, note: '!answer yes' })).toMatchObject({
+    body: '> !answer yes\n\n> \r\n> Forward me\r\n> Second line',
+    formatted_body:
+      '<blockquote><p>!answer yes</p></blockquote><blockquote><p>Forward me<br />Second line</p></blockquote>',
+  });
+});
 
 it('resolves the latest readable edit and forwards only cleaned content with an escaped single-event note', () => {
   const { room } = makeUiRoom();
@@ -53,7 +81,7 @@ it('resolves the latest readable edit and forwards only cleaned content with an 
     msgtype: 'm.text',
     body: 'a < b & c\n\n> Edited',
     format: 'org.matrix.custom.html',
-    formatted_body: '<p>a &lt; b &amp; c</p><hr><p><b>Edited</b></p>',
+    formatted_body: '<p>a &lt; b &amp; c</p><blockquote><p><b>Edited</b></p></blockquote>',
     ...noMentions,
   });
   expect(latest['m.mentions']).toEqual({ room: true });
@@ -76,13 +104,17 @@ it.each([
   const source = get({
     content: { msgtype: 'm.text', body, ...(relation && { 'm.relates_to': relation }) },
   })!;
-  expect(buildForwardContent(source, plain).body).toBe(body);
+  expect(buildForwardContent(source, plain).body).toBe(
+    ['> > <button>Continue</button>', '> ', '> Next'].join(newline)
+  );
 });
 
 it('preserves reply-shaped quotations without a reply relation or mx-reply block', () => {
   const body = '> <@alice:example.org> Quoted message\r\n\r\nMy text';
   const source = get({ content: { msgtype: 'm.text', body } })!;
-  expect(buildForwardContent(source, plain).body).toBe(body);
+  expect(buildForwardContent(source, plain).body).toBe(
+    '> > <@alice:example.org> Quoted message\r\n> \r\n> My text'
+  );
 });
 
 it('strips an edited reply fallback when only the original event has the reply relation', () => {
@@ -116,7 +148,7 @@ it('strips an edited reply fallback when only the original event has the reply r
     )
   );
   const source = getForwardSource(room, event)!;
-  expect(buildForwardContent(source, plain).body).toBe('Edited reply');
+  expect(buildForwardContent(source, plain).body).toBe('> Edited reply');
 });
 
 it.each(['LF', 'CRLF'])('strips an attributable plain-text reply fallback with %s', (ending) => {
@@ -129,7 +161,7 @@ it.each(['LF', 'CRLF'])('strips an attributable plain-text reply fallback with %
   })!;
   expect(buildForwardContent(source, plain)).toEqual({
     msgtype: 'm.text',
-    body: 'My reply',
+    body: '> My reply',
     ...noMentions,
   });
 });
@@ -143,8 +175,11 @@ it.each([false, true])('preserves authored thread quotations (formatted: %s)', (
   })!;
   expect(buildForwardContent(source, plain)).toEqual({
     msgtype: 'm.text',
-    body,
-    ...formatting,
+    body: '> > Proposed deadline\r\n> \r\n> I agree',
+    ...(formatted && {
+      format: 'org.matrix.custom.html',
+      formatted_body: `<blockquote>${html}</blockquote>`,
+    }),
     ...noMentions,
   });
 });
@@ -166,9 +201,9 @@ it.each([
     })!;
     expect(buildForwardContent(source, plain)).toEqual({
       msgtype: 'm.text',
-      body: 'I agree',
+      body: '> I agree',
       format: 'org.matrix.custom.html',
-      formatted_body: '<p>I agree</p>',
+      formatted_body: '<blockquote><p>I agree</p></blockquote>',
       ...noMentions,
     });
   }
@@ -187,7 +222,7 @@ it('strips internal reasoning and tool markers from both text and HTML', () => {
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
-    body: 'Here is the result.',
+    body: '> Here is the result.',
     ...noMentions,
   });
 });
@@ -205,8 +240,8 @@ it.each([
     },
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
-    body: ' final',
-    formatted_body: '<p>final</p>',
+    body: '>  final',
+    formatted_body: '<blockquote><p>final</p></blockquote>',
   });
 });
 
@@ -228,8 +263,8 @@ it.each([
     },
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
-    body: 'Final answer',
-    formatted_body: '<p>Final answer</p>',
+    body: '> Final answer',
+    formatted_body: '<blockquote><p>Final answer</p></blockquote>',
   });
 });
 
@@ -244,7 +279,7 @@ it('forwards the answer when a valid tool row precedes an unclosed reasoning tai
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
-    body: 'Final answer',
+    body: '> Final answer',
     ...noMentions,
   });
 });
@@ -267,8 +302,8 @@ it.each([
     content: { msgtype: 'm.text', body, format: 'org.matrix.custom.html', formatted_body },
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toMatchObject({
-    body,
-    formatted_body,
+    body: quotedLines(body),
+    formatted_body: `<blockquote>${formatted_body}</blockquote>`,
   });
 });
 
@@ -279,7 +314,7 @@ it.each([
   ['<think />Private draft</think>Final answer', 'Final answer'],
 ])('does not expose private plain-text blocks or drop surrounding prose: %s', (body, expected) => {
   const source = get({ content: { msgtype: 'm.text', body } })!;
-  expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(expected);
+  expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(`> ${expected}`);
 });
 
 it.each([
@@ -290,7 +325,7 @@ it.each([
   '<think-tank>visible</think> final',
 ])('preserves visible tag examples in plain text: %j', (body) => {
   const source = get({ content: { msgtype: 'm.text', body } })!;
-  expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(body);
+  expect(buildForwardContent(source, { ...plain, toolRows: true }).body).toBe(quotedLines(body));
 });
 
 it.each([false, true])(
@@ -335,7 +370,11 @@ it.each(Object.entries(backendBodies))(
     const forward = () => buildForwardContent(source, { ...plain, toolRows: true });
     const cleanedBody = cleanedBackendBodies[name as keyof typeof backendBodies];
     if (cleanedBody !== undefined) {
-      expect(forward()).toEqual({ msgtype: 'm.text', body: cleanedBody, ...noMentions });
+      expect(forward()).toEqual({
+        msgtype: 'm.text',
+        body: quotedLines(cleanedBody),
+        ...noMentions,
+      });
     } else {
       // Ambiguous fixtures include literal examples that would be corrupted by guessing.
       expect(forward).toThrow(
@@ -367,9 +406,9 @@ it('keeps ordinary formatted prose containing a wrench', () => {
   })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
-    body,
+    body: `> ${body}`,
     format: 'org.matrix.custom.html',
-    formatted_body,
+    formatted_body: `<blockquote>${formatted_body}</blockquote>`,
     ...noMentions,
   });
 });
@@ -386,7 +425,7 @@ it('treats a file sidecar as text and never forwards its JSON envelope or encryp
   expect(() => buildForwardContent(source, plain)).toThrow('longTextUnavailable');
   expect(buildForwardContent(source, { ...plain, hydrated: { body: 'whole message' } })).toEqual({
     msgtype: 'm.text',
-    body: 'whole message',
+    body: '> whole message',
     ...noMentions,
   });
   expect(() =>

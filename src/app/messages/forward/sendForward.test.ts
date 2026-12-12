@@ -1,6 +1,6 @@
 import { MatrixEvent, Room, type Thread } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
+import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 import { ForwardError } from './forwardContent';
 import { forwardMedia } from './forwardMedia';
 import { sendForward } from './sendForward';
@@ -17,6 +17,7 @@ function setup(
   const { mx, room: source } = makeUiRoom();
   vi.spyOn(mx, 'isLoggedIn').mockReturnValue(true);
   const destination = new Room('!destination:example.org', mx, viewerId);
+  const membersLoaded = vi.spyOn(destination, 'membersLoaded').mockReturnValue(true);
   const membership = vi.spyOn(destination, 'getMyMembership').mockReturnValue('join');
   vi.spyOn(source, 'getMyMembership').mockReturnValue('join');
   vi.spyOn(mx, 'getRoom').mockImplementation((id) =>
@@ -31,6 +32,16 @@ function setup(
   const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$forwarded' });
   const txn = vi.spyOn(mx, 'makeTxnId').mockReturnValue('forward-txn');
   const args = { sourceEvent: event, targetRoomId: destination.roomId, getActiveClient: () => mx };
+  const addAgent = () =>
+    destination.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: destination.roomId,
+        type: 'm.room.member',
+        state_key: agentId,
+        sender: agentId,
+        content: { membership: 'join' },
+      }),
+    ]);
   const reject = (state: 'm.room.power_levels' | 'm.room.tombstone') =>
     destination.currentState.setStateEvents([
       new MatrixEvent({
@@ -46,13 +57,60 @@ function setup(
     destination,
     sourceEncrypted,
     targetEncrypted,
+    membersLoaded,
     membership,
     send,
     txn,
     args,
+    addAgent,
     reject,
   };
 }
+
+it('sends to an ordinary room without agent confirmation', async () => {
+  const { mx, send, args } = setup();
+  await expect(sendForward(mx, args)).resolves.toBe('$forwarded');
+  expect(send).toHaveBeenCalledWith(
+    args.targetRoomId,
+    null,
+    expect.objectContaining({ body: '> Source text' }),
+    'forward-txn'
+  );
+});
+
+it('requires opt-in when a trusted agent is present in the destination', async () => {
+  const { mx, send, args, addAgent } = setup();
+  addAgent();
+  await expect(sendForward(mx, args)).rejects.toMatchObject({ code: 'agentConfirmationRequired' });
+  expect(send).not.toHaveBeenCalled();
+  await expect(sendForward(mx, { ...args, allowAgentTrigger: true })).resolves.toBe('$forwarded');
+});
+
+it('checks for agents after loading a cold destination roster', async () => {
+  const { mx, send, args, addAgent, destination, membersLoaded } = setup();
+  membersLoaded.mockReturnValue(false);
+  vi.spyOn(destination, 'loadMembersIfNeeded').mockImplementation(async () => {
+    addAgent();
+    membersLoaded.mockReturnValue(true);
+    return true;
+  });
+  await expect(sendForward(mx, args)).rejects.toMatchObject({ code: 'agentConfirmationRequired' });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('does not dispatch if an agent joins while forwarding an attachment without opt-in', async () => {
+  const event = makeUiEvent(
+    {},
+    { content: { msgtype: 'm.image', body: 'Picture', url: 'mxc://example.org/file' } }
+  );
+  const { mx, send, args, addAgent } = setup(event);
+  vi.mocked(forwardMedia).mockImplementation(async () => {
+    addAgent();
+    return { url: 'mxc://example.org/forward' };
+  });
+  await expect(sendForward(mx, args)).rejects.toMatchObject({ code: 'agentConfirmationRequired' });
+  expect(send).not.toHaveBeenCalled();
+});
 
 it('sends one clean event, adding only the explicit destination-thread relation, and guards double submits', async () => {
   const { mx, destination, send, txn, args } = setup();
