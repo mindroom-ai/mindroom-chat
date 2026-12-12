@@ -238,10 +238,12 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
         result: emptyResult(bytesBefore),
         dirty: !proof.current() || budget !== getCacheStoreByteBudget(),
       };
+    const planCurrent = () =>
+      leaseCurrent() && proof.current() && budget === getCacheStoreByteBudget();
     const plan = await planEviction(sessionId, db, proof.volatileOnlyRoomIds);
     const media =
-      plan.bytes > budget && leaseCurrent()
-        ? await reclaimOptionalMedia(sessionId, db, plan, target)
+      plan.bytes > budget && planCurrent()
+        ? await reclaimOptionalMedia(sessionId, db, plan, target, planCurrent)
         : { bytesAfter: plan.bytes, evictedMxcUris: [], replan: false };
     let { bytesAfter } = media;
     const evictedRoomIds: string[] = [];
@@ -249,14 +251,14 @@ const evictUntilUnderBudget = async (lease: CacheStoreWriteLease) => {
     if (
       bytesAfter > budget &&
       plan.totalProtectedBytes <= budget &&
-      proof.current() &&
+      planCurrent() &&
       !media.replan
     ) {
       let estimated = false;
       for (const roomId of await readRoomEvictionOrder(sessionId, db, plan)) {
-        if (!leaseCurrent() || bytesAfter <= target) break;
+        if (!planCurrent() || bytesAfter <= target) break;
         // eslint-disable-next-line no-await-in-loop
-        const freed = await clearRoom(db, sessionId, roomId, leaseCurrent);
+        const freed = await clearRoom(db, sessionId, roomId, planCurrent);
         if (freed === undefined) continue;
         evictedRoomIds.push(roomId);
         bytesAfter -= freed;

@@ -3,10 +3,20 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import { saveAttachmentOwner } from '../../__tests__/attachmentFixtures';
-import { readCachedByteBreakdown, readTotalCachedBytes } from '../cacheStoreAttachmentBytes';
-import { loadCachedScaledPicture, putCachedScaledPicture } from '../cacheStoreScaledPictures';
+import {
+  adjustAttachmentBytesSummary,
+  readCachedByteBreakdown,
+  readTotalCachedBytes,
+} from '../cacheStoreAttachmentBytes';
+import { requestResult, transactionComplete } from '../cacheStorePages';
+import {
+  loadCachedScaledPicture,
+  putCachedScaledPicture,
+  scaledPictureKey,
+} from '../cacheStoreScaledPictures';
 import {
   ATTACHMENTS_STORE,
+  ATTACHMENT_BYTES_STAMP_KEY,
   ATTACHMENT_BYTES_SUMMARY_KEY,
   EVICTION_PROTECTED_VERDICT_TTL_MS,
   EVICTION_RECENT_OPEN_WINDOW_MS,
@@ -895,6 +905,62 @@ it('seeds a persisted summary once for pre-existing rows and heals count mismatc
   expect(await store.runCacheEvictionIfOverBudget(session)).toMatchObject({ bytesBefore: 2500 });
   expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(2);
 });
+
+it.each(['normal', 'quota error on stamp'] as const)(
+  'does not seed a stale total when a second connection replaces a scaled picture (%s)',
+  async (mode) => {
+    const key = scaledPictureKey('mxc://test/picture');
+    await seedRawAttachment(key, 1000);
+    const reader = (await store.openCacheStore(session))!;
+    const writer = await requestResult(indexedDB.open(reader.name));
+    if (mode === 'quota error on stamp') {
+      const put = IDBObjectStore.prototype.put;
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function putWithQuota(
+        this: IDBObjectStore,
+        value: unknown,
+        key?: IDBValidKey
+      ) {
+        if (
+          this.transaction.db === writer &&
+          (value as { mxcUri?: string }).mxcUri === ATTACHMENT_BYTES_STAMP_KEY
+        )
+          throw new DOMException('Storage full', 'QuotaExceededError');
+        return key === undefined ? put.call(this, value) : put.call(this, value, key);
+      });
+    }
+    const transaction = reader.transaction.bind(reader);
+    let replacement: Promise<void> | undefined;
+    const txnSpy = vi.spyOn(reader, 'transaction').mockImplementation((names, mode, options) => {
+      // Queue another tab's same-count size change after the scan, ahead of the repair.
+      if (!replacement && names === ATTACHMENTS_STORE && mode === 'readwrite') {
+        const tx = writer.transaction(ATTACHMENTS_STORE, 'readwrite');
+        replacement = transactionComplete(tx);
+        const blobs = tx.objectStore(ATTACHMENTS_STORE);
+        blobs.put({
+          mxcUri: key,
+          bytes: new ArrayBuffer(4000),
+          mimeType: 'image/jpeg',
+          byteLength: 4000,
+          essential: false,
+          storedAt: 2,
+          lastAccessedAt: 2,
+        } satisfies CachedAttachmentRecord);
+        adjustAttachmentBytesSummary(blobs, 3000, 0);
+      }
+      return transaction(names, mode, options);
+    });
+    try {
+      await readTotalCachedBytes(reader);
+      expect(replacement).toBeDefined();
+      await replacement;
+      expect(await readTotalCachedBytes(reader)).toBe(4000);
+      expect(await readTotalCachedBytes(reader)).toBe(4000);
+    } finally {
+      txnSpy.mockRestore();
+      writer.close();
+    }
+  }
+);
 
 it('evicts accurately when adding bytes crosses budget or when the budget is lowered', async () => {
   let now = Date.now();

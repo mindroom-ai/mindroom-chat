@@ -27,6 +27,12 @@ import {
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
 } from './cacheStoreSchema';
+import {
+  readCachedByteBreakdown,
+  readTotalCachedBytes,
+  writeAttachmentBytesStamp,
+  type CachedByteBreakdown,
+} from './cacheStoreAttachmentBytes';
 import { performLegacyDbWipe } from './cacheStoreLegacyWipe';
 import {
   traceCacheStoreClose,
@@ -105,6 +111,7 @@ const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: 
   if (!attachments.indexNames.contains(ATTACHMENTS_BY_ACCESS_BYTES_INDEX)) {
     attachments.createIndex(ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ['lastAccessedAt', 'byteLength']);
   }
+  if (oldVersion < 9) writeAttachmentBytesStamp(attachments);
   const references = transaction.objectStore(ATTACHMENT_REFERENCES_STORE);
   if (!references.indexNames.contains(ATTACHMENT_REFERENCES_BY_OWNER_INDEX)) {
     references.createIndex(ATTACHMENT_REFERENCES_BY_OWNER_INDEX, ['roomId', 'eventId']);
@@ -247,6 +254,18 @@ export const openCacheStore = (
   traceCacheStoreOpen(dbPromise);
   dbPromiseByName.set(dbName, dbPromise);
   return dbPromise;
+};
+
+export const readSessionCachedByteBreakdown = async (
+  sessionId: string
+): Promise<CachedByteBreakdown | null> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readCachedByteBreakdown(db) : null;
+};
+
+export const readSessionTotalCachedBytes = async (sessionId: string): Promise<number> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readTotalCachedBytes(db) : 0;
 };
 
 export const deleteCacheStoreDb = async (sessionId: string): Promise<void> => {

@@ -5,6 +5,7 @@ import {
 } from './cacheEvictionProof';
 import {
   adjustAttachmentBytesSummary,
+  readAttachmentBytesStamp,
   repairAttachmentBytesSummary,
 } from './cacheStoreAttachmentBytes';
 import {
@@ -106,6 +107,7 @@ export const planEviction = async (
   const candidates: Candidate[] = [];
   const totals = { totalBytes: 0, count: 0 };
   let persisted: CachedAttachmentBytesSummaryRecord | undefined;
+  let stamp: string | undefined;
   await scanIndexKeyPages(
     db,
     MEDIA_STORES,
@@ -126,10 +128,12 @@ export const planEviction = async (
           (uri) => [uri, requestResult<CachedAttachmentReferenceRecord[]>(refs.getAll(uri))]
         )
       );
-      const [, planned] = await Promise.all([
+      const stampRead = totals.count === 0 ? readAttachmentBytesStamp(blobs) : stamp;
+      const [, scannedStamp, planned] = await Promise.all([
         summary.then((record) => {
           persisted = record;
         }),
+        stampRead,
         Promise.all(
           page.map(async ({ key, primaryKey }) => {
             const mxcUri = primaryKey as string;
@@ -156,12 +160,13 @@ export const planEviction = async (
           })
         ),
       ]);
+      stamp = scannedStamp;
       for (const candidate of planned) if (candidate) candidates.push(candidate);
     }
   );
   if (persisted?.totalBytes !== totals.totalBytes || persisted.count !== totals.count) {
     // An empty store needs no summary, and a no-op plan needs no write unless the summary drifted.
-    if (persisted || totals.count) await repairAttachmentBytesSummary(db, totals, revision);
+    if (persisted || totals.count) await repairAttachmentBytesSummary(db, totals, revision, stamp);
   }
   return {
     candidates,
@@ -209,19 +214,21 @@ export const reclaimOptionalMedia = async (
   sessionId: string,
   db: IDBDatabase,
   plan: Plan,
-  target: number
+  target: number,
+  planCurrent: () => boolean
 ) => {
   let bytesAfter = plan.bytes;
   const evictedMxcUris: string[] = [];
   let replan = false;
   let revision = plan.revision;
+  const current = () => planCurrent() && getAttachmentRevision(db) === revision;
   for (
     let offset = 0;
     offset < plan.candidates.length && bytesAfter > target;
     offset += EVICTION_BATCH_SIZE
   ) {
     // A same-size replacement can share the indexed timestamp. Don't use the old plan for it.
-    if (getAttachmentRevision(db) !== revision) break;
+    if (!current()) break;
     const txn = db.transaction([...MEDIA_STORES, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
     const done = transactionComplete(txn);
     const blobs = txn.objectStore(ATTACHMENTS_STORE);
@@ -243,7 +250,7 @@ export const reclaimOptionalMedia = async (
         offset,
         offset + EVICTION_BATCH_SIZE
       )) {
-        if (bytesAfter - freed <= target || getAttachmentRevision(db) !== revision) break;
+        if (bytesAfter - freed <= target || !current()) break;
         // eslint-disable-next-line no-await-in-loop
         const [cached, owners] = await Promise.all([
           requestResult<CachedAttachmentRecord | undefined>(blobs.get(mxcUri)),
@@ -263,7 +270,8 @@ export const reclaimOptionalMedia = async (
           replan = true;
           continue;
         }
-        if (getAttachmentRevision(db) !== revision) break;
+        // The ledger or budget may have changed while this batch waited for its stores.
+        if (!current()) break;
         blobs.delete(mxcUri);
         if (!isScaledPictureKey(mxcUri))
           owners.forEach((row) => refs.put({ ...row, byteLength: 0, status: 'missing' }));

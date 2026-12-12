@@ -22,6 +22,7 @@ import {
   type CachedEventRecord,
   type CachedMetaRecord,
   type CachedRoomLedgerRecord,
+  ATTACHMENT_BYTES_STAMP_KEY,
   ATTACHMENT_BYTES_SUMMARY_KEY,
   ATTACHMENT_REFERENCES_STORE,
   ATTACHMENTS_STORE,
@@ -127,11 +128,14 @@ export const withAttachmentWriteScope = async <T>(
   return raced ? run(attachmentWrites) : result;
 };
 
+const isAttachmentAccountingKey = (key: string): boolean =>
+  key === ATTACHMENT_BYTES_SUMMARY_KEY || key === ATTACHMENT_BYTES_STAMP_KEY;
+
 export const loadCachedAttachment = async (
   sessionId: string,
   mxcUri: string
 ): Promise<CachedAttachmentRecord | undefined> => {
-  if (mxcUri === ATTACHMENT_BYTES_SUMMARY_KEY) return undefined;
+  if (isAttachmentAccountingKey(mxcUri)) return undefined;
   try {
     const db = await openCacheStore(sessionId);
     if (!db) return undefined;
@@ -258,7 +262,7 @@ export const putCachedAttachment = async (
   input: Pick<CachedAttachmentRecord, 'bytes' | 'mimeType' | 'mxcUri'>,
   options: CacheAttachmentWriteOptions = {}
 ): Promise<CacheAttachmentWriteStatus> => {
-  if (input.mxcUri === ATTACHMENT_BYTES_SUMMARY_KEY) return 'failed';
+  if (isAttachmentAccountingKey(input.mxcUri)) return 'failed';
   const writeLease = options.writeLease ?? captureCacheStoreWriteLease(sessionId, options.roomId);
   if (options.signal?.aborted) throw abortError();
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) return 'revoked';
@@ -287,7 +291,7 @@ export const getCachedAttachmentMetadata = async (
   sessionId: string,
   mxcUri: string
 ): Promise<CachedAttachmentMetadata | undefined> => {
-  if (mxcUri === ATTACHMENT_BYTES_SUMMARY_KEY) return undefined;
+  if (isAttachmentAccountingKey(mxcUri)) return undefined;
   try {
     const db = await openCacheStore(sessionId);
     if (!db) return undefined;

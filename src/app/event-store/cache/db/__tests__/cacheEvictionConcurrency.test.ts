@@ -3,7 +3,9 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import * as store from '../index';
-import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX } from '../cacheStoreSchema';
+import { createLedgerTracker } from '../cacheStoreLedger';
+import { transactionComplete } from '../cacheStorePages';
+import { ATTACHMENTS_BY_ACCESS_BYTES_INDEX, ROOM_SCOPE } from '../cacheStoreSchema';
 
 const { ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE, META_STORE, ROOM_LEDGER_STORE } = store;
 
@@ -122,6 +124,51 @@ const afterFirstMediaPage = (after: () => void) => {
     return original.apply(this, args);
   });
 };
+
+it('preserves optional media when a text-only deletion gets the write lock first', async () => {
+  const roomId = 'text-room';
+  const blob = attachment('optional');
+  await store.putCachedAttachment(session, blob, { roomId: 'media-room' });
+  await store.saveRoomEventsToCacheCommitted(session, roomId, [
+    {
+      event_id: '$text',
+      type: 'm.room.message',
+      origin_server_ts: 1,
+      content: { body: 'x'.repeat(3000) },
+    },
+  ]);
+  await store.runCacheEvictionIfOverBudget(session);
+  store.__setCacheStoreByteBudgetForTests(3000);
+
+  const db = (await store.openCacheStore(session))!;
+  const transaction = db.transaction.bind(db);
+  let deleted: Promise<void> | undefined;
+  vi.spyOn(db, 'transaction').mockImplementation((names, mode, options) => {
+    if (!deleted && mode === 'readwrite' && Array.isArray(names) && names.length === 4) {
+      // Commit a text-only deletion and its real ledger hook ahead of the queued media batch.
+      const tx = transaction([store.EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+      deleted = transactionComplete(tx);
+      const events = tx.objectStore(store.EVENTS_STORE);
+      const ledger = tx.objectStore(ROOM_LEDGER_STORE);
+      const tracker = createLedgerTracker(roomId);
+      const key = store.buildEventCacheKey(roomId, ROOM_SCOPE, '$text');
+      tracker.readBaseline(ledger, events, () => {
+        const previous = events.get(key);
+        previous.onsuccess = () => {
+          tracker.noteDelete(previous.result as store.CachedEventRecord);
+          events.delete(key);
+          tracker.finalize(ledger);
+        };
+      });
+    }
+    return transaction(names, mode, options);
+  });
+  const result = await store.runCacheEvictionIfOverBudget(session);
+  expect(deleted).toBeDefined();
+  await deleted;
+  expect(result).toMatchObject({ bytesAfter: 2000, evictedMxcUris: [], underPressure: false });
+  expect(await store.loadCachedAttachment(session, blob.mxcUri)).toBeDefined();
+});
 
 it('keeps tracking volatile protection when an older eviction finishes', async () => {
   const roomId = 'volatile-room';
