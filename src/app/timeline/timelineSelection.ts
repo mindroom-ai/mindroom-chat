@@ -53,13 +53,18 @@ const overlayEdge = (
   { anchor, focus, backwards }: NonNullable<ReturnType<typeof liveEndpoints>>
 ) => {
   if (selection.isCollapsed || (anchor === undefined) === (focus === undefined)) return undefined;
-  const { inner } = list;
   const outsideAnchor = anchor === undefined;
   const atEnd = outsideAnchor ? backwards : !backwards;
-  if (selection.getRangeAt(0).comparePoint(inner, atEnd ? inner.childNodes.length : 0) !== 0)
-    return undefined;
   const tile = mountedEdgeTile(list, atEnd);
-  return tile && { ...tile, outsideAnchor, atEnd };
+  if (!tile) return undefined;
+  const offset = atEnd ? tile.element.childNodes.length : 0;
+  const range = selection.getRangeAt(0);
+  if (range.comparePoint(tile.element, offset) !== 0) return undefined;
+  // comparePoint includes the endpoints, but clamping here would collapse the selection.
+  const insideNode = atEnd ? range.startContainer : range.endContainer;
+  const insideOffset = atEnd ? range.startOffset : range.endOffset;
+  if (insideNode === tile.element && insideOffset === offset) return undefined;
+  return { ...tile, outsideAnchor, offset };
 };
 
 const clampOverlayEndpoint = (list: SelectionList, selection: Selection | null) => {
@@ -68,11 +73,11 @@ const clampOverlayEndpoint = (list: SelectionList, selection: Selection | null) 
   const edge = endpoints && overlayEdge(list, selection, endpoints);
   if (!edge) return;
   // Leave the inside endpoint and direction intact. New siblings must fall outside the range.
-  const offset = edge.atEnd ? edge.element.childNodes.length : 0;
-  if (edge.outsideAnchor) {
-    selection.setBaseAndExtent(edge.element, offset, selection.focusNode, selection.focusOffset);
+  const { element, offset, outsideAnchor } = edge;
+  if (outsideAnchor) {
+    selection.setBaseAndExtent(element, offset, selection.focusNode, selection.focusOffset);
   } else {
-    selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, edge.element, offset);
+    selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, element, offset);
   }
 };
 
@@ -89,7 +94,7 @@ const selectionPins = (
 ) => {
   const endpoints = liveEndpoints(list, selection);
   const { anchor, focus } = endpoints ?? {};
-  // An endpoint in the sticky banner or footer only pins the mounted rows it crosses.
+  // An endpoint outside the selectable tiles only pins the mounted rows it crosses.
   const edgeKey = selection && endpoints ? overlayEdge(list, selection, endpoints)?.key : undefined;
   const anchorKey = anchor ?? edgeKey;
   const focusKey = focus ?? edgeKey;
@@ -269,7 +274,12 @@ export const useTimelineSelectionRange = ({
     win.addEventListener(
       'pointermove',
       (event) => {
-        if (drag.current !== undefined) assist.move(event);
+        if (drag.current === undefined) return;
+        if (event.pointerType === 'mouse' && !(event.buttons & 1)) {
+          end();
+          return;
+        }
+        assist.move(event);
       },
       capture
     );

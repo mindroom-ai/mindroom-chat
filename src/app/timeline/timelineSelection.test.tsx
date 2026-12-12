@@ -56,7 +56,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-const mount = (thread = false) => {
+const mount = (thread = false, leading = thread ? ['load'] : []) => {
   const scroll = document.createElement('div');
   Object.defineProperties(scroll, {
     offsetWidth: { value: 600 },
@@ -68,7 +68,8 @@ const mount = (thread = false) => {
   const paginateBack = vi.fn(async () => undefined);
   const getScrollElement = () => scroll;
   const original = rowKeys('row', 160);
-  let keys = thread ? ['load', ...original] : original;
+  const leadingOffset = leading.length;
+  let keys = [...leading, ...original];
   let ledger: ReturnType<typeof useTimelineScrollLedgerController> | undefined;
   const getLedger = () => ledger!;
   scroll.scrollTo = (options?: ScrollToOptions | number) => {
@@ -84,7 +85,8 @@ const mount = (thread = false) => {
       roomId: 'room',
       threadId: thread ? 'thread' : undefined,
       pinThreadLeadingItem: thread,
-      anchorSkipLeading: thread ? 1 : 0,
+      anchorSkipLeading: leadingOffset,
+      minSelectableIndex: leadingOffset,
     });
     ledger = controller;
     useThreadAutoPaginateBack({
@@ -94,7 +96,7 @@ const mount = (thread = false) => {
       paginatingBack: false,
       showLoadOlder: true,
       hasUserScrollIntent: true,
-      leadingOffset: thread ? 1 : 0,
+      leadingOffset,
       paginateBack,
     });
     return (
@@ -125,7 +127,7 @@ const mount = (thread = false) => {
     composer: () => scroll.querySelector('[data-slate-editor]')!,
     prepend: () => {
       const added = rowKeys('prepended', 50);
-      keys = thread ? ['load', ...added, ...original] : [...added, ...original];
+      keys = [...leading, ...added, ...original];
       rerender(<Timeline rows={keys} />);
     },
     getLedger,
@@ -255,6 +257,63 @@ it.each([true, false])('keeps rows selected on release outside the list (above: 
     notifySelection();
   });
   expect(tile(startKey)).toBeNull();
+});
+
+it('keeps messages selected after releasing inside the room intro tile', () => {
+  const { text, tile, scrollTo, getLedger } = mount(false, ['room intro']);
+  act(() => scrollTo(100));
+  const anchor = text('row-100');
+  act(() => {
+    pointerdown(anchor);
+    selection().collapse(anchor, 2);
+    scrollTo(0);
+  });
+  expect(tile('room intro')?.getAttribute('data-index')).toBe('0');
+  act(() => {
+    selection().extend(text('room intro'), 5);
+    window.dispatchEvent(new Event('pointerup'));
+  });
+  expect(selection().anchorNode).toBe(anchor);
+  expect(selection().focusNode).toBe(tile('row-0'));
+  const selected = `${rowKeys('row', 100).join('')}ro`;
+  expect(selection().toString()).toBe(selected);
+
+  act(() => scrollTo(150));
+  expect(tile('room intro')).toBeNull();
+  expect(tile('row-125')).toBeNull(); // No bridge to the new window.
+  expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 1, end: 102 });
+  expect(selection().toString()).toBe(selected);
+});
+
+it('leaves an intro-only selection alone when it ends at the first message boundary', () => {
+  const { text, tile, getLedger } = mount(false, ['room intro']);
+  const first = tile('row-0')!;
+  act(() => {
+    pointerdown(first);
+    selection().setBaseAndExtent(first, 0, text('room intro'), 5);
+    window.dispatchEvent(new Event('pointerup'));
+  });
+  expect(selection().toString()).toBe('intro');
+  expect(getLedger().getPinnedSelectionRange()).toBeUndefined();
+});
+
+it('stops bridging after a mouse move shows the primary button was released', () => {
+  const { text, tile, scrollTo, getLedger } = mount();
+  const anchor = text('row-2');
+  act(() => {
+    pointerdown(anchor);
+    selection().setBaseAndExtent(anchor, 0, text('row-3'), 5);
+    scrollTo(60);
+  });
+  expect(tile('row-30')).not.toBeNull();
+  act(() => {
+    const move = new MouseEvent('pointermove', { buttons: 0 });
+    Object.defineProperty(move, 'pointerType', { value: 'mouse' });
+    window.dispatchEvent(move);
+    scrollTo(140);
+  });
+  expect(tile('row-30')).toBeNull();
+  expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 2, end: 4 });
 });
 
 it.each(['banner', 'composer'] as const)(
