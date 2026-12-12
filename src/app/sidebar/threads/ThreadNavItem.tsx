@@ -131,8 +131,6 @@ export const ThreadNavItem = memo(
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-const rowWeightStyle = { fontWeight: 'inherit' } as const;
-
 type RowProps = {
   entry: CrossRoomThreadIndexEntry;
   section: LiveThreadWorkflowRow['section'];
@@ -263,13 +261,15 @@ function ThreadNavItemRow({
               .join('. ')}
           >
             <NavItemContent as="span" className={css.EntryContent}>
-              <StatusIcon
-                className={css.EntryStatus}
-                data-working={working || undefined}
-                size="1em"
-                stroke={1.8}
-                aria-hidden
-              />
+              <span className={css.EntryStatusSlot} aria-hidden>
+                <StatusIcon
+                  className={css.EntryStatus}
+                  data-working={working || undefined}
+                  size="1em"
+                  stroke={1.8}
+                />
+                {streaming && <ThreadStreamingDot aria-hidden="true" />}
+              </span>
               <Box as="span" alignItems="Center" gap="100" grow="Yes" style={{ minWidth: 0 }}>
                 <Text
                   as="span"
@@ -278,14 +278,10 @@ function ThreadNavItemRow({
                   truncate
                   {...ownDirectionLine}
                   className={css.EntrySummary}
-                  // The text size sets its own weight; the title takes the row's instead (medium, bold
-                  // when unread), like a room's name.
-                  style={rowWeightStyle}
                   ref={shownRef}
                 >
                   {title}
                 </Text>
-                {streaming && <ThreadStreamingDot aria-hidden="true" />}
                 {triggerLabel && (
                   <span title={triggerLabel} aria-hidden="true" data-thread-triggers="true">
                     <Icon size="50" src={TriggersIcon} />

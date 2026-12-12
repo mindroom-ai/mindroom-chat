@@ -2,6 +2,7 @@ import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
+import { quietNavInk } from '../ListNavigation.css';
 
 const revealTransition = `opacity ${motion.duration.Normal} ${motion.easing.Standard}`;
 const actionsEndPad = createVar();
@@ -16,14 +17,10 @@ export const Header = style({
   userSelect: 'none',
   WebkitUserSelect: 'none',
   WebkitTouchCallout: 'none',
-  selectors: { '&&': { paddingInline: 0, gap: 0 } },
+  selectors: { '&&': { gap: 0 } },
   '@media': {
     '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
   },
-});
-
-export const GroupHeader = style({
-  selectors: { '&&': { paddingInline: 0 } },
 });
 
 const activeHeader = (extra = '') =>
@@ -115,6 +112,11 @@ export const HeaderButton = style({
       },
     },
   },
+});
+
+globalStyle(`${HeaderButton}:not([data-space-focus]) > span:not(.${UnreadSlot}) > span`, {
+  color: quietNavInk,
+  opacity: 1,
 });
 
 /** A space's chevron folds without overlapping the adjacent name's touch target. */

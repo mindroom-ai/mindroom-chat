@@ -1,8 +1,9 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ListNavigation, roomFill, roomNotch } from '../ListNavigation.css';
+import { ListNavigation, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
+export const roomLeadingInset = createVar();
 const resting = `${ListNavigation} &`;
 const selected = `${resting}[data-selected=true]`;
 export const RoomRow = style({
@@ -32,6 +33,37 @@ export const RoomRow = style({
 globalStyle(`${ListNavigation} ${RoomRow} > a:focus-visible`, {
   outline: '2px solid transparent',
   outlineOffset: '-2px',
+});
+
+export const RoomGlyph = style({
+  selectors: {
+    [`${ListNavigation} &&`]: {
+      inlineSize: toRem(20),
+      blockSize: toRem(20),
+      borderRadius: toRem(6),
+      flexShrink: 0,
+    },
+  },
+});
+export const RoomContent = style({
+  selectors: {
+    [`${ListNavigation} &&`]: {
+      paddingInlineStart: fallbackVar(roomLeadingInset, config.space.S200),
+    },
+  },
+});
+export const RoomLabel = style({});
+globalStyle(
+  `${ListNavigation} ${RoomRow}[data-highlight=false]:not([data-selected=true]) ${RoomLabel}`,
+  {
+    color: quietNavInk,
+    opacity: 1,
+  }
+);
+globalStyle(`${ListNavigation} ${RoomRow}[data-selected=true] ${RoomLabel}`, {
+  color: 'inherit',
+  opacity: 1,
+  fontWeight: 600,
 });
 
 export const SubRoomBranch = style({

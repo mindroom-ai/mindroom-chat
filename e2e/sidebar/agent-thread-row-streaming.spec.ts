@@ -30,7 +30,7 @@ const rowStreamsWhileAgentStreams = async (page: Page, stack: AgentStack, engine
   await page
     .getByRole('navigation', { name: 'Home', exact: true })
     .locator('[data-space-focus]')
-    .filter({ hasText: /^MindRoom$/ })
+    .filter({ has: page.getByText('MindRoom', { exact: true }) })
     .click();
   await openThreadsCategory(page);
   const word = uniqueWord('rowstream');

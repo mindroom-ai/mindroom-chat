@@ -2,20 +2,22 @@ import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { transition } from '../../ui/styles/transition';
 import { touchTarget } from '../../ui/styles/touchTarget';
+import { quietNavInk } from '../ListNavigation.css';
 
 export const CategoryHeader = style({
   flexWrap: 'wrap',
-  gap: toRem(3),
-  marginInlineEnd: toRem(11),
+  gap: toRem(4),
+  marginInlineEnd: toRem(2),
 });
 export const CategoryToggle = style({
-  flex: '1 0 max-content',
   maxInlineSize: '100%',
   minBlockSize: toRem(34),
+  selectors: { '&&': { flexBasis: 'max-content', paddingInline: 0, gap: toRem(3) } },
 });
 globalStyle(`${CategoryToggle} > span > span`, {
   fontSize: toRem(13),
   fontWeight: 650,
+  color: 'inherit',
   opacity: 1,
   letterSpacing: '-0.02em',
   whiteSpace: 'normal',
@@ -113,10 +115,11 @@ export const GroupToggle = style({
     '(hover: hover)': { ':hover': { backgroundColor: color.Background.ContainerHover } },
   },
 });
+globalStyle(`${GroupToggle} > span > span`, { color: quietNavInk, opacity: 1 });
 export const GroupCount = style({
   fontSize: toRem(11),
   fontVariantNumeric: 'tabular-nums',
-  opacity: 0.78,
+  color: quietNavInk,
   paddingInlineEnd: toRem(4),
 });
 
@@ -273,8 +276,26 @@ export const EntryStatus = style({
   },
 });
 
+export const EntryStatusSlot = style({
+  position: 'relative',
+  display: 'inline-flex',
+  flex: 'none',
+});
+globalStyle(`${EntryStatusSlot} > span`, {
+  position: 'absolute',
+  insetBlockStart: toRem(-2),
+  insetInlineEnd: toRem(-2),
+  inlineSize: toRem(4),
+  blockSize: toRem(4),
+});
+
 export const EntrySummary = style({
   minWidth: 0,
+  selectors: {
+    [`${Entry} &&`]: { opacity: 1, color: 'inherit', fontWeight: 'inherit' },
+    [`${Entry}[data-highlight=false]:not([data-selected=true]) &&`]: { color: quietNavInk },
+    [`${Entry}[data-selected=true] &&`]: { fontWeight: 600 },
+  },
 });
 
 export const EntryUnreadDot = style({

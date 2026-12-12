@@ -143,7 +143,7 @@ export const PeopleInput = style([
     font: 'inherit',
     textAlign: 'start',
     selectors: {
-      '&::placeholder': { color: 'inherit', opacity: 0.7 },
+      '&::placeholder': { color: 'inherit', opacity: 0.89 },
       '&:focus-visible': { outline: `${toRem(2)} solid ${color.Primary.Main}`, outlineOffset: 0 },
     },
   },

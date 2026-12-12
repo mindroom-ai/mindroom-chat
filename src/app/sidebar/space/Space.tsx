@@ -1,5 +1,5 @@
 import { type ReactNode, useRef } from 'react';
-import { Avatar, Box, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import type { IconSrc } from 'folds';
 import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
@@ -249,22 +249,15 @@ type SpacePageLinkProps = { icon: IconSrc; label: string; to: string; selected?:
 
 /** One of the shortcuts above the space's rooms, linking to one of its pages. */
 function SpacePageLink({ icon, label, to, selected }: SpacePageLinkProps) {
-  const content = (
-    <NavItemContent>
-      <Box as="span" alignItems="Center" gap="200" grow="Yes">
-        <Avatar radii="400" size="200">
-          <Icon size="100" src={icon} />
-        </Avatar>
-        <Text as="span" size="Inherit" truncate>
-          {label}
-        </Text>
-      </Box>
-    </NavItemContent>
-  );
   return (
     <NavItem aria-selected={selected} radii="400" variant="Background">
       <NavLink className={AllThreadsLink} to={to}>
-        {content}
+        <NavItemContent as="span" className={spaceHeaderCss.ShortcutContent}>
+          <Icon size="100" src={icon} aria-hidden />
+          <Text as="span" size="Inherit" truncate>
+            {label}
+          </Text>
+        </NavItemContent>
       </NavLink>
     </NavItem>
   );

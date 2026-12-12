@@ -172,6 +172,7 @@ vi.mock('./threadNav.css', () => ({
   EntryTooltipDetails: 'EntryTooltipDetails',
   EntryUnreadDot: 'EntryUnreadDot',
   EntryStatus: 'EntryStatus',
+  EntryStatusSlot: 'EntryStatusSlot',
 }));
 vi.mock('../../ui/nav/NavItem.css', () => ({
   rowControlsHidden: {},

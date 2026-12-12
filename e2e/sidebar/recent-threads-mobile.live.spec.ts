@@ -486,6 +486,24 @@ test.describe('persistent thread navigation', () => {
       if (viewport.label === 'desktop') {
         const title = liveToggle.getByText('Live threads', { exact: true });
         await expect.poll(() => title.evaluate(textFits), 'Live title is not clipped').toBe(true);
+        await Promise.all(
+          ['Group', 'For me'].map(async (name) => {
+            const toggle = dock(page).getByRole('button', { name, exact: true });
+            const label = toggle.getByText(name, { exact: true });
+            await expect(label).toBeVisible();
+            await expect.poll(() => label.evaluate(textFits)).toBe(true);
+            const [headingBox, toggleBox] = await Promise.all([
+              liveToggle.boundingBox(),
+              toggle.boundingBox(),
+            ]);
+            expect(
+              Math.abs(
+                headingBox!.y + headingBox!.height / 2 - (toggleBox!.y + toggleBox!.height / 2)
+              ),
+              `${name} is on the Live threads title row`
+            ).toBeLessThanOrEqual(1);
+          })
+        );
       }
       await waitForThreadEntries(page, fixtures);
       expect(

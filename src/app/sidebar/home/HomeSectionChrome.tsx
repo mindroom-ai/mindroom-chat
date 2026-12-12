@@ -110,7 +110,6 @@ export function HomeSectionHeader({
 }: HomeSectionHeaderProps) {
   return (
     <NavCategoryHeader
-      className={spaceHeaderCss.GroupHeader}
       style={COMPACT_HEADER_STYLE}
       data-menu-open={addAction?.menuOpen ? 'true' : undefined}
     >

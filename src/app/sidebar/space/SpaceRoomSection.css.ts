@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { roomNotchInset } from '../room-nav/RoomNavItem.css';
+import { roomLeadingInset, roomNotchInset } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
 /** Stack of groups; each group gives its rows their own pitch. */
@@ -24,12 +24,17 @@ export const SpaceSectionNode = style({
   },
 });
 
+const branchInset = `calc(${toRem(21)} - ${spaceJoint})`;
+
 /** Indented tree block with a subtle inline-start guide for a space's rooms and sub-spaces. */
 export const NestedChildren = style({
   marginInlineStart: spaceJoint,
-  paddingInlineStart: toRem(20),
+  paddingInlineStart: `calc(${branchInset} - 1px)`,
   borderInlineStart: `1px solid ${color.Background.ContainerLine}`,
-  vars: { [roomNotchInset]: `calc(-1px - ${toRem(20)})` },
+  vars: {
+    [roomNotchInset]: `calc(-1 * ${branchInset})`,
+    [roomLeadingInset]: `calc(2 * ${spaceJoint})`,
+  },
   display: 'flex',
   flexDirection: 'column',
 });

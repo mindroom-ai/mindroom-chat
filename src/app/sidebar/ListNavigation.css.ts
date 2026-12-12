@@ -1,8 +1,11 @@
 import { createVar, style } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
 import { surfaceContainer } from '../ui/styles/Glass.css';
+import { PairedTouchTarget } from '../ui/styles/TouchTarget.css';
 
 const paper = `light-dark(${color.Surface.ContainerHover}, color-mix(in srgb, ${color.Background.Container} 90%, ${color.Primary.Container}))`;
+// Keep secondary copy readable on palettes with softer foregrounds; apply only one tint.
+export const quietNavInk = 'color-mix(in srgb, currentColor 89%, transparent)';
 export const roomFill = createVar();
 export const roomNotch = createVar();
 
@@ -27,6 +30,18 @@ export const ListNavigation = style({
     },
   },
 });
+
+/** Keep the masthead's menu targets, but leave the paper visible behind idle actions. */
+export const ListHeaderAction = style([
+  PairedTouchTarget,
+  {
+    selectors: {
+      '&&[aria-expanded=false]:not([data-active=true]):not(:is(:hover, :focus-visible, :active))': {
+        backgroundColor: 'transparent',
+      },
+    },
+  },
+]);
 
 export const ListInset = style({
   selectors: { '&&': { paddingInline: toRem(11) } },

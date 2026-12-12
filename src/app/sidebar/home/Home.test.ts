@@ -1312,7 +1312,9 @@ describe('Home', () => {
     expect(homeActions(renderer, 'add')).toEqual([addRooms]);
     expect(homeActions(renderer, 'new-space')).toEqual([newSpace]);
     expectCreateSpaceStaysInHome(newSpace, store);
-    act(() => addRooms.props.onClick(fakeAnchorEvent));
+    act(() => {
+      addRooms.props.onClick(fakeAnchorEvent);
+    });
     const [entry] = homeActions(renderer, 'create-space');
     expect(textOf(entry!).trim()).toBe('New Space');
     expectCreateSpaceStaysInHome(entry!, store);

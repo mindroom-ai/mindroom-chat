@@ -42,8 +42,8 @@ import { SectionMenuPopOut } from '../SectionMenuPopOut';
 import * as css from './SpaceSectionHeader.css';
 
 const EMPTY_UNREAD_ATOM = atom((): CollapsedSectionUnread | undefined => undefined);
-// Clears NavCategoryHeader's inline 32px minHeight so css.Header controls compact desktop/touch heights.
-export const COMPACT_HEADER_STYLE = { minHeight: undefined };
+// Let section CSS set the height, and align the branch guide with the disclosure button.
+export const COMPACT_HEADER_STYLE = { minHeight: undefined, paddingInline: 0 };
 
 export type SectionHeaderButtonProps = {
   buttonRef?: Ref<HTMLButtonElement>;
