@@ -1,4 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -124,9 +125,9 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
             },
           }
         : threadRecord;
-    const rootEvent = getThreadRootCandidate(room, entry.threadRootId) ?? (
-      !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined
-    );
+    const liveRoot = getThreadRootCandidate(room, entry.threadRootId);
+    const localRoot = !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined;
+    const rootEvent = liveRoot && (!isUnreadableYet(liveRoot) || liveRoot.isRedacted()) ? liveRoot : localRoot ?? liveRoot;
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,

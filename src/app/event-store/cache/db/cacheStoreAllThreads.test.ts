@@ -57,6 +57,21 @@ describe('All threads checkpoint', () => {
     expect((await loadAllThreadsCheckpoint('other-session', [GARDEN])).facts.size).toBe(0);
   });
 
+  it('keeps only approved column IDs and numeric viewport fields', async () => {
+    const position = {
+      scrollTop: 0,
+      anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -8, hidden: GATE }],
+      columns: { left: -72, panels: [{ id: 'needsYou', top: 910, limit: 80, note: GATE }, { id: GATE, top: 1 }] },
+    };
+    await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), position);
+    expect((await load(GARDEN)).location).toEqual({
+      scrollTop: 0,
+      anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -8 }],
+      columns: { left: -72, panels: [{ id: 'needsYou', top: 910, limit: 80 }] },
+    });
+    expect(JSON.stringify(await readMetaRecord(SESSION, ALL_THREADS_LOCATION_ROOM, SCOPE))).not.toContain(GATE);
+  });
+
   it('ignores incompatible identity and schema, and falls back with no storage', async () => {
     await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => store.put({
       metaKey: buildMetaKey(ORCHARD, SCOPE), roomId: GARDEN, scope: SCOPE,

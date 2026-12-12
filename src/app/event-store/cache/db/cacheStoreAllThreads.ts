@@ -100,6 +100,8 @@ const normalizeFacts = (raw: unknown, pointersOnly: boolean): AllThreadsFact[] =
   return [...facts.values()];
 };
 
+const COLUMN_IDS = ['working', 'needsYou', 'later', 'quiet', 'done'];
+
 const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
   if (!isRecord(raw) || !isNonnegative(raw.scrollTop) || !Array.isArray(raw.anchors)) return undefined;
   const { columns } = raw;
@@ -109,7 +111,7 @@ const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
       columns: {
         left: columns.left,
         panels: (columns.panels as unknown[]).slice(0, 5).flatMap((panel) =>
-          isRecord(panel) && typeof panel.id === 'string' && /^[a-zA-Z]{1,10}$/.test(panel.id) && isNonnegative(panel.top)
+          isRecord(panel) && typeof panel.id === 'string' && COLUMN_IDS.includes(panel.id) && isNonnegative(panel.top)
             ? [{ id: panel.id, top: panel.top,
                 limit: isNonnegative(panel.limit) && Number.isInteger(panel.limit)
                   ? Math.min(THREAD_CATALOGUE_LIMIT, panel.limit) : undefined }]

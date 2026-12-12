@@ -17,11 +17,14 @@ import {
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
+import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { StateEvent } from '../../matrix/types/room';
+import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { getCrossRoomThreadIndexKey, type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
@@ -116,10 +119,13 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
     const entries = new Map(live.map((entry) => [entry.key, entry]));
     const retire: [string, string][] = [];
     const keep = new Map<string, AllThreadsFact>();
+    let scheduleDeadline = Infinity;
     visit.held.forEach((facts, roomId) => {
       const room = roomById.get(roomId);
-      if (!room) return;
-      const read = createCheckpointRoomReader(room, userId);
+      if (!room || !facts.size) return;
+      const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
+      scheduleDeadline = Math.min(scheduleDeadline, nextExpiryTs ?? Infinity);
+      const read = createCheckpointRoomReader(room, userId, statusMap);
       const removed = visit.removed.get(roomId);
       facts.forEach((fact) => {
         const key = getCrossRoomThreadIndexKey(roomId, fact.id);
@@ -130,8 +136,10 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
         else keep.set(key, fact);
       });
     });
-    return { entries: [...entries.values()], retire, keep };
+    return { entries: [...entries.values()], retire, keep, scheduleDeadline };
   }, [indexed, live, ready, revision, roomById, roomsVersion, sessionId, userId, visit]);
+
+  useWorkflowDeadline(refresh, paused ? undefined : merged.scheduleDeadline);
 
   useLayoutEffect(() => {
     merged.retire?.forEach(([roomId, id]) => visit.held.get(roomId)?.delete(id));
@@ -146,6 +154,9 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
         if (!roomId || root.getRoomId() === roomId) visit.roots.delete(key);
       });
       refresh();
+    });
+    const stopSeen = onSeenThreadRootsChange((roomId) => {
+      if (visit.held.has(roomId)) refresh();
     });
     const onRedaction = (event: MatrixEvent, room: Room | undefined) => {
       if (!room || !current.current.roomById.has(room.roomId)) return;
@@ -171,6 +182,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
       stop();
+      stopSeen();
       mx.removeListener(RoomEvent.Redaction, onRedaction);
       mx.removeListener(RoomEvent.Receipt, onReceipt);
       mx.removeListener(RoomStateEvent.Events, onState);

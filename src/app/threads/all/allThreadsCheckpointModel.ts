@@ -1,6 +1,7 @@
 import type { Room } from 'matrix-js-sdk';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getMemberDisplayName } from '../../matrix/room';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
 import { contextReceiptReadTs, unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
@@ -73,8 +74,7 @@ export function checkpointFact(
 }
 
 /** Read tags, pins, schedules and agent state from their current owners even without a root. */
-export const createCheckpointRoomReader = (room: Room, userId: string) => {
-  const { statusMap } = getRoomThreadSchedules(room);
+export const createCheckpointRoomReader = (room: Room, userId: string, statusMap = getRoomThreadSchedules(room).statusMap) => {
   const snapshot = createCrossRoomThreadEntrySnapshot(room, statusMap);
   const jobs = roomThreadBackgroundJobs(room);
   const complete = hasCompleteServerThreadList(room);
@@ -90,7 +90,8 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
     const id = fact.id;
     const root = getThreadRootCandidate(room, id);
     const restoredRoot = restored?.root;
-    const knownRoot = root ?? restoredRoot;
+    const readableRestore = restoredRoot && !isUnreadableYet(restoredRoot) ? restoredRoot : undefined;
+    const knownRoot = root && (!isUnreadableYet(root) || root.isRedacted()) ? root : readableRestore ?? root;
     const thread = room.getThread(id);
     const authoritativeCount = isServerListedThreadRoot(room, id) || hasLoadedEveryThreadReply(thread);
     if (removed?.has(id) || knownRoot?.isRedacted() || isNestedThreadReplyEvent(knownRoot) ||
@@ -102,7 +103,8 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
 
     const current = snapshot(id);
     const cached = room.hasEncryptionStateEvent() || knownRoot?.isEncrypted() ? undefined : fact.presentation;
-    const reconstructed = !live && knownRoot && (!room.hasEncryptionStateEvent() || knownRoot.isEncrypted()) && !knownRoot.isDecryptionFailure() && knownRoot.getType() !== 'm.room.encrypted'
+    const reconstructed = (!live || (knownRoot === readableRestore && !live.rootPreviewText)) && knownRoot &&
+      (!room.hasEncryptionStateEvent() || knownRoot.isEncrypted()) && !isUnreadableYet(knownRoot)
       ? buildCrossRoomThreadIndexEntry({
           room, threadRootId: id, threadRootEvent: knownRoot, currentUserId: userId,
           summaryInfo: restored?.title && getThreadSummaryEventInfo(restored.title),
@@ -110,8 +112,14 @@ export const createCheckpointRoomReader = (room: Room, userId: string) => {
           ...current,
         })
       : undefined;
-    if (!cached && live) return { entry: live, retire: !!root && (authoritativeCount || !fact.indexed) };
-    if (reconstructed && !cached) return { entry: { ...reconstructed, generation: -1 }, retire: false };
+    if (reconstructed && !cached) {
+      const activity = Math.max(reconstructed.lastActivityTs, fact.activity);
+      return { entry: {
+        ...reconstructed, generation: -1, lastActivityTs: activity,
+        threadRecord: { ...reconstructed.threadRecord, status: { ...reconstructed.threadRecord.status, lastActivityTs: activity } },
+      }, retire: false };
+    }
+    if (!cached && live) return { entry: live, retire: !!root && !isUnreadableYet(root) && (authoritativeCount || !fact.indexed) };
     // Ciphertext that could not be read can lend its identity and order, never stale card text.
     const p = (live ?? reconstructed)?.threadRecord.presentation;
     const s = live?.threadRecord.status;

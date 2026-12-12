@@ -10,6 +10,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { getThreadRootCandidate, isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getThreadSummaryEventInfo, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { getCrossRoomThreadIndexKey, parseCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
@@ -41,7 +42,9 @@ export const readCheckpointWindow = async (
   const wanted = new Map<Room, string[]>();
   for (const { roomId, rootId } of anchors) {
     const room = rooms.get(roomId);
-    if (!room || getThreadRootCandidate(room, rootId)) continue;
+    if (!room) continue;
+    const live = getThreadRootCandidate(room, rootId);
+    if (live && !isUnreadableYet(live) && !room.hasEncryptionStateEvent()) continue;
     const roots = wanted.get(room) ?? [];
     roots.push(rootId);
     wanted.set(room, roots);
@@ -51,7 +54,7 @@ export const readCheckpointWindow = async (
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
     const pointers = ids.flatMap((id) => {
       const fact = factFor(room.roomId, id);
-      return [fact?.replyId, fact?.titleId].filter((id): id is string => !!id);
+      return [id, fact?.replyId, fact?.titleId].filter((id): id is string => !!id);
     });
     const [roots, related] = await Promise.all([
       loadCachedThreadRootsByIds(sessionId, room.roomId, ids).catch(() => []),
@@ -70,18 +73,20 @@ export const readCheckpointWindow = async (
       }
       return event;
     };
-    await Promise.all(roots.map(async ({ rootEvent: raw, latestReply }) => {
-      const id = raw.event_id;
-      if (!id) return;
+    const rootById = new Map(roots.map((row) => [row.rootEvent.event_id, row]));
+    await Promise.all(ids.map(async (id) => {
+      const row = rootById.get(id);
       const fact = factFor(room.roomId, id);
       const [root, localReply, localTitle] = await Promise.all([
-        hydrate(raw),
-        hydrate((fact?.replyId && related?.get(fact.replyId)) || latestReply),
+        hydrate(row?.rootEvent ?? related?.get(id)),
+        hydrate((fact?.replyId && related?.get(fact.replyId)) || row?.latestReply),
         hydrate(fact?.titleId ? related?.get(fact.titleId) : undefined),
       ]);
-      if (!root || !isCacheStoreWriteLeaseCurrent(lease)) return;
-      const reply = localReply?.threadRootId === id && isVisibleThreadReplyEvent(localReply, room) ? localReply : undefined;
-      const title = localTitle?.threadRootId === id && isThreadSummaryEvent(localTitle) && getThreadSummaryEventInfo(localTitle)?.summaryText ? localTitle : undefined;
+      if (!root || !isCacheStoreWriteLeaseCurrent(lease) || isKnownRedactedEventId(room, id)) return;
+      const belongs = (event: MatrixEvent | undefined): event is MatrixEvent =>
+        event?.threadRootId === id && !isUnreadableYet(event) && !isKnownRedactedEventId(room, event.getId() ?? '');
+      const reply = belongs(localReply) && isVisibleThreadReplyEvent(localReply, room) ? localReply : undefined;
+      const title = belongs(localTitle) && isThreadSummaryEvent(localTitle) && getThreadSummaryEventInfo(localTitle)?.summaryText ? localTitle : undefined;
       restored.set(getCrossRoomThreadIndexKey(room.roomId, id), { root, reply, title });
     }));
   }));
