@@ -14,8 +14,9 @@ import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getThreadSummaryEventInfo, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { getCrossRoomThreadIndexKey, parseCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 
-export const checkpointLocation = ({ scrollTop, anchors }: ScrollAnchorSnapshot): AllThreadsLocation => ({
+export const checkpointLocation = ({ scrollTop, anchors, columns }: ScrollAnchorSnapshot): AllThreadsLocation => ({
   scrollTop,
+  ...(columns && { columns }),
   anchors: anchors.flatMap(({ key, offset }) => {
     const entry = parseCrossRoomThreadIndexKey(key);
     return entry && entry.threadRootId.startsWith('$') ? [{ roomId: entry.roomId, rootId: entry.threadRootId, offset }] : [];

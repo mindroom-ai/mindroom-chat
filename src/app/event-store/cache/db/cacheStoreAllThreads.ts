@@ -43,6 +43,7 @@ export type AllThreadsPresentation = {
 export type AllThreadsFact = AllThreadsPointer & { presentation?: AllThreadsPresentation };
 export type AllThreadsLocation = {
   scrollTop: number;
+  columns?: { left: number; panels: { id: string; top: number; limit?: number }[] };
   anchors: { roomId: string; rootId: string; offset: number }[];
 };
 
@@ -101,8 +102,20 @@ const normalizeFacts = (raw: unknown, pointersOnly: boolean): AllThreadsFact[] =
 
 const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
   if (!isRecord(raw) || !isNonnegative(raw.scrollTop) || !Array.isArray(raw.anchors)) return undefined;
+  const { columns } = raw;
   return {
     scrollTop: raw.scrollTop,
+    ...(isRecord(columns) && isNumber(columns.left) && Array.isArray(columns.panels) && {
+      columns: {
+        left: columns.left,
+        panels: (columns.panels as unknown[]).slice(0, 5).flatMap((panel) =>
+          isRecord(panel) && typeof panel.id === 'string' && /^[a-zA-Z]{1,10}$/.test(panel.id) && isNonnegative(panel.top)
+            ? [{ id: panel.id, top: panel.top,
+                limit: isNonnegative(panel.limit) && Number.isInteger(panel.limit)
+                  ? Math.min(THREAD_CATALOGUE_LIMIT, panel.limit) : undefined }]
+            : []),
+      },
+    }),
     anchors: (raw.anchors as unknown[]).slice(0, THREAD_CATALOGUE_LIMIT).flatMap((anchor) =>
       isRecord(anchor) && isRoomId(anchor.roomId) && isEventId(anchor.rootId) && isNumber(anchor.offset)
         ? [{ roomId: anchor.roomId, rootId: anchor.rootId, offset: anchor.offset }] : []),

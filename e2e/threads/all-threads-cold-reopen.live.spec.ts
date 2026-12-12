@@ -91,7 +91,7 @@ test('phone: All threads cold reopens at the last usable frame before Matrix res
   const reader = await registerDisposableUser(`reopen_reader_${Date.now().toString(36)}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'orchard');
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
-    method: 'PUT', token: agent.accessToken, body: JSON.stringify({ displayname: 'Orchard Helper' }),
+    method: 'PUT', accessToken: agent.accessToken, body: JSON.stringify({ displayname: 'Orchard Helper' }),
   });
   const tag = (roomId: string, rootId: string, name: string) => sendStateEvent(
     HOMESERVER, reader.accessToken, roomId, 'com.mindroom.thread.tags', JSON.stringify([rootId, name]),

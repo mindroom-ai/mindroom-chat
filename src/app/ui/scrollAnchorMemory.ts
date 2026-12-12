@@ -9,10 +9,16 @@ type ScrollAnchor = {
   offset: number;
 };
 
+export type ColumnViewport = {
+  left: number;
+  panels: { id: string; top: number; limit?: number }[];
+};
+
 export type ScrollAnchorSnapshot = {
   scrollTop: number;
   /** The rows that were in view, so the list can reopen on them after rows reorder. */
   anchors: ScrollAnchor[];
+  columns?: ColumnViewport;
 };
 
 /** Saved positions by memory key; the owner decides how long they live. */
@@ -22,7 +28,7 @@ type RowKey = (row: Element) => string | undefined;
 const getAnchorKey: RowKey = (row) => row.getAttribute(SCROLL_ANCHOR_ATTRIBUTE) ?? undefined;
 
 // Rows render top to bottom, so the rows in view end at the first one below it.
-const captureScrollAnchors = (view: HTMLElement, getRowId: RowKey): ScrollAnchorSnapshot => {
+export const captureScrollAnchors = (view: HTMLElement, getRowId: RowKey): ScrollAnchorSnapshot => {
   const { top, bottom } = view.getBoundingClientRect();
   const anchors: ScrollAnchor[] = [];
   for (const row of view.querySelectorAll(SCROLL_ANCHOR_SELECTOR)) {

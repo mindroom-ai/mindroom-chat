@@ -1,5 +1,7 @@
 import { type ComponentPropsWithoutRef, useLayoutEffect, useMemo, useRef } from 'react';
 import { Box } from 'folds';
+import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { CompactTimeBandId } from './compactTimeBands';
 import type { CompactListBodyProps } from './CompactRoomVerticalBody';
@@ -18,6 +20,7 @@ export type CompactRoomColumnsBodyProps = CompactListBodyProps & {
   sectionOrder?: readonly CompactThreadSectionId[];
   getRecord: (id: string) => ThreadRecord | undefined;
   boardProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
+  onViewport?: (snapshot: ScrollAnchorSnapshot) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
 };
 
@@ -45,8 +48,10 @@ export function CompactRoomColumnsBody({
   fixedDone,
   quietStaleAction,
   onToggleFold,
+  onViewport,
   onReorder,
 }: CompactRoomColumnsBodyProps) {
+  const passive = usePassivePeek();
   const viewRef = useRef<HTMLDivElement>(null);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const board = useCompactColumnsBoard({
@@ -56,6 +61,8 @@ export function CompactRoomColumnsBody({
     folded,
     scrollMemory: memory,
     idOf,
+    getRowId,
+    onViewport: passive ? undefined : onViewport,
   });
   const { renderRow } = useCompactBodyCards({ ...cards, visibleIds: board.visibleIds });
 

@@ -355,6 +355,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
+          onViewport={props.onViewport}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}

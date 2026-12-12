@@ -23,6 +23,7 @@ import { StateEvent } from '../../matrix/types/room';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { getCrossRoomThreadIndexKey, type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { persistThreadListRoot } from '../overview/threadRootPersistence';
+import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import { checkpointFact, createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { checkpointLocation, readCheckpointWindow, scrollSnapshot, type CheckpointEvents } from './allThreadsCheckpointWindow';
@@ -76,7 +77,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       if (cancelled) return;
       const memory = scrollMemory.get(scopeKey);
       const saved = memory?.anchors.length ? memory : undefined;
-      const window = saved ? checkpointLocation(saved) : location;
+      const window = saved && !location?.columns ? checkpointLocation(saved) : location;
       const roots = window && await readCheckpointWindow(mx, sessionId, roomById, window.anchors, (id, root) => facts.get(id)?.find((fact) => fact.id === root));
       if (cancelled) return;
       waiting.forEach((room) => {
@@ -88,9 +89,13 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
       if (window && !visit.location) {
         visit.location = window;
         visit.priority = [...new Set(window.anchors.map(({ roomId }) => roomId))];
-        if (!saved && window.anchors.some(({ roomId }) => visit.held.has(roomId))) {
-          scrollMemory.set(scopeKey, scrollSnapshot(window, roomById));
-          visit.coldPosition = window.scrollTop > 0;
+        if (window.anchors.some(({ roomId }) => visit.held.has(roomId))) {
+          if (window.columns) {
+            visit.coldPosition = seedCompactColumnsPosition(scrollMemory, scopeKey, window.columns);
+          } else if (!saved) {
+            scrollMemory.set(scopeKey, scrollSnapshot(window, roomById));
+            visit.coldPosition = window.scrollTop > 0;
+          }
         }
       }
       roots?.forEach((events, key) => {
@@ -217,7 +222,7 @@ export function useAllThreadsCheckpoint({ mx, roomById, live, indexed, paused, g
   useEffect(() => () => clearTimeout(visit.pendingFacts), [visit]);
 
   const onViewport = useCallback((snapshot: ScrollAnchorSnapshot) => {
-    if (!sessionId || current.current.paused || !current.current.ready || !snapshot.anchors.length) return;
+    if (!sessionId || current.current.paused || !current.current.ready || (!snapshot.anchors.length && !snapshot.columns)) return;
     const location = checkpointLocation(snapshot);
     const value = JSON.stringify(location);
     if (visit.lastLocation !== value) {
