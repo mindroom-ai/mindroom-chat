@@ -155,47 +155,52 @@ export const useOrderedSidebarSpaces = () => {
   return { orderedSpaceIds, joinedSpaces };
 };
 
-const writeSidebar = (client: MatrixClient, items: SidebarItem[]) => {
-  const current = client
-    .getAccountData(AccountDataEvent.MindroomSpaces as never)
-    ?.getContent<SidebarContent>();
-  return client.setAccountData(
-    AccountDataEvent.MindroomSpaces as never,
-    { ...(current ?? {}), sidebar: items } as never
-  );
-};
+const pendingSaves = new WeakMap<MatrixClient, Promise<void>>();
 
-const readSidebar = (client: MatrixClient): SidebarItem[] =>
-  parseSidebarItems(
-    client.getAccountData(AccountDataEvent.MindroomSpaces as never)?.getContent<SidebarContent>()
-  );
+/** Serialize shortcut edits and reorders against the account data echoed by sync. */
+export const updateSavedSidebarItems = (
+  client: MatrixClient,
+  update: (saved: SidebarItem[] | undefined) => SidebarItem[] | undefined
+): Promise<void> => {
+  const run = async () => {
+    const current = client
+      .getAccountData(AccountDataEvent.MindroomSpaces as never)
+      ?.getContent<SidebarContent>();
+    const items = update(Array.isArray(current?.sidebar) ? parseSidebarItems(current) : undefined);
+    if (!items) return;
+    await client.setAccountData(
+      AccountDataEvent.MindroomSpaces as never,
+      { ...(current ?? {}), sidebar: items } as never
+    );
+  };
+  const previous = pendingSaves.get(client);
+  const save = previous ? previous.then(run, run) : run();
+  pendingSaves.set(client, save);
+  const cleanup = () => {
+    if (pendingSaves.get(client) === save) pendingSaves.delete(client);
+  };
+  void save.then(cleanup, cleanup);
+  return save;
+};
 
 /** Whether the saved entries name `spaceId`, on its own or in a folder. */
 export const isSpaceInSidebar = (items: SidebarItem[], spaceId: string): boolean =>
   flattenSidebarSpaceIds(items).includes(spaceId);
 
 /** Appends one explicit shortcut without adding any other space. */
-export const pinSpaceToSidebar = async (
-  client: MatrixClient,
-  spaceId: string
-): Promise<void> => {
-  const items = readSidebar(client);
-  if (isSpaceInSidebar(items, spaceId)) return;
-  await writeSidebar(client, [...items, spaceId]);
-};
+export const pinSpaceToSidebar = (client: MatrixClient, spaceId: string): Promise<void> =>
+  updateSavedSidebarItems(client, (items = []) =>
+    isSpaceInSidebar(items, spaceId) ? undefined : [...items, spaceId]
+  );
 
 /** Takes `spaceId` out of the saved entries, folders included; folders it empties go too. */
-export const unpinSpaceFromSidebar = async (
-  client: MatrixClient,
-  spaceId: string
-): Promise<void> => {
-  const items = readSidebar(client);
-  if (!isSpaceInSidebar(items, spaceId)) return;
-  const next = items.flatMap((item): SidebarItem[] => {
-    if (!isFolder(item)) return item === spaceId ? [] : [item];
-    if (!item.content.includes(spaceId)) return [item];
-    const content = item.content.filter((id) => id !== spaceId);
-    return content.length > 0 ? [{ ...item, content }] : [];
+export const unpinSpaceFromSidebar = (client: MatrixClient, spaceId: string): Promise<void> =>
+  updateSavedSidebarItems(client, (items = []) => {
+    if (!isSpaceInSidebar(items, spaceId)) return undefined;
+    return items.flatMap((item): SidebarItem[] => {
+      if (!isFolder(item)) return item === spaceId ? [] : [item];
+      if (!item.content.includes(spaceId)) return [item];
+      const content = item.content.filter((id) => id !== spaceId);
+      return content.length > 0 ? [{ ...item, content }] : [];
+    });
   });
-  await writeSidebar(client, next);
-};

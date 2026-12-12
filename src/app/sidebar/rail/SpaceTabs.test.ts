@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { commitSidebarReorder } from '../../spaces/sidebarReorder';
-import { getPinnedSidebarItems, type SidebarFolder } from '../../navigation/sidebarSpaces';
+import { getPinnedSidebarItems, pinSpaceToSidebar, type SidebarFolder } from '../../navigation/sidebarSpaces';
 
 const ALPHA = '!alpha:example.org';
 const BRAVO = '!bravo:example.org';
@@ -412,6 +412,32 @@ describe('SpaceTabs sidebar reorder persistence', () => {
     expect(setAccountData).toHaveBeenLastCalledWith(AccountDataEvent.MindroomSpaces, {
       existing: true,
       sidebar: [CHARLIE, BRAVO, ALPHA],
+    });
+  });
+
+  it('reorders shortcuts without overwriting a pending pin', async () => {
+    let stored: Record<string, unknown> = { sidebar: [ALPHA, BRAVO] };
+    let echoPin!: () => void;
+    const setAccountData = vi.fn()
+      .mockImplementationOnce((_type, content: Record<string, unknown>) => new Promise((resolve) => {
+        echoPin = () => { stored = content; resolve({}); };
+      }))
+      .mockResolvedValueOnce({});
+    const mx = { getAccountData: () => ({ getContent: () => stored }), setAccountData } as unknown as MatrixClient;
+    const pin = pinSpaceToSidebar(mx, CHARLIE);
+    const reorder = commitSidebarReorder({
+      mx,
+      savedItems: [ALPHA, BRAVO],
+      item: BRAVO,
+      containerItem: ALPHA,
+      instructionType: 'reorder-above',
+    });
+    expect(setAccountData).toHaveBeenCalledTimes(1);
+    echoPin();
+    await pin;
+    await reorder.save;
+    expect(setAccountData).toHaveBeenLastCalledWith(AccountDataEvent.MindroomSpaces, {
+      sidebar: [BRAVO, ALPHA, CHARLIE],
     });
   });
 });
