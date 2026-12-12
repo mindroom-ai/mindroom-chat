@@ -483,19 +483,23 @@ it.each(['unrelated listing', 'cold reopen'] as const)('keeps a confirmed 4→1 
   expect((await screen.findByText('Planters')).dataset.badge).toBe('1');
 });
 
-it('keeps the newer encrypted reply across a short saved sync, scrolling and cold reopen', async () => {
+it.each(['reply', 'edit'])('keeps the newer encrypted %s across saved sync, scrolling and cold reopen', async (kind) => {
   const event = decrypted(root());
   const older = decrypted(reply('$older', 200, 'Use the clay pot'));
-  const newer = reply('$newer', 300, 'Use the lavender planter');
-  const wire = decrypted(newer);
+  const edited = kind === 'edit';
+  const newer = edited ? reply('$edit', 300, '* Use the lavender planter', {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
+    'm.new_content': { msgtype: 'm.text', body: 'Use the lavender planter' },
+  }) : reply('$newer', 300, 'Use the lavender planter');
+  const wire = edited ? new MatrixEvent({ ...older.event, unsigned: { 'm.relations': { 'm.replace': decrypted(newer).event } } }) : decrypted(newer);
+  const pointer = wire.getId()!;
   const start = () => {
     const client = setup();
     enableEncryption(client.roomById.get(ORCHARD)!);
     vi.spyOn(client.mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof client.mx.getCrypto>>);
     vi.spyOn(client.mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
-      if (e.getId() === '$newer') e['setClearData']({
-        clearEvent: { type: newer.getType(), content: newer.getContent() },
-      });
+      const clear = e.getId() === newer.getId() ? newer : e.getId() === '$older' ? older : undefined;
+      if (clear) e['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
     });
     return client;
   };
@@ -509,7 +513,7 @@ it('keeps the newer encrypted reply across a short saved sync, scrolling and col
   expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the clay pot');
   await saveRoomEventsToCache(SESSION, ORCHARD, [wire.event]);
   await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    { id: '$root', indexed: true, senderId: live.rootSenderId, unread: true, activity: 300, replyCount: 4, replyId: '$newer' },
+    { id: '$root', indexed: true, senderId: live.rootSenderId, unread: true, activity: 300, replyCount: 4, replyId: pointer, ...(edited && { replyEdit: { eventId: '$edit', ts: 300 } }) },
   ]);
   await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 0 }] });
   const { unmount, rerender } = render(page(false, [live]));
@@ -517,7 +521,8 @@ it('keeps the newer encrypted reply across a short saved sync, scrolling and col
   await waitFor(async () => {
     const row = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)?.[0];
     expect(row?.rootTs).toBe(100); // Wait for the live observation to be saved.
-    expect(row?.replyId).toBe('$newer');
+    expect(row?.replyId).toBe(pointer);
+    if (edited) expect(row?.replyEdit?.eventId).toBe('$edit');
     expect(JSON.stringify(row)).not.toMatch(/lavender|presentation|search/i);
   });
   const viewport = (id: string) => act(() => reportViewport({ scrollTop: 0, anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, id), offset: 0 }] }));
