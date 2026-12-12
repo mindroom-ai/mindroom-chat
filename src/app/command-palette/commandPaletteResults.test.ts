@@ -116,18 +116,59 @@ describe('getCommandPaletteLocalSections', () => {
     expect(sections('zoom', 'rooms')).toEqual([]);
   });
 
-  it('keeps a visited DM in Rooms without repeating the same destination in All', () => {
-    const source = {
-      ...SOURCE,
-      rooms: [room('room:!dm', 'Alice chat', { recentDirectRoom: true })],
-      getUsers: () => [{ ...user('alice', 'Alice'), existingDmRoomId: '!dm' }],
-    };
-    for (const text of ['', 'alice']) {
-      expect(sections(text, 'all', source).flat()).toContain('room:!dm');
-      expect(sections(text, 'all', source).flat()).not.toContain('alice');
-    }
-    expect(sections('alice', 'rooms', source)).toEqual([['rooms', 'room:!dm']]);
-    expect(sections('alice', 'users', source)).toEqual([['users', 'alice']]);
+  const directHistorySource = {
+    ...SOURCE,
+    rooms: withRecentVisits(
+      [
+        room('room:!dm', 'Alice', { recentDirectRoom: true }),
+        room('room:!group', 'Alice', { recentDirectRoom: true, sortRank: 8 }),
+        room('room:!outside', 'Alice', { recentDirectRoom: true, sortRank: 7 }),
+        ...Array.from({ length: 4 }, (_, index) =>
+          room(`room:${index}`, 'Alice', { sortRank: 4 - index })
+        ),
+      ],
+      ['room:!dm'],
+      undefined
+    ),
+    getUsers: () => [
+      { ...user('alice', 'Alice', 10), existingDmRoomId: '!dm' },
+      user('second', 'Alice', 8),
+      user('third', 'Alice', 7),
+      { ...user('outside', 'Alice', 1), existingDmRoomId: '!outside' },
+      user('fourth', 'Alice'),
+    ],
+  };
+
+  it('keeps the leading room visit in empty All and fills People after deduplicating', () => {
+    const all = sections('', 'all', directHistorySource);
+    expect(all.find(([id]) => id === 'rooms')).toEqual([
+      'rooms',
+      'room:!dm',
+      'room:!group',
+      'room:!outside',
+      'room:0',
+      'room:1',
+    ]);
+    expect(all.find(([id]) => id === 'users')).toEqual(['users', 'second', 'third', 'fourth']);
+    expect(sections('', 'rooms', directHistorySource)[0]?.slice(0, 2)).toEqual([
+      'rooms',
+      'room:!dm',
+    ]);
+  });
+
+  it('keeps typed People hits in All and fills Rooms without losing unmatched DM history', () => {
+    const all = sections('alice', 'all', directHistorySource);
+    expect(all.find(([id]) => id === 'users')).toEqual(['users', 'alice', 'second', 'third']);
+    expect(all.find(([id]) => id === 'rooms')).toEqual([
+      'rooms',
+      'room:!group',
+      'room:!outside',
+      'room:0',
+      'room:1',
+      'room:2',
+    ]);
+    expect(sections('alice', 'rooms', directHistorySource)[0]).toContain('room:!dm');
+    expect(sections('alice', 'users', directHistorySource)[0]).toContain('alice');
   });
 
   it('lists nothing local on the Messages tab', () => {
