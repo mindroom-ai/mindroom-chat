@@ -10,14 +10,18 @@ import {
 import type { RectCords } from 'folds';
 import { useAtom, useAtomValue } from 'jotai';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { classifyThreadWorkflow } from '../../event-store/threads/threadWorkflow';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
-import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from '../cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
-import { isLiveThreadRoom } from '../page/liveThreadWorkflow';
+import { isLiveThreadBucket, isLiveThreadRoom } from '../page/liveThreadWorkflow';
 import { findCompactCard } from './compactCardKeys';
 import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 
@@ -35,7 +39,7 @@ function LazyThreadActionsMenu(props: ThreadActionsMenuProps) {
 
 /** Both global and space All threads use the card menu outside the room's providers. */
 function CrossRoomThreadActionsMenu(props: ThreadActionsMenuProps) {
-  const { room, rootId } = props;
+  const { room, rootId, threadRecord } = props;
   const powerLevels = usePowerLevels(room);
   const [{ pinnedThreadKeys }, updateSidebar] = useAtom(
     makeThreadSidebarPreferencesAtom(room.myUserId)
@@ -43,10 +47,19 @@ function CrossRoomThreadActionsMenu(props: ThreadActionsMenuProps) {
   const threadKey = getCrossRoomThreadIndexKey(room.roomId, rootId);
   const directRoomIds = useAtomValue(mDirectAtom);
   const navigationRoomIds = useAtomValue(navigationRoomsAtom);
+  const indexed = useAtomValue(crossRoomThreadIndexAtom).entries.has(threadKey);
   const pinned = pinnedThreadKeys.includes(threadKey);
+  const status = threadRecord?.status;
+  // Use the displayed workflow (including waiting signals and triggers). Pinning revives Quiet.
   // An old pin remains removable even if the room cannot appear in Live anymore.
   const offerPin =
-    pinned || (navigationRoomIds.includes(room.roomId) && isLiveThreadRoom(room, directRoomIds));
+    pinned ||
+    (indexed &&
+      status &&
+      !status.isIgnored &&
+      navigationRoomIds.includes(room.roomId) &&
+      isLiveThreadRoom(room, directRoomIds) &&
+      isLiveThreadBucket(classifyThreadWorkflow(status, Date.now())));
   return (
     <PowerLevelsContextProvider value={powerLevels}>
       <LazyThreadActionsMenu

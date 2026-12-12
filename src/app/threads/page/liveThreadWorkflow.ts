@@ -3,12 +3,18 @@ import { isEmojiRoom, isSpace } from '../../matrix/room';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { readIndexedThreadWorkflow } from '../cross-room/indexedThreadWorkflow';
 import type { ThreadSignals } from '../cross-room/threadSignals';
-import { threadQuietActivityTs } from '../../event-store/threads/threadWorkflow';
+import {
+  threadQuietActivityTs,
+  type ThreadWorkflowBucket,
+} from '../../event-store/threads/threadWorkflow';
 import { isInSpace } from '../../matrix/state/spaceAncestors';
 
 /** Room eligibility for Live and for new personal sidebar pins, regardless of workflow status. */
 export const isLiveThreadRoom = (room: Room | null, directRoomIds: ReadonlySet<string>): boolean =>
   !!room && !directRoomIds.has(room.roomId) && !isSpace(room) && !isEmojiRoom(room);
+
+export const isLiveThreadBucket = (bucket: ThreadWorkflowBucket | 'quiet'): boolean =>
+  bucket === 'needsYou' || bucket === 'working';
 
 export const matchesSidebarThreadInvolvement = (
   entry: Pick<CrossRoomThreadIndexEntry, 'key' | 'isForUser'>,
@@ -41,7 +47,7 @@ export function partitionLiveThreadWorkflow(
       pinnedKeys.has(rawEntry.key),
       signalsOf
     );
-    if (bucket !== 'needsYou' && bucket !== 'working') continue;
+    if (!isLiveThreadBucket(bucket)) continue;
     let inSpace = inSpaceByRoom.get(entry.roomId);
     if (inSpace === undefined) {
       inSpace = spaceId === undefined || isInSpace(parents, entry.roomId, spaceId);
