@@ -240,17 +240,19 @@ export const useToolbarClearance = (
         senderLine,
         contentActions
       );
-      // Place against the unpadded row, so adding space cannot change the next decision.
-      // Only the painted header edge matters here, not the toolbar's extra clearance gap.
-      const bodyInset =
-        readingBody &&
-        offset !== undefined &&
-        rowRect.top >= scroller.getBoundingClientRect().top + readVisibleTopInset(scroller)
-          ? Math.max(
-              0,
-              Math.ceil(rowRect.top + offset + bar.height - readingBody.getBoundingClientRect().top)
-            )
-          : 0;
+      let bodyInset = 0;
+      if (readingBody && offset !== undefined) {
+        const bodyTop = readingBody.getBoundingClientRect().top;
+        const visibleTop = scroller.getBoundingClientRect().top + readVisibleTopInset(scroller);
+        // The wrapper top excludes padding. Keep clearance while the sender and unpadded body
+        // are still visible, even if the row starts behind the header; padding cannot keep itself on.
+        if (
+          rowRect.top >= visibleTop ||
+          (senderLine && senderLine.bottom > covered && bodyTop >= visibleTop)
+        ) {
+          bodyInset = Math.max(0, Math.ceil(rowRect.top + offset + bar.height - bodyTop));
+        }
+      }
       if (offset !== previous?.offset || bodyInset !== inset) setClearance({ offset, bodyInset });
     };
     place();

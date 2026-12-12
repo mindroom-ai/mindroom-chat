@@ -222,29 +222,32 @@ test('a long date does not clip the clock on a narrow, zoomed phone', async ({ p
   expect(clock.end).toBeCloseTo(0, 0);
 });
 
-const checkToolbar = async (row: Locator, text: string, label: string, sticky = false) => {
+const checkToolbar = async (row: Locator, text: string, label: string, stickyGap?: number) => {
   const message = row.getByText(text, { exact: true });
   await message.evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  const headerGap = () =>
-    row.evaluate((node) => {
-      const scroll = node.closest<HTMLElement>('[data-thread-header-scroller]');
-      if (!scroll) throw new Error('Missing thread scroller');
+  const headerGap = (target?: number) =>
+    row.evaluate((node, desired) => {
+      let scroll = node.parentElement;
+      while (scroll && !/auto|scroll/.test(getComputedStyle(scroll).overflowY)) {
+        scroll = scroll.parentElement;
+      }
+      if (!scroll) throw new Error('Missing timeline scroller');
       const boundary =
         scroll.getBoundingClientRect().top +
         parseFloat(getComputedStyle(scroll).scrollPaddingTop) -
         Number(scroll.getAttribute('data-thread-header-bottom-gap'));
-      // Round down so the row lands on or just below the painted edge, never behind it.
       const gap = Math.floor(node.getBoundingClientRect().top - boundary);
-      if (gap !== 0) {
+      if (desired !== undefined && gap !== desired) {
         scroll.dispatchEvent(new Event('pointerdown', { bubbles: true }));
         scroll.dispatchEvent(new Event('pointerup', { bubbles: true }));
-        scroll.scrollTop += gap;
+        scroll.scrollTop += gap - desired;
       }
       return gap;
-    });
-  if (sticky) await expect.poll(headerGap).toBe(0);
+    }, target);
+  if (stickyGap !== undefined) await expect.poll(() => headerGap(stickyGap)).toBe(stickyGap);
   await message.tap();
   await expect(row.locator('[data-message-toolbar]')).toBeVisible();
+  if (stickyGap !== undefined && stickyGap < 0) expect(await headerGap()).toBe(stickyGap);
   const placement = await row.evaluate((node) => {
     const origin = node.getBoundingClientRect();
     const box = (selector: string) => node.querySelector(selector)?.getBoundingClientRect();
@@ -266,9 +269,12 @@ const checkToolbar = async (row: Locator, text: string, label: string, sticky = 
   expect
     .soft(placement.pillBottom, label)
     .toBeLessThanOrEqual(
-      Math.min(sticky ? Infinity : (placement.timeTop ?? Infinity), placement.bodyTop) + 2
+      Math.min(
+        stickyGap !== undefined ? Infinity : (placement.timeTop ?? Infinity),
+        placement.bodyTop
+      ) + 2
     );
-  if (sticky && placement.senderBottom !== undefined) {
+  if (stickyGap === 0 && placement.senderBottom !== undefined) {
     expect
       .soft(placement.pillTop, label)
       .toBeGreaterThanOrEqual(placement.senderBottom - placement.rowTop);
@@ -306,7 +312,7 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
   expect((await time.boundingBox())?.height).toBeLessThan(56);
   await time.tap();
   await expect(time).not.toHaveAttribute('data-open');
-  await checkToolbar(reply, AGENT, 'thread-flush-with-sticky-header', true);
+  await checkToolbar(reply, AGENT, 'thread-flush-with-sticky-header', 0);
   await reply.getByRole('button', { name: 'Reply details' }).tap();
   await expect(page.getByRole('dialog', { name: 'Reply details' })).toBeVisible();
 
@@ -329,4 +335,27 @@ test('a phone tap keeps the message toolbar above its text and in the viewport',
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(360);
   await followUpRow.getByRole('button', { name: 'More Options', exact: true }).tap();
   await expect(page.getByRole('menu').locator('time')).toBeVisible();
+});
+
+test('a phone toolbar clears a short-name sender just under the room header', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
+  await seedSettings(page, { hour24Clock: true });
+  const author = await register(`sticky_${randomUUID().slice(0, 8)}`, 'Riley');
+  const room = await createRoom(HOMESERVER, author.token, { name: 'Field notes' });
+  const target = await say(author, room, HUMAN);
+  for (let i = 0; i < 18; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await say(author, room, `Trail note ${i}: ${HUMAN}`);
+  }
+  await page.addInitScript((id) => {
+    localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic'));
+  }, room);
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: author.username,
+    password: PASSWORD,
+  });
+  await page.goto(`/home/${encodeURIComponent(room)}`);
+  const row = page.locator(`[data-message-id="${target}"]`).last();
+  await checkToolbar(row, HUMAN, 'room-partly-under-header', -6);
 });
