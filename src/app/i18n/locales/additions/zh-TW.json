@@ -243,7 +243,14 @@
     "textViewer": {
       "close": "關閉"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML 文件"
+    },
+    "htmlViewer": {
+      "reload": "重新載入",
+      "escaped": "HTML 預覽嘗試離開沙箱，已停止。"
+    },
+    "attachmentViewer": {
       "viewMode": "檢視模式",
       "rendered": "格式化",
       "raw": "原文",
@@ -1198,6 +1205,7 @@
         "statusRuntimeMissing": "缺少執行環境"
       },
       "consent": {
+        "sharedDisclosure": "此共享代理由外部營運方運作。只有在你信任該營運方時才允許存取。",
         "fullDisclosure": "{{agent}} 可以檢視你的螢幕、控制每個應用程式，並在未經詢問的情況下以你的 macOS 使用者身分執行 Shell 指令（包括重新開機後）。可隨時從選單列停止。",
         "reconnectDescription": "這個連線是使用舊版 MindRoom 設定的。請重新連線至 {{agent}} 一次，以恢復持續完整存取。",
         "reconnectHeading": "需重新連線才能啟用完整存取",

@@ -248,7 +248,14 @@
     "textViewer": {
       "close": "Sluiten"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "HTML-document"
+    },
+    "htmlViewer": {
+      "reload": "Opnieuw laden",
+      "escaped": "Het HTML-voorbeeld probeerde de sandbox te verlaten en is gestopt."
+    },
+    "attachmentViewer": {
       "viewMode": "Weergavemodus",
       "rendered": "Opgemaakt",
       "raw": "Brontekst",
@@ -1220,6 +1227,7 @@
         "statusRuntimeMissing": "Runtime ontbreekt"
       },
       "consent": {
+        "sharedDisclosure": "Deze gedeelde agent wordt beheerd door een externe beheerder. Sta toegang alleen toe als je de beheerder vertrouwt.",
         "fullDisclosure": "{{agent}} kan je scherm zien, elke app bedienen en zonder te vragen shell-opdrachten uitvoeren als jouw macOS-gebruiker, ook na herstart. Je kunt dit op elk moment stoppen via de menubalk.",
         "reconnectDescription": "Deze verbinding is ingesteld met een oudere versie van MindRoom. Verbind {{agent}} één keer opnieuw om blijvende volledige toegang weer in te schakelen.",
         "reconnectHeading": "Opnieuw verbinden is nodig voor volledige toegang",

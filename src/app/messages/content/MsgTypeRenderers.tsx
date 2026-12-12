@@ -41,7 +41,7 @@ import {
 import { MAX_HEIC_BYTES } from './imageOriginal';
 import { isRecord } from '../../lib/isRecord';
 import { isVoiceMessageContent } from './voiceMessageContent';
-import { isTextPreviewableFile } from './fileTextPreview';
+import { isHtmlFile, isTextPreviewableFile } from './fileTextPreview';
 
 type MessageContent = Record<string, unknown>;
 
@@ -400,6 +400,7 @@ const useFileTypeLabel = () => {
     const base = getMimeTypeBase(mimeType);
     if (base === 'application/pdf') return t('sharedUi.msgTypeRenderers.pdfDocument');
     if (base.startsWith('image/')) return t('mindroomUi.message-search.searchResultPreview.image');
+    if (isHtmlFile(fileName, mimeType)) return t('sharedUi.msgTypeRenderers.htmlDocument');
     if (isTextPreviewableFile(fileName, mimeType)) return t('sharedUi.msgTypeRenderers.textFile');
     if (base.startsWith('video/')) return t('mindroomUi.message-search.searchResultPreview.video');
     if (base.startsWith('audio/')) return t('mindroomUi.message-search.searchResultPreview.audio');

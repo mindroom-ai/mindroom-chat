@@ -486,8 +486,9 @@ export const useThreadRenderState = ({
   }, [ownThreadEventIndexMap, threadEventIndexMap]);
 
   const handleThreadNewReply = useCallback(
-    (mEvent: MatrixEvent) => {
-      if (!threadId) return;
+    (mEvent: MatrixEvent, inTimelineReplay?: boolean) => {
+      // History replay already reached the render port in one synchronous Timeline batch.
+      if (!threadId || inTimelineReplay) return;
       setSupplementalThreadEvents(threadId, [mEvent]);
     },
     [setSupplementalThreadEvents, threadId]

@@ -27,6 +27,8 @@ export type LocalMindroomPairDevice = {
 
 export type LocalMindroomConnectionsResponse = {
   connections: LocalMindroomConnection[];
+  /** Exact agent Matrix IDs eligible for desktop pairing by this caller, not connections. */
+  desktop_pairing_grants?: string[];
 };
 
 const LOCAL_MINDROOM_API_PATH = '/v1/local-mindroom';

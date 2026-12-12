@@ -14,6 +14,7 @@ import * as css from './desktopAccess.css';
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
+  requireShared?: true;
   onRelayTargetChange: (agent: RoomMindroomAgent | undefined) => void;
   onClose: () => void;
 };
@@ -22,6 +23,7 @@ type BrowserPairSectionProps = {
 export function BrowserPairSection({
   mx,
   agent,
+  requireShared,
   onRelayTargetChange,
   onClose,
 }: BrowserPairSectionProps) {
@@ -66,7 +68,8 @@ export function BrowserPairSection({
         agent.userId,
         agent.agentName,
         setRelayState,
-        controller.signal
+        controller.signal,
+        requireShared
       );
     } catch (cause) {
       if (controller.signal.aborted) return;

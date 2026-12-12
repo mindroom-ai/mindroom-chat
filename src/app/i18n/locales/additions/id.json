@@ -243,7 +243,14 @@
     "textViewer": {
       "close": "Tutup"
     },
-    "markdownViewer": {
+    "msgTypeRenderers": {
+      "htmlDocument": "Dokumen HTML"
+    },
+    "htmlViewer": {
+      "reload": "Muat ulang",
+      "escaped": "Pratinjau HTML mencoba keluar dari sandbox dan dihentikan."
+    },
+    "attachmentViewer": {
       "viewMode": "Mode tampilan",
       "rendered": "Terformat",
       "raw": "Mentah",
@@ -1198,6 +1205,7 @@
         "statusRuntimeMissing": "Runtime tidak ditemukan"
       },
       "consent": {
+        "sharedDisclosure": "Agen bersama ini dijalankan oleh operator eksternal. Izinkan akses hanya jika Anda memercayai operator tersebut.",
         "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda tanpa bertanya, termasuk setelah restart. Hentikan kapan saja dari bilah menu.",
         "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",
         "reconnectHeading": "Sambungkan ulang untuk mengaktifkan Akses Penuh",
