@@ -104,6 +104,7 @@ export const useJoinedRoomThreadLists = (
     };
     const run = async () => {
       if (breadthFirst) {
+        const retries = new Set<Room>();
         const firstPages = waiting.filter((room) => !roomThreadListHasFirstPage(room));
         const firstNext = async (): Promise<void> => {
           const room = firstPages.shift();
@@ -117,17 +118,25 @@ export const useJoinedRoomThreadLists = (
               new Promise<void>((resolve) =>
                 page.signal.addEventListener('abort', () => resolve(), { once: true })
               ),
-              loadRoomThreads(room, abort, page.signal),
+              loadRoomThreads(room, abort, page.signal, {
+                onFirstPageRetry: () => {
+                  retries.add(room);
+                  abort();
+                },
+              }),
             ]);
           } catch {
             // A failed first page does not prevent the other rooms from getting their turn.
           } finally {
             visit.signal.removeEventListener('abort', abort);
           }
-          if (!roomThreadListHasFirstPage(room) && !visit.signal.aborted) listed.add(room.roomId);
+          if (!retries.has(room) && !roomThreadListHasFirstPage(room) && !visit.signal.aborted)
+            listed.add(room.roomId);
           await firstNext();
         };
         await Promise.all(Array.from({ length: PARALLEL_ROOMS }, firstNext));
+        // A retry can wait indefinitely offline. Let healthy rooms take the depth lanes first.
+        waiting.sort((a, b) => Number(retries.has(a)) - Number(retries.has(b)));
       }
       await Promise.all(
         Array.from({ length: background ? 1 : PARALLEL_ROOMS }, () => listNext(waiting))

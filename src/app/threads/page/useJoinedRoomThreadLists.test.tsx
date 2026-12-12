@@ -8,7 +8,13 @@ import { defined } from '../../../test/utils/defined';
 import { registerNavigationMotion } from '../../navigation/motionState';
 import { useJoinedRoomThreadLists } from './useJoinedRoomThreadLists';
 
-type Load = { roomId: string; onProgress?: () => void; signal?: AbortSignal; finish: () => void };
+type Load = {
+  roomId: string;
+  onProgress?: () => void;
+  onFirstPageRetry?: () => void;
+  signal?: AbortSignal;
+  finish: () => void;
+};
 const { loads, listedRooms, firstPages } = vi.hoisted(() => ({
   loads: [] as Load[],
   listedRooms: new Set<string>(),
@@ -16,9 +22,14 @@ const { loads, listedRooms, firstPages } = vi.hoisted(() => ({
 }));
 
 vi.mock('../../event-store/threads/roomThreadList', () => ({
-  loadRoomThreads: (room: { roomId: string }, onProgress?: () => void, signal?: AbortSignal) =>
+  loadRoomThreads: (
+    room: { roomId: string },
+    onProgress?: () => void,
+    signal?: AbortSignal,
+    { onFirstPageRetry }: { onFirstPageRetry?: () => void } = {}
+  ) =>
     new Promise<void>((resolve) => {
-      loads.push({ roomId: room.roomId, onProgress, signal, finish: resolve });
+      loads.push({ roomId: room.roomId, onProgress, onFirstPageRetry, signal, finish: resolve });
     }),
   roomThreadListHasFirstPage: (room: { roomId: string }) => firstPages.has(room.roomId),
   roomThreadListIsListed: (room: { roomId: string }) => listedRooms.has(room.roomId),
@@ -279,4 +290,24 @@ it('gives the saved viewport and every first page a turn before going deeper', a
   expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!d', '!a', '!b']);
   expect(loads.slice(4).every(({ signal }) => !signal?.aborted)).toBe(true);
   activeRoom.finish();
+});
+
+it('starts healthy depth lanes even while a first page retries in a shared load', async () => {
+  mount(['!a', '!b', '!c', '!d'], true, undefined, 'all-threads');
+  const retrying = defined(loads[0], 'the retrying room');
+  await act(async () => retrying.onFirstPageRetry?.());
+  expect(retrying.signal?.aborted).toBe(true);
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!a', '!b', '!c', '!d']);
+  await act(async () => {
+    for (const load of loads.slice(1)) {
+      firstPages.add(load.roomId);
+      load.onProgress?.();
+      load.finish();
+    }
+  });
+  expect(loads.slice(4).map(({ roomId }) => roomId)).toEqual(['!b', '!c', '!d']);
+  await firstPage(defined(loads[4], 'one healthy depth load'));
+  expect(loads.at(-1)?.roomId).toBe('!a');
+  expect(loads.at(-1)?.signal?.aborted).toBe(false);
+  retrying.finish();
 });

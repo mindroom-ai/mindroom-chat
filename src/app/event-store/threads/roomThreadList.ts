@@ -144,12 +144,12 @@ export const isReplyUnread = (
   return readUpToTs === undefined || (finish ?? reply).getTs() > readUpToTs || readUpToReply;
 };
 
-/** A thread is unread when its latest reply activity is unread, excluding title notices. */
-export const getThreadUnread = (
+/** The reply that makes the thread unread, excluding title notices. */
+export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup
-): boolean => {
+): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
   for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
@@ -159,8 +159,11 @@ export const getThreadUnread = (
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
-  return !!latest && isReplyUnread(thread, userId, latest, undefined, lookup);
+  return latest && isReplyUnread(thread, userId, latest, undefined, lookup) ? latest : undefined;
 };
+
+export const getThreadUnread = (thread: Thread, userId: string, lookup?: RoomReceiptLookup): boolean =>
+  !!getUnreadThreadReply(thread, userId, lookup);
 
 export const sortThreadsByActivity = (
   threads: Thread[],
@@ -180,8 +183,10 @@ export const sortThreadsByActivity = (
 
 const getAllThreadsLiveTimeline = (room: Room) => room.threadsTimelineSets[0]?.getLiveTimeline();
 
+type ListConsumer = { onProgress?: () => void; onFirstPageRetry?: () => void };
 type RoomThreadListLoad = {
-  consumers: Map<symbol, (() => void) | undefined>;
+  consumers: Map<symbol, ListConsumer>;
+  retryingFirstPage?: boolean;
   promise: Promise<void>;
   wake: () => void;
   pageWait?: AbortController;
@@ -263,8 +268,9 @@ const waitBeforePage = async (load: RoomThreadListLoad) => {
   load.pageWait = undefined;
 };
 
-const reportProgress = (load: RoomThreadListLoad) => {
-  load.consumers.forEach((listener) => {
+const reportToConsumers = (load: RoomThreadListLoad, kind: keyof ListConsumer) => {
+  load.consumers.forEach((consumer) => {
+    const listener = consumer[kind];
     if (!listener) return;
     try {
       listener();
@@ -341,11 +347,14 @@ const loadRoomThreadsOnce = async (
           console.warn('[threadList] fetchRoomThreads failed:', err);
           return;
         }
+        load.retryingFirstPage = true;
+        reportToConsumers(load, 'onFirstPageRetry');
         if (!(await retrying)) return;
+        load.retryingFirstPage = false;
       }
     }
     listedRooms.add(room);
-    reportProgress(load);
+    reportToConsumers(load, 'onProgress');
 
     if (!Thread.hasServerSideListSupport) return;
 
@@ -368,7 +377,7 @@ const loadRoomThreadsOnce = async (
           hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
             backwards: true,
           });
-          reportProgress(load);
+          reportToConsumers(load, 'onProgress');
         } finally {
           load.paging = false;
         }
@@ -392,13 +401,13 @@ export const loadRoomThreads = (
   room: Room,
   onProgress?: () => void,
   signal?: AbortSignal,
-  { resume = false }: { resume?: boolean } = {}
+  { resume = false, onFirstPageRetry }: { resume?: boolean; onFirstPageRetry?: () => void } = {}
 ): Promise<void> => {
   if (signal?.aborted) return Promise.resolve();
 
   let load = roomThreadListLoads.get(room);
   if (!load) {
-    const consumers = new Map<symbol, (() => void) | undefined>();
+    const consumers = new Map<symbol, ListConsumer>();
     const retry = createThreadListRetry(room, () => consumers.size > 0);
     const activeLoad: RoomThreadListLoad = {
       consumers,
@@ -412,8 +421,7 @@ export const loadRoomThreads = (
   }
 
   const consumerId = Symbol('room-thread-list-consumer');
-  load.consumers.set(consumerId, onProgress);
-  load.wake();
+  load.consumers.set(consumerId, { onProgress, onFirstPageRetry });
   const removeConsumer = () => {
     load.consumers.delete(consumerId);
     if (load.consumers.size === 0) {
@@ -422,6 +430,8 @@ export const loadRoomThreads = (
     }
   };
   signal?.addEventListener('abort', removeConsumer, { once: true });
+  if (load.retryingFirstPage && onFirstPageRetry) onFirstPageRetry();
+  else load.wake();
 
   return load.promise.finally(() => {
     signal?.removeEventListener('abort', removeConsumer);
