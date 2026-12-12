@@ -581,7 +581,10 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
   useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
     if (isSilentScheduledEvent(event, room)) {
-      if (!threadId) {
+      if (threadId) {
+        // Silent replies join the replay batch without any live-arrival effects.
+        paintThreadArrival(event, threadId, timeline, false);
+      } else {
         const inRoom = !timeline || timeline.getTimelineSet() === room.getUnfilteredTimelineSet();
         const atTail = inRoom && liveEvent && !toStartOfTimeline;
         if (inRoom && toStartOfTimeline && o.paginatingBackRef?.current)

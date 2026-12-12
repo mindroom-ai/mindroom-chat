@@ -39,7 +39,7 @@ const rawReply = (i: number, age?: number) => {
     'm.relates_to': { rel_type: THREAD_RELATION_TYPE.name, event_id: ROOT },
   };
   return {
-    ...message(id, i + 2, content),
+    ...message(id, i + 50, content),
     unsigned: {
       'm.relations': {
         [RelationType.Replace]: {
@@ -61,6 +61,7 @@ it.each([
   { path: 'reconcile history', count: 24, namespace: 'stable' },
   { path: 'reconcile history', count: 48, namespace: 'stable' },
   { path: 'reconcile history', count: 24, namespace: 'experimental' },
+  { path: 'silent wake history', count: 24, namespace: 'stable' },
 ])(
   'hydrates the SDK $path arrival batch once for $count edited replies ($namespace threads)',
   async ({ path, count, namespace }) => {
@@ -82,9 +83,20 @@ it.each([
     const root = new MatrixEvent(message(ROOT, 1));
     vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(message(ROOT, 1));
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    const thread = path === 'reconcile history' ? createInitializedThreadForRoot(room, root) : null;
+    const thread = path === 'context' ? null : createInitializedThreadForRoot(room, root);
     const cached = Array.from({ length: count }, (_, i) => new MatrixEvent(rawReply(i)));
     const fresh = Array.from({ length: count }, (_, i) => rawReply(i, 50));
+    const wakes =
+      path === 'silent wake history'
+        ? Array.from({ length: count }, (_, i) => ({
+            ...message(`$wake-${i}`, i + 2, {
+              body: 'Scheduled wake',
+              'io.mindroom.silent_scheduled': true,
+              'm.relates_to': { rel_type: THREAD_RELATION_TYPE.name, event_id: ROOT },
+            }),
+            sender: '@mindroom_fixture:example.org',
+          }))
+        : [];
     const newEdit = fresh[0]!.unsigned['m.relations'][RelationType.Replace];
     newEdit.origin_server_ts += 1;
     newEdit.content['m.new_content'] = { msgtype: 'm.text', body: 'new edit' };
@@ -92,6 +104,7 @@ it.each([
     const append = vi.fn((id: string, events: MatrixEvent[]) =>
       state.setSupplementalThreadEvents(id, events)
     );
+    const notifyThreadEventsChanged = vi.fn();
     function Harness() {
       state = useThreadTimelineState({ room, threadId: ROOT, threadInitialCacheHydrated: true });
       useRoomLiveRenderController({
@@ -111,6 +124,7 @@ it.each([
         scrollToBottomRef: { current: { count: 0, smooth: false } },
         setTimeline: () => {},
         setSupplementalThreadEvents: append,
+        notifyThreadEventsChanged,
         threadEventIndexMapRef: state.ownThreadEventIndexMapRef,
         showHiddenEvents: false,
       });
@@ -140,8 +154,9 @@ it.each([
 
       await act(async () => {
         if (thread) {
-          thread.addEventsAsHistory(fresh.map(mx.getEventMapper()));
+          thread.addEventsAsHistory([...wakes, ...fresh].map(mx.getEventMapper()));
           expect(append).toHaveBeenCalledTimes(1);
+          expect(notifyThreadEventsChanged).not.toHaveBeenCalled();
         } else {
           vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({
             event: message(ROOT, 1),
@@ -158,10 +173,13 @@ it.each([
             .map((event) => event.getContent().body)
         ).toEqual(cached.map((_, i) => (i === 0 ? 'new edit' : `edited ${i}`)));
       });
-      expect(announced).toHaveLength(count);
+      expect(announced).toHaveLength(count + wakes.length);
       expect(announced.every((event) => !cached.includes(event))).toBe(true);
+      expect(hydrate).toHaveBeenCalledTimes(1);
       expect(editClones).toBe(count);
-      expect(hydrate.mock.calls.map(([{ events }]) => events.length)).toEqual([count + 1]);
+      expect(hydrate.mock.calls.map(([{ events }]) => events.length)).toEqual([
+        count + wakes.length + 1,
+      ]);
 
       // A genuine individual reply still reaches the render port before addEvent returns.
       append.mockClear();
