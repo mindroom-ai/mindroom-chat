@@ -2005,7 +2005,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expect(loadConsent(userDataDir).accounts).toEqual({});
   });
 
-  it('preserves the committed replacement across quit during controller retirement', async () => {
+  const expectRetirementAcrossQuit = async (rpc: 'revoke_control' | 'remove_controller') => {
     const {
       access,
       fake,
@@ -2020,7 +2020,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const request = vi.mocked(fake.client.request);
     const original = request.getMockImplementation()!;
     request.mockImplementation(async (action, params) => {
-      if (action === 'remove_controller' && params?.controller_key === oldKey) {
+      if (action === rpc && params?.controller_key === oldKey) {
         entered.resolve();
         await release.promise;
       }
@@ -2055,7 +2055,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     ]);
     expect(result).toMatchObject({ ok: true });
     await restarted.stop();
-  });
+  };
+
+  it.each(['revoke_control', 'remove_controller'] as const)(
+    'finishes retirement when quit interrupts %s',
+    expectRetirementAcrossQuit
+  );
 
   it('preserves the old controller and consent if saving replacement consent fails', async () => {
     const { access, fake, userDataDir, controllerKey: oldKey } = await grantFullAccess();

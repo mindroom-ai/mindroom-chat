@@ -706,10 +706,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const accountClient = (
     client: DesktopBridgeClient,
     epoch: number,
-    key: string
+    key: string,
+    allowWhileStopping = false
   ): DesktopAccountClient => ({
     request: async <T>(action: string, params?: Record<string, unknown>, timeoutMs?: number) => {
-      guardNotStopping();
+      if (!allowWhileStopping) guardNotStopping();
       guardAccount(epoch, key);
       const result = await requestForAccount<T>(client, key, action, params, timeoutMs);
       guardAccount(epoch, key);
@@ -1667,7 +1668,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
                   coveredByController(entry, staged.controller)
               )
               .map((entry) => entry.controller_key);
-            const stoppedAccount = await removeScopedControllers(scoped, client, accountKey, keys);
+            const retire = accountClient(client, epoch, accountKey, true);
+            const stoppedAccount = await removeScopedControllers(retire, client, accountKey, keys);
             if (stoppedAccount) throw stoppedAccount;
             guardAccount(epoch, accountKey);
           }
