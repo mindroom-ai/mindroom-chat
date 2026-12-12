@@ -54,14 +54,43 @@ describe('planThreadHistoryAnchor', () => {
     });
   });
 
-  it('uses the next order and size to skip a newly inserted rowless event but not a visible row', () => {
-    const result = plan(sizes, {
+  it('keeps the measured first reply as the anchor when an ordinary prepend replaces its predecessor', () => {
+    // The inline boundary disappears and the first reply still groups with the row just above it.
+    // The estimate for that already-mounted reply is 18px taller than its unchanged DOM height.
+    const result = plan(
+      [
+        ['$root', 108],
+        ['$220', 184],
+        ['$221', 184],
+      ],
+      {
+        before: { ...noFolds, inlineBoundaryKey: '$root' },
+        after: noFolds,
+        keys: ['$root', '$219', '$220', '$221'],
+        estimateSize: () => 202,
+        baseOffset: 0,
+        viewportHeight: 704,
+        scrollHeight: 6_360,
+        firstIndex: 0,
+      }
+    );
+    expect(result.reheaderedKeys.size).toBe(0);
+    expect(result.staleKeys).toEqual(new Set(['$root']));
+    expect(result.survivingAnchor?.key).toBe('$220');
+    expect(result.replaceCoreAnchor).toBe(true);
+    expect(result.prependAnchorKey).toBe('$220');
+  });
+
+  it('ignores an inserted rowless event between a newly unfolded row and its answer', () => {
+    const rows: [string, number][] = [...sizes.slice(0, 3), ['$reopened', 0], ...sizes.slice(4)];
+    const result = plan(rows, {
+      before: { ...noFolds, foldedRowKeys: new Set(['$reopened']) },
       after: noFolds,
-      keys: ['$root', '$progress-1', '$progress-2', '$inserted', '$edit', '$answer', '$reader'],
+      keys: ['$root', '$progress-1', '$progress-2', '$reopened', '$edit', '$answer', '$reader'],
       estimateSize: (index) => (index === 4 ? 0 : 100),
       firstIndex: 4,
       // The default anchor reheaders even without a measured answer or fold to evict.
-      cached: new Map(sizes.filter(([key]) => key !== '$answer')),
+      cached: new Map(rows.filter(([key]) => key !== '$answer' && key !== '$reopened')),
     });
     expect(result.reheaderedKeys).toEqual(new Set(['$answer']));
     expect(result.staleKeys.size).toBe(0);

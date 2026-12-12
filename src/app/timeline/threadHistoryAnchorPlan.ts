@@ -55,6 +55,9 @@ const foldSizeEvictions = (
   return staleKeys;
 };
 
+const hiddenByFold = (folds: ThreadHistoryFolds, key: RowKey | undefined): boolean =>
+  key !== undefined && (folds.foldedRowKeys.has(key) || folds.closedBreakKeys.has(key));
+
 const reheaderedRows = (
   { before, after, measurements, cached, keys, estimateSize }: Options,
   staleKeys: ReadonlySet<RowKey>
@@ -62,17 +65,25 @@ const reheaderedRows = (
   const oldNeighbors = new Map<RowKey, RowKey | undefined>();
   let above: RowKey | undefined;
   for (const { key, size } of measurements) {
-    if (size <= 0 || before.foldedRowKeys.has(key) || before.closedBreakKeys.has(key)) continue;
+    if (size <= 0 || hiddenByFold(before, key)) continue;
     oldNeighbors.set(key, above);
     above = key;
   }
   const reheaderedKeys = new Set<RowKey>();
   above = undefined;
   keys.forEach((key, index) => {
-    if (after.foldedRowKeys.has(key) || after.closedBreakKeys.has(key)) return;
+    if (hiddenByFold(after, key)) return;
     const size = (staleKeys.has(key) ? undefined : cached.get(key)) ?? estimateSize(index);
     if (size <= 0) return;
-    if (oldNeighbors.has(key) && oldNeighbors.get(key) !== above) reheaderedKeys.add(key);
+    const wasAbove = oldNeighbors.get(key);
+    // An ordinary prepend can replace a predecessor without changing the header or triggering
+    // ResizeObserver. Only discard a stable measurement when a fold hides or reveals its neighbor.
+    if (
+      oldNeighbors.has(key) &&
+      wasAbove !== above &&
+      (hiddenByFold(after, wasAbove) || hiddenByFold(before, above))
+    )
+      reheaderedKeys.add(key);
     above = key;
   });
   return reheaderedKeys;
@@ -95,7 +106,6 @@ export const planThreadHistoryAnchor = (options: Options) => {
   } = options;
   const staleKeys = foldSizeEvictions(before, after, cached);
   const reheaderedKeys = reheaderedRows(options, staleKeys);
-  // A changed predecessor can change the sender or date header before ResizeObserver runs.
   for (const key of reheaderedKeys) if (cached.has(key)) staleKeys.add(key);
 
   const indexes = new Map(keys.map((key, index) => [key, index]));
