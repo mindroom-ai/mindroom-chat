@@ -11,12 +11,26 @@ import {
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { loadEditableContent } from './longEdit';
 
-export type EditableContent = {
-  /** The latest content of the message, whole; missing until loaded or when it cannot be. */
-  content?: Record<string, unknown>;
-  revisionId?: string;
-  failed: boolean;
+export type EditableRevision = {
+  event: MatrixEvent;
+  id: string;
+  txnId?: string;
 };
+
+/** An acknowledgment can mutate the local echo in place or replace it with a synced event. */
+export const isSameEditableRevision = (
+  opened: EditableRevision,
+  current: EditableRevision
+): boolean =>
+  opened.id === current.id ||
+  opened.event === current.event ||
+  opened.event.getId?.() === current.id ||
+  Boolean(opened.txnId && opened.txnId === current.txnId);
+
+/** The latest content of the message, whole, once loaded. */
+export type EditableContent =
+  | { content?: undefined; failed: boolean }
+  | { content: Record<string, unknown>; revision: EditableRevision; failed: false };
 
 /** Read revisions both on editor open and immediately before a media save. */
 export const resolveEditableRevisionState = (room: Room, mEvent: MatrixEvent) => {
@@ -38,9 +52,15 @@ export const resolveEditableRevisionState = (room: Room, mEvent: MatrixEvent) =>
   ) {
     return undefined;
   }
+  const event = editedEvent ?? mEvent;
+  const revision: EditableRevision = {
+    event,
+    id: event.getId() ?? eventId,
+    txnId: event.getTxnId?.() ?? event.getUnsigned?.()?.transaction_id,
+  };
   return {
     content: getLatestMessageContent(mEvent, editedEvent),
-    revisionId: editedEvent?.getId() ?? eventId,
+    revision,
   };
 };
 
@@ -62,7 +82,7 @@ export const useEditableContent = (room: Room, mEvent: MatrixEvent): EditableCon
       .then((content) => {
         if (!cancelled) {
           setEditable(
-            content ? { content, revisionId: latest.revisionId, failed: false } : { failed: true }
+            content ? { content, revision: latest.revision, failed: false } : { failed: true }
           );
         }
       });

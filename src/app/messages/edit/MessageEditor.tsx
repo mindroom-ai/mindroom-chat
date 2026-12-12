@@ -166,7 +166,7 @@ export function MessageEditor({ room, mEvent, onDone }: EditSession) {
         room={room}
         mEvent={mEvent}
         content={editable.content}
-        revisionId={editable.revisionId}
+        revision={editable.revision}
         onDone={onDone}
       />
     ) : (

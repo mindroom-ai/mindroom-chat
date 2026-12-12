@@ -34,7 +34,11 @@ import {
 import { MediaEditScope } from './mediaEditScope';
 import { mediaEditStrings as strings } from './strings';
 import { useEditEmoticons } from './useEditEmoticons';
-import { resolveEditableRevisionState } from './useEditableContent';
+import {
+  isSameEditableRevision,
+  resolveEditableRevisionState,
+  type EditableRevision,
+} from './useEditableContent';
 
 function ReplacementPreview({ file, spoiler }: { file: File; spoiler: boolean }) {
   const [src, setSrc] = useState<string>();
@@ -77,9 +81,9 @@ export function MediaMessageEditor({
   room,
   mEvent,
   content,
-  revisionId,
+  revision,
   onDone,
-}: EditSession & { content: EditableMediaContent; revisionId?: string }) {
+}: EditSession & { content: EditableMediaContent; revision: EditableRevision }) {
   const client = useMatrixClient();
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
@@ -89,7 +93,7 @@ export function MediaMessageEditor({
   const [startDocument] = useState(() =>
     getEditorDocument(getMediaCaption(content) ? content : {}, isMarkdown, linkSchemes)
   );
-  const [openedRevisionId] = useState(revisionId);
+  const [openedRevision] = useState(revision);
   const [startSnapshot] = useState(() => JSON.stringify(startDocument));
   const [stagedFile, setStagedFile] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -155,12 +159,12 @@ export function MediaMessageEditor({
       const startRevision = resolveEditableRevisionState(room, mEvent);
       if (
         !startRevision ||
-        (openedRevisionId !== undefined && startRevision.revisionId !== openedRevisionId) ||
+        !isSameEditableRevision(openedRevision, startRevision.revision) ||
         !isEditableMediaContent(startRevision.content)
       ) {
         throw new MediaEditError(strings.targetUnavailable);
       }
-      const revision = startRevision.content;
+      const revisionContent = startRevision.content;
 
       const beginActiveSave = () => {
         saveHandle = eventId ? editScope?.beginSave(eventId) : undefined;
@@ -174,11 +178,14 @@ export function MediaMessageEditor({
         if (!beginActiveSave()) return;
         setStatus('saving');
         const uploaded = await uploadReplacementMedia(client, room, stagedFile, {
-          preserveSpoiler: revision[MEDIA_SPOILER_PROPERTY] === true,
+          preserveSpoiler: revisionContent[MEDIA_SPOILER_PROPERTY] === true,
         });
         if (saveHandle ? saveHandle.signal.aborted : !mounted.current) return;
         const latestRevision = resolveEditableRevisionState(room, mEvent);
-        if (!latestRevision || latestRevision.revisionId !== startRevision.revisionId) {
+        if (
+          !latestRevision ||
+          !isSameEditableRevision(startRevision.revision, latestRevision.revision)
+        ) {
           if (!editorIsActive()) return;
           throw new MediaEditError(strings.targetUnavailable);
         }
@@ -191,7 +198,7 @@ export function MediaMessageEditor({
           originalContent
         );
       } else {
-        newContent = buildCaptionOnlyMediaContent(revision, originalContent, caption);
+        newContent = buildCaptionOnlyMediaContent(revisionContent, originalContent, caption);
         // A caption equal to the filename is the same as no caption.
         if (!original.plain && !getMediaCaption(newContent)) {
           onDone();

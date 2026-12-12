@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
+  EventStatus,
   EventType,
   MatrixEvent,
   MsgType,
@@ -122,7 +123,7 @@ function ViewScope({
   return <MediaEditScope value={scope}>{children}</MediaEditScope>;
 }
 
-const setup = async (content: IContent = original, retainRow?: RetainRow) => {
+const setup = async (content: IContent = original, retainRow?: RetainRow, edit?: MatrixEvent) => {
   const onDone = vi.fn();
   const paneKey = vi.fn();
   const event = new MatrixEvent({
@@ -132,6 +133,7 @@ const setup = async (content: IContent = original, retainRow?: RetainRow) => {
     sender: mocks.client.getUserId(),
     content: { ...content, 'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' } },
   });
+  if (edit) event.makeReplaced(edit);
   const timelineSet = { relations: { getChildEventsForEvent: () => undefined } };
   const room = {
     roomId,
@@ -179,19 +181,26 @@ const press = (node: HTMLElement, key: string, keyCode: number, extra?: object) 
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 const file = (name = replacement.filename, type = 'application/pdf') =>
   new File(['bytes'], name, { type });
+const makeEdit = (content: IContent, event_id = '$otherEdit', transaction_id?: string) =>
+  new MatrixEvent({
+    type: EventType.RoomMessage,
+    event_id,
+    room_id: roomId,
+    sender: mocks.client.getUserId(),
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
+      'm.new_content': content,
+    },
+    unsigned: { transaction_id },
+  });
 const replaceExternally = (event: MatrixEvent, content: IContent) =>
-  event.makeReplaced(
-    new MatrixEvent({
-      type: EventType.RoomMessage,
-      event_id: '$external-edit',
-      room_id: roomId,
-      sender: mocks.client.getUserId(),
-      content: {
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$target' },
-        'm.new_content': content,
-      },
-    })
-  );
+  event.makeReplaced(makeEdit(content));
+const pendingEdit = () => {
+  const edit = makeEdit(replacement, '~room:m1');
+  edit.setTxnId('m1');
+  edit.setStatus(EventStatus.SENDING);
+  return edit;
+};
 
 it('shows sanitized metadata and reverts the staged picture, revoking previews on change and unmount', async () => {
   const { container, stage, onDone, unmount } = await setup({
@@ -427,10 +436,59 @@ it('does not upload a staged attachment if the caption changed after opening the
   expect(onDone).not.toHaveBeenCalled();
 });
 
-it('does not apply a caption if the attachment changed after opening the editor', async () => {
-  const { event, onDone } = await setup();
-  await typeCaption('Caption for the original');
-  replaceExternally(event, replacement);
+it.each(['in place', 'send then sync', 'sync first'] as const)(
+  'saves a caption after the pending edit is acknowledged before Save (%s)',
+  async (acknowledgment) => {
+    const pending = pendingEdit();
+    const { event, onDone } = await setup(original, undefined, pending);
+    await typeCaption('Caption for the replacement');
+    if (acknowledgment !== 'sync first') {
+      pending.setStatus(EventStatus.SENT);
+      pending.replaceLocalEventId('$serverId');
+    }
+    if (acknowledgment !== 'in place') {
+      event.makeReplaced(
+        makeEdit(replacement, '$serverId', acknowledgment === 'sync first' ? 'm1' : undefined)
+      );
+    }
+
+    await act(async () => save());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onDone).toHaveBeenCalledOnce();
+    expect(mocks.client.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      '$thread',
+      expect.objectContaining({
+        'm.new_content': expect.objectContaining({
+          ...replacement,
+          body: 'Caption for the replacement',
+        }),
+      }),
+      'txn-edit'
+    );
+  }
+);
+
+it('saves a replacement when the pending edit is acknowledged during upload', async () => {
+  const { event, stage, onDone } = await setup(original, undefined, pendingEdit());
+  const { promise, resolve } = deferred<IContent>();
+  vi.mocked(uploadReplacementMedia).mockReturnValueOnce(promise);
+  stage(file('next.pdf'));
+  save();
+  expect(uploadReplacementMedia).toHaveBeenCalledOnce();
+  expect(mocks.client.sendMessage).not.toHaveBeenCalled();
+
+  event.makeReplaced(makeEdit(replacement, '$serverId', 'm1'));
+  await act(async () => resolve({ ...replacement, url: 'mxc://example.org/next' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(mocks.client.sendMessage).toHaveBeenCalledOnce();
+  expect(onDone).toHaveBeenCalledOnce();
+});
+
+it('does not apply a caption if a different attachment replaces the pending edit', async () => {
+  const { event, onDone } = await setup(original, undefined, pendingEdit());
+  await typeCaption('Caption for the replacement');
+  replaceExternally(event, original);
 
   await act(async () => save());
   expect(mocks.client.sendMessage).not.toHaveBeenCalled();
