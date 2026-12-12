@@ -24,8 +24,12 @@ type Availability =
   | { kind: 'loading' | 'encrypted' | 'unavailable' | 'error' }
   | { kind: 'ready'; status: RoomFilesStatus };
 
-const isEncryptionFailure = (error: RoomFilesError) =>
-  error.code === 'encrypted_room' || error.code === 'encryption_state_unavailable';
+export function roomFilesAccessDenial(error: RoomFilesError) {
+  if (error.code === 'encrypted_room' || error.code === 'encryption_state_unavailable')
+    return 'encrypted';
+  if (error.code === 'not_joined') return 'unavailable';
+  return undefined;
+}
 
 function useEncrypted(room: Room) {
   const read = useCallback(() => Boolean(room.hasEncryptionStateEvent?.()), [room]);
@@ -53,13 +57,31 @@ export function useRoomFiles(mx: MatrixClient, room: Room) {
   const origin = transport?.directOrigin;
   const eligible = !encrypted && !pending && Boolean(userId && transport?.hasDirect && origin);
   const scope = useMemo(
-    () => ({ mx, room, userId, transport, origin, eligible, accessGeneration: 0 }),
+    () => ({
+      mx,
+      room,
+      userId,
+      transport,
+      origin,
+      eligible,
+      denial: undefined as RoomFilesError | undefined,
+    }),
     [mx, room, userId, transport, origin, eligible]
   );
   const liveScope = useLatestRef(scope);
   const [result, setResult] = useState<{ scope: typeof scope; state: Availability }>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const denyAccess = useCallback(
+    (error: RoomFilesError) => {
+      const kind = roomFilesAccessDenial(error);
+      if (!kind || scope.denial) return;
+      // Pending continuations must stop before React commits the access notice.
+      scope.denial = error;
+      if (liveScope.current === scope) setResult({ scope, state: { kind } });
+    },
+    [scope, liveScope]
+  );
   const api = useMemo(() => {
     if (!scope.eligible || !scope.transport) return undefined;
     return roomFilesApi(
@@ -70,53 +92,32 @@ export function useRoomFiles(mx: MatrixClient, room: Room) {
         if (scope.room.hasEncryptionStateEvent?.()) throw new RoomFilesError(403, 'encrypted_room');
         if (scope !== liveScope.current || scope.mx.getUserId() !== scope.userId)
           throw new RoomFilesError(0);
+        if (scope.denial) throw scope.denial;
       },
-      (error) => {
-        const kind = isEncryptionFailure(error)
-          ? 'encrypted'
-          : error.code === 'not_joined'
-            ? 'unavailable'
-            : undefined;
-        if (kind) {
-          scope.accessGeneration += 1;
-          setResult((previous) =>
-            previous?.scope === scope ? { scope, state: { kind } } : previous
-          );
-        }
-      }
+      denyAccess
     );
-  }, [scope, liveScope]);
+  }, [scope, liveScope, denyAccess]);
 
   useEffect(() => {
     if (!api) return undefined;
     const controller = new AbortController();
-    const generation = scope.accessGeneration;
     const update = (state: Availability) => {
-      if (
-        !controller.signal.aborted &&
-        (state.kind !== 'ready' || generation === scope.accessGeneration)
-      ) {
+      if (!controller.signal.aborted && !scope.denial && liveScope.current === scope) {
         setResult({ scope, state });
       }
     };
     void api.status(controller.signal).then(
-      (status) =>
-        update(
-          status.enabled && status.reason !== 'encrypted_room'
-            ? { kind: 'ready', status }
-            : { kind: 'encrypted' }
-        ),
+      (status) => {
+        if (controller.signal.aborted) return;
+        if (!status.enabled || status.reason === 'encrypted_room')
+          denyAccess(new RoomFilesError(403, 'encrypted_room'));
+        else update({ kind: 'ready', status });
+      },
       (error: RoomFilesError) =>
-        update({
-          kind: isEncryptionFailure(error)
-            ? 'encrypted'
-            : error.status === 404 || error.code === 'not_joined'
-              ? 'unavailable'
-              : 'error',
-        })
+        update({ kind: error.status === 404 ? 'unavailable' : 'error' })
     );
     return () => controller.abort();
-  }, [api, scope, revision]);
+  }, [api, scope, revision, liveScope, denyAccess]);
 
   const state: Availability = encrypted
     ? { kind: 'encrypted' }
@@ -178,6 +179,7 @@ export function useRoomFilesMutations(api: RoomFilesApi, refresh: () => void) {
     } catch (cause) {
       if (running.current !== controller) return { kind: 'ignored' };
       const error = cause instanceof RoomFilesError ? cause : new RoomFilesError(0);
+      if (roomFilesAccessDenial(error)) return { kind: 'failed', error };
       if (error.status === 409 && error.code === 'stale_etag') {
         blocked.current = true;
         setNotice('stale');

@@ -95,6 +95,36 @@ it.each([
   }
 });
 
+it.each([
+  [403, 'encrypted_room', 'encrypted'],
+  [503, 'encryption_state_unavailable', 'encrypted'],
+  [403, 'not_joined', 'unavailable'],
+] as const)(
+  'blocks further requests on %s/%s before the access view updates',
+  async (httpStatus, code, kind) => {
+    const { room, client } = fixture();
+    const { result } = renderHook(() => useRoomFiles(client, room));
+    await waitFor(() => expect(result.current.state.kind).toBe('ready'));
+    const api = result.current.api!;
+    const pending = deferred<typeof status>();
+    route.transport.request.mockReturnValueOnce(pending.promise);
+    act(result.current.refresh);
+    route.transport.request.mockRejectedValueOnce(
+      new MindroomServerError('denied', httpStatus, { code })
+    );
+    const signal = new AbortController().signal;
+    await act(async () => {
+      const upload = api.upload(new File(['hello'], 'notes.txt'), 'notes.txt', null, signal);
+      await expect(upload).rejects.toMatchObject({ code });
+      await expect(api.entries(null, null, signal)).rejects.toMatchObject({ code });
+      pending.resolve(status);
+      await pending.promise;
+    });
+    expect(route.transport.request).toHaveBeenCalledTimes(3);
+    expect(result.current.state.kind).toBe(kind);
+  }
+);
+
 it('drops the API on an encryption state update and aborts a pending status refresh', async () => {
   const { room, client, encrypt } = fixture();
   const { result } = renderHook(() => useRoomFiles(client, room));

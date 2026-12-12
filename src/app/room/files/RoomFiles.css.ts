@@ -67,6 +67,11 @@ export const markdown = style({
 });
 
 export const strip = style({ paddingInline: config.space.S400, paddingBlock: config.space.S200 });
+export const uploads = style([
+  stack,
+  strip,
+  { justifyItems: 'start', selectors: { '&:empty': { display: 'none' } } },
+]);
 
 // Keep PdfViewer's Back and native Open controls, but route Download through FileDownload.
 export const pdfPreview = style([viewer]);

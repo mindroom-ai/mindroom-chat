@@ -12,7 +12,7 @@ import { ChangeError, NameInput, suggestedName } from './RoomFilesDialogs';
 import { UploadIcon } from './RoomFilesIcons';
 import { filesText as s } from './strings';
 import { RoomFilesError, type EntryInfo } from './types';
-import type { RoomFilesMutations } from './useRoomFiles';
+import { roomFilesAccessDenial, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
 
 type Target = { parent: string | null };
@@ -24,6 +24,7 @@ export function FileUploader({
   changes,
   target,
   enabled,
+  browsing,
   maxBytes,
   panelRef,
   versionPicker,
@@ -32,6 +33,7 @@ export function FileUploader({
   changes: RoomFilesMutations;
   target: Target;
   enabled: boolean;
+  browsing: boolean;
   maxBytes: number;
   panelRef: RefObject<HTMLElement | null>;
   versionPicker: RefObject<((entry: EntryInfo) => void) | null>;
@@ -43,7 +45,7 @@ export function FileUploader({
   const [working, setWorking] = useState(false);
   const alive = useAlive();
   const batch = useRef<AbortController | null>(null);
-  const latest = useLatestRef({ api, changes, target, enabled, maxBytes });
+  const latest = useLatestRef({ api, changes, target, enabled, browsing, maxBytes });
 
   useLayoutEffect(() => () => batch.current?.abort(), []);
 
@@ -92,7 +94,7 @@ export function FileUploader({
           if (controller.signal.aborted) return;
           setActive(undefined);
           if (result.kind === 'failed') {
-            if (result.error.code === 'stale_etag') break;
+            if (result.error.code === 'stale_etag' || roomFilesAccessDenial(result.error)) break;
             if (
               result.error.status === 409 &&
               result.error.code === 'name_conflict' &&
@@ -113,6 +115,7 @@ export function FileUploader({
 
   const select = useCallback(
     (files: File[]) => {
+      if (!latest.current.browsing) return;
       const destination = latest.current.target;
       void run(files.map((file) => ({ file, target: destination, name: file.name })));
     },
@@ -123,7 +126,8 @@ export function FileUploader({
     useCallback(
       (file: File) => {
         const entry = versionTarget.current;
-        if (entry) void run([{ file, entry, target: latest.current.target, name: entry.name }]);
+        if (entry && latest.current.browsing)
+          void run([{ file, entry, target: latest.current.target, name: entry.name }]);
       },
       [run, latest]
     )
@@ -143,16 +147,18 @@ export function FileUploader({
   const dismiss = () => setConflicts((items) => items.slice(1));
 
   return (
-    <div className={css.stack}>
-      {enabled && <DropTarget panelRef={panelRef} select={select} />}
-      <Chip
-        type="button"
-        disabled={!enabled || changes.disabled || working}
-        before={<Icon size="100" src={UploadIcon} />}
-        onClick={pick}
-      >
-        {s.upload}
-      </Chip>
+    <div className={css.uploads}>
+      {browsing && enabled && <DropTarget panelRef={panelRef} select={select} />}
+      {browsing && (
+        <Chip
+          type="button"
+          disabled={!enabled || changes.disabled || working}
+          before={<Icon size="100" src={UploadIcon} />}
+          onClick={pick}
+        >
+          {s.upload}
+        </Chip>
+      )}
       {active && (
         <div className={css.row}>
           <Text role="status" size="T300">

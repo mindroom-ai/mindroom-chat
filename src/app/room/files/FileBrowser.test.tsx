@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { useRef } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileBrowser } from './FileBrowser';
@@ -26,7 +25,7 @@ function Browser({ revision, canWrite = false }: { revision: number; canWrite?: 
       path={path}
       changes={changes}
       revision={revision}
-      panelRef={useRef<HTMLElement>(null)}
+      onUploadVersion={vi.fn()}
       onPreview={vi.fn()}
       onVersions={vi.fn()}
     />
@@ -49,7 +48,7 @@ it('filters loaded entries only and follows the returned opaque cursor', async (
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   expect(await screen.findByRole('button', { name: 'Folder' })).toBeTruthy();
   expect(api.entries).toHaveBeenLastCalledWith(null, 'opaque+/=', expect.any(AbortSignal));
-  expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Upload new version' })).toBeNull();
 });
 
 it('navigates by ID, aborts the old cursor chain and falls back to root on a deleted folder', async () => {

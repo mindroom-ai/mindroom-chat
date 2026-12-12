@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Icon, Icons, Input, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { RoomFilesApi } from './api';
 import { Breadcrumbs, PageMore } from './controls';
 import { FileDownload } from './FileDownload';
-import { FileUploader } from './FileUploader';
 import { RoomFilesDialogs, type EntryDialog } from './RoomFilesDialogs';
 import { FolderIcon } from './RoomFilesIcons';
 import { filesText as s } from './strings';
@@ -19,7 +18,7 @@ export function FileBrowser({
   revision,
   path,
   changes,
-  panelRef,
+  onUploadVersion,
   onPreview,
   onVersions,
 }: {
@@ -28,14 +27,13 @@ export function FileBrowser({
   revision: number;
   path: ReturnType<typeof useFolderPath>;
   changes: RoomFilesMutations;
-  panelRef: RefObject<HTMLElement | null>;
+  onUploadVersion: (entry: EntryInfo) => void;
   onPreview: (entry: EntryInfo, version: VersionInfo) => void;
   onVersions: (entry: EntryInfo) => void;
 }) {
   const { parent, goTo } = path;
   const [filter, setFilter] = useState('');
   const [dialog, setDialog] = useState<EntryDialog>();
-  const pickVersion = useRef<((entry: EntryInfo) => void) | null>(null);
   const canWrite = status.enabled && status.can_write;
   const load = useCallback(
     async (cursor: string | null, signal: AbortSignal) => {
@@ -72,15 +70,6 @@ export function FileBrowser({
           >
             {s.createFolder}
           </Chip>
-          <FileUploader
-            api={api}
-            changes={changes}
-            target={{ parent }}
-            enabled={status.quota !== null}
-            maxBytes={status.quota?.max_file_bytes ?? 0}
-            panelRef={panelRef}
-            versionPicker={pickVersion}
-          />
         </div>
       )}
       {!page.busy && !page.error && !shown.length && (
@@ -145,7 +134,7 @@ export function FileBrowser({
                       <Chip
                         type="button"
                         disabled={changes.disabled}
-                        onClick={() => pickVersion.current?.(entry)}
+                        onClick={() => onUploadVersion(entry)}
                       >
                         {s.uploadVersion}
                       </Chip>

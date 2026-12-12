@@ -12,6 +12,7 @@ import { Header, Panel } from '../../ui/panels/SidePanel.css';
 import type { RoomFilesApi } from './api';
 import { FileTabs } from './controls';
 import { FileBrowser } from './FileBrowser';
+import { FileUploader } from './FileUploader';
 import { RoomFilePreview } from './RoomFilePreview';
 import { filesText as s } from './strings';
 import { TrashView } from './TrashView';
@@ -112,6 +113,7 @@ function RoomFilesContents({
   const tabId = useId();
   const [tab, setTab] = useState<(typeof TABS)[number]>(s.files);
   const [view, setView] = useState<SubView>();
+  const pickVersion = useRef<((entry: EntryInfo) => void) | null>(null);
   const path = useFolderPath();
   const changes = useRoomFilesMutations(api, refresh);
   const { finishReload } = changes;
@@ -155,6 +157,18 @@ function RoomFilesContents({
             </Chip>
           )}
         </div>
+      )}
+      {status.enabled && status.can_write && (
+        <FileUploader
+          api={api}
+          changes={changes}
+          target={{ parent: path.parent }}
+          enabled={quota !== null}
+          browsing={tab === s.files && !view}
+          maxBytes={quota?.max_file_bytes ?? 0}
+          panelRef={panelRef}
+          versionPicker={pickVersion}
+        />
       )}
       <div
         className={css.content}
@@ -203,7 +217,7 @@ function RoomFilesContents({
                 revision={revision}
                 path={path}
                 changes={changes}
-                panelRef={panelRef}
+                onUploadVersion={(entry) => pickVersion.current?.(entry)}
                 onVersions={(entry) => setView({ kind: 'versions', entry })}
                 onPreview={(entry, version) =>
                   setView({ kind: 'preview', entry, version, fromVersions: false })

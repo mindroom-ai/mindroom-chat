@@ -1,22 +1,29 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { ACTOR, ORIGIN, ROOM_ID, status } from './fixtures.test.shared';
+import { ACTOR, ORIGIN, ROOM_ID, deferred, entry, status, version } from './fixtures.test.shared';
 import { RoomFilesPanel } from './RoomFilesPanel';
 
 const request = vi.hoisted(() => vi.fn());
+const picker = vi.hoisted(() => vi.fn<(files: File[]) => void>());
 const transport = { directOrigin: ORIGIN, hasDirect: true, request };
 vi.mock('../../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({ pending: false, transport }),
+}));
+vi.mock('../../lib/hooks/useFilePicker', () => ({
+  useFilePicker: (select: (files: File[]) => void, multiple?: boolean) => () => {
+    if (multiple) picker.mockImplementation(select);
+  },
 }));
 
 const view = (encrypted: boolean) => {
   const room = Object.assign(new EventEmitter(), {
     roomId: ROOM_ID,
     hasEncryptionStateEvent: () => encrypted,
+    getMember: () => null,
   }) as unknown as Room;
   const mx = { getUserId: () => ACTOR } as unknown as MatrixClient;
   return (
@@ -28,6 +35,7 @@ const view = (encrypted: boolean) => {
 afterEach(() => {
   cleanup();
   request.mockReset();
+  picker.mockReset();
 });
 
 it('renders neither tabs nor write controls when live Matrix encryption is present', () => {
@@ -57,4 +65,62 @@ it('retries availability without showing file controls until it settles', async 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByRole('tab', { name: 'Files' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Create folder' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
+});
+
+it('keeps uploads across Preview, Versions and Trash and aborts on exit', async () => {
+  const existing = {
+    ...entry,
+    name: 'archive.bin',
+    current_version: { ...version, mime_type: 'application/octet-stream' },
+  };
+  const first = deferred<typeof entry>();
+  const upload = vi
+    .fn<(signal: AbortSignal) => Promise<typeof entry>>()
+    .mockReturnValueOnce(first.promise)
+    .mockImplementationOnce(
+      (signal) =>
+        new Promise((_resolve, reject) => {
+          const abort = () => reject(new DOMException('cancelled', 'AbortError'));
+          signal.addEventListener('abort', abort, { once: true });
+        })
+    );
+  request.mockImplementation((path: string, { signal }: { signal: AbortSignal }) => {
+    if (path.includes('/upload?')) return upload(signal);
+    if (path.endsWith('/status')) return Promise.resolve(status);
+    if (path.endsWith('/versions'))
+      return Promise.resolve({ versions: [existing.current_version], next_cursor: null });
+    if (path.endsWith(`/${entry.entry_id}`)) return Promise.resolve(existing);
+    return Promise.resolve({
+      entries: path.endsWith('/trash') ? [] : [existing],
+      next_cursor: null,
+    });
+  });
+  const { unmount } = render(view(false));
+  const preview = await screen.findByRole('button', { name: 'Preview' });
+  fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
+  act(() => picker([new File(['one'], 'first.txt'), new File(['two'], 'second.txt')]));
+
+  const firstSignal = upload.mock.calls[0]![0];
+  const cancel = () => screen.getByRole('button', { name: 'Cancel upload of first.txt' });
+  fireEvent.click(preview);
+  expect(await screen.findByText('No inline preview is available for this version.')).toBeTruthy();
+  expect(cancel()).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Versions' }));
+  expect(await screen.findByRole('heading', { name: 'Versions of archive.bin' })).toBeTruthy();
+  expect(cancel()).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: 'Trash' }));
+  expect(cancel()).toBeTruthy();
+  expect(firstSignal.aborted).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
+
+  await act(async () => {
+    first.resolve(entry);
+    await first.promise;
+  });
+  expect(await screen.findByRole('button', { name: 'Cancel upload of second.txt' })).toBeTruthy();
+  expect(upload).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(upload.mock.calls[1]![0].aborted).toBe(true);
 });
