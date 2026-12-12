@@ -51,10 +51,7 @@ export const getThreadEventActivityTs = (
 const getPositiveTs = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 
-const getBundledThreadLatestEventTs = (
-  bundle: unknown,
-  room: Room
-): number | undefined => {
+const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): number | undefined => {
   const latestEvent = isRecord(bundle) ? bundle.latest_event : undefined;
 
   if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent, room)) return undefined;
@@ -97,10 +94,13 @@ export const getThreadLastActivityTs = (
   const replies = [
     ...getThreadTailEvents(thread, DEFAULT_THREAD_TAIL_EVENT_COUNT),
     thread?.lastReply?.(),
-    (evidence?.through === undefined || (thread?.replyToEvent?.getTs() ?? Infinity) <= evidence.through)
-      ? thread?.replyToEvent
-      : undefined,
-  ].filter((mEvent): mEvent is MatrixEvent => !!mEvent && isVisibleThreadReplyEvent(mEvent, room));
+    thread?.replyToEvent,
+  ].filter(
+    (event): event is MatrixEvent =>
+      !!event &&
+      (evidence?.through === undefined || event.status !== null || event.getTs() <= evidence.through) &&
+      isVisibleThreadReplyEvent(event, room)
+  );
   const trackedEvents = [...replies, rootEvent];
   const liveActivityTs = trackedEvents
     .map((mEvent) => getThreadEventActivityTs(mEvent, room))
@@ -110,7 +110,8 @@ export const getThreadLastActivityTs = (
       return candidateTs > latestTs ? candidateTs : latestTs;
     }, undefined);
   const bundledActivityTs = getBundledThreadLatestEventTs(
-    evidence ? evidence.bundle : getRootThreadBundle(rootEvent), room
+    evidence ? evidence.bundle : getRootThreadBundle(rootEvent),
+    room
   );
   if (liveActivityTs === undefined) return bundledActivityTs;
   if (bundledActivityTs === undefined) return liveActivityTs;

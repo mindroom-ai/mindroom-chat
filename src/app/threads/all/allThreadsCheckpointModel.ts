@@ -74,9 +74,7 @@ export const replyEvidence = (
     point && fact?.replyCount !== undefined
       ? { count: fact.replyCount, through: point === true ? undefined : point }
       : undefined;
-  const summary = complete
-    ? undefined
-    : reconcileThreadReplyCount(thread, retained, previous);
+  const summary = complete ? undefined : reconcileThreadReplyCount(thread, retained, previous);
   const confirmed = complete
     ? getPreferredVisibleThreadReplyEvents(thread).filter((event) => event.status === null)
     : undefined;
@@ -160,7 +158,11 @@ const threadBundleForCheckpoint = (
   // On cold reopen the confirmed checkpoint supplies the same veto without an SDK thread.
   const ts = through?.ts ?? (exactCount === 0 ? 0 : undefined);
   const keepCached = ts === undefined || (latest?.origin_server_ts ?? 0) <= ts;
-  return { bundle: exactCount === 0 ? undefined : wire ?? (keepCached ? getRootThreadBundle(root) : undefined), through: ts };
+  return {
+    bundle:
+      exactCount === 0 ? undefined : (wire ?? (keepCached ? getRootThreadBundle(root) : undefined)),
+    through: ts,
+  };
 };
 
 const ownEncryptedReplyId = (room: Room, rootId: string, event?: MatrixEvent) => {
@@ -254,7 +256,8 @@ export function checkpointFact(
   indexed: boolean,
   cached?: AllThreadsFact,
   projection?: CheckpointProjection,
-  evidence = projection?.evidence ?? replyEvidence(room.getThread(entry.threadRootId), entry, cached)
+  evidence = projection?.evidence ??
+    replyEvidence(room.getThread(entry.threadRootId), entry, cached)
 ): AllThreadsFact {
   const id = entry.threadRootId;
   const root = getThreadRootCandidate(room, id) ?? getThreadListRoot(room, id);
@@ -412,7 +415,9 @@ export const createCheckpointRoomReader = (
     const current = live?.threadRecord.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
-    const summaryReply = cachedReply ? getThreadSummaryReply(thread, threadBundle?.through) : undefined;
+    const summaryReply = cachedReply
+      ? getThreadSummaryReply(thread, threadBundle?.through)
+      : undefined;
     const liveReply =
       cachedReply &&
       (thread?.findEventById(cachedReply.getId()!) ??

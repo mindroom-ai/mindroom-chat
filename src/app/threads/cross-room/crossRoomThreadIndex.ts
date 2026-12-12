@@ -292,7 +292,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
-  const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
+  const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent, evidence?.preview?.threadBundle);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
     room,

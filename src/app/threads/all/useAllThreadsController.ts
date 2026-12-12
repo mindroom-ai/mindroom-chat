@@ -144,8 +144,11 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   // These filters need reply evidence even for cards they currently exclude. Member profile
   // hydration is separate: People and For Me can match without display names.
   const needsEncryptedEvidence =
-    hasFreeText || !!filterState.fromTerms?.length || !!filterState.people?.length ||
-    filterState.forMe || isRestrictedTriState(filterState.agent);
+    hasFreeText ||
+    !!filterState.fromTerms?.length ||
+    !!filterState.people?.length ||
+    filterState.forMe ||
+    isRestrictedTriState(filterState.agent);
   const threadMembers = useVisibleThreadMembers({
     mx,
     rooms,

@@ -190,6 +190,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false) => {
     frames,
     roomById,
     scrollMemory,
+    index: (entry: CrossRoomThreadIndexEntry) => indexed.set(entry.key, entry),
     entry: (roomId: string) => projected.find((entry) => entry.roomId === roomId),
     invalidate: (roomId: string) => invalidate?.(roomById.get(roomId)!),
     reportViewport: (s: ScrollAnchorSnapshot) => reportViewport?.(s),
@@ -390,47 +391,67 @@ it('keeps a checkpoint-only thread after its preview reply is redacted before li
   expect(facts.get(ORCHARD)?.[0]?.confirmedCount).toEqual({ ts: 300 });
 });
 
-it.each(['before', 'at'])('subtracts a redacted sync reply %s the retained count boundary', async (position) => {
-  const warm = setup();
-  const room = warm.roomById.get(ORCHARD)!;
-  const stop = keepThreadReplyCounts(warm.mx);
-  const support = Thread.hasServerSideSupport;
-  Thread.hasServerSideSupport = FeatureSupport.Stable;
-  try {
-    const event = root();
-    const lastListed = reply('$listed', 150, 'Use the clay pot');
-    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 50, latest_event: lastListed.event } } });
-    room.processListedThreadRoots([event], true, [event.event]);
-    const thread = room.getThread('$root')!;
-    const view = render(warm.page(false, [liveEntry(room)]));
-    const card = await screen.findByText('Plant the lavender');
-    expect(card.dataset.badge).toBe('50');
-    const a = reply('$a', 200, 'First new reply');
-    const b = reply('$b', 300, 'Second new reply');
-    for (const [event, count] of [[a, 51], [b, 52]] as const) {
-      // eslint-disable-next-line no-await-in-loop
-      await room.addLiveEvents([event], { addToState: false });
+it.each(['before', 'at'])(
+  'subtracts a redacted sync reply %s the retained count boundary',
+  async (position) => {
+    const warm = setup();
+    const room = warm.roomById.get(ORCHARD)!;
+    const stop = keepThreadReplyCounts(warm.mx);
+    const support = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      const event = root();
+      const lastListed = reply('$listed', 150, 'Use the clay pot');
+      event.setUnsigned({
+        'm.relations': { 'm.thread': { count: 50, latest_event: lastListed.event } },
+      });
+      room.processListedThreadRoots([event], true, [event.event]);
+      const thread = room.getThread('$root')!;
+      const view = render(warm.page(false, [liveEntry(room)]));
+      const card = await screen.findByText('Plant the lavender');
+      expect(card.dataset.badge).toBe('50');
+      const a = reply('$a', 200, 'First new reply');
+      const b = reply('$b', 300, 'Second new reply');
+      for (const [event, count] of [
+        [a, 51],
+        [b, 52],
+      ] as const) {
+        // eslint-disable-next-line no-await-in-loop
+        await room.addLiveEvents([event], { addToState: false });
+        view.rerender(warm.page(false, [liveEntry(room)]));
+        expect(card.dataset.badge).toBe(String(count));
+      }
+      await waitFor(async () => expect((await savedRow())?.replyCount).toBe(52));
+      const target = position === 'at' ? b : a;
+      await room.addLiveEvents(
+        [
+          new MatrixEvent({
+            ...target.event,
+            event_id: '$redaction',
+            type: 'm.room.redaction',
+            redacts: target.getId(),
+            content: {},
+          }),
+        ],
+        { addToState: false }
+      );
       view.rerender(warm.page(false, [liveEntry(room)]));
-      expect(card.dataset.badge).toBe(String(count));
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(thread.length).toBe(51);
+      expect(card.dataset).toMatchObject({
+        badge: '51',
+        preview: position === 'at' ? 'First new reply' : 'Second new reply',
+      });
+      await waitFor(async () => expect((await savedRow())?.replyCount).toBe(51));
+      view.unmount();
+      render(setup().page(false));
+      expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('51');
+    } finally {
+      Thread.hasServerSideSupport = support;
+      stop();
     }
-    await waitFor(async () => expect((await savedRow())?.replyCount).toBe(52));
-    const target = position === 'at' ? b : a;
-    await room.addLiveEvents([
-      new MatrixEvent({ ...target.event, event_id: '$redaction', type: 'm.room.redaction', redacts: target.getId(), content: {} }),
-    ], { addToState: false });
-    view.rerender(warm.page(false, [liveEntry(room)]));
-    expect(thread.initialEventsFetched).toBe(false);
-    expect(thread.length).toBe(51);
-    expect(card.dataset).toMatchObject({ badge: '51', preview: position === 'at' ? 'First new reply' : 'Second new reply' });
-    await waitFor(async () => expect((await savedRow())?.replyCount).toBe(51));
-    view.unmount();
-    render(setup().page(false));
-    expect((await screen.findByText('Plant the lavender')).dataset.badge).toBe('51');
-  } finally {
-    Thread.hasServerSideSupport = support;
-    stop();
   }
-});
+);
 
 it.each(['with the same server summary', 'after restart from cache'] as const)(
   'advances a paginated count past a redacted latest reply %s',
@@ -771,9 +792,12 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
   event.setUnsigned(bundle(4, removed));
   await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, removed.event]);
   await room.addLiveEvents([event], { addToState: false, fromCache: true });
-  const view = render(warm.page(false, [liveEntry(room)]));
+  const live = liveEntry(room);
+  warm.index(live);
+  const view = render(warm.page(false, [live]));
   expect((await screen.findByText('Plant the lavender')).dataset).toMatchObject({
-    badge: '4', preview: 'Use the wooden planter',
+    badge: '4',
+    preview: 'Use the wooden planter',
   });
   await waitFor(async () => expect((await savedRow())?.replyId).toBe('$removed'));
   // The server is the only witness: the removed reply and its redaction never entered sync.
@@ -781,16 +805,21 @@ it('keeps the older surviving listed preview over a stale bundled reply, live an
   const mapped = warm.mx.getEventMapper()(refreshed);
   room.processListedThreadRoots([mapped], true, [refreshed]);
   view.rerender(warm.page(false, [liveEntry(room)]));
-  const assertCard = (card: HTMLElement) => expect.soft(card.dataset).toMatchObject({
-    badge: '1', preview: 'Use the clay pot',
-  });
+  const assertCard = (card: HTMLElement) =>
+    expect.soft(card.dataset).toMatchObject({
+      badge: '1',
+      preview: 'Use the clay pot',
+    });
   assertCard(screen.getByText('Plant the lavender'));
   expect.soft(warm.entry(ORCHARD)?.lastActivityTs).toBe(200);
-  act(() => warm.reportViewport({
-    scrollTop: 0,
-    anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 0 }],
-  }));
+  act(() =>
+    warm.reportViewport({
+      scrollTop: 0,
+      anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 0 }],
+    })
+  );
   await waitFor(async () => expect((await savedRow())?.replyCount).toBe(1));
+  expect((await loadCachedRoomEvent(SESSION, ORCHARD, '$root'))?.unsigned).toMatchObject(bundle(4, removed));
   expect.soft(await savedRow()).toMatchObject({ replyId: '$survivor', activity: 200 });
   view.unmount();
   const cold = setup();
@@ -1254,21 +1283,32 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
     const room = roomById.get(ORCHARD)!;
     enableEncryption(room);
     // Keep refresh waiting for the network; this test observes the ordinary offline controller.
-    roomById.forEach((room) => vi.spyOn(room, 'fetchRoomThreads').mockImplementation(() => new Promise(() => {})));
+    roomById.forEach((room) =>
+      vi.spyOn(room, 'fetchRoomThreads').mockImplementation(() => new Promise(() => {}))
+    );
     const alice = '@alice:example.org';
     const event = decrypted(root());
     const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
     const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
     await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
-    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [{
-      id: '$root', indexed: true, activity: 300, senderId: event.getSender(), rootTs: 100,
-      replyId: '$detail', unread: false,
-    }]);
+    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      {
+        id: '$root',
+        indexed: true,
+        activity: 300,
+        senderId: event.getSender(),
+        rootTs: 100,
+        replyId: '$detail',
+        unread: false,
+      },
+    ]);
     const filter = {
       ...createDefaultThreadFilterState(),
       ...(mode === 'people' && { people: [alice] }),
       ...((mode === 'from' || mode === 'negated from') && {
-        fromTerms: [{ state: mode === 'from' ? 'include' as const : 'exclude' as const, value: 'alice' }],
+        fromTerms: [
+          { state: mode === 'from' ? ('include' as const) : ('exclude' as const), value: 'alice' },
+        ],
       }),
       ...(mode === 'for me' && { forMe: true }),
     };
@@ -1277,17 +1317,27 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
     vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
     const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
       const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
-      event['setClearData']({ clearEvent: { type: source.getType(), content: source.getContent() } });
+      event['setClearData']({
+        clearEvent: { type: source.getType(), content: source.getContent() },
+      });
     });
     const Results = () => {
       const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
-      return <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>{result.orderedKeys.length}</output>;
+      return (
+        <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
+          {result.orderedKeys.length}
+        </output>
+      );
     };
     const view = render(
       <Provider store={store}>
         <MemoryRouter>
           <QueryClientProvider client={new QueryClient()}>
-            <ClientConfigProvider value={{}}><MatrixClientProvider value={mx}><Results /></MatrixClientProvider></ClientConfigProvider>
+            <ClientConfigProvider value={{}}>
+              <MatrixClientProvider value={mx}>
+                <Results />
+              </MatrixClientProvider>
+            </ClientConfigProvider>
           </QueryClientProvider>
         </MemoryRouter>
       </Provider>
