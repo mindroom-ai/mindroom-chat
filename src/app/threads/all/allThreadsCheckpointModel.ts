@@ -375,6 +375,7 @@ export const createCheckpointRoomReader = (
     let unreadReply = observed;
     if (
       previousUnread &&
+      previousUnread.eventId !== current?.summaryInfo?.eventId &&
       !complete &&
       exactCount !== 0 &&
       (!decreased || previousUnread.eventId === evidence.replyId) &&
