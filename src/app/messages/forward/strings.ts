@@ -24,6 +24,7 @@ export const forwardStrings = {
   tooLarge: 'This message is too large to forward as one event.',
   mediaTooLarge: 'This attachment exceeds the forwarding size limit.',
   invalidMedia: 'This attachment could not be forwarded.',
+  noShareableText: 'This message has no text that can be forwarded.',
   invalidSource: 'This message is no longer available to forward.',
   invalidTarget: 'This destination is no longer available. Choose another destination.',
   inactive: 'The active account changed. Open Forward again to continue.',

@@ -85,6 +85,34 @@ it('sends one clean event, adding only the explicit destination-thread relation,
   );
 });
 
+it('does not send a tool-only reply or expose its private trace, even with a forwarding note', async () => {
+  const event = makeUiEvent(
+    {},
+    {
+      content: {
+        msgtype: 'm.text',
+        body: '🔧 `read_file` [1]',
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [
+            {
+              type: 'tool_call_completed',
+              tool_name: 'read_file',
+              args_preview: '{"room_id":"!private:example.org"}',
+              result_preview: 'Private room name: Dispatch',
+            },
+          ],
+        },
+      },
+    }
+  );
+  const { mx, args, send } = setup(event);
+  await expect(sendForward(mx, { ...args, note: 'FYI' })).rejects.toMatchObject({
+    code: 'noShareableText',
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('rejects expired accounts, room departures, missing threads, and encrypted-room text', async () => {
   const { mx, args, send, sourceEncrypted, membership, targetEncrypted } = setup();
   await expect(sendForward(mx, { ...args, getActiveClient: () => undefined })).rejects.toThrow(

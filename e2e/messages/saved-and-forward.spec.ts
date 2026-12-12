@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -23,7 +23,8 @@ const savedAccountType = 'io.mindroom.saved_messages';
 const encode = encodeURIComponent;
 const pathFor = (room: string, thread?: string, event?: string) =>
   `/home/${encode(room)}${event ? `/${encode(event)}` : ''}${thread ? `?threadId=${encode(thread)}` : ''}`;
-const rowFor = (page: Page, event: string) => page.locator(`[data-message-id="${event}"]`).first();
+const rowFor = (scope: Page | Locator, event: string) =>
+  scope.locator(`[data-message-id="${event}"]`).first();
 
 async function fixture(page: Page, run: string, withDestinations = false) {
   const suffix = `${run}_${Date.now().toString(36)}`;
@@ -90,7 +91,7 @@ async function fixture(page: Page, run: string, withDestinations = false) {
     password: PASSWORD,
   });
   await page.evaluate(
-    (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic')),
+    (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('threaded')),
     room
   );
   return { viewer, peer, room, root, reply, top, targets };
@@ -170,13 +171,14 @@ test('saves privately, opens exact messages and threads from Activity, and remov
       ];
     })
     .toEqual([reply, root]);
-  await expect(rowFor(page, reply)).toBeVisible();
+  const replyInThread = rowFor(page.getByTestId('thread-column'), reply);
+  await expect(replyInThread.getByText(REPLY, { exact: true })).toBeVisible();
   await list
     .getByRole('listitem')
     .filter({ hasText: REPLY })
     .getByRole('button', { name: 'Remove', exact: true })
     .click();
-  await expect(rowFor(page, reply).getByRole('img', { name: 'Saved for later' })).toBeHidden();
+  await expect(replyInThread.getByRole('img', { name: 'Saved for later' })).toBeHidden();
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect
     .poll(savedData)

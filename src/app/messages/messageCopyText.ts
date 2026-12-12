@@ -190,7 +190,7 @@ const replaceToolMarkerLines = (
   return output.join('\n');
 };
 
-const stripToolMarkerLines = (scan: ToolMarkerScan): string =>
+export const stripToolMarkerLines = (scan: ToolMarkerScan): string =>
   replaceToolMarkerLines(scan, () => []);
 
 // Keep indentation inside previews; only drop surrounding blank lines.

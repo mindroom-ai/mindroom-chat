@@ -49,9 +49,17 @@ it('resolves the latest readable edit and forwards only cleaned content with an 
   expect(latest['m.mentions']).toEqual({ room: true });
 });
 
-it('uses the agent copy path instead of internal reasoning and tool markers', () => {
+it('strips internal reasoning and tool markers from both text and HTML', () => {
   const body = '<think>Internal reasoning</think>\n\n🔧 `read_file` [1]\n\nHere is the result.';
-  const source = get({ content: { msgtype: 'm.text', body } })!;
+  const source = get({
+    content: {
+      msgtype: 'm.text',
+      body,
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<think>Internal reasoning</think><p>🔧 <code>read_file</code> [1]</p><p>Here is the result.</p>',
+    },
+  })!;
   expect(buildForwardContent(source, { ...plain, toolRows: true })).toEqual({
     msgtype: 'm.text',
     body: 'Here is the result.',

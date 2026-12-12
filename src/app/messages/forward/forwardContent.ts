@@ -9,7 +9,7 @@ import {
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { sanitizeComposedHtml } from '../../rich-text/sanitize';
-import { resolveMessageCopyTexts } from '../messageCopyText';
+import { scanToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 import type { forwardStrings } from './strings';
 
 const TEXT = ['m.text', 'm.notice', 'm.emote'] as const;
@@ -153,21 +153,14 @@ export function buildForwardContent(
     if (toolRows) {
       body = stripBlockTags(body);
       html = stripBlockTags(html);
-      const copied = resolveMessageCopyTexts(
-        {
-          body,
-          formatted_body: html || undefined,
-          'io.mindroom.tool_trace': display['io.mindroom.tool_trace'],
-        },
-        {},
-        undefined,
-        true
-      );
-      if (copied && copied.text !== body) {
-        body = copied.text;
+      // Forward only message text. Copy can expand a tool-only reply into its private trace.
+      const markers = scanToolMarkerLines(body, html || undefined, true, toolRows);
+      if (markers) {
+        body = stripToolMarkerLines(markers);
         // The old HTML still has tool marker elements and must not be used with rewritten text.
         html = '';
       }
+      if (!body.trim()) throw new ForwardError('noShareableText');
     }
     content.body = caption ? `${caption}\n\n${body.replace(/^/gm, '> ')}` : body;
     // A sidecar is forwarded as text, never as its original file or nested content.
